@@ -14,6 +14,7 @@
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "src/apps/hstream-ui/CalibrationImage.h"
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
@@ -1363,33 +1364,62 @@ QJsonObject run_saved_calibration(const Request& request, QJsonArray& artifacts)
   const bool still = request.operation == "calibration-still-read";
   std::vector<std::unique_ptr<PinnedArchive>> pins;
   if (request.runtime.contains("calibration_geometry")) {
+    const auto version = integer(request.runtime, "calibration_geometry_version", 1, 2, 1);
     const auto entries = request.runtime.value("calibration_geometry").toArray();
     require(
-        entries.size() <= 2 && (!still || entries.size() == request.authorized_media.size()),
+        (version == 2 || entries.size() <= 2) && (!still || entries.size() == request.authorized_media.size()),
         "Invalid saved preview camera count");
     std::set<QString> roles, paths;
-    bool compatible = entries.size() == 2;
+    YAML::Node pinned_config;
+    hm::stitching::StitchSourceSizes calibrated{};
+    int size_count = 0;
+    bool compatible = true;
     for (const auto& value : entries) {
       const auto entry = value.toObject();
       const auto original = RequiredString(entry, "path", 4096);
       const auto role = RequiredString(entry, "role", 8);
+      const bool first = roles.insert(role).second;
       require(
-          (role == "left" || role == "right") && roles.insert(role).second && paths.insert(original).second &&
+          (role == "left" || role == "right") && (version == 2 || first) && paths.insert(original).second &&
               request.authorized_media.contains(original),
           "Invalid saved preview camera binding");
       Request source = request;
       source.authorized_media = QJsonArray{original};
       source.runtime = QJsonObject{{"camera", QJsonObject{{"path", original}, {"identity", entry.value("identity")}}}};
       auto pinned = std::make_unique<PinnedArchive>(source, "camera");
-      const auto dimensions = hm::stitching::ReadRecordingSize(pinned->path());
-      const auto size = entry.value("size").toArray();
-      require(size.size() == 2 && size[0].toInt() > 0 && size[1].toInt() > 0, "Invalid saved camera dimensions");
-      compatible &= dimensions.ok() && *dimensions == std::array<int, 2>{size[0].toInt(), size[1].toInt()};
+      pinned_config["game"]["videos"][role.toStdString()].push_back(pinned->path().string());
+      if (version == 1 || entry.contains("size")) {
+        const auto size = entry.value("size").toArray();
+        require(
+            first && size.size() == 2 && size[0].toInt() > 0 && size[1].toInt() > 0, "Invalid saved camera dimensions");
+        auto& expected = calibrated[role == "left" ? 0 : 1];
+        expected = {size[0].toInt(), size[1].toInt()};
+        ++size_count;
+        const auto dimensions = hm::stitching::ReadRecordingSize(pinned->path());
+        compatible &= dimensions.ok() && *dimensions == expected;
+      }
       pinned->Verify();
       pins.push_back(std::move(pinned));
     }
+    compatible &= roles.size() == 2 && (size_count == 0 || size_count == 2);
+    if (version == 2 && compatible) {
+      // Only the saved selection comes from the cloned configuration. Every
+      // recording path inspected by Qt's geometry check names a held descriptor.
+      const auto saved = hm::stitching::read_bounded_regular_file_no_follow(
+          request.game / "_hockeymon/config.yaml", 4 * 1024 * 1024, "saved calibration settings");
+      if (saved.ok()) {
+        const YAML::Node config = YAML::Load(*saved);
+        if (config.IsMap() && config["stitching"])
+          pinned_config["stitching"] = config["stitching"];
+        compatible = hm::stitching::HuginProject::CheckSavedRecordingGeometry(
+                         request.game, pinned_config, size_count ? std::optional(calibrated) : std::nullopt)
+                         .ok();
+      } else {
+        compatible = false;
+      }
+    }
     if (!compatible) {
-      require(still, "The saved calibration uses different camera dimensions");
+      require(still, "The saved calibration uses different camera dimensions or display orientation");
       return {{"calibration_still_version", 1}, {"available", false}, {"retryable", false}};
     }
   }

@@ -2102,7 +2102,13 @@ std::optional<StitchSourceSizes> HuginProject::ReadSourceImageSizes(const fs::pa
 }
 
 absl::Status HuginProject::CheckSavedRecordingGeometry(const fs::path& game, const YAML::Node& config) {
-  const auto calibrated = ReadSourceImageSizes(hm::game_storage::StateDirectory(game));
+  return CheckSavedRecordingGeometry(game, config, ReadSourceImageSizes(hm::game_storage::StateDirectory(game)));
+}
+
+absl::Status HuginProject::CheckSavedRecordingGeometry(
+    const fs::path& game,
+    const YAML::Node& config,
+    const std::optional<StitchSourceSizes>& calibrated) {
   const auto provenance_path = hm::game_storage::StateDirectory(game) / kStitchCanvasProvenanceArtifact;
   std::error_code error;
   const bool has_canvas = fs::exists(provenance_path, error);
