@@ -103,8 +103,10 @@ the smaller 16 MiB request bound must not reject a previously successful result.
 Saved calibration readers with `saved-calibration-source-geometry-v2` accept
 the ordered chapters for each camera in `runtime.calibration_geometry`. Set
 `runtime.calibration_geometry_version` to 2. Each entry carries its role, path
-and pinned identity. When both calibration PNG headers exist, the first entry
-for each camera also carries the saved dimensions. The reader applies Qt's
+and the shared inode, size, mtime and ctime. The compute reader checks these
+fields and pins its local device and descriptor. When both calibration PNG
+headers exist, the first entry for each camera also carries the saved dimensions.
+The reader applies Qt's
 display-orientation check to the pinned playlists and private canvas provenance.
 
 Qt/browser comparison coverage and the remaining workflow differences are tracked
