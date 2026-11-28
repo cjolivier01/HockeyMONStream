@@ -120,12 +120,17 @@ expect_release_state unknown "a successful call that did not answer the question
 # changelog. v0.1.5 is the real case: the tag is still on origin, the release
 # is not, and v0.1.6 opened its notes at a tag nobody can download.
 RELEASE_LISTING=$'v0.1.14\nv0.1.13\nv0.1.12\nv0.1.11\nv0.1.10\nv0.1.9\nv0.1.8\nv0.1.7\nv0.1.6\nv0.1.4\nv0.1.3\nv0.1.2\npretrained-assets-v1'
+# The stub reads the listing from a file rather than a variable: a prefix
+# assignment would put it in the environment, and the large case below is big
+# enough that every external awk and sort then fails to exec.
+notes_listing_file="$(mktemp "${TEST_TMPDIR:-/tmp}/publish-listing-XXXXXX")"
 expect_notes_start_tag() {
   local expected="$1" tag="$2" listing="$3" label="$4"
   local actual
+  printf '%s\n' "${listing}" > "${notes_listing_file}"
   actual="$(
-    eval "gh() { printf '%s\n' \"\${LISTING}\"; }"
-    LISTING="${listing}" previous_published_release_tag owner/repo "${tag}"
+    eval "gh() { cat ${notes_listing_file}; }"
+    previous_published_release_tag owner/repo "${tag}"
   )" || fail "${label}: the listing was reported as a failure"
   expect_equal "${actual}" "${expected}" "${label}"
 }
@@ -133,20 +138,45 @@ expect_notes_start_tag v0.1.14 v0.1.15 "${RELEASE_LISTING}" \
   "the next release starts at the newest published one"
 expect_notes_start_tag v0.1.4 v0.1.6 "${RELEASE_LISTING}" \
   "a tag whose release was deleted is skipped, not used as the baseline"
-expect_notes_start_tag v0.1.10 v0.1.11 $'v0.1.9\nv0.1.10' \
+# Target v0.2.0 rather than v0.1.11: a plain lexical sort happens to answer
+# v0.1.10 for v0.1.11 too, so that target would pass whether or not the
+# versions were ordered numerically.
+expect_notes_start_tag v0.1.10 v0.2.0 $'v0.1.9\nv0.1.10' \
   "versions are ordered numerically, not as text"
 expect_notes_start_tag v0.1.14 v0.2.0 "${RELEASE_LISTING}" \
   "a gap in the numbering does not reach past the newest release"
 expect_notes_start_tag v0.1.3 v0.1.4 "${RELEASE_LISTING}" \
   "a baseline is never a release above the tag being published"
 expect_notes_start_tag "" v0.1.0 "" \
-  "the first release has nothing to start from"
+  "no earlier release leaves nothing to start from"
 expect_notes_start_tag "" v0.1.0 "pretrained-assets-v1" \
   "an asset bundle is not a version to start from"
+# sort -V compares a zero-padded spelling equal to the plain one. Validating
+# after the sort let the padded spelling win the comparison and then be thrown
+# away, dropping v0.1.14 and republishing changes it already covered.
+expect_notes_start_tag v0.1.14 v0.1.15 $'v0.1.014\nv0.1.14\nv0.1.13' \
+  "a padded spelling does not displace the release it compares equal to"
 
-# Empty output means there is no earlier release and GitHub should be left to
-# generate from the beginning. A failed lookup has to be told apart from that,
-# or an outage silently publishes a changelog back to the first commit.
+# Stopping at the target instead of reading to the end SIGPIPEs sort when more
+# than a pipe buffer still sorts above it. The answer is still right, but
+# pipefail turns it into a failed lookup and the publisher falls back to
+# exactly the baseline this is meant to avoid. These have to be real versions
+# above v0.1.15, not junk: the filter ahead of sort drops anything else, and
+# then nothing is left to block on. expect_notes_start_tag fails the run on a
+# nonzero status, so the size is the whole point of this case.
+long_listing="$(
+  padding="$(printf '%0.s9' {1..200})"
+  for index in {1..3000}; do printf 'v9.0.%s%s\n' "${padding}" "${index}"; done
+  printf 'v0.1.14\nv0.1.13\n'
+)"
+expect_notes_start_tag v0.1.14 v0.1.15 "${long_listing}" \
+  "a listing larger than the pipe buffer is not reported as a failed lookup"
+rm -f "${notes_listing_file}"
+
+# Empty output means there is no earlier published release. A failed lookup has
+# to be told apart from that, because only one of the two is worth warning
+# about: GitHub's own baseline is right for a first release and wrong for a
+# release whose predecessor was deleted.
 if (
   eval 'gh() { echo "HTTP 503: unavailable" >&2; return 1; }'
   previous_published_release_tag owner/repo v0.1.15 >/dev/null 2>&1
@@ -154,8 +184,8 @@ if (
   fail "a failed release listing was reported as success"
 fi
 
-# A draft holds a tag name that may not exist yet, and --notes-start-tag
-# naming an unresolvable tag fails the release creation outright.
+# A draft holds a tag name that may not exist yet, and a baseline GitHub cannot
+# resolve is a validation error rather than something to fall back from.
 listing_args="$(
   eval 'gh() { printf "%s\n" "$*" >&2; }'
   previous_published_release_tag owner/repo v0.1.15 2>&1 >/dev/null
@@ -164,6 +194,34 @@ listing_args="$(
   || fail "the release listing does not exclude drafts: ${listing_args}"
 [[ "${listing_args}" == *"--repo owner/repo"* ]] \
   || fail "the release listing does not name the repository: ${listing_args}"
+
+# The notes are generated here rather than through gh's --notes-start-tag, so
+# that a baseline GitHub rejects costs the changelog instead of the publish.
+# The tag is already pushed and every package built by then.
+notes_body="$(
+  eval 'gh() { printf "## What'"'"'s Changed\n* a change\n"; }'
+  generated_release_notes owner/repo v0.1.15 v0.1.14
+)" || fail "generated notes were reported as a failure"
+expect_equal "${notes_body}" "$(printf "## What's Changed\n* a change")" \
+  "the generated changelog is returned verbatim"
+# The stub answers on stderr only, so the helper correctly reports no notes;
+# the arguments it asked for are what this checks.
+notes_args="$(
+  eval 'gh() { printf "%s\n" "$*" >&2; }'
+  generated_release_notes owner/repo v0.1.15 v0.1.14 2>&1 >/dev/null
+)" || true
+[[ "${notes_args}" == *"previous_tag_name=v0.1.14"* ]] \
+  || fail "the notes request does not name the baseline: ${notes_args}"
+[[ "${notes_args}" == *"tag_name=v0.1.15"* ]] \
+  || fail "the notes request does not name the release: ${notes_args}"
+for stub in 'echo "HTTP 422: no commits between" >&2; return 1' 'printf ""'; do
+  if (
+    eval "gh() { ${stub}; }"
+    generated_release_notes owner/repo v0.1.15 v0.1.14 >/dev/null 2>&1
+  ); then
+    fail "a changelog GitHub would not produce was reported as success: ${stub}"
+  fi
+done
 
 # Each message has to carry the command that clears the state it describes,
 # and the local-tag case has to show both commits: that is what separates a

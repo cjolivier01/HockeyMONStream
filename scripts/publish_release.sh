@@ -141,20 +141,44 @@ github_release_state() {
 previous_published_release_tag() {
   local repository="$1" tag="$2" published=""
   # --exclude-drafts is load-bearing: a draft is visible under a tag that may
-  # not exist yet, and --notes-start-tag naming a tag GitHub cannot resolve
-  # fails the release creation this is only trying to improve.
-  published="$(gh release list --repo "${repository}" --limit 200 --exclude-drafts \
+  # not exist yet, and a baseline GitHub cannot resolve is a validation error.
+  # The limit is a ceiling on this repository's whole release history rather
+  # than a window, because gh orders by creation time and the newest version
+  # is not always the newest release.
+  published="$(gh release list --repo "${repository}" --limit 1000 --exclude-drafts \
     --json tagName --jq '.[].tagName')" || return 1
-  # Sorting ${tag} in among the published ones and taking the entry before it
-  # keeps a release numbered above this one from becoming the baseline. Tags
-  # that are not strict vMAJOR.MINOR.PATCH, such as the pretrained-asset
-  # bundles, sort in but are never chosen.
+  # Discard everything that is not a strict vMAJOR.MINOR.PATCH before sorting,
+  # the same spelling the version above this is derived from. Filtering later
+  # would let a padded 'v0.1.014' compare equal to 'v0.1.14' under sort -V and
+  # survive as the spelling awk then throws away, losing the real baseline.
+  #
+  # Sorting ${tag} in among the rest and taking the entry before it keeps a
+  # release numbered above this one from becoming the baseline. awk reads to
+  # the end rather than exiting at the target: quitting early would SIGPIPE
+  # sort on a long listing, and pipefail would report that as a failed lookup.
   printf '%s\n%s\n' "${published}" "${tag}" \
-    | sort -V -u \
+    | awk '/^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/' \
+    | sort -V \
     | awk -v target="${tag}" '
-        $0 == target { exit }
-        /^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/ { previous = $0 }
+        $0 == target { reached = 1; next }
+        !reached { previous = $0 }
         END { if (previous != "") print previous }'
+}
+
+# The changelog section for ${tag} measured from ${start_tag}, or nonzero if
+# GitHub would not produce one.
+#
+# gh can do this through --notes-start-tag, but it turns that flag into a
+# separate generate-notes request and fails the whole create when the request
+# does: a baseline that has since been deleted is a validation error, not a
+# flake. By that point the tag is pushed and every package is built, so the
+# request is made here instead, where it can be given up on.
+generated_release_notes() {
+  local repository="$1" tag="$2" start_tag="$3" body=""
+  body="$(gh api -X POST "repos/${repository}/releases/generate-notes" \
+    -f tag_name="${tag}" -f previous_tag_name="${start_tag}" --jq '.body')" || return 1
+  [[ -n "${body}" ]] || return 1
+  printf '%s\n' "${body}"
 }
 
 # Set while a release tag exists locally but has not reached the remote yet.
@@ -756,13 +780,23 @@ if publishing windows && [[ -n "${WINDOWS_SIGNING_CA_FILE:-}" ]]; then
   release_notes+=$'\n\n'
   release_notes+="${private_release_warning}"
 fi
-# Every package is built and the tag is pushed by now, so a listing that did
-# not answer is not worth failing the publish over: say so and let GitHub pick,
-# which is what this run would have done anyway.
-notes_start_args=()
+# Every package is built and the tag is pushed by now, so nothing below may
+# fail the publish. Each step that does not answer falls back to --generate-
+# notes, which is the baseline this run would have used before: wrong for a
+# release deleted without its tag, but never worse than that.
+notes_args=(--generate-notes --notes "${release_notes}")
 if notes_start_tag="$(previous_published_release_tag "${repository}" "${release_tag}")"; then
   if [[ -n "${notes_start_tag}" ]]; then
-    notes_start_args=(--notes-start-tag "${notes_start_tag}")
+    if generated_notes="$(generated_release_notes \
+      "${repository}" "${release_tag}" "${notes_start_tag}")"; then
+      # GitHub joins --notes and the notes it generates with a blank line;
+      # keep that spelling so bodies read the same either way.
+      notes_args=(--notes "${release_notes}"$'\n\n'"${generated_notes}")
+    else
+      echo "WARNING: ${repository} would not generate notes starting at ${notes_start_tag}." >&2
+      echo "Letting GitHub choose instead. Check that ${release_tag}'s notes start at the" >&2
+      echo "previous release and not at an orphaned tag, and edit them if they do not." >&2
+    fi
   fi
 else
   echo "WARNING: could not list ${repository}'s releases. GitHub will choose the" >&2
@@ -771,8 +805,7 @@ else
   echo "release, and edit them if they do not." >&2
 fi
 if ! gh release create "${release_tag}" "${release_assets[@]}" \
-    --repo "${repository}" --verify-tag --generate-notes "${notes_start_args[@]}" \
-    --notes "${release_notes}" \
+    --repo "${repository}" --verify-tag "${notes_args[@]}" \
     --title "HockeyMONStream ${release_tag} — multi-camera sports video"; then
   echo "ERROR: tag ${release_tag} was pushed, but GitHub release publication failed." >&2
   echo "After inspecting the failure, retry publication or run:" >&2
