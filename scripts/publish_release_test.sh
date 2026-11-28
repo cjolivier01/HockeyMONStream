@@ -115,6 +115,56 @@ expect_release_state draft "a draft reported alongside stderr output" \
 expect_release_state unknown "a successful call that did not answer the question" \
   'echo "null"'
 
+# --generate-notes on its own starts the changelog at the previous tag, so a
+# release deleted without its tag drops that tag's commits out of every later
+# changelog. v0.1.5 is the real case: the tag is still on origin, the release
+# is not, and v0.1.6 opened its notes at a tag nobody can download.
+RELEASE_LISTING=$'v0.1.14\nv0.1.13\nv0.1.12\nv0.1.11\nv0.1.10\nv0.1.9\nv0.1.8\nv0.1.7\nv0.1.6\nv0.1.4\nv0.1.3\nv0.1.2\npretrained-assets-v1'
+expect_notes_start_tag() {
+  local expected="$1" tag="$2" listing="$3" label="$4"
+  local actual
+  actual="$(
+    eval "gh() { printf '%s\n' \"\${LISTING}\"; }"
+    LISTING="${listing}" previous_published_release_tag owner/repo "${tag}"
+  )" || fail "${label}: the listing was reported as a failure"
+  expect_equal "${actual}" "${expected}" "${label}"
+}
+expect_notes_start_tag v0.1.14 v0.1.15 "${RELEASE_LISTING}" \
+  "the next release starts at the newest published one"
+expect_notes_start_tag v0.1.4 v0.1.6 "${RELEASE_LISTING}" \
+  "a tag whose release was deleted is skipped, not used as the baseline"
+expect_notes_start_tag v0.1.10 v0.1.11 $'v0.1.9\nv0.1.10' \
+  "versions are ordered numerically, not as text"
+expect_notes_start_tag v0.1.14 v0.2.0 "${RELEASE_LISTING}" \
+  "a gap in the numbering does not reach past the newest release"
+expect_notes_start_tag v0.1.3 v0.1.4 "${RELEASE_LISTING}" \
+  "a baseline is never a release above the tag being published"
+expect_notes_start_tag "" v0.1.0 "" \
+  "the first release has nothing to start from"
+expect_notes_start_tag "" v0.1.0 "pretrained-assets-v1" \
+  "an asset bundle is not a version to start from"
+
+# Empty output means there is no earlier release and GitHub should be left to
+# generate from the beginning. A failed lookup has to be told apart from that,
+# or an outage silently publishes a changelog back to the first commit.
+if (
+  eval 'gh() { echo "HTTP 503: unavailable" >&2; return 1; }'
+  previous_published_release_tag owner/repo v0.1.15 >/dev/null 2>&1
+); then
+  fail "a failed release listing was reported as success"
+fi
+
+# A draft holds a tag name that may not exist yet, and --notes-start-tag
+# naming an unresolvable tag fails the release creation outright.
+listing_args="$(
+  eval 'gh() { printf "%s\n" "$*" >&2; }'
+  previous_published_release_tag owner/repo v0.1.15 2>&1 >/dev/null
+)"
+[[ "${listing_args}" == *"--exclude-drafts"* ]] \
+  || fail "the release listing does not exclude drafts: ${listing_args}"
+[[ "${listing_args}" == *"--repo owner/repo"* ]] \
+  || fail "the release listing does not name the repository: ${listing_args}"
+
 # Each message has to carry the command that clears the state it describes,
 # and the local-tag case has to show both commits: that is what separates a
 # leftover from a tag someone created on purpose.

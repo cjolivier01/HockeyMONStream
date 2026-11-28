@@ -129,6 +129,34 @@ github_release_state() {
   fi
 }
 
+# The newest published release below ${tag}, to start the generated changelog
+# at. Empty output means there is no earlier release; a nonzero status means
+# the listing failed, and the caller must not read that as the same thing.
+#
+# Left alone, --generate-notes starts the notes at the previous *tag* rather
+# than the previous release. Deleting a release from the web UI leaves its tag
+# behind, as happened to v0.1.5 here, and the next release then starts its
+# changelog at a tag nothing was ever published for: the commits that tag
+# covers are listed in no release at all.
+previous_published_release_tag() {
+  local repository="$1" tag="$2" published=""
+  # --exclude-drafts is load-bearing: a draft is visible under a tag that may
+  # not exist yet, and --notes-start-tag naming a tag GitHub cannot resolve
+  # fails the release creation this is only trying to improve.
+  published="$(gh release list --repo "${repository}" --limit 200 --exclude-drafts \
+    --json tagName --jq '.[].tagName')" || return 1
+  # Sorting ${tag} in among the published ones and taking the entry before it
+  # keeps a release numbered above this one from becoming the baseline. Tags
+  # that are not strict vMAJOR.MINOR.PATCH, such as the pretrained-asset
+  # bundles, sort in but are never chosen.
+  printf '%s\n%s\n' "${published}" "${tag}" \
+    | sort -V -u \
+    | awk -v target="${tag}" '
+        $0 == target { exit }
+        /^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/ { previous = $0 }
+        END { if (previous != "") print previous }'
+}
+
 # Set while a release tag exists locally but has not reached the remote yet.
 unpushed_release_tag=""
 unpushed_release_tag_object=""
@@ -728,8 +756,23 @@ if publishing windows && [[ -n "${WINDOWS_SIGNING_CA_FILE:-}" ]]; then
   release_notes+=$'\n\n'
   release_notes+="${private_release_warning}"
 fi
+# Every package is built and the tag is pushed by now, so a listing that did
+# not answer is not worth failing the publish over: say so and let GitHub pick,
+# which is what this run would have done anyway.
+notes_start_args=()
+if notes_start_tag="$(previous_published_release_tag "${repository}" "${release_tag}")"; then
+  if [[ -n "${notes_start_tag}" ]]; then
+    notes_start_args=(--notes-start-tag "${notes_start_tag}")
+  fi
+else
+  echo "WARNING: could not list ${repository}'s releases. GitHub will choose the" >&2
+  echo "changelog baseline itself, which is the previous tag even when no release was" >&2
+  echo "published for it. Check that ${release_tag}'s notes start at the previous" >&2
+  echo "release, and edit them if they do not." >&2
+fi
 if ! gh release create "${release_tag}" "${release_assets[@]}" \
-    --repo "${repository}" --verify-tag --generate-notes --notes "${release_notes}" \
+    --repo "${repository}" --verify-tag --generate-notes "${notes_start_args[@]}" \
+    --notes "${release_notes}" \
     --title "HockeyMONStream ${release_tag} — multi-camera sports video"; then
   echo "ERROR: tag ${release_tag} was pushed, but GitHub release publication failed." >&2
   echo "After inspecting the failure, retry publication or run:" >&2
