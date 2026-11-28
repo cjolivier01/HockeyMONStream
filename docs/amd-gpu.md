@@ -140,6 +140,15 @@ Install a ROCm SDK compatible with the GPU, plus the repository's ordinary
 OpenCV, GStreamer, OpenGL, and C++ development dependencies. Building the
 private patched GStreamer VA runtime also requires `patchelf`.
 
+MIGraphX is packaged separately from the HIP runtime, and some distributions
+ship ROCm without it. The shared kernels do not need it, so `make amd-kernels`
+and `make test-amd-kernels` still work on such an SDK. Everything that runs
+inference does need it: `make perf-rocm`, `make test-amd-inference` and
+`make test-amd-driver-interop`. Those fail during analysis naming the missing
+`lib/libmigraphx_c.so` and `include/migraphx/migraphx.hpp`, rather than at link
+time, so install the MIGraphX runtime and development packages for that ROCm
+release or point `--repo_env=ROCM_PATH` at an installation that has them.
+
 ```sh
 make amd-kernels
 make test-amd-kernels
