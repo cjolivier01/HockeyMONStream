@@ -122,14 +122,16 @@ expect_release_state unknown "a successful call that did not answer the question
 RELEASE_LISTING=$'v0.1.14\nv0.1.13\nv0.1.12\nv0.1.11\nv0.1.10\nv0.1.9\nv0.1.8\nv0.1.7\nv0.1.6\nv0.1.4\nv0.1.3\nv0.1.2\npretrained-assets-v1'
 # The stub reads the listing from a file rather than a variable: a prefix
 # assignment would put it in the environment, and the large case below is big
-# enough that every external awk and sort then fails to exec.
+# enough that every external awk and sort then fails to exec. It is defined
+# directly rather than through eval so a path containing a space still names
+# one file.
 notes_listing_file="$(mktemp "${TEST_TMPDIR:-/tmp}/publish-listing-XXXXXX")"
 expect_notes_start_tag() {
   local expected="$1" tag="$2" listing="$3" label="$4"
   local actual
   printf '%s\n' "${listing}" > "${notes_listing_file}"
   actual="$(
-    eval "gh() { cat ${notes_listing_file}; }"
+    gh() { cat "${notes_listing_file}"; }
     previous_published_release_tag owner/repo "${tag}"
   )" || fail "${label}: the listing was reported as a failure"
   expect_equal "${actual}" "${expected}" "${label}"
@@ -185,14 +187,18 @@ if (
 fi
 
 # A draft holds a tag name that may not exist yet, and a baseline GitHub cannot
-# resolve is a validation error rather than something to fall back from.
+# resolve is a validation error rather than something to fall back from. The
+# listing is paginated because gh orders releases by creation time, so any cap
+# is a window on recent releases rather than on the version history.
 listing_args="$(
   eval 'gh() { printf "%s\n" "$*" >&2; }'
   previous_published_release_tag owner/repo v0.1.15 2>&1 >/dev/null
 )"
-[[ "${listing_args}" == *"--exclude-drafts"* ]] \
+[[ "${listing_args}" == *"select(.draft | not)"* ]] \
   || fail "the release listing does not exclude drafts: ${listing_args}"
-[[ "${listing_args}" == *"--repo owner/repo"* ]] \
+[[ "${listing_args}" == *"--paginate"* ]] \
+  || fail "the release listing is capped instead of paginated: ${listing_args}"
+[[ "${listing_args}" == *"repos/owner/repo/releases"* ]] \
   || fail "the release listing does not name the repository: ${listing_args}"
 
 # The notes are generated here rather than through gh's --notes-start-tag, so
@@ -222,6 +228,92 @@ for stub in 'echo "HTTP 422: no commits between" >&2; return 1' 'printf ""'; do
     fail "a changelog GitHub would not produce was reported as success: ${stub}"
   fi
 done
+
+# The body always reaches gh through a file. A changelog spanning several
+# deleted releases does not fit in one argument, and the E2BIG would land
+# after the tag is pushed and every package is built.
+notes_body_file="$(mktemp "${TEST_TMPDIR:-/tmp}/publish-body-XXXXXX")"
+PREAMBLE="$(printf 'Product blurb.\n\n[Overview](https://example.invalid/)')"
+CHANGELOG="$(printf "## What's Changed\n* a change by @someone in #1")"
+# $1 is the release listing gh answers with, $2 the generated changelog, or
+# "fail" from either to make that request report an error.
+expect_notes_arguments() {
+  # Prefixed names: bash scopes dynamically, and release_notes_arguments has
+  # locals of its own called listing and changelog that would shadow these
+  # inside the stub.
+  local stub_listing="$1" stub_changelog="$2" expected_args="$3" expected_body="$4" label="$5"
+  local actual_args="" actual_body="" warnings=""
+  : > "${notes_body_file}"
+  local warnings_file
+  warnings_file="$(mktemp "${TEST_TMPDIR:-/tmp}/publish-warn-XXXXXX")"
+  actual_args="$(
+    # Plain ifs, not '[[ ]] && return': a false test ends the AND-list with
+    # status 1, and errexit then fails the stub itself.
+    gh() {
+      if [[ "$1" == "api" && "$2" == "-X" ]]; then
+        if [[ "${stub_changelog}" == "fail" ]]; then return 1; fi
+        printf '%s\n' "${stub_changelog}"
+      else
+        if [[ "${stub_listing}" == "fail" ]]; then return 1; fi
+        printf '%s\n' "${stub_listing}"
+      fi
+    }
+    # Redirected here rather than on the assignment: expansion happens before
+    # a redirection on the assignment applies, so the warnings would escape to
+    # the test's own stderr and every fallback would look silent.
+    release_notes_arguments owner/repo v0.1.15 "${PREAMBLE}" "${notes_body_file}" v0.1.14 \
+      2>"${warnings_file}"
+  )" || fail "${label}: writing the body was reported as a failure"
+  warnings="$(cat "${warnings_file}")"
+  rm -f "${warnings_file}"
+  actual_args="$(printf '%s' "${actual_args}" | tr '\n' ' ')"
+  expect_equal "${actual_args}" "${expected_args}" "${label}: arguments"
+  actual_body="$(cat "${notes_body_file}")"
+  expect_equal "${actual_body}" "${expected_body}" "${label}: body"
+  # Silence is only correct when nothing was lost; every fallback has to say
+  # the changelog may have started at an orphaned tag.
+  if [[ "${expected_args}" == *"--generate-notes"* && -z "${warnings}" ]]; then
+    fail "${label}: fell back to GitHub's baseline without warning"
+  fi
+  if [[ "${expected_args}" != *"--generate-notes"* && -n "${warnings}" ]]; then
+    fail "${label}: warned about a changelog it generated correctly: ${warnings}"
+  fi
+}
+expect_notes_arguments "${RELEASE_LISTING}" "${CHANGELOG}" \
+  "--notes-file ${notes_body_file}" "$(printf '%s\n\n%s' "${PREAMBLE}" "${CHANGELOG}")" \
+  "a resolved baseline puts preamble, blank line and changelog in the file"
+expect_notes_arguments fail "${CHANGELOG}" \
+  "--generate-notes --notes-file ${notes_body_file}" "${PREAMBLE}" \
+  "a failed listing falls back with the preamble alone"
+expect_notes_arguments "${RELEASE_LISTING}" fail \
+  "--generate-notes --notes-file ${notes_body_file}" "${PREAMBLE}" \
+  "a refused changelog falls back with the preamble alone"
+# The case this whole change exists for, taken to its limit: every earlier
+# release deleted, their tags still on origin. Nothing can be resolved, so the
+# fallback is all that is left -- but it must not be silent.
+expect_notes_arguments "" "${CHANGELOG}" \
+  "--generate-notes --notes-file ${notes_body_file}" "${PREAMBLE}" \
+  "no published release below the tag still warns when origin has earlier ones"
+
+# A repository publishing its first release has nothing to lose and nothing to
+# say about it. ${newest_tag} empty is what separates it from the case above.
+first_release_warnings="$(
+  gh() { printf '\n'; }
+  release_notes_arguments owner/repo v0.1.0 "${PREAMBLE}" "${notes_body_file}" "" 2>&1 >/dev/null
+)"
+[[ -z "${first_release_warnings}" ]] \
+  || fail "a repository's first release warned about a baseline: ${first_release_warnings}"
+
+# An unwritable body file is the one thing this reports as a failure: the
+# caller cannot publish an empty release body.
+if (
+  gh() { printf '%s\n' "${RELEASE_LISTING}"; }
+  release_notes_arguments owner/repo v0.1.15 "${PREAMBLE}" \
+    "${notes_body_file}/not-a-directory/body.md" v0.1.14 >/dev/null 2>&1
+); then
+  fail "an unwritable release body was reported as success"
+fi
+rm -f "${notes_body_file}"
 
 # Each message has to carry the command that clears the state it describes,
 # and the local-tag case has to show both commits: that is what separates a

@@ -140,13 +140,14 @@ github_release_state() {
 # covers are listed in no release at all.
 previous_published_release_tag() {
   local repository="$1" tag="$2" published=""
-  # --exclude-drafts is load-bearing: a draft is visible under a tag that may
+  # Paginated rather than 'gh release list --limit N': that orders by creation
+  # time, so any cap is a window on recent releases and not on the version
+  # history, and the newest version is not always the newest release.
+  #
+  # Skipping drafts is load-bearing. A draft is visible under a tag that may
   # not exist yet, and a baseline GitHub cannot resolve is a validation error.
-  # The limit is a ceiling on this repository's whole release history rather
-  # than a window, because gh orders by creation time and the newest version
-  # is not always the newest release.
-  published="$(gh release list --repo "${repository}" --limit 1000 --exclude-drafts \
-    --json tagName --jq '.[].tagName')" || return 1
+  published="$(gh api --paginate "repos/${repository}/releases" \
+    --jq '.[] | select(.draft | not) | .tag_name')" || return 1
   # Discard everything that is not a strict vMAJOR.MINOR.PATCH before sorting,
   # the same spelling the version above this is derived from. Filtering later
   # would let a padded 'v0.1.014' compare equal to 'v0.1.14' under sort -V and
@@ -179,6 +180,48 @@ generated_release_notes() {
     -f tag_name="${tag}" -f previous_tag_name="${start_tag}" --jq '.body')" || return 1
   [[ -n "${body}" ]] || return 1
   printf '%s\n' "${body}"
+}
+
+# Writes ${tag}'s release body to ${body_file} and prints the gh arguments
+# that carry it, one per line. Nonzero only when that file cannot be written.
+#
+# The body always goes through a file. A changelog spanning several releases
+# does not fit in one argument, and the resulting E2BIG would land after the
+# tag is pushed and every package is built, which is the one thing this is
+# not allowed to risk. Every step that cannot answer falls back to
+# --generate-notes and says so: that is the baseline this script used before,
+# wrong only for a release deleted without its tag.
+#
+# ${newest_tag} is origin's highest version tag, and separates a repository
+# publishing its first release from one whose earlier releases were all
+# deleted. Only the second is worth a warning.
+release_notes_arguments() {
+  local repository="$1" tag="$2" preamble="$3" body_file="$4" newest_tag="$5"
+  local start_tag="" changelog=""
+  if ! start_tag="$(previous_published_release_tag "${repository}" "${tag}")"; then
+    echo "WARNING: could not list ${repository}'s releases, so GitHub will pick the" >&2
+    echo "changelog baseline. It may start at a tag no release was published for." >&2
+    echo "Check ${tag}'s notes and edit them if it did." >&2
+  elif [[ -z "${start_tag}" ]]; then
+    if [[ -n "${newest_tag}" ]]; then
+      echo "WARNING: ${repository} has no published release below ${tag}, but origin has" >&2
+      echo "${newest_tag}. GitHub may start the changelog at a tag nothing was published" >&2
+      echo "for. Check ${tag}'s notes and edit them if it did." >&2
+    fi
+  elif ! changelog="$(generated_release_notes "${repository}" "${tag}" "${start_tag}")"; then
+    echo "WARNING: ${repository} would not generate notes starting at ${start_tag}, so" >&2
+    echo "GitHub will pick the baseline. It may start at a tag no release was published" >&2
+    echo "for. Check ${tag}'s notes and edit them if it did." >&2
+  else
+    # GitHub separates the supplied notes from the ones it generates with a
+    # blank line, and ends neither with a newline. Spell it the same way so
+    # bodies read identically whichever path produced them.
+    printf '%s\n\n%s' "${preamble}" "${changelog}" > "${body_file}" || return 1
+    printf '%s\n' --notes-file "${body_file}"
+    return 0
+  fi
+  printf '%s' "${preamble}" > "${body_file}" || return 1
+  printf '%s\n' --generate-notes --notes-file "${body_file}"
 }
 
 # Set while a release tag exists locally but has not reached the remote yet.
@@ -780,30 +823,18 @@ if publishing windows && [[ -n "${WINDOWS_SIGNING_CA_FILE:-}" ]]; then
   release_notes+=$'\n\n'
   release_notes+="${private_release_warning}"
 fi
-# Every package is built and the tag is pushed by now, so nothing below may
-# fail the publish. Each step that does not answer falls back to --generate-
-# notes, which is the baseline this run would have used before: wrong for a
-# release deleted without its tag, but never worse than that.
-notes_args=(--generate-notes --notes "${release_notes}")
-if notes_start_tag="$(previous_published_release_tag "${repository}" "${release_tag}")"; then
-  if [[ -n "${notes_start_tag}" ]]; then
-    if generated_notes="$(generated_release_notes \
-      "${repository}" "${release_tag}" "${notes_start_tag}")"; then
-      # GitHub joins --notes and the notes it generates with a blank line;
-      # keep that spelling so bodies read the same either way.
-      notes_args=(--notes "${release_notes}"$'\n\n'"${generated_notes}")
-    else
-      echo "WARNING: ${repository} would not generate notes starting at ${notes_start_tag}." >&2
-      echo "Letting GitHub choose instead. Check that ${release_tag}'s notes start at the" >&2
-      echo "previous release and not at an orphaned tag, and edit them if they do not." >&2
-    fi
-  fi
-else
-  echo "WARNING: could not list ${repository}'s releases. GitHub will choose the" >&2
-  echo "changelog baseline itself, which is the previous tag even when no release was" >&2
-  echo "published for it. Check that ${release_tag}'s notes start at the previous" >&2
-  echo "release, and edit them if they do not." >&2
+# The body lives beside the staged packages: this directory is already this
+# release's own, and leaving the exact published text in it is worth more than
+# cleaning up a few kilobytes.
+release_body_file="${release_dir}/release-notes.md"
+if ! notes_argument_lines="$(release_notes_arguments "${repository}" "${release_tag}" \
+  "${release_notes}" "${release_body_file}" "${latest_tag}")"; then
+  echo "ERROR: could not write the release body to ${release_body_file}." >&2
+  echo "The tag is pushed and the packages are staged; fix the path and retry" >&2
+  echo "publication, or run: make delete-release RELEASE_TAG=${release_tag}" >&2
+  exit 1
 fi
+mapfile -t notes_args <<< "${notes_argument_lines}"
 if ! gh release create "${release_tag}" "${release_assets[@]}" \
     --repo "${repository}" --verify-tag "${notes_args[@]}" \
     --title "HockeyMONStream ${release_tag} — multi-camera sports video"; then
