@@ -15,9 +15,11 @@ to, and the notice a changed copy carries.
     scripts/sync_deepstream_sources.py --verify BUILT --copy src/utils/nvstreammux=backend
 
 --check compares the tree with the manifest and needs nothing else. It also
-reads the directory's BUILD.bazel: the definition lists in that file and the
-patches it names must be the ones the manifest lists, no more and no fewer.
-It cannot see what a rule's command does; --verify covers that. With
+reads the directory's BUILD.bazel, the .bzl file that loads, and the installed
+SDK's build file, buildfiles/third_party/deepstream.BUILD, which is the NVIDIA
+build's side: the definition lists in them and the patches they name must be
+the ones the manifest lists, no more and no fewer. It cannot see what a rule's
+command does; --verify covers that. With
 --upstream, every file the manifest lists is read from that checkout at the
 pinned commit and written here, and the manifest's hashes are rewritten.
 --compare reads the same files from a checkout and writes nothing: it fails
@@ -26,12 +28,15 @@ an installed SDK of the pinned version, whose `sources` directory is the same
 text under other paths; an SDK of another version is reported and not compared.
 
 --apply is what the build runs. It copies each pinned directory given with
---copy under OUT, applies the manifest's patches to the copies in the
-manifest's order, each only if it has the recorded hash and with no fuzz, and
-writes the manifest's notice into the first line of every copy a patch
-changed. The patches are read from the manifest and from nowhere else. The
-files are patched under their pinned names in a scratch directory, and the
-copies reach OUT only when all of that has worked.
+--copy, and each pinned file given with --file, under OUT, applies the
+manifest's patches to the copies in the manifest's order, each only if it has
+the recorded hash and with no fuzz, and writes the manifest's notice into the
+first line of every copy a patch changed. The patches are read from the
+manifest and from nowhere else. The files are patched under their pinned
+names in a scratch directory, and the copies reach OUT only when all of that
+has worked. The NVIDIA build runs the same step on the installed SDK's files:
+--from names where a pinned directory's files are read from instead, and
+--shared-only leaves out the patches that are for the pin's copy alone.
 --verify BUILT does the same into a scratch directory and compares: the copies
 a build produced must be exactly those, so a build that also does something
 else to them fails.
@@ -72,8 +77,32 @@ DEFINITION_LISTS = ("_DEFINITIONS", "_RENAMES")
 # A definition or an undefinition inside any flag, `-Wp,-DX` included; the
 # bare flag, which the accepted comprehension spells; and a forced include,
 # which can define anything.
-DEFINITION_FLAG = re.compile(r"(?<![A-Za-z0-9_])-[DU](?=[A-Za-z_])")
+# A definition or a forced include written into a string, in the spellings a
+# compiler takes: joined, spaced, with two dashes, or handed to the
+# preprocessor. This is a second net; the first is that compiler options are
+# written only where the check reads them, each one of a few it knows.
+DEFINITION_FLAG = re.compile(
+    r"(?<![A-Za-z0-9_-])-(?:[DU]\s*(?=[A-Za-z_])|include|imacros|-define-macro|-undefine-macro|-include|-imacros|Wp,|Xpreprocessor|Xclang)"
+)
 BARE_FLAGS = ("-D", "-U", "-include", "-imacros")
+# The compiler options these build files may pass, in full. None of them can
+# define a name or bring in a file.
+COMPILER_OPTION = re.compile(r"-(?:fPIC|w|std=[a-z0-9+]+|Wno-(?:error=)?[a-z-]+)")
+# Attributes that carry compiler options, and the lists that hold them.
+OPTION_ATTRIBUTES = ("copts", "cxxopts", "conlyopts", "nocopts")
+# An attribute that switches on options of the toolchain's own.
+SWITCHING_ATTRIBUTES = ("features",)
+# The rules whose attributes the check reads. A rule the build comes to use
+# beside them is added here.
+RULES = ("cc_library", "cc_binary", "cc_test")
+OPTION_LISTS = ("_COPTS",)
+# Attributes that set definitions. As strings they could only be keys of a
+# dictionary unpacked into a rule, where no keyword shows.
+DEFINING_ATTRIBUTES = ("defines", "local_defines")
+# NVIDIA's recipe for the mux and the demux, from the repository's root, and
+# the name it has for this repository (WORKSPACE.bazel: a local_repository of ".").
+SDK_BUILD = "buildfiles/third_party/deepstream.BUILD"
+THIS_REPOSITORY = "@gst_plugin_dev"
 # A string that names a patch, whatever it is called.
 PATCH_NAME = re.compile(r"\.(patch|diff)\b")
 PATCH_LABEL = re.compile(r"[\w/:.@-]+\.(patch|diff)")
@@ -160,77 +189,245 @@ def is_definition_flags(node, lists):
     )
 
 
-def build_changes(directory):
-    """The definitions BUILD.bazel sets and the patches it names, and what keeps the check from seeing more.
+def unknown_options(where, value, lists, options, plain=False, read=None):
+    """Problems with the compiler options under `value`: each must be one the check knows.
 
-    The file is read as syntax, not as text, so quoting and layout do not
-    matter. Definitions live in lists whose names end in _DEFINITIONS or
-    _RENAMES, each assigned once as a plain list and used in one of two ways:
-    as a target's `defines`, or in `["-D" + name for name in LIST]`. Anything
-    else that could set a definition or apply a patch without the manifest
-    knowing is refused: a list changed after it is assigned or used another
-    way, a definition flag or a forced include written out, a patch named
-    inside a longer string, a loaded macro.
+    An attribute's value is lists written out, lists named *_COPTS and the
+    comprehension that turns a definition list into flags, joined with `+`.
+    A *_COPTS list itself (`plain`) is one list written out. Each place a
+    *_COPTS list is named in an attribute is noted in `read`.
+    """
+    if isinstance(value, ast.List):
+        return [
+            f"{where} line {item.lineno}: a compiler option the check does not know"
+            for item in value.elts
+            if not (isinstance(item, ast.Constant) and isinstance(item.value, str) and COMPILER_OPTION.fullmatch(item.value))
+        ]
+    if not plain:
+        if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
+            return unknown_options(where, value.left, lists, options, read=read) + unknown_options(where, value.right, lists, options, read=read)
+        if isinstance(value, ast.Name) and value.id in options:
+            if read is not None:
+                read.add(id(value))
+            return []
+        if isinstance(value, ast.ListComp) and is_definition_flags(value, lists):
+            return []
+    return [f"{where} line {value.lineno}: compiler options put together in a way the check does not follow"]
+
+
+def is_rule(function):
+    """Whether a call's function is one of RULES, by its own name or as a macro calls it, `native.NAME`."""
+    if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name) and function.value.id == "native":
+        return function.attr in RULES
+    return isinstance(function, ast.Name) and function.id in RULES
+
+
+def loaded_files(directory, tree, problems):
+    """The .bzl files of this repository that BUILD.bazel loads, with their labels."""
+    root = directory.parent.parent
+    found = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load"):
+            continue
+        label = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
+        file = root / label[2:].replace(":", "/") if isinstance(label, str) and label.startswith("//") else None
+        if file is not None and file.suffix == ".bzl" and file.is_file():
+            found.append((label, file))
+        else:
+            problems.append(f"BUILD.bazel line {node.lineno}: a loaded macro can apply what the check cannot see")
+    return found
+
+
+def build_changes(directory):
+    """The definitions the build sets and the patches it names, and what keeps the check from seeing more.
+
+    BUILD.bazel is read as syntax, not as text, so quoting and layout do not
+    matter. So is each .bzl file of this repository it loads, and so is the
+    installed SDK's build file, which is the NVIDIA build's side and may load
+    only what BUILD.bazel loads, under this repository's name. Definitions
+    live in lists whose names end in _DEFINITIONS or _RENAMES, each assigned
+    once, at the top of a file, as a plain list, and used in one of two ways:
+    as a target's `defines`, or in `["-D" + name for name in LIST]`. Compiler
+    options are written only in lists whose names end in _COPTS and in the
+    option attributes, put together with `+`, and each is one the check
+    knows. Anything else that could set a definition or apply a patch without
+    the manifest knowing is refused: a list bound anywhere else or used
+    another way, a load that renames what it loads, a definition or a forced
+    include written out, an option the check does not know, a defining or an
+    option attribute named as a string, a patch named inside a longer string
+    or under another repository, a load that cannot be followed.
 
     This holds the lists and the patch inputs to the manifest. It cannot see
     what a rule's command does; the copies a build produces are compared with
     what the manifest says by --verify.
     """
+    problems, trees = [], []
     try:
-        tree = ast.parse((directory / "BUILD.bazel").read_text())
+        trees.append(("BUILD.bazel", ast.parse((directory / "BUILD.bazel").read_text())))
     except SyntaxError as error:
         return set(), set(), [f"BUILD.bazel cannot be read, at line {error.lineno}: the check cannot hold it to the manifest"]
-    problems, lists = [], {}
-    for node in tree.body:
-        if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id.endswith(DEFINITION_LISTS):
-            problems.append(f"BUILD.bazel line {node.lineno}: {node.target.id} is changed after it is assigned")
-        if not (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)):
-            continue
-        name = node.targets[0].id
-        if not name.endswith(DEFINITION_LISTS):
-            continue
+    loaded = loaded_files(directory, trees[0][1], problems)
+    for label, file in loaded:
         try:
-            value = ast.literal_eval(node.value)
-        except (ValueError, SyntaxError):
-            value = None
-        if name in lists:
-            problems.append(f"BUILD.bazel line {node.lineno}: {name} is assigned twice")
-        elif isinstance(value, list) and all(isinstance(item, str) for item in value):
-            lists[name] = value
+            tree = ast.parse(file.read_text())
+        except SyntaxError as error:
+            problems.append(f"{label} cannot be read, at line {error.lineno}: the check cannot hold it to the manifest")
+            continue
+        trees.append((label, tree))
+        # What a loaded file loads in turn is not followed.
+        problems += [
+            f"{label} line {node.lineno}: a loaded macro can apply what the check cannot see"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load"
+        ]
+    # The installed SDK's build file is the NVIDIA build's side of the same
+    # recipe, held to the same rules. It may load what the pin's build file
+    # loads, by the name it has for this repository, and nothing else.
+    sdk = directory.parent.parent / SDK_BUILD
+    if loaded and not sdk.is_file():
+        problems.append(f"{SDK_BUILD} is not there: it shares what BUILD.bazel loads, and is held to the manifest with it")
+    if sdk.is_file():
+        try:
+            tree = ast.parse(sdk.read_text())
+        except SyntaxError as error:
+            problems.append(f"{SDK_BUILD} cannot be read, at line {error.lineno}: the check cannot hold it to the manifest")
         else:
-            problems.append(f"BUILD.bazel line {node.lineno}: {name} is not a plain list of definitions")
-    # The two uses of a list the check follows, by the node that names the list.
-    followed, accepted, applied = set(), set(), set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ListComp) and is_definition_flags(node, lists):
-            accepted.add(id(node.elt.left))
-            followed.add(id(node.generators[0].iter))
-            applied.add(node.generators[0].iter.id)
-        elif isinstance(node, ast.keyword) and node.arg in ("defines", "local_defines"):
-            if isinstance(node.value, ast.Name) and node.value.id in lists:
-                followed.add(id(node.value))
-                applied.add(node.value.id)
-            else:
-                problems.append(f"BUILD.bazel line {node.value.lineno}: `{node.arg}` is not one of the definition lists")
-    patches = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load":
-            problems.append(f"BUILD.bazel line {node.lineno}: a loaded macro can apply what the check cannot see")
-        elif isinstance(node, ast.Name) and node.id in lists and isinstance(node.ctx, ast.Load) and id(node) not in followed:
-            problems.append(f"BUILD.bazel line {node.lineno}: {node.id} is used in a way the check does not follow")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            written_out = DEFINITION_FLAG.search(node.value) or (node.value in BARE_FLAGS and id(node) not in accepted)
-            if written_out:
-                problems.append(f"BUILD.bazel line {node.lineno}: a definition flag outside the definition lists")
-            if not PATCH_NAME.search(node.value):
+            trees.append((SDK_BUILD, tree))
+            shared = {THIS_REPOSITORY + label for label, _ in loaded}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load":
+                    label = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
+                    if label not in shared:
+                        problems.append(f"{SDK_BUILD} line {node.lineno}: a loaded macro can apply what the check cannot see")
+    lists = {}
+    for where, tree in trees:
+        top = {id(node.targets[0]) for node in tree.body if isinstance(node, ast.Assign) and len(node.targets) == 1}
+        augmented = {id(node.target) for node in ast.walk(tree) if isinstance(node, ast.AugAssign)}
+        for node in ast.walk(tree):
+            # A list is bound once, by a plain assignment at the top of a file.
+            # A second binding of its name, inside a function or by a loop or
+            # a parameter, would stand in for it where the list is used.
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id.endswith(DEFINITION_LISTS + OPTION_LISTS) and id(node) not in top:
+                how = "changed after it is assigned" if id(node) in augmented else "bound somewhere other than the top of the file"
+                problems.append(f"{where} line {node.lineno}: {node.id} is {how}")
+            if isinstance(node, ast.arg) and node.arg.endswith(DEFINITION_LISTS + OPTION_LISTS):
+                problems.append(f"{where} line {node.lineno}: {node.arg} is bound somewhere other than the top of the file")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load" and node.keywords:
+                problems.append(f"{where} line {node.lineno}: a load that renames what it loads")
+        for node in tree.body:
+            if not (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)):
                 continue
-            if not PATCH_LABEL.fullmatch(node.value):
-                problems.append(f"BUILD.bazel line {node.lineno}: a patch named inside a longer string")
-            elif node.value.startswith("//"):
-                patches.add(node.value[2:].replace(":", "/"))
+            name = node.targets[0].id
+            if not name.endswith(DEFINITION_LISTS):
+                continue
+            try:
+                value = ast.literal_eval(node.value)
+            except (ValueError, SyntaxError):
+                value = None
+            if name in lists:
+                problems.append(f"{where} line {node.lineno}: {name} is assigned twice")
+            elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+                lists[name] = value
             else:
-                patches.add((pathlib.PurePosixPath("third_party/deepstream") / node.value).as_posix())
-    problems += [f"BUILD.bazel: {name} is not applied to any target" for name in sorted(set(lists) - applied)]
+                problems.append(f"{where} line {node.lineno}: {name} is not a plain list of definitions")
+    # Compiler options are written in two places only: a list whose name ends
+    # in _COPTS, bound once at the top of a file, and the value of an option
+    # attribute, which is put together with `+` from such lists, lists written
+    # out and the comprehension that turns a definition list into flags. Every
+    # option in them is one the check knows.
+    options = {}
+    for where, tree in trees:
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id.endswith(OPTION_LISTS):
+                name = node.targets[0].id
+                if name in options:
+                    problems.append(f"{where} line {node.lineno}: {name} is assigned twice")
+                options[name] = node.value
+                problems += unknown_options(where, node.value, lists, options, plain=True)
+    # A list is read where a rule takes it as an attribute, and the rules are
+    # these few by name. A keyword of an attribute's name in a call of
+    # anything else passes no attribute: a function, a dict or a struct can
+    # hold what it is given and hand it on to be changed. So that the names
+    # mean Bazel's rules, nothing in these files may bind them, or `native`.
+    for where, tree in trees:
+        for node in ast.walk(tree):
+            bound = (
+                node.id
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+                else node.arg
+                if isinstance(node, ast.arg)
+                else node.name
+                if isinstance(node, ast.FunctionDef)
+                else None
+            )
+            if bound in RULES + ("native",):
+                problems.append(f"{where} line {node.lineno}: `{bound}` is bound in these files, where it has to mean Bazel's own")
+    passed_on = set()
+    for where, tree in trees:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and not is_rule(node.func):
+                passed_on.update(id(keyword) for keyword in node.keywords)
+                problems += [
+                    f"{where} line {keyword.value.lineno}: `{keyword.arg}` is given to something that is not a rule the check reads"
+                    for keyword in node.keywords
+                    if keyword.arg in DEFINING_ATTRIBUTES + OPTION_ATTRIBUTES + SWITCHING_ATTRIBUTES
+                ]
+    read = set()
+    for where, tree in trees:
+        for node in ast.walk(tree):
+            if id(node) in passed_on:
+                continue
+            if isinstance(node, ast.keyword) and node.arg in OPTION_ATTRIBUTES:
+                problems += unknown_options(where, node.value, lists, options, read=read)
+            elif isinstance(node, ast.keyword) and node.arg in SWITCHING_ATTRIBUTES:
+                problems.append(f"{where} line {node.value.lineno}: `{node.arg}` can switch on options the check does not see")
+            elif isinstance(node, ast.Constant) and node.value in OPTION_ATTRIBUTES + SWITCHING_ATTRIBUTES:
+                problems.append(f"{where} line {node.lineno}: `{node.value}` named as a string; options are passed by the keyword")
+    # A list of options is named where an attribute takes it and nowhere else,
+    # so that nothing can change it after it is read.
+    for where, tree in trees:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id in options and isinstance(node.ctx, ast.Load) and id(node) not in read:
+                problems.append(f"{where} line {node.lineno}: {node.id} is used in a way the check does not follow")
+    # The two uses of a list the check follows, by the node that names the list.
+    followed, accepted, applied, patches = set(), set(), set(), set()
+    for where, tree in trees:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ListComp) and is_definition_flags(node, lists):
+                accepted.add(id(node.elt.left))
+                followed.add(id(node.generators[0].iter))
+                applied.add(node.generators[0].iter.id)
+            elif isinstance(node, ast.keyword) and node.arg in DEFINING_ATTRIBUTES and id(node) not in passed_on:
+                if isinstance(node.value, ast.Name) and node.value.id in lists:
+                    followed.add(id(node.value))
+                    applied.add(node.value.id)
+                else:
+                    problems.append(f"{where} line {node.value.lineno}: `{node.arg}` is not one of the definition lists")
+    for where, tree in trees:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id in lists and isinstance(node.ctx, ast.Load) and id(node) not in followed:
+                problems.append(f"{where} line {node.lineno}: {node.id} is used in a way the check does not follow")
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                written_out = DEFINITION_FLAG.search(node.value) or (node.value in BARE_FLAGS and id(node) not in accepted)
+                if written_out:
+                    problems.append(f"{where} line {node.lineno}: a definition flag outside the definition lists")
+                if node.value in DEFINING_ATTRIBUTES:
+                    problems.append(f"{where} line {node.lineno}: `{node.value}` named as a string; definitions are set by the keyword")
+                if not PATCH_NAME.search(node.value):
+                    continue
+                # A patch is named by its label here, or by its path in the
+                # pin's own directory. The SDK's build file names this
+                # repository as WORKSPACE.bazel does, and no other.
+                repository, slashes, rest = node.value.partition("//")
+                if not PATCH_LABEL.fullmatch(node.value):
+                    problems.append(f"{where} line {node.lineno}: a patch named inside a longer string")
+                elif slashes and repository == ("" if where != SDK_BUILD else THIS_REPOSITORY):
+                    patches.add(rest.replace(":", "/"))
+                elif slashes or where == SDK_BUILD:
+                    problems.append(f"{where} line {node.lineno}: a patch that is not named by a label of this repository")
+                else:
+                    patches.add((pathlib.PurePosixPath("third_party/deepstream") / node.value).as_posix())
+    problems += [f"{name} is not applied to any target" for name in sorted(set(lists) - applied)]
     defines = {item for values in lists.values() for item in values}
     return defines, patches, problems
 
@@ -262,11 +459,11 @@ def check_changes(directory, entries, changes):
         problems.append("the `notice` must open a comment and not close it: it replaces the first line of a licence comment")
     defines, patches, unseen = build_changes(directory)
     problems += unseen
-    problems += [f"BUILD.bazel names a patch the manifest does not list: {name}" for name in sorted(patches - listed)]
-    problems += [f"the manifest lists a patch BUILD.bazel does not name: {name}" for name in sorted(listed - patches)]
+    problems += [f"the build names a patch the manifest does not list: {name}" for name in sorted(patches - listed)]
+    problems += [f"the manifest lists a patch the build does not name: {name}" for name in sorted(listed - patches)]
     named = set(changes["define"])
-    problems += [f"BUILD.bazel sets a definition the manifest does not list: {name}" for name in sorted(defines - named)]
-    problems += [f"the manifest lists a definition BUILD.bazel does not set: {name}" for name in sorted(named - defines)]
+    problems += [f"the build sets a definition the manifest does not list: {name}" for name in sorted(defines - named)]
+    problems += [f"the manifest lists a definition the build does not set: {name}" for name in sorted(named - defines)]
     return problems
 
 
@@ -361,57 +558,94 @@ def check_destinations(output, relatives):
                 break
 
 
-def apply_changes(directory, entries, changes, output, copies):
-    """Copies of pinned directories under `output`, patched as the manifest says and marked where changed.
+def apply_changes(directory, entries, changes, output, copies, files=None, sources=None, shared_only=False):
+    """Copies of pinned files under `output`, patched as the manifest says and marked where changed.
 
-    `copies` maps a pinned directory to the name of its copy under `output`.
-    Everything is checked against the manifest on the way: a pinned file or a
-    patch that does not have its recorded hash stops the build.
+    `copies` maps a pinned directory to the name of its copy under `output`,
+    and `files` a pinned file to the path of its copy there. Everything is
+    checked against the manifest on the way: a pinned file or a patch that
+    does not have its recorded hash stops the build.
 
     Where the copies go is settled first (check_destinations), and `output` is
     not the pin. The files are then staged in a scratch directory under the
     names the pin gives them, and patched there: a patch sees the files of
     what the manifest says it applies to, and no others, wherever the copies
-    are to go. They reach `output` only when every patch has applied.
+    are to go and whatever they are to be called. They reach `output` only
+    when every patch has applied.
 
     So a request that is refused, for where it writes, what it reads or what
     it applies, leaves `output` as it was. Writing the finished copies out is
     not undone if it fails part-way, as on a disk that fills. It runs GNU
     patch, which the host must have.
+
+    `sources` maps a pinned directory to another place its files are read
+    from: an installed SDK's copy of that directory, for the NVIDIA build.
+    Those files are the SDK's and are not held to the manifest's hashes; the
+    patches still are, and a patch that does not fit them stops the build.
+    `shared_only` leaves out the patches the manifest places in the pin's own
+    directory, which are for the pin's copy alone.
+
+    Returns how many files were copied, how many a patch changed, how many
+    patches were applied, and the files read in place of pinned ones.
     """
+    files, sources = files or {}, sources or {}
     root = directory.parent.parent
     pin, out = os.path.realpath(directory), os.path.realpath(output)
     if os.path.commonpath([pin, out]) in (pin, out):
         sys.exit(f"{output} and the pin {directory} contain one another; copies are written elsewhere")
-    pinned = {entry for entry, _ in entries}
+    digests = dict(entries)
+    own = pathlib.Path(os.path.abspath(directory)).relative_to(os.path.abspath(root)).as_posix() + "/"
     planned = []
     for source, name in copies.items():
         if not name or not inside(name) or not inside(source):
             sys.exit(f"--copy {source}={name}: both must be relative paths that do not leave their directory")
         prefix = source.rstrip("/") + "/"
-        members = [(entry, digest) for entry, digest in entries if entry.startswith(prefix)]
+        members = [entry for entry in digests if entry.startswith(prefix)]
         if not members:
             sys.exit(f"nothing is pinned under {source}")
-        planned += [(entry, digest, pathlib.PurePosixPath(name) / entry[len(prefix) :]) for entry, digest in members]
-    check_destinations(output, [relative for _, _, relative in planned])
+        planned += [(entry, pathlib.PurePosixPath(name) / entry[len(prefix) :]) for entry in members]
+    for entry, name in files.items():
+        if not name or not inside(name) or not inside(entry):
+            sys.exit(f"--file {entry}={name}: both must be relative paths that do not leave their directory")
+        if entry not in digests:
+            sys.exit(f"{entry} is not a pinned file")
+        planned.append((entry, pathlib.PurePosixPath(name)))
+    check_destinations(output, [relative for _, relative in planned])
     # A patch names a pinned file or directory once, so each file has one
     # copy: of two, only one would be patched.
-    entries_planned = [entry for entry, _, _ in planned]
+    entries_planned = [entry for entry, _ in planned]
     for entry in entries_planned:
         if entries_planned.count(entry) > 1:
-            sys.exit(f"{entry} would be copied to more than one place; the directories given with --copy overlap")
+            sys.exit(f"{entry} would be copied to more than one place; what --copy and --file name overlaps")
+    for source in sources:
+        if not inside(source) or not any(entry.startswith(source.rstrip("/") + "/") for entry in entries_planned):
+            sys.exit(f"--from {source}: none of the files being copied is pinned under it")
     with tempfile.TemporaryDirectory() as scratch:
         staged = pathlib.Path(scratch) / "staged"
         staged.mkdir()
-        originals = {}
-        for entry, digest, _ in planned:
-            data = (directory / entry).read_bytes()
-            if digest_of(data) != digest:
-                sys.exit(f"differs from the manifest: {entry}")
+        originals, read = {}, []
+        for entry in entries_planned:
+            elsewhere = next((source for source in sources if entry.startswith(source.rstrip("/") + "/")), None)
+            if elsewhere is None:
+                data = (directory / entry).read_bytes()
+                if digest_of(data) != digests[entry]:
+                    sys.exit(f"differs from the manifest: {entry}")
+            else:
+                installed = pathlib.Path(sources[elsewhere]) / entry[len(elsewhere.rstrip("/")) + 1 :]
+                if not installed.is_file():
+                    sys.exit(f"{installed} cannot be read: it is where {entry} was to be read from")
+                data = installed.read_bytes()
+                read.append(installed)
             (staged / entry).parent.mkdir(parents=True, exist_ok=True)
             (staged / entry).write_bytes(data)
             originals[entry] = data
+        applied = 0
         for name, digest, target in changes["patch"]:
+            # A patch for the pin's copy alone is one the manifest places in
+            # the pin's directory. It is not an input of a build that leaves
+            # it out, so it is passed over before it is read.
+            if shared_only and name.startswith(own):
+                continue
             file = root / name
             if not file.is_file() or digest_of(file.read_bytes()) != digest:
                 sys.exit(f"differs from the manifest: {name}")
@@ -426,7 +660,7 @@ def apply_changes(directory, entries, changes, output, copies):
             # stripped; only that directory's files are there. What a patch
             # adds, removes or turns into a link is refused below.
             alone = None
-            if target in pinned:
+            if target in digests:
                 staging = target in originals
                 alone = staged.parent / "alone"
                 where, arguments = alone, [pathlib.PurePosixPath(target).name, patch]
@@ -449,6 +683,7 @@ def apply_changes(directory, entries, changes, output, copies):
                     sys.exit(f"{name} applies to {target} and left {made}: a patch for one file changes that file and nothing else")
                 shutil.move(alone / arguments[0], staged / target)
                 alone.rmdir()
+            applied += 1
         # A patch changes the copies and nothing else: it adds no file and
         # removes none, and a copy stays a file of its own, not a link.
         left = {path.relative_to(staged).as_posix() for path, kind in walk(staged) if kind != "directory"}
@@ -469,13 +704,13 @@ def apply_changes(directory, entries, changes, output, copies):
                 sys.exit(f"{entry} does not open with a line that only starts a comment, so the notice has nowhere to go")
             (staged / entry).write_bytes(changes["notice"].encode() + newline + rest)
             changed += 1
-        for entry, _, relative in planned:
+        for entry, relative in planned:
             (output / relative).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(staged / entry, output / relative)
-    return len(originals), changed
+    return len(originals), changed, applied, read
 
 
-def verify_applied(directory, entries, changes, built, copies):
+def verify_applied(directory, entries, changes, built, copies, **how):
     """Problems with copies a build produced: they must be exactly what apply_changes makes of the manifest.
 
     This is what catches a build that does something to the copies besides
@@ -483,15 +718,22 @@ def verify_applied(directory, entries, changes, built, copies):
     so a copy may be reached through a link, as each is in a test's runfiles.
     A link to a directory is a problem: what lies behind it is not compared.
     So is a directory that cannot be listed.
+
+    Where the copies are made of an installed SDK's files, those files may lie
+    under the directory compared, as they do in a test's runfiles. The very
+    files that were read are then not counted as copies; anything else beside
+    them is.
     """
     problems = []
     with tempfile.TemporaryDirectory() as scratch:
         expected = pathlib.Path(scratch) / "expected"
-        apply_changes(directory, entries, changes, expected, copies)
+        read = {os.path.abspath(file) for file in apply_changes(directory, entries, changes, expected, copies, **how)[3]}
         wanted = {file.relative_to(expected).as_posix(): file for file in expected.rglob("*") if file.is_file()}
         found = {}
         for file, kind in walk(built):
             name = file.relative_to(built).as_posix()
+            if os.path.abspath(file) in read:
+                continue
             if kind in ("file", "link to a file"):
                 found[name] = file
             elif kind == "link":
@@ -584,6 +826,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--directory", type=pathlib.Path, default=pathlib.Path(__file__).parent.parent / "third_party/deepstream")
     parser.add_argument("--copy", action="append", default=[], metavar="PINNED=NAME", help="with --apply: a pinned directory and the name of its copy")
+    parser.add_argument("--file", action="append", default=[], metavar="PINNED=PATH", help="with --apply: a pinned file and the path of its copy")
+    parser.add_argument("--from", dest="sources", action="append", default=[], metavar="PINNED=DIR", help="with --apply: read a pinned directory's files from an installed SDK's copy of it")
+    parser.add_argument("--shared-only", action="store_true", help="with --apply: leave out the patches kept in the pin's own directory")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="compare the tree with the manifest")
     mode.add_argument("--upstream", type=pathlib.Path, help="a checkout of the repository the manifest names, to copy from")
@@ -597,15 +842,19 @@ def main():
         sys.exit(f"No manifest at {manifest}")
     fields, entries, changes, comments = read_manifest(manifest)
     if arguments.apply or arguments.verify:
-        copies = dict(item.split("=", 1) for item in arguments.copy if "=" in item)
-        if not copies or len(copies) != len(arguments.copy):
-            sys.exit("--apply and --verify need --copy PINNED=NAME, once for each directory")
+        pairs = [arguments.copy, arguments.file, arguments.sources]
+        if any("=" not in item for items in pairs for item in items) or not (arguments.copy or arguments.file):
+            sys.exit("--apply and --verify need --copy PINNED=NAME or --file PINNED=PATH; each option takes one pair")
+        copies, files, sources = (dict(item.split("=", 1) for item in items) for items in pairs)
+        if [len(copies), len(files), len(sources)] != [len(items) for items in pairs]:
+            sys.exit("--copy, --file and --from name each pinned directory or file once")
+        how = {"files": files, "sources": sources, "shared_only": arguments.shared_only}
     if arguments.apply:
-        copied, changed = apply_changes(arguments.directory, entries, changes, arguments.apply, copies)
-        print(f"{copied} files copied, {changed} changed by {len(changes['patch'])} patches and marked")
+        copied, changed, applied, _ = apply_changes(arguments.directory, entries, changes, arguments.apply, copies, **how)
+        print(f"{copied} files copied, {changed} changed by {applied} patches and marked")
         return
     if arguments.verify:
-        problems, compared = verify_applied(arguments.directory, entries, changes, arguments.verify, copies)
+        problems, compared = verify_applied(arguments.directory, entries, changes, arguments.verify, copies, **how)
         for problem in problems:
             print(problem, file=sys.stderr)
         if problems:
@@ -632,7 +881,7 @@ def main():
     if problems:
         sys.exit(f"{len(problems)} problems in {arguments.directory}")
     print(f"{len(entries)} files match {fields['repository']} at {fields['tag']} ({fields['commit'][:12]})")
-    print(f"{len(changes['define'])} definitions and {len(changes['patch'])} patches are the ones BUILD.bazel names")
+    print(f"{len(changes['define'])} definitions and {len(changes['patch'])} patches are the ones the build files name")
     if note:
         print(note)
 
