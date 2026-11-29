@@ -260,11 +260,13 @@ Create, destroy, copy, transform:
   return that came too early.
 - AMD-only: the runtime's own device-to-device copy returns before it has
   run, so `NvBufSurfaceCopy` waits for it, after a failure too.
-- Shared: the transform runs on the stream its session names. The case
-  queues the source's fill on that stream and does not wait for it; a
-  transform issued there reads the source filled. None of 20 ran ahead on
-  DeepStream 9.2 or 9.1.1 or on AMD, and all 20 do on an AMD build that
-  issues and waits on the default stream.
+- Shared: the transform runs on the stream its session names. The case holds
+  that stream with a callback and queues the source's fill behind it. A
+  transform issued there cannot return while the stream is held, and reads
+  the source filled once it is let go; one issued anywhere else returns at
+  once. DeepStream 9.2 and 9.1.1 and the AMD build all wait; an AMD build
+  that issues and waits on the default stream returns while the stream is
+  held. The case does not depend on how busy the GPU is.
 - AMD-only: a kernel launch reports through the thread's last error, which
   still holds whatever failed before, so that error is cleared first. Without
   that a transform after a failed allocation reported failure.
@@ -355,7 +357,9 @@ Acquisition:
   pool. videoprep reads that as "exhausted" (`CustomAlgorithmBase.cpp:672-691`).
 - AMD-only: a pool that fails to start because one of its first buffers
   could not be allocated frees the ones it did allocate. GStreamer's pool
-  leaves them queued, and stop only runs for a pool that started.
+  leaves them queued, and stop only runs for a pool that started. The case
+  has the library refuse the second surface and counts the surfaces left,
+  so it does not depend on how much device memory is free.
 - Shared: the pool's configuration is caps, a minimum that may be below the
   maximum, and `memtype`, `gpu-id` and `batch-size`. The converter also sets
   `bl-output`, `contiguous-alloc` and `clear-chroma`, which the AMD pool
