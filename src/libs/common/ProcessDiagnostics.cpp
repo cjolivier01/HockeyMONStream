@@ -308,6 +308,21 @@ struct UnfinishedRemoval {
   timespec attempted;
 };
 
+// Renames a directory to a name nothing has. A plain rename replaces an empty
+// directory at the new name, and what is in the way there need not be
+// retention's: a directory of another user under the prefix is not.
+bool rename_without_replacing(const fs::path& from, const fs::path& to) {
+  if (::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0)
+    return true;
+  if (errno != EINVAL && errno != ENOSYS)
+    return false;
+  // This filesystem has no such rename; NFS is one. Look first. Between the
+  // two calls only something else writing in this private directory could
+  // put a name there, and the retention lock keeps other passes out.
+  struct stat present{};
+  return ::lstat(to.c_str(), &present) != 0 && errno == ENOENT && ::rename(from.c_str(), to.c_str()) == 0;
+}
+
 bool later(const timespec& a, const timespec& b) {
   return a.tv_sec != b.tv_sec ? a.tv_sec > b.tv_sec : a.tv_nsec > b.tv_nsec;
 }
@@ -391,9 +406,7 @@ void retain_recent(const fs::path& root) {
     // Renamed first, so that a removal which stops part-way leaves something a
     // later pass recognises as its own and finishes.
     const fs::path doomed = root / (kPruning + session.filename().string());
-    std::error_code error;
-    fs::rename(session, doomed, error);
-    if (error)
+    if (!rename_without_replacing(session, doomed))
       continue;
     ++taken;
     (void)remove(doomed);

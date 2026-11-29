@@ -398,12 +398,34 @@ int main(int argc, char** argv) {
       require(!fs::exists(removable), "removals that cannot finish kept a later one from being retried");
       require(date(blocked[64]) > newest_after_first, "a later start must date its attempts after the earlier one's");
       require(unfinished_removals(stuck) == 65, "a removal that cannot finish was lost");
-      // Dates that cannot be passed. A filesystem stores a date beyond its
-      // range as the last one it has, so here every leftover carries that date
-      // and no attempt can be dated later. Such attempts must not use up the
-      // turns: the removable one, last by name, is reached in the same start.
-      // A filesystem that refuses a date out of its range instead of storing
-      // its last one cannot be put in this state, and the phase is left out.
+      // A session is not renamed over a directory that already has its new
+      // name: a rename would replace an empty one, and it need not be
+      // retention's. The directory here is this user's, dated after every
+      // other leftover so that the 64 retries do not reach it first.
+      {
+        auto finished = sessions(stuck);
+        std::sort(finished.begin(), finished.end());
+        const auto oldest = finished.front();
+        const auto in_the_way = stuck / (".pruning-" + oldest.filename().string());
+        fs::create_directory(in_the_way);
+        std::pair<long long, long> newest(0, 0);
+        for (const auto& directory : blocked)
+          newest = std::max(newest, date(directory));
+        set_date(in_the_way, static_cast<time_t>(newest.first) + 5000);
+        require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
+        require(fs::is_directory(in_the_way) && fs::is_directory(oldest) && fs::exists(oldest / "owner"),
+            "a session was renamed over a directory that already had its new name");
+        fs::remove(in_the_way);
+      }
+      // Dates that cannot be passed. Every leftover is given the date the
+      // filesystem stores when asked for one near the end of time_t. Where the
+      // filesystem's range ends earlier, that is its last date, and a later
+      // one is stored as the same. Where it holds the whole range, the pass
+      // cannot add its two seconds without overflow and dates by the clock,
+      // which is earlier. Either way no attempt ends up dated later, and such
+      // attempts must not use up the turns: the removable one, last by name,
+      // is reached in the same start. If the request itself is refused, the
+      // step is left out.
       const struct timespec beyond[2] = {{0, UTIME_OMIT}, {std::numeric_limits<time_t>::max() - 1, 0}};
       if (utimensat(AT_FDCWD, blocked[0].c_str(), beyond, AT_SYMLINK_NOFOLLOW) == 0) {
         const time_t last = static_cast<time_t>(date(blocked[0]).first);
@@ -418,7 +440,7 @@ int main(int argc, char** argv) {
         require(!fs::exists(last_by_name), "attempts that could not be dated later used up the turns of the others");
         require(unfinished_removals(stuck) == 65, "a removal that cannot finish was lost");
       } else {
-        std::cout << "this filesystem refuses a date out of its range; the last-date case was not run\n";
+        std::cout << "a date near the end of time_t could not be set here; the case of dates that cannot be passed was not run\n";
       }
     }
     fs::remove_all(root);
