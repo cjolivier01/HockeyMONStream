@@ -663,8 +663,13 @@ build unnoticed. The one thing allowed for is a rule that a constraint of its
 own leaves out on the host, such as a test for one CPU: Bazel is asked what
 that constraint came to, and a rule left out only through what it depends on
 is never excused. A new target only one backend has gets its kind in the same
-change, and a test that drives the NVIDIA application is NVIDIA-only even
-where it would compile.
+change. That is a target that does not build without the backend's SDK. It
+is also an executable or a test whose own sources ask for what only NVIDIA's
+build has, even where it would compile: one of NVIDIA's GStreamer elements or
+NVMM memory in a pipeline it builds, or an option or a command that the AMD
+application refuses. `dual-record`, `video-player` and the drivers of the
+NVIDIA application's inspector and calibration are of that kind. A library is
+judged by what it needs to build.
 
 NVIDIA-only consumers still name their C++ dependencies through
 `bazel/cuda_dependencies.bzl`, which keeps that dependency graph on CUDA in

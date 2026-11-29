@@ -37,17 +37,20 @@ INCOMPATIBLE, DEFAULT = check_target_kinds.INCOMPATIBLE, check_target_kinds.DEFA
 NVIDIA, AMD = sorted(TAGGED["nvidia"]), sorted(TAGGED["amd"])
 PORTABLE = ["//a:portable", "//a:portable_test"]
 
-# In place of Bazel: prints the file a test wrote for the question asked, and notes the question.
+# In place of Bazel: prints the file a test wrote for the question asked, and notes the question, and the
+# expression too when it comes in a file. Each question is known by its command and its output format.
 BAZEL = """#!/bin/sh
 echo "$*" >> "$ANSWERS/asked"
 case "$*" in
-  *label_kind*) name=kinds ;;
-  *nvidia-only*) name=tagged-nvidia ;;
-  *amd-only*) name=tagged-amd ;;
-  *streamed_jsonproto*) name=written ;;
-  *--output=jsonproto*) name=selected ;;
-  *"deps(config("*) name=reached ;;
-  *"config(//..., target)"*) name=configured ;;
+  *" query kind(rule, //...) --output=label_kind") name=kinds ;;
+  *' query attr(tags, "(\\[| )nvidia-only(,|\\])", //...)') name=tagged-nvidia ;;
+  *' query attr(tags, "(\\[| )amd-only(,|\\])", //...)') name=tagged-amd ;;
+  *" query set("*" --output=streamed_jsonproto --noproto:flatten_selects") name=written ;;
+  *" cquery "*"config(set("*" --output=jsonproto") name=selected ;;
+  *" cquery "*"--query_file="*" --output=starlark "*)
+    name=reached
+    for word in "$@"; do case "$word" in --query_file=*) cat "${word#--query_file=}" >> "$ANSWERS/asked"; echo >> "$ANSWERS/asked" ;; esac; done ;;
+  *" cquery "*"config(//..., target) --keep_going --output=starlark "*) name=configured ;;
   *) echo "a question the test did not expect: $*" >&2; exit 64 ;;
 esac
 cat "$ANSWERS/$name"
@@ -139,6 +142,7 @@ def main():
         ("a select on the backend with another condition beside it", [{"//:use_hip": [INCOMPATIBLE], "//:jetson": [], DEFAULT: []}], (None, None)),
         ("a select on the backend that leaves nothing out", [{"//:use_hip": ["@platforms//os:linux"], DEFAULT: []}], (False, False)),
         ("a select on the backend with no default", [{"//:use_hip": []}], (False, False)),
+        ("two conditions that name the backend", [{"//:use_hip": [INCOMPATIBLE], "@kstream//:use_hip": []}], (None, None)),
     ):
         expect(f"whether the backend leaves out a rule with {name}", tuple(check_target_kinds.by_the_backend(written, configuration) for configuration in ("rocm", "cuda")), wanted)
 
@@ -243,14 +247,16 @@ def main():
         status, printed, asked, last = check("rocm", "--config=opt", "--config=rocm")
         expect("a ROCm build that is as tagged", (status, printed), (0, []))
         expect("what it says of a ROCm build", last, "7 rules: a rocm build has 4 of them, leaves out 3 as nvidia-only and 0 by a constraint of their own; 0 problems")
+        everything = " ".join(sorted(PORTABLE + AMD + NVIDIA))
         questions = [
             "--output_user_root=/somewhere query kind(rule, //...) --output=label_kind",
             '--output_user_root=/somewhere query attr(tags, "(\\[| )nvidia-only(,|\\])", //...)',
             '--output_user_root=/somewhere query attr(tags, "(\\[| )amd-only(,|\\])", //...)',
             "--output_user_root=/somewhere cquery --config=opt --config=rocm config(//..., target) --keep_going --output=starlark --starlark:file=FILE",
-            "--output_user_root=/somewhere cquery --config=opt --config=rocm deps(config(//..., target)) --keep_going --output=starlark --starlark:file=FILE",
+            "--output_user_root=/somewhere cquery --config=opt --config=rocm --query_file=FILE --output=starlark --starlark:file=FILE",
+            f"deps(config(set({everything}), target))",
         ]
-        expect("what Bazel is asked", [re.sub(r"--starlark:file=\S+", "--starlark:file=FILE", line) for line in asked], questions)
+        expect("what Bazel is asked", [re.sub(r"--(starlark:file|query_file)=\S+", r"--\1=FILE", line) for line in asked], questions)
         status, printed, _, last = check("cuda")
         expect("a CUDA build that is as tagged", (status, printed, last), (0, [], "7 rules: a cuda build has 5 of them, leaves out 2 as amd-only and 0 by a constraint of their own; 0 problems"))
         # Labels are the same rule with or without the sign Bazel puts before this repository's.
@@ -262,7 +268,7 @@ def main():
         expect("what it says of that build", last, "7 rules: a rocm build has 3 of them, leaves out 3 as nvidia-only and 0 by a constraint of their own; 1 problems")
         expect(
             "what Bazel is asked about a rule left out without a tag",
-            asked[5:],
+            asked[6:],
             [
                 "--output_user_root=/somewhere cquery --config=rocm config(set(//a:portable_test), target) --output=jsonproto",
                 "--output_user_root=/somewhere query set(//a:portable_test) --output=streamed_jsonproto --noproto:flatten_selects",
@@ -274,26 +280,35 @@ def main():
         # The same label in the tools' configuration, among what the build reaches, is not the rule as asked for.
         expect("a rule also configured for the tools", check("rocm", reached=shown(ROCM) + shown([("//a:nvidia", "compatible")]))[:2], (0, []))
         # A rule Bazel could not configure is missing from an answer in part, which the script takes and reports.
+        # What the build reaches is then asked of the rules that were configured, and that has to succeed.
         short = shown(without(ROCM, "//a:portable"))
-        status, printed, _, _ = check("rocm", configured=short, reached=short, **{"configured.status": "1", "reached.status": "1"})
+        status, printed, asked, _ = check("rocm", configured=short, reached=short, **{"configured.status": "1"})
         expect("a rule missing from an answer that failed in part", (status, printed), (1, ["//a:portable cannot be configured for rocm"]))
-        expect("a suite that cannot be configured, with every rule accounted for", check("rocm", **{"configured.status": "1", "reached.status": "1"})[:2], (0, []))
+        expect("what is asked for when a rule could not be configured", asked[5], "deps(config(set(%s), target))" % " ".join(sorted(set(PORTABLE + AMD + NVIDIA) - {"//a:portable"})))
+        expect("a suite that cannot be configured, with every rule accounted for", check("rocm", **{"configured.status": "1"})[:2], (0, []))
         # When Bazel could not answer, the check was not made: no answer, a question that failed, an answer that
-        # was interrupted, and an answer about what is reached that lacks the rules it starts from.
+        # was interrupted, an answer in part where a whole one is needed, an answer about what is reached that
+        # lacks the rules it starts from, and a list of rules that lacks one Bazel configured.
+        left_out = shown(moved(ROCM, "//a:portable_test", "incompatible"))
         for name, files in (
             ("no answer about the rules", {"configured": "", "configured.status": "1"}),
             ("no answer about what is reached", {"reached": "", "reached.status": "1"}),
             ("an empty answer about what is reached", {"reached": ""}),
             ("the list of rules failing", {"kinds.status": "7"}),
+            ("the list of rules answered in part", {"kinds.status": "1"}),
             ("the tags failing", {"tagged-amd.status": "7"}),
+            ("the tags answered in part", {"tagged-nvidia.status": "1"}),
             ("the rules interrupted", {"configured.status": "8"}),
             ("what is reached interrupted", {"reached.status": "8"}),
-            ("what is reached cut short", {"reached": shown(ROCM[:1]), "reached.status": "1"}),
+            ("what is reached answered in part", {"reached.status": "1"}),
             ("what is reached cut short, by a Bazel that says nothing of it", {"reached": shown(ROCM[:-1])}),
-            ("what constrains a rule failing", dict(unconstrained, configured=shown(moved(ROCM, "//a:portable_test", "incompatible")), **{"selected.status": "7"})),
-            ("how a rule is constrained failing", dict(unconstrained, configured=shown(moved(ROCM, "//a:portable_test", "incompatible")), **{"written.status": "7"})),
-            ("what constrains a rule left unsaid", {"configured": shown(moved(ROCM, "//a:portable_test", "incompatible")), "selected": selected({}), "written": written({"//a:portable_test": []})}),
-            ("how a rule is constrained left unsaid", {"configured": shown(moved(ROCM, "//a:portable_test", "incompatible")), "selected": selected({"//a:portable_test": []}), "written": ""}),
+            ("a rule that was configured and is not in the list of rules", {"kinds": "".join(f"{kind} rule {label}\n" for label, kind in KINDS.items() if label != "//a:portable")}),
+            ("what constrains a rule failing", dict(unconstrained, configured=left_out, **{"selected.status": "7"})),
+            ("what constrains a rule answered in part", dict(unconstrained, configured=left_out, **{"selected.status": "1"})),
+            ("how a rule is constrained failing", dict(unconstrained, configured=left_out, **{"written.status": "7"})),
+            ("how a rule is constrained answered in part", dict(unconstrained, configured=left_out, **{"written.status": "1"})),
+            ("what constrains a rule left unsaid", {"configured": left_out, "selected": selected({}), "written": written({"//a:portable_test": []})}),
+            ("how a rule is constrained left unsaid", {"configured": left_out, "selected": selected({"//a:portable_test": []}), "written": ""}),
         ):
             status, printed, _, _ = check("rocm", **files)
             expect(name, (status, printed), (2, []))
@@ -321,6 +336,9 @@ def main():
         ):
             status, printed, _, last = check("cuda", configured=left_out, selected=selected({"//a:nvidia_test": came_to}), written=written({"//a:nvidia_test": as_written}))
             expect(name, (status, printed, last), wanted)
+        # Bazel may print this repository's labels with its sign before them.
+        signed = check("cuda", configured=left_out, selected=selected({"@//a:nvidia_test": [f"@platforms//cpu:{other}"]}), written=written({"@//a:nvidia_test": [{DEFAULT: [f"@platforms//cpu:{other}"]}, nvidia_only]}))
+        expect("constraints given with the sign before the label", signed[:2], (0, []))
         # A plain list is written without a select.
         plain = json.dumps({"type": "RULE", "rule": {"name": "//a:nvidia_test", "attribute": [{"name": "target_compatible_with", "type": "LABEL_LIST", "stringListValue": [f"@platforms//cpu:{other}"]}]}}) + "\n"
         expect("a rule for another CPU, written as a plain list", check("cuda", configured=left_out, selected=selected({"//a:nvidia_test": [f"@platforms//cpu:{other}"]}), written=plain)[:2], (0, []))

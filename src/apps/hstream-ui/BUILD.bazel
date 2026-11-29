@@ -1408,10 +1408,11 @@ cc_test(
 
 cc_binary(
     name = "stitching_match_editor_e2e",
+    tags = ["nvidia-only"],
     testonly = True,
     srcs = ["StitchingMatchEditorE2e.cpp"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = [
         ":action_icons",
         ":match_editor_dialog",

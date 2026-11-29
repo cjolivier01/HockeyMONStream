@@ -14,8 +14,17 @@ nothing that needs an NVIDIA SDK and a CUDA build nothing that needs ROCm.
 
 Bazel also leaves out, without a word, everything that depends on a target it
 left out. scripts/check_target_kinds.py is what notices: in each
-configuration, the targets Bazel finds incompatible have to be exactly the
-ones tagged for the other backend.
+configuration, the rules Bazel finds incompatible have to be the ones tagged
+for the other backend. It allows for one other reason, a constraint of the
+rule's own that is not the backend's, such as a CPU, and it does not hold
+aliases and test suites to any of this.
+
+What gets a kind. A target that cannot be built without one backend's SDK is
+that backend's. An executable or a test is NVIDIA-only as well when its own
+sources ask for what only NVIDIA's build has: one of NVIDIA's GStreamer
+elements or NVMM memory in a pipeline it builds, or an option or a command
+that the AMD application refuses. A library is judged by what it needs to
+build, and so is a tool whose output another program consumes.
 """
 
 NVIDIA_ONLY_TAG = "nvidia-only"

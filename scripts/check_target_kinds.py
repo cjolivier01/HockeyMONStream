@@ -152,7 +152,10 @@ def counted(configuration, kinds, tagged, asked, excluded=frozenset()):
 
 
 def answer(command, partial=False):
-    """What a Bazel command prints, by line. `partial` takes what a command printed that could answer only in part."""
+    """What a Bazel command prints, by line. `partial` takes what a command printed that could answer only in part.
+
+    Only the question about the rules of //... may be answered in part: every rule is then accounted for by name.
+    """
     done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if done.returncode and not (partial and done.returncode == ANSWERED_IN_PART and done.stdout.strip()):
         # Not a problem with the tags: the check could not be made.
@@ -201,22 +204,28 @@ def main():
         kind, _, label = line.split(" ", 2)
         kinds[label] = kind
     tagged = {name: set(answer(bazel + ["query", f'attr(tags, "{TAGGED.format(tag=tag)}", //...)'])[0]) for name, tag in TAGS.items()}
-    with tempfile.NamedTemporaryFile("w", suffix=".cquery") as layout:
+    with tempfile.NamedTemporaryFile("w", suffix=".cquery") as layout, tempfile.NamedTemporaryFile("w", suffix=".query") as question:
         layout.write(FORMAT)
         layout.flush()
         shape = ["--output=starlark", f"--starlark:file={layout.name}"]
         # The rules of //... in the configuration asked for, each once. --keep_going: a rule that cannot be
         # configured is reported below by its absence, with the others.
         rules, said = answer(bazel + ["cquery", *flags, "config(//..., target)", "--keep_going", *shape], partial=True)
-        # Everything the build reaches from there, in this repository and outside it, however it is
-        # configured on the way.
-        closure, _ = answer(bazel + ["cquery", *flags, "deps(config(//..., target))", "--keep_going", *shape], partial=True)
-    asked = [(local(label), state) for label, state, _ in (line.split(" ") for line in rules) if local(label)]
-    closure = [line.split(" ") for line in closure]
-    # What the build reaches holds the rules it started from. An answer that lacks one was cut short.
+        asked = [(local(label), state) for label, state, _ in (line.split(" ") for line in rules) if local(label)]
+        # Bazel configured these, so its list of rules has them. One that it lacks was cut short.
+        unlisted = {label for label, _ in asked} - set(kinds)
+        if unlisted:
+            unanswered(f"Bazel's list of rules lacks {len(unlisted)} that it configured, {sorted(unlisted)[0]} among them")
+        # Everything the build reaches from those rules, in this repository and outside it, however it is
+        # configured on the way. They are asked for by name, in a file since there are many, so that Bazel
+        # has nothing it cannot configure and no reason to answer in part: an answer in part cannot be
+        # told from a whole one, and this one has to succeed.
+        question.write("deps(config(set(%s), target))" % " ".join(sorted({label for label, _ in asked})))
+        question.flush()
+        closure = [line.split(" ") for line in answer(bazel + ["cquery", *flags, f"--query_file={question.name}", *shape])[0]]
     cut_short = {label for label, _ in asked} - {local(label) for label, _, _ in closure}
     if cut_short:
-        unanswered(f"what the build reaches lacks {len(cut_short)} of its own rules, {sorted(cut_short)[0]} among them: Bazel's answer was cut short")
+        unanswered(f"what the build reaches lacks {len(cut_short)} of the rules it starts from, {sorted(cut_short)[0]} among them")
     reached = [local(label) or label for label, _, how in closure if how == "for-cuda"]
     # The rules left out without the other backend's tag: is each left out by a constraint of its own?
     held = {label for label, kind in kinds.items() if kind not in UNHELD}

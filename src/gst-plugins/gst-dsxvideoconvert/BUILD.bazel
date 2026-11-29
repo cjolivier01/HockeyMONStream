@@ -78,6 +78,8 @@ cc_binary(
 
 cc_binary(
     name = "pool_probe",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["tests/test_pool.cpp"],
     deps = ["@gstreamer"],
 )
