@@ -299,6 +299,39 @@ def check(directory, fields, entries):
     return problems
 
 
+# Lines by which a patch does more than change the text of a file that is
+# there: git's headers for copying, renaming, creating, deleting and changing
+# the kind of a file, and binary content. GNU patch follows them, and writes
+# where they say.
+BEYOND_TEXT = re.compile(
+    rb"^(?:copy from |copy to |rename from |rename to |new file mode |deleted file mode |old mode |new mode |"
+    rb"similarity index |dissimilarity index |GIT binary patch|Binary files )",
+    re.M,
+)
+
+
+def walk(directory):
+    """Every path under `directory`, each as (path, kind), with nothing followed and nothing skipped.
+
+    A directory that cannot be listed is an error, not an empty directory.
+    """
+
+    def stop(error):
+        sys.exit(f"{error.filename} cannot be listed: {error.strerror}")
+
+    for root, directories, files in os.walk(directory, onerror=stop, followlinks=False):
+        for name in directories + files:
+            path = pathlib.Path(root) / name
+            if path.is_symlink():
+                yield path, "link to a file" if path.is_file() else "link"
+            elif path.is_dir():
+                yield path, "directory"
+            elif path.is_file():
+                yield path, "file"
+            else:
+                yield path, "other"
+
+
 def check_destinations(output, relatives):
     """Stops unless every copy can go where it is meant to. Nothing is written.
 
@@ -392,26 +425,31 @@ def apply_changes(directory, entries, changes, output, copies):
             file = root / name
             if not file.is_file() or digest_of(file.read_bytes()) != digest:
                 sys.exit(f"differs from the manifest: {name}")
-            # patch changes directory before it reads -i, so the patch is named in full.
+            beyond = BEYOND_TEXT.search(file.read_bytes())
+            if beyond:
+                line = beyond.group(0).decode().strip()
+                sys.exit(f"{name} has `{line}`: a patch here changes the text of files that are there and does nothing else")
+            # patch is run inside the scratch directory, so the patch is named in full.
             patch = os.path.abspath(file)
-            # A pinned file is patched as that file. Anything else the manifest
-            # names is a directory, patched with its a/ and b/ paths stripped.
+            # A pinned file is patched as that file, from its own directory.
+            # Anything else the manifest names is a directory, patched from
+            # inside it with its a/ and b/ paths stripped.
             if target in pinned:
                 staging = target in originals
-                arguments = [str(staged / target), patch]
+                where, arguments = (staged / target).parent, [pathlib.PurePosixPath(target).name, patch]
             else:
                 staging = any(entry.startswith(target.rstrip("/") + "/") for entry in originals)
-                arguments = ["-p1", "-d", str(staged / target), "-i", patch]
+                where, arguments = staged / target, ["-p1", "-i", patch]
             if not staging:
                 sys.exit(f"{name} applies to {target}, which is not being copied")
             result = subprocess.run(
-                ["patch", "--quiet", "--fuzz=0", "--no-backup-if-mismatch", *arguments], capture_output=True, text=True
+                ["patch", "--quiet", "--fuzz=0", "--no-backup-if-mismatch", *arguments], capture_output=True, text=True, cwd=where
             )
             if result.returncode != 0:
                 sys.exit(f"{name} does not apply to {target} without fuzz:\n{result.stdout}{result.stderr}")
         # A patch changes the copies and nothing else: it adds no file and
         # removes none, and a copy stays a file of its own, not a link.
-        left = {file.relative_to(staged).as_posix() for file in staged.rglob("*") if file.is_symlink() or not file.is_dir()}
+        left = {path.relative_to(staged).as_posix() for path, kind in walk(staged) if kind != "directory"}
         for entry in sorted(left ^ set(originals)):
             sys.exit(f"a patch {'added' if entry in left else 'removed'} {entry}; the manifest lists every pinned file")
         for entry in originals:
@@ -442,6 +480,7 @@ def verify_applied(directory, entries, changes, built, copies):
     running --apply, which reading its build file cannot. Bytes are compared,
     so a copy may be reached through a link, as each is in a test's runfiles.
     A link to a directory is a problem: what lies behind it is not compared.
+    So is a directory that cannot be listed.
     """
     problems = []
     with tempfile.TemporaryDirectory() as scratch:
@@ -449,13 +488,13 @@ def verify_applied(directory, entries, changes, built, copies):
         apply_changes(directory, entries, changes, expected, copies)
         wanted = {file.relative_to(expected).as_posix(): file for file in expected.rglob("*") if file.is_file()}
         found = {}
-        for file in pathlib.Path(built).rglob("*"):
+        for file, kind in walk(built):
             name = file.relative_to(built).as_posix()
-            if file.is_file():
+            if kind in ("file", "link to a file"):
                 found[name] = file
-            elif file.is_symlink():
+            elif kind == "link":
                 problems.append(f"{name} is a link to a directory or to nothing; --verify does not look behind it")
-            elif not file.is_dir():
+            elif kind == "other":
                 problems.append(f"{name} is neither a file nor a directory")
         problems += [f"the build did not produce {name}" for name in sorted(set(wanted) - set(found))]
         problems += [f"the build produced {name}, which the manifest does not account for" for name in sorted(set(found) - set(wanted))]

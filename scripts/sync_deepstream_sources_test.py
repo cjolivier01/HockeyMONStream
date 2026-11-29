@@ -8,6 +8,7 @@ two sources, a patch for the directory and a patch for one file in it.
 
 import difflib
 import hashlib
+import os
 import pathlib
 import subprocess
 import sys
@@ -115,8 +116,14 @@ def edit(path, old, new):
 
 
 def run(directory, *mode):
-    result = subprocess.run([sys.executable, str(SCRIPT), "--directory", str(directory), *mode], capture_output=True, text=True)
-    return result.returncode, result.stdout + result.stderr
+    """Run the script from a directory of its own. Whatever it leaves there is reported as its output."""
+    with tempfile.TemporaryDirectory() as called_from:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--directory", str(directory.resolve()), *mode], capture_output=True, text=True, cwd=called_from
+        )
+        left = sorted(os.listdir(called_from))
+    stray = f"\nwrote where it was called from: {left}" if left else ""
+    return (result.returncode or 1) if left else result.returncode, result.stdout + result.stderr + stray
 
 
 def apply(directory):
@@ -127,6 +134,12 @@ def reshare(directory, text):
     """Replace the patch for the directory and record its new hash."""
     (directory.parent.parent / "src/shared/shared.patch").write_text(text)
     edit(directory / "MANIFEST", digest(SHARED), digest(text))
+
+
+def relocal(directory, text):
+    """Replace the patch for one file and record its new hash."""
+    (directory / "patches/local.patch").write_text(text)
+    edit(directory / "MANIFEST", digest(LOCAL), digest(text))
 
 
 def repin(directory, name, text):
@@ -329,7 +342,17 @@ APPLY_CASES = [
     (
         "a patch that makes a copy a link to another",
         lambda d: reshare(d, AS_A_LINK),
-        "a patch made src/lib/first.c something other than a file",
+        "has `deleted file mode`: a patch here changes the text of files that are there",
+    ),
+    (
+        "a patch that copies a file to another name",
+        lambda d: relocal(d, "diff --git a/second.c b/escaped.c\nsimilarity index 100%\ncopy from second.c\ncopy to escaped.c\n"),
+        "has `similarity index`: a patch here changes the text of files that are there",
+    ),
+    (
+        "a patch that renames a file",
+        lambda d: relocal(d, "diff --git a/second.c b/escaped.c\nrename from second.c\nrename to escaped.c\n"),
+        "has `rename from`: a patch here changes the text of files that are there",
     ),
 ]
 
@@ -352,6 +375,7 @@ VERIFY_CASES = [
         lambda out: (out / "injected").symlink_to(out.parent / "src"),
         "injected is a link to a directory or to nothing",
     ),
+    ("a directory beside the copies that cannot be listed", lambda out: unlistable(out), "injected cannot be listed"),
 ]
 
 
@@ -438,6 +462,13 @@ def file_for_a_directory(directory):
     out = directory.parent.parent / "out"
     out.mkdir()
     (out / "blocked").write_text("not a directory\n")
+
+
+def unlistable(out):
+    """A directory with a file in it that can be opened by name and not found by listing."""
+    (out / "injected").mkdir()
+    (out / "injected/extra.h").write_text("int extra;\n")
+    (out / "injected").chmod(0o111)
 
 
 def unwritable_directory(directory):
@@ -530,6 +561,9 @@ def main():
                 failures.append(f"verify, {name}: accepted")
             elif message not in output:
                 failures.append(f"verify, {name}: failed without saying `{message}`:\n{output}")
+            for path in out.rglob("*"):
+                if path.is_dir() and not path.is_symlink():
+                    path.chmod(0o755)
     for failure in failures:
         print(failure, file=sys.stderr)
     if failures:

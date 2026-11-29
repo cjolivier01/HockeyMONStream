@@ -51,9 +51,14 @@ if it fails part-way, as on a disk that fills. It runs GNU `patch`, which a
 build host must have, as NVIDIA's recipe for the mux already requires.
 Nothing uses either yet; the mux and the demux will.
 
+A patch may change the text of files that are there and nothing else. One
+with git's headers for copying, renaming, creating or deleting a file, or
+with binary content, is refused before it is run, and `patch` runs inside
+the scratch directory.
+
 `--verify` compares bytes, so a copy may be reached through a link, as each
 is in a test's runfiles. A link to a directory is reported: what lies behind
-it is not compared.
+it is not compared. A directory that cannot be listed is an error.
 
     scripts/sync_deepstream_sources.py --check
 
