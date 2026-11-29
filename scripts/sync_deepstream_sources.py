@@ -305,10 +305,38 @@ def check(directory, fields, entries):
 # where they say. It also knows them behind leading spaces, tabs and X's, so
 # they are looked for behind those too.
 BEYOND_TEXT = re.compile(
-    rb"^[ \tX]*(copy from |copy to |rename from |rename to |new file mode |deleted file mode |old mode |new mode |"
-    rb"similarity index |dissimilarity index |GIT binary patch|Binary files )",
-    re.M,
+    rb"[ \tX]*(copy from |copy to |rename from |rename to |new file mode |deleted file mode |old mode |new mode |"
+    rb"similarity index |dissimilarity index |GIT binary patch|Binary files )"
 )
+# A unified hunk's header: how many lines of the old and of the new file follow.
+HUNK = re.compile(rb"[ \tX]*@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
+def beyond_text(patch):
+    """The first header of `patch` that does more than change text, or None.
+
+    Headers stand between hunks. The lines of a hunk are the files' own text,
+    which may say anything, so they are counted off and not read.
+    """
+    old = new = 0
+    for line in patch.split(b"\n"):
+        if old > 0 or new > 0:
+            # A line taken out, a line put in, a note about the line before, or a line of both files.
+            if line[:1] == b"-":
+                old -= 1
+            elif line[:1] == b"+":
+                new -= 1
+            elif line[:1] != b"\\":
+                old, new = old - 1, new - 1
+            continue
+        hunk = HUNK.match(line)
+        if hunk:
+            old, new = (int(count) if count is not None else 1 for count in hunk.groups())
+            continue
+        header = BEYOND_TEXT.match(line)
+        if header:
+            return header.group(1).decode().strip()
+    return None
 
 
 def walk(directory):
@@ -427,10 +455,9 @@ def apply_changes(directory, entries, changes, output, copies):
             file = root / name
             if not file.is_file() or digest_of(file.read_bytes()) != digest:
                 sys.exit(f"differs from the manifest: {name}")
-            beyond = BEYOND_TEXT.search(file.read_bytes())
+            beyond = beyond_text(file.read_bytes())
             if beyond:
-                line = beyond.group(1).decode().strip()
-                sys.exit(f"{name} has `{line}`: a patch here changes the text of files that are there and does nothing else")
+                sys.exit(f"{name} has `{beyond}`: a patch here changes the text of files that are there and does nothing else")
             # patch is run inside the scratch directory, so the patch is named in full.
             patch = os.path.abspath(file)
             # A pinned file is patched as that file, in a directory that holds
