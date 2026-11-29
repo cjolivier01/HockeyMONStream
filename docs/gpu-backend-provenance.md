@@ -10,7 +10,8 @@ Licences those sources state today:
 - `IJG`: 6 files
 
 Each file is reduced to its code tokens and to every run of 10 consecutive tokens;
-comments are removed and string contents emptied first. A row is a file under
+comments are removed and string contents emptied first. Operators are split into
+single characters, so two operator sequences of the same characters read alike. A row is a file under
 `src/`, outside tests, that shares at least 40 such runs with one SDK file, where those
 runs are at least 5% of our file's or 20% of the SDK file's.
 
@@ -121,11 +122,12 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_v2.cu` | none stated | 105 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 5% | 1% | 7% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_dsfieldmask.cpp` | none stated | 1,655 | `apps/common/src/deepstream_dewarper_bin.c` | 4% | 59% | 11% | Apache-2.0 |
 | `src/apps/hstream-cli/PipelineApp.cpp` | none stated | 10,555 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | 28% | 4% | Apache-2.0 |
+| `src/libs/common/pipeline_utils.cpp` | none stated | 589 | `libs/gstnvdshelper/gst-nvmessage.c` | 2% | 35% | 9% | Apache-2.0 |
 
-93 files are listed; 58 of them carry `LicenseRef-NvidiaProprietary` and 35 do not.
+94 files are listed; 58 of them carry `LicenseRef-NvidiaProprietary` and 36 do not.
 
 Of the 62 tagged files outside tests: 13 have at least 99.5% of their runs in one SDK
-file, 51 have more than half, and 52% of all their distinct runs occur somewhere
+file, 51 have more than half, and 53% of all their distinct runs occur somewhere
 in the SDK sources. These are shares of distinct runs, not of lines or of
 tokens, and the measure says nothing about the rest of a file.
 

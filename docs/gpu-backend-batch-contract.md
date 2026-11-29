@@ -13,7 +13,10 @@ also calls GLib and libc. Struct members are not listed: a regular expression
 cannot tell which struct a member belongs to. Names the SDK also
 declares but this repository defines are not counted. The tiers come from
 the text of the sources and BUILD files, not from a build: `unbuilt` in
-particular is a file name that no BUILD file mentions.
+particular is a file that no BUILD file names, by path, by label or through
+a glob. A glob's exclusions are not applied, so a file it excludes still
+counts as built. Includes are read from the source with comments removed;
+preprocessor conditions are not evaluated.
 
 Tiers, first match wins:
 

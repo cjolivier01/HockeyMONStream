@@ -140,7 +140,7 @@ reformatting does not hide it.
 
 - 62 source files carry the tag, 18,980 lines, and four config files.
 - 13 of the 62 have at least 99.5% of their runs in one file DeepStream 9.2
-  ships. 51 share more than half their runs with one. Over all 62, 52% of
+  ships. 51 share more than half their runs with one. Over all 62, 53% of
   their distinct runs occur somewhere in the 9.2 sources.
 - The two largest are the exception by size. 23% of the runs of
   `deepstream_source_bin.cpp` (5,572 lines) are in the sample's file, and that
@@ -321,13 +321,18 @@ a file the manifest does not list, and checks each file's licence line.
 The build has no patch list of its own. One step runs the same script, which
 copies the pinned mux, reads the patches from the manifest, applies each with
 no fuzz and only if it has the recorded hash, and marks the copies it
-changed. So the build cannot apply a patch the manifest does not name.
-Definitions cannot be driven that way, because one of them has to reach every
-target that includes the headers. For those the check reads the build file,
-as syntax and not as text: a definition is written only in a named list, and
-a definition flag anywhere else, a patch named inside a command, or a loaded
-macro fails the check. A second test breaks a small pin 23 ways and the apply
-step six ways and expects each to be named.
+changed. A test then compares the copies the build made with what the
+manifest's patches make of the pinned files, byte for byte, so a build step
+that did anything else to them fails. Definitions cannot be driven that way,
+because one of them has to reach every target that includes the headers. For
+those a check reads the build file, as syntax and not as text: a definition
+is written only in a named list, assigned once and used in one of two ways,
+and a list changed or used otherwise, a definition flag or forced include
+written out, a patch named inside a command, or a loaded macro fails it. That
+check catches drift between the lists and the manifest; it does not read what
+a rule's command does, which is what the comparison of the copies is for. A
+further test breaks a small pin 32 ways for the check, six for the apply step
+and four for the comparison, and expects each to be named.
 
 They are copied, not fetched at build time. A cold build of this repository
 already needs the network, so that is not the reason. The reasons are that the
@@ -390,7 +395,8 @@ its own copy. `DecodedFrameSequenceMeta.cpp` already works around exactly
 that.
 
 - Its sources are private to it, and it exports the SDK's families of names
-  and nothing else. A test fails if any other object defines one of its
+  and its own two counters, `hm_dsbase_*`, and nothing else. A test fails if
+  any other object defines one of its
   symbols: plugin, application or test, static symbols included, because a
   stray static copy in an executable would shadow the library for every
   plugin.
@@ -453,7 +459,8 @@ a compiled-in default. The contracts document lists each pool with the key
 that bounds it. Three do not meet that today. The VA pool behind each reader's
 `vapostproc` is unbounded, because its allocation query ends at the reader's
 own `appsink`. The converter's bound of four is compiled into the element. And
-the cropper and the play tracker add a compiled four to their pools.
+videoprep's extra-buffer count defaults to a compiled four, for the variants
+that have an output pool; the play tracker runs in place and has none.
 
 **Lifecycles.** Stop, seek and abort are three sequences, not one. Stop drains
 and loses nothing. Seek drops work in flight and keeps workers, pools and
@@ -1504,4 +1511,17 @@ fixed on that branch before it is proposed:
   the notice was not in the manifest; four patches had no head.
 - The check for a second base library belongs where plugins are loaded, not
   after `gst_init`.
+
+The first review of the pull requests found no fault with the design. It
+found more in the milestone-2 code, fixed there: a row length that wrapped at
+32 bits, a pool that kept its first buffer when its second could not be
+allocated, a `size` parameter that was ignored, an exception that could cross
+the C interface, and several ways the build file could change a pinned copy
+or set a definition without the manifest's check seeing it. A new test of a
+transform after a failed allocation found one more: the runtime's stale error
+was taken for the launch's. In the report generators it found that a match
+could be dropped when a larger file failed the thresholds a smaller one
+passed, which had hidden one untagged file, and that a declaration holding a
+lambda could be read as a definition; neither changed a count the design
+quotes except the share of tagged runs found in the SDK, 53% and not 52%.
 

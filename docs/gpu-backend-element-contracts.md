@@ -2,8 +2,9 @@
 
 **Status: proposed.** This is the testable detail behind
 `docs/gpu-backend-parity-design.md`. Nothing here is merged. Sections 1 and 2
-and the batching cases of section 7 are implemented and tested on the
-milestone-2 branch; the rest is not started.
+and the batching cases of section 7 are implemented on the milestone-2
+branches, with tests for most of their statements; the cases still owed are
+listed under milestone 2 at the end. The rest is not started.
 
 Each contract is stated from what first-party code relies on today, not from
 the SDK's full behaviour. On NVIDIA the SDK provides it and does not change.
@@ -204,6 +205,10 @@ Descriptor:
   for that descriptor, from its own record and on the device it was made on,
   whatever the descriptor's pointers and counts say when it comes back. It
   refuses a descriptor it did not create.
+- AMD-only: `NvBufSurfaceCreate` refuses a `size` given outright, which asks
+  the SDK for that many bytes whatever the geometry, and a surface whose rows
+  or planes do not fit the descriptor's 32-bit fields. A failure part-way
+  frees what was allocated, and nothing is thrown through the C function.
 - Shared: the functions work from the public fields of descriptors they did
   not create: one built on the stack, the mux's, and the demux's, which points
   into its batch's list.
@@ -254,6 +259,14 @@ Create, destroy, copy, transform:
   return that came too early.
 - AMD-only: the runtime's own device-to-device copy returns before it has
   run, so `NvBufSurfaceCopy` waits for it, after a failure too.
+- Shared: the transform runs on the stream its session names. The case
+  queues the source's fill on that stream and does not wait for it; a
+  transform issued there reads the source filled. None of 20 ran ahead on
+  DeepStream 9.2 or 9.1.1 or on AMD, and all 20 do on an AMD build that
+  issues and waits on the default stream.
+- AMD-only: a kernel launch reports through the thread's last error, which
+  still holds whatever failed before, so that error is cleared first. Without
+  that a transform after a failed allocation reported failure.
 - Shared: session parameters belong to the calling thread. A thread reads
   back what it set, through `NvBufSurfTransformGetSessionParams`, after
   another thread has set its own.
@@ -280,8 +293,9 @@ Two kinds of memory carry a descriptor, and they are not interchangeable:
   Its destroy notification keeps the owner alive.
 - Shared: copying allocator memory copies the descriptor, not the pixels, and
   the copy does not keep the device memory alive. The SDK's allocator provides
-  map, unmap and share only, and the AMD one does the same. AMD counts these
-  copies, and steady-state playback must show none.
+  map, unmap and share only, so GStreamer's own copy does that. The AMD
+  allocator has a copy callback that does the same and counts, and
+  steady-state playback must show none.
 - AMD-only: only the whole of an allocator memory can be shared. GStreamer
   adds a memory's offset to the pointer a map returns, so a share of part of
   it would map to the middle of the descriptor.
@@ -299,7 +313,7 @@ path allocates device memory per frame. Each pool and what bounds it:
 | VA surfaces out of each reader's `vapostproc` | The reader's `appsink` allocation reply, from `VaVideoReaderConfig` | Unbounded: the reply carries `GstVideoMeta` and no pool entry. AMD keys exist at `configs/baseline.yaml:181-182`. The bound must cover source taps, a flush, and the frame the converter holds while it waits for an output buffer |
 | Converter output, in the graph | `output-buffers` | Default 4 compiled into the element; moves to the baseline |
 | Converter output, at the decode position | `pre-converter-output-buffers`, as NVIDIA bounds its source-position converter | From the memory profile, where it is 1. The mux takes up to three buffers from a camera before it blocks, so the converter's pool is the bound in front of it, not the mux's queue |
-| videoprep output | `num-output-buffers` plus `output-pool-extra-buffers` | The first lives in the tagged structural YAML and gets a first-party home at milestone 5; the second is in the baseline. The cropper and the play tracker also keep a compiled extra of four |
+| videoprep output | `num-output-buffers` plus `output-pool-extra-buffers` | The first lives in the tagged structural YAML and gets a first-party home at milestone 5; the second is in the baseline, with a default of four compiled into the element. The play tracker runs in place and has no output pool |
 | VA output surfaces at sinks | `VaOutputPool`'s configured size | In the baseline under `runtime.amd` |
 
 Sharing and retention:
@@ -337,6 +351,9 @@ Acquisition:
   this today.
 - Shared: a caller that asks not to wait gets `GST_FLOW_EOS` from an exhausted
   pool. videoprep reads that as "exhausted" (`CustomAlgorithmBase.cpp:672-691`).
+- AMD-only: a pool that fails to start because one of its first buffers
+  could not be allocated frees the ones it did allocate. GStreamer's pool
+  leaves them queued, and stop only runs for a pool that started.
 - Shared: the pool's configuration is caps, a minimum that may be below the
   maximum, and `memtype`, `gpu-id` and `batch-size`. The converter also sets
   `bl-output`, `contiguous-alloc` and `clear-chroma`, which the AMD pool
@@ -851,14 +868,15 @@ Milestone 1b:
   out is on a list the check reads, since it has no tag to find.
 - The ROCm test set asserts that it is not empty and names what it skipped.
 
-Milestone 2, done on its branch: the library's limited exports and the symbol
-test over its consumers; the counts of descriptor copies and of pool discards;
-completion shown without a waiting read, for the transform and the copy;
-session parameters per thread, through the getter; the surface suite's
-observations asserted where a first-party caller depends on them; the
-manifest naming every definition, patch and the notice, with the build
-applying the patches from it and a test of both; the re-pin steps, the NOTICE
-audit among them.
+Milestone 2, done on its branches: the library's limited exports and the
+symbol test over its consumers; the counts of descriptor copies and of pool
+discards; completion shown without a waiting read, for the transform and the
+copy; the stream a transform runs on; session parameters per thread, through
+the getter; the surface suite's observations asserted where a first-party
+caller depends on them; the manifest naming every definition, patch and the
+notice, with the build applying the patches from it, a check of the build
+file and a comparison of the copies the build made; the re-pin steps, the
+NOTICE audit among them.
 
 Milestone 2, still owed:
 
@@ -925,8 +943,9 @@ Milestone 4:
 - If the AMD backend shares the NVIDIA backend's surface-to-surface code, it
   also needs `NvBufSurfaceMemSet`, the seven flip values and the three
   `compute-hw` values.
-- Both VA pools are full again once pair k's batch is released while Program
-  buffer k is still alive.
+- Both VA pools are full again once pair k's batch is released while a buffer
+  made from it downstream is still alive. Milestone 4 shows it with a buffer
+  of its own small graph; milestone 6 repeats it with the Program buffer.
 - A bounded reader pool must not hang a flushing seek: the count has to cover
   what the flush holds.
 - Interrupting a reader for a seek must not retire it or leave half a pair.

@@ -49,10 +49,11 @@ MINIMUM_SHARE_OF_OURS = 0.05
 MINIMUM_SHARE_OF_THEIRS = 0.20
 NOISE = re.compile(
     r"""
-    /\*.*?\*/                      # block comment
-  | //[^\n]*                       # line comment
-  | "(?:\\.|[^"\\\n])*"            # string literal
-  | '(?:\\.|[^'\\\n])'             # character literal
+    /\*.*?\*/                                  # block comment
+  | //(?:\\\n|[^\n])*                          # line comment, continued lines included
+  | (?:u8|[uUL])?R"([^()\\\s]{0,16})\(.*?\)\1"  # raw string literal
+  | "(?:\\.|[^"\\\n])*"                        # string literal
+  | '(?:\\.|[^'\\\n])'                         # character literal
     """,
     re.S | re.X,
 )
@@ -71,7 +72,7 @@ def runs_of(text):
 
     def blank(match):
         token = match.group(0)
-        return '""' if token[0] == '"' else "''" if token[0] == "'" else " "
+        return " " if token[0] == "/" else "''" if token[0] == "'" else '""'
 
     tokens = TOKEN.findall(NOISE.sub(blank, text))
     hashes = set()
@@ -147,12 +148,23 @@ def main():
                     shared[name] += 1
         if not shared:
             continue
-        # Deterministic: the highest count, then the name.
-        best, count = min(shared.items(), key=lambda item: (-item[1], item[0]))
+        # Each SDK file is held to the thresholds by itself: the one sharing
+        # the most runs can fail both shares while a smaller one passes its
+        # own. The closest file is the one that qualifies with the most runs,
+        # then by name; if none qualifies, the one with the most, and the
+        # file stays out of the table.
+        qualifying = {
+            name: count
+            for name, count in shared.items()
+            if count >= MINIMUM_SHARED_RUNS
+            and (count / len(ours) >= MINIMUM_SHARE_OF_OURS or count / max(len(sdk_runs[name]), 1) >= MINIMUM_SHARE_OF_THEIRS)
+        }
+        best, count = min((qualifying or shared).items(), key=lambda item: (-item[1], item[0]))
         rows[relative] = {
             "lines": text.count("\n"),
             "licence": licence,
             "test": test,
+            "listed": bool(qualifying),
             "best": best,
             "shared": count,
             "of_ours": count / len(ours),
@@ -169,9 +181,7 @@ def main():
         (
             name
             for name, row in rows.items()
-            if not row["test"]
-            and row["shared"] >= MINIMUM_SHARED_RUNS
-            and (row["of_ours"] >= MINIMUM_SHARE_OF_OURS or row["of_sample"] >= MINIMUM_SHARE_OF_THEIRS)
+            if not row["test"] and row["listed"]
         ),
         key=lambda name: (-rows[name]["of_ours"], name),
     )
@@ -189,7 +199,8 @@ def main():
     lines += [
         "",
         f"Each file is reduced to its code tokens and to every run of {RUN} consecutive tokens;",
-        "comments are removed and string contents emptied first. A row is a file under",
+        "comments are removed and string contents emptied first. Operators are split into",
+        "single characters, so two operator sequences of the same characters read alike. A row is a file under",
         f"`src/`, outside tests, that shares at least {MINIMUM_SHARED_RUNS} such runs with one SDK file, where those",
         f"runs are at least {MINIMUM_SHARE_OF_OURS:.0%} of our file's or {MINIMUM_SHARE_OF_THEIRS:.0%} of the SDK file's.",
         "",

@@ -95,13 +95,17 @@ KINDS = ("type", "function", "macro", "enumerator")
 
 NOISE = re.compile(
     r"""
-    /\*.*?\*/                      # block comment
-  | //[^\n]*                       # line comment
-  | "(?:\\.|[^"\\\n])*"            # string literal
-  | '(?:\\.|[^'\\\n])'             # character literal
+    /\*.*?\*/                                  # block comment
+  | //(?:\\\n|[^\n])*                          # line comment, continued lines included
+  | (?:u8|[uUL])?R"([^()\\\s]{0,16})\(.*?\)\1"  # raw string literal
+  | "(?:\\.|[^"\\\n])*"                        # string literal
+  | '(?:\\.|[^'\\\n])'                         # character literal
     """,
     re.S | re.X,
 )
+# Comments alone, for text whose literals have to stay: #include lines, and
+# #define lines that the headers' own comments must not supply.
+COMMENTS = re.compile(r"/\*.*?\*/|//(?:\\\n|[^\n])*", re.S)
 
 
 def strip_noise(text):
@@ -113,7 +117,7 @@ def strip_noise(text):
 
     def blank(match):
         token = match.group(0)
-        return '""' if token[0] == '"' else "''" if token[0] == "'" else " "
+        return " " if token[0] == "/" else "''" if token[0] == "'" else '""'
 
     text = re.sub(r"^[ \t]*#[ \t]*include[^\n]*", " ", text, flags=re.M)
     return NOISE.sub(blank, text)
@@ -158,9 +162,10 @@ def sdk_names(headers):
             if declared or SDK_NAME.match(name):
                 kinds.setdefault(name, kind)
 
-    # A macro wins: it is what the preprocessor sees first.
+    # A macro wins: it is what the preprocessor sees first. Comments go first,
+    # so that a #define quoted in one does not count.
     for raw in headers:
-        record(re.findall(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)", raw, flags=re.M), "macro", True)
+        record(re.findall(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)", COMMENTS.sub(" ", raw), flags=re.M), "macro", True)
     for text in code:
         for body in re.findall(r"\benum\b[^{;]*\{([^}]*)\}", text, flags=re.S):
             record(re.findall(r"(?:^|,)\s*([A-Za-z_]\w*)", body), "enumerator", True)
@@ -193,19 +198,42 @@ def resolve_include(name, including, by_path, by_basename):
     return list(by_basename.get(pathlib.PurePosixPath(name).name, ()))
 
 
-def built_names(root):
-    """File names that appear in some BUILD.bazel outside its comments."""
-    names = set()
+def built_files(root, repository):
+    """The source files some BUILD.bazel under `root` names, outside its
+    comments: literally, by label, or through a glob. Paths are from the
+    repository's root, so that one package's main.cpp does not stand for
+    another's. A glob's exclusions and package boundaries are not applied,
+    which can only count a file as built that is not."""
+    built = set()
     for build in root.rglob("BUILD.bazel"):
         text = re.sub(r"#[^\n]*", "", build.read_text(errors="replace"))
-        names.update(pathlib.PurePosixPath(match).name for match in re.findall(r'"([^"]+\.(?:c|cc|cpp|cu|h|hpp))"', text))
-        # glob(["*.cpp"]) and its relatives name every file of a suffix here.
-        for pattern in re.findall(r'"(\*\*?/?\*?\.[a-z]+|[^"]*\*[^"]*)"', text):
-            suffix = pathlib.PurePosixPath(pattern).suffix
-            if suffix in SOURCE_SUFFIXES:
-                for path in build.parent.rglob("*" + suffix):
-                    names.add(path.name)
-    return names
+        for literal in re.findall(r'"([^"\s]+)"', text):
+            if pathlib.PurePosixPath(literal).suffix not in SOURCE_SUFFIXES:
+                continue
+            if "*" in literal:
+                candidates = build.parent.glob(literal)
+            elif literal.startswith("//"):
+                candidates = [repository / literal[2:].replace(":", "/")]
+            else:
+                candidates = [build.parent / literal.lstrip(":")]
+            built.update(path.relative_to(repository).as_posix() for path in candidates if path.is_file())
+    return built
+
+
+def opens_body(text, index):
+    """Whether the parenthesis at `index` is a parameter list that a function
+    body follows: its matching parenthesis, and then a brace. Counting the
+    parentheses is what keeps a lambda among the arguments of a call, or in a
+    default argument of a declaration, from reading as the body."""
+    depth = 0
+    for position in range(index, len(text)):
+        if text[position] == "(":
+            depth += 1
+        elif text[position] == ")":
+            depth -= 1
+            if depth == 0:
+                return re.match(r"\s*\{", text[position + 1 :]) is not None
+    return False
 
 
 def published_definitions(tree, names):
@@ -215,17 +243,14 @@ def published_definitions(tree, names):
     so a mention does not count. This is a search of text. It does not
     evaluate preprocessor conditions, and it would miss an indented definition
     or one in a header."""
-    patterns = {
-        name: re.compile(r"(?m)^(?:[A-Za-z_][\w \t\*]*[ \t\*])?" + re.escape(name) + r"[ \t]*\([^;{}]*\)\s*\{")
-        for name in names
-    }
+    heads = {name: re.compile(r"(?m)^(?:[A-Za-z_][\w \t\*]*[ \t\*])?" + re.escape(name) + r"[ \t]*\(") for name in names}
     found = collections.defaultdict(list)
     for path in sorted(tree.rglob("*")):
         if path.suffix not in {".c", ".cc", ".cpp"} or not path.is_file():
             continue
-        text = NOISE.sub(lambda match: " " if match.group(0)[0] == "/" else match.group(0)[0] * 2, path.read_text(errors="replace"))
-        for name, pattern in patterns.items():
-            if name in text and pattern.search(text):
+        text = NOISE.sub(lambda match: " " if match.group(0)[0] == "/" else '""', path.read_text(errors="replace"))
+        for name, head in heads.items():
+            if name in text and any(opens_body(text, match.end() - 1) for match in head.finditer(text)):
                 found[name].append(path.relative_to(tree).as_posix())
     return found
 
@@ -268,7 +293,7 @@ def main():
     includes = {
         relative: {
             target
-            for name in INCLUDE.findall(raw)
+            for name in INCLUDE.findall(COMMENTS.sub(" ", raw))
             for target in resolve_include(name, relative, sources, by_basename)
         }
         for relative, raw in sources.items()
@@ -285,12 +310,12 @@ def main():
             if any(target in tied or (target in tagged and pathlib.PurePosixPath(target).suffix in HEADER_SUFFIXES) for target in targets):
                 tied.add(relative)
                 changed = True
-    built = built_names(root / "src")
+    built = built_files(root / "src", root)
 
     def tier(relative):
         if any(marker in relative for marker in TEST_MARKERS):
             return "test"
-        if pathlib.PurePosixPath(relative).name not in built:
+        if relative not in built:
             return "unbuilt"
         if relative in tagged:
             return "nvidia-tagged"
@@ -331,7 +356,10 @@ def main():
         "cannot tell which struct a member belongs to. Names the SDK also",
         "declares but this repository defines are not counted. The tiers come from",
         "the text of the sources and BUILD files, not from a build: `unbuilt` in",
-        "particular is a file name that no BUILD file mentions.",
+        "particular is a file that no BUILD file names, by path, by label or through",
+        "a glob. A glob's exclusions are not applied, so a file it excludes still",
+        "counts as built. Includes are read from the source with comments removed;",
+        "preprocessor conditions are not evaluated.",
         "",
         "Tiers, first match wins:",
         "",
