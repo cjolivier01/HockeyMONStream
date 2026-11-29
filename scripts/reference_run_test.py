@@ -458,8 +458,12 @@ def main():
                 os.kill(other_pid, signal.SIGKILL)
 
         # One that left the group and goes on writing does not keep the measurement reading.
-        writer = "import subprocess; other = subprocess.Popen([sys.executable, '-c', 'import sys\\nwhile True: sys.stdout.write(chr(120) * 1000 + chr(10))'], start_new_session=True); print(os.getpid(), other.pid, flush=True);"
-        run = measure("--runs", "1", *constant, "--log-prefix", f"{scratch}/writer-", "--", sys.executable, "-c", "import os, sys;" + writer + TWO_RECORDS)
+        # It starts writing once the command has printed its two lines and its records, so that what it writes
+        # cannot land among them: the command says when.
+        go = str(scratch / "writer.go")
+        writes = f"import os, sys, time\nwhile not os.path.exists({go!r}): time.sleep(0.01)\nwhile True: sys.stdout.write(chr(120) * 1000 + chr(10))"
+        writer = f"import subprocess; other = subprocess.Popen([sys.executable, '-c', {writes!r}], start_new_session=True); print(os.getpid(), other.pid, flush=True);"
+        run = measure("--runs", "1", *constant, "--log-prefix", f"{scratch}/writer-", "--", sys.executable, "-c", "import os, sys;" + writer + TWO_RECORDS + f"open({go!r}, 'w').close()")
         command_pid, other_pid = (int(word) for word in re.search(r"^(\d+ \d+)$", (scratch / "writer-1.log").read_text(), re.MULTILINE).group(1).split())
         first = json.loads(run.stdout.splitlines()[0]) if run.stdout else {}
         expect("a command that leaves a process writing", (run.returncode, first.get("video_seconds"), gone(command_pid)), (0, 1.0, True))
@@ -494,9 +498,9 @@ def main():
         # measurement goes on and gives its result.
         for name, which in (("SIGTERM", signal.SIGTERM), ("SIGHUP", signal.SIGHUP), ("SIGINT", signal.SIGINT)):
             log, go = scratch / f"ignored-{name}-1.log", scratch / f"ignored-{name}.go"
-            waits = f"import os, sys, time; print(os.getpid(), flush=True)\nwhile not os.path.exists({str(go)!r}): time.sleep(0.01)\n" + TWO_RECORDS
+            waits = f"import os, sys, time; print(os.getpid(), flush=True)\nwhile not os.path.exists({str(go)!r}): time.sleep(0.01)\n" + TWO_RECORDS + WAITS
             script = subprocess.Popen(
-                [sys.executable, str(SCRIPT), "measure", "--runs", "1", *constant, "--log-prefix", f"{scratch}/ignored-{name}-", "--", sys.executable, "-c", waits],
+                [sys.executable, str(SCRIPT), "measure", "--runs", "1", *constant, "--log-prefix", f"{scratch}/ignored-{name}-", "--env", f"READINGS={scratch}/ignored-{name}-{{run}}.memory", "--", sys.executable, "-c", waits],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -642,9 +646,11 @@ def main():
 
         # A measurement that is cut short leaves nothing running: not the command, not what it started, not
         # the readings. The command is asked to end first, and killed if it has not ended in time.
-        for name, on_request, asked in (
-            ("that ends when asked", f"lambda *_: (open({str(scratch / 'asked')!r}, 'w').close(), os._exit(0))", True),
-            ("that does not end when asked", "signal.SIG_IGN", False),
+        # The one that ends when asked has a minute to, so that a host too busy to run it for a moment does not
+        # fail the case; the one that does not is given a third of a second, and nothing has to happen in it.
+        for name, on_request, asked, grace in (
+            ("that ends when asked", f"lambda *_: (open({str(scratch / 'asked')!r}, 'w').close(), os._exit(0))", True, 60.0),
+            ("that does not end when asked", "signal.SIG_IGN", False, 0.3),
         ):
             started = []
 
@@ -655,7 +661,7 @@ def main():
             (scratch / "asked").unlink(missing_ok=True)
             reference_run.interval = interrupted
             try:
-                reference_run.run_once(arguments(f"import os, signal, sys, time; signal.signal(signal.SIGTERM, {on_request});" + STARTS_ANOTHER.format(how="") + "time.sleep(600)", grace_seconds=0.3), 1)
+                reference_run.run_once(arguments(f"import os, signal, sys, time; signal.signal(signal.SIGTERM, {on_request});" + STARTS_ANOTHER.format(how="") + "time.sleep(600)", grace_seconds=grace), 1)
                 failures.append(f"an interrupted measurement of a command {name} returned a result")
             except KeyboardInterrupt:
                 pass
@@ -664,8 +670,9 @@ def main():
             expect(f"a command {name}, and what it started", ([gone(pid) for pid in started], (scratch / "asked").exists()), ([True, True], asked))
             expect(f"the threads left after a command {name}", [thread.name for thread in threading.enumerate() if thread is not threading.main_thread()], [])
         # The time is the one that was asked for. Here the command does not end, and what it started would
-        # take two seconds to: with a third of a second, it is killed before it has finished.
-        unhurried = "import os, signal, time; signal.signal(signal.SIGTERM, lambda *_: (time.sleep(2), open(%r, 'w').close(), os._exit(0))); print('ready', flush=True); time.sleep(600)" % str(scratch / "unhurried")
+        # take two minutes to: with a third of a second, it is killed before it has finished. Two minutes, so
+        # that no pause of the host between the request and the kill lets it finish all the same.
+        unhurried = "import os, signal, time; signal.signal(signal.SIGTERM, lambda *_: (time.sleep(120), open(%r, 'w').close(), os._exit(0))); print('ready', flush=True); time.sleep(600)" % str(scratch / "unhurried")
         started = []
 
         def interrupted_once_ready(lines, clock=None):
