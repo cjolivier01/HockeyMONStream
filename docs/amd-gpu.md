@@ -141,13 +141,14 @@ OpenCV, GStreamer, OpenGL, and C++ development dependencies. Building the
 private patched GStreamer VA runtime also requires `patchelf`.
 
 MIGraphX is packaged separately from the HIP runtime, and some distributions
-ship ROCm without it. The shared kernels do not need it, so `make amd-kernels`
-and `make test-amd-kernels` still work on such an SDK. Everything that runs
-inference does need it: `make perf-rocm`, `make test-amd-inference` and
-`make test-amd-driver-interop`. Those fail during analysis naming the missing
-`lib/libmigraphx_c.so` and `include/migraphx/migraphx.hpp`, rather than at link
+ship ROCm without it at all. The shared kernels do not need it, so
+`make amd-kernels` and `make test-amd-kernels` still work on such an SDK.
+Everything that runs inference does need it: `make perf-rocm`,
+`make test-amd-inference` and `make test-amd-driver-interop`. When the prefixes
+below hold no MIGraphX, those fail during analysis naming the missing
+`lib/libmigraphx_c.so` and `include/migraphx/migraphx.hpp` rather than at link
 time, so install the MIGraphX runtime and development packages for that ROCm
-release or point `--repo_env=ROCM_PATH` at an installation that has them.
+release or point `MIGRAPHX_PATH` at an installation that has them.
 
 ```sh
 make amd-kernels
@@ -171,6 +172,21 @@ jersey/action reductions. Its fixture arguments are described by
 
 Make ROCm targets discover `/opt/rocm`, falling back to an installed versioned
 `/opt/rocm-*` prefix. Override that selection with `ROCM_PATH=/path/to/rocm`.
+When MIGraphX lives in the HIP prefix, such as in a unified TheRock build,
+select that prefix with `ROCM_PATH`. With AMD's split apt layout, HStream also
+looks for the sibling `extras-<major>` prefix that matches the installed
+`core-<major>.<minor>` SDK. To choose a separate prefix explicitly, set
+`MIGRAPHX_PATH=/path/to/extras` in Make or
+`--repo_env=MIGRAPHX_PATH=/path/to/extras` in Bazel.
+
+For the split apt packages, include the core and extras library directories when
+running HStream or the inference and interop tests. The MIGraphX GPU plugin
+loads the core BLAS and MIOpen libraries at runtime.
+
+```sh
+export LD_LIBRARY_PATH="/opt/rocm/core-10.2/lib:/opt/rocm/extras-10/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
 Direct Bazel commands discover the toolkit at `/opt/rocm`; override them with
 `--repo_env=ROCM_PATH=/path/to/rocm`. Architectures are discovered with
 `rocm_agent_enumerator`, filtered to concrete `gfx` targets, and recorded with
@@ -231,10 +247,11 @@ exports, leaving the installed library, plugins and core unchanged. It builds
 private `libgstva-1.0` and the matching VA plugin against the installed
 development packages. Ubuntu 24.04 uses `gst-plugins-bad` 1.24.2 and needs both
 the descriptor and Main10 patches. Ubuntu 26.04 uses the 1.28.2 VA implementation
-with core 1.28.2: descriptor cleanup is upstream there, but Main10 still needs a
-version-specific patch. Source archives are SHA-pinned; the runtime retains its
-source, applied patches, build recipe and license. The recipe rejects unqualified
-version combinations.
+with core 1.28.2. Its private build closes descriptors only after a successful
+export, probes linear NV12 and P010 DMA-BUF support on Mesa, and fixes Main10
+signaling. Source archives are SHA-pinned. The runtime retains its source, applied
+patches, build recipe and license. The recipe rejects unqualified version
+combinations.
 
 ```bash
 scripts/build_amd_gstreamer.sh /tmp/hstream-private-gstva 8
