@@ -23,8 +23,8 @@ The command runs in a process group of its own. When it ends, whatever it
 started and left in that group is killed, and its output is read to the end of
 what had been written by then. A measurement that is cut short, by an
 interruption or by SIGTERM or SIGHUP, asks the group to end, gives it 20
-seconds, and kills what is left. A process that leaves the group is not
-followed. This is for Linux: it waits on the command without collecting it,
+seconds or --grace-seconds, and kills what is left; a second such signal
+waits until that is done. A process that leaves the group is not followed. This is for Linux: it waits on the command without collecting it,
 and looks for the group's processes in /proc.
 
 - Speed is the video time between the first and the last `HSTREAM_PROGRESS`
@@ -33,8 +33,8 @@ and looks for the group's processes in /proc.
   This is sustained throughput, not the `fps` field the applications log.
 - GPU memory is device-wide: the largest reading of the sysfs counter given
   with --vram-file, or of `nvidia-smi --query-gpu=memory.used` for
-  --nvidia-gpu, taken as the command starts and once a second while it runs,
-  less the reading taken before it started. A reading that fails fails the
+  --nvidia-gpu, taken as the command starts and once a second until it has
+  ended, less the reading taken before it started. A reading that fails fails the
   measurement, and so does memory that never reaches the reading before:
   something else gave memory back.
 - A run's frame rate is recorded to a thousandth and its memory to a MiB.
@@ -74,8 +74,8 @@ TOLERANCE = fractions.Fraction(2, 100)
 # All of the caller's environment that the command gets. The applications, GStreamer and the GPU
 # runtimes read many variables, and any of them would make a run depend on who starts it.
 KEPT = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR")
-# How long a command that is asked to end has before it is killed.
-GRACE_SECONDS = 20
+# How long a command that is asked to end has before it is killed, unless --grace-seconds says.
+GRACE_SECONDS = 20.0
 
 
 def read_memory(arguments):
@@ -143,8 +143,19 @@ def output_lines(descriptor, ended):
 class Command:
     """A command in a process group of its own, which is ended with it."""
 
-    def __init__(self, arguments, environment):
-        self.process = subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment, start_new_session=True)
+    def __init__(self, arguments, environment, grace):
+        """Start it. The caller holds the stopping signals back until it has arranged for `end` to be called."""
+        self.grace = grace
+        self.process = subprocess.Popen(
+            arguments,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=environment,
+            start_new_session=True,
+            # The command starts with no signal held back, whatever its starter holds back at the time.
+            preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, ()),
+        )
         # Set once the command has ended and what it left has been dealt with.
         self.ended = threading.Event()
         # Set when the measurement is cut short: the group is then asked to end and given time.
@@ -193,11 +204,11 @@ class Command:
         return status
 
     def end(self):
-        """End whatever is left: ask the group to end, kill what is still there after GRACE_SECONDS, collect the command."""
+        """End whatever is left: ask the group to end, kill what is still there when its time is up, collect the command."""
         if self.process.returncode is None:
             self.cut_short.set()
             self._signal(signal.SIGTERM)
-            deadline = time.monotonic() + GRACE_SECONDS
+            deadline = time.monotonic() + self.grace
             while self.running() and time.monotonic() < deadline:
                 time.sleep(0.02)
             self._signal(signal.SIGKILL)
@@ -228,7 +239,12 @@ STOPPING = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
 @contextlib.contextmanager
 def deferred_signals():
-    """Hold back the signals that stop the script until what is inside has run."""
+    """Hold back the signals that stop the script until what is inside has run.
+
+    This is the main thread's doing, and it is enough because the script's
+    other threads are started inside it and so hold those signals back for
+    good: a signal to the process can only arrive here.
+    """
     held = signal.pthread_sigmask(signal.SIG_BLOCK, STOPPING)
     try:
         yield
@@ -260,28 +276,30 @@ def run_once(arguments, number):
         name, _, value = item.partition("=")
         environment[name] = filled(value)
     before = read_memory(arguments)
-    readings, failures, watched, stop = [], [0], [], threading.Event()
-
-    def sample():
-        watch(lambda: read_memory(arguments), stop, arguments.sample_seconds, readings, failures)
-        watched.append(True)
-
-    sampler = threading.Thread(target=sample, daemon=True)
+    readings, failures, watched = [], [0], []
     with contextlib.ExitStack() as cleanup:
         # Written line by line, so that the log can be followed while the command runs.
         log = cleanup.enter_context(open(f"{arguments.log_prefix}{number}.log", "w", encoding="utf-8", buffering=1)) if arguments.log_prefix else None
-        command = Command(command, environment)
+        # A request to stop the script waits from before the command exists until its end is arranged for.
+        with deferred_signals():
+            command = Command(command, environment, arguments.grace_seconds)
 
-        def end():
-            # Whatever ended the measurement, nothing of it is left running. A second request to stop waits for this.
-            with deferred_signals():
-                command.end()
-                stop.set()
-                if sampler.is_alive():
-                    sampler.join()
+            def sample():
+                # Memory is read until the command has ended, not for as long as its output takes to read.
+                watch(lambda: read_memory(arguments), command.ended, arguments.sample_seconds, readings, failures)
+                watched.append(True)
 
-        cleanup.callback(end)
-        sampler.start()
+            sampler = threading.Thread(target=sample, daemon=True)
+
+            def end():
+                # Whatever ended the measurement, nothing of it is left running. A second request to stop waits for this.
+                with deferred_signals():
+                    command.end()
+                    if sampler.is_alive():
+                        sampler.join()
+
+            cleanup.callback(end)
+            sampler.start()
 
         def lines():
             for line in output_lines(command.process.stdout.fileno(), command.ended):
@@ -396,6 +414,7 @@ def main():
     measure.add_argument("--runs", type=int, default=3)
     measure.add_argument("--source-fps", type=positive, required=True, help="the recording's frame rate")
     measure.add_argument("--sample-seconds", type=positive, default=1.0, help="how often GPU memory is read while the command runs")
+    measure.add_argument("--grace-seconds", type=positive, default=GRACE_SECONDS, help="how long a command that is asked to end has before it is killed")
     measure.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="set in the command's environment; {run} and {pid} as in the command")
     measure.add_argument("--log-prefix", help="write each run's output to PREFIX<run>.log")
     measure.add_argument("--output", help="write the results here as JSON")

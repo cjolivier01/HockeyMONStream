@@ -150,7 +150,8 @@ a host that measures both builds each under a `--output_user_root` of its own.
 reads what it prints. The command runs in a process group of its own. What it
 started and left there is killed when it ends. A measurement that is cut
 short, by an interruption or by SIGTERM or SIGHUP to the script, asks the
-group to end, gives it 20 seconds, and kills what is left. Each run's log is
+group to end, gives it 20 seconds or `--grace-seconds`, and kills what is
+left; a second such signal waits until that is done. Each run's log is
 written line by line, so it can be followed.
 
 - **Speed** is the video time between the first and the last
@@ -162,8 +163,8 @@ written line by line, so it can be followed.
   to 57 of the 60 seconds.
 - **GPU memory** is device-wide: the largest reading of the AMD card's
   `mem_info_vram_used` or of `nvidia-smi --query-gpu=memory.used`, taken as
-  the command starts and once a second while it runs, less the reading taken
-  before it started. A reading that fails fails the measurement, and so does
+  the command starts and once a second until it has ended, less the reading
+  taken before it started. A reading that fails fails the measurement, and so does
   memory that never reaches the reading before, since something else then
   gave memory back.
 - **The result** is the median of three runs, for frame rate and for memory.

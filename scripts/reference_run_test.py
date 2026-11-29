@@ -79,9 +79,9 @@ def results(rates, memory=5000):
     return {"runs": [{"run": index + 1, "exit": 0, "fps": rate, "peak_memory_mib": amount} for index, (rate, amount) in enumerate(zip(rates, amounts))]}
 
 
-def gone(pid):
-    """Whether process `pid` has ended, waiting a while for it: a zombie has."""
-    for _ in range(1000):
+def gone(pid, wait=True):
+    """Whether process `pid` has ended, waiting a while for it unless told not to: a zombie has."""
+    for _ in range(1000 if wait else 1):
         try:
             if pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
                 return True
@@ -221,7 +221,7 @@ def main():
 
         def arguments(command, **changed):
             """What `run_once` is given for `command`, as the command line would give it."""
-            given = dict(command=[sys.executable, "-c", command], env=[], vram_file=str(scratch / "memory"), nvidia_gpu=None, log_prefix=None, sample_seconds=0.05, source_fps=60.0)
+            given = dict(command=[sys.executable, "-c", command], env=[], vram_file=str(scratch / "memory"), nvidia_gpu=None, log_prefix=None, sample_seconds=0.05, source_fps=60.0, grace_seconds=60.0)
             return argparse.Namespace(**dict(given, **changed))
 
         # What is made of the times between the records: speed is video over wall, and frame rate that
@@ -248,6 +248,34 @@ def main():
             reference_run.read_memory = reading
         expect("memory a byte below the reading before", (run["memory_before_mib"], run["peak_memory_mib"]), (100, -1))
         expect("its result", reference_run.summarise([dict(run, fps=5.0)]), {"error": "a run's GPU memory stayed below the reading before it"})
+
+        # Memory is read until the command has ended, not for as long as its output takes to read: what
+        # something else takes afterwards is not this run's. Here memory rises by 800 MiB a while after the
+        # command has ended, and the reading of its output is held up for longer than that.
+        ended_at = []
+
+        def rises_afterwards(_arguments):
+            if not ended_at and gone(int((scratch / "pid").read_text()) if (scratch / "pid").exists() else os.getpid(), wait=False):
+                ended_at.append(time.monotonic())
+            return 1048576 * (900 if ended_at and time.monotonic() - ended_at[0] > 0.5 else 100)
+
+        def held_up(lines, clock=None):
+            found = timing(lines, clock=ticks([0.0, 1.0]))
+            time.sleep(1.5)
+            return found
+
+        reading, reference_run.read_memory = reference_run.read_memory, rises_afterwards
+        reference_run.interval = held_up
+        try:
+            run = reference_run.run_once(arguments(f"import os; open({str(scratch / 'pid')!r}, 'w').write(str(os.getpid()));" + TWO_RECORDS), 1)
+        finally:
+            reference_run.read_memory, reference_run.interval = reading, timing
+        # The command ran, and memory did rise in the end, as the next reading shows: it was not this run's.
+        expect("the command whose memory is read", (run["exit"], run.get("video_seconds"), gone(int((scratch / "pid").read_text()))), (0, 1.0, True))
+        rises_afterwards(None)
+        time.sleep(0.6)
+        expect("memory afterwards", rises_afterwards(None), 1048576 * 900)
+        expect("memory that rose after the command had ended", (run["memory_before_mib"], run["peak_memory_mib"]), (100, 0))
 
         # The whole of it, from the command line, on a command that prints two progress records.
         command = TWO_RECORDS + "open(os.environ['MARK'], 'w').write(f'{sys.argv[1]}, parent {os.getppid()}, input {sys.stdin.read()!r}')"
@@ -318,7 +346,7 @@ def main():
         expect("what nvidia-smi is asked", (scratch / "asked").read_text().split(), ["--id=7", "--query-gpu=memory.used", "--format=csv,noheader,nounits"])
 
         # The command's environment: eight of the caller's variables and what --env sets, whatever else the caller has.
-        told = "import json; json.dump(dict(os.environ), open(os.environ['TOLD_AT'], 'w'));"
+        told = "import json; json.dump(dict(os.environ, PARENT=str(os.getppid())), open(os.environ['TOLD_AT'], 'w'));"
         caller = {
             "PATH": os.environ["PATH"],
             "HOME": "/home/someone",
@@ -343,10 +371,10 @@ def main():
         }
         run = measure("--runs", "1", *constant, "--env", "HM_GAME_DIR=/games", "--env", "HSTREAM_UI_PARENT_PID={pid}", "--env", f"TOLD_AT={scratch}/environment", "--", sys.executable, "-c", TWO_RECORDS + told, env=caller)
         seen = json.loads((scratch / "environment").read_text())
-        starter = seen.pop("HSTREAM_UI_PARENT_PID", "")
+        starter, parent = seen.pop("HSTREAM_UI_PARENT_PID", ""), seen.pop("PARENT", None)
         kept = {name: caller[name] for name in ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR")}
         expect("the command's environment", seen, dict(kept, HM_GAME_DIR="/games", TOLD_AT=f"{scratch}/environment"))
-        expect("the starting process, named in the environment", starter.isdigit(), True)
+        expect("the starting process, named in the environment", starter, parent)
 
         # A command that fails after printing its records fails the measurement, and its status is recorded.
         failing = measure("--runs", "1", *constant, "--", sys.executable, "-c", TWO_RECORDS + "sys.exit(3)")
@@ -381,7 +409,7 @@ def main():
         # One that left the group and goes on writing does not keep the measurement reading.
         writer = "import subprocess; other = subprocess.Popen([sys.executable, '-c', 'import sys\\nwhile True: sys.stdout.write(chr(120) * 1000 + chr(10))'], start_new_session=True); print(os.getpid(), other.pid, flush=True);"
         run = measure("--runs", "1", *constant, "--log-prefix", f"{scratch}/writer-", "--", sys.executable, "-c", "import os, sys;" + writer + TWO_RECORDS)
-        command_pid, other_pid = (int(word) for word in (scratch / "writer-1.log").read_text().splitlines()[0].split())
+        command_pid, other_pid = (int(word) for word in re.search(r"^(\d+ \d+)$", (scratch / "writer-1.log").read_text(), re.MULTILINE).group(1).split())
         first = json.loads(run.stdout.splitlines()[0]) if run.stdout else {}
         expect("a command that leaves a process writing", (run.returncode, first.get("video_seconds"), gone(command_pid)), (0, 1.0, True))
         os.kill(other_pid, signal.SIGKILL)
@@ -408,9 +436,52 @@ def main():
             status = script.wait(timeout=120)
             expect(f"the script after {name}", (status != 0, len(pids), [gone(pid) for pid in pids]), (True, 2, [True, True]))
 
+        # A second request to end, while the first is still being carried out, does not cut that short: the
+        # command here does not end when asked, and is still killed when its time is up.
+        log = scratch / "twice-1.log"
+        stubborn = "import os, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN);" + STARTS_ANOTHER.format(how="") + "time.sleep(600)"
+        script = subprocess.Popen(
+            [sys.executable, str(SCRIPT), "measure", "--runs", "1", *constant, "--grace-seconds", "3", "--log-prefix", f"{scratch}/twice-", "--", sys.executable, "-c", stubborn],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        for _ in range(6000):
+            if log.exists() and log.read_text().count("\n"):
+                break
+            time.sleep(0.01)
+        pids = [int(word) for word in log.read_text().split()]
+        script.send_signal(signal.SIGTERM)
+        time.sleep(1)
+        script.send_signal(signal.SIGTERM)
+        status = script.wait(timeout=120)
+        expect("the script told twice to end", (status != 0, len(pids), [gone(pid) for pid in pids]), (True, 2, [True, True]))
+
+        # A request to end that arrives as the command is being started waits until its end is arranged for.
+        # Here it arrives the moment the command exists, before the script has done anything else with it.
+        starting, handlers = reference_run.Command.__init__, {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGCHLD)}
+        started = []
+
+        def told_at_once(self, *given):
+            starting(self, *given)
+            started.append(self.process.pid)
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        reference_run.Command.__init__ = told_at_once
+        reference_run.stop_on_signals()
+        try:
+            reference_run.run_once(arguments("import time; time.sleep(600)", grace_seconds=5.0), 1)
+            failures.append("a measurement told to end as its command started returned a result")
+        except SystemExit as stopped:
+            expect("the script's status when told to end", stopped.code, 128 + signal.SIGTERM)
+        finally:
+            reference_run.Command.__init__ = starting
+            for number, handler in handlers.items():
+                signal.signal(number, handler)
+        expect("a command started as the script was told to end", [gone(pid) for pid in started], [True])
+        expect("the threads left after it", [thread.name for thread in threading.enumerate() if thread is not threading.main_thread()], [])
+
         # A measurement that is cut short leaves nothing running: not the command, not what it started, not
         # the readings. The command is asked to end first, and killed if it has not ended in time.
-        waiting, reference_run.GRACE_SECONDS = reference_run.GRACE_SECONDS, 0.3
         for name, on_request, asked in (
             ("that ends when asked", f"lambda *_: (open({str(scratch / 'asked')!r}, 'w').close(), os._exit(0))", True),
             ("that does not end when asked", "signal.SIG_IGN", False),
@@ -424,7 +495,7 @@ def main():
             (scratch / "asked").unlink(missing_ok=True)
             reference_run.interval = interrupted
             try:
-                reference_run.run_once(arguments(f"import os, signal, sys, time; signal.signal(signal.SIGTERM, {on_request});" + STARTS_ANOTHER.format(how="") + "time.sleep(600)"), 1)
+                reference_run.run_once(arguments(f"import os, signal, sys, time; signal.signal(signal.SIGTERM, {on_request});" + STARTS_ANOTHER.format(how="") + "time.sleep(600)", grace_seconds=0.3), 1)
                 failures.append(f"an interrupted measurement of a command {name} returned a result")
             except KeyboardInterrupt:
                 pass
@@ -432,15 +503,43 @@ def main():
                 reference_run.interval = timing
             expect(f"a command {name}, and what it started", ([gone(pid) for pid in started], (scratch / "asked").exists()), ([True, True], asked))
             expect(f"the threads left after a command {name}", [thread.name for thread in threading.enumerate() if thread is not threading.main_thread()], [])
+        # The time is the one that was asked for. Here the command does not end, and what it started would
+        # take two seconds to: with a third of a second, it is killed before it has finished.
+        unhurried = "import os, signal, time; signal.signal(signal.SIGTERM, lambda *_: (time.sleep(2), open(%r, 'w').close(), os._exit(0))); print('ready', flush=True); time.sleep(600)" % str(scratch / "unhurried")
+        started = []
+
+        def interrupted_once_ready(lines, clock=None):
+            ready = False
+            for line in lines:
+                started.extend(int(word) for word in line.split() if word.isdigit())
+                ready = ready or "ready" in line
+                if ready and started:
+                    raise KeyboardInterrupt
+
+        reference_run.interval = interrupted_once_ready
+        try:
+            reference_run.run_once(
+                arguments(f"import os, signal, subprocess, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); other = subprocess.Popen([sys.executable, '-c', {unhurried!r}]); print(os.getpid(), other.pid, flush=True); time.sleep(600)", grace_seconds=0.3),
+                1,
+            )
+            failures.append("an interrupted measurement of a command given a third of a second returned a result")
+        except KeyboardInterrupt:
+            pass
+        finally:
+            reference_run.interval = timing
+        expect("a command given a third of a second, and what it started", ([gone(pid) for pid in started], (scratch / "unhurried").exists()), ([True, True], False))
+
         # What the command started is given the time too, when the command itself ends at once.
-        reference_run.GRACE_SECONDS = 60
         slow = "import os, signal, time; signal.signal(signal.SIGTERM, lambda *_: (time.sleep(0.5), open(%r, 'w').close(), os._exit(0))); print('ready', flush=True); time.sleep(600)" % str(scratch / "finished")
         started = []
 
         def interrupted_when_ready(lines, clock=None):
+            # The command says which processes there are and its child that it is ready, in either order.
+            ready = False
             for line in lines:
                 started.extend(int(word) for word in line.split() if word.isdigit())
-                if "ready" in line and started:
+                ready = ready or "ready" in line
+                if ready and started:
                     raise KeyboardInterrupt
 
         reference_run.interval = interrupted_when_ready
@@ -452,7 +551,6 @@ def main():
         finally:
             reference_run.interval = timing
         expect("a process the command started, given time to end", ([gone(pid) for pid in started], (scratch / "finished").exists()), ([True, True], True))
-        reference_run.GRACE_SECONDS = waiting
 
         for name, extra in (
             ("no command", constant),
