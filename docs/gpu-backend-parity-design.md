@@ -217,13 +217,13 @@ How the application divides under the fourth limit:
 
 | Directory | Free of tagged files | Includes a tagged header | Tagged |
 | --- | ---: | ---: | ---: |
-| `src/apps/apps-common` | 10,063 | 3,149 | 17,338 |
-| `src/apps/hstream-cli` | 7,235 | 27,631 | 1,143 |
+| `src/apps/apps-common` | 10,078 | 2,722 | 17,338 |
+| `src/apps/hstream-cli` | 7,336 | 27,631 | 1,143 |
 
-Tests are left out. Of the 10,063 lines, 365 stay NVIDIA-only for another
+Tests are left out. Of the 10,078 lines, 365 stay NVIDIA-only for another
 reason: the tiled-inference probe and the check of NVIDIA's preprocessing
 library, which exist because `nvinfer` is closed.
-"Includes a tagged header" is 19 files that are untagged but cannot be compiled
+"Includes a tagged header" is 18 files that are untagged but cannot be compiled
 for AMD as they are, because they include a tagged header directly or through
 another header. `PipelineApp.cpp`, `configurator.cpp` and `deepstream_app.cpp`
 are 24,125 of those lines. No plugin element and no library is in that state.
@@ -565,7 +565,7 @@ With Decision 1, every element on AMD speaks what the NVIDIA application
 already speaks: the same surfaces, the same batch metadata, the same events.
 What still separates the two applications is which files may be compiled for
 AMD. The NVIDIA application is sample-derived at its base: the source bin, the
-sink bin, the config model and `AppCtx` are tagged files, and 30,780 more
+sink bin, the config model and `AppCtx` are tagged files, and 30,353 more
 lines of application code include them.
 
 **Route 1: one application.** The NVIDIA application also builds for AMD.

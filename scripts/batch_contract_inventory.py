@@ -249,78 +249,110 @@ def in_package(path, package):
     )
 
 
-def named_files(value, build, repository, skip=frozenset()):
-    """The source files the syntax under `value` names: by path, by label, or through a glob less its exclusions.
+def is_test_rule(node):
+    """A rule whose kind ends in `_test`, or one with `testonly = True`."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+        return False
+    keywords = {keyword.arg: keyword.value for keyword in node.keywords if keyword.arg}
+    marked = keywords.get("testonly")
+    return "name" in keywords and (node.func.id.endswith("_test") or (isinstance(marked, ast.Constant) and marked.value is True))
 
-    Nodes whose identity is in `skip` are passed over, with what is under them.
+
+def literals(node, skip=frozenset()):
+    """The string literals under `node`, passing over every node whose identity is in `skip`."""
+    pending = [node]
+    while pending:
+        item = pending.pop()
+        if id(item) in skip:
+            continue
+        if isinstance(item, ast.Constant) and isinstance(item.value, str):
+            yield item.value
+        else:
+            pending.extend(ast.iter_child_nodes(item))
+
+
+def files_of(literal, build, repository):
+    """The source files of this repository a literal names in `build`: by path, by label, or as a glob's pattern."""
+    if "*" in literal:
+        return {path for path in build.parent.glob(literal) if path.suffix in SOURCE_SUFFIXES and in_package(path, build.parent)}
+    if pathlib.PurePosixPath(literal).suffix not in SOURCE_SUFFIXES or literal.startswith("@"):
+        return set()
+    if literal.startswith("//"):
+        package, _, name = literal[2:].partition(":")
+        return {repository / package / name}
+    return {build.parent / literal.lstrip(":")}
+
+
+def listed_by(value, build, repository):
+    """The files a test rule's attribute lists, where they are written out.
+
+    A glob's exclusions are taken off, and so is everything written under
+    them: a nested or conditional exclusion takes off more than Bazel would,
+    which can only keep a file from being called a test.
     """
-
-    def named(literal):
-        if "*" in literal:
-            return {
-                path
-                for path in build.parent.glob(literal)
-                if path.suffix in SOURCE_SUFFIXES and in_package(path, build.parent)
-            }
-        if pathlib.PurePosixPath(literal).suffix not in SOURCE_SUFFIXES or literal.startswith("@"):
-            return set()
-        if literal.startswith("//"):
-            package, _, name = literal[2:].partition(":")
-            return {repository / package / name}
-        return {build.parent / literal.lstrip(":")}
-
-    def strings(node):
-        return [item.value for item in ast.walk(node) if isinstance(item, ast.Constant) and isinstance(item.value, str)]
-
     files, pending = set(), [value]
     while pending:
         node = pending.pop()
-        if id(node) in skip:
-            continue
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "glob":
             keywords = {keyword.arg: keyword.value for keyword in node.keywords}
             include = node.args[0] if node.args else keywords.get("include")
-            found = set().union(*(named(item) for item in strings(include))) if include is not None else set()
+            found = set().union(*(files_of(item, build, repository) for item in literals(include))) if include is not None else set()
             if "exclude" in keywords:
-                found -= set().union(*(named(item) for item in strings(keywords["exclude"])))
+                found -= set().union(*(files_of(item, build, repository) for item in literals(keywords["exclude"])))
             files |= found
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            files |= named(node.value)
+            files |= files_of(node.value, build, repository)
         else:
             pending.extend(ast.iter_child_nodes(node))
     return {path.relative_to(repository).as_posix() for path in files if path.is_file()}
 
 
+# A word of a string that may be a file's name: it may hold dots and dashes.
+NAME_WORD = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*")
+
+
+def name_words(text):
+    """The words of `text` a file could be named by, each also without its suffixes."""
+    words = set()
+    for word in NAME_WORD.findall(text):
+        while word:
+            words.add(word)
+            word = word.rpartition(".")[0]
+    return words
+
+
 def test_only_files(root, repository):
     """Source files that only test rules name.
 
-    A test rule is one whose kind ends in `_test`, or one with
-    `testonly = True`. Each BUILD.bazel under `root` is read as syntax. A file
-    counts when the `srcs`, `hdrs` or `textual_hdrs` of test rules name it and
-    nothing else in any BUILD.bazel does: a file that also appears in a list a
-    variable holds, or in any other attribute, is left to its name, because
-    what uses that list is not followed.
+    Each BUILD.bazel under `root` is read as syntax. A file counts when the
+    `srcs`, `hdrs` or `textual_hdrs` of a test rule list it and nothing
+    outside the test rules of any BUILD.bazel could be naming it. Outside
+    them every string is taken for a possible name: a file is named when a
+    string there holds its name, with or without the suffix, as a word, or
+    matches it as a glob's pattern, whatever the glob excludes. So a list a
+    variable holds, a label under any repository name and a name put together
+    from a stem and a suffix all count. That leaves some tests to their
+    names. A name computed in a way that splits the stem is not seen.
     """
-    in_tests, elsewhere = set(), set()
+    in_tests, matched, words = set(), set(), set()
     for build in root.rglob("BUILD.bazel"):
+        text = build.read_text(errors="replace")
         try:
-            tree = ast.parse(build.read_text(errors="replace"))
+            tree = ast.parse(text)
         except SyntaxError:
+            # Nothing in a file that cannot be read is known to be a test rule.
+            words |= name_words(text)
             continue
-        theirs = []
-        for node in ast.walk(tree):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
-                continue
-            keywords = {keyword.arg: keyword.value for keyword in node.keywords if keyword.arg}
-            if "name" not in keywords:
-                continue
-            marked = keywords.get("testonly")
-            if node.func.id.endswith("_test") or (isinstance(marked, ast.Constant) and marked.value is True):
-                theirs += [keywords[attribute] for attribute in ("srcs", "hdrs", "textual_hdrs") if attribute in keywords]
-        for value in theirs:
-            in_tests |= named_files(value, build, repository)
-        elsewhere |= named_files(tree, build, repository, skip=frozenset(id(value) for value in theirs))
-    return in_tests - elsewhere
+        rules = [node for node in ast.walk(tree) if is_test_rule(node)]
+        for rule in rules:
+            for keyword in rule.keywords:
+                if keyword.arg in ("srcs", "hdrs", "textual_hdrs"):
+                    in_tests |= listed_by(keyword.value, build, repository)
+        for literal in literals(tree, skip=frozenset(id(rule) for rule in rules)):
+            words |= name_words(literal)
+            if "*" in literal:
+                matched |= {path.relative_to(repository).as_posix() for path in files_of(literal, build, repository) if path.is_file()}
+    return {name for name in in_tests - matched if pathlib.PurePosixPath(name).stem not in words}
 
 
 def test_files(root, repository, names):

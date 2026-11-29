@@ -249,8 +249,8 @@ Create, destroy, copy, transform:
   is complete. The backend class the in-graph converter is modelled on names a
   stream, calls the transform, never waits on that stream and pushes the
   output; NVIDIA's own elements do the same; and deferred completion is a
-  different call. So a stream named in the session is where the work is
-  issued, and the function waits on it before returning. The case names a
+  different call. So the function waits on the stream named in the session
+  before returning. The case names a
   stream that does not synchronise with the default one, on a 7680 by 4320
   target, twenty times. Straight after the call it asks that stream whether
   it is idle, and reads the result through a stream of its own that waits for
@@ -887,7 +887,7 @@ Milestone 1b:
 Milestone 2, done on its branches: the library's limited exports and the
 symbol test over its consumers; the counts of descriptor copies and of pool
 discards; completion shown without a waiting read, for the transform and the
-copy; the stream a transform runs on; session parameters per thread, through
+copy; the stream a transform waits for; session parameters per thread, through
 the getter; the surface suite's observations asserted where a first-party
 caller depends on them; the manifest naming every definition, patch and the
 notice, with the build applying the patches from it, a check of the build

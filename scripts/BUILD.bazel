@@ -313,3 +313,17 @@ py_test(
     main = "hstream_workflow_local_test.py",
     deps = [":workflow_library"],
 )
+
+# The two report generators decide which files are tests and what a file's
+# head says of its licence without an SDK. Each way of getting that wrong is a
+# case here.
+py_test(
+    name = "batch_contract_inventory_test",
+    size = "small",
+    srcs = [
+        "batch_contract_inventory.py",
+        "batch_contract_inventory_test.py",
+        "sdk_provenance_report.py",
+    ],
+    main = "batch_contract_inventory_test.py",
+)
