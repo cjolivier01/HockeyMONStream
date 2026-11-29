@@ -8,6 +8,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -34,6 +35,12 @@ std::vector<fs::path> sessions(const fs::path& root) {
     if (entry.is_directory() && entry.path().filename().string().rfind("run-", 0) == 0)
       result.push_back(entry.path());
   return result;
+}
+size_t unfinished_removals(const fs::path& root) {
+  size_t count = 0;
+  for (const auto& entry : fs::directory_iterator(root))
+    count += entry.path().filename().string().rfind(".pruning-", 0) == 0;
+  return count;
 }
 __attribute__((noinline)) void crash_leaf() {
   // Keep a non-leaf frame on ARM64 too; production vendor frames can differ.
@@ -260,21 +267,56 @@ int main(int argc, char** argv) {
     wait(active);
     // A backlog, as a home on which pruning did not work would have: sessions
     // accumulate while the retention lock is held elsewhere. Each later start
-    // removes a bounded number, newest of the stale first, until 24 remain.
+    // removes a bounded number, oldest first, until 24 remain.
     const auto backlog = root / "backlog";
     fs::create_directory(backlog);
     const int busy = open((backlog / ".retention-lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     require(busy >= 0 && flock(busy, LOCK_EX) == 0, "test retention lock failed");
     for (int i = 0; i < 98; ++i)
       require(wait(spawn(argv[0], "normal", backlog)) == 0, "backlog probe failed");
-    require(sessions(backlog).size() == 98, "a busy retention lock must skip pruning");
+    auto before = sessions(backlog);
+    require(before.size() == 98, "a busy retention lock must skip pruning");
+    std::sort(before.begin(), before.end());
+    // Retention only reads the marker, so a marker it cannot write is no obstacle.
+    require(chmod((before.front() / "owner").c_str(), 0400) == 0, "chmod failed");
     close(busy);
     require(wait(spawn(argv[0], "normal", backlog)) == 0, "backlog probe failed");
-    // 98 finished and this one: 64 of the 74 stale ones go.
+    // 98 finished and this one: the oldest 64 of the 74 stale ones go.
     require(sessions(backlog).size() == 35, "one start must prune a bounded part of a backlog");
+    for (size_t i = 0; i < before.size(); ++i)
+      require(fs::exists(before[i]) == (i >= 64), "a backlog must be pruned oldest first");
     require(wait(spawn(argv[0], "normal", backlog)) == 0, "backlog probe failed");
     // 35 finished and this one: the last 11 stale ones go.
     require(sessions(backlog).size() == 25, "a later start must finish pruning the backlog");
+    require(unfinished_removals(backlog) == 0, "a completed removal left a renamed directory");
+    // A removal that cannot finish. The session is renamed out of the way,
+    // stays recognisable, and a later start finishes it. Root can remove
+    // anything, so there is nothing to observe as root.
+    if (geteuid() != 0) {
+      const auto stuck = root / "stuck";
+      fs::create_directory(stuck);
+      const int held = open((stuck / ".retention-lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+      require(held >= 0 && flock(held, LOCK_EX) == 0, "test retention lock failed");
+      for (int i = 0; i < 26; ++i)
+        require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
+      auto runs = sessions(stuck);
+      std::sort(runs.begin(), runs.end());
+      const auto locked = runs.front() / "locked";
+      fs::create_directory(locked);
+      std::ofstream(locked / "file") << "kept";
+      require(chmod(locked.c_str(), 0500) == 0, "chmod failed");
+      close(held);
+      require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
+      // 26 finished: the two oldest are stale. One is removed, one cannot be.
+      require(sessions(stuck).size() == 25, "a session whose removal failed must leave the sessions");
+      require(unfinished_removals(stuck) == 1, "a failed removal must stay recognisable");
+      for (const auto& entry : fs::directory_iterator(stuck))
+        if (entry.path().filename().string().rfind(".pruning-", 0) == 0)
+          require(chmod((entry.path() / "locked").c_str(), 0700) == 0, "chmod failed");
+      require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
+      require(unfinished_removals(stuck) == 0, "a later start must finish a failed removal");
+      require(sessions(stuck).size() == 25, "retention limit wrong after a failed removal");
+    }
     fs::remove_all(root);
     std::cout << "Process diagnostics tests passed\n";
     return 0;

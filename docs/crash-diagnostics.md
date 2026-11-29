@@ -26,8 +26,11 @@ Each `run-<timestamp>-<component>-<random>` directory contains:
 The root is shared by UI and CLI. On startup, retention keeps the 24 most recent
 inactive owned sessions plus the current session and all active sessions. It
 never prunes an active session or a directory without the owned format marker.
-One start removes at most 64 older sessions, newest first, so a backlog is
-cleared over several starts instead of stalling one.
+One start removes at most 64 older sessions, oldest first, so a backlog is
+cleared over several starts instead of stalling one. A session is renamed to
+`.pruning-<name>` before it is removed. If the removal cannot finish, for
+example because one of its files is open on a network home, a later start
+finishes it.
 Session directories are mode 0700 and report files 0600. Logs can include local
 paths, media URIs and values already present in application output; inspect
 reports before sharing them. The collector does not dump the environment or
@@ -208,9 +211,11 @@ checks button/window breadcrumbs and Qt warnings without logging typed input.
 The test writes under `/tmp` unless `HSTREAM_DIAGNOSTICS_TEST_ROOT` names another
 directory. Run it once with that on the home filesystem when retention changes:
 NFS locks and unlinks differently from a local disk. It emulates `flock` with
-byte-range locks, so an exclusive lock needs a descriptor opened for writing,
-and it renames a file that is unlinked while open instead of deleting it, so
-the directory cannot be removed until that descriptor is closed.
+byte-range locks, so an exclusive lock needs a descriptor opened for writing;
+retention reads the marker through a read-only one and therefore asks for a
+shared lock. And it renames a file that is unlinked while open instead of
+deleting it, so the directory cannot be removed until that descriptor is
+closed.
 
 Scoreboard corner selection is deferred when one-pass calibration requires replacing the graph. It opens in the
 replacement playback graph after the canvas is final. Unrestricted single-context calibration at time zero keeps
