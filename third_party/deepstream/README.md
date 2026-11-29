@@ -51,11 +51,12 @@ if it fails part-way, as on a disk that fills. It runs GNU `patch`, which a
 build host must have, as NVIDIA's recipe for the mux already requires.
 Nothing uses either yet; the mux and the demux will.
 
-A patch may change the text of files that are there and nothing else. One
-with git's headers for copying, renaming, creating or deleting a file, or
-with binary content, is refused before it is run, and `patch` runs inside
-the scratch directory. A patch for one file is run in a directory that holds
-only that file, so there is nothing else for it to reach.
+What a patch can reach is settled by where it is run, not by reading it. GNU
+`patch` follows git's headers for copying and renaming, and writes where they
+say. A patch for one file is run in a directory that holds only that file; a
+patch for a directory is run inside that directory, where only its files are.
+Whatever a patch adds, removes or turns into a link is then refused, so a
+patch can change the text of the files it is for and nothing else.
 
 `--verify` compares bytes, so a copy may be reached through a link, as each
 is in a test's runfiles. A link to a directory is reported: what lies behind

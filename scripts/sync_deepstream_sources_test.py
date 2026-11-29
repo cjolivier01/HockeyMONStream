@@ -347,17 +347,17 @@ APPLY_CASES = [
     (
         "a patch that makes a copy a link to another",
         lambda d: reshare(d, AS_A_LINK),
-        "has `deleted file mode`: a patch here changes the text of files that are there",
+        "a patch made src/lib/first.c something other than a file",
     ),
     (
         "a patch that copies a file to another name",
         lambda d: relocal(d, "diff --git a/second.c b/escaped.c\nsimilarity index 100%\ncopy from second.c\ncopy to escaped.c\n"),
-        "has `similarity index`: a patch here changes the text of files that are there",
+        "left ['escaped.c', 'second.c']: a patch for one file changes that file and nothing else",
     ),
     (
         "a patch that copies one file over another, with its headers indented",
         lambda d: relocal(d, " diff --git a/second.c b/first.c\n copy from second.c\n copy to first.c\n"),
-        "has `copy from`: a patch here changes the text of files that are there",
+        "left ['first.c', 'second.c']: a patch for one file changes that file and nothing else",
     ),
     (
         "a patch for one file with a change that fits another: it is tried on the one file, and does not fit",
@@ -367,7 +367,7 @@ APPLY_CASES = [
     (
         "a patch that renames a file",
         lambda d: relocal(d, "diff --git a/second.c b/escaped.c\nrename from second.c\nrename to escaped.c\n"),
-        "has `rename from`: a patch here changes the text of files that are there",
+        "left ['escaped.c']: a patch for one file changes that file and nothing else",
     ),
 ]
 
@@ -454,7 +454,7 @@ def merged(scratch, failures):
 
 
 def text_that_reads_like_a_header(scratch, failures):
-    """A file's own text may say what git's headers say: inside a hunk it is text, and the patch applies."""
+    """A file's own text may say what git's headers say: a patch is not read for them, and applies."""
     directory = make(scratch / "header-like-text")
     spoken = LICENCE + "/*\ncopy from the input once its stream has been waited for.\nrename to nothing.\n*/\nint second(void) {\n  return 2;\n}\n"
     repin(directory, "src/lib/second.c", spoken)
@@ -463,54 +463,6 @@ def text_that_reads_like_a_header(scratch, failures):
     written = directory.parent.parent / "out/lib/second.c"
     if code != 0 or written.read_text() != spoken.replace("return 2", "return 20").replace("/*", NOTICE, 1):
         failures.append(f"a patch whose context reads like a git header was not applied:\n{output}")
-
-
-def as_module():
-    """The script, to call its parts directly."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("sync_deepstream_sources", SCRIPT)
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
-    return script
-
-
-# Which header a patch is refused for, or None: a header counts between hunks, behind blanks too, and not inside one.
-HEADERS = [
-    ("a header before any hunk", "diff --git a/s b/f\ncopy from s\ncopy to f\n", "copy from"),
-    ("an indented header", " diff --git a/s b/f\n copy from s\n copy to f\n", "copy from"),
-    ("a header behind a tab and an X", "\tXrename from s\n", "rename from"),
-    ("a header after a hunk", "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\nrename from s\nrename to t\n", "rename from"),
-    ("a header after a hunk that ends without a newline", "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-a\n+b\n copy to c\n\\ No newline at end of file\nGIT binary patch\n", "GIT binary patch"),
-    ("a file's own line that reads like one", "--- a/x\n+++ b/x\n@@ -4,4 +4,4 @@\n /*\n copy from the input after waiting for its stream.\n */\n-int value = 1;\n+int value = 2;\n", None),
-    ("lines taken out and put in that read like one", "--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n a\n-new file mode 100644\n+deleted file mode 100644\n c\n", None),
-]
-
-
-def second_net(scratch, failures):
-    """What stops a patch for one file from reaching another when the look for git's headers misses it.
-
-    The script is called as a module with that look switched off, on the patch
-    that copies one file over another. The file is patched in a directory
-    that holds nothing else, and what the patch leaves there gives it away.
-    """
-    script = as_module()
-    for name, patch, expected in HEADERS:
-        if script.beyond_text(patch.encode()) != expected:
-            failures.append(f"{name}: read as {script.beyond_text(patch.encode())!r}, not {expected!r}")
-    script.beyond_text = lambda patch: None
-    directory = make(scratch / "second-net")
-    relocal(directory, "diff --git a/second.c b/first.c\ncopy from second.c\ncopy to first.c\n")
-    _, entries, changes, _ = script.read_manifest(directory / "MANIFEST")
-    out = directory.parent.parent / "out"
-    try:
-        script.apply_changes(directory, entries, changes, out, {"src/lib": "lib"})
-        failures.append("a patch for one file copied it over another, and was applied")
-    except SystemExit as stop:
-        if "a patch for one file changes that file and nothing else" not in str(stop):
-            failures.append(f"a patch for one file that reaches another was stopped for another reason: {stop}")
-    if out.exists():
-        failures.append("a patch for one file that reaches another left copies behind")
 
 
 def snapshot(root):
@@ -613,7 +565,6 @@ def main():
             failures.append(f"a correct pin was rejected:\n{output}")
         applies(scratch, failures)
         merged(scratch, failures)
-        second_net(scratch, failures)
         text_that_reads_like_a_header(scratch, failures)
         refused(scratch, failures)
         for runner, cases, kind in ((lambda d: run(d, "--check"), CHECK_CASES, "check"), (apply, APPLY_CASES, "apply")):
