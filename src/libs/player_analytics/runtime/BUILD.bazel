@@ -1,10 +1,13 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("//bazel:gpu_library.bzl", "gpu_library")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/libs/player_analytics/runtime/"
 
 cc_library(
     name = "native_engine",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["NativeEngine.cpp"],
     hdrs = ["NativeEngine.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -55,12 +58,16 @@ cc_test(
 
 cc_binary(
     name = "native_engine_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["NativeEngineTest.cpp"],
     deps = [":native_engine"],
 )
 
 cc_binary(
     name = "pose_fixture_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PoseFixtureTest.cpp"],
     deps = cuda_dependencies(
         "pose_fixture_test",
@@ -111,12 +118,16 @@ cc_test(
 
 cc_binary(
     name = "semantic_engine_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["SemanticEngineTest.cpp"],
     deps = cuda_dependencies("semantic_engine_test", [":native_engine", ":semantic_roi", ":semantic_gpu"]),
 )
 
 cc_binary(
     name = "jersey_fixture_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["JerseyFixtureTest.cpp"],
     deps = cuda_dependencies(
         "jersey_fixture_test",

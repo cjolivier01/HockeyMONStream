@@ -1,4 +1,5 @@
 load("//bazel:gpu_library.bzl", "gpu_library")
+load("//bazel:backend.bzl", "AMD_ONLY")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -59,13 +60,11 @@ cc_library(
 
 cc_library(
     name = "hip_detector",
+    tags = ["amd-only"],
     srcs = ["HipDetector.cpp"],
     hdrs = ["HipDetector.h"],
     include_prefix = "hstream/src/libs/detection",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":gpu", ":postprocess", ":tile_inference", "//src/libs/gpu/migraphx:session"],
 )
 
@@ -78,11 +77,9 @@ cc_test(
 
 cc_binary(
     name = "hip_detector_fixture",
+    tags = ["amd-only"],
     srcs = ["HipDetectorFixture.cpp"],
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":hip_detector", ":tile_inference_config", "@opencv_linux//:opencv", "@yaml-cpp"],
 )
 
@@ -94,13 +91,11 @@ cc_test(
 
 cc_library(
     name = "va_detector_image",
+    tags = ["amd-only"],
     srcs = ["VaDetectorImage.cpp"],
     hdrs = ["VaDetectorImage.h"],
     include_prefix = "hstream/src/libs/detection",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":gpu_headers", "//src/libs/gpu/vaapi:va_hip_frame"],
 )
 
@@ -108,12 +103,9 @@ cc_test(
     name = "hip_detector_failure_test",
     linkstatic = True,
     srcs = ["HipDetectorFailureTest.cpp"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     linkopts = ["-Wl,--wrap=migraphx_program_run_async"],
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":hip_detector", "@hstream_rocm//:migraphx"],
 )
 
@@ -134,11 +126,8 @@ cc_test(
 cc_test(
     name = "va_detector_image_test",
     srcs = ["VaDetectorImageTest.cpp"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":va_detector_image"],
 )

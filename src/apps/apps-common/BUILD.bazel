@@ -1,10 +1,13 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load("//bazel:backend.bzl", "NVIDIA_ONLY", "AMD_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/apps/apps-common"
 
 cc_library(
     name = "tiled_inference",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["TiledInference.cpp"],
     hdrs = ["TiledInference.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -14,12 +17,16 @@ cc_library(
 
 cc_test(
     name = "tiled_inference_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["TiledInferenceTest.cpp"],
     deps = [":tiled_inference", "@deepstream//:deepstream_lib", "@gstreamer"],
 )
 
 cc_binary(
     name = "tiled_inference_fixture",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["TiledInferenceFixture.cpp"],
     deps = cuda_dependencies(
         "tiled_inference_fixture",
@@ -29,6 +36,8 @@ cc_binary(
 
 cc_test(
     name = "primary_gie_tiling_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PrimaryGieTilingTest.cpp"],
     deps = cuda_dependencies(
         "primary_gie_tiling_test",
@@ -39,6 +48,8 @@ cc_test(
 
 cc_library(
     name = "detector_preprocessing_check",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["DetectorPreprocessingCheck.cpp"],
     hdrs = ["DetectorPreprocessingCheck.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -56,9 +67,10 @@ cc_library(
 
 cc_test(
     name = "detector_preprocessing_check_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["DetectorPreprocessingCheckTest.cpp"],
     linkopts = ["-Wl,--export-dynamic"],
-    tags = ["manual", "requires-gpu"],
+    tags = ["manual", "requires-gpu", "nvidia-only"],
     deps = cuda_dependencies("detector_preprocessing_check_test", [
         ":detector_preprocessing_check",
         "//toolchains/jetson:cuda_runtime",
@@ -111,6 +123,8 @@ cc_test(
 
 cc_test(
     name = "web_preview_sink_ownership_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["WebPreviewSinkOwnershipTest.cpp"],
     deps = cuda_dependencies(
         "web_preview_sink_ownership_test",
@@ -156,13 +170,11 @@ cc_test(
 
 cc_test(
     name = "paced_preview_retirement_test",
+    tags = ["nvidia-only"],
     srcs = ["PacedPreviewRetirementTest.cpp"],
     # The real native isolation gate still belongs to the NVIDIA preview path.
     # Shared token/epoch and transport coverage stays in portable common tests.
-    target_compatible_with = select({
-        "//:use_hip": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
+    target_compatible_with = NVIDIA_ONLY,
     deps = [
         ":hm_gpu_preview",
         ":preview_route_owner",
@@ -174,8 +186,9 @@ cc_test(
 
 cc_test(
     name = "selected_preview_stream_gpu_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["SelectedPreviewStreamGpuTest.cpp"],
-    tags = ["manual", "requires-gpu", "local"],
+    tags = ["manual", "requires-gpu", "local", "nvidia-only"],
     deps = cuda_dependencies("selected_preview_stream_gpu_test", [
         ":hm_gpu_preview",
         ":preview_route_graph",
@@ -193,6 +206,8 @@ cc_test(
 
 cc_library(
     name = "preview_gpu_surface",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewGpuSurface.cpp"],
     hdrs = ["PreviewGpuSurface.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -273,6 +288,8 @@ cc_library(
 
 cc_library(
     name = "web_preview_target",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["WebPreviewTarget.cpp"],
     hdrs = ["WebPreviewTarget.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -339,6 +356,8 @@ cc_test(
 
 cc_library(
     name = "encoder_dimensions",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["EncoderDimensions.cpp"],
     hdrs = ["EncoderDimensions.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -352,14 +371,17 @@ cc_library(
 
 cc_test(
     name = "encoder_dimensions_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["EncoderDimensionsTest.cpp"],
     deps = [":encoder_dimensions"],
 )
 
 cc_binary(
     name = "encoder_dimensions_gpu_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["EncoderDimensionsGpuTest.cpp"],
-    tags = ["manual"],
+    tags = ["manual", "nvidia-only"],
     deps = [":encoder_dimensions"],
 )
 
@@ -432,12 +454,12 @@ cc_test(
         "XAUTHORITY",
     ],
     linkopts = ["-lX11"],
-    tags = ["manual"],
+    tags = ["manual", "nvidia-only"],
     target_compatible_with = select({
         "@platforms//cpu:x86_64": [],
         "@platforms//cpu:aarch64": [],
         "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    }) + NVIDIA_ONLY,
     deps = [
         ":deepstream_apps_common",
         "//src/libs/common:preview_overlay_meta",
@@ -540,6 +562,7 @@ cc_test(
 # anything in it.
 py_test(
     name = "mux_base_library_symbols_test",
+    tags = ["amd-only"],
     size = "small",
     srcs = ["//src/libs/dsbase:symbols_test.py"],
     args = [
@@ -555,15 +578,14 @@ py_test(
         "//src/libs/dsbase:shared_library",
     ],
     main = "symbols_test.py",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
 )
 
 # CPU metadata preparation shared by native desktop and encoded previews.
 cc_library(
     name = "preview_overlay_scene_data",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewOverlaySceneData.cpp"],
     hdrs = ["PreviewOverlayScene.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -576,6 +598,8 @@ cc_library(
 
 cc_library(
     name = "preview_overlay_scene",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewOverlayScene.cpp"],
     visibility = ["//visibility:public"],
     deps = [
@@ -592,6 +616,8 @@ cc_library(
 
 cc_test(
     name = "preview_overlay_scene_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewOverlaySceneTest.cpp"],
     deps = cuda_dependencies("preview_overlay_scene_test", [
         ":preview_overlay_scene",
@@ -606,6 +632,8 @@ cc_test(
 
 cc_library(
     name = "preview_overlay_gl_paths",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewOverlayGlPaths.cpp"],
     hdrs = ["PreviewOverlayGlPaths.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -616,15 +644,18 @@ cc_library(
 
 cc_test(
     name = "preview_overlay_gl_paths_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewOverlayGlPathsTest.cpp"],
     env_inherit = ["DISPLAY", "XAUTHORITY"],
     linkopts = ["-lX11"],
-    tags = ["manual", "requires-gpu"],
+    tags = ["manual", "requires-gpu", "nvidia-only"],
     deps = [":preview_overlay_gl_paths", "//src/libs/draw_display:gpu_gl_surface"],
 )
 
 cc_library(
     name = "preview_overlay_painter",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewOverlayPainter.cpp"],
     hdrs = ["PreviewOverlayPainter.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -643,8 +674,9 @@ cc_library(
 
 cc_test(
     name = "preview_overlay_painter_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewOverlayPainterTest.cpp"],
-    tags = ["manual", "requires-gpu"],
+    tags = ["manual", "requires-gpu", "nvidia-only"],
     deps = [
         ":preview_overlay_painter",
         ":preview_overlay_gl_paths",
@@ -654,6 +686,8 @@ cc_test(
 
 cc_library(
     name = "preview_capture_receipt",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewCaptureReceipt.cpp"],
     hdrs = ["PreviewCaptureReceipt.h"],
     copts = ["-std=c++17"],
@@ -670,6 +704,8 @@ cc_library(
 
 cc_test(
     name = "preview_capture_receipt_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewCaptureReceiptTest.cpp"],
     copts = ["-std=c++17"],
     deps = [
@@ -681,6 +717,8 @@ cc_test(
 
 cuda_library(
     name = "preview_texture_cuda",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewTexture.cu"],
     hdrs = ["PreviewTexture.cuh"],
     copts = ["-Xcompiler=-fPIC"],
@@ -689,8 +727,9 @@ cuda_library(
 
 cc_test(
     name = "preview_texture_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewTextureTest.cpp"],
-    tags = ["manual", "requires-deepstream-hw"],
+    tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
     deps = cuda_dependencies("preview_texture_test", [
         ":preview_texture_cuda",
         "//toolchains/jetson:cuda_runtime",
@@ -699,6 +738,8 @@ cc_test(
 
 cc_library(
     name = "hm_gpu_preview",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["HmGpuPreview.cpp"],
     hdrs = ["HmGpuPreview.h"],
     copts = ["-std=c++17"],
@@ -728,6 +769,8 @@ cc_library(
 
 cc_library(
     name = "archive_watermark",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ArchiveWatermark.cpp"],
     hdrs = ["ArchiveWatermark.h"],
     copts = ["-std=c++17"],
@@ -744,6 +787,8 @@ cc_library(
 
 cc_test(
     name = "archive_watermark_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ArchiveWatermarkTest.cpp"],
     deps = cuda_dependencies("archive_watermark_test", [
         ":archive_watermark",
@@ -755,6 +800,8 @@ cc_test(
 
 cc_library(
     name = "deepstream_apps_common",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "ProgramTrackColors.cpp",
         "deepstream-yaml/deepstream_config_yaml.cpp",
@@ -887,6 +934,8 @@ cc_library(
 
 cc_binary(
     name = "uri_playlist_switch_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["UriPlaylistSwitchTest.cpp"],
     deps = cuda_dependencies("uri_playlist_switch_test", [
         ":deepstream_apps_common",
@@ -895,6 +944,8 @@ cc_binary(
 
 cc_test(
     name = "uri_playlist_discovery_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["UriPlaylistDiscoveryTest.cpp"],
     deps = cuda_dependencies("uri_playlist_discovery_test", [
         ":deepstream_apps_common",
@@ -904,14 +955,17 @@ cc_test(
 
 cc_test(
     name = "program_4k_archive_gpu_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["Program4kArchiveGpuTest.cpp"],
     size = "medium",
-    tags = ["manual", "requires-deepstream-hw"],
+    tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
     deps = [":deepstream_apps_common", "@gstreamer"],
 )
 
 cc_test(
     name = "sink_interpolation_parser_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["SinkInterpolationParserTest.cpp"],
     deps = cuda_dependencies("sink_interpolation_parser_test", [
         ":deepstream_apps_common",
@@ -921,6 +975,7 @@ cc_test(
 
 cc_test(
     name = "uri_multiple_pipeline_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["UriMultiplePipelineTest.cpp"],
     size = "medium",
     tags = [
@@ -928,6 +983,7 @@ cc_test(
         "manual",
         "no-cache",
         "requires-deepstream-hw",
+        "nvidia-only",
     ],
     timeout = "moderate",
     deps = [
@@ -939,15 +995,18 @@ cc_test(
 
 cc_test(
     name = "uri_multiple_mux_inputs_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["UriMultiplePipelineTest.cpp"],
     args = ["--mux-inputs-only"],
     size = "medium",
-    tags = ["local", "manual", "no-cache", "requires-deepstream-hw"],
+    tags = ["local", "manual", "no-cache", "requires-deepstream-hw", "nvidia-only"],
     deps = [":deepstream_apps_common", ":webrtc_endpoint", "@gstreamer"],
 )
 
 cc_test(
     name = "uri_playlist_frame_barrier_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["UriPlaylistFrameBarrierTest.cpp"],
     size = "medium",
     deps = cuda_dependencies("uri_playlist_frame_barrier_test", [
@@ -968,6 +1027,8 @@ cc_test(
 
 cc_test(
     name = "program_track_color_demand_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ProgramTrackColorsTest.cpp"],
     copts = ["-DIN_GSTVIDEOPREP_PLUGIN=1"],
     args = ["$(location //src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so)"],
@@ -1002,6 +1063,8 @@ cc_test(
 
 cc_binary(
     name = "player_analytics_routing_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayerAnalyticsRoutingTest.cpp"],
     deps = cuda_dependencies("player_analytics_routing_test", [
         ":deepstream_apps_common",
@@ -1018,11 +1081,12 @@ cc_binary(
 # Uses the real metadata collector; no X11 window, GL context or video required.
 cc_binary(
     name = "hm_gpu_preview_player_overlay_test",
+    tags = ["nvidia-only"],
     srcs = ["HmGpuPreviewPlayerOverlayTest.cpp"],
     target_compatible_with = select({
         "@platforms//cpu:x86_64": [],
         "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    }) + NVIDIA_ONLY,
     deps = cuda_dependencies("hm_gpu_preview_player_overlay_test", [
         ":hm_gpu_preview",
         "//src/libs/common:preview_overlay_meta",
@@ -1060,6 +1124,8 @@ cc_test(
 
 cc_binary(
     name = "webrtc_preview_test_server",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     testonly = True,
     srcs = ["WebRtcPreviewTestServer.cpp"],
     deps = cuda_dependencies("webrtc_preview_test_server", [
@@ -1075,8 +1141,9 @@ cc_binary(
 
 cc_test(
     name = "web_preview_signaling_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["WebPreviewSignalingTest.cpp"],
-    tags = ["local"],
+    tags = ["local", "nvidia-only"],
     deps = cuda_dependencies(
         "web_preview_signaling_test",
         [":deepstream_apps_common", ":web_preview_observer", ":webrtc_endpoint", "@gstreamer", "@libsoup"],

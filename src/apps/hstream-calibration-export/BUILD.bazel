@@ -1,7 +1,10 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 cc_binary(
     name = "hstream-calibration-export",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["main.cpp"],
     linkopts = ["-lcrypto"],
     visibility = ["//visibility:public"],

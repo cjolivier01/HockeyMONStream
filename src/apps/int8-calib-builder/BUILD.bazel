@@ -1,5 +1,9 @@
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
+
 cc_library(
     name = "bf16_engine",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["Bf16Engine.cpp"],
     hdrs = ["Bf16Engine.h", "EnginePrecision.h"],
     copts = ["-std=c++17", "-Wno-error=deprecated-declarations"],
@@ -16,6 +20,8 @@ cc_library(
 
 cc_binary(
     name = "int8-calib-builder",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["int8_calib_builder.cpp", "EnginePrecision.h"],
     copts = [
         "-Wall",
@@ -41,9 +47,10 @@ cc_binary(
 
 cc_test(
     name = "bf16_engine_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["Bf16EngineTest.cpp"],
     env_inherit = ["HSTREAM_BF16_TEST_ONNX"],
-    tags = ["manual", "requires-gpu"],
+    tags = ["manual", "requires-gpu", "nvidia-only"],
     deps = [":bf16_engine"],
 )
 

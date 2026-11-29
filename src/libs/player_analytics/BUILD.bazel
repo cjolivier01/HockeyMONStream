@@ -1,3 +1,5 @@
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
+
 INCLUDE_PREFIX = "hstream/src/libs/player_analytics/"
 
 cc_library(
@@ -94,6 +96,8 @@ cc_binary(
 
 cc_library(
     name = "frame_meta",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["FrameMeta.cpp"],
     hdrs = ["FrameMeta.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -103,6 +107,8 @@ cc_library(
 
 cc_binary(
     name = "frame_meta_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["FrameMetaTest.cpp"],
     deps = [":frame_meta"],
 )

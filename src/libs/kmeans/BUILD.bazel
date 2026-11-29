@@ -1,11 +1,14 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "src/libs/kmeans"
 
 cc_library(
     name = "kmeans",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = glob([
         "*.cpp",
     ]) + [
@@ -36,6 +39,8 @@ cc_library(
 
 cuda_library(
     name = "kmeans_cuda_lib",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "cuda_io.cu",
         "cuda_kmeans.cu",

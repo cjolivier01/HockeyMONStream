@@ -1,5 +1,9 @@
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
+
 cc_binary(
     name = "player-model-builder",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     visibility = ["//visibility:public"],
     srcs = ["player_model_builder.cpp", "DeepStreamTrackerBuilder.cpp", "DeepStreamTrackerBuilder.h"],
     copts = ["-Wall", "-std=c++17", "-Wno-error=deprecated-declarations"],

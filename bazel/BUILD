@@ -1,11 +1,17 @@
 load(":cuda_dependencies.bzl", "cuda_dependencies")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 # Loaded by the pin's build file and by the installed SDK's, and read by
 # scripts/sync_deepstream_sources.py --check.
-exports_files(["deepstream_mux.bzl"])
+exports_files([
+    "backend.bzl",
+    "deepstream_mux.bzl",
+])
 
 cc_test(
     name = "cuda_dependencies_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     size = "small",
     srcs = ["CudaDependenciesTest.cpp"],
     deps = cuda_dependencies(

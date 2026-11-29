@@ -812,9 +812,17 @@ qualified before it replaces the old.
   binary links both copies, then loads one per SONAME and silently runs the
   wrong backend. A target whose sources are switched by `select`, such as
   `hstream-cli`, is portable.
-- **The kind is a target tag,** on every target in the workspace, not only
-  under `src/`. One tag feeds three things: a lint that every target has
-  exactly one; the licence check; and the ROCm build's filter.
+- **A target that is not portable says so,** anywhere in the workspace, not
+  only under `src/`, in two attributes from `bazel/backend.bzl`: a tag,
+  `nvidia-only` or `amd-only`, and the matching `target_compatible_with`. A
+  target with neither is portable. The tag is the declaration, which the
+  licence check reads too; the other attribute makes a build leave the target
+  out. Bazel also leaves out, without a word, whatever depends on a target it
+  left out, so `scripts/check_target_kinds.py` asks Bazel what each
+  configuration leaves out and fails unless that is exactly what is tagged
+  for the other backend. An earlier draft put a tag on portable targets too.
+  The check makes that unnecessary: a target without a tag has to build for
+  both.
 - **The SDK is two targets.** `@deepstream`, the installed SDK, is
   NVIDIA-only. `//third_party/deepstream`, the pin, and the base library are
   AMD-only. Portable targets depend on one portable name, an `alias` over a
@@ -829,16 +837,17 @@ qualified before it replaces the old.
   each applies to and of their order, so the shared patches cannot diverge.
   The libraries that compile the copies stay each build's own. On NVIDIA the
   copies keep their output names, because generated paths reach compile lines.
-- **A ROCm build builds no NVIDIA-only target.** They are filtered by tag and
-  marked incompatible under `//:use_hip`, the SDK roots likewise.
-  `--config=rocm //...` is then the set that needs no NVIDIA SDK, on any host.
-  This retires the mixed build, in which a ROCm build compiles NVIDIA-only
-  consumers through the `cuda_only` transition. Nothing is lost: those targets
-  are covered by the CUDA configuration, which the gates run on the same host.
-  It also closes a hole: inside that transition `//:use_hip` is false, so a
-  marker on an SDK root never fires there. The `cuda_only` flag and the 101
-  `cuda_dependencies` wrappers stay until a PR of their own removes them; both
-  external-repository patches define `use_hip` on that flag.
+- **A ROCm build builds no NVIDIA-only target.** Each is incompatible under
+  `//:use_hip` by its own marker, so nothing has to load an SDK root to find
+  out. `--config=rocm //...` is the set that needs no NVIDIA SDK, on any
+  host. This retired the mixed build, in which a ROCm build compiled
+  NVIDIA-only consumers through the `cuda_only` transition and configured 310
+  targets twice. Nothing is lost: those targets are covered by the CUDA
+  configuration, which the gates run on the same host. The `cuda_dependencies`
+  wrappers are NVIDIA-only themselves, so a ROCm build never takes the
+  transition. The `cuda_only` flag and the 107 wrappers stay until a PR of
+  their own removes them; both external-repository patches define `use_hip` on
+  that flag.
 - **The licence limit is checked by the build.** In a HIP configuration, a
   target that is not NVIDIA-only lists no tagged file in `srcs`, `hdrs` or
   `data`. An aspect enabled in `build:rocm` reads the files, with the
@@ -983,14 +992,13 @@ ripper's sysroot directory is empty.
 | Portable kernel | Equal device payload from nvcc, base against head: the whole fat binary section, which here is three native images and one PTX. Both kernel suites pass |
 | Plugin or application | CUDA suite, both NVIDIA memory profiles, the NVIDIA budget, the session comparison where orchestration moved, the AMD suites (the ROCm test set, `make test-amd-kernels`, `-video`, `-inference`, `-tracking`, `-driver-interop`), AMD end-to-end, Jetson cross-build, and a Jetson hardware run where a Jetson path is touched or shared code runs there |
 
-"The ROCm test set" is `bazel test --config=rocm //...` on `rocky`, through one
-make target that passes the environment the test lists need. It means
-something only once the target-kind tags have landed: today the installed
-SDK's repository rule fails outright on a host without the SDK, and the build
-stops at the first error. So the tags PR comes first in 1b, each NVIDIA-only
-target carries its own marker, since `rocky` cannot load the SDK's root to
-read one, and a check asserts that the set is not empty and fails if it
-skipped a target that is not NVIDIA-only. The manual AMD hardware tests, `rink_map_gpu_test` and
+"The ROCm test set" is `make test-rocm`, which is `bazel test --config=rocm
+//...`, on `rocky`. The target kinds are what make it mean something: before
+them the installed SDK's repository rule failed outright on a host without the
+SDK. `make check-target-kinds-rocm` asserts that the set is not empty and
+fails if a build left out a target that is not NVIDIA-only. Two tests in the
+set are recorded red there: `hstream_ui_test` times out and
+`debian_packaging_policy_test` fails, as it does at master. The manual AMD hardware tests, `rink_map_gpu_test` and
 `camera_decoder_test` among them, get a make target of their own for the gates
 that touch them.
 
@@ -1123,9 +1131,9 @@ cutover.
    - the output-directory suffix. Done;
    - the reference run: measured, 5.25 fps; its manifest and harness in the
      repository are still owed;
-   - target-kind tags, their lint, the ROCm filter and incompatibility
-     markers, and with them the set that builds on `rocky`. For most CPU-only
-     targets that is their first build on Ubuntu 26.04;
+   - the target kinds, their check, and with them the set that builds on
+     `rocky`. Done: `bazel/backend.bzl`, `scripts/check_target_kinds.py`,
+     `make build-rocm` and `make test-rocm`;
    - the licence check, with its two exceptions and their consumers listed
      from the configured build, data and runfiles included;
    - the provenance audit of every file that set compiles, and its outcomes.

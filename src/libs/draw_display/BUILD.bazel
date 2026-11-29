@@ -1,6 +1,7 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("//bazel:gpu_library.bzl", "gpu_library")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/libs/draw_display"
 
@@ -44,6 +45,8 @@ cc_library(
 )
 cc_library(
     name = "rink_mini_map",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["RinkMiniMapNv.cpp"],
     visibility = ["//visibility:public"],
     deps = cuda_dependencies("rink_mini_map", [":rink_mini_map_core", "//src/libs/common:preview_overlay_meta",
@@ -67,6 +70,8 @@ cc_test(
 
 cc_library(
     name = "draw_display",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "DrawDisplayMeta.cpp",
     ],
@@ -89,6 +94,8 @@ cc_library(
 
 cc_test(
     name = "rink_mini_map_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["RinkMiniMapTest.cpp"],
     deps = cuda_dependencies(
         "rink_mini_map_test",
@@ -99,6 +106,8 @@ cc_test(
 
 cc_library(
     name = "draw",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "Draw.cpp",
         "Fonts.cpp",
@@ -124,6 +133,8 @@ cc_library(
 
 cc_test(
     name = "fonts_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     size = "small",
     srcs = ["FontsTest.cpp"],
     deps = cuda_dependencies("fonts_test", [":draw"], testonly = True),
@@ -140,6 +151,8 @@ CUDA_DEBUG_OPTS = [
 
 cuda_library(
     name = "draw_display_cuda_lib",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "cudaDrawText.cu",
     ],
@@ -279,6 +292,8 @@ cc_test(
 
 cc_library(
     name = "player_overlays",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayerOverlays.cpp"],
     hdrs = ["PlayerOverlays.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -294,6 +309,8 @@ cc_library(
 
 cc_binary(
     name = "player_overlays_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayerOverlaysTest.cpp"],
     deps = [
         ":player_overlays",

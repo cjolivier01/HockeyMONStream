@@ -1,7 +1,10 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 cc_library(
     name = "playtracker_replay",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ReplaySession.cpp"],
     hdrs = ["ReplaySession.h"],
     include_prefix = "hstream/src/libs/playtracker_replay",
@@ -39,13 +42,16 @@ cc_test(
 
 cc_binary(
     name = "rink_camera_comparison",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["RinkCameraComparison.cpp"],
-    tags = ["manual"],
+    tags = ["manual", "nvidia-only"],
     deps = [":playtracker_replay"],
 )
 
 cc_test(
     name = "playtracker_replay_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     visibility = ["//src/apps/hstream-ui:__pkg__"],
     srcs = ["ReplaySessionTest.cpp"],
     deps = cuda_dependencies("playtracker_replay_test", [

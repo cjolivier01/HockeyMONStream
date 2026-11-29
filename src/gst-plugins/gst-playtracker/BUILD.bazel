@@ -1,5 +1,6 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@gst_plugin_dev//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-playtracker"
 
@@ -37,6 +38,8 @@ cc_library(
 
 cc_library(
     name = "playtracker_context",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "PlayTrackerCtx.cpp",
     ],
@@ -60,6 +63,8 @@ cc_library(
 
 cc_library(
     name = "playtracker_context_header",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
     ],
     hdrs = [
@@ -81,6 +86,8 @@ cc_library(
 
 cc_test(
     name = "rink_camera_live_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["RinkCameraLiveTest.cpp"],
     deps = cuda_dependencies(
         "rink_camera_live_test",
@@ -91,6 +98,8 @@ cc_test(
 
 cc_test(
     name = "playtracker_plugin_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "GstPlayTrackerPluginTest.cpp",
     ],
@@ -110,6 +119,8 @@ cc_test(
 
 cc_test(
     name = "playtracker_baseline_defaults_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayTrackerBaselineDefaultsTest.cpp"],
     deps = cuda_dependencies("playtracker_baseline_defaults_test", [
         ":playtracker_context",

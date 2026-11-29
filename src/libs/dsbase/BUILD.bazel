@@ -8,11 +8,7 @@
 # portable code depends on.
 
 load("//bazel:gpu_library.bzl", "gpu_library")
-
-AMD_ONLY = select({
-    "//:use_hip": [],
-    "//conditions:default": ["@platforms//:incompatible"],
-})
+load("//bazel:backend.bzl", "AMD_ONLY")
 
 # One shared library, and only one: the sources in it keep process-wide state,
 # and plugins are separate shared objects. Its name is its own, never one of
@@ -21,6 +17,7 @@ AMD_ONLY = select({
 # load, instead of running against structures of another layout.
 cc_binary(
     name = "libhstream_dsbase_9_2_0.so",
+    tags = ["amd-only"],
     additional_linker_inputs = ["exports.lds"],
     linkopts = [
         "-Wl,-soname,libhstream_dsbase_9_2_0.so",
@@ -41,6 +38,7 @@ cc_binary(
 # does both.
 cc_library(
     name = "surface_layout",
+    tags = ["amd-only"],
     srcs = ["SurfaceLayout.cpp"],
     hdrs = ["SurfaceLayout.h"],
     copts = ["-fPIC"],
@@ -54,6 +52,7 @@ cc_library(
 
 cc_test(
     name = "surface_layout_test",
+    tags = ["amd-only"],
     size = "small",
     srcs = ["SurfaceLayoutTest.cpp"],
     target_compatible_with = AMD_ONLY,
@@ -62,6 +61,7 @@ cc_test(
 
 cc_library(
     name = "surface_transform_headers",
+    tags = ["amd-only"],
     hdrs = ["SurfaceTransform.h"],
     include_prefix = "hstream/src/libs/dsbase",
     target_compatible_with = AMD_ONLY,
@@ -71,6 +71,7 @@ cc_library(
 gpu_library(
     name = "surface_transform",
     srcs = ["SurfaceTransform.cu"],
+    amd_only = True,
     deps = [":surface_transform_headers"],
 )
 
@@ -78,6 +79,7 @@ gpu_library(
 # call, and gst_nvds_buffer_pool_new. Linked into the shared library only.
 cc_library(
     name = "surfaces",
+    tags = ["amd-only"],
     srcs = [
         "BufferPoolHip.cpp",
         "SurfaceHip.cpp",
@@ -99,6 +101,7 @@ cc_library(
 
 cc_library(
     name = "pool_counters",
+    tags = ["amd-only"],
     hdrs = ["PoolCounters.h"],
     include_prefix = "hstream/src/libs/dsbase",
     target_compatible_with = AMD_ONLY,
@@ -106,6 +109,7 @@ cc_library(
 
 cc_library(
     name = "hstream_dsbase",
+    tags = ["amd-only"],
     srcs = [":libhstream_dsbase_9_2_0.so"],
     hdrs = ["PoolCounters.h"],
     include_prefix = "hstream/src/libs/dsbase",
@@ -124,6 +128,7 @@ exports_files(
 
 filegroup(
     name = "shared_library",
+    tags = ["amd-only"],
     srcs = [":libhstream_dsbase_9_2_0.so"],
     target_compatible_with = AMD_ONLY,
     visibility = ["//visibility:public"],
@@ -133,6 +138,7 @@ filegroup(
 # defines one of them.
 py_test(
     name = "symbols_test",
+    tags = ["amd-only"],
     size = "small",
     srcs = ["symbols_test.py"],
     args = [

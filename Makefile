@@ -61,6 +61,23 @@ amd-kernels:
 test-amd-kernels:
 	$(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_output=errors //src/libs/gpu:portable_gpu_tests
 
+# bazel/backend.bzl: a target only one backend has says so, and a build leaves it
+# out of the other. Everything a ROCm build has needs no NVIDIA SDK.
+.PHONY: build-rocm test-rocm check-target-kinds-rocm check-target-kinds-cuda
+
+build-rocm:
+	$(BAZEL) build --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) //...
+
+test-rocm:
+	$(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --test_env=HOME --test_output=errors //...
+
+# What each configuration leaves out is exactly what is tagged for the other backend.
+check-target-kinds-rocm:
+	scripts/check_target_kinds.py rocm --bazel "$(BAZEL)" --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV)
+
+check-target-kinds-cuda:
+	scripts/check_target_kinds.py cuda --bazel "$(BAZEL)" --config=$(BUILD_CONFIG)
+
 .PHONY: private-amd-gstreamer
 
 private-amd-gstreamer:

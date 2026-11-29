@@ -1,5 +1,9 @@
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
+
 filegroup(
     name = "hstream_runtime_plugins",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "//src/gst-plugins/gst-dsxvideoconvert:libgstdsxvideoconvert.so",
         "//src/gst-plugins/gst-fieldmask:libnvdsgst_dsfieldmask.so",

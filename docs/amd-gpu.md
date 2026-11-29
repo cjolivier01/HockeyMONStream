@@ -641,18 +641,36 @@ rules to the values recorded from DeepStream 9.2 on an RTX 3060 Ti.
 runtime. Run the AMD qualification Make targets in the Build and test section
 to exercise the kernels, video, inference, and tracking paths.
 
-NVIDIA-only consumers use `bazel/cuda_dependencies.bzl` to keep their entire
-dependency graph on CUDA. The internal `cuda_only` build setting overrides the
-HIP request for those dependencies in HStream, hm-cupano and jetson-utils.
-In an explicit `//...` build with `--config=rocm`, portable targets and the
-ROCm CLI/UI select HIP alongside the NVIDIA-only consumers. A new NVIDIA-only
-consumer must put all its C++ dependencies behind this boundary, including CPU
-libraries, so the link does not combine two configured copies of the same shared
-library.
-The boundary is unchanged for ordinary CUDA and Jetson builds. It does not
-provide an AMD implementation of DeepStream, TensorRT or NPP workflows.
+### Which backend a target belongs to
 
-An explicit Bazel build of `//...` with `--config=rocm` needs both SDKs.
+A target that only one backend has says so in two attributes, both from
+`bazel/backend.bzl`: `tags = ["nvidia-only"]` with
+`target_compatible_with = NVIDIA_ONLY`, or `"amd-only"` with `AMD_ONLY`. A
+target with neither is portable and builds for both.
+
+Bazel leaves a target out of a configuration it is incompatible with. So
+`--config=rocm //...` builds nothing that needs CUDA, DeepStream or TensorRT,
+and needs no NVIDIA SDK on the host. `make build-rocm` builds that set and
+`make test-rocm` tests it.
+
+Bazel also leaves out, without a word, whatever depends on a target it left
+out. `make check-target-kinds-rocm` and `make check-target-kinds-cuda` ask
+Bazel what each configuration leaves out and fail unless that is exactly what
+is tagged for the other backend, so a portable target cannot drop out of a
+build unnoticed. A new target only one backend has gets its kind in the same
+change, and a test that drives the NVIDIA application is NVIDIA-only even
+where it would compile.
+
+NVIDIA-only consumers still name their C++ dependencies through
+`bazel/cuda_dependencies.bzl`, which keeps that dependency graph on CUDA in
+HStream, hm-cupano and jetson-utils through the `cuda_only` build setting.
+The wrappers are NVIDIA-only themselves. A ROCm build therefore configures
+none of them and builds nothing for CUDA beside its own targets. Before, a
+ROCm build of `//...` compiled the NVIDIA-only consumers too and needed both
+SDKs; those targets are built and tested in the CUDA configuration only.
+None of this provides an AMD implementation of DeepStream, TensorRT or NPP
+workflows.
+
 CUDA discovery honors
 `CUDA_PATH` first, then `CUDA_HOME`, before the existing PATH-based discovery.
 The CUDA compiler dependency scan includes direct `lib64` entries and stubs,

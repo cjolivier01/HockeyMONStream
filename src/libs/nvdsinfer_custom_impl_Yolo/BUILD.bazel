@@ -1,9 +1,12 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 cc_binary(
     name = "nvdsinfer_custom_impl_Yolo",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = glob([
         "*.cpp",
         "layers/*.cpp",
@@ -49,6 +52,8 @@ cc_binary(
 
 cc_test(
     name = "plugin_lifetime_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PluginLifetimeTest.cpp"],
     args = ["$(location :nvdsinfer_custom_impl_Yolo)"],
     data = [":nvdsinfer_custom_impl_Yolo"],
@@ -58,6 +63,8 @@ cc_test(
 
 cuda_library(
     name = "nvdsinfer_custom_impl_Yolo_cuda_lib",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs=glob([
         "*.cu",
     ]),
@@ -78,6 +85,8 @@ cuda_library(
 
 cc_library(
     name = "nvdsinfer_custom_impl_Yolo_headers",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     hdrs = glob([
         "*.h",
         "layers/*.h",

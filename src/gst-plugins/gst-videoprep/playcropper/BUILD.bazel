@@ -1,10 +1,13 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-videoprep/playcropper"
 
 cc_library(
     name = "playcropper",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
       "playcropper.cpp",
       "ScoreboardCamera.cpp",
@@ -38,6 +41,8 @@ cc_library(
 
 cc_test(
     name = "playcropper_runtime_sizing_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayCropperRuntimeSizingTest.cpp"],
     deps = cuda_dependencies("playcropper_runtime_sizing_test", [
         ":playcropper",
@@ -62,6 +67,8 @@ cc_test(
 
 cc_test(
     name = "playcropper_metadata_alignment_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayCropperMetadataAlignmentTest.cpp"],
     deps = cuda_dependencies("playcropper_metadata_alignment_test", [
         "//src/gst-plugins/gst-playtracker:playtracker_context_header",
@@ -91,6 +98,8 @@ cc_test(
 
 cc_test(
     name = "shadow_tone_cuda_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ShadowToneCudaTest.cpp"],
     deps = cuda_dependencies("shadow_tone_cuda_test", [
         ":play_cropper_cuda_lib",
@@ -112,6 +121,8 @@ cc_library(
 
 cuda_library(
     name = "play_cropper_cuda_lib",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "cudaPlayCropper.cu",
     ],
@@ -143,6 +154,8 @@ cuda_library(
 
 cc_library(
     name = "play_cropper_cuda_lib_h",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
     ],
     hdrs = [
@@ -159,6 +172,8 @@ cc_library(
 
 cc_binary(
     name = "playcropper_player_overlay_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayCropperPlayerOverlayTest.cpp"],
     deps = cuda_dependencies("playcropper_player_overlay_test", [
         ":playcropper",
@@ -179,6 +194,7 @@ cc_binary(
 
 cc_test(
     name = "scoreboard_camera_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ScoreboardCameraTest.cpp"],
     args = ["$(location //configs:baseline.yaml)"],
     data = ["//configs:baseline.yaml", "//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
@@ -186,6 +202,7 @@ cc_test(
     tags = [
         "manual",
         "requires-gpu",
+        "nvidia-only",
     ],
     deps = cuda_dependencies(
         "scoreboard_camera_test",

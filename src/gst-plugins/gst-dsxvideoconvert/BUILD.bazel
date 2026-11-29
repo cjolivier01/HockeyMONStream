@@ -1,4 +1,5 @@
 load("@gst_plugin_dev//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -46,6 +47,8 @@ gst_cc_plugin(
 
 cc_binary(
     name = "metadata_probe",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["tests/test_metadata.cpp"],
     deps = [
         "//src/libs/common:decoded_frame_sequence_meta",
@@ -56,6 +59,8 @@ cc_binary(
 
 cc_binary(
     name = "batch_probe",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["tests/test_batch.cpp"],
     deps = [
         "//toolchains/jetson:cuda_runtime",
@@ -79,6 +84,8 @@ cc_binary(
 
 cc_binary(
     name = "benchmark_batch",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["benchmarks/benchmark_batch.cpp"],
     deps = [
         "//toolchains/jetson:cuda_runtime",
@@ -90,6 +97,8 @@ cc_binary(
 
 cc_binary(
     name = "libcopy_trace.so",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["tests/copy_trace.cpp"],
     linkshared = True,
     linkstatic = False,
@@ -105,6 +114,7 @@ PARITY_TEST_TAGS = [
     "exclusive",
     "manual",
     "requires-gpu",
+    "nvidia-only",
 ]
 
 [
@@ -125,6 +135,7 @@ PARITY_TEST_TAGS = [
         ],
         size = size,
         tags = PARITY_TEST_TAGS,
+        target_compatible_with = NVIDIA_ONLY,
     )
     for name, script, size in [
         ("contract_test", "tests/test_contract.py", "medium"),
@@ -148,6 +159,7 @@ PARITY_TEST_TAGS = [
         ] + probes,
         size = "medium",
         tags = PARITY_TEST_TAGS,
+        target_compatible_with = NVIDIA_ONLY,
     )
     for name, mode, probes in [
         ("metadata_parity_test", "metadata", [":metadata_probe"]),
@@ -169,10 +181,13 @@ test_suite(
         ":stride_parity_test",
     ],
     tags = PARITY_TEST_TAGS,
+    target_compatible_with = NVIDIA_ONLY,
 )
 
 sh_binary(
     name = "dsxvideoconvert_benchmark",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["benchmarks/run_benchmark.sh"],
     args = [
         "$(location benchmarks/benchmark.py)",

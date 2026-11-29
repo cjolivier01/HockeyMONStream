@@ -1,3 +1,5 @@
+load("//bazel:backend.bzl", "AMD_ONLY")
+
 package(default_visibility = ["//visibility:public"])
 
 cc_library(
@@ -8,13 +10,11 @@ cc_library(
 
 cc_library(
     name = "session",
+    tags = ["amd-only"],
     srcs = ["MigraphxSession.cpp", "MigraphxCache.cpp"],
     hdrs = ["MigraphxSession.h", "MigraphxCache.h"],
     include_prefix = "hstream/src/libs/gpu/migraphx",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [
         ":cache_config",
         "//src/libs/assets:asset_manager",
@@ -27,12 +27,9 @@ cc_library(
 cc_test(
     name = "session_test",
     srcs = ["MigraphxSessionTest.cpp"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":session"],
 )
 
@@ -42,11 +39,8 @@ cc_test(
     name = "mesa_" + order + "_test",
     srcs = ["MesaInteropTest.cpp"],
     args = [] if order == "inference_first" else ["graphics-first"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = ["//src/libs/gpu:runtime", "@hstream_rocm//:migraphx", "@mesa_interop", "@vaapi"],
 ) for order in ["inference_first", "graphics_first"]]
