@@ -4,10 +4,11 @@
 The single-source plugin work replaces direct DeepStream names with
 `hm::batch`. This script says how large that contract is and where each name
 is used, so the design, the contract test and the forbidden-name lint all start
-from the same measured list instead of an estimate.
+from the same measured list instead of an estimate. It also measures how much
+of the application is tied to NVIDIA-tagged files.
 
-It needs the DeepStream headers to know which names belong to the SDK: this
-repository also declares many `NvDs*` names of its own.
+It needs the DeepStream headers to know which names belong to the SDK and what
+each one is: this repository also declares many `NvDs*` names of its own.
 
     scripts/batch_contract_inventory.py \
         --sdk-includes /opt/nvidia/deepstream/deepstream/includes \
@@ -21,15 +22,35 @@ import re
 import sys
 
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cu", ".h", ".hpp"}
+HEADER_SUFFIXES = {".h", ".hpp"}
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# Names the SDK owns. Anything else in its headers is a system or GLib name.
-SDK_NAME = re.compile(
-    r"^(Nv[A-Z]|NV[A-Z_]|nvds|nvbuf|nvll|gst_nv|GST_NV|GstNv|gst_buffer_(get|add)_nvds|GET_DEFAULT_MEM_TYPE)"
+INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.M)
+ANY_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)[>"]', re.M)
+# A function or an undeclared mention counts only when the SDK owns the name by
+# its spelling: inline code in the headers also calls GLib and libc. Macros,
+# enumerators and types are taken from their declarations, whatever the name.
+SDK_NAME = re.compile(r"^(Nv[A-Z]|NV[A-Z_]|nvds|nvbuf|nvll|gst_nv|GST_NV|GstNv|gst_buffer_(get|add)_nvds)")
+# Declared in the SDK headers but not the SDK's to own: include guards, and
+# generic names its headers define that mean something else in our code.
+# cudaStream_t is CUDA's; nvbufsurftransform.h only forward-declares it.
+NOT_SDK = re.compile(
+    r"^(_+[A-Z0-9_]+_H_*|__[A-Za-z0-9_]+|[A-Za-z]|TRUE|FALSE|MIN|MAX|NULL|EXTERN_C|DEPRECATED|PACKAGE|cudaStream_t)$"
 )
-TAG = "SPDX-License-Identifier: LicenseRef-NvidiaProprietary"
+# The declaration patterns below are regular expressions, not a parser, and
+# inline code in a header can make a keyword look like a declared name.
+KEYWORDS = frozenset(
+    """auto bool break case char class const continue default delete do double else enum explicit extern false
+    float for friend goto if inline int long namespace new nullptr operator private protected public return short
+    signed sizeof static struct switch template this true typedef typename union unsigned using virtual void
+    volatile while""".split()
+)
+# The notice is wrapped across lines in some files, so match the identifier
+# alone, anywhere in the file's leading comment.
+LICENCE = "LicenseRef-NvidiaProprietary"
 
+TEST_MARKERS = ("Test.", "/tests/", "/benchmarks/", "Fixture", "/testutils/")
 # Directories whose purpose is NVIDIA's SDK itself. They are not ported.
-NVIDIA_ONLY = (
+NVIDIA_ONLY_DIRECTORIES = (
     "src/libs/nvdsinfer_custom_impl_Yolo/",
     "src/libs/tracker_reid/",
     "src/apps/int8-calib-builder/",
@@ -37,39 +58,116 @@ NVIDIA_ONLY = (
     "src/apps/hstream-model-infer/",
     "src/apps/hstream-model-prepare/",
 )
-TEST_MARKERS = ("Test.", "/tests/", "/benchmarks/", "Fixture", "/testutils/")
+# Files that are NVIDIA's side of an existing backend seam. The AMD side is a
+# separate file, so these are not renamed either.
+NVIDIA_SIDE_FILES = (
+    "src/gst-plugins/gst-dsxvideoconvert/dsxvideoconvert_backend.cpp",
+    "src/gst-plugins/gst-dsxvideoconvert/dsxvideoconvert_backend.h",
+)
+TIERS = (
+    ("portable", "must go through `hm::batch`. This is the contract."),
+    ("includes-tagged", "not tagged itself, but includes a tagged header, directly or through another first-party header. It cannot be compiled for AMD as it is."),
+    ("nvidia-tagged", "the file carries `LicenseRef-NvidiaProprietary` and stays NVIDIA-only."),
+    ("nvidia-side", "the directory exists to drive NVIDIA's SDK, or the file is NVIDIA's side of an existing backend seam."),
+    ("unbuilt", "no `BUILD.bazel` names the file. Nothing compiles it."),
+    ("test", "tests, fixtures and benchmarks."),
+)
+KINDS = ("type", "function", "macro", "enumerator")
 
 
-def strip_comments(text):
+def strip_noise(text):
+    """Remove what is not code: comments, string and character literals, and
+    #include lines, whose header names would otherwise read as identifiers."""
     text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
-    return re.sub(r"//[^\n]*", " ", text)
+    text = re.sub(r"//[^\n]*", " ", text)
+    text = re.sub(r"^[ \t]*#[ \t]*include[^\n]*", " ", text, flags=re.M)
+    text = re.sub(r'"(?:\\.|[^"\\\n])*"', '""', text)
+    return re.sub(r"'(?:\\.|[^'\\\n])'", "''", text)
 
 
-def sdk_names(includes):
+def sdk_headers(includes, source_texts):
+    """The SDK headers first-party code includes, and the SDK headers those
+    include. The SDK directory also ships gRPC, protobuf and inference-server
+    headers our code never sees; their names are not part of any contract."""
+    available = {path.relative_to(includes).as_posix(): path for path in includes.rglob("*") if path.suffix in HEADER_SUFFIXES}
+    pending = set()
+    for raw in source_texts:
+        pending.update(name for name in ANY_INCLUDE.findall(raw) if name in available)
+    seen = {}
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen[name] = available[name].read_text(errors="replace")
+        for included in ANY_INCLUDE.findall(seen[name]):
+            sibling = (pathlib.PurePosixPath(name).parent / included).as_posix()
+            for candidate in (included, sibling):
+                if candidate in available and candidate not in seen:
+                    pending.add(candidate)
+    return seen
+
+
+def sdk_names(headers):
+    """Every SDK-owned name declared in the headers, with what it is.
+
+    Declarations are collected from every header before anything is guessed
+    from use, so a header that merely mentions a name cannot decide its kind
+    ahead of the header that declares it.
+    """
+    code = [strip_noise(raw) for raw in headers]
+    kinds = {}
+
+    def record(names, kind, declared):
+        for name in names:
+            if name in KEYWORDS or NOT_SDK.match(name):
+                continue
+            if declared or SDK_NAME.match(name):
+                kinds.setdefault(name, kind)
+
+    # A macro wins: it is what the preprocessor sees first.
+    for raw in headers:
+        record(re.findall(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)", raw, flags=re.M), "macro", True)
+    for text in code:
+        for body in re.findall(r"\benum\b[^{;]*\{([^}]*)\}", text, flags=re.S):
+            record(re.findall(r"(?:^|,)\s*([A-Za-z_]\w*)", body), "enumerator", True)
+    for text in code:
+        record(re.findall(r"\b(?:struct|union|enum|class)\s+([A-Za-z_]\w*)\s*[{;]", text), "type", True)
+        record(re.findall(r"\}\s*([A-Za-z_]\w*)\s*;", text), "type", True)
+        record(re.findall(r"\btypedef\b[^;{}]*?\b([A-Za-z_]\w*)\s*;", text), "type", True)
+        record(re.findall(r"\btypedef\b[^;{}]*?\(\s*\*\s*([A-Za-z_]\w*)\s*\)", text), "type", True)
+    for text in code:
+        record(re.findall(r"\b([A-Za-z_]\w*)\s*\(", text), "function", False)
+    # Anything else the headers mention is a member, a parameter or a word in
+    # a header stem. None of those is an entity a rename can address.
+    return kinds
+
+
+def resolve_include(name, including, by_path, by_basename):
+    """The repository file an #include "name" refers to, or None."""
+    if name.startswith("hstream/"):
+        candidate = name[len("hstream/") :]
+        if candidate in by_path:
+            return candidate
+    candidate = (pathlib.PurePosixPath(including).parent / name).as_posix()
+    if candidate in by_path:
+        return candidate
+    matches = by_basename.get(pathlib.PurePosixPath(name).name, ())
+    return matches[0] if len(matches) == 1 else None
+
+
+def built_names(root):
+    """File names that appear in some BUILD.bazel outside its comments."""
     names = set()
-    for header in sorted(includes.rglob("*.h")) + sorted(includes.rglob("*.hpp")):
-        text = strip_comments(header.read_text(errors="replace"))
-        names.update(name for name in IDENTIFIER.findall(text) if SDK_NAME.match(name))
+    for build in root.rglob("BUILD.bazel"):
+        text = re.sub(r"#[^\n]*", "", build.read_text(errors="replace"))
+        names.update(pathlib.PurePosixPath(match).name for match in re.findall(r'"([^"]+\.(?:c|cc|cpp|cu|h|hpp))"', text))
+        # glob(["*.cpp"]) and its relatives name every file of a suffix here.
+        for pattern in re.findall(r'"(\*\*?/?\*?\.[a-z]+|[^"]*\*[^"]*)"', text):
+            suffix = pathlib.PurePosixPath(pattern).suffix
+            if suffix in SOURCE_SUFFIXES:
+                for path in build.parent.rglob("*" + suffix):
+                    names.add(path.name)
     return names
-
-
-def kind(name):
-    if name.upper() == name:
-        return "constant"
-    if name.lower() == name:
-        return "function"
-    # Enumerators such as NvBufSurfTransform_None carry a CamelCase stem.
-    return "constant" if "_" in name else "type"
-
-
-def tier(relative, text):
-    if any(marker in relative for marker in TEST_MARKERS):
-        return "test"
-    if TAG in text[:2000]:
-        return "nvidia-tagged"
-    if relative.startswith(NVIDIA_ONLY):
-        return "nvidia-only"
-    return "portable"
 
 
 def main():
@@ -80,58 +178,147 @@ def main():
     arguments = parser.parse_args()
     if not arguments.sdk_includes.is_dir():
         sys.exit(f"No DeepStream headers at {arguments.sdk_includes}")
-    names = sdk_names(arguments.sdk_includes)
-    if not names:
+    root = arguments.root
+    sources = {}
+    for path in sorted((root / "src").rglob("*")):
+        if path.suffix in SOURCE_SUFFIXES and path.is_file():
+            sources[path.relative_to(root).as_posix()] = path.read_text(errors="replace")
+    headers = sdk_headers(arguments.sdk_includes, sources.values())
+    kinds = sdk_names(list(headers.values()))
+    if not kinds:
         sys.exit(f"No SDK names found under {arguments.sdk_includes}")
+    by_basename = collections.defaultdict(list)
+    for relative in sources:
+        by_basename[pathlib.PurePosixPath(relative).name].append(relative)
+
+    tagged = {relative for relative, raw in sources.items() if LICENCE in raw[:4000]}
+    includes = {
+        relative: {
+            target
+            for target in (resolve_include(name, relative, sources, by_basename) for name in INCLUDE.findall(raw))
+            if target
+        }
+        for relative, raw in sources.items()
+    }
+    # A file is tied to a tagged header when it includes one, or includes a
+    # first-party header that is tied to one. Iterate to the fixed point.
+    tied = set()
+    changed = True
+    while changed:
+        changed = False
+        for relative, targets in includes.items():
+            if relative in tied or relative in tagged:
+                continue
+            if any(target in tied or (target in tagged and pathlib.PurePosixPath(target).suffix in HEADER_SUFFIXES) for target in targets):
+                tied.add(relative)
+                changed = True
+    built = built_names(root / "src")
+
+    def tier(relative):
+        if any(marker in relative for marker in TEST_MARKERS):
+            return "test"
+        if pathlib.PurePosixPath(relative).name not in built:
+            return "unbuilt"
+        if relative in tagged:
+            return "nvidia-tagged"
+        if relative.startswith(NVIDIA_ONLY_DIRECTORIES) or relative in NVIDIA_SIDE_FILES:
+            return "nvidia-side"
+        if relative in tied:
+            return "includes-tagged"
+        return "portable"
 
     # name -> tier -> {file: uses}
     uses = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
     files = collections.defaultdict(set)
-    for path in sorted((arguments.root / "src").rglob("*")):
-        if path.suffix not in SOURCE_SUFFIXES or not path.is_file():
-            continue
-        relative = path.relative_to(arguments.root).as_posix()
-        raw = path.read_text(errors="replace")
-        where = tier(relative, raw)
-        for name in IDENTIFIER.findall(strip_comments(raw)):
-            if name in names:
+    lines_by_tier = collections.defaultdict(collections.Counter)
+    for relative, raw in sources.items():
+        where = tier(relative)
+        parts = relative.split("/")
+        group = "/".join(parts[:3]) if len(parts) > 3 else "/".join(parts[:2])
+        lines_by_tier[group][where] += raw.count("\n")
+        for name in IDENTIFIER.findall(strip_noise(raw)):
+            if name in kinds:
                 uses[name][where][relative] += 1
                 files[where].add(relative)
 
-    tiers = ("portable", "nvidia-tagged", "nvidia-only", "test")
+    tier_names = [name for name, _ in TIERS]
     lines = [
         "# DeepStream names used by first-party code",
         "",
         "Generated by `scripts/batch_contract_inventory.py`. Do not edit by hand.",
         "",
-        "A name is counted when it is declared in the DeepStream headers and appears",
-        "outside comments in `src/`. Struct members are not listed: a regular",
-        "expression cannot tell which struct a member belongs to. The contract test",
-        "names every member the AMD structs must provide.",
+        "A name is counted when it is declared in a DeepStream header that first-party",
+        f"code includes, or in an SDK header one of those includes ({len(headers)} headers), and",
+        "it appears in `src/` as code: comments, string literals and `#include` lines",
+        "are ignored. Its kind comes from the SDK declaration. Macros, enumerators and",
+        "types are taken from their declarations whatever they are called; functions",
+        "are recognised by the SDK's name prefixes, because the headers' inline code",
+        "also calls GLib and libc. Struct members are not listed: a regular expression",
+        "cannot tell which struct a member belongs to. The contract's shape test",
+        "names every member the AMD structs must provide. Names inside",
+        "`#ifdef HAS_NVDS_CUSTOMUSERMETA` are counted although that block is never",
+        "built for AMD.",
         "",
-        "Tiers:",
+        "Tiers, first match wins:",
         "",
-        "- **portable**: must go through `hm::batch`. This is the contract.",
-        "- **nvidia-tagged**: the file is marked `LicenseRef-NvidiaProprietary` and",
-        "  stays NVIDIA-only.",
-        "- **nvidia-only**: the directory exists to drive NVIDIA's SDK.",
-        "- **test**: tests, fixtures and benchmarks.",
+    ]
+    order = ("test", "unbuilt", "nvidia-tagged", "nvidia-side", "includes-tagged", "portable")
+    descriptions = dict(TIERS)
+    for name in order:
+        lines.append(f"- **{name}**: {descriptions[name]}")
+    lines += [
+        "",
+        f"{len(tagged)} source files in `src/` carry the NVIDIA tag, tests included, in",
+        f"{sum(sources[relative].count(chr(10)) for relative in tagged):,} lines.",
         "",
         "| Tier | Files | Distinct names | Uses |",
         "| --- | ---: | ---: | ---: |",
     ]
-    for where in tiers:
+    for where in tier_names:
         distinct = [name for name in uses if uses[name][where]]
         total = sum(sum(uses[name][where].values()) for name in distinct)
         lines.append(f"| {where} | {len(files[where])} | {len(distinct)} | {total} |")
 
     portable = sorted(
         (name for name in uses if uses[name]["portable"]),
-        key=lambda name: (kind(name), -sum(uses[name]["portable"].values()), name),
+        key=lambda name: (-sum(uses[name]["portable"].values()), name),
     )
-    for label in ("type", "function", "constant"):
-        group = [name for name in portable if kind(name) == label]
-        lines += ["", f"## Portable tier: {label}s ({len(group)})", "", "| Name | Uses | Files | Directories |", "| --- | ---: | ---: | --- |"]
+    lines += ["", "Portable tier by kind:", ""]
+    lines.append(", ".join(f"{sum(1 for name in portable if kinds[name] == label)} {label}s" for label in KINDS) + ".")
+
+    lines += [
+        "",
+        "## Lines of source by tier",
+        "",
+        "`wc -l` over C, C++ and CUDA sources and headers. Directories with fewer than",
+        "500 lines outside tests are folded into their parent row.",
+        "",
+        "| Directory | " + " | ".join(tier_names) + " |",
+        "| --- | " + " | ".join("---:" for _ in tier_names) + " |",
+    ]
+    folded = collections.defaultdict(collections.Counter)
+    for group, counter in lines_by_tier.items():
+        outside_tests = sum(count for where, count in counter.items() if where != "test")
+        target = group if outside_tests >= 500 else "/".join(group.split("/")[:2]) + "/(other)"
+        folded[target].update(counter)
+    totals = collections.Counter()
+    for group in sorted(folded):
+        counter = folded[group]
+        totals.update(counter)
+        lines.append(f"| `{group}` | " + " | ".join(f"{counter[where]:,}" if counter[where] else "" for where in tier_names) + " |")
+    lines.append("| **Total** | " + " | ".join(f"**{totals[where]:,}**" for where in tier_names) + " |")
+
+    for label in KINDS:
+        group = [name for name in portable if kinds[name] == label]
+        if not group:
+            continue
+        lines += [
+            "",
+            f"## Portable tier: {label}s ({len(group)})",
+            "",
+            "| Name | Uses | Files | Directories |",
+            "| --- | ---: | ---: | --- |",
+        ]
         for name in group:
             counter = uses[name]["portable"]
             directories = sorted({pathlib.PurePosixPath(file).parent.as_posix() for file in counter})
@@ -149,6 +336,77 @@ def main():
             per_file_names[file].add(name)
     for file, count in per_file.most_common():
         lines.append(f"| `{file}` | {count} | {len(per_file_names[file])} |")
+
+    lines += [
+        "",
+        "## Files tied to a tagged header",
+        "",
+        "Untagged files outside tests that include a tagged header, directly or",
+        "through another first-party header.",
+        "",
+        "| File | Lines | SDK name uses |",
+        "| --- | ---: | ---: |",
+    ]
+    for relative in sorted(sources):
+        if tier(relative) != "includes-tagged":
+            continue
+        count = sum(uses[name]["includes-tagged"][relative] for name in uses)
+        lines.append(f"| `{relative}` | {sources[relative].count(chr(10)):,} | {count} |")
+
+    # Counts the design quotes, so they can be reproduced instead of disputed.
+    production = {relative: raw for relative, raw in sources.items() if tier(relative) != "test"}
+    literal = re.compile(r'"((?:\\.|[^"\\\n])*)"')
+    nvmm_all = nvmm_production = nvmm_longer = 0
+    for relative, raw in sources.items():
+        for text_literal in literal.findall(raw):
+            count = text_literal.count("memory:NVMM")
+            nvmm_all += count
+            nvmm_longer += count if text_literal != "memory:NVMM" else 0
+            nvmm_production += count if relative in production else 0
+    surface_casts = sum(
+        len(re.findall(r"(?:static_cast|reinterpret_cast)<\s*NvBufSurface\s*\*\s*>|\(\s*NvBufSurface\s*\*\s*\)", raw))
+        for raw in production.values()
+    )
+    config_header = sources.get("src/apps/apps-common/deepstream_config.h", "")
+    # deepstream_config.h also names stock elements such as queue and tee.
+    factories = set(re.findall(r'#define\s+NVDS_ELEM_\w+\s+"(nv[a-z0-9_]+)"', config_header))
+    naming = sorted(
+        relative
+        for relative, raw in production.items()
+        if relative != "src/apps/apps-common/deepstream_config.h"
+        and any(name in factories for name in literal.findall(raw))
+    )
+    npp = sorted({name for raw in production.values() for name in re.findall(r"\b(nppi\w+)\s*\(", strip_noise(raw))})
+    tensorrt = sorted(
+        relative
+        for relative, raw in production.items()
+        if re.search(r'#\s*include\s*[<"]Nv(?:Infer|Onnx)|\bnvinfer1::', raw)
+        and not relative.startswith("src/libs/nvdsinfer_custom_impl_Yolo/")
+    )
+    kernels = 0
+    for build in sorted((root / "src").rglob("BUILD.bazel")):
+        kernels += len(re.findall(r"^gpu_library\(", build.read_text(errors="replace"), flags=re.M))
+    tagged_configs = sorted(
+        path.relative_to(root).as_posix()
+        for path in sorted((root / "configs").rglob("*"))
+        if path.is_file() and LICENCE in path.read_text(errors="replace")[:4000]
+    )
+    lines += [
+        "",
+        "## Other counts",
+        "",
+        "| What | Count |",
+        "| --- | ---: |",
+        f"| `memory:NVMM` in string literals, tests included | {nvmm_all} |",
+        f"| of those, inside a longer literal such as a caps string | {nvmm_longer} |",
+        f"| of those, outside tests | {nvmm_production} |",
+        f"| Casts to `NvBufSurface*` outside tests | {surface_casts} |",
+        f"| Files outside tests, other than `deepstream_config.h`, with a literal equal to one of its {len(factories)} NVIDIA factory names | {len(naming)} |",
+        f"| NPP functions called | {len(npp)}: {', '.join('`' + name + '`' for name in npp)} |",
+        f"| Files outside the nvinfer parser that use TensorRT | {len(tensorrt)}: {', '.join('`' + name + '`' for name in tensorrt)} |",
+        f"| `gpu_library` targets under `src/` | {kernels} |",
+        f"| Config files that carry the NVIDIA tag | {len(tagged_configs)}: {', '.join('`' + name + '`' for name in tagged_configs)} |",
+    ]
 
     text = "\n".join(lines) + "\n"
     if arguments.output:
