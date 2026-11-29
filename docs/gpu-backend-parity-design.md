@@ -204,12 +204,14 @@ a backlog that was never ported, sitting behind a second application that
 rejects it in `AmdProgramAdmission`. What would close it structurally is having
 the feature code compile for both backends instead of being written twice.
 
-How fast the AMD path is today, on the reference run defined under
-[validation](#equivalence-and-validation): **5.25 frames per second** on
-ripper's RX 9060 XT. Three runs gave 5.263, 5.236 and 5.253. Memory peaked at
-6.7 GB of the card's 8 GB, 5.5 GB above its idle reading. The GPU was about a
+How fast the AMD path is today, on [the reference run](reference-run.md):
+**5.28 frames per second** on ripper's RX 9060 XT. Three runs gave 5.284,
+5.271 and 5.285. Memory peaked at 6.3 GB of the card's 8 GB, 5.5 GB above its
+idle reading. The GPU was about a
 third busy when sampled, which suggests the one-pair loop is the limit and not
-the GPU; no stage timing has established that. The 16.3 fps in
+the GPU. Two of the application's threads are busy for the whole run, and the
+frame rate falls when the host's CPU is hot, which points the same way. No
+stage timing has established it. The 16.3 fps in
 `docs/amd-gpu.md` came from 120 frames of another recording.
 
 How the application divides under the fourth limit:
@@ -474,7 +476,7 @@ constraints hold in all three: wake a waiter before joining its thread, and
 complete GPU work on a buffer before releasing the last reference to it.
 
 **Memory headroom is thin on the validation card.** ripper's RX 9060 XT has
-8 GB, and today's path peaks at 6.7 GB on the reference run with one archive.
+8 GB, and today's path peaks at 6.3 GB on the reference run with one archive.
 AMD is qualified there with the buffer counts the low-memory profile selects.
 Today's AMD CLI does not read the profile, so the harness sets those counts
 itself until the application does.
@@ -934,7 +936,10 @@ hosts:
 
 **The reference run** for budgets is one frozen manifest: the recording by
 hash, the calibration generation, the model and precision, the overlays, the
-bitrate, the audio selection and the memory profile.
+bitrate, the audio selection and the memory profile. `docs/reference-run.md`
+is that manifest, with the command, what each backend makes of the same
+inputs, and the results. `scripts/reference_run.py` measures it and applies
+the budgets below.
 
 - 60 seconds of video starting 60 seconds in, about 3,600 frames, into the
   3840x2160 Program archive only, on local disk, telemetry off. That sink is
@@ -948,16 +953,11 @@ bitrate, the audio selection and the memory profile.
 - GPU memory is device-wide: the peak of `mem_info_vram_used` on AMD and of
   `nvidia-smi --query-gpu=memory.used` on NVIDIA, sampled once a second, less
   the reading before the run.
-- Three runs. The median is the result. The noise floor is their range over
-  their median.
-- Base and head are run back to back on the same host.
-
-The AMD floor was measured with this method, but the run is not yet
-reproducible by anyone else: the manifest and the harness are outside the
-repository. Putting them in is an unfinished part of milestone 1b, and it comes
-before any port that a budget gates. It includes the input, calibration, model
-and configuration hashes, the invocation and environment, how progress records
-are timed, the three raw results and the memory readings.
+- Three runs. The median is the result, for frame rate and for memory. Each
+  has a noise floor: the range of the three over their median.
+- Base and head are run back to back on the same host, each built in a
+  checkout of its own, with no user configuration and none of the caller's
+  environment.
 
 Budgets:
 
@@ -965,12 +965,17 @@ Budgets:
   peak GPU memory no worse than the base by more than the larger of 2% and the
   noise floor.
 - AMD at cutover: no slower than today's CLI on the reference run, which is a
-  median of 5.253 fps with a noise floor of 0.51%, and within the card's
+  median of 5.284 fps with a noise floor of 0.27%, and within the card's
   memory.
 
 Hosts: `ripper` has an RTX 3060 Ti with DeepStream 9.2 and an 8 GB RX 9060 XT
-with ROCm 6.4.1 on the shared checkout. Both cards select the low-memory
-profile, so the standard profile is checked on `mini`, `monster` or `meshy`.
+with ROCm 6.4.1 on the shared checkout. Its NVIDIA card builds, and runs what
+does not infer: the driver, 580.196.11, does not load the preprocessing
+kernel of DeepStream 9.2's inference library, so the detector does not start.
+NVIDIA runs of the pipeline, the reference run among them, are on `monster`,
+whose RTX 4090 selects the standard memory profile; `mini` and `meshy` have
+RTX 5090s. Until ripper's driver loads it, nothing here runs NVIDIA's
+low-memory profile end to end.
 `rocky` has ROCm 10.2 and no NVIDIA SDK, which makes it the check that AMD
 targets build without one. `stubby` is the Jetson. Validation runs use a
 private copy of a game's calibration state, so an aborted run cannot leave a
@@ -1148,8 +1153,8 @@ cutover.
    runtime and MIGraphX core themselves. Done.
    **1b. Build isolation,** as separate PRs with different gates:
    - the output-directory suffix. Done;
-   - the reference run: measured, 5.25 fps; its manifest and harness in the
-     repository are still owed;
+   - the reference run. Done: `docs/reference-run.md` and
+     `scripts/reference_run.py`;
    - the target kinds, their check, and with them the set that builds on
      `rocky`. Done: `bazel/backend.bzl`, `scripts/check_target_kinds.py`,
      `make build-rocm` and `make test-rocm`;

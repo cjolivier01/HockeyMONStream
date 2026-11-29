@@ -93,10 +93,10 @@ rest is from the configuration and the code that reads it:
 | | NVIDIA, on monster | AMD, on ripper |
 | --- | --- | --- |
 | Detector model | `hm_crowdhuman_yolov8_m_1984_736_epoch90-4b701af53e11cd79.onnx`, SHA-256 `4b701af53e11cd79dbdd011c3169aaed70dd0fb09a2a0d1da4a9e6c71028b01f` | The same |
-| Detector precision | FP32, a TensorRT engine for batch 2 | FP32, a MIGraphX program, cache entry `27aa9de6445596d25d1a5a9fe49b6e598429012525298002a11a9b2d555776fb` |
+| Detector precision | FP32, a TensorRT engine for batch 2 | FP32, a MIGraphX program, cache entry `231111c86a5242f8c4a0932666753e058644bc91f0f38ab89038462aca874e2b` |
 | Memory profile | `runtime.gpu_memory_profile: auto` gives the standard profile on a 24 GB card. A card of 8 GB or less gets the low one: an FP16 detector at batch 1 and smaller pools | Not read. The stitch workspace is the compact one, which is the baseline's `runtime.amd.compact_stitch_workspace` |
 | Object tracker | NvDCF, the SDK's `config_tracker_NvDCF_perf.yml` | `NativeTracker`, tuned by `runtime.amd.tracker` |
-| Archive video | HEVC Main, 8 bits, limited range, 29,505.5 kbit/s asked for, 3,608 or 3,609 frames | HEVC Main 10, 10 bits, full range, 29,372 kbit/s asked for, 3,597 frames |
+| Archive video | HEVC Main, 8 bits, limited range, 29,505.5 kbit/s asked for, 3,608 to 3,610 frames | HEVC Main 10, 10 bits, full range, 29,372 kbit/s asked for, 3,597 frames |
 | Archive file | `program_4k_output-with-audio.mkv`, the working file that publication would turn into an MP4 | `program_4k_output.mp4` |
 | Archive audio | AAC-LC, stereo, 48 kHz | AAC-LC, stereo, 48 kHz, 192 kbit/s, from the camera with the smaller synchronisation offset, which is the right one |
 | Drawn into the picture | The watermark | Nothing |
@@ -123,10 +123,11 @@ scripts/reference_run.py measure --runs 3 --source-fps 59.94 MEMORY \
 
 - `MEMORY` is `--nvidia-gpu 0`, or `--vram-file` with the AMD card's
   `/sys/class/drm/cardN/device/mem_info_vram_used`.
-- `CLI` is the `hstream-cli` that was built. The AMD one is started through
-  the two private runtimes' `run` scripts, as
-  [AMD status and tests](amd-gpu.md) describes. Those set the library and
-  plugin paths the AMD application needs.
+- `CLI` is the `hstream-cli` that was built. The AMD one selects its private
+  VA runtime and MIGraphX core itself from `~/.cache/hstream`, where
+  `make perf-rocm` puts them, as [AMD status and tests](amd-gpu.md) describes.
+  Runtimes kept elsewhere are named with `--env HSTREAM_AMD_VA_RUNTIME=` and
+  `--env HSTREAM_AMD_MIGRAPHX_RUNTIME=`.
 - `SCRATCH` is a directory on a local disk that exists and is empty: a new one
   for each measurement, the first run below included. The script writes its
   logs there before it starts anything, and the AMD application refuses to
@@ -141,9 +142,6 @@ Run it once before measuring. The first run on a host compiles the detector
 for that GPU, which takes minutes. On monster that run then stopped itself,
 having seen no video progress for 60 seconds, and printed no progress record.
 
-At master the ROCm and the CUDA build write to the same output directory, so
-a host that measures both builds each under a `--output_user_root` of its own.
-
 ## How it is measured
 
 `scripts/reference_run.py measure` runs the command once for each run and
@@ -151,8 +149,9 @@ reads what it prints. The command runs in a process group of its own. What it
 started and left there is killed when it ends. A measurement that is cut
 short, by an interruption or by SIGTERM or SIGHUP to the script, asks the
 group to end, gives it 20 seconds or `--grace-seconds`, and kills what is
-left; a second such signal waits until that is done. Each run's log is
-written line by line, so it can be followed.
+left; a second such signal waits until that is done. A signal the caller
+ignores stays ignored, so a measurement started under `nohup` outlives its
+terminal. Each run's log is written line by line, so it can be followed.
 
 - **Speed** is the video time between the first and the last
   `HSTREAM_PROGRESS` record divided by the wall time between them. Model
@@ -188,23 +187,23 @@ pipeline.
 
 ## Results
 
-Measured on 2026-11-29 at master `60752de43`, built with `--config=opt`, and
+Measured on 2026-11-29 at master `8d21cd67d`, built with `--config=opt`, and
 `--config=rocm` for AMD.
 
 | | NVIDIA | AMD |
 | --- | --- | --- |
-| Host | monster: Threadripper PRO 7955WX, Ubuntu 24.04, kernel 7.0.0-42 | ripper: Threadripper PRO 5955WX, Ubuntu 24.04, kernel 6.8.0-149 |
+| Host | monster: Threadripper PRO 7955WX, Ubuntu 24.04, kernel 7.0.0-44 | ripper: Threadripper PRO 5955WX, Ubuntu 24.04, kernel 6.8.0-151 |
 | GPU | RTX 4090, 24 GB, driver 595.99.02, DeepStream 9.2.0 | RX 9060 XT, 8 GB, ROCm 6.4.1 |
-| Frames per second, three runs | 57.111, 57.046, 57.031 | 5.266, 5.275, 5.242 |
-| Wall seconds between the records | 60.005, 55.008, 55.005 | 682.676, 681.480, 685.766 |
-| Video seconds between the records | 57.174, 52.352, 52.336 | 59.974 in each |
-| **Median frames per second** | **57.046** | **5.266** |
-| Its noise floor | 0.14% | 0.63% |
-| GPU memory before the run | 553, 551, 549 MiB | 1,115, 1,149, 1,149 MiB |
-| Peak GPU memory above that | 8,020 MiB in each | 5,585, 5,550, 5,550 MiB, which is 6,700 MiB on the device each time |
+| Frames per second, three runs | 57.011, 57.125, 57.108 | 5.284, 5.271, 5.285 |
+| Wall seconds between the records | 55.007, 55.072, 55.841 | 680.328, 681.997, 680.239 |
+| Video seconds between the records | 52.319, 52.486, 53.203 | 59.974 in each |
+| **Median frames per second** | **57.108** | **5.284** |
+| Its noise floor | 0.20% | 0.27% |
+| GPU memory before the run | 543, 541, 539 MiB | 757, 758, 758 MiB |
+| Peak GPU memory above that | 8,020 MiB in each | 5,551, 5,550, 5,550 MiB, which is 6,308 MiB on the device each time |
 | **Median peak GPU memory** | **8,020 MiB** | **5,550 MiB** |
-| Its noise floor | 0% | 0.63% |
-| Archive | 223,398,703, 223,350,173 and 223,364,477 bytes | 218,169,529 bytes each time, with another SHA-256 each time |
+| Its noise floor | 0% | 0.02% |
+| Archive | 223,436,145, 223,383,303 and 223,458,245 bytes | 218,169,529 bytes each time, with another SHA-256 each time |
 
 The two columns are not a comparison of the backends. The hosts differ, the
 GPUs are of different classes, and the table under
@@ -223,11 +222,17 @@ differently with the same inputs.
   and the tools on `PATH`.
 - Neither application writes the same bytes twice, so an archive's hash does
   not say whether two runs did the same work.
-- ripper's RTX 3060 Ti cannot run this. Its driver, 580.196.07, does not load
+- ripper's RTX 3060 Ti cannot run this. Its driver, 580.196.11, does not load
   the preprocessing kernel of DeepStream 9.2's inference library
   (`cudaErrorUnsupportedPtxVersion`), and the detector does not start. So the
   NVIDIA result is from a 24 GB card, and the low memory profile is not
   measured.
+- A host that has just been busy measures slower, and a set's own noise
+  floor may not show it. ripper's CPU was at 94 °C with two threads of the AMD
+  application busy for the whole run. The run that began ten seconds after a
+  build there measured 5.111 frames per second, and the two after it 5.237 and
+  5.266. The set above was measured after ten idle minutes. Start a set on a
+  host that has settled, and measure a base and a head one after the other.
 - `-t 60` ends the AMD run after 3,597 frames and the NVIDIA run after 3,608
-  or 3,609, so the two archives are not the same length, and NVIDIA's is not
+  to 3,610, so the two archives are not the same length, and NVIDIA's is not
   the same length each time.
