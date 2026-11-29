@@ -182,22 +182,35 @@ generated_release_notes() {
   printf '%s\n' "${body}"
 }
 
-# Writes ${tag}'s release body to ${body_file} and prints the gh arguments
-# that carry it, one per line. Nonzero only when that file cannot be written.
+# GitHub rejects a release body past this with HTTP 422. Not in the REST
+# documentation; it is the limit gh's own users hit, and a rejection here
+# would land after the tag is pushed.
+MAXIMUM_RELEASE_BODY_CHARACTERS=125000
+
+# Writes ${tag}'s release body to ${body_file} and prints how gh should be
+# told to use it: 'generated' when the file holds the complete body, or
+# 'fallback' when it holds the introduction alone and GitHub still has to
+# append a changelog of its own choosing. Nonzero only when the file cannot
+# be written.
+#
+# The mode is a word rather than the gh arguments themselves, because the
+# only way to return an argument list through a pipe is to pick a separator,
+# and the body file's own path can contain whichever one is chosen. The
+# caller already knows that path.
 #
 # The body always goes through a file. A changelog spanning several releases
 # does not fit in one argument, and the resulting E2BIG would land after the
 # tag is pushed and every package is built, which is the one thing this is
-# not allowed to risk. Every step that cannot answer falls back to
-# --generate-notes and says so: that is the baseline this script used before,
-# wrong only for a release deleted without its tag.
+# not allowed to risk. Every step that cannot answer falls back and says so:
+# GitHub's own baseline is what this script used before, wrong only for a
+# release deleted without its tag.
 #
 # ${newest_tag} is origin's highest version tag, and separates a repository
 # publishing its first release from one whose earlier releases were all
 # deleted. Only the second is worth a warning.
-release_notes_arguments() {
+write_release_notes_body() {
   local repository="$1" tag="$2" preamble="$3" body_file="$4" newest_tag="$5"
-  local start_tag="" changelog=""
+  local start_tag="" changelog="" body=""
   if ! start_tag="$(previous_published_release_tag "${repository}" "${tag}")"; then
     echo "WARNING: could not list ${repository}'s releases, so GitHub will pick the" >&2
     echo "changelog baseline. It may start at a tag no release was published for." >&2
@@ -216,12 +229,22 @@ release_notes_arguments() {
     # GitHub separates the supplied notes from the ones it generates with a
     # blank line, and ends neither with a newline. Spell it the same way so
     # bodies read identically whichever path produced them.
-    printf '%s\n\n%s' "${preamble}" "${changelog}" > "${body_file}" || return 1
-    printf '%s\n' --notes-file "${body_file}"
-    return 0
+    body="$(printf '%s\n\n%s' "${preamble}" "${changelog}")"
+    if [[ "${#body}" -gt "${MAXIMUM_RELEASE_BODY_CHARACTERS}" ]]; then
+      # Falling back shortens the range GitHub covers, which is the only
+      # lever left: publishing the shorter changelog beats a 422 on a tag
+      # that is already pushed.
+      echo "WARNING: the changelog from ${start_tag} would make a ${#body}-character body," >&2
+      echo "past the ${MAXIMUM_RELEASE_BODY_CHARACTERS} GitHub accepts. Letting GitHub pick a shorter range" >&2
+      echo "instead. Check ${tag}'s notes; they will not reach back to ${start_tag}." >&2
+    else
+      printf '%s' "${body}" > "${body_file}" || return 1
+      printf 'generated\n'
+      return 0
+    fi
   fi
   printf '%s' "${preamble}" > "${body_file}" || return 1
-  printf '%s\n' --generate-notes --notes-file "${body_file}"
+  printf 'fallback\n'
 }
 
 # Set while a release tag exists locally but has not reached the remote yet.
@@ -824,17 +847,30 @@ if publishing windows && [[ -n "${WINDOWS_SIGNING_CA_FILE:-}" ]]; then
   release_notes+="${private_release_warning}"
 fi
 # The body lives beside the staged packages: this directory is already this
-# release's own, and leaving the exact published text in it is worth more than
-# cleaning up a few kilobytes.
+# release's own, and keeping what was sent to GitHub costs a few kilobytes.
+# On the fallback path that is the introduction alone, with GitHub appending
+# a changelog this script did not choose.
 release_body_file="${release_dir}/release-notes.md"
-if ! notes_argument_lines="$(release_notes_arguments "${repository}" "${release_tag}" \
+if ! notes_mode="$(write_release_notes_body "${repository}" "${release_tag}" \
   "${release_notes}" "${release_body_file}" "${latest_tag}")"; then
   echo "ERROR: could not write the release body to ${release_body_file}." >&2
-  echo "The tag is pushed and the packages are staged; fix the path and retry" >&2
-  echo "publication, or run: make delete-release RELEASE_TAG=${release_tag}" >&2
+  echo "${release_tag} is already pushed and its packages are staged, so retrying this" >&2
+  echo "version takes both out of the way first; a plain rerun would publish the next" >&2
+  echo "one instead. Once the write can succeed:" >&2
+  echo "  make delete-release RELEASE_TAG=${release_tag}" >&2
+  echo "  rm -r ${release_dir}" >&2
   exit 1
 fi
-mapfile -t notes_args <<< "${notes_argument_lines}"
+case "${notes_mode}" in
+  # The body file holds everything, so GitHub must not append to it.
+  generated) notes_args=(--notes-file "${release_body_file}") ;;
+  # It holds the introduction, and GitHub appends a changelog of its own.
+  fallback) notes_args=(--generate-notes --notes-file "${release_body_file}") ;;
+  *)
+    echo "ERROR: unexpected release notes mode: ${notes_mode}" >&2
+    exit 1
+    ;;
+esac
 if ! gh release create "${release_tag}" "${release_assets[@]}" \
     --repo "${repository}" --verify-tag "${notes_args[@]}" \
     --title "HockeyMONStream ${release_tag} — multi-camera sports video"; then

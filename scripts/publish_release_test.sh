@@ -238,15 +238,15 @@ CHANGELOG="$(printf "## What's Changed\n* a change by @someone in #1")"
 # $1 is the release listing gh answers with, $2 the generated changelog, or
 # "fail" from either to make that request report an error.
 expect_notes_arguments() {
-  # Prefixed names: bash scopes dynamically, and release_notes_arguments has
+  # Prefixed names: bash scopes dynamically, and write_release_notes_body has
   # locals of its own called listing and changelog that would shadow these
   # inside the stub.
-  local stub_listing="$1" stub_changelog="$2" expected_args="$3" expected_body="$4" label="$5"
-  local actual_args="" actual_body="" warnings=""
+  local stub_listing="$1" stub_changelog="$2" expected_mode="$3" expected_body="$4" label="$5"
+  local actual_mode="" actual_body="" warnings=""
   : > "${notes_body_file}"
   local warnings_file
   warnings_file="$(mktemp "${TEST_TMPDIR:-/tmp}/publish-warn-XXXXXX")"
-  actual_args="$(
+  actual_mode="$(
     # Plain ifs, not '[[ ]] && return': a false test ends the AND-list with
     # status 1, and errexit then fails the stub itself.
     gh() {
@@ -261,45 +261,52 @@ expect_notes_arguments() {
     # Redirected here rather than on the assignment: expansion happens before
     # a redirection on the assignment applies, so the warnings would escape to
     # the test's own stderr and every fallback would look silent.
-    release_notes_arguments owner/repo v0.1.15 "${PREAMBLE}" "${notes_body_file}" v0.1.14 \
+    write_release_notes_body owner/repo v0.1.15 "${PREAMBLE}" "${notes_body_file}" v0.1.14 \
       2>"${warnings_file}"
   )" || fail "${label}: writing the body was reported as a failure"
   warnings="$(cat "${warnings_file}")"
   rm -f "${warnings_file}"
-  actual_args="$(printf '%s' "${actual_args}" | tr '\n' ' ')"
-  expect_equal "${actual_args}" "${expected_args}" "${label}: arguments"
+  expect_equal "${actual_mode}" "${expected_mode}" "${label}: mode"
   actual_body="$(cat "${notes_body_file}")"
   expect_equal "${actual_body}" "${expected_body}" "${label}: body"
   # Silence is only correct when nothing was lost; every fallback has to say
   # the changelog may have started at an orphaned tag.
-  if [[ "${expected_args}" == *"--generate-notes"* && -z "${warnings}" ]]; then
+  if [[ "${expected_mode}" == fallback && -z "${warnings}" ]]; then
     fail "${label}: fell back to GitHub's baseline without warning"
   fi
-  if [[ "${expected_args}" != *"--generate-notes"* && -n "${warnings}" ]]; then
+  if [[ "${expected_mode}" == generated && -n "${warnings}" ]]; then
     fail "${label}: warned about a changelog it generated correctly: ${warnings}"
   fi
 }
 expect_notes_arguments "${RELEASE_LISTING}" "${CHANGELOG}" \
-  "--notes-file ${notes_body_file}" "$(printf '%s\n\n%s' "${PREAMBLE}" "${CHANGELOG}")" \
+  generated "$(printf '%s\n\n%s' "${PREAMBLE}" "${CHANGELOG}")" \
   "a resolved baseline puts preamble, blank line and changelog in the file"
-expect_notes_arguments fail "${CHANGELOG}" \
-  "--generate-notes --notes-file ${notes_body_file}" "${PREAMBLE}" \
+expect_notes_arguments fail "${CHANGELOG}" fallback "${PREAMBLE}" \
   "a failed listing falls back with the preamble alone"
-expect_notes_arguments "${RELEASE_LISTING}" fail \
-  "--generate-notes --notes-file ${notes_body_file}" "${PREAMBLE}" \
+expect_notes_arguments "${RELEASE_LISTING}" fail fallback "${PREAMBLE}" \
   "a refused changelog falls back with the preamble alone"
 # The case this whole change exists for, taken to its limit: every earlier
 # release deleted, their tags still on origin. Nothing can be resolved, so the
 # fallback is all that is left -- but it must not be silent.
-expect_notes_arguments "" "${CHANGELOG}" \
-  "--generate-notes --notes-file ${notes_body_file}" "${PREAMBLE}" \
+expect_notes_arguments "" "${CHANGELOG}" fallback "${PREAMBLE}" \
   "no published release below the tag still warns when origin has earlier ones"
+# GitHub answers 422 past 125,000 characters, and that answer would arrive
+# after the tag is pushed. A shorter changelog beats no release at all.
+expect_notes_arguments "${RELEASE_LISTING}" \
+  "$(printf '## Changed\n%*s' "${MAXIMUM_RELEASE_BODY_CHARACTERS}" '')" \
+  fallback "${PREAMBLE}" \
+  "a changelog past GitHub's body limit falls back instead of being sent"
+expect_notes_arguments "${RELEASE_LISTING}" \
+  "$(printf '%*s' "$((MAXIMUM_RELEASE_BODY_CHARACTERS - ${#PREAMBLE} - 2))" '')" \
+  generated \
+  "$(printf '%s\n\n%*s' "${PREAMBLE}" "$((MAXIMUM_RELEASE_BODY_CHARACTERS - ${#PREAMBLE} - 2))" '')" \
+  "a changelog exactly at the limit is still sent"
 
 # A repository publishing its first release has nothing to lose and nothing to
 # say about it. ${newest_tag} empty is what separates it from the case above.
 first_release_warnings="$(
   gh() { printf '\n'; }
-  release_notes_arguments owner/repo v0.1.0 "${PREAMBLE}" "${notes_body_file}" "" 2>&1 >/dev/null
+  write_release_notes_body owner/repo v0.1.0 "${PREAMBLE}" "${notes_body_file}" "" 2>&1 >/dev/null
 )"
 [[ -z "${first_release_warnings}" ]] \
   || fail "a repository's first release warned about a baseline: ${first_release_warnings}"
@@ -308,7 +315,7 @@ first_release_warnings="$(
 # caller cannot publish an empty release body.
 if (
   gh() { printf '%s\n' "${RELEASE_LISTING}"; }
-  release_notes_arguments owner/repo v0.1.15 "${PREAMBLE}" \
+  write_release_notes_body owner/repo v0.1.15 "${PREAMBLE}" \
     "${notes_body_file}/not-a-directory/body.md" v0.1.14 >/dev/null 2>&1
 ); then
   fail "an unwritable release body was reported as success"
@@ -553,10 +560,36 @@ expect_equal "${#release_assets[@]}" "$((${#staged_assets[@]} + 1))" \
   "the upload list is the staged assets plus SHA256SUMS"
 
 # Every name in SHA256SUMS must be uploaded, so a consumer can verify what it
-# downloaded against the entry that describes it.
-while read -r _ checksum_name; do
-  [[ -f "${staging}/${checksum_name#./}" ]] \
-    || fail "SHA256SUMS names a file that is not staged: ${checksum_name}"
-done < "${staging}/SHA256SUMS"
+# downloaded against the entry that describes it. Checking that each name is
+# in the upload list, not merely on disk, is what separates the two: the
+# staging directory holds files that are deliberately neither.
+for checksum_name in $(awk '{ print $2 }' "${staging}/SHA256SUMS"); do
+  checksum_asset="${staging}/${checksum_name#./}"
+  asset_is_uploaded=0
+  for asset in "${release_assets[@]}"; do
+    if [[ "${asset}" == "${checksum_asset}" ]]; then
+      asset_is_uploaded=1
+      break
+    fi
+  done
+  [[ "${asset_is_uploaded}" -eq 1 ]] \
+    || fail "SHA256SUMS names a file that is not uploaded: ${checksum_name}"
+done
+
+# The publisher writes the release body into this same directory, after the
+# checksums and the upload list are built from the explicit asset names. A
+# change that globbed the directory instead would hash and upload it.
+printf 'release body text\n' > "${staging}/release-notes.md"
+(cd "${staging}" && sha256sum --check --status SHA256SUMS) \
+  || fail "a file beside the assets invalidated the staged checksums"
+expect_equal "$(wc -l < "${staging}/SHA256SUMS")" "${#staged_assets[@]}" \
+  "a file beside the assets was hashed"
+for asset in "${release_assets[@]}"; do
+  if [[ "${asset}" == "${staging}/release-notes.md" ]]; then
+    fail "the release body was added to the upload list"
+  fi
+done
+[[ -f "${staging}/release-notes.md" ]] \
+  || fail "the release body was removed from the staging directory"
 
 echo "PASS"
