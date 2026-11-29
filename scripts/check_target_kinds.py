@@ -55,6 +55,8 @@ DEFAULT = "//conditions:default"
 # What bazel/backend.bzl selects on, by the end of its label: true in a ROCm configuration.
 BACKEND = ":use_hip"
 MACHINES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
+# The names @platforms gives one CPU: `aarch64` there is an alias of `arm64`, and a rule may use either.
+ALSO_NAMED = {"aarch64": ("aarch64", "arm64")}
 # With --keep_going Bazel says 1 when it could not configure everything and has answered for the rest.
 ANSWERED_IN_PART = 1
 # What Bazel says, on a successful command too, when the text below could not be worked out for a target: it
@@ -104,7 +106,7 @@ def left_out_by_itself(selected, written, configuration, cpu, system):
 
     `selected` is what its `target_compatible_with` came to in the configuration.
     """
-    here = {f"@platforms//cpu:{cpu}", f"@platforms//os:{system}"}
+    here = {f"@platforms//cpu:{name}" for name in ALSO_NAMED.get(cpu, (cpu,))} | {f"@platforms//os:{system}"}
     if by_the_backend(written, configuration, here) is not False:
         # The backend leaves it out, or may: that takes the tag.
         return False

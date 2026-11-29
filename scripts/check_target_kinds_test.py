@@ -104,6 +104,8 @@ def main():
     expect("an AMD rule left out of a ROCm build", problems("rocm", moved(ROCM, "//a:amd", "incompatible")), ["//a:amd is left out of a rocm build and is not tagged nvidia-only"])
     expect("a rule that cannot be configured", problems("rocm", without(ROCM, "//a:portable")), ["//a:portable cannot be configured for rocm"])
     expect("an NVIDIA rule that cannot be configured, where it should be left out", problems("rocm", without(ROCM, "//a:nvidia")), ["//a:nvidia cannot be configured for rocm"])
+    expect("an NVIDIA rule that cannot be configured in a CUDA build", problems("cuda", without(CUDA, "//a:nvidia")), ["//a:nvidia cannot be configured for cuda"])
+    expect("a portable rule that cannot be configured in a CUDA build", problems("cuda", without(CUDA, "//a:portable")), ["//a:portable cannot be configured for cuda"])
     expect("an AMD rule that cannot be configured", problems("rocm", without(ROCM, "//a:amd")), ["//a:amd cannot be configured for rocm"])
     expect("an AMD rule that cannot be configured, where it should be left out", problems("cuda", without(CUDA, "//a:amd")), ["//a:amd cannot be configured for cuda"])
     expect("a rule tagged for both", problems("rocm", ROCM, tagged(more_amd=["//a:nvidia"])), ["//a:nvidia is tagged for both backends"])
@@ -165,6 +167,12 @@ def main():
     expect("the same on x86-64, left out through what it depends on", itself([], [x86_only, nvidia_only]), False)
     expect("a rule that selects this CPU here and another elsewhere", itself(["@platforms//cpu:x86_64"], [by_cpu]), False)
     expect("the same on the other CPU", itself(["@platforms//cpu:x86_64"], [by_cpu], cpu="aarch64"), True)
+    # @platforms names one CPU two ways: `aarch64` is an alias of `arm64`. On such a host neither leaves a rule out.
+    for name in ("aarch64", "arm64"):
+        constraint = [f"@platforms//cpu:{name}"]
+        for configuration in ("cuda", "rocm"):
+            expect(f"a rule for {name} left out of a {configuration} build on that CPU through what it depends on", itself(constraint, [{DEFAULT: constraint}], configuration, cpu="aarch64"), False)
+            expect(f"a rule for {name} in a {configuration} build on x86-64", itself(constraint, [{DEFAULT: constraint}], configuration), True)
     expect("a rule for another operating system", itself(["@platforms//os:windows"], [{DEFAULT: ["@platforms//os:windows"]}]), True)
     expect("a rule for this CPU and this system", itself(["@platforms//cpu:x86_64", "@platforms//os:linux"], [{DEFAULT: ["@platforms//cpu:x86_64", "@platforms//os:linux"]}]), False)
     expect("an untagged rule with the NVIDIA select written out, in a ROCm build", itself([INCOMPATIBLE], [nvidia_only], "rocm"), False)
