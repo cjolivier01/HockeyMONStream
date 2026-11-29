@@ -369,7 +369,7 @@ met:
   and the step that applies the patches writes it on the line that opens the
   file's licence comment, so that no line number moves. A file whose first
   line is anything but the comment's start fails the build. The NVIDIA recipe
-  gains the same step with the shared mux macro, under that PR's hash gate.
+  is the same step: both builds patch through one macro.
 - Each package carries a notice for what it contains. The AMD package names
   the repository, the commit, the files compiled, and the patches and
   definitions applied. The NVIDIA package names the installed SDK's version,
@@ -821,12 +821,14 @@ qualified before it replaces the old.
   `select` as `gpu_library` already uses, so that on NVIDIA it adds no node to
   the graph. Switching a target to that name is a BUILD-only change on NVIDIA
   and goes through that gate.
-- **One recipe for the mux and the demux.** The copy, patch and rename steps
-  become a macro that both `buildfiles/third_party/deepstream.BUILD` and the
-  pin instantiate, so the shared patches cannot diverge. It takes the two
-  source directories, the per-backend link options and dependencies, and the
-  AMD-only patch list. On NVIDIA it keeps its rule and output names, because
-  generated paths reach compile lines.
+- **One recipe for the mux and the demux.** `bazel/deepstream_mux.bzl` holds
+  what may not differ between the two builds: `patched_mux_sources`, the copy
+  and patch step that both `buildfiles/third_party/deepstream.BUILD` and the
+  pin instantiate; the definitions that rename NVIDIA's types; and the labels
+  of the shared patches. The manifest stays the one list of patches, of what
+  each applies to and of their order, so the shared patches cannot diverge.
+  The libraries that compile the copies stay each build's own. On NVIDIA the
+  copies keep their output names, because generated paths reach compile lines.
 - **A ROCm build builds no NVIDIA-only target.** They are filtered by tag and
   marked incompatible under `//:use_hip`, the SDK roots likewise.
   `--config=rocm //...` is then the set that needs no NVIDIA SDK, on any host.
@@ -1135,10 +1137,11 @@ cutover.
    pin; the portable SDK name; the behaviour suite on both backends; the mux
    and demux tests on both, with a test-only element that uploads raw frames
    into surfaces on AMD, since the converter arrives at milestone 4. No plugin
-   changes. The mux recipe arrives as a second copy of NVIDIA's, kept in step
-   by hand, and the PR that follows directly replaces both with one macro;
-   its gate is NVIDIA's deliverables hash-equal and the four mux and demux
-   tests on AMD.
+   changes. Done, but for the cases `docs/gpu-backend-element-contracts.md`
+   lists as still owed. The mux recipe arrived as a second copy of NVIDIA's
+   and the PR that followed replaced both with one macro. NVIDIA's outputs
+   stayed hash-equal through it, except for the first line of the five
+   patched sources, which now carry the manifest's notice.
 3. **Portable foundations.** The libraries plugins sit on lose their fences,
    bottom-up, and their tests run on AMD; `gst_cc_plugin`'s portable mode; the
    four kernels, the conversion kernels and the NPP equivalents; the HIP

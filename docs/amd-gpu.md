@@ -504,7 +504,9 @@ Plugins are written against DeepStream's batched surface, `NvBufSurface`, and
 its batch metadata, `NvDsBatchMeta`. The ROCm build provides both under the
 same names, so the same plugin source can build for either backend. The
 batcher and the unbatcher, `hstreamlosslessmux` and `hstreambatchdemux`, build
-on it already; no plugin does yet.
+on it already; no plugin does yet. One build step patches the mux and demux
+sources for both backends, the pinned ones here and the installed SDK's on
+NVIDIA, from the one list of patches in the pin's `MANIFEST`.
 
 Where each part comes from:
 

@@ -902,8 +902,6 @@ Milestone 2, still owed:
   mux, and the mux's carried input metadata.
 - The surface suite adds a wait at the pool's maximum and its wake, and
   borrowed descriptors through the copy and the transform.
-- The mux recipe is one macro for both backends, applied with no fuzz on
-  NVIDIA too, in the PR that follows the base library's.
 
 Milestone 3, when plugins first link the base library:
 
