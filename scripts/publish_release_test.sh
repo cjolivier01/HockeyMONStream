@@ -334,6 +334,28 @@ expect_notes_arguments "${RELEASE_LISTING}" "${multibyte_changelog}" \
   warns \
   "a multibyte body is measured in bytes, not in the locale's characters"
 
+# The historical case driven through the writer, with the two tags distinct:
+# origin still has v0.1.5, its release is gone, so the notes have to be asked
+# for from v0.1.4. Every fixture above passes one tag as both the target's
+# predecessor and origin's newest, so none of them would notice the writer
+# requesting origin's newest tag instead of the baseline it resolved.
+requested_baseline="$(
+  gh() {
+    if [[ "$1" == "api" && "$2" == "-X" ]]; then
+      printf '%s\n' "$*" >&2
+      printf 'a changelog\n'
+    else
+      printf '%s\n' "${RELEASE_LISTING}"
+    fi
+  }
+  write_release_notes_body owner/repo v0.1.6 "${PREAMBLE}" "${notes_body_file}" v0.1.5 \
+    2>&1 >/dev/null
+)"
+[[ "${requested_baseline}" == *"previous_tag_name=v0.1.4"* ]] \
+  || fail "the notes were not requested from the resolved baseline: ${requested_baseline}"
+[[ "${requested_baseline}" != *"previous_tag_name=v0.1.5"* ]] \
+  || fail "the notes were requested from the tag whose release was deleted"
+
 # A repository publishing its first release has nothing to lose and nothing to
 # say about it. ${newest_tag} empty is what separates it from the case above.
 first_release_warnings="$(
