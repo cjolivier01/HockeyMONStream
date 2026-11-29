@@ -220,6 +220,10 @@ notes_args="$(
   || fail "the notes request does not name the baseline: ${notes_args}"
 [[ "${notes_args}" == *"tag_name=v0.1.15"* ]] \
   || fail "the notes request does not name the release: ${notes_args}"
+# Without the projection gh answers with the whole JSON object, and the
+# publisher would paste that into a Markdown release body.
+[[ "${notes_args}" == *"--jq .body"* ]] \
+  || fail "the notes request does not project .body: ${notes_args}"
 for stub in 'echo "HTTP 422: no commits between" >&2; return 1' 'printf ""'; do
   if (
     eval "gh() { ${stub}; }"
@@ -241,8 +245,9 @@ expect_notes_arguments() {
   # Prefixed names: bash scopes dynamically, and write_release_notes_body has
   # locals of its own called listing and changelog that would shadow these
   # inside the stub.
-  local stub_listing="$1" stub_changelog="$2" expected_mode="$3" expected_body="$4" label="$5"
-  local actual_mode="" actual_body="" warnings=""
+  local stub_listing="$1" stub_changelog="$2" expected_mode="$3" expected_body="$4"
+  local expected_warning="$5" label="$6"
+  local actual_mode="" warnings=""
   : > "${notes_body_file}"
   local warnings_file
   warnings_file="$(mktemp "${TEST_TMPDIR:-/tmp}/publish-warn-XXXXXX")"
@@ -267,40 +272,67 @@ expect_notes_arguments() {
   warnings="$(cat "${warnings_file}")"
   rm -f "${warnings_file}"
   expect_equal "${actual_mode}" "${expected_mode}" "${label}: mode"
-  actual_body="$(cat "${notes_body_file}")"
-  expect_equal "${actual_body}" "${expected_body}" "${label}: body"
-  # Silence is only correct when nothing was lost; every fallback has to say
-  # the changelog may have started at an orphaned tag.
-  if [[ "${expected_mode}" == fallback && -z "${warnings}" ]]; then
-    fail "${label}: fell back to GitHub's baseline without warning"
+  # cmp, not "$(cat ...)": command substitution strips trailing newlines, and
+  # whether the body ends in one is exactly what the join has to get right.
+  printf '%s' "${expected_body}" > "${notes_body_file}.expected"
+  cmp -s "${notes_body_file}.expected" "${notes_body_file}" \
+    || fail "${label}: body differs: $(cmp "${notes_body_file}.expected" "${notes_body_file}" 2>&1)"
+  rm -f "${notes_body_file}.expected"
+  # Silence is only correct when nothing was lost. Every path that gives up
+  # part of the range has to say so, including the one that still returns a
+  # complete body because it replaced the entries with a link.
+  if [[ "${expected_warning}" == warns && -z "${warnings}" ]]; then
+    fail "${label}: gave up part of the changelog without warning"
   fi
-  if [[ "${expected_mode}" == generated && -n "${warnings}" ]]; then
-    fail "${label}: warned about a changelog it generated correctly: ${warnings}"
+  if [[ "${expected_warning}" == silent && -n "${warnings}" ]]; then
+    fail "${label}: warned about a changelog it produced correctly: ${warnings}"
   fi
 }
 expect_notes_arguments "${RELEASE_LISTING}" "${CHANGELOG}" \
-  generated "$(printf '%s\n\n%s' "${PREAMBLE}" "${CHANGELOG}")" \
+  generated "$(printf '%s\n\n%s' "${PREAMBLE}" "${CHANGELOG}")" silent \
   "a resolved baseline puts preamble, blank line and changelog in the file"
-expect_notes_arguments fail "${CHANGELOG}" fallback "${PREAMBLE}" \
+expect_notes_arguments fail "${CHANGELOG}" fallback "${PREAMBLE}" warns \
   "a failed listing falls back with the preamble alone"
-expect_notes_arguments "${RELEASE_LISTING}" fail fallback "${PREAMBLE}" \
+expect_notes_arguments "${RELEASE_LISTING}" fail fallback "${PREAMBLE}" warns \
   "a refused changelog falls back with the preamble alone"
 # The case this whole change exists for, taken to its limit: every earlier
 # release deleted, their tags still on origin. Nothing can be resolved, so the
 # fallback is all that is left -- but it must not be silent.
-expect_notes_arguments "" "${CHANGELOG}" fallback "${PREAMBLE}" \
+expect_notes_arguments "" "${CHANGELOG}" fallback "${PREAMBLE}" warns \
   "no published release below the tag still warns when origin has earlier ones"
-# GitHub answers 422 past 125,000 characters, and that answer would arrive
-# after the tag is pushed. A shorter changelog beats no release at all.
+# GitHub answers 422 past its body limit, after the tag is pushed. Falling
+# back to --generate-notes would not help: GitHub would pick this same
+# baseline and generate this same oversized changelog. The link is the only
+# way to keep the range reachable, and it is what GitHub's own notes end with.
 expect_notes_arguments "${RELEASE_LISTING}" \
-  "$(printf '## Changed\n%*s' "${MAXIMUM_RELEASE_BODY_CHARACTERS}" '')" \
-  fallback "${PREAMBLE}" \
-  "a changelog past GitHub's body limit falls back instead of being sent"
-expect_notes_arguments "${RELEASE_LISTING}" \
-  "$(printf '%*s' "$((MAXIMUM_RELEASE_BODY_CHARACTERS - ${#PREAMBLE} - 2))" '')" \
+  "$(printf '## Changed\n%*s' "${MAXIMUM_RELEASE_BODY_BYTES}" '')" \
   generated \
-  "$(printf '%s\n\n%*s' "${PREAMBLE}" "$((MAXIMUM_RELEASE_BODY_CHARACTERS - ${#PREAMBLE} - 2))" '')" \
+  "$(printf '%s\n\n**Full Changelog**: https://github.com/owner/repo/compare/v0.1.14...v0.1.15' \
+    "${PREAMBLE}")" \
+  warns \
+  "a changelog past GitHub's body limit becomes a link to the same range"
+expect_notes_arguments "${RELEASE_LISTING}" \
+  "$(printf '%*s' "$((MAXIMUM_RELEASE_BODY_BYTES - ${#PREAMBLE} - 2))" '')" \
+  generated \
+  "$(printf '%s\n\n%*s' "${PREAMBLE}" "$((MAXIMUM_RELEASE_BODY_BYTES - ${#PREAMBLE} - 2))" '')" \
+  silent \
   "a changelog exactly at the limit is still sent"
+# Both fixtures above size themselves from the constant, so they would follow
+# a typo in it. Pin the external number once, here.
+expect_equal "${MAXIMUM_RELEASE_BODY_BYTES}" 125000 \
+  "the release body limit still matches the one GitHub enforces"
+# Bytes, not characters: ${#body} counts code points under a UTF-8 locale and
+# bytes under C, so the same body would be accepted or rejected depending on
+# how the publisher's shell happened to be configured.
+# This body is exactly at the limit in code points and one over it in bytes,
+# so the two counts disagree about it and only one of them is deliberate.
+multibyte_changelog="$(printf '%*s' "$((MAXIMUM_RELEASE_BODY_BYTES - ${#PREAMBLE} - 3))" '')é"
+expect_notes_arguments "${RELEASE_LISTING}" "${multibyte_changelog}" \
+  generated \
+  "$(printf '%s\n\n**Full Changelog**: https://github.com/owner/repo/compare/v0.1.14...v0.1.15' \
+    "${PREAMBLE}")" \
+  warns \
+  "a multibyte body is measured in bytes, not in the locale's characters"
 
 # A repository publishing its first release has nothing to lose and nothing to
 # say about it. ${newest_tag} empty is what separates it from the case above.

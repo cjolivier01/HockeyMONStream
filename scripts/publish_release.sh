@@ -182,10 +182,15 @@ generated_release_notes() {
   printf '%s\n' "${body}"
 }
 
-# GitHub rejects a release body past this with HTTP 422. Not in the REST
-# documentation; it is the limit gh's own users hit, and a rejection here
-# would land after the tag is pushed.
-MAXIMUM_RELEASE_BODY_CHARACTERS=125000
+# GitHub rejects a release body past this with HTTP 422, and the rejection
+# would land after the tag is pushed. The number is not in the REST
+# documentation; it is the limit gh's own users report, in characters.
+#
+# Measured in bytes against it anyway, because the documentation does not say
+# which unit its characters are and bytes are never fewer than code points.
+# That errs toward a shorter changelog on a multibyte body, which beats a 422,
+# and it does not depend on the publisher's locale the way ${#body} does.
+MAXIMUM_RELEASE_BODY_BYTES=125000
 
 # Writes ${tag}'s release body to ${body_file} and prints how gh should be
 # told to use it: 'generated' when the file holds the complete body, or
@@ -210,7 +215,7 @@ MAXIMUM_RELEASE_BODY_CHARACTERS=125000
 # deleted. Only the second is worth a warning.
 write_release_notes_body() {
   local repository="$1" tag="$2" preamble="$3" body_file="$4" newest_tag="$5"
-  local start_tag="" changelog="" body=""
+  local start_tag="" changelog="" body="" body_size=""
   if ! start_tag="$(previous_published_release_tag "${repository}" "${tag}")"; then
     echo "WARNING: could not list ${repository}'s releases, so GitHub will pick the" >&2
     echo "changelog baseline. It may start at a tag no release was published for." >&2
@@ -230,18 +235,24 @@ write_release_notes_body() {
     # blank line, and ends neither with a newline. Spell it the same way so
     # bodies read identically whichever path produced them.
     body="$(printf '%s\n\n%s' "${preamble}" "${changelog}")"
-    if [[ "${#body}" -gt "${MAXIMUM_RELEASE_BODY_CHARACTERS}" ]]; then
-      # Falling back shortens the range GitHub covers, which is the only
-      # lever left: publishing the shorter changelog beats a 422 on a tag
-      # that is already pushed.
-      echo "WARNING: the changelog from ${start_tag} would make a ${#body}-character body," >&2
-      echo "past the ${MAXIMUM_RELEASE_BODY_CHARACTERS} GitHub accepts. Letting GitHub pick a shorter range" >&2
-      echo "instead. Check ${tag}'s notes; they will not reach back to ${start_tag}." >&2
-    else
-      printf '%s' "${body}" > "${body_file}" || return 1
+    body_size="$(printf '%s' "${body}" | wc -c)"
+    if [[ "${body_size}" -gt "${MAXIMUM_RELEASE_BODY_BYTES}" ]]; then
+      # Not the --generate-notes fallback: GitHub would pick this same
+      # baseline, generate this same oversized changelog and answer 422 on a
+      # tag that is already pushed. Publish the compare link instead, in the
+      # spelling GitHub's own generated notes end with, so the range stays
+      # one click away.
+      echo "WARNING: the changelog from ${start_tag} would make a ${body_size}-byte body, past" >&2
+      echo "the ${MAXIMUM_RELEASE_BODY_BYTES} GitHub accepts. Publishing a link to that range instead of" >&2
+      echo "the entries themselves. Check ${tag}'s notes." >&2
+      printf '%s\n\n**Full Changelog**: https://github.com/%s/compare/%s...%s' \
+        "${preamble}" "${repository}" "${start_tag}" "${tag}" > "${body_file}" || return 1
       printf 'generated\n'
       return 0
     fi
+    printf '%s' "${body}" > "${body_file}" || return 1
+    printf 'generated\n'
+    return 0
   fi
   printf '%s' "${preamble}" > "${body_file}" || return 1
   printf 'fallback\n'
