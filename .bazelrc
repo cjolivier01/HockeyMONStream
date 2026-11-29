@@ -33,6 +33,11 @@ build:opt --copt=-O3
 # for supported targets; other DeepStream/TensorRT targets still require NVIDIA.
 build:rocm --define=backend=hip
 build:rocm --define=jetson_use_hip=true
+# Keep ROCm outputs out of the CUDA build's bazel-out/k8-opt. A host with both
+# SDKs otherwise recompiles every backend-dependent action each time the
+# backend changes, and the NVIDIA CLI, which stages every plugin it finds under
+# its bazel-bin, picks up plugins the other backend built last.
+build:rocm --platform_suffix=rocm
 
 build:debug -c dbg --strip="never"
 build:debug --copt=-g3

@@ -207,6 +207,12 @@ in the build inputs. Deployments must supply the compatible ROCm runtime and
 its loader configuration. Cross-compiling AMD targets with the Jetson toolchain
 is not supported.
 
+`--config=rocm` builds into its own output directory, `bazel-out/k8-opt-rocm`.
+A CUDA build in the same checkout keeps `bazel-out/k8-opt`, so switching
+backends rebuilds nothing, and the NVIDIA CLI, which stages every plugin under
+its own `bazel-bin`, cannot pick up one the other backend built. The
+`bazel-bin` symlink points at whichever configuration was built last.
+
 ## VA-API video interoperability
 
 `src/libs/gpu/vaapi/VaHipFrame.*` imports linear VA surfaces into HIP without
