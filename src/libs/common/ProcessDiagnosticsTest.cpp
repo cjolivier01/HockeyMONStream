@@ -165,8 +165,11 @@ int main(int argc, char** argv) {
   try {
     if (argc == 4 && std::string(argv[1]) == "--probe")
       return probe(argv[2], argv[3], argv[0]);
-    char temporary[] = "/tmp/hstream-diagnostics-test-XXXXXX";
-    require(mkdtemp(temporary), "mkdtemp failed");
+    // Locking differs between filesystems: NFS emulates flock with POSIX locks.
+    // HSTREAM_DIAGNOSTICS_TEST_ROOT runs these cases on a chosen one.
+    const char* chosen = std::getenv("HSTREAM_DIAGNOSTICS_TEST_ROOT");
+    std::string temporary = std::string(chosen && *chosen ? chosen : "/tmp") + "/hstream-diagnostics-test-XXXXXX";
+    require(mkdtemp(temporary.data()), "mkdtemp failed");
     const fs::path root = temporary;
     for (const auto& mode : {"segv", "worker", "abort", "term", "int", "fork", "rotate"}) {
       const auto folder = root / mode;

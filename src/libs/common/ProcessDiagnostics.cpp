@@ -282,7 +282,10 @@ void retain_recent(const fs::path& root) {
   });
   size_t finished = 0;
   for (const auto& entry : entries) {
-    const int fd = ::open((entry.path() / "owner").c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    // Read-write, although only the marker is read: where flock is emulated
+    // with byte-range locks, as on NFS, an exclusive lock needs write access.
+    // Opened read-only, every session looked alive there and none was pruned.
+    const int fd = ::open((entry.path() / "owner").c_str(), O_RDWR | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
       continue;
     char marker[sizeof(kOwner)]{};
@@ -290,11 +293,15 @@ void retain_recent(const fs::path& root) {
     const bool owned = ::fstat(fd, &attributes) == 0 && attributes.st_uid == ::geteuid() &&
         ::read(fd, marker, sizeof(marker)) == sizeof(kOwner) - 1 &&
         std::memcmp(marker, kOwner, sizeof(kOwner) - 1) == 0;
-    if (owned && ::flock(fd, LOCK_EX | LOCK_NB) == 0 && ++finished > kRetainedSessions) {
+    const bool prune = owned && ::flock(fd, LOCK_EX | LOCK_NB) == 0 && ++finished > kRetainedSessions;
+    // Close before removing: NFS renames a file that is unlinked while open
+    // instead of deleting it, and the directory then cannot be removed. The
+    // caller holds the retention lock, so no other pass is looking.
+    ::close(fd);
+    if (prune) {
       std::error_code ignored;
       fs::remove_all(entry.path(), ignored);
     }
-    ::close(fd);
   }
 }
 

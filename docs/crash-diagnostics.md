@@ -203,6 +203,13 @@ active-session retention. It verifies bounded producers/shutdown and emergency
 breadcrumbs when the writer is stalled. `//src/apps/hstream-ui:ui_diagnostics_test`
 checks button/window breadcrumbs and Qt warnings without logging typed input.
 
+The test writes under `/tmp` unless `HSTREAM_DIAGNOSTICS_TEST_ROOT` names another
+directory. Run it once with that on the home filesystem when retention changes:
+NFS locks and unlinks differently from a local disk. It emulates `flock` with
+byte-range locks, so an exclusive lock needs a descriptor opened for writing,
+and it renames a file that is unlinked while open instead of deleting it, so
+the directory cannot be removed until that descriptor is closed.
+
 Scoreboard corner selection is deferred when one-pass calibration requires replacing the graph. It opens in the
 replacement playback graph after the canvas is final. Unrestricted single-context calibration at time zero keeps
 its graph and offers selection on its first Program frame. Pipeline stop cancels a pending selector before source
