@@ -5,6 +5,8 @@ HOST_OS_VERSION := $(shell . /etc/os-release 2>/dev/null && printf '%s' "$$VERSI
 AMD_GSTREAMER_CACHE_ROOT ?= $(if $(XDG_CACHE_HOME),$(XDG_CACHE_HOME),$(HOME)/.cache)
 AMD_GSTREAMER_RECIPE_REVISION ?= $(if $(filter 26.04,$(HOST_OS_VERSION)),2,1)
 AMD_GSTREAMER_PREFIX ?= $(AMD_GSTREAMER_CACHE_ROOT)/hstream/gstva-$(HOST_OS_VERSION)-r$(AMD_GSTREAMER_RECIPE_REVISION)
+AMD_MIGRAPHX_RECIPE_REVISION ?= 1
+AMD_MIGRAPHX_PREFIX ?= $(AMD_GSTREAMER_CACHE_ROOT)/hstream/migraphx-core-r$(AMD_MIGRAPHX_RECIPE_REVISION)
 ROCM_PATH ?= $(shell if [ -x /opt/rocm/bin/hipcc ]; then printf '%s' /opt/rocm; else for rocm_root in /opt/rocm-*; do if [ -x "$$rocm_root/bin/hipcc" ]; then printf '%s' "$$rocm_root"; break; fi; done; fi)
 ROCM_REPO_ENV := $(if $(strip $(ROCM_PATH)),--repo_env=ROCM_PATH="$(ROCM_PATH)",) \
 	$(if $(strip $(MIGRAPHX_PATH)),--repo_env=MIGRAPHX_PATH="$(MIGRAPHX_PATH)",)
@@ -64,6 +66,17 @@ test-amd-kernels:
 private-amd-gstreamer:
 	scripts/build_amd_gstreamer.sh --ensure "$(AMD_GSTREAMER_PREFIX)" "$(AMD_GSTREAMER_BUILD_JOBS)"
 
+# The MIGraphX core that loads its GPU module privately. Built only for the SDK
+# release the recipe covers; elsewhere this reports that and succeeds.
+.PHONY: private-amd-migraphx
+
+private-amd-migraphx:
+	@if [ -z "$(strip $(or $(MIGRAPHX_PATH),$(ROCM_PATH)))" ]; then \
+		echo "No ROCm SDK found; set ROCM_PATH=/path/to/rocm." >&2; \
+		exit 2; \
+	fi
+	scripts/build_amd_migraphx.sh --ensure "$(or $(MIGRAPHX_PATH),$(ROCM_PATH))" "$(AMD_MIGRAPHX_PREFIX)" "$(AMD_GSTREAMER_BUILD_JOBS)"
+
 test-amd-video: private-amd-gstreamer
 	"$(AMD_GSTREAMER_PREFIX)/run" $(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_env=GST_PLUGIN_PATH_1_0 --test_output=errors //src/libs/gpu/vaapi:va_hip_frame_test //src/libs/gpu/vaapi:va_video_reader_test //src/libs/gpu/vaapi:va_video_playlist_test //src/libs/gpu/vaapi:va_stereo_video_test //src/libs/media:stereo_frame_plan_test //src/libs/media:mp4_video_track_test //src/libs/gpu/vaapi:va_probe_descriptors_test //src/libs/detection:va_detector_image_test //src/libs/program:va_program_sink_test //src/libs/program:va_program_output_test //src/libs/program:va_program_p010_output_test //src/libs/program:va_program_preview_test //src/libs/program:va_program_p010_preview_test //src/libs/program:encoded_colorimetry_test
 
@@ -76,7 +89,7 @@ test-amd-tracking:
 test-amd-driver-interop:
 	$(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_env=GST_PLUGIN_PATH_1_0 --test_output=errors //src/libs/gpu/migraphx:mesa_inference_first_test //src/libs/gpu/migraphx:mesa_graphics_first_test
 
-.PHONY: all print_targets perf perf-rocm debug test clean distclean expunge x86_64 arm64 jetson jetson-qt gstdebug private-amd-gstreamer \
+.PHONY: all print_targets perf perf-rocm debug test clean distclean expunge x86_64 arm64 jetson jetson-qt gstdebug private-amd-gstreamer private-amd-migraphx \
 	hstream-job hstream-process-guard hstream-runtime-worker hstream-finalize hstream-calibration-export hstream-model-prepare hstream-prepared-model-validate hstream-model-infer hstream-cli run-hstream-cli hstream-ui hstream-web-job hstream-experiment-task hstream-workflow run-hstream-ui \
 	hstream-assets video-player run-video-player yolo-custom-lib hstream-gst-plugins qualify-native-onnx \
 	deb deb-ubuntu24 deb-ubuntu26 deb-jetson deploy deploy-light undeploy wsl-deb windows-installer publish publish-dry-run delete-release \
@@ -85,7 +98,7 @@ test-amd-driver-interop:
 perf:
 	$(BAZEL) build --config=opt $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //...
 
-perf-rocm: private-amd-gstreamer
+perf-rocm: private-amd-gstreamer private-amd-migraphx
 	$(BAZEL) build --config=opt --config=rocm $(ROCM_REPO_ENV) $(HOST_PLATFORM_FLAGS) $(BAZEL_JOBS_FLAG) \
 		//src/apps/hstream-cli:hstream-cli \
 		//src/apps/hstream-ui:hstream-ui \
@@ -291,6 +304,7 @@ print_targets:
 		'perf           Build everything with --config=opt (auto-adds arm64/Blackwell host flags when needed).' \
 		'perf-rocm      Build the optimized AMD CLI, desktop UI, and experiment task.' \
 		'private-amd-gstreamer Build or reuse the private patched AMD VA runtime.' \
+		'private-amd-migraphx Build or reuse the private MIGraphX core where the SDK needs one.' \
 		'debug          Build everything with --config=debug (auto-adds Blackwell host flags when needed).' \
 		'gstdebug       Build debug with extra GStreamer debug defines (--config=gstdebug).' \
 		'x86_64         Build optimized for x86_64 (--cpu=k8, auto-adds Blackwell host flags when needed).' \

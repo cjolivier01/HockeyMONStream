@@ -3,7 +3,9 @@
 #include "src/apps/hstream-ui/HStreamWindow.h"
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
-#ifndef HSTREAM_USE_HIP
+#ifdef HSTREAM_USE_HIP
+#include "hstream/src/libs/gpu/AmdRuntime.h"
+#else
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #endif
 
@@ -16,6 +18,8 @@
 
 #include <exception>
 #include <iostream>
+#include <string>
+#include <vector>
 
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
 #include "src/apps/hstream-ui/UiDiagnostics.h"
@@ -34,6 +38,18 @@ int main(int argc, char** argv) {
       return 0;
     }
   }
+#ifdef HSTREAM_USE_HIP
+  // The camera tabs decode through VA in this process, and the pipeline it
+  // starts inherits this environment. Before diagnostics, so the re-executed
+  // process owns the only report.
+  std::vector<std::string> runtime_notes;
+  if (const auto runtime = hm::gpu::UseAmdRuntime(argv, &runtime_notes); !runtime.ok()) {
+    std::cerr << "hstream-ui runtime setup failed: " << runtime << '\n';
+    return 78;
+  }
+  for (const auto& note : runtime_notes)
+    std::cerr << "AMD runtime: " << note << ". `make perf-rocm` prepares the private builds.\n";
+#endif
   hm::diagnostics::Initialize("hstream-ui", argc ? argv[0] : nullptr);
   install_qt_diagnostics();
   hm::ui_internal::configure_application_identity();

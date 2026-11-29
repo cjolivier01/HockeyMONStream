@@ -259,6 +259,60 @@ scripts/build_amd_gstreamer.sh /tmp/hstream-private-gstva 8
   make test-amd-video
 ```
 
+`hstream-cli` selects this runtime itself; it needs no launcher.
+`gpu/AmdRuntime` takes the first of these:
+
+1. the prefix named in `HSTREAM_AMD_VA_RUNTIME`;
+2. a usable private runtime that is already in effect, because the program was
+   started through its `run` or its paths were exported. A private runtime is
+   recognised by the `build-info.txt` its recipe wrote; a prefix without one
+   is treated like any other directory;
+3. the highest `gstva-<release>-r<N>` under
+   `${XDG_CACHE_HOME:-$HOME/.cache}/hstream` that was built for the running
+   GStreamer core. That is where `make private-amd-gstreamer` puts it.
+
+A prefix anywhere else, such as the `/tmp/hstream-private-gstva` above, is not
+discovered: name it in `HSTREAM_AMD_VA_RUNTIME` or launch through its `run`.
+
+The CLI moves the runtime to the front of `LD_LIBRARY_PATH` and of the plugin
+path GStreamer reads, and re-executes once, because the dynamic loader reads
+its search path before `main()` runs and never again. The plugin path, which
+GStreamer reads when it initialises, is set in the same step. Whether the runtime is already
+in use is decided by the library the loader actually mapped, not by a directory
+being listed: an earlier directory with its own copy wins otherwise. Files and
+directories are compared by identity, so a symlinked prefix or a path with dot
+components is the same runtime. The plugin
+directory must lead, since plugins of one name are taken in path order.
+GStreamer reads `GST_PLUGIN_PATH_1_0` when it is set, even to nothing, and
+`GST_PLUGIN_PATH` only otherwise; the CLI follows the same rule and carries a
+legacy value into the versioned variable. A runtime that is already in effect
+is kept as it is, wherever its prefix is: starting through `run` is a choice,
+and a newer runtime in the cache does not replace it. After the re-execution
+the CLI checks the result and stops with exit code 78 if the runtime still
+lost. The private MIGraphX core described under MIGraphX and Mesa library
+isolation is selected in the same pass.
+
+An explicit prefix that is unusable fails startup with exit code 78; it never
+falls back to the cache or the system. A cached runtime built for another
+GStreamer core, for example after a distribution upgrade, is skipped. When
+nothing usable remains, the CLI names the newest one it rejected and why in an
+`AMD runtime:` line and goes on with whatever VA plugin the system provides. On
+Ubuntu 26.04 the installed plugin offers only tiled DMA-BUF layouts, so the
+readers then fail with `Cannot link VA video reader`.
+
+A recipe-built runtime that is in effect but unusable, for example one built
+before a distribution upgrade whose paths are still exported, gives way to a
+usable one from the cache. With none, startup fails with exit code 78 and names
+the mismatch. Its library is the one the process maps, so going on would not
+fall back to the installed plugin.
+
+`hstream-ui` makes the same selection at startup. Its camera tabs decode
+through VA in the desktop's own process, and the CLI it starts inherits its
+environment, so the CLI then finds the VA runtime already in use and only has
+its MIGraphX core left to select. The `run` scripts remain for programs that
+cannot re-execute themselves: the Bazel hardware tests still take both runtimes
+through `--test_env`.
+
 The reader hardware test checks exact timestamps, EOS, seeking after EOS,
 queued-frame flushing, chapter changes, cancellation, failed-transition
 retirement, and retained pixels after reader destruction. Sixteen seeks and
@@ -377,6 +431,44 @@ scripts/build_amd_migraphx.sh /opt/rocm "$HOME/.cache/hstream/migraphx-6.4.1-loc
 "$HOME/.cache/hstream/migraphx-6.4.1-local/run" make test-amd-driver-interop
 ```
 
+`make private-amd-migraphx`, a prerequisite of `make perf-rocm`, calls the same
+recipe with `--ensure` and writes `migraphx-core-r<N>` in the user cache. With
+`--ensure` an existing core is reused when its recorded SDK, SDK library hash
+and patch still match; a release the recipe does not cover is reported and left
+alone; an SDK with no MIGraphX at all has nothing to prepare. A MIGraphX whose
+version cannot be read is an error in both modes. `ROCM_ROOT` is the HIP
+prefix; the recipe finds MIGraphX in an `extras-<major>` sibling the way
+`bazel/rocm_repository.bzl` does.
+
+`hstream-cli` selects that core at startup, in the same pass as the VA runtime.
+It takes `HSTREAM_AMD_MIGRAPHX_RUNTIME` when set, then a usable core the process
+already loaded through that core's `run`, then the highest `migraphx-core-r<N>`
+in the cache. A prefix with any other name, such as the `migraphx-6.4.1-local`
+above, needs the variable or its `run`. A core is usable only when all of these
+hold:
+
+- it contains the core library this process loads;
+- it was built against the SDK whose own API library the process loaded. The
+  recorded SDK root may be another spelling of it, such as `/opt/rocm` for
+  `/opt/rocm-6.4.1`: the library is compared as a file, not as a path;
+- the core the SDK provides now, found beside its API library, has the SHA-256
+  recorded when the private core was built. A path and a file name survive an
+  SDK being replaced in place by another build of the same version; the
+  contents do not. The loaded core is not taken for the SDK's: a private core,
+  or any other copy put ahead of it, would then be hashed in its place.
+
+A cached core that fails any of them is skipped, and named only when no usable
+one remains; an explicit one fails startup. So does a recipe-built core that
+was loaded through its launcher and fails them, unless a usable one replaces
+it: that core is mapped, and going on would not fall back to the SDK's. The core and then the
+SDK's own library directories go first on `LD_LIBRARY_PATH`, in the order the
+`run` launcher uses. A usable core already loaded through its launcher is kept,
+in the cache or not. A program that does not load MIGraphX never gets a core.
+
+Not every SDK needs one. MIGraphX 2.19 built from source for ROCm 10.2 without
+its MLIR compiler embeds no LLVM, and the interop tests below pass on it with
+the installed core.
+
 The generated `run` launcher selects the private core before process startup.
 Bazel tests need `--test_env=LD_LIBRARY_PATH` to retain that selection and
 `--test_env=GST_PLUGIN_PATH_1_0` for the private VA plugin; the Make
@@ -385,7 +477,7 @@ in opposite orders and render a synthetic OpenGL framebuffer on the selected
 HIP device. Their only pixel readback is four test bytes. The real 120-frame
 video fixture and the multi-input FP32/FP16 session tests also pass with this
 private core. System libva, Mesa and ROCm libraries are never modified. Packaging
-and CLI/UI runtime discovery still need to incorporate this qualified runtime.
+still needs to incorporate this qualified runtime.
 
 ## DeepStream's batch types on AMD
 
@@ -943,8 +1035,11 @@ Use `RENDER` for a GL preview, optionally with `--render-window-id=XID` and
 `--options=video_out.output_video_path=/path/to/new.mp4` selects an explicit
 Program filename. Sink names may be comma-separated. Rendering needs an available
 display; a headless host
-can still run FAKE/ENCODE_FILE. Private runtime launchers remain required on the
-qualified host; package discovery and installation are pending.
+can still run FAKE/ENCODE_FILE. The launchers in this example are needed
+because its prefixes are under `/tmp`. With the runtimes where
+`make perf-rocm` puts them, or named in `HSTREAM_AMD_VA_RUNTIME` and
+`HSTREAM_AMD_MIGRAPHX_RUNTIME`, the CLI selects both itself and the same
+command runs without them. Package discovery and installation are pending.
 
 `ProgramFileOutput` holds an unnamed file on the destination filesystem. Only
 after every sink reports EOS does it flush the file and create the final name
@@ -1237,7 +1332,8 @@ threshold. CUDA builds retain their existing query and optional dialogs.
 Camera Experiments and Highlights still own NVIDIA-only video pipelines. Their
 buttons are disabled with an explanation in the ROCm build; no placeholder video
 backend is substituted. The AMD desktop launcher requires the matching CLI and
-preserves the caller's private VA/MIGraphX runtime paths. It does not stage
+preserves the caller's VA/MIGraphX search paths; the CLI then selects the private
+VA runtime and MIGraphX core itself. It does not stage
 DeepStream plugins/libraries and uses a separate GStreamer registry. Installed
 runtime packaging remains pending.
 

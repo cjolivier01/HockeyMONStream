@@ -28,6 +28,7 @@
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/common/UserConfig.h"
+#include "hstream/src/libs/gpu/AmdRuntime.h"
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 #include "hstream/src/libs/media/AudioPlaylist.h"
 #include "hstream/src/libs/program/AmdProgramAdmission.h"
@@ -815,6 +816,12 @@ int main(int argc, char** argv) {
       return 78;
     }
   }
+  // Before diagnostics, so the re-executed process owns the only report.
+  std::vector<std::string> runtime_notes;
+  if (const auto runtime = hm::gpu::UseAmdRuntime(argv, &runtime_notes); !runtime.ok()) {
+    std::cerr << "hstream-cli runtime setup failed: " << runtime << '\n';
+    return 78;
+  }
   hm::diagnostics::Initialize("hstream-cli", argc ? argv[0] : nullptr);
   g_set_print_handler(+[](const gchar* message) {
     hm::diagnostics::Log("stdout", message ? message : "");
@@ -840,6 +847,11 @@ int main(int argc, char** argv) {
       nullptr);
   if (!hm::diagnostics::Directory().empty())
     g_printerr("HStream diagnostics: %s\n", hm::diagnostics::Directory().c_str());
+  // The installed libraries can lack what this pipeline needs. Say when they
+  // are in use, so a later "Cannot link VA video reader" or an LLVM option
+  // collision has its cause beside it.
+  for (const auto& note : runtime_notes)
+    g_printerr("AMD runtime: %s. `make perf-rocm` prepares the private builds.\n", note.c_str());
   int result = 0;
   std::filesystem::path owned_game;
   std::string owned_token;
