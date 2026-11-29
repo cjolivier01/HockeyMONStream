@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build a private ROCm 6.4.1 MIGraphX core with isolated plugin symbols. The
 # vendor GPU module and SDK remain unchanged. See docs/amd-gpu.md.
+# ROCM_ROOT is the HIP prefix; MIGraphX may live in its extras sibling.
 set -euo pipefail
 # --ensure is what `make perf-rocm` uses: reuse a valid prefix, build a missing
 # one, and do nothing for an SDK this recipe does not cover.
@@ -13,11 +14,30 @@ if [[ $# != 3 || ! $3 =~ ^[1-9][0-9]*$ ]]; then
   echo "Usage: $0 [--ensure] ROCM_ROOT NEW_PRIVATE_PREFIX BUILD_JOBS" >&2
   exit 2
 fi
-sdk=$(realpath -e -- "$1")
+rocm=$(realpath -e -- "$1")
 prefix=$(realpath -m -- "$2")
 jobs=$3
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 patch_file=$repo/buildfiles/patches/migraphx-2.12-local-loader.patch
+# MIGraphX is either in the HIP prefix or, with AMD's split packages, in the
+# extras-<major> sibling of core-<major>.<minor>. bazel/rocm_repository.bzl
+# resolves it the same way.
+sdk=$rocm
+if [[ ! -e $sdk/lib/libmigraphx_c.so ]]; then
+  core=$(dirname -- "$(realpath -e -- "$rocm/bin")")
+  if [[ $(basename -- "$core") =~ ^core-([0-9]+)\. ]]; then
+    extras=$(dirname -- "$core")/extras-${BASH_REMATCH[1]}
+    [[ -e $extras/lib/libmigraphx_c.so ]] && sdk=$extras
+  fi
+fi
+if [[ ! -e $sdk/lib/libmigraphx_c.so ]]; then
+  if (( ensure )); then
+    printf 'No MIGraphX under %s; no private core to prepare.\n' "$rocm"
+    exit 0
+  fi
+  echo "No MIGraphX under $rocm." >&2
+  exit 1
+fi
 if [[ $prefix == "$sdk"/* || $sdk == "$prefix"/* ]]; then
   echo "Use a private prefix outside the installed ROCm SDK." >&2
   exit 2
@@ -28,31 +48,52 @@ if (( !ensure )) && [[ -e $prefix ]]; then
 fi
 # The core/plugin C++ ABI is version-specific. Never pair this source with a
 # different installed release merely because the C API SONAME is compatible.
-supported=1
-python3 - "$sdk/include/migraphx/version.h" <<'PY' || supported=0
-import re, sys
-try:
-    text = open(sys.argv[1]).read()
-except OSError:
-    raise SystemExit(1)
-for name, value in [('MAJOR', '2'), ('MINOR', '12'), ('PATCH', '0'), ('TWEAK', '"7a810363"')]:
-    if not re.search(r'^#define MIGRAPHX_VERSION_' + name + r'\s+' + re.escape(value) + r'\s*$', text, re.M):
-        raise SystemExit(1)
-PY
-if (( !supported )); then
+# A version that cannot be read is an error, not a release to skip: the build
+# needs this header too.
+version_header=$sdk/include/migraphx/version.h
+if [[ ! -r $version_header ]]; then
+  echo "Cannot identify the MIGraphX under $sdk: $version_header is missing or unreadable." >&2
+  exit 2
+fi
+version_field() {
+  sed -nE "s/^#define MIGRAPHX_VERSION_$1[[:space:]]+\"?([^\"[:space:]]*)\"?[[:space:]]*\$/\\1/p" "$version_header" | head -n 1
+}
+major=$(version_field MAJOR) minor=$(version_field MINOR) patch=$(version_field PATCH)
+# A build from a source archive has no revision; the tweak is then empty.
+tweak=$(version_field TWEAK)
+if [[ ! $major.$minor.$patch =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Cannot identify the MIGraphX under $sdk: $version_header does not define its version." >&2
+  exit 2
+fi
+version=$major.$minor.$patch${tweak:+ ($tweak)}
+if [[ $version != "2.12.0 (7a810363)" ]]; then
   if (( ensure )); then
     # Other releases have no qualified recipe, and not all of them need one: a
     # MIGraphX built without its MLIR compiler carries no LLVM to collide.
-    printf 'No private MIGraphX core recipe for the MIGraphX under %s; using the installed core.\n' "$sdk"
+    printf 'No private MIGraphX core recipe for MIGraphX %s under %s; using the installed core.\n' "$version" "$sdk"
     exit 0
   fi
-  echo 'This recipe requires the ROCm 6.4.1 MIGraphX 2.12.0 (7a810363) SDK' >&2
+  echo "This recipe requires the ROCm 6.4.1 MIGraphX 2.12.0 (7a810363) SDK; $sdk has $version." >&2
   exit 1
 fi
+command -v objdump >/dev/null
+# The library the private core replaces: the one the SDK's API library needs.
+# Startup rejects the core unless this exact file is still what it was built
+# from, so an SDK replaced in place cannot be paired with a stale core.
+core_name=$(objdump -p "$sdk/lib/libmigraphx_c.so" | awk '$1 == "NEEDED" && $2 ~ /^libmigraphx\.so\./ {print $2; exit}')
+if [[ -z $core_name || ! -f $sdk/lib/migraphx/lib/$core_name ]]; then
+  echo "Cannot find the MIGraphX core that $sdk/lib/libmigraphx_c.so loads." >&2
+  exit 2
+fi
+sdk_core=$(realpath -e -- "$sdk/lib/migraphx/lib/$core_name")
+read -r sdk_core_hash _ < <(sha256sum "$sdk_core")
 if (( ensure )) && [[ -e $prefix ]]; then
   read -r patch_hash _ < <(sha256sum "$patch_file")
-  if [[ -x $prefix/run && -f $prefix/build-info.txt ]] && compgen -G "$prefix/lib/libmigraphx.so*" >/dev/null &&
-      grep -Fxq "SDK: $sdk" "$prefix/build-info.txt" && grep -Fq "$patch_hash " "$prefix/build-info.txt"; then
+  # -f follows symlinks, so a dangling libmigraphx.so* does not pass.
+  if [[ -x $prefix/run && -f $prefix/build-info.txt && -f $prefix/lib/$core_name ]] &&
+      grep -Fxq "SDK: $sdk" "$prefix/build-info.txt" &&
+      grep -Fxq "SDK core SHA256: $sdk_core_hash" "$prefix/build-info.txt" &&
+      grep -Fq "$patch_hash " "$prefix/build-info.txt"; then
     printf 'Using existing private MIGraphX core: %s\n' "$prefix"
     exit 0
   fi
@@ -111,7 +152,16 @@ chmod +x "$work/result/run"
   echo 'MIGraphX source: ROCm 6.4.1, 2.12.0, 7a810363'
   echo 'Source SHA256: 25716eb8a7f73cba722cc60ba6a71fbf6459f5491a350c285cf1ec904c339095'
   printf 'SDK: %s\n' "$sdk"
+  printf 'SDK core: %s\n' "$sdk_core"
+  printf 'SDK core SHA256: %s\n' "$sdk_core_hash"
   sha256sum "$patch_file"
 } > "$work/result/build-info.txt"
+if [[ ! -f $work/result/lib/$core_name ]]; then
+  echo "The build did not produce $core_name." >&2
+  exit 1
+fi
 mv -T -- "$work/result" "$prefix"
-printf 'Private MIGraphX core ready: %q\nhstream-cli selects it at startup. Other programs: %q/run COMMAND [ARGUMENTS...]\n' "$prefix" "$prefix"
+printf 'Private MIGraphX core ready: %q\n' "$prefix"
+# Startup finds only migraphx-core-r<N> in the user cache by itself.
+printf 'hstream-cli selects it when it is migraphx-core-r<N> in the user cache, as `make private-amd-migraphx` names it.\n'
+printf 'Anywhere else: HSTREAM_AMD_MIGRAPHX_RUNTIME=%q, or %q/run COMMAND [ARGUMENTS...]\n' "$prefix" "$prefix"

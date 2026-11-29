@@ -20,6 +20,18 @@ namespace hm::gpu {
 //    its GPU module privately. Without it that module's LLVM symbols collide
 //    with Mesa's in any process that also decodes or renders.
 
+// The libraries the loader actually mapped. A directory being on a search
+// path does not say which copy won; these do. Each is empty when the program
+// does not link that library.
+struct AmdLoadedLibraries {
+  // libgstva-1.0.so.0.
+  std::filesystem::path gstva;
+  // libmigraphx_c.so.N. Always the SDK's: a private core replaces one library.
+  std::filesystem::path migraphx_api;
+  // libmigraphx.so.N, from the SDK or from a private core.
+  std::filesystem::path migraphx_core;
+};
+
 // Everything selection depends on, passed in so it can be tested without
 // touching the process environment or the installed system.
 struct AmdRuntimeQuery {
@@ -33,37 +45,48 @@ struct AmdRuntimeQuery {
   std::string os_version;
   // The GStreamer core this process loaded, "major.minor.micro".
   std::string gstreamer_core;
-  // The MIGraphX core this process loaded, for example
-  // /opt/rocm-6.4.1/lib/migraphx/lib/libmigraphx.so.2012000. Empty when the
-  // program does not use MIGraphX; nothing is then selected for it.
-  std::filesystem::path migraphx_core;
+  AmdLoadedLibraries loaded;
 };
 
 struct AmdRuntimeSelection {
   // Empty when the installed GStreamer VA plugin is used unchanged.
   std::filesystem::path va;
+  // The loaded VA library already comes from `va`.
+  bool va_loaded{false};
+  // The program links the VA library at all.
+  bool va_linked{false};
   // Empty when the installed MIGraphX core is used unchanged.
   std::filesystem::path migraphx;
   // The SDK the private core was built against; its libraries follow the core.
   std::filesystem::path migraphx_sdk;
-  // Why a private runtime was not selected, for the startup log. A missing
-  // VA runtime is always explained. A missing MIGraphX core is explained only
-  // when one was found and rejected, because not every SDK needs one.
+  // The loaded MIGraphX core already comes from `migraphx`.
+  bool migraphx_loaded{false};
+  // Why a private runtime was not selected, for the startup log. A missing VA
+  // runtime is always explained. A missing MIGraphX core is explained only
+  // when candidates exist and none is usable, because not every SDK needs one.
   std::vector<std::string> notes;
 };
 
 // An explicit prefix must be usable; an unusable one is an error, never a
 // silent fallback. Otherwise the highest recipe revision in the cache that
-// matches this system: for VA, gstva-<release>-r<N> built for the running
-// GStreamer core; for MIGraphX, migraphx-core-r<N> built against the SDK the
-// loaded core comes from and containing that same library.
+// matches this system:
+//  - VA: gstva-<release>-r<N>, built for the running GStreamer core.
+//  - MIGraphX: migraphx-core-r<N>, containing the core library this process
+//    loads, built against the SDK the process loaded MIGraphX's API from, and
+//    recording the hash of the SDK library it replaces, which must still match.
+//    A path and a file name survive an in-place SDK replacement; a hash does not.
+// A program that does not load MIGraphX never gets a core.
 absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query);
 
-// Puts the selected runtimes first on LD_LIBRARY_PATH and GST_PLUGIN_PATH_1_0
-// and re-executes the program once. Returns when no re-execution is needed:
-// this is the re-executed process, the caller already launched through the
-// runtimes' own `run` scripts, or nothing was selected.
+// Makes the selected runtimes the ones the loader and GStreamer choose: moves
+// them to the front of LD_LIBRARY_PATH and of the plugin path GStreamer reads,
+// and re-executes the program once. Returns when nothing needs to change.
+// After the re-execution it checks the result and fails if a selected runtime
+// still lost, rather than letting the pipeline fail later for no stated reason.
 absl::Status ApplyAmdRuntime(const AmdRuntimeSelection& selection, char** argv);
+
+// What this process loaded, from the dynamic loader's own list.
+AmdLoadedLibraries LoadedAmdLibraries();
 
 // Selects for this process and applies. Call first in main(), before any
 // thread exists. `notes` receives AmdRuntimeSelection::notes.

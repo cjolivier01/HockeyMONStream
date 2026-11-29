@@ -1,5 +1,6 @@
 #include "hstream/src/libs/gpu/AmdRuntime.h"
 
+#include <glib.h>
 #include <unistd.h>
 
 #include <cstdlib>
@@ -16,32 +17,51 @@ void Check(bool ok, const std::string& message) {
     throw std::runtime_error(message);
 }
 
+void Write(const fs::path& path, const std::string& content) {
+  fs::create_directories(path.parent_path());
+  std::ofstream(path) << content;
+}
+
+std::string Sha256(const std::string& content) {
+  gchar* digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, content.c_str(), -1);
+  std::string result(digest);
+  g_free(digest);
+  return result;
+}
+
 // A prefix shaped like the one scripts/build_amd_gstreamer.sh writes.
 fs::path VaRuntime(const fs::path& cache, const std::string& name, const std::string& core) {
   const auto prefix = cache / name;
-  fs::create_directories(prefix / "lib");
-  fs::create_directories(prefix / "plugins");
-  std::ofstream(prefix / "lib/libgstva-1.0.so.0") << "library";
-  std::ofstream(prefix / "plugins/libgstva.so") << "plugin";
-  std::ofstream(prefix / "build-info.txt") << "GStreamer VA source: gst-plugins-bad " << core << "\n"
-                                           << "GStreamer core: " << core << "\nGStreamer VA: " << core << "\n";
+  Write(prefix / "lib/libgstva-1.0.so.0", "library");
+  Write(prefix / "plugins/libgstva.so", "plugin");
+  Write(
+      prefix / "build-info.txt",
+      "GStreamer VA source: gst-plugins-bad " + core + "\nGStreamer core: " + core + "\nGStreamer VA: " + core + "\n");
   return prefix;
 }
 
-// An installed SDK with a MIGraphX core, and the path a process loads it from.
-fs::path Sdk(const fs::path& root, const std::string& library) {
-  fs::create_directories(root / "lib/migraphx/lib");
-  std::ofstream(root / "lib/migraphx/lib" / library) << "core";
-  return root / "lib/migraphx/lib" / library;
+constexpr char kCore[] = "libmigraphx.so.2012000";
+constexpr char kSdkCoreContent[] = "the SDK core";
+
+// An installed SDK: the API library, and the core a private build replaces.
+struct Sdk {
+  fs::path root, api, core;
+};
+Sdk MakeSdk(const fs::path& root) {
+  Sdk sdk{root, root / "lib/libmigraphx_c.so.3", root / "lib/migraphx/lib" / kCore};
+  Write(sdk.api, "api");
+  Write(sdk.core, kSdkCoreContent);
+  return sdk;
 }
 
 // A prefix shaped like the one scripts/build_amd_migraphx.sh writes.
-fs::path Core(const fs::path& cache, const std::string& name, const std::string& library, const fs::path& sdk) {
+fs::path Core(const fs::path& cache, const std::string& name, const std::string& library, const Sdk& sdk) {
   const auto prefix = cache / name;
-  fs::create_directories(prefix / "lib");
-  std::ofstream(prefix / "lib" / library) << "private core";
-  std::ofstream(prefix / "build-info.txt")
-      << "MIGraphX source: ROCm 6.4.1, 2.12.0, 7a810363\nSDK: " << sdk.string() << "\n";
+  Write(prefix / "lib" / library, "private core");
+  Write(
+      prefix / "build-info.txt",
+      "MIGraphX source: ROCm 6.4.1, 2.12.0, 7a810363\nSDK: " + sdk.root.string() + "\nSDK core: " + sdk.core.string() +
+          "\nSDK core SHA256: " + Sha256(kSdkCoreContent) + "\n");
   return prefix;
 }
 
@@ -50,6 +70,13 @@ hm::gpu::AmdRuntimeQuery Query(const fs::path& cache) {
   query.cache_root = cache;
   query.os_version = "26.04";
   query.gstreamer_core = "1.28.2";
+  return query;
+}
+
+hm::gpu::AmdRuntimeQuery Query(const fs::path& cache, const Sdk& sdk) {
+  auto query = Query(cache);
+  query.loaded.migraphx_api = sdk.api;
+  query.loaded.migraphx_core = sdk.core;
   return query;
 }
 
@@ -97,6 +124,7 @@ void TestVa(const fs::path& root) {
   Check(Find(Query(cache)).va == tenth, "A malformed directory name was treated as a revision");
 
   // A newer recipe that cannot be used must not hide an older one that can.
+  // The rejection is not reported while something usable remains.
   VaRuntime(cache, "gstva-26.04-r11", "1.26.0");
   Check(Find(Query(cache)).va == tenth, "A runtime built for another GStreamer core was selected");
   const auto incomplete = VaRuntime(cache, "gstva-26.04-r12", "1.28.2");
@@ -119,6 +147,20 @@ void TestVa(const fs::path& root) {
   Check(
       found.va.empty() && Noted(found, "was built for GStreamer 1.28.2, not 1.30.0"),
       "A stale runtime must be skipped and the mismatch named");
+
+  // What the loader mapped decides whether the runtime is already in use; a
+  // copy from anywhere else means it is not, wherever the path lists it.
+  auto linked = Query(cache);
+  found = Find(linked);
+  Check(!found.va_linked && !found.va_loaded, "A program that does not link the library has nothing loaded");
+  linked.loaded.gstva = "/usr/lib/x86_64-linux-gnu/libgstva-1.0.so.0";
+  found = Find(linked);
+  Check(found.va == tenth && found.va_linked && !found.va_loaded, "The installed library is not the runtime's");
+  linked.loaded.gstva = tenth / "lib/libgstva-1.0.so.0";
+  found = Find(linked);
+  Check(found.va_linked && found.va_loaded, "The runtime's own library was not recognised as loaded");
+  linked.loaded.gstva = first / "lib/libgstva-1.0.so.0";
+  Check(!Find(linked).va_loaded, "Another revision's library is not the selected runtime's");
 
   // An explicit prefix wins over the cache and is never second-guessed.
   const auto chosen = VaRuntime(root, "elsewhere", "1.28.2");
@@ -151,37 +193,36 @@ void TestVa(const fs::path& root) {
 void TestMigraphx(const fs::path& root) {
   const auto cache = root / "core-cache";
   fs::create_directories(cache);
-  const std::string library = "libmigraphx.so.2012000";
-  const auto sdk = root / "rocm-6.4.1";
-  const auto loaded = Sdk(sdk, library);
+  const auto sdk = MakeSdk(root / "rocm-6.4.1");
 
   // A program that does not load MIGraphX has nothing to replace, even when
   // the variable is exported for every program in the session.
   auto idle = Query(cache);
   idle.explicit_migraphx = (root / "missing").string();
-  auto found = Find(idle);
-  Check(found.migraphx.empty(), "A program without MIGraphX must not select a core");
+  Check(Find(idle).migraphx.empty(), "A program without MIGraphX must not select a core");
 
-  auto query = Query(cache);
-  query.migraphx_core = loaded;
+  const auto query = Query(cache, sdk);
   // Not every SDK needs a private core, so its absence is not worth a note.
-  found = Find(query);
+  auto found = Find(query);
   Check(found.migraphx.empty() && !Noted(found, "MIGraphX"), "No private core must be silent");
 
-  const auto first = Core(cache, "migraphx-core-r1", library, sdk);
+  const auto first = Core(cache, "migraphx-core-r1", kCore, sdk);
   found = Find(query);
-  Check(found.migraphx == first && found.migraphx_sdk == sdk, "The matching core and its SDK were not selected");
-  const auto second = Core(cache, "migraphx-core-r2", library, sdk);
+  Check(
+      found.migraphx == first && found.migraphx_sdk == sdk.root && !found.migraphx_loaded,
+      "The matching core and its SDK were not selected");
+  const auto second = Core(cache, "migraphx-core-r2", kCore, sdk);
   Check(Find(query).migraphx == second, "The highest core revision was not selected");
 
   // The compiled-model cache and other directories share the name stem.
   fs::create_directories(cache / "migraphx");
-  Core(cache, "migraphx-core-r", library, sdk);
-  Core(cache, "migraphx-core-r3-old", library, sdk);
+  Core(cache, "migraphx-core-r", kCore, sdk);
+  Core(cache, "migraphx-core-r3-old", kCore, sdk);
   Check(Find(query).migraphx == second, "A directory that is not a revision was selected");
 
   // A core is bound to the SDK it was built against.
-  Core(cache, "migraphx-core-r3", library, root / "rocm-7.0.0");
+  const auto other = MakeSdk(root / "rocm-7.0.0");
+  Core(cache, "migraphx-core-r3", kCore, other);
   found = Find(query);
   Check(found.migraphx == second && !Noted(found, "MIGraphX"), "A core built against another SDK was selected");
   // And to the exact library that SDK loads.
@@ -189,38 +230,71 @@ void TestMigraphx(const fs::path& root) {
   Check(Find(query).migraphx == second, "A core for another MIGraphX version was selected");
 
   // The SDK may be reached through a symlink such as /opt/rocm.
-  fs::create_directory_symlink(sdk, root / "rocm");
+  fs::create_directory_symlink(sdk.root, root / "rocm");
   auto linked = query;
-  linked.migraphx_core = root / "rocm/lib/migraphx/lib" / library;
+  linked.loaded.migraphx_api = root / "rocm/lib/libmigraphx_c.so.3";
+  linked.loaded.migraphx_core = root / "rocm/lib/migraphx/lib" / kCore;
   found = Find(linked);
-  Check(found.migraphx == second && found.migraphx_sdk == sdk, "An SDK reached through a symlink did not match");
+  Check(found.migraphx == second && found.migraphx_sdk == sdk.root, "An SDK reached through a symlink did not match");
 
-  // After the SDK is replaced, the only cores left are for the old one.
-  const auto replaced = Sdk(root / "rocm-7.0.0", library);
-  auto moved = Query(cache);
-  moved.migraphx_core = replaced;
+  // Started through the core's own launcher: the loaded core is already the
+  // private one, while the API library still comes from the SDK. That is the
+  // runtime in use, not a mismatch.
+  auto launched = query;
+  launched.loaded.migraphx_core = second / "lib" / kCore;
+  found = Find(launched);
+  Check(found.migraphx == second && found.migraphx_loaded, "A core loaded through its launcher was not recognised");
+  launched.explicit_migraphx = second.string();
+  found = Find(launched);
+  Check(found.migraphx == second && found.migraphx_loaded, "An explicit core rejected its own launcher");
+
+  // A process whose API library comes from another SDK gets none of these.
+  auto moved = Query(cache, other);
   fs::remove_all(cache / "migraphx-core-r3");
   found = Find(moved);
   Check(
       found.migraphx.empty() && Noted(found, "migraphx-core-r4") && Noted(found, "was skipped"),
-      "A core for a replaced SDK must be skipped and named");
+      "A core for another SDK must be skipped and named");
 
   // An explicit core is validated against the loaded SDK the same way.
-  query.explicit_migraphx = first.string();
-  Check(Find(query).migraphx == first, "The explicit core did not win over a newer cached one");
+  auto explicit_query = query;
+  explicit_query.explicit_migraphx = first.string();
+  Check(Find(explicit_query).migraphx == first, "The explicit core did not win over a newer cached one");
   moved.explicit_migraphx = first.string();
   auto mismatch = hm::gpu::FindAmdRuntime(moved);
   Check(
       !mismatch.ok() && mismatch.status().message().find("HSTREAM_AMD_MIGRAPHX_RUNTIME") != std::string::npos,
       "An explicit core for another SDK must fail and name the variable");
-  query.explicit_migraphx = "relative";
-  Check(!hm::gpu::FindAmdRuntime(query).ok(), "A relative explicit core must be rejected");
+  explicit_query.explicit_migraphx = "relative";
+  Check(!hm::gpu::FindAmdRuntime(explicit_query).ok(), "A relative explicit core must be rejected");
 
   // Both runtimes are selected independently in one pass.
   const auto va = VaRuntime(cache, "gstva-26.04-r1", "1.28.2");
-  query.explicit_migraphx.clear();
   found = Find(query);
   Check(found.va == va && found.migraphx == second && found.notes.empty(), "Both runtimes were not selected together");
+
+  // The SDK is replaced in place by another build of the same version. Its
+  // path and the library's name are unchanged; its contents are not, and a
+  // core built from the old one must not be paired with it.
+  fs::remove_all(cache / "migraphx-core-r4");
+  Write(sdk.core, "a different build of the same version");
+  found = Find(query);
+  Check(
+      found.migraphx.empty() && Noted(found, "has changed since it was built"),
+      "A core must be rejected after its SDK library changes in place");
+  explicit_query.explicit_migraphx = second.string();
+  Check(!hm::gpu::FindAmdRuntime(explicit_query).ok(), "An explicit core for a replaced SDK library must fail");
+  fs::remove(sdk.core);
+  Check(Noted(Find(query), "cannot be read"), "A core whose SDK library is gone must be rejected");
+
+  // A core from before the SDK library was recorded cannot be verified.
+  const auto fresh = MakeSdk(root / "rocm-fresh");
+  const auto legacy = Core(root / "legacy-cache", "migraphx-core-r1", kCore, fresh);
+  Write(legacy / "build-info.txt", "SDK: " + fresh.root.string() + "\n");
+  found = Find(Query(root / "legacy-cache", fresh));
+  Check(
+      found.migraphx.empty() && Noted(found, "does not record the SDK library"),
+      "A core that does not record what it replaces must be rejected");
 }
 } // namespace
 

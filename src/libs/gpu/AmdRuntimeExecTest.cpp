@@ -1,8 +1,11 @@
 // Runs this binary as a child once per scenario. The child selects and applies
 // a runtime and, when that returns, reports the environment it ended up with.
-// A pass that re-executes never returns, so each scenario yields one report.
+// Every process image that enters main() appends a byte to a counter file, so
+// the parent knows how many times the program was executed, not just that it
+// finished.
 #include "hstream/src/libs/gpu/AmdRuntime.h"
 
+#include <glib.h>
 #include <gst/gst.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -19,7 +22,9 @@
 
 namespace {
 namespace fs = std::filesystem;
-constexpr char kActive[] = "HSTREAM_AMD_RUNTIME_ACTIVE";
+constexpr char kMarker[] = "HSTREAM_AMD_RUNTIME_PID";
+constexpr char kCore[] = "libmigraphx.so.2012000";
+constexpr char kSdkCoreContent[] = "the SDK core";
 
 void Check(bool ok, const std::string& message) {
   if (!ok)
@@ -31,17 +36,41 @@ std::string Value(const char* name) {
   return value ? value : "";
 }
 
+void Write(const fs::path& path, const std::string& content) {
+  fs::create_directories(path.parent_path());
+  std::ofstream(path) << content;
+}
+
 std::string GstreamerCore() {
   guint major = 0, minor = 0, micro = 0, nano = 0;
   gst_version(&major, &minor, &micro, &nano);
   return std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(micro);
 }
 
-// "--process" selects the way a program does. "--core" also supplies the
-// MIGraphX core a program linked against MIGraphX would have loaded, which
-// this test binary does not link.
+// What the dynamic loader would map for `name`: the first LD_LIBRARY_PATH
+// entry that has it, else the installed copy. This test binary links neither
+// library, so "--linked" stands in for a program that does.
+fs::path Loaded(const std::string& name, const std::string& installed) {
+  if (installed.empty())
+    return {};
+  if (Value("TEST_LOADER_IGNORES_PATH").empty()) {
+    const auto search = Value("LD_LIBRARY_PATH");
+    for (size_t begin = 0; begin <= search.size() && !search.empty();) {
+      const auto end = std::min(search.find(':', begin), search.size());
+      const auto candidate = fs::path(search.substr(begin, end - begin)) / name;
+      if (fs::is_regular_file(candidate))
+        return candidate;
+      begin = end + 1;
+    }
+  }
+  return installed;
+}
+
+// "--process" selects exactly as a program does. "--linked" supplies what a
+// program that links the VA library and MIGraphX would have loaded.
 int Child(char** argv) {
-  const bool reexecuted = !Value(kActive).empty();
+  if (const auto entries = Value("TEST_ENTRIES"); !entries.empty())
+    std::ofstream(entries, std::ios::app) << 'x';
   std::vector<std::string> notes;
   absl::Status status;
   if (std::strcmp(argv[1], "--process") == 0) {
@@ -53,7 +82,9 @@ int Child(char** argv) {
     query.cache_root = Value("TEST_CACHE_ROOT");
     query.os_version = "test";
     query.gstreamer_core = GstreamerCore();
-    query.migraphx_core = Value("TEST_MIGRAPHX_CORE");
+    query.loaded.gstva = Loaded("libgstva-1.0.so.0", Value("TEST_INSTALLED_GSTVA"));
+    query.loaded.migraphx_api = Value("TEST_MIGRAPHX_API");
+    query.loaded.migraphx_core = Loaded(kCore, Value("TEST_INSTALLED_CORE"));
     auto selection = hm::gpu::FindAmdRuntime(query);
     status = selection.status();
     if (selection.ok()) {
@@ -61,8 +92,8 @@ int Child(char** argv) {
       status = hm::gpu::ApplyAmdRuntime(*selection, argv);
     }
   }
-  std::cout << "ok=" << status.ok() << "\nreexecuted=" << reexecuted << "\nactive=" << Value(kActive)
-            << "\nlibrary=" << Value("LD_LIBRARY_PATH") << "\nplugins=" << Value("GST_PLUGIN_PATH_1_0")
+  std::cout << "ok=" << status.ok() << "\nmarker=" << Value(kMarker) << "\nlibrary=" << Value("LD_LIBRARY_PATH")
+            << "\nplugins=" << Value("GST_PLUGIN_PATH_1_0") << "\nlegacy=" << Value("GST_PLUGIN_PATH")
             << "\nargument=" << argv[2] << "\nnotes=";
   for (const auto& note : notes)
     std::cout << note << "; ";
@@ -73,7 +104,17 @@ int Child(char** argv) {
 using Report = std::map<std::string, std::string>;
 
 // Replaces the environment entirely: nothing inherited can select a runtime.
-Report Run(const std::string& executable, const char* mode, const std::vector<std::string>& environment) {
+// `executions` is how many process images must have entered main().
+Report Run(
+    const std::string& executable,
+    const fs::path& root,
+    const char* mode,
+    std::vector<std::string> environment,
+    int executions,
+    bool ok = true) {
+  const auto entries = root / "entries";
+  fs::remove(entries);
+  environment.push_back("TEST_ENTRIES=" + entries.string());
   std::array<int, 2> output{};
   Check(::pipe(output.data()) == 0, "pipe failed");
   const pid_t child = ::fork();
@@ -101,18 +142,24 @@ Report Run(const std::string& executable, const char* mode, const std::vector<st
   int state = 0;
   Check(::waitpid(child, &state, 0) == child && WIFEXITED(state) && WEXITSTATUS(state) == 0, "child failed: " + text);
   Report report;
-  size_t reports = 0;
   for (size_t begin = 0; begin < text.size();) {
     const auto end = std::min(text.find('\n', begin), text.size());
     const auto line = text.substr(begin, end - begin);
     const auto equals = line.find('=');
     Check(equals != std::string::npos, "malformed report line: " + line);
-    reports += line.compare(0, equals, "ok") == 0;
     report[line.substr(0, equals)] = line.substr(equals + 1);
     begin = end + 1;
   }
-  Check(reports == 1, "expected exactly one report, got " + std::to_string(reports));
+  std::error_code error;
+  const auto entered = fs::file_size(entries, error);
+  Check(!error, "the child never started: " + text);
+  Check(
+      entered == static_cast<uintmax_t>(executions),
+      "expected " + std::to_string(executions) + " executions, saw " + std::to_string(entered) + ": " + text);
+  Check(report["ok"] == (ok ? "1" : "0"), "unexpected status: " + text);
   Check(report["argument"] == "kept argument", "the program arguments were not preserved");
+  // Whatever happened, the marker never reaches this program's own children.
+  Check(report["marker"].empty(), "the re-execution marker was left in the environment");
   return report;
 }
 
@@ -129,135 +176,210 @@ std::string OsVersion() {
   return "";
 }
 
-// Placeholders. The child links neither library and never starts GStreamer.
+// Placeholders: no process in this test maps them.
 fs::path VaRuntime(const fs::path& prefix) {
-  fs::create_directories(prefix / "lib");
-  fs::create_directories(prefix / "plugins");
-  std::ofstream(prefix / "lib/libgstva-1.0.so.0") << "library";
-  std::ofstream(prefix / "plugins/libgstva.so") << "plugin";
-  std::ofstream(prefix / "build-info.txt") << "GStreamer core: " << GstreamerCore() << "\n";
+  Write(prefix / "lib/libgstva-1.0.so.0", "library");
+  Write(prefix / "plugins/libgstva.so", "plugin");
+  Write(prefix / "build-info.txt", "GStreamer core: " + GstreamerCore() + "\n");
   return prefix;
 }
 
-void TestVa(const std::string& executable, const fs::path& root) {
+// A program that links neither library: only the search paths can be judged.
+void TestProcess(const std::string& executable, const fs::path& root) {
   const auto runtime = VaRuntime(root / "runtime");
   const auto library = (runtime / "lib").string(), plugins = (runtime / "plugins").string();
   const auto select = "HSTREAM_AMD_VA_RUNTIME=" + runtime.string();
 
-  auto report = Run(executable, "--process", {select});
-  Check(report["ok"] == "1" && report["reexecuted"] == "1", "a selected runtime must re-execute once");
-  Check(report["active"] == "1", "the re-executed process was not marked");
+  auto report = Run(executable, root, "--process", {select}, 2);
   Check(report["library"] == library && report["plugins"] == plugins, "the runtime is not first on both paths");
 
-  // Existing entries follow the runtime. The legacy plugin variable is
-  // inherited because GStreamer ignores it once the versioned one is set.
-  report = Run(executable, "--process", {select, "LD_LIBRARY_PATH=/opt/a:/opt/b", "GST_PLUGIN_PATH=/legacy"});
-  Check(report["reexecuted"] == "1", "existing search paths must not prevent selection");
+  // Existing entries follow the runtime. The legacy plugin variable is carried
+  // over because GStreamer ignores it once the versioned one is set.
+  report = Run(executable, root, "--process", {select, "LD_LIBRARY_PATH=/opt/a:/opt/b", "GST_PLUGIN_PATH=/legacy"}, 2);
   Check(report["library"] == library + ":/opt/a:/opt/b", "existing library paths were lost or reordered");
-  Check(report["plugins"] == plugins + ":/legacy", "the legacy plugin path was not inherited");
-  report = Run(executable, "--process", {select, "GST_PLUGIN_PATH_1_0=/versioned", "GST_PLUGIN_PATH=/legacy"});
+  Check(report["plugins"] == plugins + ":/legacy", "the legacy plugin path was not carried over");
+  report = Run(executable, root, "--process", {select, "GST_PLUGIN_PATH_1_0=/versioned", "GST_PLUGIN_PATH=/legacy"}, 2);
   Check(report["plugins"] == plugins + ":/versioned", "the versioned plugin path must win over the legacy one");
 
+  // An empty versioned variable is still the one GStreamer reads. A runtime
+  // listed only in the legacy variable is therefore not in effect.
+  report =
+      Run(executable,
+          root,
+          "--process",
+          {select, "LD_LIBRARY_PATH=" + library, "GST_PLUGIN_PATH_1_0=", "GST_PLUGIN_PATH=" + plugins},
+          2);
+  Check(report["plugins"] == plugins, "an empty versioned plugin path must be replaced, not trusted");
+
   // Launched through the runtime's own `run` script: nothing to change.
-  report = Run(
-      executable, "--process", {select, "LD_LIBRARY_PATH=/opt/a:" + library, "GST_PLUGIN_PATH_1_0=" + plugins + ":/x"});
-  Check(report["ok"] == "1" && report["reexecuted"] == "0", "a supplied runtime must not re-execute");
-  Check(report["active"] == "1", "a supplied runtime must still be marked active");
+  report =
+      Run(executable,
+          root,
+          "--process",
+          {select, "LD_LIBRARY_PATH=/opt/a:" + library, "GST_PLUGIN_PATH_1_0=" + plugins + ":/x"},
+          1);
   Check(report["library"] == "/opt/a:" + library, "a supplied runtime's paths must be left as given");
-  // Only one of the two paths supplied is not the runtime's launcher.
-  report = Run(executable, "--process", {select, "LD_LIBRARY_PATH=/opt/a:" + library});
-  Check(report["reexecuted"] == "1" && report["plugins"] == plugins, "a half-supplied runtime must be completed");
-  Check(report["library"] == "/opt/a:" + library, "an entry already present must not be duplicated");
+  // The plugin directory must lead: plugins of one name are taken in order.
+  report =
+      Run(executable,
+          root,
+          "--process",
+          {select, "LD_LIBRARY_PATH=" + library, "GST_PLUGIN_PATH_1_0=/other:" + plugins},
+          2);
+  Check(report["plugins"] == plugins + ":/other", "the runtime's plugins must be moved ahead of other plugins");
+  Check(report["library"] == library, "a library path that needs no change must be left alone");
+
+  // The marker names one process. A child that inherits it, or a program
+  // started later with a different runtime, still selects for itself.
+  report = Run(executable, root, "--process", {select, std::string(kMarker) + "=1"}, 2);
+  Check(report["library"] == library, "an inherited marker suppressed selection");
+  const auto second = VaRuntime(root / "second");
+  report =
+      Run(executable,
+          root,
+          "--process",
+          {"HSTREAM_AMD_VA_RUNTIME=" + second.string(),
+           std::string(kMarker) + "=1",
+           "LD_LIBRARY_PATH=" + library,
+           "GST_PLUGIN_PATH_1_0=" + plugins},
+          2);
+  Check(report["library"] == (second / "lib").string() + ":" + library, "a later explicit runtime was not selected");
+  Check(report["plugins"] == (second / "plugins").string() + ":" + plugins, "a later runtime's plugins did not lead");
 
   // An unusable explicit runtime stops startup and names the variable.
-  report = Run(executable, "--process", {"HSTREAM_AMD_VA_RUNTIME=" + (root / "missing").string()});
-  Check(report["ok"] == "0" && report["reexecuted"] == "0", "an unusable explicit runtime must fail");
+  report = Run(executable, root, "--process", {"HSTREAM_AMD_VA_RUNTIME=" + (root / "missing").string()}, 1, false);
   Check(report["error"].find("HSTREAM_AMD_VA_RUNTIME") != std::string::npos, "the failure must name the variable");
-  Check(report["active"].empty() && report["library"].empty(), "a failed selection must not change the process");
+  Check(report["library"].empty() && report["plugins"].empty(), "a failed selection must not change the process");
 
   // Nothing installed: the installed plugin is used and the caller is told why.
   const auto empty = root / "empty";
   fs::create_directories(empty / "hstream");
-  report = Run(executable, "--process", {"XDG_CACHE_HOME=" + empty.string()});
-  Check(report["ok"] == "1" && report["reexecuted"] == "0" && report["active"].empty(), "no runtime, no change");
-  Check(report["notes"].find("none is installed") != std::string::npos, "the caller must learn why");
-  report = Run(executable, "--process", {});
-  Check(report["ok"] == "1" && report["reexecuted"] == "0" && !report["notes"].empty(), "no cache location");
+  report = Run(executable, root, "--process", {"XDG_CACHE_HOME=" + empty.string()}, 1);
+  Check(report["library"].empty() && report["notes"].find("none is installed") != std::string::npos, "no runtime");
+  report = Run(executable, root, "--process", {}, 1);
+  Check(!report["notes"].empty(), "a missing cache location must be explained");
 
   // The per-user cache, as `make private-amd-gstreamer` lays it out.
   const auto release = OsVersion();
   Check(!release.empty(), "this host's os-release has no VERSION_ID");
   const auto cached = VaRuntime(root / "home/.cache/hstream" / ("gstva-" + release + "-r3"));
-  report = Run(executable, "--process", {"HOME=" + (root / "home").string()});
-  Check(report["reexecuted"] == "1" && report["library"] == (cached / "lib").string(), "the cached runtime was missed");
+  report = Run(executable, root, "--process", {"HOME=" + (root / "home").string()}, 2);
+  Check(report["library"] == (cached / "lib").string(), "the cached runtime was missed");
   const auto xdg = VaRuntime(root / "xdg/hstream" / ("gstva-" + release + "-r1"));
   report =
-      Run(executable, "--process", {"HOME=" + (root / "home").string(), "XDG_CACHE_HOME=" + (root / "xdg").string()});
+      Run(executable,
+          root,
+          "--process",
+          {"HOME=" + (root / "home").string(), "XDG_CACHE_HOME=" + (root / "xdg").string()},
+          2);
   Check(report["library"] == (xdg / "lib").string(), "XDG_CACHE_HOME must win over HOME");
 }
 
-void TestMigraphx(const std::string& executable, const fs::path& root) {
-  const std::string name = "libmigraphx.so.2012000";
+// A program that links both libraries: what the loader mapped is the answer.
+void TestLinked(const std::string& executable, const fs::path& root) {
+  const auto cache = root / "linked-cache";
+  const auto va = VaRuntime(cache / "gstva-test-r1");
+  const auto va_library = (va / "lib").string(), va_plugins = (va / "plugins").string();
+  // The installed VA library, and another directory that also has a copy.
+  const auto installed = root / "usr/lib/libgstva-1.0.so.0";
+  Write(installed, "installed");
+  const auto elsewhere = root / "elsewhere";
+  Write(elsewhere / "libgstva-1.0.so.0", "another copy");
+
   const auto sdk = root / "sdk";
-  fs::create_directories(sdk / "lib/migraphx/lib");
-  std::ofstream(sdk / "lib/migraphx/lib" / name) << "core";
-  const auto loaded = "TEST_MIGRAPHX_CORE=" + (sdk / "lib/migraphx/lib" / name).string();
-  const auto cache = root / "core-cache";
+  Write(sdk / "lib/libmigraphx_c.so.3", "api");
+  Write(sdk / "lib/migraphx/lib" / kCore, kSdkCoreContent);
+  gchar* digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, kSdkCoreContent, -1);
   const auto core = cache / "migraphx-core-r1";
-  fs::create_directories(core / "lib");
-  std::ofstream(core / "lib" / name) << "private core";
-  std::ofstream(core / "build-info.txt") << "SDK: " << sdk.string() << "\n";
-  const auto search = "TEST_CACHE_ROOT=" + cache.string();
+  Write(core / "lib" / kCore, "private core");
+  Write(
+      core / "build-info.txt",
+      "SDK: " + sdk.string() + "\nSDK core: " + (sdk / "lib/migraphx/lib" / kCore).string() +
+          "\nSDK core SHA256: " + digest + "\n");
+  g_free(digest);
   // The order the core's own launcher uses: private core, then the SDK's
   // MIGraphX libraries, then the SDK.
   const auto core_path =
       (core / "lib").string() + ":" + (sdk / "lib/migraphx/lib").string() + ":" + (sdk / "lib").string();
 
-  auto report = Run(executable, "--core", {search, loaded});
-  Check(report["ok"] == "1" && report["reexecuted"] == "1", "a matching private core must re-execute once");
-  Check(report["library"] == core_path, "the private core and its SDK are not first on the library path");
-  Check(report["plugins"].empty(), "a core alone must not invent a plugin path");
+  const std::vector<std::string> base = {"TEST_CACHE_ROOT=" + cache.string()};
+  const auto with = [&base](std::vector<std::string> extra) {
+    extra.insert(extra.begin(), base.begin(), base.end());
+    return extra;
+  };
+  const auto gstva = "TEST_INSTALLED_GSTVA=" + installed.string();
+  const auto api = "TEST_MIGRAPHX_API=" + (sdk / "lib/libmigraphx_c.so.3").string();
+  const auto mgx = "TEST_INSTALLED_CORE=" + (sdk / "lib/migraphx/lib" / kCore).string();
 
-  report = Run(executable, "--core", {search, loaded, "LD_LIBRARY_PATH=/opt/a"});
-  Check(report["library"] == core_path + ":/opt/a", "existing library paths must follow the core");
+  // Both runtimes are applied in one re-execution: VA leads, the core and its
+  // SDK follow, then whatever the caller had.
+  auto report = Run(executable, root, "--linked", with({gstva, api, mgx, "LD_LIBRARY_PATH=/opt/a"}), 2);
+  Check(report["library"] == va_library + ":" + core_path + ":/opt/a", "the combined library path is wrong");
+  Check(report["plugins"] == va_plugins, "the VA plugin path is missing");
 
-  // Launched through the core's own `run` script.
-  report = Run(executable, "--core", {search, loaded, "LD_LIBRARY_PATH=" + core_path + ":/opt/a"});
-  Check(report["reexecuted"] == "0" && report["active"] == "1", "a supplied core must not re-execute");
+  // The runtime is on the path but an earlier directory has its own copy, so
+  // the loader took that one. Being listed is not being chosen.
+  report = Run(
+      executable,
+      root,
+      "--linked",
+      with({gstva, "LD_LIBRARY_PATH=" + elsewhere.string() + ":" + va_library, "GST_PLUGIN_PATH_1_0=" + va_plugins}),
+      2);
+  Check(report["library"] == va_library + ":" + elsewhere.string(), "the runtime was not moved ahead of another copy");
 
-  // Both runtimes: VA leads, the core and its SDK follow, then the caller's.
-  const auto va = VaRuntime(cache / "gstva-test-r1");
-  report = Run(executable, "--core", {search, loaded, "LD_LIBRARY_PATH=/opt/a"});
-  Check(report["reexecuted"] == "1", "both runtimes must be applied in one re-execution");
-  Check(report["library"] == (va / "lib").string() + ":" + core_path + ":/opt/a", "the combined library path is wrong");
-  Check(report["plugins"] == (va / "plugins").string(), "the VA plugin path is missing");
+  // Launched through both launchers, in either order: nothing to change.
+  report = Run(
+      executable,
+      root,
+      "--linked",
+      with({gstva, api, mgx, "LD_LIBRARY_PATH=" + core_path + ":" + va_library, "GST_PLUGIN_PATH_1_0=" + va_plugins}),
+      1);
+  Check(report["library"] == core_path + ":" + va_library, "launcher-supplied paths must be left as given");
   // One launcher used, the other not: complete it without disturbing the first.
-  report = Run(executable, "--core", {search, loaded, "LD_LIBRARY_PATH=" + core_path});
-  Check(
-      report["reexecuted"] == "1" && report["library"] == (va / "lib").string() + ":" + core_path,
-      "a supplied core must be kept while the VA runtime is added");
+  report = Run(executable, root, "--linked", with({gstva, api, mgx, "LD_LIBRARY_PATH=" + core_path}), 2);
+  Check(report["library"] == va_library + ":" + core_path, "a supplied core must be kept while VA is added");
 
-  // A program that does not load MIGraphX never gets a core.
-  report = Run(executable, "--core", {search});
-  Check(report["library"] == (va / "lib").string(), "a program without MIGraphX was given a core");
-
-  // An explicit core for another SDK stops startup and names the variable.
-  fs::create_directories(root / "other/lib/migraphx/lib");
-  std::ofstream(root / "other/lib/migraphx/lib" / name) << "core";
+  // An explicit core, started through that core's own launcher. The loaded
+  // core is already the private one; that must not read as a mismatch.
   report =
       Run(executable,
-          "--core",
-          {search,
-           "TEST_MIGRAPHX_CORE=" + (root / "other/lib/migraphx/lib" / name).string(),
-           "HSTREAM_AMD_MIGRAPHX_RUNTIME=" + core.string()});
-  Check(report["ok"] == "0" && report["reexecuted"] == "0", "a core for another SDK must fail");
+          root,
+          "--linked",
+          with({api, mgx, "HSTREAM_AMD_MIGRAPHX_RUNTIME=" + core.string(), "LD_LIBRARY_PATH=" + core_path}),
+          2);
+  Check(report["library"] == va_library + ":" + core_path, "an explicit core rejected its own launcher");
+
+  // A program that does not load MIGraphX never gets a core.
+  report = Run(executable, root, "--linked", with({gstva}), 2);
+  Check(report["library"] == va_library, "a program without MIGraphX was given a core");
+
+  // The paths were put first and the loader still chose something else, as a
+  // DT_RPATH or a setuid loader would cause. Say so instead of running on.
+  report = Run(executable, root, "--linked", with({gstva, "TEST_LOADER_IGNORES_PATH=1"}), 2, false);
+  Check(report["error"].find("still did not get the VA library") != std::string::npos, "a lost runtime must be named");
+  report = Run(executable, root, "--linked", with({api, mgx, "TEST_LOADER_IGNORES_PATH=1"}), 2, false);
+  Check(report["error"].find("the MIGraphX core") != std::string::npos, "a lost core must be named");
+
+  // An explicit core for another SDK stops startup and names the variable.
+  Write(root / "other/lib/libmigraphx_c.so.3", "api");
+  Write(root / "other/lib/migraphx/lib" / kCore, kSdkCoreContent);
+  report =
+      Run(executable,
+          root,
+          "--linked",
+          with(
+              {"TEST_MIGRAPHX_API=" + (root / "other/lib/libmigraphx_c.so.3").string(),
+               "TEST_INSTALLED_CORE=" + (root / "other/lib/migraphx/lib" / kCore).string(),
+               "HSTREAM_AMD_MIGRAPHX_RUNTIME=" + core.string()}),
+          1,
+          false);
   Check(report["error"].find("HSTREAM_AMD_MIGRAPHX_RUNTIME") != std::string::npos, "the failure must name it");
   Check(report["library"].empty(), "a failed selection must not change the process");
 }
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc == 3 && (std::strcmp(argv[1], "--process") == 0 || std::strcmp(argv[1], "--core") == 0))
+  if (argc == 3 && (std::strcmp(argv[1], "--process") == 0 || std::strcmp(argv[1], "--linked") == 0))
     return Child(argv);
   char directory[] = "/tmp/hstream-amd-runtime-exec-XXXXXX";
   if (!::mkdtemp(directory)) {
@@ -270,8 +392,8 @@ int main(int argc, char** argv) {
     std::error_code error;
     const auto executable = fs::read_symlink("/proc/self/exe", error).string();
     Check(!error, "cannot resolve the test executable");
-    TestVa(executable, root);
-    TestMigraphx(executable, root);
+    TestProcess(executable, root);
+    TestLinked(executable, root);
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     result = 1;

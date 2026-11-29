@@ -21,7 +21,10 @@ namespace fs = std::filesystem;
 
 constexpr char kExplicitVa[] = "HSTREAM_AMD_VA_RUNTIME";
 constexpr char kExplicitMigraphx[] = "HSTREAM_AMD_MIGRAPHX_RUNTIME";
-constexpr char kActive[] = "HSTREAM_AMD_RUNTIME_ACTIVE";
+// Holds the ID of the process that re-executed itself. A child inherits the
+// variable but not the ID, so it selects for itself instead of being mistaken
+// for the re-executed process.
+constexpr char kReexecuted[] = "HSTREAM_AMD_RUNTIME_PID";
 
 bool IsFile(const fs::path& path) {
   std::error_code error;
@@ -38,6 +41,43 @@ std::optional<std::string> BuildInfo(const fs::path& prefix, const std::string& 
   return std::nullopt;
 }
 
+// `file` resolves to an entry directly in `directory`.
+bool InDirectory(const fs::path& file, const fs::path& directory) {
+  std::error_code error;
+  const auto resolved = fs::weakly_canonical(file, error);
+  if (error)
+    return false;
+  const auto parent = fs::weakly_canonical(directory, error);
+  return !error && resolved.parent_path() == parent;
+}
+
+// `file` resolves to somewhere below `root`.
+bool Below(const fs::path& file, const fs::path& root) {
+  std::error_code error;
+  const auto resolved = fs::weakly_canonical(file, error);
+  if (error)
+    return false;
+  const auto base = fs::weakly_canonical(root, error);
+  if (error)
+    return false;
+  const auto relative = resolved.lexically_relative(base);
+  return !relative.empty() && relative.native().rfind("..", 0) != 0;
+}
+
+// Lower-case hexadecimal SHA-256 of the file, or empty when it cannot be read.
+std::string Sha256(const fs::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input)
+    return "";
+  GChecksum* checksum = g_checksum_new(G_CHECKSUM_SHA256);
+  std::string buffer(1 << 20, '\0');
+  while (input.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) || input.gcount() > 0)
+    g_checksum_update(checksum, reinterpret_cast<const guchar*>(buffer.data()), input.gcount());
+  std::string digest = input.bad() ? "" : g_checksum_get_string(checksum);
+  g_checksum_free(checksum);
+  return digest;
+}
+
 // Empty when the prefix is usable, otherwise what is wrong with it.
 std::string UnusableVa(const fs::path& prefix, const AmdRuntimeQuery& query) {
   if (!IsFile(prefix / "lib/libgstva-1.0.so.0"))
@@ -51,24 +91,30 @@ std::string UnusableVa(const fs::path& prefix, const AmdRuntimeQuery& query) {
 }
 
 // The private core replaces one library of one SDK. It is usable only beside
-// the SDK it was built against, and only if it is the library that SDK loads.
+// the SDK it was built against, only as the library that SDK loads, and only
+// while the SDK library it replaces is still the one it was built from.
 std::string UnusableMigraphx(const fs::path& prefix, const AmdRuntimeQuery& query, fs::path* sdk) {
-  const auto library = query.migraphx_core.filename();
+  const auto library = query.loaded.migraphx_core.filename();
   if (!IsFile(prefix / "lib" / library))
     return "it has no lib/" + library.string();
   const auto built = BuildInfo(prefix, "SDK: ");
   if (!built || built->empty())
     return "its build-info.txt does not name an SDK";
+  // The API library always comes from the SDK, whichever core is loaded.
+  if (!Below(query.loaded.migraphx_api, *built))
+    return "it was built against " + *built + ", not the SDK that provides " + query.loaded.migraphx_api.string();
+  const auto replaced = BuildInfo(prefix, "SDK core: ");
+  const auto recorded = BuildInfo(prefix, "SDK core SHA256: ");
+  if (!replaced || replaced->empty() || !recorded || recorded->empty())
+    return "its build-info.txt does not record the SDK library it replaces";
+  const auto current = Sha256(*replaced);
+  if (current.empty())
+    return "the SDK library it replaces, " + *replaced + ", cannot be read";
+  if (current != *recorded)
+    return "the SDK library it replaces, " + *replaced + ", has changed since it was built";
   std::error_code error;
-  const auto built_sdk = fs::weakly_canonical(*built, error);
-  const auto loaded = error ? fs::path() : fs::weakly_canonical(query.migraphx_core, error);
-  if (error)
-    return "its SDK cannot be resolved";
-  const auto relative = loaded.lexically_relative(built_sdk);
-  if (relative.empty() || relative.native().rfind("..", 0) == 0)
-    return "it was built against " + built_sdk.string() + ", not the SDK that provides " + loaded.string();
-  *sdk = built_sdk;
-  return "";
+  *sdk = fs::weakly_canonical(*built, error);
+  return error ? "its SDK cannot be resolved" : "";
 }
 
 // The revision N of "<stem><N>", or nothing for any other name.
@@ -117,23 +163,43 @@ absl::Status ExplicitError(const char* variable, const std::string& value, const
   return absl::FailedPreconditionError(std::string(variable) + " names an unusable runtime, " + value + ": " + problem);
 }
 
-std::string Environment(const char* name) {
+// Unset and empty differ: GStreamer reads an empty GST_PLUGIN_PATH_1_0 as its
+// plugin path and then ignores GST_PLUGIN_PATH.
+std::optional<std::string> Variable(const char* name) {
   const char* value = std::getenv(name);
-  return value ? value : "";
+  return value ? std::optional<std::string>(value) : std::nullopt;
 }
 
-bool Contains(const std::string& search_path, const std::string& directory) {
+std::vector<std::string> Split(const std::string& search_path) {
+  std::vector<std::string> entries;
+  if (search_path.empty())
+    return entries;
   for (size_t begin = 0; begin <= search_path.size();) {
     const auto end = std::min(search_path.find(':', begin), search_path.size());
-    if (search_path.compare(begin, end - begin, directory) == 0)
-      return true;
+    entries.push_back(search_path.substr(begin, end - begin));
     begin = end + 1;
   }
-  return false;
+  return entries;
 }
 
-std::string Prepended(const std::string& directory, const std::string& search_path) {
-  return search_path.empty() ? directory : directory + ":" + search_path;
+bool Contains(const std::vector<std::string>& entries, const std::string& directory) {
+  return std::find(entries.begin(), entries.end(), directory) != entries.end();
+}
+
+// `front`, then every other entry in its original order.
+std::string MovedToFront(const std::vector<std::string>& front, const std::vector<std::string>& entries) {
+  std::string joined;
+  auto append = [&joined](const std::string& entry) {
+    if (!joined.empty())
+      joined += ':';
+    joined += entry;
+  };
+  for (const auto& entry : front)
+    append(entry);
+  for (const auto& entry : entries)
+    if (!Contains(front, entry))
+      append(entry);
+  return joined;
 }
 
 std::string OsVersion() {
@@ -152,39 +218,38 @@ std::string OsVersion() {
 }
 
 fs::path CacheRoot() {
-  if (const auto cache = Environment("XDG_CACHE_HOME"); !cache.empty())
-    return fs::path(cache) / "hstream";
-  if (const auto home = Environment("HOME"); !home.empty())
-    return fs::path(home) / ".cache" / "hstream";
+  if (const auto cache = Variable("XDG_CACHE_HOME"); cache && !cache->empty())
+    return fs::path(*cache) / "hstream";
+  if (const auto home = Variable("HOME"); home && !home->empty())
+    return fs::path(*home) / ".cache" / "hstream";
   return {};
-}
-
-// The path of the already loaded shared object whose file name starts with
-// `stem`, or empty. A program that links MIGraphX has its core mapped before
-// main() runs.
-fs::path LoadedLibrary(const char* stem) {
-  struct Search {
-    const char* stem;
-    fs::path path;
-  } search{stem, {}};
-  ::dl_iterate_phdr(
-      +[](struct dl_phdr_info* info, size_t, void* data) {
-        auto* search = static_cast<Search*>(data);
-        if (!info->dlpi_name || !*info->dlpi_name)
-          return 0;
-        const fs::path path(info->dlpi_name);
-        if (path.filename().string().rfind(search->stem, 0) != 0)
-          return 0;
-        search->path = path;
-        return 1;
-      },
-      &search);
-  return search.path;
 }
 } // namespace
 
+AmdLoadedLibraries LoadedAmdLibraries() {
+  AmdLoadedLibraries loaded;
+  ::dl_iterate_phdr(
+      +[](struct dl_phdr_info* info, size_t, void* data) {
+        auto* loaded = static_cast<AmdLoadedLibraries*>(data);
+        if (!info->dlpi_name || !*info->dlpi_name)
+          return 0;
+        const fs::path path(info->dlpi_name);
+        const auto name = path.filename().string();
+        if (name.rfind("libgstva-1.0.so", 0) == 0)
+          loaded->gstva = path;
+        else if (name.rfind("libmigraphx_c.so", 0) == 0)
+          loaded->migraphx_api = path;
+        else if (name.rfind("libmigraphx.so.", 0) == 0)
+          loaded->migraphx_core = path;
+        return 0;
+      },
+      &loaded);
+  return loaded;
+}
+
 absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query) {
   AmdRuntimeSelection selection;
+  selection.va_linked = !query.loaded.gstva.empty();
 
   if (!query.explicit_va.empty()) {
     const fs::path prefix(query.explicit_va);
@@ -209,10 +274,12 @@ absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query)
                ? "none is installed for release " + query.os_version + " under " + query.cache_root.string()
                : found.rejected));
   }
+  selection.va_loaded =
+      selection.va_linked && !selection.va.empty() && InDirectory(query.loaded.gstva, selection.va / "lib");
 
   // A program that does not load MIGraphX has no core to replace, whatever
   // the environment says.
-  if (query.migraphx_core.empty())
+  if (query.loaded.migraphx_core.empty() || query.loaded.migraphx_api.empty())
     return selection;
   if (!query.explicit_migraphx.empty()) {
     const fs::path prefix(query.explicit_migraphx);
@@ -236,72 +303,84 @@ absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query)
     else if (!found.rejected.empty())
       selection.notes.push_back("no private MIGraphX core: " + found.rejected);
   }
+  selection.migraphx_loaded =
+      !selection.migraphx.empty() && InDirectory(query.loaded.migraphx_core, selection.migraphx / "lib");
   return selection;
 }
 
 absl::Status ApplyAmdRuntime(const AmdRuntimeSelection& selection, char** argv) {
-  // Set by the first pass. The loader has already chosen the libraries.
-  if (!Environment(kActive).empty())
-    return absl::OkStatus();
-  if (selection.va.empty() && selection.migraphx.empty())
-    return absl::OkStatus();
+  const std::string self = std::to_string(static_cast<long>(::getpid()));
+  const auto marker = Variable(kReexecuted);
+  const bool reexecuted = marker && *marker == self;
+  // Whoever it named, it must not reach this process's children.
+  if (marker)
+    ::unsetenv(kReexecuted);
 
-  auto library_path = Environment("LD_LIBRARY_PATH");
-  // GStreamer prefers the versioned variable; inherit the legacy one once.
-  const auto versioned = Environment("GST_PLUGIN_PATH_1_0");
-  auto plugin_path = versioned.empty() ? Environment("GST_PLUGIN_PATH") : versioned;
-  // A caller that launched through a runtime's own `run` script chose those
-  // libraries before this process started.
-  bool supplied = true;
-  // Later entries are prepended first, so the VA runtime ends up leading.
-  if (!selection.migraphx.empty()) {
-    const auto core = (selection.migraphx / "lib").string();
-    if (!Contains(library_path, core)) {
-      supplied = false;
-      // The SDK's own libraries follow the private core, as in its launcher:
-      // the core loads the SDK's GPU module and API libraries by name.
-      library_path = Prepended((selection.migraphx_sdk / "lib").string(), library_path);
-      library_path = Prepended((selection.migraphx_sdk / "lib/migraphx/lib").string(), library_path);
-      library_path = Prepended(core, library_path);
-    }
-  }
+  const auto library_path = Split(Variable("LD_LIBRARY_PATH").value_or(""));
+  // GStreamer reads the versioned variable when it is set, even to nothing,
+  // and the legacy one only otherwise.
+  const auto versioned = Variable("GST_PLUGIN_PATH_1_0");
+  const auto plugin_path = Split(versioned ? *versioned : Variable("GST_PLUGIN_PATH").value_or(""));
+
+  std::vector<std::string> front;
+  std::string lost;
+  bool plugins_first = true;
   if (!selection.va.empty()) {
     const auto library = (selection.va / "lib").string(), plugins = (selection.va / "plugins").string();
-    if (!Contains(library_path, library) || !Contains(plugin_path, plugins)) {
-      supplied = false;
-      if (!Contains(library_path, library))
-        library_path = Prepended(library, library_path);
-      if (!Contains(plugin_path, plugins))
-        plugin_path = Prepended(plugins, plugin_path);
+    // What the loader mapped is the answer when the program links the
+    // library. A directory later on the path loses to an earlier copy.
+    const bool chosen = selection.va_linked ? selection.va_loaded : Contains(library_path, library);
+    if (!chosen) {
+      front.push_back(library);
+      lost += " the VA library";
     }
+    // Plugins of the same name are taken in path order.
+    plugins_first = !plugin_path.empty() && plugin_path.front() == plugins;
   }
-  if (::setenv(kActive, "1", 1) != 0)
-    return absl::InternalError(std::string("Cannot record the active AMD runtime: ") + std::strerror(errno));
-  if (supplied)
+  if (!selection.migraphx.empty() && !selection.migraphx_loaded) {
+    // The SDK's own libraries follow the private core, as in its launcher:
+    // the core loads the SDK's GPU module and API libraries by name.
+    front.push_back((selection.migraphx / "lib").string());
+    front.push_back((selection.migraphx_sdk / "lib/migraphx/lib").string());
+    front.push_back((selection.migraphx_sdk / "lib").string());
+    lost += " the MIGraphX core";
+  }
+  if (front.empty() && plugins_first)
     return absl::OkStatus();
+  if (reexecuted)
+    return absl::FailedPreconditionError(
+        "The private AMD runtime was put first on the search paths, but the process still did not get" +
+        (lost.empty() ? std::string(" its plugin path") : lost) +
+        ". LD_LIBRARY_PATH or GST_PLUGIN_PATH_1_0 is being overridden for this program.");
 
-  if (::setenv("LD_LIBRARY_PATH", library_path.c_str(), 1) != 0 ||
-      (!selection.va.empty() && ::setenv("GST_PLUGIN_PATH_1_0", plugin_path.c_str(), 1) != 0))
+  if (::setenv(kReexecuted, self.c_str(), 1) != 0)
+    return absl::InternalError(std::string("Cannot mark the re-executed process: ") + std::strerror(errno));
+  bool failed = !front.empty() && ::setenv("LD_LIBRARY_PATH", MovedToFront(front, library_path).c_str(), 1) != 0;
+  if (!selection.va.empty())
+    failed = failed ||
+        ::setenv("GST_PLUGIN_PATH_1_0", MovedToFront({(selection.va / "plugins").string()}, plugin_path).c_str(), 1) !=
+            0;
+  if (failed)
     return absl::InternalError(std::string("Cannot select the private AMD runtime: ") + std::strerror(errno));
   // /proc/self/exe is the running binary even when argv[0] is a bare name.
   // argv is passed through so runfiles and usage text keep their program name.
   ::execv("/proc/self/exe", argv);
-  return absl::InternalError(std::string("Cannot re-execute with the private AMD runtime: ") + std::strerror(errno));
+  const auto error = errno;
+  ::unsetenv(kReexecuted);
+  return absl::InternalError(std::string("Cannot re-execute with the private AMD runtime: ") + std::strerror(error));
 }
 
 absl::Status UseAmdRuntime(char** argv, std::vector<std::string>* notes) {
   notes->clear();
-  if (!Environment(kActive).empty())
-    return absl::OkStatus();
   guint major = 0, minor = 0, micro = 0, nano = 0;
   gst_version(&major, &minor, &micro, &nano);
   AmdRuntimeQuery query;
-  query.explicit_va = Environment(kExplicitVa);
-  query.explicit_migraphx = Environment(kExplicitMigraphx);
+  query.explicit_va = Variable(kExplicitVa).value_or("");
+  query.explicit_migraphx = Variable(kExplicitMigraphx).value_or("");
   query.cache_root = CacheRoot();
   query.os_version = OsVersion();
   query.gstreamer_core = std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(micro);
-  query.migraphx_core = LoadedLibrary("libmigraphx.so.");
+  query.loaded = LoadedAmdLibraries();
   auto selection = FindAmdRuntime(query);
   if (!selection.ok())
     return selection.status();
