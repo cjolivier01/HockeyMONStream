@@ -26,6 +26,8 @@ Each `run-<timestamp>-<component>-<random>` directory contains:
 The root is shared by UI and CLI. On startup, retention keeps the 24 most recent
 inactive owned sessions plus the current session and all active sessions. It
 never prunes an active session or a directory without the owned format marker.
+One start removes at most 64 older sessions, newest first, so a backlog is
+cleared over several starts instead of stalling one.
 Session directories are mode 0700 and report files 0600. Logs can include local
 paths, media URIs and values already present in application output; inspect
 reports before sharing them. The collector does not dump the environment or

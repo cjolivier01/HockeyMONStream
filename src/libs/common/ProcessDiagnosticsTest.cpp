@@ -258,6 +258,23 @@ int main(int argc, char** argv) {
     require(fs::exists(active_run / "process.txt"), "active session pruned");
     kill(active, SIGTERM);
     wait(active);
+    // A backlog, as a home on which pruning did not work would have: sessions
+    // accumulate while the retention lock is held elsewhere. Each later start
+    // removes a bounded number, newest of the stale first, until 24 remain.
+    const auto backlog = root / "backlog";
+    fs::create_directory(backlog);
+    const int busy = open((backlog / ".retention-lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    require(busy >= 0 && flock(busy, LOCK_EX) == 0, "test retention lock failed");
+    for (int i = 0; i < 98; ++i)
+      require(wait(spawn(argv[0], "normal", backlog)) == 0, "backlog probe failed");
+    require(sessions(backlog).size() == 98, "a busy retention lock must skip pruning");
+    close(busy);
+    require(wait(spawn(argv[0], "normal", backlog)) == 0, "backlog probe failed");
+    // 98 finished and this one: 64 of the 74 stale ones go.
+    require(sessions(backlog).size() == 35, "one start must prune a bounded part of a backlog");
+    require(wait(spawn(argv[0], "normal", backlog)) == 0, "backlog probe failed");
+    // 35 finished and this one: the last 11 stale ones go.
+    require(sessions(backlog).size() == 25, "a later start must finish pruning the backlog");
     fs::remove_all(root);
     std::cout << "Process diagnostics tests passed\n";
     return 0;

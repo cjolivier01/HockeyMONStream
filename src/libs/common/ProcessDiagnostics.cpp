@@ -39,6 +39,9 @@ constexpr size_t kBreadcrumbLimit = 64 * 1024;
 constexpr size_t kCrashLimit = 64 * 1024;
 constexpr size_t kMapLimit = 1024 * 1024;
 constexpr size_t kRetainedSessions = 24;
+// A backlog is cleared over several starts, so that none of them pays for all
+// of it: removing a session directory on a network home takes about 20 ms.
+constexpr size_t kPrunedPerStart = 64;
 constexpr char kOwner[] = "hstream-process-diagnostics-v1\n";
 struct Record {
   std::array<char, 4352> text{};
@@ -281,6 +284,7 @@ void retain_recent(const fs::path& root) {
     return a.path().filename() > b.path().filename();
   });
   size_t finished = 0;
+  size_t pruned = 0;
   for (const auto& entry : entries) {
     // Read-write, although only the marker is read: where flock is emulated
     // with byte-range locks, as on NFS, an exclusive lock needs write access.
@@ -301,6 +305,9 @@ void retain_recent(const fs::path& root) {
     if (prune) {
       std::error_code ignored;
       fs::remove_all(entry.path(), ignored);
+      // Newest first, so what is left for a later start is the oldest.
+      if (++pruned == kPrunedPerStart)
+        break;
     }
   }
 }
