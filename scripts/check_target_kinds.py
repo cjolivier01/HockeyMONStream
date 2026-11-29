@@ -20,21 +20,27 @@ to the tags:
 
 It exits 1 when one of these does not hold and 2 when Bazel could not answer.
 
-One reason besides the backend is allowed for: a rule that names, in
-`target_compatible_with`, a CPU or an operating system other than this
-host's is left out of every build here, whatever its tag. The Jetson's EGL
-test is one. The platform is taken to be the host's, so this is for native
-builds. Aliases and test suites are not held to any of it: an alias is its
-target, and a suite is its tests.
+One reason besides the backend is allowed for: a rule left out by a
+constraint of its own that is not the backend's. The Jetson's EGL test names
+the aarch64 CPU; a preview test selects on x86-64. For each rule that is left
+out without the other backend's tag, Bazel is asked two more things: what its
+`target_compatible_with` came to in this configuration, and how it is written.
+The rule is excused when what it came to holds `@platforms//:incompatible`, or
+a CPU or operating system other than this host's, and no `select` on the
+backend put it there. A rule left out only through what it depends on is never
+excused. The platform is taken to be the host's, so a constraint that names a
+CPU or a system is read rightly in native builds only. Aliases and test suites
+are not held to any of it: an alias is its target, and a suite is its tests.
 """
 
 import argparse
+import json
 import platform
+import re
 import shlex
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree
 
 TAGS = {"nvidia": "nvidia-only", "amd": "amd-only"}
 # Which backend's own targets each configuration leaves out.
@@ -44,7 +50,13 @@ UNHELD = ("alias", "test_suite")
 TAGGED = '(\\[| ){tag}(,|\\])'
 # A constraint on the CPU or the operating system, by its label.
 PLATFORM = "@platforms//(cpu|os):"
+INCOMPATIBLE = "@platforms//:incompatible"
+DEFAULT = "//conditions:default"
+# What bazel/backend.bzl selects on, by the end of its label: true in a ROCm configuration.
+BACKEND = ":use_hip"
 MACHINES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
+# With --keep_going Bazel says 1 when it could not configure everything and has answered for the rest.
+ANSWERED_IN_PART = 1
 FORMAT = """def format(target):
     options = build_options(target)
     state = "incompatible" if "IncompatiblePlatformProvider" in providers(target) else "compatible"
@@ -58,13 +70,36 @@ def local(label):
     return label if label.startswith("//") else None
 
 
-def elsewhere(constraints, cpu, system):
-    """The rules whose own constraints leave them out on this CPU and operating system.
+def by_the_backend(written, configuration):
+    """Whether a `select` on the backend puts `@platforms//:incompatible` into a rule's constraints here.
 
-    `constraints` maps a rule to the labels in its `target_compatible_with`.
+    `written` is the attribute as Bazel lists it unresolved: one dictionary of
+    condition to labels for each `select`, a plain list among them being one
+    with the default condition alone. None when a `select` names the backend
+    among other conditions, which this does not try to read.
     """
+    for conditions in written:
+        named = [condition for condition in conditions if condition.endswith(BACKEND)]
+        if not named:
+            continue
+        if len(named) > 1 or set(conditions) - set(named) - {DEFAULT}:
+            return None
+        chosen = conditions[named[0]] if configuration == "rocm" else conditions.get(DEFAULT, [])
+        if INCOMPATIBLE in chosen:
+            return True
+    return False
+
+
+def left_out_by_itself(selected, written, configuration, cpu, system):
+    """Whether a rule's own constraints, and not the backend's, leave it out of this configuration on this host.
+
+    `selected` is what its `target_compatible_with` came to in the configuration.
+    """
+    if by_the_backend(written, configuration) is not False:
+        # The backend leaves it out, or may: that takes the tag.
+        return False
     here = {f"@platforms//cpu:{cpu}", f"@platforms//os:{system}"}
-    return {rule for rule, labels in constraints.items() if any(label.startswith(("@platforms//cpu:", "@platforms//os:")) and label not in here for label in labels)}
+    return any(label == INCOMPATIBLE or (re.match(PLATFORM, label) and label not in here) for label in selected)
 
 
 def problems(configuration, kinds, tagged, asked, reached=(), excluded=frozenset()):
@@ -75,7 +110,7 @@ def problems(configuration, kinds, tagged, asked, reached=(), excluded=frozenset
     rules in the configuration asked for: (label, "compatible" or
     "incompatible"). `reached` is every label the build reaches that is
     configured for CUDA beside the configuration asked for. `excluded` are the
-    rules their own CPU or operating system leaves out here.
+    rules their own constraints leave out here.
     """
     found = []
     held = {label for label, kind in kinds.items() if kind not in UNHELD}
@@ -107,15 +142,52 @@ def problems(configuration, kinds, tagged, asked, reached=(), excluded=frozenset
     return found
 
 
+def counted(configuration, kinds, tagged, asked, excluded=frozenset()):
+    """How many rules the build has, leaves out for the other backend, and leaves out for a constraint of their own."""
+    held = {label for label, kind in kinds.items() if kind not in UNHELD}
+    built = {label for label, state in asked if state == "compatible"} & held
+    left_out = {label for label, state in asked if state == "incompatible"} & held
+    for_the_backend = left_out & tagged[LEFT_OUT[configuration]]
+    return len(held), len(built), len(for_the_backend), len((left_out - for_the_backend) & set(excluded))
+
+
 def answer(command, partial=False):
-    """What a Bazel command prints, by line. `partial` takes what a command that failed printed all the same."""
+    """What a Bazel command prints, by line. `partial` takes what a command printed that could answer only in part."""
     done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if done.returncode and not (partial and done.stdout.strip()):
+    if done.returncode and not (partial and done.returncode == ANSWERED_IN_PART and done.stdout.strip()):
         # Not a problem with the tags: the check could not be made.
-        sys.stderr.write(done.stderr)
-        print(f"{' '.join(command)} failed (exit {done.returncode})", file=sys.stderr)
-        sys.exit(2)
+        unanswered(f"{' '.join(command)} failed (exit {done.returncode})", done.stderr)
     return [line for line in done.stdout.splitlines() if line], done.stderr
+
+
+def unanswered(why, said=""):
+    sys.stderr.write(said)
+    print(why, file=sys.stderr)
+    sys.exit(2)
+
+
+def constraints_of(bazel, flags, labels):
+    """For each of these rules: what `target_compatible_with` came to in the configuration, and how it is written."""
+    listed = " ".join(labels)
+    configured, _ = answer(bazel + ["cquery", *flags, f"config(set({listed}), target)", "--output=jsonproto"])
+    selected = {}
+    for result in json.loads("\n".join(configured)).get("results", []):
+        rule = result.get("target", {}).get("rule", {})
+        selected[local(rule.get("name", ""))] = [label for attribute in rule.get("attribute", []) if attribute.get("name") == "target_compatible_with" for label in attribute.get("stringListValue", [])]
+    written = {}
+    for line in answer(bazel + ["query", f"set({listed})", "--output=streamed_jsonproto", "--noproto:flatten_selects"])[0]:
+        rule = json.loads(line).get("rule", {})
+        # Only an attribute with a select in it has a list of them; a plain list has nothing for the backend to choose.
+        written[local(rule.get("name", ""))] = [
+            {entry.get("label", ""): entry.get("stringListValue", []) for entry in element.get("entries", [])}
+            for attribute in rule.get("attribute", [])
+            if attribute.get("name") == "target_compatible_with"
+            for element in attribute.get("selectorList", {}).get("elements", [])
+        ]
+    missing = sorted(label for label in labels if label not in selected or label not in written)
+    if missing:
+        unanswered(f"Bazel did not say what constrains {', '.join(missing)}")
+    return selected, written
 
 
 def main():
@@ -129,9 +201,6 @@ def main():
         kind, _, label = line.split(" ", 2)
         kinds[label] = kind
     tagged = {name: set(answer(bazel + ["query", f'attr(tags, "{TAGGED.format(tag=tag)}", //...)'])[0]) for name, tag in TAGS.items()}
-    listed = "\n".join(answer(bazel + ["query", f'attr(target_compatible_with, "{PLATFORM}", //...)', "--output=xml"])[0])
-    constraints = {rule.get("name"): [item.get("value") for item in rule.findall("./list[@name='target_compatible_with']/label")] for rule in xml.etree.ElementTree.fromstring(listed).iter("rule")}
-    excluded = elsewhere(constraints, MACHINES.get(platform.machine().lower(), platform.machine().lower()), platform.system().lower())
     with tempfile.NamedTemporaryFile("w", suffix=".cquery") as layout:
         layout.write(FORMAT)
         layout.flush()
@@ -143,16 +212,32 @@ def main():
         # configured on the way.
         closure, _ = answer(bazel + ["cquery", *flags, "deps(config(//..., target))", "--keep_going", *shape], partial=True)
     asked = [(local(label), state) for label, state, _ in (line.split(" ") for line in rules) if local(label)]
-    reached = [local(label) or label for label, _, how in (line.split(" ") for line in closure) if how == "for-cuda"]
+    closure = [line.split(" ") for line in closure]
+    # What the build reaches holds the rules it started from. An answer that lacks one was cut short.
+    cut_short = {label for label, _ in asked} - {local(label) for label, _, _ in closure}
+    if cut_short:
+        unanswered(f"what the build reaches lacks {len(cut_short)} of its own rules, {sorted(cut_short)[0]} among them: Bazel's answer was cut short")
+    reached = [local(label) or label for label, _, how in closure if how == "for-cuda"]
+    # The rules left out without the other backend's tag: is each left out by a constraint of its own?
+    held = {label for label, kind in kinds.items() if kind not in UNHELD}
+    unexplained = sorted(({label for label, state in asked if state == "incompatible"} & held) - tagged[LEFT_OUT[arguments.configuration]])
+    excluded = set()
+    if unexplained:
+        selected, written = constraints_of(bazel, flags, unexplained)
+        machine = platform.machine().lower()
+        excluded = {label for label in unexplained if left_out_by_itself(selected[label], written[label], arguments.configuration, MACHINES.get(machine, machine), platform.system().lower())}
     found = problems(arguments.configuration, kinds, tagged, asked, reached, excluded)
     if found:
         # What Bazel said while configuring is only of interest when something is wrong.
         sys.stderr.write(said)
     for problem in found:
         print(problem)
-    held = [label for label, kind in kinds.items() if kind not in UNHELD]
-    left_out = len(tagged[LEFT_OUT[arguments.configuration]] & set(held))
-    print(f"{len(held)} rules: a {arguments.configuration} build has {len(held) - left_out} of them and leaves out {left_out}; {len(found)} problems", file=sys.stderr)
+    total, built, for_the_backend, for_itself = counted(arguments.configuration, kinds, tagged, asked, excluded)
+    print(
+        f"{total} rules: a {arguments.configuration} build has {built} of them, leaves out {for_the_backend} as {TAGS[LEFT_OUT[arguments.configuration]]}"
+        f" and {for_itself} by a constraint of their own; {len(found)} problems",
+        file=sys.stderr,
+    )
     sys.exit(1 if found else 0)
 
 

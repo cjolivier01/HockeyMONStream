@@ -822,7 +822,8 @@ qualified before it replaces the old.
   out. Bazel also leaves out, without a word, whatever depends on a target it
   left out, so `scripts/check_target_kinds.py` asks Bazel what each
   configuration leaves out and fails unless that is exactly what is tagged
-  for the other backend. An earlier draft put a tag on portable targets too.
+  for the other backend, apart from a rule that a constraint of its own, such
+  as a CPU, leaves out on the host. An earlier draft put a tag on portable targets too.
   The check makes that unnecessary: a target without a tag has to build for
   both.
 - **The SDK is two targets.** `@deepstream`, the installed SDK, is

@@ -659,7 +659,10 @@ Bazel also leaves out, without a word, whatever depends on a target it left
 out. `make check-target-kinds-rocm` and `make check-target-kinds-cuda` ask
 Bazel what each configuration leaves out and fail unless that is exactly what
 is tagged for the other backend, so a portable target cannot drop out of a
-build unnoticed. A new target only one backend has gets its kind in the same
+build unnoticed. The one thing allowed for is a rule that a constraint of its
+own leaves out on the host, such as a test for one CPU: Bazel is asked what
+that constraint came to, and a rule left out only through what it depends on
+is never excused. A new target only one backend has gets its kind in the same
 change, and a test that drives the NVIDIA application is NVIDIA-only even
 where it would compile.
 
