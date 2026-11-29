@@ -38,20 +38,30 @@ HIP's.
 The manifest can also name patches, as `patch` lines with a hash and the
 pinned file or directory each applies to, and the `notice` that the first
 line of a patched copy becomes. `scripts/sync_deepstream_sources.py --apply`
-copies pinned directories and applies those patches with no fuzz. Nothing
-uses that yet; the mux and the demux will.
+copies pinned directories and applies those patches with no fuzz, and
+`--verify` compares copies a build produced with what `--apply` would write.
+Nothing uses either yet; the mux and the demux will.
 
     scripts/sync_deepstream_sources.py --check
 
 compares every file with the manifest, rejects a file the manifest does not
 list, and checks each file's licence notice. It also reads `BUILD.bazel`, as
-syntax and not as text: the definitions that file sets and the patches it
-names as inputs must be the ones the manifest lists. To keep that readable, a
+syntax and not as text, and compares two things with the manifest: the
+definition lists, and the patches the file names. To keep that possible, a
 definition is written only in a list whose name ends in `_DEFINITIONS` or
-`_RENAMES`, and the check refuses a definition flag anywhere else, a patch
-named inside a command, and a loaded macro. `//scripts:deepstream_pin_test`
-runs it, and `//scripts:sync_deepstream_sources_test` checks that it and the
-apply step fail when they should.
+`_RENAMES`, assigned once and used either as a target's `defines` or as
+`["-D" + name for name in LIST]`. The check refuses a list that is changed or
+used any other way, a definition flag or a forced include written out, a
+patch named inside a longer string, and a loaded macro.
+
+That catches a definition or a patch added without the manifest. It does not
+read what a rule's command does. `--verify` is for that: it looks at the
+result.
+
+`//scripts:deepstream_pin_test` runs the check, and
+`//scripts:sync_deepstream_sources_test` breaks a small pin 32 ways for the
+check, six for the apply step and four for the verify step, and expects each
+to be named.
 
 ## Moving the pin
 

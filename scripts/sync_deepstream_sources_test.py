@@ -204,6 +204,51 @@ CHECK_CASES = [
         "`defines` is not one of the definition lists",
     ),
     (
+        "a definition list appended to",
+        lambda d: edit(d / "BUILD.bazel", '\nPATCHES = [', '\nLIBRARY_RENAMES.append("New=1")\n\nPATCHES = ['),
+        "LIBRARY_RENAMES is used in a way the check does not follow",
+    ),
+    (
+        "a definition list added to",
+        lambda d: edit(d / "BUILD.bazel", '\nPATCHES = [', '\nLIBRARY_RENAMES += ["New=1"]\n\nPATCHES = ['),
+        "LIBRARY_RENAMES is changed after it is assigned",
+    ),
+    (
+        "a definition list assigned twice",
+        lambda d: edit(d / "BUILD.bazel", '\nPATCHES = [', '\nLIBRARY_RENAMES = ["Renamed=Other", "New=1"]\n\nPATCHES = ['),
+        "LIBRARY_RENAMES is assigned twice",
+    ),
+    (
+        "a definition list no target applies",
+        lambda d: edit(d / "BUILD.bazel", "    defines = HEADER_DEFINITIONS,\n", ""),
+        "HEADER_DEFINITIONS is not applied to any target",
+    ),
+    (
+        "a definition list used as something else",
+        lambda d: edit(d / "BUILD.bazel", 'copts = ["-w"] +', 'copts = HEADER_DEFINITIONS + ["-w"] +'),
+        "HEADER_DEFINITIONS is used in a way the check does not follow",
+    ),
+    (
+        "a definition passed through to the preprocessor",
+        lambda d: edit(d / "BUILD.bazel", '["-w"]', '["-w", "-Wp,-DUNLISTED=1"]'),
+        "a definition flag outside the definition lists",
+    ),
+    (
+        "a definition flag and its value as two arguments",
+        lambda d: edit(d / "BUILD.bazel", '["-w"]', '["-w", "-D", "UNLISTED=1"]'),
+        "a definition flag outside the definition lists",
+    ),
+    (
+        "a forced include",
+        lambda d: edit(d / "BUILD.bazel", '["-w"]', '["-w", "-include", "more.h"]'),
+        "a definition flag outside the definition lists",
+    ),
+    (
+        "a patch under another suffix",
+        lambda d: edit(d / "BUILD.bazel", '"patches/local.patch",', '"patches/local.patch",\n    "//src/shared:extra.diff",'),
+        "BUILD.bazel names a patch the manifest does not list: src/shared/extra.diff",
+    ),
+    (
         "a loaded macro",
         lambda d: edit(d / "BUILD.bazel", "\nHEADER_DEFINITIONS", '\nload("//bazel:more.bzl", "more")\n\nHEADER_DEFINITIONS'),
         "a loaded macro can apply what the check cannot see",
@@ -259,13 +304,44 @@ APPLY_CASES = [
     ),
 ]
 
+# What --verify must refuse, each done to copies a correct --apply wrote.
+VERIFY_CASES = [
+    (
+        "a copy changed after the patches",
+        lambda out: (out / "lib/first.c").write_text((out / "lib/first.c").read_text() + "int more;\n"),
+        "lib/first.c is not what the manifest's patches make of the pinned file",
+    ),
+    (
+        "a copy left as published",
+        lambda out: (out / "lib/second.c").write_text(SECOND),
+        "lib/second.c is not what the manifest's patches make of the pinned file",
+    ),
+    ("a file beside the copies", lambda out: (out / "lib/extra.c").write_text("int extra;\n"), "the build produced lib/extra.c"),
+    ("a copy that is missing", lambda out: (out / "lib/first.c").unlink(), "the build did not produce lib/first.c"),
+]
+
 
 def applies(scratch, failures):
-    """A correct pin applies: both patches land, each changed copy is marked and keeps its line count."""
+    """A correct pin applies: every patch lands, each changed copy is marked and keeps its line count."""
     directory = make(scratch / "applies")
-    # A file no patch touches stays as published.
+    # A file no patch touches stays as published. A patch for a directory
+    # below the one copied is applied there, not to a file of that name.
+    inner = LICENCE + "int inner(void) {\n  return 3;\n}\n"
+    nested = diff(inner, inner.replace("return 3", "return 30"), "a/inner.c", "b/inner.c")
     (directory / "src/lib/third.c").write_text(LICENCE)
-    edit(directory / "MANIFEST", f"{digest(SECOND)}  src/lib/second.c", f"{digest(SECOND)}  src/lib/second.c\n{digest(LICENCE)}  src/lib/third.c")
+    (directory / "src/lib/sub").mkdir()
+    (directory / "src/lib/sub/inner.c").write_text(inner)
+    (directory / "patches/nested.patch").write_text(nested)
+    edit(
+        directory / "MANIFEST",
+        f"{digest(SECOND)}  src/lib/second.c",
+        f"{digest(SECOND)}  src/lib/second.c\n{digest(inner)}  src/lib/sub/inner.c\n{digest(LICENCE)}  src/lib/third.c",
+    )
+    edit(
+        directory / "MANIFEST",
+        "local.patch  src/lib/second.c",
+        f"local.patch  src/lib/second.c\npatch {digest(nested)}  third_party/deepstream/patches/nested.patch  src/lib/sub",
+    )
     code, output = apply(directory)
     out = directory.parent.parent / "out/lib"
     if code != 0:
@@ -274,15 +350,40 @@ def applies(scratch, failures):
     expected = {
         "first.c": FIRST.replace("return 1", "return 10").replace("/*", NOTICE, 1),
         "second.c": SECOND.replace("return 2", "return 20").replace("/*", NOTICE, 1),
+        "sub/inner.c": inner.replace("return 3", "return 30").replace("/*", NOTICE, 1),
         "third.c": LICENCE,
     }
     for name, text in expected.items():
         if (out / name).read_text() != text:
             failures.append(f"{name} was not written as the manifest says:\n{(out / name).read_text()}")
-    if sorted(file.name for file in out.iterdir()) != sorted(expected):
+    if sorted(file.relative_to(out).as_posix() for file in out.rglob("*") if file.is_file()) != sorted(expected):
         failures.append("applying left something else beside the copies")
     if len((out / "first.c").read_text().splitlines()) != len(FIRST.splitlines()):
         failures.append("the notice moved a line")
+    # The copies it wrote are the ones --verify expects, until they are touched.
+    code, output = run(directory, "--verify", str(out.parent), "--copy", "src/lib=lib")
+    if code != 0:
+        failures.append(f"the copies --apply wrote were not verified:\n{output}")
+
+
+def refused(scratch, failures):
+    """--apply writes nowhere but under its output, and its output is not the pin."""
+    for index, (name, arguments, message) in enumerate(
+        [
+            ("a copy named outside the output", ["--apply", "OUT", "--copy", "src/lib=../outside"], "must be relative paths that do not leave"),
+            ("a copy named by an absolute path", ["--apply", "OUT", "--copy", "src/lib=/tmp/outside"], "must be relative paths that do not leave"),
+            ("an output inside the pin", ["--apply", "PIN/out", "--copy", "src/lib=lib"], "contain one another"),
+            ("the pin as the output", ["--apply", "PIN", "--copy", "src/lib=lib"], "contain one another"),
+        ]
+    ):
+        directory = make(scratch / f"refused-{index}")
+        before = sorted(file.relative_to(scratch).as_posix() for file in (scratch / f"refused-{index}").rglob("*"))
+        arguments = [item.replace("OUT", str(directory.parent.parent / "out")).replace("PIN", str(directory)) for item in arguments]
+        code, output = run(directory, *arguments)
+        if code == 0 or message not in output:
+            failures.append(f"apply, {name}: not refused with `{message}`:\n{output}")
+        if sorted(file.relative_to(scratch).as_posix() for file in (scratch / f"refused-{index}").rglob("*")) != before:
+            failures.append(f"apply, {name}: wrote something before refusing")
 
 
 def main():
@@ -293,6 +394,7 @@ def main():
         if code != 0:
             failures.append(f"a correct pin was rejected:\n{output}")
         applies(scratch, failures)
+        refused(scratch, failures)
         for runner, cases, kind in ((lambda d: run(d, "--check"), CHECK_CASES, "check"), (apply, APPLY_CASES, "apply")):
             for index, (name, breakage, message) in enumerate(cases):
                 directory = make(scratch / f"{kind}-{index}")
@@ -302,13 +404,24 @@ def main():
                     failures.append(f"{kind}, {name}: accepted")
                 elif message not in output:
                     failures.append(f"{kind}, {name}: failed without saying `{message}`:\n{output}")
+        for index, (name, breakage, message) in enumerate(VERIFY_CASES):
+            directory = make(scratch / f"verify-{index}")
+            code, output = apply(directory)
+            out = directory.parent.parent / "out"
+            breakage(out)
+            code, output = run(directory, "--verify", str(out), "--copy", "src/lib=lib")
+            if code == 0:
+                failures.append(f"verify, {name}: accepted")
+            elif message not in output:
+                failures.append(f"verify, {name}: failed without saying `{message}`:\n{output}")
     for failure in failures:
         print(failure, file=sys.stderr)
     if failures:
         sys.exit(1)
     print(
-        f"a correct pin passes the check and applies; {len(CHECK_CASES)} broken ones fail the check "
-        f"and {len(APPLY_CASES)} fail to apply, each with its own message"
+        f"a correct pin passes the check, applies and verifies; {len(CHECK_CASES)} broken ones fail the check, "
+        f"{len(APPLY_CASES)} fail to apply and {len(VERIFY_CASES)} sets of copies fail to verify, each with its own message; "
+        "4 ways of writing outside the output are refused"
     )
 
 

@@ -12,10 +12,12 @@ to, and the notice a changed copy carries.
     scripts/sync_deepstream_sources.py --compare ~/src/DeepStream
     scripts/sync_deepstream_sources.py --installed /opt/nvidia/deepstream/deepstream
     scripts/sync_deepstream_sources.py --apply OUT --copy src/utils/nvstreammux=backend
+    scripts/sync_deepstream_sources.py --verify BUILT --copy src/utils/nvstreammux=backend
 
 --check compares the tree with the manifest and needs nothing else. It also
-holds the directory's BUILD.bazel to the manifest: the definitions that file
-sets and the patches it names are the ones listed, no more and no fewer. With
+reads the directory's BUILD.bazel: the definition lists in that file and the
+patches it names must be the ones the manifest lists, no more and no fewer.
+It cannot see what a rule's command does; --verify covers that. With
 --upstream, every file the manifest lists is read from that checkout at the
 pinned commit and written here, and the manifest's hashes are rewritten.
 --compare reads the same files from a checkout and writes nothing: it fails
@@ -27,8 +29,10 @@ text under other paths; an SDK of another version is reported and not compared.
 --copy under OUT, applies the manifest's patches to the copies in the
 manifest's order, each only if it has the recorded hash and with no fuzz, and
 writes the manifest's notice into the first line of every copy a patch
-changed. The patches are read from the manifest and from nowhere else, so the
-build cannot apply one the manifest does not name.
+changed. The patches are read from the manifest and from nowhere else.
+--verify BUILT does the same into a scratch directory and compares: the copies
+a build produced must be exactly those, so a build that also does something
+else to them fails.
 
 To change the pin, edit `commit` and `tag` in MANIFEST and run with
 --upstream. To add a file or a patch, add a line with `-` for its hash and do
@@ -43,6 +47,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 
 # Files in the directory that are ours, not upstream's.
 OURS = ("BUILD.bazel", "MANIFEST", "README.md")
@@ -59,9 +64,16 @@ WITHOUT_SPDX = ("LICENSE",)
 # comment's start. The notice replaces that line, so no line number moves.
 COMMENT_START = b"/*"
 # In BUILD.bazel, the lists of definitions are the module-level names that end
-# like this, and the only place a definition flag is spelled.
+# like this, and the only place a definition is spelled.
 DEFINITION_LISTS = ("_DEFINITIONS", "_RENAMES")
-DEFINITION_FLAG = re.compile(r"(^|\s)-[DU]")
+# A definition or an undefinition inside any flag, `-Wp,-DX` included; the
+# bare flag, which the accepted comprehension spells; and a forced include,
+# which can define anything.
+DEFINITION_FLAG = re.compile(r"(?<![A-Za-z0-9_])-[DU](?=[A-Za-z_])")
+BARE_FLAGS = ("-D", "-U", "-include", "-imacros")
+# A string that names a patch, whatever it is called.
+PATCH_NAME = re.compile(r"\.(patch|diff)\b")
+PATCH_LABEL = re.compile(r"[\w/:.@-]+\.(patch|diff)")
 
 
 def inside(name):
@@ -150,9 +162,16 @@ def build_changes(directory):
 
     The file is read as syntax, not as text, so quoting and layout do not
     matter. Definitions live in lists whose names end in _DEFINITIONS or
-    _RENAMES. A definition flag anywhere else, a `defines` that is not one of
-    those lists, a patch named inside a longer string, and a loaded macro are
-    all refused, because each could apply something this cannot see.
+    _RENAMES, each assigned once as a plain list and used in one of two ways:
+    as a target's `defines`, or in `["-D" + name for name in LIST]`. Anything
+    else that could set a definition or apply a patch without the manifest
+    knowing is refused: a list changed after it is assigned or used another
+    way, a definition flag or a forced include written out, a patch named
+    inside a longer string, a loaded macro.
+
+    This holds the lists and the patch inputs to the manifest. It cannot see
+    what a rule's command does; the copies a build produces are compared with
+    what the manifest says by --verify.
     """
     try:
         tree = ast.parse((directory / "BUILD.bazel").read_text())
@@ -160,6 +179,8 @@ def build_changes(directory):
         return set(), set(), [f"BUILD.bazel cannot be read, at line {error.lineno}: the check cannot hold it to the manifest"]
     problems, lists = [], {}
     for node in tree.body:
+        if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id.endswith(DEFINITION_LISTS):
+            problems.append(f"BUILD.bazel line {node.lineno}: {node.target.id} is changed after it is assigned")
         if not (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)):
             continue
         name = node.targets[0].id
@@ -169,29 +190,44 @@ def build_changes(directory):
             value = ast.literal_eval(node.value)
         except (ValueError, SyntaxError):
             value = None
-        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        if name in lists:
+            problems.append(f"BUILD.bazel line {node.lineno}: {name} is assigned twice")
+        elif isinstance(value, list) and all(isinstance(item, str) for item in value):
             lists[name] = value
         else:
             problems.append(f"BUILD.bazel line {node.lineno}: {name} is not a plain list of definitions")
-    accepted = {id(node.elt.left) for node in ast.walk(tree) if isinstance(node, ast.ListComp) and is_definition_flags(node, lists)}
+    # The two uses of a list the check follows, by the node that names the list.
+    followed, accepted, applied = set(), set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ListComp) and is_definition_flags(node, lists):
+            accepted.add(id(node.elt.left))
+            followed.add(id(node.generators[0].iter))
+            applied.add(node.generators[0].iter.id)
+        elif isinstance(node, ast.keyword) and node.arg in ("defines", "local_defines"):
+            if isinstance(node.value, ast.Name) and node.value.id in lists:
+                followed.add(id(node.value))
+                applied.add(node.value.id)
+            else:
+                problems.append(f"BUILD.bazel line {node.value.lineno}: `{node.arg}` is not one of the definition lists")
     patches = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load":
             problems.append(f"BUILD.bazel line {node.lineno}: a loaded macro can apply what the check cannot see")
-        elif isinstance(node, ast.keyword) and node.arg in ("defines", "local_defines"):
-            if not (isinstance(node.value, ast.Name) and node.value.id in lists):
-                problems.append(f"BUILD.bazel line {node.value.lineno}: `{node.arg}` is not one of the definition lists")
+        elif isinstance(node, ast.Name) and node.id in lists and isinstance(node.ctx, ast.Load) and id(node) not in followed:
+            problems.append(f"BUILD.bazel line {node.lineno}: {node.id} is used in a way the check does not follow")
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if DEFINITION_FLAG.search(node.value) and id(node) not in accepted:
+            written_out = DEFINITION_FLAG.search(node.value) or (node.value in BARE_FLAGS and id(node) not in accepted)
+            if written_out:
                 problems.append(f"BUILD.bazel line {node.lineno}: a definition flag outside the definition lists")
-            if ".patch" not in node.value:
+            if not PATCH_NAME.search(node.value):
                 continue
-            if not re.fullmatch(r"[\w/:.-]+\.patch", node.value):
+            if not PATCH_LABEL.fullmatch(node.value):
                 problems.append(f"BUILD.bazel line {node.lineno}: a patch named inside a longer string")
             elif node.value.startswith("//"):
                 patches.add(node.value[2:].replace(":", "/"))
             else:
                 patches.add((pathlib.PurePosixPath("third_party/deepstream") / node.value).as_posix())
+    problems += [f"BUILD.bazel: {name} is not applied to any target" for name in sorted(set(lists) - applied)]
     defines = {item for values in lists.values() for item in values}
     return defines, patches, problems
 
@@ -265,11 +301,18 @@ def apply_changes(directory, entries, changes, output, copies):
 
     `copies` maps a pinned directory to the name of its copy under `output`.
     Everything is checked against the manifest on the way: a pinned file or a
-    patch that does not have its recorded hash stops the build.
+    patch that does not have its recorded hash stops the build. Nothing is
+    written outside `output`, and `output` is not the pin.
     """
     root = directory.parent.parent
+    pin, out = os.path.realpath(directory), os.path.realpath(output)
+    if os.path.commonpath([pin, out]) in (pin, out):
+        sys.exit(f"{output} and the pin {directory} contain one another; copies are written elsewhere")
+    pinned = {entry for entry, _ in entries}
     originals = {}
     for source, name in copies.items():
+        if not name or not inside(name) or not inside(source):
+            sys.exit(f"--copy {source}={name}: both must be relative paths that do not leave their directory")
         prefix = source.rstrip("/") + "/"
         members = [(entry, digest) for entry, digest in entries if entry.startswith(prefix)]
         if not members:
@@ -290,14 +333,14 @@ def apply_changes(directory, entries, changes, output, copies):
         patch = os.path.abspath(file)
         for source, copy in copies.items():
             source = source.rstrip("/")
-            if target == source:
-                arguments = ["-p1", "-d", str(output / copy), "-i", patch]
-                break
-            if target.startswith(source + "/"):
-                arguments = [str(output / copy / target[len(source) + 1 :]), patch]
+            if target == source or target.startswith(source + "/"):
+                where = output / copy / target[len(source) + 1 :]
                 break
         else:
             sys.exit(f"{name} applies to {target}, which is not being copied")
+        # A pinned file is patched as that file. Anything else the manifest
+        # names is a directory, patched with its a/ and b/ paths stripped.
+        arguments = [str(where), patch] if target in pinned else ["-p1", "-d", str(where), "-i", patch]
         result = subprocess.run(
             ["patch", "--quiet", "--fuzz=0", "--no-backup-if-mismatch", *arguments], capture_output=True, text=True
         )
@@ -316,6 +359,28 @@ def apply_changes(directory, entries, changes, output, copies):
         copy.write_bytes(changes["notice"].encode() + newline + rest)
         changed += 1
     return len(originals), changed
+
+
+def verify_applied(directory, entries, changes, built, copies):
+    """Problems with copies a build produced: they must be exactly what apply_changes makes of the manifest.
+
+    This is what catches a build that does something to the copies besides
+    running --apply, which reading its build file cannot.
+    """
+    problems = []
+    with tempfile.TemporaryDirectory() as scratch:
+        expected = pathlib.Path(scratch) / "expected"
+        apply_changes(directory, entries, changes, expected, copies)
+        wanted = {file.relative_to(expected).as_posix(): file for file in expected.rglob("*") if file.is_file()}
+        found = {file.relative_to(built).as_posix(): file for file in pathlib.Path(built).rglob("*") if file.is_file()}
+        problems += [f"the build did not produce {name}" for name in sorted(set(wanted) - set(found))]
+        problems += [f"the build produced {name}, which the manifest does not account for" for name in sorted(set(found) - set(wanted))]
+        problems += [
+            f"{name} is not what the manifest's patches make of the pinned file"
+            for name in sorted(set(wanted) & set(found))
+            if wanted[name].read_bytes() != found[name].read_bytes()
+        ]
+    return problems, len(wanted)
 
 
 def upstream_files(upstream, fields, entries):
@@ -400,17 +465,27 @@ def main():
     mode.add_argument("--compare", type=pathlib.Path, help="such a checkout, to compare with and not write")
     mode.add_argument("--installed", type=pathlib.Path, nargs="+", help="installed SDK roots; the first that exists is compared")
     mode.add_argument("--apply", type=pathlib.Path, metavar="OUT", help="write patched copies of the --copy directories under OUT")
+    mode.add_argument("--verify", type=pathlib.Path, metavar="BUILT", help="compare the copies under BUILT with what --apply would write")
     arguments = parser.parse_args()
     manifest = arguments.directory / "MANIFEST"
     if not manifest.is_file():
         sys.exit(f"No manifest at {manifest}")
     fields, entries, changes, comments = read_manifest(manifest)
-    if arguments.apply:
+    if arguments.apply or arguments.verify:
         copies = dict(item.split("=", 1) for item in arguments.copy if "=" in item)
         if not copies or len(copies) != len(arguments.copy):
-            sys.exit("--apply needs --copy PINNED=NAME, once for each directory")
+            sys.exit("--apply and --verify need --copy PINNED=NAME, once for each directory")
+    if arguments.apply:
         copied, changed = apply_changes(arguments.directory, entries, changes, arguments.apply, copies)
         print(f"{copied} files copied, {changed} changed by {len(changes['patch'])} patches and marked")
+        return
+    if arguments.verify:
+        problems, compared = verify_applied(arguments.directory, entries, changes, arguments.verify, copies)
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        if problems:
+            sys.exit(f"{len(problems)} problems in {arguments.verify}")
+        print(f"{compared} copies are what the manifest's patches make of the pinned files")
         return
     if arguments.upstream:
         entries = sync(arguments.directory, arguments.upstream, fields, entries)
