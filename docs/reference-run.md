@@ -148,8 +148,10 @@ a host that measures both builds each under a `--output_user_root` of its own.
 
 `scripts/reference_run.py measure` runs the command once for each run and
 reads what it prints. The command runs in a process group of its own. What it
-started and left there is killed when it ends, and a measurement that is cut
-short asks the group to end and kills what is left after 20 seconds.
+started and left there is killed when it ends. A measurement that is cut
+short, by an interruption or by SIGTERM or SIGHUP to the script, asks the
+group to end, gives it 20 seconds, and kills what is left. Each run's log is
+written line by line, so it can be followed.
 
 - **Speed** is the video time between the first and the last
   `HSTREAM_PROGRESS` record divided by the wall time between them. Model

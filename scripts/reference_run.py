@@ -21,8 +21,11 @@ command, so the run does not depend on it.
 
 The command runs in a process group of its own. When it ends, whatever it
 started and left in that group is killed, and its output is read to the end of
-what had been written by then. A measurement that is cut short first asks the
-group to end and kills what is left of it after 20 seconds.
+what had been written by then. A measurement that is cut short, by an
+interruption or by SIGTERM or SIGHUP, asks the group to end, gives it 20
+seconds, and kills what is left. A process that leaves the group is not
+followed. This is for Linux: it waits on the command without collecting it,
+and looks for the group's processes in /proc.
 
 - Speed is the video time between the first and the last `HSTREAM_PROGRESS`
   record divided by the wall time between them. Model preparation and
@@ -48,6 +51,7 @@ within it; the arithmetic is exact. It exits 1 otherwise.
 import argparse
 import codecs
 import contextlib
+import fcntl
 import fractions
 import io
 import json
@@ -59,6 +63,7 @@ import signal
 import statistics
 import subprocess
 import sys
+import termios
 import threading
 import time
 
@@ -103,31 +108,101 @@ def watch(read, stop, period, readings, failures):
             return
 
 
-def output_lines(process, ended):
-    """The command's output, line by line, until it closes or the command has ended and nothing more is waiting.
+def output_lines(descriptor, ended):
+    """What is written to `descriptor`, line by line, until it closes or `ended` is set.
 
-    Bytes that are not text become replacement characters, and \r and \r\n end a line as \n does.
+    Once `ended` is set, what is in the pipe at that moment is still read and
+    nothing after it, so that something which goes on writing cannot keep
+    this going. Bytes that are not text become replacement characters, and
+    \r and \r\n end a line as \n does.
     """
-    descriptor = process.stdout.fileno()
     decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")(errors="replace"), translate=True)
-    pending = ""
+    pending, remaining = "", None
     with selectors.DefaultSelector() as waiting:
         waiting.register(descriptor, selectors.EVENT_READ)
-        while True:
-            # Asked before looking, so that what was written before the command ended is still read.
-            over = ended.is_set()
-            if waiting.select(timeout=0 if over else 0.1):
-                data = os.read(descriptor, 65536)
-                if not data:
-                    break
-                *complete, pending = (pending + decoder.decode(data)).split("\n")
-                for line in complete:
-                    yield line + "\n"
-            elif over:
+        while remaining is None or remaining > 0:
+            if remaining is None and ended.is_set():
+                # How much there is to read, as four bytes of an int.
+                remaining = int.from_bytes(fcntl.ioctl(descriptor, termios.FIONREAD, bytes(4)), sys.byteorder)
+                continue
+            if remaining is None and not waiting.select(timeout=0.1):
+                continue
+            data = os.read(descriptor, 65536 if remaining is None else min(65536, remaining))
+            if not data:
                 break
+            if remaining is not None:
+                remaining -= len(data)
+            *complete, pending = (pending + decoder.decode(data)).split("\n")
+            for line in complete:
+                yield line + "\n"
     pending += decoder.decode(b"", final=True)
     if pending:
         yield pending
+
+
+class Command:
+    """A command in a process group of its own, which is ended with it."""
+
+    def __init__(self, arguments, environment):
+        self.process = subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment, start_new_session=True)
+        # Set once the command has ended and what it left has been dealt with.
+        self.ended = threading.Event()
+        # Set when the measurement is cut short: the group is then asked to end and given time.
+        self.cut_short = threading.Event()
+        self.lost = False
+        self.watcher = threading.Thread(target=self._watch, daemon=True)
+        self.watcher.start()
+
+    def _signal(self, which):
+        # The group's number is the command's, and stays its own for as long as the command is not collected.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.process.pid, which)
+
+    def _watch(self):
+        try:
+            # Waits for the command to end and leaves it to be collected later.
+            os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOWAIT)
+        except ChildProcessError:
+            self.lost = True
+        try:
+            # What the command started and left would hold its output open, and is killed.
+            if not self.cut_short.is_set():
+                self._signal(signal.SIGKILL)
+        finally:
+            self.ended.set()
+
+    def running(self):
+        """How many processes of the group are still running. One that has ended and waits to be collected is not."""
+        count = 0
+        for entry in os.scandir("/proc"):
+            if entry.name.isdigit():
+                try:
+                    with open(os.path.join(entry.path, "stat")) as handle:
+                        state, _, group = handle.read().rsplit(")", 1)[1].split()[:3]
+                except (OSError, ValueError):
+                    continue
+                count += state != "Z" and int(group) == self.process.pid
+        return count
+
+    def status(self):
+        """The command's exit status, once it has ended and its group has been dealt with."""
+        self.watcher.join()
+        status = self.process.wait()
+        if self.lost:
+            raise RuntimeError("the command's exit status was collected by something else; is SIGCHLD ignored?")
+        return status
+
+    def end(self):
+        """End whatever is left: ask the group to end, kill what is still there after GRACE_SECONDS, collect the command."""
+        if self.process.returncode is None:
+            self.cut_short.set()
+            self._signal(signal.SIGTERM)
+            deadline = time.monotonic() + GRACE_SECONDS
+            while self.running() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self._signal(signal.SIGKILL)
+            self.watcher.join()
+            self.process.wait()
 
 
 def interval(lines, clock=time.monotonic):
@@ -146,6 +221,31 @@ def interval(lines, clock=time.monotonic):
     if first is None or last[0] <= first[0]:
         return None
     return last[0] - first[0], (last[1] - first[1]) / 1e9
+
+
+STOPPING = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
+@contextlib.contextmanager
+def deferred_signals():
+    """Hold back the signals that stop the script until what is inside has run."""
+    held = signal.pthread_sigmask(signal.SIG_BLOCK, STOPPING)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, held)
+
+
+def stop_on_signals():
+    """Make SIGTERM and SIGHUP end the script as an interruption does, through what cleans up, and collect children as usual."""
+
+    def stopped(number, _frame):
+        sys.exit(128 + number)
+
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, stopped)
+    # Inherited as ignored, SIGCHLD would have the kernel collect the command and lose its status.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
 
 
 def run_once(arguments, number):
@@ -168,55 +268,36 @@ def run_once(arguments, number):
 
     sampler = threading.Thread(target=sample, daemon=True)
     with contextlib.ExitStack() as cleanup:
-        log = cleanup.enter_context(open(f"{arguments.log_prefix}{number}.log", "w", encoding="utf-8")) if arguments.log_prefix else None
-        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment, start_new_session=True)
-        ended = threading.Event()
-
-        def signal_group(which):
-            # The group is the command's for as long as the command has not been reaped.
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, which)
-
-        def left_over():
-            # Once the command has ended, what it started and left is killed: it would hold the output open.
-            with contextlib.suppress(ChildProcessError):
-                os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
-            signal_group(signal.SIGKILL)
-            ended.set()
-
-        finisher = threading.Thread(target=left_over, daemon=True)
+        # Written line by line, so that the log can be followed while the command runs.
+        log = cleanup.enter_context(open(f"{arguments.log_prefix}{number}.log", "w", encoding="utf-8", buffering=1)) if arguments.log_prefix else None
+        command = Command(command, environment)
 
         def end():
-            # Whatever ended the measurement, nothing of it is left running.
-            if process.returncode is None:
-                signal_group(signal.SIGTERM)
-                finisher.join(GRACE_SECONDS)
-                signal_group(signal.SIGKILL)
-                finisher.join()
-                process.wait()
-            stop.set()
-            if sampler.is_alive():
-                sampler.join()
+            # Whatever ended the measurement, nothing of it is left running. A second request to stop waits for this.
+            with deferred_signals():
+                command.end()
+                stop.set()
+                if sampler.is_alive():
+                    sampler.join()
 
         cleanup.callback(end)
-        finisher.start()
         sampler.start()
 
         def lines():
-            for line in output_lines(process, ended):
+            for line in output_lines(command.process.stdout.fileno(), command.ended):
                 if log:
                     log.write(line)
                 yield line
 
         measured = interval(lines())
-        # The group is signalled before the command is reaped, never after.
-        finisher.join()
-        status = process.wait()
+        status = command.status()
+    # A peak that did not reach the reading before is below nothing, however little it missed by.
+    above = max(readings) - before if readings else 0
     result = {
         "run": number,
         "exit": status,
         "memory_before_mib": round(before / 1048576),
-        "peak_memory_mib": round((max(readings) - before) / 1048576) if readings else 0,
+        "peak_memory_mib": round(above / 1048576) if above >= 0 else math.floor(above / 1048576),
         "memory_readings": len(readings),
         # A watcher that did not come to its end did not read to the end either.
         "memory_readings_failed": failures[0] + (0 if watched else 1),
@@ -323,6 +404,7 @@ def main():
     against.add_argument("base")
     against.add_argument("head")
     arguments = parser.parse_args()
+    stop_on_signals()
     if arguments.mode == "compare":
         with open(arguments.base) as base, open(arguments.head) as head:
             reasons = compare(json.load(base), json.load(head))
