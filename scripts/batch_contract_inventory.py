@@ -97,7 +97,7 @@ NOISE = re.compile(
     r"""
     /\*.*?\*/                                  # block comment
   | //(?:\\\n|[^\n])*                          # line comment, continued lines included
-  | (?:u8|[uUL])?R"([^()\\\s]{0,16})\(.*?\)\1"  # raw string literal
+  | (?<![A-Za-z0-9_])(?:u8|[uUL])?R"([^()\\\s]{0,16})\(.*?\)\1"  # raw string literal, not the tail of a name
   | "(?:\\.|[^"\\\n])*"                        # string literal
   | '(?:\\.|[^'\\\n])'                         # character literal
     """,
@@ -208,12 +208,14 @@ def built_files(root, repository):
     for build in root.rglob("BUILD.bazel"):
         text = re.sub(r"#[^\n]*", "", build.read_text(errors="replace"))
         for literal in re.findall(r'"([^"\s]+)"', text):
-            if pathlib.PurePosixPath(literal).suffix not in SOURCE_SUFFIXES:
-                continue
             if "*" in literal:
-                candidates = build.parent.glob(literal)
+                # A pattern need not end in a suffix: glob(["**"]) names sources too.
+                candidates = [path for path in build.parent.glob(literal) if path.suffix in SOURCE_SUFFIXES]
+            elif pathlib.PurePosixPath(literal).suffix not in SOURCE_SUFFIXES:
+                continue
             elif literal.startswith("//"):
-                candidates = [repository / literal[2:].replace(":", "/")]
+                package, _, name = literal[2:].partition(":")
+                candidates = [repository / package / name]
             else:
                 candidates = [build.parent / literal.lstrip(":")]
             built.update(path.relative_to(repository).as_posix() for path in candidates if path.is_file())

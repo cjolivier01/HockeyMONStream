@@ -51,7 +51,7 @@ NOISE = re.compile(
     r"""
     /\*.*?\*/                                  # block comment
   | //(?:\\\n|[^\n])*                          # line comment, continued lines included
-  | (?:u8|[uUL])?R"([^()\\\s]{0,16})\(.*?\)\1"  # raw string literal
+  | (?<![A-Za-z0-9_])(?:u8|[uUL])?R"([^()\\\s]{0,16})\(.*?\)\1"  # raw string literal, not the tail of a name
   | "(?:\\.|[^"\\\n])*"                        # string literal
   | '(?:\\.|[^'\\\n])'                         # character literal
     """,

@@ -234,7 +234,8 @@ Create, destroy, copy, transform:
   batch and leaves `numFilled` at zero. Consumers set it.
 - Shared: `NvBufSurfaceCopy` copies every entry of the batch, whatever
   `numFilled` says, and leaves the target's `numFilled` alone. It refuses two
-  surfaces whose entries differ in size.
+  surfaces whose entries differ in allocated bytes, `dataSize`. Two images of
+  different dimensions can have the same, since rows are padded.
 - Shared: the pool sets each entry's colour format, from the caps' format and
   colorimetry together. No converter writes it on pool memory, and plugins
   test the exact enumerator on pool outputs: the stitcher on its own, the
@@ -280,8 +281,9 @@ Create, destroy, copy, transform:
   its word, so these fail here and not in the kernel.
 - Shared: the transform writes nothing outside the destination rectangle.
 - AMD-only: the transform implements what its callers use and refuses the
-  rest by returning `Unsupported`: the milestone that needs a flip, a format
-  change or another filter adds it.
+  rest by returning `Unsupported`: a flip, a format change, another filter,
+  or a flag it does not implement, normalisation among them. The milestone
+  that needs one adds it.
 
 Two kinds of memory carry a descriptor, and they are not interchangeable:
 
