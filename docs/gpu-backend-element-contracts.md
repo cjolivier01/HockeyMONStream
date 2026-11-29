@@ -1,10 +1,10 @@
 # Contracts for the AMD base library and elements
 
-**Status: proposed.** This is the testable detail behind
-`docs/gpu-backend-parity-design.md`. Nothing here is merged. Sections 1 and 2
-and the batching cases of section 7 are implemented on the milestone-2
-branches, with tests for most of their statements; the cases still owed are
-listed under milestone 2 at the end. The rest is not started.
+**Status: proposed, and begun.** This is the testable detail behind
+`docs/gpu-backend-parity-design.md`. Sections 1 and 2 and the batching cases
+of section 7 are implemented, with tests for most of their statements; the
+cases still owed are listed under milestone 2 at the end. The rest is not
+started.
 
 Each contract is stated from what first-party code relies on today, not from
 the SDK's full behaviour. On NVIDIA the SDK provides it and does not change.

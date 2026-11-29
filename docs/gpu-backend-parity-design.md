@@ -1,9 +1,8 @@
 # One pipeline for NVIDIA and AMD
 
-**Status: proposed.** Milestone 1, the output-directory suffix of 1b and
-milestone 2 are implemented in pull requests that are open; nothing in this
-document is on master yet. `docs/amd-gpu.md` describes what the ROCm build
-does today.
+**Status: proposed, and begun.** Milestone 1, milestone 2, and of 1b the
+output-directory suffix and the target kinds are implemented. The rest is
+proposed. `docs/amd-gpu.md` describes what the ROCm build does today.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
@@ -326,10 +325,13 @@ changed. A test then compares the copies the build made with what the
 manifest's patches make of the pinned files, byte for byte, so a build step
 that did anything else to them fails. Definitions cannot be driven that way,
 because one of them has to reach every target that includes the headers. For
-those a check reads the build file, as syntax and not as text: a definition
-is written only in a named list, assigned once and used in one of two ways,
-and a list changed or used otherwise, a definition flag or forced include
-written out, a patch named inside a command, or a loaded macro fails it. That
+those a check reads the build files, as syntax and not as text: the pin's,
+the `.bzl` files of this repository that it loads, and the installed SDK's.
+A definition is written only in a named list, assigned once at the top of a
+file and used in one of two ways, and compiler options are a short closed
+list. A list changed or used otherwise, a definition flag or forced include
+written out, a patch named inside a command, a load of anything else, or a
+load that renames what it loads fails it. That
 check catches drift between the lists and the manifest; it does not read what
 a rule's command does, which is what the comparison of the copies is for. A
 further test breaks a small pin in each way the check, the apply step and the
