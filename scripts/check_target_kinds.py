@@ -52,8 +52,9 @@ TAGGED = '(\\[| ){tag}(,|\\])'
 PLATFORM = "@platforms//(cpu|os):"
 INCOMPATIBLE = "@platforms//:incompatible"
 DEFAULT = "//conditions:default"
-# What bazel/backend.bzl selects on, by the end of its label: true in a ROCm configuration.
-BACKEND = ":use_hip"
+# The conditions that tell the backends apart, by the end of their labels: both are true in a ROCm
+# configuration and false in a CUDA one. bazel/backend.bzl selects on the first.
+BACKEND = (":use_hip", ":use_jetson_hip")
 MACHINES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
 # The names @platforms gives one CPU: `aarch64` there is an alias of `arm64`, and a rule may use either.
 ALSO_NAMED = {"aarch64": ("aarch64", "arm64")}

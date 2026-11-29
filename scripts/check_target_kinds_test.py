@@ -151,6 +151,9 @@ def main():
         ("a select on the backend that leaves nothing out", [{"//:use_hip": ["@platforms//os:linux"], DEFAULT: []}], (False, False)),
         ("a select on the backend with no default", [{"//:use_hip": []}], (False, False)),
         ("two conditions that name the backend", [{"//:use_hip": [INCOMPATIBLE], "@kstream//:use_hip": []}], (None, None)),
+        ("the Jetson's condition for the same backend", [{"//:use_jetson_hip": [INCOMPATIBLE], DEFAULT: []}], (True, False)),
+        ("the Jetson's condition, the other way round", [{"@kstream//:use_jetson_hip": [], DEFAULT: [INCOMPATIBLE]}], (False, True)),
+        ("both conditions for the backend in one select", [{"//:use_hip": [INCOMPATIBLE], "//:use_jetson_hip": [INCOMPATIBLE], DEFAULT: []}], (None, None)),
         ("a select on the backend that chooses between two systems", [{"//:use_hip": ["@platforms//os:windows"], DEFAULT: ["@platforms//os:linux"]}], (True, False)),
         ("a select on the backend that chooses between two CPUs", [{"//:use_hip": ["@platforms//cpu:x86_64"], DEFAULT: ["@platforms//cpu:aarch64"]}], (False, True)),
     ):
@@ -380,6 +383,12 @@ def main():
         # Bazel may print this repository's labels with its sign before them.
         signed = check("cuda", configured=left_out, selected=selected({"@//a:nvidia_test": [f"@platforms//cpu:{other}"]}), written=written({"@//a:nvidia_test": [{DEFAULT: [f"@platforms//cpu:{other}"]}, nvidia_only]}))
         expect("constraints given with the sign before the label", signed[:2], (0, []))
+        # Two rules left out at once: each is asked about, and each answer is read.
+        both = shown(moved(moved(CUDA, "//a:nvidia_test", "incompatible"), "//a:portable_test", "incompatible"))
+        elsewhere = [f"@platforms//cpu:{other}"]
+        status, printed, asked, last = check("cuda", configured=both, selected=selected({"//a:nvidia_test": elsewhere, "//a:portable_test": elsewhere}), written=written({"//a:nvidia_test": [{DEFAULT: elsewhere}, nvidia_only], "//a:portable_test": [{DEFAULT: elsewhere}]}))
+        expect("two rules for another CPU", (status, printed, last), (0, [], "7 rules: a cuda build has 3 of them, leaves out 2 as amd-only and 2 by a constraint of their own; 0 problems"))
+        expect("how the two are asked about", asked[-1], '--output_user_root=/somewhere query set("//a:nvidia_test" "//a:portable_test") --output=streamed_jsonproto --noproto:flatten_selects')
         # A plain list is written without a select.
         plain = json.dumps({"type": "RULE", "rule": {"name": "//a:nvidia_test", "attribute": [{"name": "target_compatible_with", "type": "LABEL_LIST", "stringListValue": [f"@platforms//cpu:{other}"]}]}}) + "\n"
         expect("a rule for another CPU, written as a plain list", check("cuda", configured=left_out, selected=selected({"//a:nvidia_test": [f"@platforms//cpu:{other}"]}), written=plain)[:2], (0, []))
