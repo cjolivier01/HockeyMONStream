@@ -265,8 +265,9 @@ int main(int argc, char** argv) {
         }
       }
     } held_session{active};
-    for (int i = 0; i < 100 && !fs::exists(retention / "ready"); ++i)
+    for (int i = 0; i < 500 && !fs::exists(retention / "ready"); ++i)
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    require(fs::exists(retention / "ready") && sessions(retention).size() == 1, "the held session did not start");
     const auto active_run = sessions(retention).front();
     fs::create_directory(retention / "run-000-unowned");
     for (int i = 0; i < 28; ++i)
@@ -274,9 +275,10 @@ int main(int argc, char** argv) {
     // Cleanup happens at startup: current + 24 inactive + held active + unowned.
     require(sessions(retention).size() == 27, "retention limit wrong");
     require(fs::exists(active_run / "process.txt"), "active session pruned");
+    // wait() reaps it on every path, its timeout included.
+    held_session.child = -1;
     kill(active, SIGTERM);
     wait(active);
-    held_session.child = -1;
     // A backlog, as a home on which pruning did not work would have: sessions
     // accumulate while the retention lock is held elsewhere. Each later start
     // removes a bounded number, oldest first, until 24 remain.
@@ -316,6 +318,16 @@ int main(int argc, char** argv) {
       const auto locked = runs.front() / "locked";
       fs::create_directory(locked);
       std::ofstream(locked / "file") << "kept";
+      // Whatever fails below, the directory must be removable again afterwards,
+      // under the session's name or the one retention gave it.
+      struct Unlock {
+        fs::path root;
+        ~Unlock() {
+          std::error_code ignored;
+          for (const auto& entry : fs::directory_iterator(root, ignored))
+            chmod((entry.path() / "locked").c_str(), 0700);
+        }
+      } unlock{stuck};
       require(chmod(locked.c_str(), 0500) == 0, "chmod failed");
       close(held);
       require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
@@ -325,7 +337,16 @@ int main(int argc, char** argv) {
       for (const auto& entry : fs::directory_iterator(stuck))
         if (entry.path().filename().string().rfind(".pruning-", 0) == 0)
           require(chmod((entry.path() / "locked").c_str(), 0700) == 0, "chmod failed");
+      // The prefix is retention's own: whatever directory of this user carries
+      // it is removed, and anything else under it is left alone.
+      fs::create_directory(stuck / ".pruning-left-by-hand");
+      std::ofstream(stuck / ".pruning-a-file") << "kept";
+      fs::create_directory_symlink(stuck, stuck / ".pruning-a-link");
       require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
+      require(fs::exists(stuck / ".pruning-a-file") && fs::is_symlink(stuck / ".pruning-a-link"),
+          "retention removed something that is not a directory");
+      fs::remove(stuck / ".pruning-a-file");
+      fs::remove(stuck / ".pruning-a-link");
       require(unfinished_removals(stuck) == 0, "a later start must finish a failed removal");
       require(sessions(stuck).size() == 25, "retention limit wrong after a failed removal");
     }

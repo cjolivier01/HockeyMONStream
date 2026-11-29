@@ -41,8 +41,11 @@ constexpr size_t kMapLimit = 1024 * 1024;
 constexpr size_t kRetainedSessions = 24;
 // A backlog is cleared over several starts, so that none of them pays for all
 // of it: removing a session directory on a network home takes about 20 ms.
+// One start takes this many sessions out, and retries this many removals an
+// earlier start could not finish.
 constexpr size_t kPrunedPerStart = 64;
 // A session being removed is renamed to this prefix first; see retain_recent.
+// The prefix is retention's: a directory of this user under it is removed.
 constexpr char kPruning[] = ".pruning-";
 constexpr char kOwner[] = "hstream-process-diagnostics-v1\n";
 struct Record {
@@ -308,20 +311,23 @@ void retain_recent(const fs::path& root) {
     else if (name.rfind(kPruning, 0) == 0)
       unfinished_removals.push_back(entry.path());
   }
-  size_t removed = 0;
-  const auto remove = [&removed](const fs::path& directory) {
-    std::error_code error;
-    fs::remove_all(directory, error);
-    if (!error)
-      ++removed;
+  const auto remove = [](const fs::path& directory) {
+    std::error_code ignored;
+    fs::remove_all(directory, ignored);
   };
   // What an earlier pass renamed and could not finish removing, for example
-  // because a file in it was open somewhere.
+  // because a file in it was open somewhere. Oldest first, a bounded number.
+  std::sort(unfinished_removals.begin(), unfinished_removals.end());
+  size_t retried = 0;
   for (const auto& directory : unfinished_removals) {
     struct stat attributes{};
-    if (removed < kPrunedPerStart && ::lstat(directory.c_str(), &attributes) == 0 && S_ISDIR(attributes.st_mode) &&
-        attributes.st_uid == ::geteuid())
+    if (retried == kPrunedPerStart)
+      break;
+    if (::lstat(directory.c_str(), &attributes) == 0 && S_ISDIR(attributes.st_mode) &&
+        attributes.st_uid == ::geteuid()) {
+      ++retried;
       remove(directory);
+    }
   }
   std::sort(sessions.begin(), sessions.end(), [](const auto& a, const auto& b) { return a.filename() > b.filename(); });
   // The newest finished sessions stay.
@@ -334,7 +340,8 @@ void retain_recent(const fs::path& root) {
   }
   // Older ones go, oldest first and a bounded number per start: a backlog
   // shrinks from its old end over several starts instead of stalling one.
-  for (size_t index = sessions.size(); index > first_stale && removed < kPrunedPerStart; --index) {
+  size_t taken = 0;
+  for (size_t index = sessions.size(); index > first_stale && taken < kPrunedPerStart; --index) {
     const fs::path& session = sessions[index - 1];
     if (!finished_session(session))
       continue;
@@ -343,8 +350,10 @@ void retain_recent(const fs::path& root) {
     const fs::path doomed = root / (kPruning + session.filename().string());
     std::error_code error;
     fs::rename(session, doomed, error);
-    if (!error)
-      remove(doomed);
+    if (error)
+      continue;
+    ++taken;
+    remove(doomed);
   }
 }
 
