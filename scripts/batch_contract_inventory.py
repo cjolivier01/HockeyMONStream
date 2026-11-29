@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """List the DeepStream identifiers first-party code uses, by porting tier.
 
-The single-source plugin work replaces direct DeepStream names with
-`hm::batch`. This script says how large that contract is and where each name
-is used, so the design, the contract test and the forbidden-name lint all start
-from the same measured list instead of an estimate. It also measures how much
-of the application is tied to NVIDIA-tagged files.
+Plugins that build for both GPU backends keep using DeepStream's names. On AMD
+those names come from NVIDIA's published sources and from a first-party
+implementation of what NVIDIA does not publish. This script says how many
+names that is, where each is used, and which functions the published sources
+define, so the design starts from a measured list instead of an estimate. It
+also measures how much of the application is tied to NVIDIA-tagged files.
 
 It needs the DeepStream headers to know which names belong to the SDK and what
-each one is: this repository also declares many `NvDs*` names of its own.
+each one is: this repository also declares many `NvDs*` names of its own. With
+`--sdk-sources` it also reports where each function is defined. That is the
+`sources` directory of an installed SDK or a checkout of NVIDIA's repository.
 
     scripts/batch_contract_inventory.py \
         --sdk-includes /opt/nvidia/deepstream/deepstream/includes \
+        --sdk-sources /opt/nvidia/deepstream/deepstream/sources \
         --output docs/gpu-backend-batch-contract.md
 """
 
@@ -67,7 +71,7 @@ NVIDIA_ONLY_DIRECTORIES = (
     "src/apps/hstream-model-prepare/",
 )
 # Files that are NVIDIA's side of an existing backend seam. The AMD side is a
-# separate file, so these are not renamed either.
+# separate file.
 NVIDIA_SIDE_FILES = (
     "src/gst-plugins/gst-dsxvideoconvert/dsxvideoconvert_backend.cpp",
     "src/gst-plugins/gst-dsxvideoconvert/dsxvideoconvert_backend.h",
@@ -76,7 +80,7 @@ NVIDIA_SIDE_FILES = (
     "src/apps/apps-common/TiledInference.h",
 )
 TIERS = (
-    ("portable", "must go through `hm::batch`. This is the contract."),
+    ("portable", "must compile for both backends. On AMD its SDK names come from NVIDIA's published sources or from a first-party implementation."),
     ("includes-tagged", "not tagged itself, but includes a tagged header, directly or through another first-party header. It cannot be compiled for AMD as it is."),
     ("nvidia-tagged", "the file carries `LicenseRef-NvidiaProprietary` and stays NVIDIA-only."),
     ("nvidia-side", "the directory exists to drive NVIDIA's SDK, or the file is NVIDIA's side of an existing backend seam."),
@@ -201,6 +205,26 @@ def built_names(root):
     return names
 
 
+def published_definitions(tree, names):
+    """Which of `names` a C or C++ source under `tree` defines, and where. A
+    definition starts in the first column, as the SDK's sources write them,
+    takes parameters and opens a body; comments and literals are removed first,
+    so a call or a mention does not count."""
+    patterns = {
+        name: re.compile(r"(?m)^(?:[A-Za-z_][\w \t\*]*[ \t\*])?" + re.escape(name) + r"[ \t]*\([^;{}]*\)\s*\{")
+        for name in names
+    }
+    found = collections.defaultdict(list)
+    for path in sorted(tree.rglob("*")):
+        if path.suffix not in {".c", ".cc", ".cpp"} or not path.is_file():
+            continue
+        text = NOISE.sub(lambda match: " " if match.group(0)[0] == "/" else match.group(0)[0] * 2, path.read_text(errors="replace"))
+        for name, pattern in patterns.items():
+            if name in text and pattern.search(text):
+                found[name].append(path.relative_to(tree).as_posix())
+    return found
+
+
 def sdk_version(includes):
     """What the SDK says it is, from the version file beside its headers."""
     version = includes.parent / "version"
@@ -214,11 +238,14 @@ def sdk_version(includes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sdk-includes", required=True, type=pathlib.Path)
+    parser.add_argument("--sdk-sources", type=pathlib.Path, help="the SDK's published sources, to report where each function is defined")
     parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1])
     parser.add_argument("--output", type=pathlib.Path)
     arguments = parser.parse_args()
     if not arguments.sdk_includes.is_dir():
         sys.exit(f"No DeepStream headers at {arguments.sdk_includes}")
+    if arguments.sdk_sources and not arguments.sdk_sources.is_dir():
+        sys.exit(f"No SDK sources at {arguments.sdk_sources}")
     root = arguments.root
     sources = {}
     for path in sorted((root / "src").rglob("*")):
@@ -296,8 +323,7 @@ def main():
         "types are taken from their declarations whatever they are called; functions",
         "are recognised by the SDK's name prefixes, because the headers' inline code",
         "also calls GLib and libc. Struct members are not listed: a regular expression",
-        "cannot tell which struct a member belongs to. The contract's shape test",
-        "names every member the AMD structs must provide. Names the SDK also",
+        "cannot tell which struct a member belongs to. Names the SDK also",
         "declares but this repository defines are not counted. The tiers come from",
         "the text of the sources and BUILD files, not from a build: `unbuilt` in",
         "particular is a file name that no BUILD file mentions.",
@@ -369,6 +395,29 @@ def main():
             if len(directories) > 4:
                 shown += f", and {len(directories) - 4} more"
             lines.append(f"| `{name}` | {sum(counter.values())} | {len(counter)} | {shown} |")
+
+    if arguments.sdk_sources:
+        functions = [name for name in portable if kinds[name] == "function"]
+        defined = published_definitions(arguments.sdk_sources, functions)
+        missing = [name for name in functions if not defined[name]]
+        lines += [
+            "",
+            "## Portable tier: where the functions are defined",
+            "",
+            f"Searched: the C and C++ sources under `{arguments.sdk_sources}`. A function is",
+            "found when a source file there defines it: its name in the first column,",
+            "parameters and a body. A function that is not found is implemented only in",
+            "a library the SDK ships as a binary.",
+            "",
+            f"{len(functions) - len(missing)} of the {len(functions)} functions are defined in those sources. "
+            f"{len(missing)} are not: " + ", ".join(f"`{name}`" for name in sorted(missing)) + ".",
+            "",
+            "| Function | Uses | Defined in |",
+            "| --- | ---: | --- |",
+        ]
+        for name in functions:
+            where = ", ".join(f"`{file}`" for file in defined[name]) or "not published"
+            lines.append(f"| `{name}` | {sum(uses[name]['portable'].values())} | {where} |")
 
     lines += ["", "## Portable tier: files by use count", "", "| File | Uses | Distinct names |", "| --- | ---: | ---: |"]
     per_file = collections.Counter()

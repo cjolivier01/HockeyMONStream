@@ -10,8 +10,7 @@ are ignored. Its kind comes from the SDK declaration. Macros, enumerators and
 types are taken from their declarations whatever they are called; functions
 are recognised by the SDK's name prefixes, because the headers' inline code
 also calls GLib and libc. Struct members are not listed: a regular expression
-cannot tell which struct a member belongs to. The contract's shape test
-names every member the AMD structs must provide. Names the SDK also
+cannot tell which struct a member belongs to. Names the SDK also
 declares but this repository defines are not counted. The tiers come from
 the text of the sources and BUILD files, not from a build: `unbuilt` in
 particular is a file name that no BUILD file mentions.
@@ -23,7 +22,7 @@ Tiers, first match wins:
 - **nvidia-tagged**: the file carries `LicenseRef-NvidiaProprietary` and stays NVIDIA-only.
 - **nvidia-side**: the directory exists to drive NVIDIA's SDK, or the file is NVIDIA's side of an existing backend seam.
 - **includes-tagged**: not tagged itself, but includes a tagged header, directly or through another first-party header. It cannot be compiled for AMD as it is.
-- **portable**: must go through `hm::batch`. This is the contract.
+- **portable**: must compile for both backends. On AMD its SDK names come from NVIDIA's published sources or from a first-party implementation.
 
 62 source files in `src/` carry the NVIDIA tag, tests included, in
 18,980 lines.
@@ -237,6 +236,60 @@ Portable tier by kind:
 | `NvBufSurfTransformInter_Bilinear` | 1 | 1 | `src/apps/apps-common` |
 | `NvBufSurfTransformInter_Default` | 1 | 1 | `src/gst-plugins/gst-videoprep` |
 | `START_HEAD` | 1 | 1 | `src/libs/common` |
+
+## Portable tier: where the functions are defined
+
+Searched: the C and C++ sources under `/opt/nvidia/deepstream/deepstream/sources`. A function is
+found when a source file there defines it: its name in the first column,
+parameters and a body. A function that is not found is implemented only in
+a library the SDK ships as a binary.
+
+34 of the 42 functions are defined in those sources. 8 are not: `NvBufSurfTransform`, `NvBufSurfTransformSetSessionParams`, `NvBufSurfaceCopy`, `NvBufSurfaceCreate`, `NvBufSurfaceDestroy`, `NvBufSurfaceMapEglImage`, `NvBufSurfaceUnMapEglImage`, `gst_nvds_buffer_pool_new`.
+
+| Function | Uses | Defined in |
+| --- | ---: | --- |
+| `gst_buffer_get_nvds_batch_meta` | 10 | `libs/gst-nvdsmeta/gstnvdsmeta.c` |
+| `nvds_acquire_user_meta_from_pool` | 9 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_add_user_meta_to_frame` | 8 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_get_user_meta_type` | 7 | `libs/nvdsmeta/nvdsmeta.c` |
+| `NvBufSurfaceMapEglImage` | 4 | not published |
+| `NvBufSurfaceUnMapEglImage` | 4 | not published |
+| `gst_nvds_buffer_pool_new` | 4 | not published |
+| `nvds_acquire_obj_meta_from_pool` | 4 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_add_obj_meta_to_frame` | 4 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_destroy_batch_meta` | 4 | `libs/nvdsmeta/nvdsmeta.c` |
+| `NvBufSurfaceDestroy` | 3 | not published |
+| `nvds_acquire_frame_meta_from_pool` | 3 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_add_frame_meta_to_batch` | 3 | `libs/nvdsmeta/nvdsmeta.c` |
+| `NvBufSurfaceCopy` | 2 | not published |
+| `NvBufSurfaceCreate` | 2 | not published |
+| `gst_buffer_add_nvds_meta` | 2 | `libs/gst-nvdsmeta/gstnvdsmeta.c` |
+| `gst_nvevent_parse_pad_added` | 2 | `libs/gstnvdshelper/gst-nvevent.c` |
+| `gst_nvevent_parse_stream_eos` | 2 | `libs/gstnvdshelper/gst-nvevent.c` |
+| `nvds_acquire_meta_lock` | 2 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_batch_meta_copy_func` | 2 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_batch_meta_release_func` | 2 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_create_batch_meta` | 2 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_get_nth_frame_meta` | 2 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_release_meta_lock` | 2 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_remove_frame_meta_from_batch` | 2 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_set_input_system_timestamp` | 2 | `libs/gst-nvdsmeta/gstnvdsmeta_latency_measurement.c` |
+| `NvBufSurfTransform` | 1 | not published |
+| `NvBufSurfTransformSetSessionParams` | 1 | not published |
+| `gst_nvbuf_memory_get_name` | 1 | `libs/gstnvdshelper/gst-nvcommon.c` |
+| `gst_nvbuf_memory_get_value` | 1 | `libs/gstnvdshelper/gst-nvcommon.c` |
+| `gst_nvevent_parse_pad_deleted` | 1 | `libs/gstnvdshelper/gst-nvevent.c` |
+| `gst_nvevent_parse_stream_reset` | 1 | `libs/gstnvdshelper/gst-nvevent.c` |
+| `gst_nvevent_parse_stream_start` | 1 | `libs/gstnvdshelper/gst-nvevent.c` |
+| `gst_nvquery_batch_size_new` | 1 | `libs/gstnvdshelper/gst-nvquery.c` |
+| `gst_nvquery_batch_size_parse` | 1 | `libs/gstnvdshelper/gst-nvquery.c` |
+| `nvds_acquire_display_meta_from_pool` | 1 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_add_display_meta_to_frame` | 1 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_add_user_meta_to_batch` | 1 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_remove_display_meta_from_frame` | 1 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_remove_obj_meta_from_frame` | 1 | `libs/nvdsmeta/nvdsmeta.c` |
+| `nvds_set_output_system_timestamp` | 1 | `libs/gst-nvdsmeta/gstnvdsmeta_latency_measurement.c` |
+| `nvds_version` | 1 | `libs/nvdsutils/nvds_version.cpp` |
 
 ## Portable tier: files by use count
 

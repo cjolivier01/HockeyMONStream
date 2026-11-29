@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
-"""Report which first-party sources share code with NVIDIA's SDK samples.
+"""Report which first-party sources share code with NVIDIA's DeepStream sources.
 
 The repository marks some files `LicenseRef-NvidiaProprietary`. That tag was
 applied by hand and does not say where a file's code came from: tagged files
 contain code written here, and untagged files contain code from the samples.
-This script measures the overlap, so the owner can decide from data.
+This script measures kinship, so the owner can decide from data.
 
-For every source file under `src/`, it finds the SDK sample file that shares
-the most distinctive lines with it, and prints that sample's licence as the
-installed SDK states it today. A line is distinctive when it is at least 25
-characters long after whitespace is collapsed, is not a preprocessor include,
-and occurs in at most three SDK files; boilerplate that every GStreamer
-element repeats is thereby left out.
+It compares token sequences, not lines. Each file is reduced to its code
+tokens, with comments removed and string contents emptied, and then to every
+run of ten consecutive tokens. A file's kinship with an SDK file is the share
+of its runs that also occur in that SDK file. Reformatting does not change a
+token run, and a renamed identifier breaks only the runs that contain it, so
+a file that was reformatted and renamed still shows where it came from.
 
-Shared lines show kinship, not authorship or licence. A sample that NVIDIA
-publishes under one licence now may have carried another when the code was
-taken, and a line can be shared because both sides follow the same API.
+What the numbers mean:
+
+- A high share shows descent or copying. It does not say who wrote the rest.
+- A low share shows that this measure found little. It is not a clearance.
+- The licence column is what the compared sources state today. A sample that
+  NVIDIA publishes under one licence now may have carried another when the
+  code was taken.
 
     scripts/sdk_provenance_report.py \
         --sdk-sources /opt/nvidia/deepstream/deepstream/sources \
@@ -24,6 +28,7 @@ taken, and a line can be shared because both sides follow the same API.
 
 import argparse
 import collections
+import hashlib
 import pathlib
 import re
 import sys
@@ -32,17 +37,47 @@ SUFFIXES = {".c", ".cc", ".cpp", ".cu", ".h", ".hpp"}
 LICENCE = re.compile(r"SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)")
 TAG = "LicenseRef-NvidiaProprietary"
 TEST_MARKERS = ("Test.", "TestLibrary", "/tests/", "/test/", "/benchmarks/", "Fixture", "/testutils/")
-MINIMUM_SHARED = 12
+RUN = 10
+# A file is listed when it shares this many runs with one SDK file, and those
+# runs are this share of our file or this share of the SDK file. Shorter or
+# thinner coincidences come from the GObject and GStreamer idioms every
+# element uses: without the shares, a 25,000-line file reaches 40 runs by
+# chance.
+MINIMUM_SHARED_RUNS = 40
+MINIMUM_SHARE_OF_OURS = 0.05
+MINIMUM_SHARE_OF_THEIRS = 0.20
+NOISE = re.compile(
+    r"""
+    /\*.*?\*/                      # block comment
+  | //[^\n]*                       # line comment
+  | "(?:\\.|[^"\\\n])*"            # string literal
+  | '(?:\\.|[^'\\\n])'             # character literal
+    """,
+    re.S | re.X,
+)
+TOKEN = re.compile(r"[A-Za-z_]\w*|\d[\w.]*|\S")
+# Files that must show kinship if the measure works: each carries NVIDIA's
+# notice, or keeps an SDK sample's own header.
+KNOWN_DESCENDANTS = (
+    "src/gst-plugins/gst-fieldmask/gstdsfieldmask.cpp",
+    "src/gst-plugins/gst-videoprep/customlib_impl/customlib_impl.cpp",
+    "src/apps/apps-common/deepstream_config.h",
+)
 
 
-def distinctive_lines(text):
-    lines = set()
-    for raw in text.splitlines():
-        line = " ".join(raw.split())
-        if len(line) < 25 or line.startswith("#include") or line.startswith("//") or line.startswith("*"):
-            continue
-        lines.add(line)
-    return lines
+def runs_of(text):
+    """Hashes of every run of RUN consecutive code tokens."""
+
+    def blank(match):
+        token = match.group(0)
+        return '""' if token[0] == '"' else "''" if token[0] == "'" else " "
+
+    tokens = TOKEN.findall(NOISE.sub(blank, text))
+    hashes = set()
+    for index in range(len(tokens) - RUN + 1):
+        joined = "\x1f".join(tokens[index : index + RUN])
+        hashes.add(hashlib.blake2b(joined.encode("utf-8", "replace"), digest_size=8).digest())
+    return hashes
 
 
 def licence_of(text):
@@ -59,112 +94,143 @@ def main():
     parser.add_argument("--output", type=pathlib.Path)
     arguments = parser.parse_args()
     if not arguments.sdk_sources.is_dir():
-        sys.exit(f"No SDK sample sources at {arguments.sdk_sources}")
+        sys.exit(f"No SDK sources at {arguments.sdk_sources}")
 
-    sdk = {}
+    sdk_runs = {}
+    sdk_licence = {}
     for path in sorted(arguments.sdk_sources.rglob("*")):
         if path.suffix in SUFFIXES and path.is_file():
-            sdk[path.relative_to(arguments.sdk_sources).as_posix()] = path.read_text(errors="replace")
-    if not sdk:
+            name = path.relative_to(arguments.sdk_sources).as_posix()
+            text = path.read_text(errors="replace")
+            sdk_runs[name] = runs_of(text)
+            sdk_licence[name] = licence_of(text)
+    if not sdk_runs:
         sys.exit(f"No sources under {arguments.sdk_sources}")
-    owners = collections.defaultdict(set)
-    sdk_lines = {}
-    for name, text in sdk.items():
-        sdk_lines[name] = distinctive_lines(text)
-        for line in sdk_lines[name]:
-            owners[line].add(name)
-    # A line many samples repeat says nothing about which one a file came from.
-    owners = {line: names for line, names in owners.items() if len(names) <= 3}
-    sdk_licences = collections.Counter(licence_of(text) for text in sdk.values())
+    owners = collections.defaultdict(list)
+    for name in sorted(sdk_runs):
+        for run in sdk_runs[name]:
+            owners[run].append(name)
 
-    version_file = arguments.sdk_sources.parent / "version"
     version = "unknown"
+    version_file = arguments.sdk_sources.parent / "version"
     if version_file.is_file():
         for line in version_file.read_text(errors="replace").splitlines():
             if line.startswith("Version:"):
                 version = line.split(":", 1)[1].strip()
 
-    rows = []
+    rows = {}
+    tagged = []
+    tagged_runs = tagged_runs_in_sdk = 0
     for path in sorted((arguments.root / "src").rglob("*")):
         if path.suffix not in SUFFIXES or not path.is_file():
             continue
         relative = path.relative_to(arguments.root).as_posix()
         text = path.read_text(errors="replace")
-        ours = distinctive_lines(text)
+        licence = licence_of(text)
+        ours = runs_of(text)
+        test = any(marker in relative for marker in TEST_MARKERS)
+        if licence == TAG:
+            tagged.append(relative)
+            if not test:
+                tagged_runs += len(ours)
+                tagged_runs_in_sdk += sum(1 for run in ours if run in owners)
+        if not ours:
+            continue
         shared = collections.Counter()
-        for line in ours:
-            for name in owners.get(line, ()):
-                shared[name] += 1
+        anywhere = 0
+        for run in ours:
+            names = owners.get(run)
+            if names:
+                anywhere += 1
+                for name in names:
+                    shared[name] += 1
         if not shared:
             continue
-        best, count = shared.most_common(1)[0]
-        if count < MINIMUM_SHARED:
-            continue
-        rows.append(
-            {
-                "file": relative,
-                "lines": text.count("\n"),
-                "ours": len(ours),
-                "licence": licence_of(text),
-                "test": any(marker in relative for marker in TEST_MARKERS),
-                "best": best,
-                "shared": count,
-                "of_sample": len(sdk_lines[best]),
-                "sample_licence": licence_of(sdk[best]),
-            }
-        )
-    rows.sort(key=lambda row: (-row["shared"], row["file"]))
+        # Deterministic: the highest count, then the name.
+        best, count = min(shared.items(), key=lambda item: (-item[1], item[0]))
+        rows[relative] = {
+            "lines": text.count("\n"),
+            "licence": licence,
+            "test": test,
+            "best": best,
+            "shared": count,
+            "of_ours": count / len(ours),
+            "of_sample": count / max(len(sdk_runs[best]), 1),
+            "anywhere": anywhere / len(ours),
+            "sample_licence": sdk_licence[best],
+        }
 
+    missed = [name for name in KNOWN_DESCENDANTS if rows.get(name, {}).get("shared", 0) < MINIMUM_SHARED_RUNS]
+    if missed:
+        sys.exit("The measure does not see known descendants, so its silences mean nothing: " + ", ".join(missed))
+
+    listed = sorted(
+        (
+            name
+            for name, row in rows.items()
+            if not row["test"]
+            and row["shared"] >= MINIMUM_SHARED_RUNS
+            and (row["of_ours"] >= MINIMUM_SHARE_OF_OURS or row["of_sample"] >= MINIMUM_SHARE_OF_THEIRS)
+        ),
+        key=lambda name: (-rows[name]["of_ours"], name),
+    )
+    licences = collections.Counter(sdk_licence.values())
     lines = [
-        "# Code shared with NVIDIA's SDK samples",
+        "# Code shared with NVIDIA's DeepStream sources",
         "",
         "Generated by `scripts/sdk_provenance_report.py`. Do not edit by hand.",
-        f"SDK sample sources: DeepStream {version}, {len(sdk)} files.",
+        f"Compared against: DeepStream {version}, {len(sdk_runs)} source files under `{arguments.sdk_sources}`.",
         "",
-        "Licences the installed SDK states on its own sample sources:",
+        "Licences those sources state today:",
         "",
     ]
-    for licence, count in sdk_licences.most_common():
-        lines.append(f"- `{licence}`: {count} files")
+    lines += [f"- `{licence}`: {count} files" for licence, count in licences.most_common()]
     lines += [
         "",
-        "Each row is a file under `src/` that shares at least "
-        f"{MINIMUM_SHARED} distinctive lines with one SDK sample file. A line is",
-        "distinctive when it is at least 25 characters long with whitespace collapsed,",
-        "is not an include or a comment, and occurs in at most three SDK files.",
+        f"Each file is reduced to its code tokens and to every run of {RUN} consecutive tokens;",
+        "comments are removed and string contents emptied first. A row is a file under",
+        f"`src/`, outside tests, that shares at least {MINIMUM_SHARED_RUNS} such runs with one SDK file, where those",
+        f"runs are at least {MINIMUM_SHARE_OF_OURS:.0%} of our file's or {MINIMUM_SHARE_OF_THEIRS:.0%} of the SDK file's.",
         "",
-        "Shared lines show kinship, not authorship or licence. The last column is what",
-        "the SDK says about that sample now, which may not be what it said when the",
-        "code was taken; the second column is what our file says about itself.",
+        "- **Of ours** is the share of our file's runs that occur in that SDK file.",
+        "- **Of theirs** is the share of the SDK file's runs that occur in ours.",
+        "- **Any SDK file** is the share of our file's runs that occur anywhere in the SDK sources.",
         "",
-        "| File | Our notice | Lines | Closest SDK sample | Shared lines | Of ours | Of the sample | Sample's licence today |",
+        "A high share shows descent or copying; it does not say who wrote the rest of",
+        "the file. A low share, or absence from this table, shows only that this",
+        "measure found little: it is not a clearance. The last column is what the SDK",
+        "file states today, which may not be what it stated when code was taken from",
+        "it. The run was refused unless it saw kinship for "
+        + ", ".join(f"`{pathlib.PurePosixPath(name).name}`" for name in KNOWN_DESCENDANTS)
+        + ", which are known descendants.",
+        "",
+        "| File | Our notice | Lines | Closest SDK file | Of ours | Of theirs | Any SDK file | That file's licence today |",
         "| --- | --- | ---: | --- | ---: | ---: | ---: | --- |",
     ]
-    for row in rows:
-        if row["test"]:
-            continue
+    for name in listed:
+        row = rows[name]
         lines.append(
-            f"| `{row['file']}` | {row['licence']} | {row['lines']:,} | `{row['best']}` | {row['shared']} | "
-            f"{100 * row['shared'] // max(row['ours'], 1)}% | {100 * row['shared'] // max(row['of_sample'], 1)}% | "
-            f"{row['sample_licence']} |"
+            f"| `{name}` | {row['licence']} | {row['lines']:,} | `{row['best']}` | {row['of_ours']:.0%} | "
+            f"{row['of_sample']:.0%} | {row['anywhere']:.0%} | {row['sample_licence']} |"
         )
-    tagged = [row for row in rows if not row["test"] and row["licence"] == TAG]
-    untagged = [row for row in rows if not row["test"] and row["licence"] != TAG]
+    with_tag = [name for name in listed if rows[name]["licence"] == TAG]
+    tagged_outside_tests = [name for name in tagged if not any(marker in name for marker in TEST_MARKERS)]
+    whole = [name for name in with_tag if rows[name]["of_ours"] >= 0.995]
+    majority = [name for name in with_tag if rows[name]["of_ours"] > 0.5]
     lines += [
         "",
-        f"{len(tagged)} of these files carry `{TAG}` and {len(untagged)} do not.",
+        f"{len(listed)} files are listed; {len(with_tag)} of them carry `{TAG}` and {len(listed) - len(with_tag)} do not.",
         "",
-        "Tagged files under `src/` that share fewer lines than the threshold with any",
-        "SDK sample, and so do not appear above:",
+        f"Of the {len(tagged_outside_tests)} tagged files outside tests: {len(whole)} have every run in one SDK file,",
+        f"{len(majority)} have more than half, and {tagged_runs_in_sdk / max(tagged_runs, 1):.0%} of all their runs occur somewhere in the",
+        "SDK sources. The rest was written here or came from an older release; this",
+        "measure cannot tell which.",
+        "",
+        "Files under `src/` that carry the tag and are not listed, because they share",
+        "too little with any one SDK file:",
         "",
     ]
-    listed = {row["file"] for row in rows}
-    quiet = []
-    for path in sorted((arguments.root / "src").rglob("*")):
-        if path.suffix in SUFFIXES and path.is_file():
-            relative = path.relative_to(arguments.root).as_posix()
-            if relative not in listed and TAG in path.read_text(errors="replace")[:4000]:
-                quiet.append(relative)
+    quiet = [name for name in tagged if name not in listed and not any(marker in name for marker in TEST_MARKERS)]
     lines += [f"- `{name}`" for name in quiet] or ["- none"]
 
     text = "\n".join(lines) + "\n"
