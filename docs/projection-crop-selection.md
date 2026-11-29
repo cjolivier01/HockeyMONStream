@@ -73,6 +73,7 @@ QT_QPA_PLATFORM=offscreen bazel-bin/src/apps/hstream-ui/calibration_preview_test
 To check the main window's startup decision against a saved game without launching playback or saving settings:
 
 ```sh
+bazelisk build --config=opt --cpu=k8 //src/apps/hstream-ui:hstream_ui_test
 QT_QPA_PLATFORM=offscreen bazel-bin/src/apps/hstream-ui/hstream_ui_test --crop-preflight "$HOME/Videos/gse-16a"
 ```
 

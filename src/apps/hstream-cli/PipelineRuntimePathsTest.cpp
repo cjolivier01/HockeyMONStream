@@ -47,6 +47,21 @@ int main() {
       expect(selected.output_configuration == "k8-opt", "The Bazel output configuration must be retained") &&
       expect(!fs::equivalent(selected.bazel_bin, mutable_bazel_bin),
              "Retargeting workspace bazel-bin must not change the running CLI's plugin/runtime-library source");
+  // --config=rocm builds into a configuration with a platform suffix, beside
+  // the CUDA one in the same output base. Each CLI keeps its own tree.
+  const fs::path suffixed_bazel_bin = execroot / "bazel-out/k8-opt-rocm/bin";
+  const fs::path suffixed_executable = suffixed_bazel_bin / "src/apps/hstream-cli/hstream-cli";
+  fs::create_directories(suffixed_executable.parent_path());
+  std::ofstream(suffixed_executable) << "synthetic executable\n";
+  const hm::pipeline_internal::RuntimePaths suffixed =
+      hm::pipeline_internal::select_runtime_paths(suffixed_executable, workspace);
+  ok &= expect(
+            fs::equivalent(suffixed.bazel_bin, suffixed_bazel_bin) &&
+                !fs::equivalent(suffixed.bazel_bin, immutable_bazel_bin),
+            "A CLI in a suffixed configuration must use that configuration's output tree, not its neighbour's") &&
+      expect(
+            suffixed.bazel_output && suffixed.output_configuration == "k8-opt-rocm",
+            "A platform suffix is part of the Bazel output configuration");
   fs::remove(execroot / "src");
   const hm::pipeline_internal::RuntimePaths selected_without_symlink_forest =
       hm::pipeline_internal::select_runtime_paths(executable, workspace);

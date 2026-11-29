@@ -80,6 +80,7 @@ original videos by absolute path and discards old panorama-coordinate rink metad
 Open the new game in HStream and select its Stitched preview, or encode the full canvas:
 
 ```sh
+bazelisk build --config=opt --cpu=k8 //src/apps/hstream-cli:hstream-cli
 bazel-bin/src/apps/hstream-cli/hstream-cli \
   -g sabercats-16a-preferred -c configs/ds_hockey_app_config.yaml \
   --enable-sources=URI-MULTIPLE --enable-sinks=ENCODE_STITCHED_FILE \
