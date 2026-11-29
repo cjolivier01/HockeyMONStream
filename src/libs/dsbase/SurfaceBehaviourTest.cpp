@@ -890,13 +890,9 @@ int main(int argc, char** argv) {
     const unsigned unfinished = unfinished_reads(20);
     std::cout << "transform on a named stream: " << unfinished << " of 20 returns came before the work was done\n";
     require(unfinished == 0, "the transform returned before its work on a named stream was complete");
-    // Recorded on NVIDIA, where no first-party caller depends on it; asserted
-    // for the AMD implementation, which issues its work on that stream.
     const unsigned ahead = transforms_ahead_of_their_stream(20);
     std::cout << "transform on a named stream: " << ahead << " of 20 ran ahead of work queued on that stream before it\n";
-#if defined(HSTREAM_USE_HIP)
     require(ahead == 0, "the transform did not run on the stream its session names");
-#endif
     const unsigned copies = unfinished_copies(20);
     std::cout << "copy: " << copies << " of 20 returns came before the copy was done\n";
     require(copies == 0, "the copy returned before it was complete");
