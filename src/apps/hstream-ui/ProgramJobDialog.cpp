@@ -249,7 +249,12 @@ void ProgramJobDialog::loadOptions(bool recover, bool resume) {
       if (recover && !game_registry_ && registry_ != suggested_ && QFileInfo::exists(suggested_ + "/config.json")) {
         const auto original = registry_;
         registry_ = suggested_;
-        call({"program-options", "--game-dir", game_}, [this, original](QJsonObject, QString recovery_error) {
+        call({"program-options", "--game-dir", game_}, [this, original](QJsonObject candidate, QString recovery_error) {
+          if (!recovery_error.isEmpty() && !candidate.value("setup_required").toBool()) {
+            registry_ = original;
+            message_->setText(recovery_error);
+            return;
+          }
           if (recovery_error.isEmpty() &&
               QMessageBox::question(
                   this,

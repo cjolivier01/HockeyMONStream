@@ -59,10 +59,6 @@ def latest(controller, game, ledger, *, retire_missing=False):
 
 def options(controller, game):
     game = validate_game(controller.config, game)
-    ready = inspect_registry(
-        controller.registry.root, controller.defaults["command_timeout_seconds"]
-    )
-    require(ready["ready"], ready["checks"][-1]["message"])
     choices = [
         {
             "id": profile["id"],
@@ -79,6 +75,10 @@ def options(controller, game):
         raise SetupRequired(
             "Prepare your computers with the updated HStream installation to enable Program jobs."
         )
+    ready = inspect_registry(
+        controller.registry.root, controller.defaults["command_timeout_seconds"]
+    )
+    require(ready["ready"], ready["checks"][-1]["message"])
     with controller.registry.lock():
         previous, owner = latest(controller, game, controller.registry.read())
     active = controller.status(previous) if owner and not owner["released"] else {}
@@ -149,29 +149,31 @@ def submit(controller, game, request):
 
 
 def status(controller, game, workflow):
-    game = validate_game(controller.config, game)
     implicit = not workflow
-    if implicit:
-        # Only new Program entries carry this field. Look up once on opening
-        # the monitor, then poll the exact workflow, even after a profile edit.
-        with controller.registry.lock():
-            workflow, owner = latest(controller, game, controller.registry.read())
-        if not workflow:
-            return {}
-    else:
+    if not implicit:
         uuid_value(workflow, "Program job ID")
         with controller.registry.lock():
             if workflow not in controller.registry.read()["workflows"]:
                 try:
                     archived = read_json(controller.registry.history_path(workflow))
                 except FileNotFoundError:
+                    validate_game(controller.config, game)
                     return {"absent": True}
+                # Retirement is bound to the original path. The game itself can
+                # have moved or disappeared since the monitor opened.
                 require(
-                    archived["game"] == str(game)
+                    archived["game"] == str(Path(game).resolve())
                     and archived.get("kind") == "program-render",
                     "Wrong Program job",
                 )
                 return {"archived": True, "workflow_id": workflow}
+    game = validate_game(controller.config, game)
+    if implicit:
+        # Resolve the latest job once, then poll the exact submission.
+        with controller.registry.lock():
+            workflow, owner = latest(controller, game, controller.registry.read())
+        if not workflow:
+            return {}
     directory, entry = controller.registry.lookup(workflow)
     require(
         entry["game"] == str(game) and entry.get("kind") == "program-render",

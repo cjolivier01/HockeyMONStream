@@ -280,6 +280,17 @@ class ControllerTest(unittest.TestCase):
                 program.status(self.controller, self.game, stale),
                 {"archived": True, "workflow_id": stale},
             )
+            moved = self.game.with_name("renamed-game")
+            self.game.rename(moved)
+            try:
+                self.assertEqual(
+                    program.status(self.controller, self.game, stale),
+                    {"archived": True, "workflow_id": stale},
+                )
+                with self.assertRaisesRegex(WorkflowError, "Wrong Program job"):
+                    program.status(self.controller, moved, stale)
+            finally:
+                moved.rename(self.game)
             # A newer released job must not hide this older, active workflow.
             newer = str(uuid4())
             directory = state / "workflows" / newer
@@ -342,6 +353,33 @@ class ControllerTest(unittest.TestCase):
             )
         self.assertFalse((self.game / "_hockeymon/test-owner.json").exists())
         self.assertEqual(registry.read()["reservations"], {})
+
+    def test_program_first_use_requires_an_absent_configuration(self):
+        launcher = str(Path(__file__).parent / "hstream-workflow")
+
+        def options():
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    launcher,
+                    "program-options",
+                    "--registry",
+                    str(self.registry),
+                    "--game-dir",
+                    str(self.game),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            return json.loads(result.stderr)
+
+        config = self.registry / "config.json"
+        config.write_text("{")
+        self.assertNotIn("setup_required", options())
+        config.unlink()
+        self.assertIs(options()["setup_required"], True)
 
     def test_setup_classifies_an_unrunnable_deferred_job_as_history(self):
         from hstream_workflow import setup_execution

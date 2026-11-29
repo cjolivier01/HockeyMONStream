@@ -209,10 +209,17 @@ def main(argv=None):
         return 2
     except (OSError, WorkflowError, ValueError) as exc:
         response = {"error": str(exc)[:8192]}
-        if isinstance(exc, SetupRequired) or (
-            checking_config and isinstance(exc, (WorkflowError, FileNotFoundError))
-        ):
+        if isinstance(exc, SetupRequired):
             response["setup_required"] = True
+        elif checking_config and isinstance(exc, FileNotFoundError):
+            # A missing pinned launcher or runtime file on a configured cluster
+            # is an operational error. Only a missing settings file is first use.
+            try:
+                (args.registry / "config.json").lstat()
+            except FileNotFoundError:
+                response["setup_required"] = True
+            except OSError:
+                pass
         if args.command == "setup":
             from .setup import readable_error
 
