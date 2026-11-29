@@ -311,10 +311,11 @@ struct UnfinishedRemoval {
 
 // Where a session goes before it is removed: its own name under the prefix,
 // and 64 bits from the kernel. A rename replaces an empty directory at the
-// new name, and a directory there need not be retention's, so the name is one
-// nothing can already have and nobody can put there ahead of the rename. A
-// name built from the session's alone could be taken; looking first would
-// leave a gap between the look and the rename.
+// new name, and a directory there need not be retention's. A name built from
+// the session's alone could be taken, and looking first would leave a gap
+// between the look and the rename. With 64 random bits a directory already
+// at the name is as unlikely as guessing them, and nobody can know the name
+// in time to put one there.
 std::optional<fs::path> pruning_name(const fs::path& root, const fs::path& session) {
   unsigned long long random = 0;
   if (::getrandom(&random, sizeof(random), 0) != static_cast<ssize_t>(sizeof(random)))
@@ -325,7 +326,8 @@ std::optional<fs::path> pruning_name(const fs::path& root, const fs::path& sessi
 }
 
 // Renames a session to that name. Where the filesystem can refuse to replace,
-// it is asked to. NFS cannot, and there the name alone is the protection.
+// it is asked to, which makes it certain there. NFS cannot, and there the
+// name is the protection.
 bool rename_to_fresh_name(const fs::path& from, const fs::path& to) {
   if (::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0)
     return true;

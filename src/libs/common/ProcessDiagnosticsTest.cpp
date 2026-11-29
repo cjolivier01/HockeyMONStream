@@ -400,8 +400,8 @@ int main(int argc, char** argv) {
       require(unfinished_removals(stuck) == 65, "a removal that cannot finish was lost");
       // A session is not renamed over a directory that is in the way. A rename
       // would replace an empty one, and it need not be retention's, so a
-      // session goes to a name that carries 64 random bits and nothing can
-      // have. The directory here has the name a session's alone would give,
+      // session goes to a name that carries 64 random bits, which nothing
+      // will have. The directory here has the name a session's alone would give,
       // and is dated after every other leftover so that the 64 retries do not
       // reach it: it must survive the start that prunes that session.
       {
