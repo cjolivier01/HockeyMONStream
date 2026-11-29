@@ -851,7 +851,7 @@ int main(int argc, char** argv) {
   // are in use, so a later "Cannot link VA video reader" or an LLVM option
   // collision has its cause beside it.
   for (const auto& note : runtime_notes)
-    g_printerr("Using installed AMD libraries: %s. `make perf-rocm` prepares the private builds.\n", note.c_str());
+    g_printerr("AMD runtime: %s. `make perf-rocm` prepares the private builds.\n", note.c_str());
   int result = 0;
   std::filesystem::path owned_game;
   std::string owned_token;

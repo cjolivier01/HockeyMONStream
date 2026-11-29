@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
     return 78;
   }
   for (const auto& note : runtime_notes)
-    std::cerr << "Using installed AMD libraries: " << note << ". `make perf-rocm` prepares the private builds.\n";
+    std::cerr << "AMD runtime: " << note << ". `make perf-rocm` prepares the private builds.\n";
 #endif
   hm::diagnostics::Initialize("hstream-ui", argc ? argv[0] : nullptr);
   install_qt_diagnostics();

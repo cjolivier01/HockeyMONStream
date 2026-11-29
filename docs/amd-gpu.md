@@ -264,7 +264,9 @@ scripts/build_amd_gstreamer.sh /tmp/hstream-private-gstva 8
 
 1. the prefix named in `HSTREAM_AMD_VA_RUNTIME`;
 2. a usable private runtime that is already in effect, because the program was
-   started through its `run` or its paths were exported;
+   started through its `run` or its paths were exported. A private runtime is
+   recognised by the `build-info.txt` its recipe wrote; a prefix without one
+   is treated like any other directory;
 3. the highest `gstva-<release>-r<N>` under
    `${XDG_CACHE_HOME:-$HOME/.cache}/hstream` that was built for the running
    GStreamer core. That is where `make private-amd-gstreamer` puts it.
@@ -276,7 +278,9 @@ The CLI moves the runtime to the front of `LD_LIBRARY_PATH` and of the plugin
 path GStreamer reads, and re-executes once, because the dynamic loader and the
 plugin registry read both before `main()` runs. Whether the runtime is already
 in use is decided by the library the loader actually mapped, not by a directory
-being listed: an earlier directory with its own copy wins otherwise. The plugin
+being listed: an earlier directory with its own copy wins otherwise. Files and
+directories are compared by identity, so a symlinked prefix or a path with dot
+components is the same runtime. The plugin
 directory must lead, since plugins of one name are taken in path order.
 GStreamer reads `GST_PLUGIN_PATH_1_0` when it is set, even to nothing, and
 `GST_PLUGIN_PATH` only otherwise; the CLI follows the same rule and carries a
@@ -290,16 +294,16 @@ isolation is selected in the same pass.
 An explicit prefix that is unusable fails startup with exit code 78; it never
 falls back to the cache or the system. A cached runtime built for another
 GStreamer core, for example after a distribution upgrade, is skipped. When
-nothing usable remains, the CLI names the newest one it rejected and why, says
-it is using the installed plugin, and goes on. On Ubuntu 26.04 that plugin
-offers only tiled DMA-BUF layouts, so the readers then fail with
-`Cannot link VA video reader`.
+nothing usable remains, the CLI names the newest one it rejected and why in an
+`AMD runtime:` line and goes on with whatever VA plugin the system provides. On
+Ubuntu 26.04 the installed plugin offers only tiled DMA-BUF layouts, so the
+readers then fail with `Cannot link VA video reader`.
 
-A runtime that is in effect but unusable, for example one built before a
-distribution upgrade whose paths are still exported, gives way to a usable one
-from the cache. With none, startup fails with exit code 78 and names the
-mismatch. Its library is the one the process maps, so going on would not fall
-back to the installed plugin.
+A recipe-built runtime that is in effect but unusable, for example one built
+before a distribution upgrade whose paths are still exported, gives way to a
+usable one from the cache. With none, startup fails with exit code 78 and names
+the mismatch. Its library is the one the process maps, so going on would not
+fall back to the installed plugin.
 
 `hstream-ui` makes the same selection at startup. Its camera tabs decode
 through VA in the desktop's own process, and the CLI it starts inherits its
@@ -443,15 +447,19 @@ above, needs the variable or its `run`. A core is usable only when all of these
 hold:
 
 - it contains the core library this process loads;
-- it was built against the SDK the process loaded MIGraphX's API library from;
-- the SDK library it replaces still has the SHA-256 recorded when the core was
-  built. A path and a file name survive an SDK being replaced in place by
-  another build of the same version; the contents do not.
+- it was built against the SDK whose own API library the process loaded. The
+  recorded SDK root may be another spelling of it, such as `/opt/rocm` for
+  `/opt/rocm-6.4.1`: the library is compared as a file, not as a path;
+- the core the SDK provides now, found beside its API library, has the SHA-256
+  recorded when the private core was built. A path and a file name survive an
+  SDK being replaced in place by another build of the same version; the
+  contents do not. The loaded core is not taken for the SDK's: a private core,
+  or any other copy put ahead of it, would then be hashed in its place.
 
 A cached core that fails any of them is skipped, and named only when no usable
-one remains; an explicit one fails startup. So does a core that was loaded
-through its launcher and fails them, unless a usable one replaces it: that core
-is mapped, and going on would not fall back to the SDK's. The core and then the
+one remains; an explicit one fails startup. So does a recipe-built core that
+was loaded through its launcher and fails them, unless a usable one replaces
+it: that core is mapped, and going on would not fall back to the SDK's. The core and then the
 SDK's own library directories go first on `LD_LIBRARY_PATH`, in the order the
 `run` launcher uses. A usable core already loaded through its launcher is kept,
 in the cache or not. A program that does not load MIGraphX never gets a core.

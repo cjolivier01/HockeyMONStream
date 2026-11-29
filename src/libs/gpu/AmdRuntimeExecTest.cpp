@@ -86,12 +86,7 @@ int Child(char** argv) {
     query.loaded.gstva = Loaded("libgstva-1.0.so.0", Value("TEST_INSTALLED_GSTVA"));
     query.loaded.migraphx_api = Value("TEST_MIGRAPHX_API");
     query.loaded.migraphx_core = Loaded(kCore, Value("TEST_INSTALLED_CORE"));
-    auto selection = hm::gpu::FindAmdRuntime(query);
-    status = selection.status();
-    if (selection.ok()) {
-      notes = selection->notes;
-      status = hm::gpu::ApplyAmdRuntime(*selection, argv);
-    }
+    status = hm::gpu::ApplyAmdRuntime(query, argv, &notes);
   }
   std::cout << "ok=" << status.ok() << "\nmarker=" << Value(kMarker) << "\nlibrary=" << Value("LD_LIBRARY_PATH")
             << "\nplugins=" << Value("GST_PLUGIN_PATH_1_0") << "\nlegacy=" << Value("GST_PLUGIN_PATH")
@@ -270,6 +265,14 @@ void TestProcess(const std::string& executable, const fs::path& root) {
   report = Run(executable, root, "--process", {"HSTREAM_AMD_VA_RUNTIME=" + (root / "missing").string()}, 1, false);
   Check(report["error"].find("HSTREAM_AMD_VA_RUNTIME") != std::string::npos, "the failure must name the variable");
   Check(report["library"].empty() && report["plugins"].empty(), "a failed selection must not change the process");
+  // Run() requires the marker to be gone in every case. Here selection fails
+  // before anything is applied, and an inherited marker must still be removed.
+  Run(executable,
+      root,
+      "--process",
+      {"HSTREAM_AMD_VA_RUNTIME=" + (root / "missing").string(), std::string(kMarker) + "=1"},
+      1,
+      false);
 
   // Nothing installed: the installed plugin is used and the caller is told why.
   const auto empty = root / "empty";
@@ -293,6 +296,21 @@ void TestProcess(const std::string& executable, const fs::path& root) {
           {"HOME=" + (root / "home").string(), "XDG_CACHE_HOME=" + (root / "xdg").string()},
           2);
   Check(report["library"] == (xdg / "lib").string(), "XDG_CACHE_HOME must win over HOME");
+  // A cache location spelled with a dot component. The first pass and the
+  // re-executed one must agree on the prefix, or the second would report that
+  // the runtime it is already running on was lost.
+  report = Run(executable, root, "--process", {"XDG_CACHE_HOME=" + (root / "xdg/.").string()}, 2);
+  Check(report["library"] == (xdg / "lib").string(), "a cache path with a dot component was not resolved");
+  // Paths a launcher wrote through a symlinked prefix name the same runtime.
+  fs::create_directory_symlink(runtime, root / "runtime-link");
+  report =
+      Run(executable,
+          root,
+          "--process",
+          {select,
+           "LD_LIBRARY_PATH=" + (root / "runtime-link/lib").string(),
+           "GST_PLUGIN_PATH_1_0=" + (root / "runtime-link/plugins").string()},
+          1);
 
   // A runtime outside the cache, started through its own `run` script with no
   // variable naming it. It is usable and already in effect, so it is kept
@@ -330,6 +348,36 @@ void TestProcess(const std::string& executable, const fs::path& root) {
       report["error"].find("cannot be used") != std::string::npos && report["error"].find("0.0.0") != std::string::npos,
       "a stale runtime in effect must be named with its mismatch");
   Check(report["library"] == outdated_library, "a failed selection must not change the process");
+}
+
+// The library really mapped. LD_PRELOAD maps a shared object under the VA
+// library's name before main(), so this goes through the loader query that the
+// other cases bypass: discovery, selection and re-execution together.
+void TestMapped(const std::string& executable, const fs::path& root, const fs::path& fixture) {
+  const auto runtime = VaRuntime(root / "mapped-runtime");
+  const auto own = runtime / "lib/libgstva-1.0.so.0";
+  fs::copy_file(fixture, own, fs::copy_options::overwrite_existing);
+  const auto other = root / "mapped-installed/libgstva-1.0.so.0";
+  fs::create_directories(other.parent_path());
+  fs::copy_file(fixture, other);
+  const auto plugins = "GST_PLUGIN_PATH_1_0=" + (runtime / "plugins").string();
+  const auto select = "HSTREAM_AMD_VA_RUNTIME=" + runtime.string();
+
+  // The runtime's own library is mapped. LD_LIBRARY_PATH does not name it, so
+  // only the mapping can say it is in use.
+  auto report = Run(executable, root, "--process", {select, "LD_PRELOAD=" + own.string(), plugins}, 1);
+  Check(report["library"].empty(), "a mapped runtime library must need no search path");
+  // The same with no variable: the mapping alone identifies the runtime.
+  const auto empty = root / "mapped-empty";
+  fs::create_directories(empty / "hstream");
+  report = Run(
+      executable, root, "--process", {"XDG_CACHE_HOME=" + empty.string(), "LD_PRELOAD=" + own.string(), plugins}, 1);
+  Check(report["notes"].empty(), "a runtime recognised from its mapping needs no explanation");
+  // Another copy is mapped. The runtime is put first and the program
+  // re-executes, but a preload outranks the search path: the result is
+  // checked and the loss reported.
+  report = Run(executable, root, "--process", {select, "LD_PRELOAD=" + other.string(), plugins}, 2, false);
+  Check(report["error"].find("still did not get the VA library") != std::string::npos, "a lost mapping must be named");
 }
 
 // A program that links both libraries: what the loader mapped is the answer.
@@ -472,18 +520,25 @@ void TestLinked(const std::string& executable, const fs::path& root) {
 int main(int argc, char** argv) {
   if (argc == 3 && (std::strcmp(argv[1], "--process") == 0 || std::strcmp(argv[1], "--linked") == 0))
     return Child(argv);
+  if (argc != 2) {
+    std::cerr << "usage: amd_runtime_exec_test FIXTURE_SHARED_OBJECT\n";
+    return 2;
+  }
   char directory[] = "/tmp/hstream-amd-runtime-exec-XXXXXX";
   if (!::mkdtemp(directory)) {
     std::cerr << "Cannot create a temporary directory\n";
     return 1;
   }
-  const fs::path root(directory);
+  // Selections are reported as the filesystem resolves them.
+  const fs::path root = fs::canonical(directory);
   int result = 0;
   try {
     std::error_code error;
     const auto executable = fs::read_symlink("/proc/self/exe", error).string();
     Check(!error, "cannot resolve the test executable");
+    const auto fixture = fs::canonical(argv[1]);
     TestProcess(executable, root);
+    TestMapped(executable, root, fixture);
     TestLinked(executable, root);
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -42,7 +42,10 @@ std::optional<std::string> BuildInfo(const fs::path& prefix, const std::string& 
   return std::nullopt;
 }
 
-// The same file, however each path reaches it: symlinks and hard links count.
+// The same file or directory, however each path reaches it: symlinks, hard
+// links and dot components all count. Every comparison below is by identity,
+// because one location has many spellings and the loader, a launcher script
+// and this code each produce their own.
 bool SameFile(const fs::path& first, const fs::path& second) {
   if (first.empty() || second.empty())
     return false;
@@ -50,33 +53,27 @@ bool SameFile(const fs::path& first, const fs::path& second) {
   return fs::equivalent(first, second, error) && !error;
 }
 
-// `file` resolves to somewhere below `root`.
-bool Below(const fs::path& file, const fs::path& root) {
+// `path` as the filesystem resolves it, or empty when it does not exist.
+fs::path Resolved(const fs::path& path) {
   std::error_code error;
-  const auto resolved = fs::weakly_canonical(file, error);
-  if (error)
-    return false;
-  const auto base = fs::weakly_canonical(root, error);
-  if (error)
-    return false;
-  const auto relative = resolved.lexically_relative(base);
-  return !relative.empty() && relative.native().rfind("..", 0) != 0;
+  auto resolved = fs::canonical(path, error);
+  return error ? fs::path() : resolved;
 }
 
 // The prefix of the private runtime that provides `library`, as the recipes
 // lay one out: <prefix>/lib/<name>, beside a build-info.txt that has `key`.
-// Empty for a library from anywhere else, the installed one included.
+// The directory is resolved through the filesystem, not by editing the path:
+// "link/../lib" is wherever the loader went, not what the text suggests. A
+// prefix without that build-info.txt is not a recipe's, and is treated like
+// any other directory. Empty for a library from anywhere else.
 fs::path PrivatePrefix(const fs::path& library, const std::string& key) {
   if (library.empty())
     return {};
-  std::error_code error;
-  const auto absolute = fs::absolute(library, error);
-  if (error)
+  const auto directory = Resolved(library.has_parent_path() ? library.parent_path() : fs::path("."));
+  if (directory.filename() != "lib")
     return {};
-  const auto prefix = absolute.lexically_normal().parent_path().parent_path();
-  if (!SameFile(library, prefix / "lib" / library.filename()) || !BuildInfo(prefix, key))
-    return {};
-  return prefix;
+  const auto prefix = directory.parent_path();
+  return BuildInfo(prefix, key) ? prefix : fs::path();
 }
 
 // Lower-case hexadecimal SHA-256 of the file, or empty when it cannot be read.
@@ -105,19 +102,24 @@ std::string UnusableVa(const fs::path& prefix, const AmdRuntimeQuery& query) {
   return *built == query.gstreamer_core ? "" : "it was built for GStreamer " + *built + ", not " + query.gstreamer_core;
 }
 
-// The core library the SDK itself provides to this process. That is the loaded
-// core, unless a private one is loaded in its place: then it is the file of
-// that name beside the API library, or in the nested directory AMD's packages
-// use. Empty when it cannot be found.
+// The core library the SDK itself provides to this process: the file with the
+// loaded core's name beside the API library, or in the nested directory AMD's
+// packages use. It is looked for where the loader found the API library and
+// where that file really is, which differ when it is reached through a
+// symlink. The loaded core is not trusted to be it: a private core, or any
+// other copy put ahead of the SDK's, would then be hashed in its place.
 fs::path SdkCore(const AmdLoadedLibraries& loaded, bool private_core_loaded) {
-  if (!private_core_loaded)
-    return loaded.migraphx_core;
   const auto name = loaded.migraphx_core.filename();
-  const auto directory = loaded.migraphx_api.parent_path();
-  for (const auto& candidate : {directory / "migraphx/lib" / name, directory / name})
-    if (IsFile(candidate))
-      return candidate;
-  return {};
+  for (const auto& directory : {loaded.migraphx_api.parent_path(), Resolved(loaded.migraphx_api).parent_path()}) {
+    if (directory.empty())
+      continue;
+    for (const auto& candidate : {directory / "migraphx/lib" / name, directory / name})
+      if (IsFile(candidate))
+        return candidate;
+  }
+  // A layout this does not know. What the SDK's own loader resolved is then
+  // the only answer there is, unless that is a private core standing in.
+  return private_core_loaded ? fs::path() : loaded.migraphx_core;
 }
 
 // The private core replaces one library of one SDK. It is usable only beside
@@ -134,8 +136,9 @@ std::string UnusableMigraphx(
   const auto built = BuildInfo(prefix, "SDK: ");
   if (!built || built->empty())
     return "its build-info.txt does not name an SDK";
-  // The API library always comes from the SDK, whichever core is loaded.
-  if (!Below(query.loaded.migraphx_api, *built))
+  // The API library always comes from the SDK, whichever core is loaded, and
+  // every SDK the recipe accepts keeps it in lib/. It must be that file.
+  if (!SameFile(query.loaded.migraphx_api, fs::path(*built) / "lib" / query.loaded.migraphx_api.filename()))
     return "it was built against " + *built + ", not the SDK that provides " + query.loaded.migraphx_api.string();
   const auto recorded = BuildInfo(prefix, "SDK core SHA256: ");
   if (!recorded || recorded->empty())
@@ -149,9 +152,8 @@ std::string UnusableMigraphx(
     return "the SDK core it replaces, " + sdk_core.string() + ", cannot be read";
   if (digest != *recorded)
     return "the SDK core it replaces, " + sdk_core.string() + ", is not the one it was built from";
-  std::error_code error;
-  *sdk = fs::weakly_canonical(*built, error);
-  return error ? "its SDK cannot be resolved" : "";
+  *sdk = Resolved(*built);
+  return sdk->empty() ? "its SDK cannot be resolved" : "";
 }
 
 // The revision N of "<stem><N>", or nothing for any other name.
@@ -216,28 +218,39 @@ std::optional<std::string> Variable(const char* name) {
   return value ? std::optional<std::string>(value) : std::nullopt;
 }
 
-std::vector<std::string> Split(const std::string& search_path) {
+// GStreamer separates plugin path entries with colons. The loader accepts
+// colons and semicolons in LD_LIBRARY_PATH.
+std::vector<std::string> Split(const std::string& search_path, const char* separators = ":") {
   std::vector<std::string> entries;
   if (search_path.empty())
     return entries;
   for (size_t begin = 0; begin <= search_path.size();) {
-    const auto end = std::min(search_path.find(':', begin), search_path.size());
+    const auto end = std::min(search_path.find_first_of(separators, begin), search_path.size());
     entries.push_back(search_path.substr(begin, end - begin));
     begin = end + 1;
   }
   return entries;
 }
 
+std::vector<std::string> SplitLibraryPath(const std::string& search_path) {
+  return Split(search_path, ":;");
+}
+
 bool Contains(const std::vector<std::string>& entries, const std::string& directory) {
   return std::find(entries.begin(), entries.end(), directory) != entries.end();
 }
 
-// The file a later load of `name` gets: the first directory on the path that
-// has one wins, however many list it. Empty when none does.
+// The file a later load of `name` gets from LD_LIBRARY_PATH: the first
+// directory that has one wins, however many list it. An entry with a token
+// the loader expands, such as $ORIGIN, names a directory this code cannot
+// know, so the search ends there without an answer. Empty when there is none.
 fs::path FirstProvider(const std::vector<std::string>& entries, const std::string& name) {
-  for (const auto& entry : entries)
+  for (const auto& entry : entries) {
+    if (entry.find('$') != std::string::npos)
+      return {};
     if (IsFile(fs::path(entry) / name))
       return fs::path(entry) / name;
+  }
   return {};
 }
 
@@ -283,8 +296,9 @@ fs::path CacheRoot() {
 
 AmdLoadedLibraries LoadedAmdLibraries() {
   AmdLoadedLibraries loaded;
-  // The loader lists objects in the order symbol lookup searches them, so the
-  // first mapping of a library is the one in use. Later ones are not recorded.
+  // Everything mapped when main() starts came from program startup, where the
+  // loader lists objects in the order it searches them for symbols. The first
+  // mapping of a library is then the one in use; later ones are not recorded.
   ::dl_iterate_phdr(
       +[](struct dl_phdr_info* info, size_t, void* data) {
         auto* loaded = static_cast<AmdLoadedLibraries*>(data);
@@ -314,7 +328,8 @@ absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query)
 
   // The VA library in effect: the one mapped, or for a program that has not
   // mapped it yet, the one a plugin will get from LD_LIBRARY_PATH.
-  const auto gstva = query.loaded.gstva.empty() ? FirstProvider(Split(query.library_path), kGstVa) : query.loaded.gstva;
+  const auto gstva =
+      query.loaded.gstva.empty() ? FirstProvider(SplitLibraryPath(query.library_path), kGstVa) : query.loaded.gstva;
   // The runtime it belongs to, when the caller already put one in effect by
   // starting through its launcher or exporting its paths.
   const auto supplied_va = PrivatePrefix(gstva, "GStreamer core: ");
@@ -346,6 +361,9 @@ absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query)
   }
   if (selection.va.empty() && !supplied_va.empty())
     return InUseError("VA runtime", supplied_va, supplied_va_problem, "private-amd-gstreamer");
+  // One spelling from here on: the re-executed process must arrive at the
+  // same prefix whichever way it finds it.
+  selection.va = Resolved(selection.va);
   selection.va_in_use = !selection.va.empty() && SameFile(gstva, selection.va / "lib" / kGstVa);
 
   // A program that does not load MIGraphX has no core to replace, whatever
@@ -386,21 +404,28 @@ absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query)
   }
   if (selection.migraphx.empty() && !supplied_core.empty())
     return InUseError("MIGraphX core", supplied_core, supplied_core_problem, "private-amd-migraphx");
+  selection.migraphx = Resolved(selection.migraphx);
   selection.migraphx_in_use = !selection.migraphx.empty() &&
       SameFile(query.loaded.migraphx_core, selection.migraphx / "lib" / query.loaded.migraphx_core.filename());
   return selection;
 }
 
-absl::Status ApplyAmdRuntime(const AmdRuntimeSelection& selection, char** argv) {
-  const std::string self = std::to_string(static_cast<long>(::getpid()));
+namespace {
+// True when this process is the one that re-executed itself. The marker is
+// removed whoever it named, so it never reaches a child and never outlives an
+// error.
+bool TakeMarker() {
   const auto marker = Variable(kReexecuted);
-  const bool reexecuted = marker && *marker == self;
-  // Whoever it named, it must not reach this process's children.
   if (marker)
     ::unsetenv(kReexecuted);
+  return marker && *marker == std::to_string(static_cast<long>(::getpid()));
+}
 
+// Puts the selection first on the loader's and GStreamer's paths and
+// re-executes. Returns OK without doing either when it already leads.
+absl::Status Apply(const AmdRuntimeSelection& selection, bool reexecuted, char** argv) {
   const auto library_variable = Variable("LD_LIBRARY_PATH");
-  const auto library_path = Split(library_variable.value_or(""));
+  const auto library_path = SplitLibraryPath(library_variable.value_or(""));
   // GStreamer reads the versioned variable when it is set, even to nothing,
   // and the legacy one only otherwise.
   const auto versioned = Variable("GST_PLUGIN_PATH_1_0");
@@ -415,7 +440,7 @@ absl::Status ApplyAmdRuntime(const AmdRuntimeSelection& selection, char** argv) 
       lost += " the VA library";
     }
     // Plugins of the same name are taken in path order.
-    plugins_first = !plugin_path.empty() && plugin_path.front() == (selection.va / "plugins").string();
+    plugins_first = !plugin_path.empty() && SameFile(plugin_path.front(), selection.va / "plugins");
   }
   if (!selection.migraphx.empty() && !selection.migraphx_in_use) {
     // The SDK's own libraries follow the private core, as in its launcher:
@@ -440,6 +465,7 @@ absl::Status ApplyAmdRuntime(const AmdRuntimeSelection& selection, char** argv) 
     versioned ? ::setenv("GST_PLUGIN_PATH_1_0", versioned->c_str(), 1) : ::unsetenv("GST_PLUGIN_PATH_1_0");
     return absl::InternalError(message + std::strerror(error));
   };
+  const std::string self = std::to_string(static_cast<long>(::getpid()));
   if (::setenv(kReexecuted, self.c_str(), 1) != 0)
     return restore("Cannot mark the re-executed process: ", errno);
   if (!front.empty() && ::setenv("LD_LIBRARY_PATH", MovedToFront(front, library_path).c_str(), 1) != 0)
@@ -452,9 +478,20 @@ absl::Status ApplyAmdRuntime(const AmdRuntimeSelection& selection, char** argv) 
   ::execv("/proc/self/exe", argv);
   return restore("Cannot re-execute with the private AMD runtime: ", errno);
 }
+} // namespace
+
+absl::Status ApplyAmdRuntime(const AmdRuntimeQuery& query, char** argv, std::vector<std::string>* notes) {
+  notes->clear();
+  // First, so that no path out of here leaves the marker set.
+  const bool reexecuted = TakeMarker();
+  auto selection = FindAmdRuntime(query);
+  if (!selection.ok())
+    return selection.status();
+  *notes = selection->notes;
+  return Apply(*selection, reexecuted, argv);
+}
 
 absl::Status UseAmdRuntime(char** argv, std::vector<std::string>* notes) {
-  notes->clear();
   guint major = 0, minor = 0, micro = 0, nano = 0;
   gst_version(&major, &minor, &micro, &nano);
   AmdRuntimeQuery query;
@@ -465,11 +502,7 @@ absl::Status UseAmdRuntime(char** argv, std::vector<std::string>* notes) {
   query.gstreamer_core = std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(micro);
   query.library_path = Variable("LD_LIBRARY_PATH").value_or("");
   query.loaded = LoadedAmdLibraries();
-  auto selection = FindAmdRuntime(query);
-  if (!selection.ok())
-    return selection.status();
-  *notes = selection->notes;
-  return ApplyAmdRuntime(*selection, argv);
+  return ApplyAmdRuntime(query, argv, notes);
 }
 
 } // namespace hm::gpu

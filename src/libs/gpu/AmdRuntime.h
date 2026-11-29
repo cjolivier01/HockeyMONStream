@@ -47,7 +47,8 @@ struct AmdRuntimeQuery {
   // The GStreamer core this process loaded, "major.minor.micro".
   std::string gstreamer_core;
   // LD_LIBRARY_PATH. A library the program has not mapped yet is found through
-  // it later, when a plugin loads.
+  // it later, when a plugin loads. Read as the loader reads it: colons and
+  // semicolons separate entries, and an entry with a $ token is unknowable.
   std::string library_path;
   AmdLoadedLibraries loaded;
 };
@@ -75,38 +76,42 @@ struct AmdRuntimeSelection {
 //     never a silent fallback.
 //  2. A private runtime that is already in effect, when it is usable. The
 //     caller started through its `run` script or exported its paths, and that
-//     choice is kept wherever the prefix is, in the cache or not.
+//     choice is kept wherever the prefix is, in the cache or not. A private
+//     runtime is recognised by the build-info.txt its recipe wrote; a prefix
+//     without one is treated like any other directory.
 //  3. The highest recipe revision in the cache that is usable.
 // Usable means:
 //  - VA: built for the running GStreamer core. In the cache its name is
 //    gstva-<release>-r<N>.
 //  - MIGraphX: containing the core library this process loads, built against
-//    the SDK the process loaded MIGraphX's API from, and recording the hash of
-//    the SDK core it was built from. That hash is checked against the core the
-//    SDK provides now, not against a recorded path: a path and a file name
-//    survive the SDK being replaced in place, or its symlink moving to another
-//    build, and a stale file can outlive both. In the cache its name is
-//    migraphx-core-r<N>.
+//    the SDK whose own API library the process loaded, and recording the hash
+//    of the SDK core it was built from. That hash is checked against the core
+//    the SDK provides now, found beside its API library, not against a
+//    recorded path or the loaded core: a path and a file name survive the SDK
+//    being replaced in place, or its symlink moving to another build, and a
+//    stale file can outlive both. In the cache its name is migraphx-core-r<N>.
+// Files and directories are compared by identity, never by path text.
 // A program that does not load MIGraphX never gets a core. A private runtime
 // that is in effect, cannot be used and has nothing above to replace it is an
 // error: its library is mapped, or will be, so selecting nothing would not fall
 // back to the installed one.
 absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query);
 
-// Makes the selected runtimes the ones the loader and GStreamer choose: moves
-// them to the front of LD_LIBRARY_PATH and of the plugin path GStreamer reads,
-// and re-executes the program once. Returns when nothing needs to change.
-// After the re-execution it checks the result and fails if a selected runtime
-// still lost, rather than letting the pipeline fail later for no stated reason.
-// On failure the environment is left as it was found, except that a
-// re-execution marker inherited from another process is always removed.
-absl::Status ApplyAmdRuntime(const AmdRuntimeSelection& selection, char** argv);
-
 // What this process loaded, from the dynamic loader's own list.
 AmdLoadedLibraries LoadedAmdLibraries();
 
-// Selects for this process and applies. Call first in main(), before any
-// thread exists. `notes` receives AmdRuntimeSelection::notes.
+// Selects for `query` and makes the result the one the loader and GStreamer
+// choose: moves the runtimes to the front of LD_LIBRARY_PATH and of the plugin
+// path GStreamer reads, and re-executes the program once. Returns when nothing
+// needs to change. After the re-execution it checks the result and fails if a
+// selected runtime still lost, rather than letting the pipeline fail later for
+// no stated reason. On failure the environment is left as it was found, except
+// that the re-execution marker is always removed. `notes` receives
+// AmdRuntimeSelection::notes.
+absl::Status ApplyAmdRuntime(const AmdRuntimeQuery& query, char** argv, std::vector<std::string>* notes);
+
+// ApplyAmdRuntime for this process. Call first in main(), before any thread
+// exists.
 absl::Status UseAmdRuntime(char** argv, std::vector<std::string>* notes);
 
 } // namespace hm::gpu

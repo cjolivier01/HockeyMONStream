@@ -70,13 +70,22 @@ if [[ $version != "2.12.0 (7a810363)" ]]; then
   if (( ensure )); then
     # Other releases have no qualified recipe, and not all of them need one: a
     # MIGraphX built without its MLIR compiler carries no LLVM to collide.
-    printf 'No private MIGraphX core recipe for MIGraphX %s under %s; using the installed core.\n' "$version" "$sdk"
+    printf 'No private MIGraphX core recipe for MIGraphX %s under %s; nothing to build.\n' "$version" "$sdk"
     exit 0
   fi
   echo "This recipe requires the ROCm 6.4.1 MIGraphX 2.12.0 (7a810363) SDK; $sdk has $version." >&2
   exit 1
 fi
-command -v objdump >/dev/null
+require_tools() {
+  local tool
+  for tool in "$@"; do
+    if ! command -v "$tool" >/dev/null; then
+      echo "$0 needs $tool, which is not installed." >&2
+      exit 2
+    fi
+  done
+}
+require_tools objdump sha256sum
 # The library the private core replaces: the one the SDK's API library needs.
 # Startup rejects the core unless this exact file is still what it was built
 # from, so an SDK replaced in place cannot be paired with a stale core.
@@ -97,11 +106,19 @@ fi
 read -r sdk_core_hash _ < <(sha256sum "$sdk_core")
 if (( ensure )) && [[ -e $prefix ]]; then
   read -r patch_hash _ < <(sha256sum "$patch_file")
-  # -f follows symlinks, so a dangling libmigraphx.so* does not pass. The hash
-  # is of the core the SDK provides now, which is also what startup hashes, so
-  # a prefix reused here is one startup accepts.
-  if [[ -x $prefix/run && -f $prefix/build-info.txt && -f $prefix/lib/$core_name ]] &&
-      grep -Fxq "SDK: $sdk" "$prefix/build-info.txt" &&
+  # What startup checks, so a prefix reused here is one startup accepts:
+  #  - the core library it needs is there; -f follows symlinks, so a dangling
+  #    libmigraphx.so* does not pass;
+  #  - the recorded SDK's API library is this SDK's, as the same file. The
+  #    recorded root may be another spelling of it, such as /opt/rocm for
+  #    /opt/rocm-6.4.1, or a directory whose lib/ links here;
+  #  - the recorded hash is that of the core the SDK provides now.
+  recorded_sdk=
+  if [[ -f $prefix/build-info.txt ]]; then
+    recorded_sdk=$(sed -n 's/^SDK: //p' "$prefix/build-info.txt" | head -n 1)
+  fi
+  if [[ -x $prefix/run && -f $prefix/lib/$core_name && -n $recorded_sdk ]] &&
+      [[ $recorded_sdk/lib/libmigraphx_c.so -ef $sdk/lib/libmigraphx_c.so ]] &&
       grep -Fxq "SDK core SHA256: $sdk_core_hash" "$prefix/build-info.txt" &&
       grep -Fq "$patch_hash " "$prefix/build-info.txt"; then
     printf 'Using existing private MIGraphX core: %s\n' "$prefix"
@@ -111,9 +128,7 @@ if (( ensure )) && [[ -e $prefix ]]; then
   echo "Remove it or use a new AMD_MIGRAPHX_PREFIX." >&2
   exit 2
 fi
-for command in curl tar sha256sum patch cmake ninja g++ gcc; do
-  command -v "$command" >/dev/null
-done
+require_tools curl tar patch cmake ninja g++ gcc python3
 mkdir -p -- "$(dirname -- "$prefix")"
 work=$(mktemp -d "$(dirname -- "$prefix")/.hstream-migraphx-build-XXXXXX")
 trap 'rm -rf -- "$work"' EXIT

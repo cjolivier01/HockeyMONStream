@@ -29,19 +29,21 @@ cc_test(
     deps = [":amd_runtime"],
 )
 
-cc_test(
-    name = "amd_runtime_exec_test",
-    size = "small",
-    srcs = ["AmdRuntimeExecTest.cpp"],
-    deps = [":amd_runtime", "@gstreamer"],
-)
-
-# An empty shared object for amd_runtime_loaded_test to map under other names.
+# An empty shared object the tests below map under the libraries' names.
 cc_binary(
     name = "libamd_runtime_fixture.so",
     testonly = True,
     srcs = ["AmdRuntimeFixture.cpp"],
     linkshared = True,
+)
+
+cc_test(
+    name = "amd_runtime_exec_test",
+    size = "small",
+    srcs = ["AmdRuntimeExecTest.cpp"],
+    args = ["$(location :libamd_runtime_fixture.so)"],
+    data = [":libamd_runtime_fixture.so"],
+    deps = [":amd_runtime", "@gstreamer"],
 )
 
 cc_test(

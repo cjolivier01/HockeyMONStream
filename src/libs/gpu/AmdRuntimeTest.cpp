@@ -191,6 +191,32 @@ void TestVa(const fs::path& root) {
   found = Find(pending);
   Check(found.va == tenth && !found.va_in_use, "Another copy leading the search path must not count as the runtime");
 
+  // The loader also separates entries with semicolons.
+  pending.cache_root = root / "absent";
+  pending.library_path = (root / "no-such-directory").string() + ";" + (custom / "lib").string();
+  Check(Find(pending).va_in_use, "A semicolon-separated search path was not read as the loader reads it");
+  // An entry the loader expands names a directory this code cannot know. A
+  // runtime behind one is not known to lead, so it is not reported in use.
+  pending.cache_root = cache;
+  pending.library_path = "$ORIGIN/lib:" + (tenth / "lib").string();
+  found = Find(pending);
+  Check(found.va == tenth && !found.va_in_use, "A runtime behind an expanded entry must not count as leading");
+  pending.library_path = (tenth / "lib").string() + ":$ORIGIN/lib";
+  Check(Find(pending).va_in_use, "A runtime ahead of an expanded entry leads");
+
+  // However a selection is spelled, it is reported one way, so the process
+  // that re-executes arrives at the same prefix it started from.
+  auto spelled = Query(root / "va-cache/.");
+  Check(Find(spelled).va == tenth, "A cache root with a dot component must select the resolved prefix");
+  spelled = Query(cache);
+  spelled.explicit_va = (root / "custom/./gstva").string();
+  Check(Find(spelled).va == custom, "An explicit prefix with a dot component must be resolved");
+  fs::create_directory_symlink(custom, root / "custom-link");
+  spelled.explicit_va.clear();
+  spelled.loaded.gstva = root / "custom-link/lib/libgstva-1.0.so.0";
+  found = Find(spelled);
+  Check(found.va == custom && found.va_in_use, "A runtime reached through a symlinked prefix was not recognised");
+
   // A runtime in effect that cannot be used gives way to a usable one.
   const auto outdated = VaRuntime(root / "outdated", "gstva", "1.24.2");
   auto stale_launch = Query(cache);
@@ -208,6 +234,22 @@ void TestVa(const fs::path& root) {
       !unusable.ok() && unusable.status().message().find("cannot be used") != std::string::npos &&
           unusable.status().message().find("was built for GStreamer 1.24.2, not 1.28.2") != std::string::npos,
       "A stale runtime in effect with no replacement must stop startup and say why");
+  // The loader followed "link/.." through a symlink into that runtime. The
+  // text of the path points somewhere else; the filesystem does not.
+  fs::create_directories(outdated / "child");
+  fs::create_directories(root / "launch");
+  fs::create_directory_symlink(outdated / "child", root / "launch/link");
+  stale_launch.loaded.gstva = root / "launch/link/../lib/libgstva-1.0.so.0";
+  Check(
+      !hm::gpu::FindAmdRuntime(stale_launch).ok(),
+      "A stale runtime reached through a symlink and a parent component was not recognised");
+  // Without its build-info.txt a prefix is not a recipe's. It is neither kept
+  // as a runtime nor rejected as one.
+  const auto bare = VaRuntime(root / "bare", "gstva", "1.24.2");
+  fs::remove(bare / "build-info.txt");
+  stale_launch.loaded.gstva = bare / "lib/libgstva-1.0.so.0";
+  found = Find(stale_launch);
+  Check(found.va.empty() && Noted(found, "no private VA runtime"), "A prefix without build-info.txt is not a runtime");
   // A runtime whose library is a symlink to a file kept elsewhere is still
   // that runtime's library, whichever of the two paths the loader reports.
   const auto shared = root / "shared/libgstva-1.0.so.0.2802.0";
@@ -259,6 +301,15 @@ void TestMigraphx(const fs::path& root) {
   auto idle = Query(cache);
   idle.explicit_migraphx = (root / "missing").string();
   Check(Find(idle).migraphx.empty(), "A program without MIGraphX must not select a core");
+
+  // Half of MIGraphX is not MIGraphX: without both libraries there is nothing
+  // to pair a core with.
+  auto partial = Query(cache);
+  partial.loaded.migraphx_api = sdk.api;
+  Check(Find(partial).migraphx.empty(), "A program with only the API library must not select a core");
+  partial = Query(cache);
+  partial.loaded.migraphx_core = sdk.core;
+  Check(Find(partial).migraphx.empty(), "A program with only the core must not select a core");
 
   const auto query = Query(cache, sdk);
   // Not every SDK needs a private core, so its absence is not worth a note.
@@ -324,6 +375,38 @@ void TestMigraphx(const fs::path& root) {
   Check(
       found.migraphx == custom && found.migraphx_sdk == sdk.root && found.migraphx_in_use && !Noted(found, "MIGraphX"),
       "A core started through its own launcher, outside the cache, was not kept");
+
+  // Some other copy of the core was put ahead of the SDK's. It is not what
+  // the SDK provides, so candidates are still checked against the SDK's own
+  // core, and a usable one replaces the copy.
+  auto overridden = query;
+  overridden.loaded.migraphx_core = root / "third-party" / kCore;
+  Write(overridden.loaded.migraphx_core, "someone else's build");
+  found = Find(overridden);
+  Check(found.migraphx == second && !found.migraphx_in_use, "A foreign core must not stand in for the SDK's");
+  overridden.explicit_migraphx = first.string();
+  Check(Find(overridden).migraphx == first, "An explicit core must be accepted beside a foreign one");
+
+  // The API library reached through a symlink to the file, as a link farm or
+  // a runfiles tree would. The SDK's core is beside the file, not the link.
+  fs::create_directories(root / "farm");
+  fs::create_symlink(sdk.api, root / "farm/libmigraphx_c.so.3");
+  auto farmed = Query(root / "absent", sdk);
+  farmed.loaded.migraphx_api = root / "farm/libmigraphx_c.so.3";
+  farmed.loaded.migraphx_core = custom / "lib" / kCore;
+  found = Find(farmed);
+  Check(found.migraphx == custom && found.migraphx_in_use, "An API library behind a file symlink lost its SDK");
+
+  // An SDK root that is a real directory whose lib/ links into another tree.
+  // The recorded root and the loaded library's real path share no prefix; the
+  // library is the same file.
+  const fs::path view = root / "rocm-view";
+  fs::create_directories(view);
+  fs::create_directory_symlink(sdk.root / "lib", view / "lib");
+  const Sdk view_sdk{view, view / "lib/libmigraphx_c.so.3", view / "lib/migraphx/lib" / kCore};
+  const auto view_core = Core(root / "view-cache", "migraphx-core-r1", kCore, view_sdk);
+  found = Find(Query(root / "view-cache", sdk));
+  Check(found.migraphx == view_core, "A core recorded against a view of the SDK must match the SDK itself");
 
   // A process whose API library comes from another SDK gets none of these.
   auto moved = Query(cache, other);
@@ -428,7 +511,8 @@ int main() {
     std::cerr << "Cannot create a temporary cache\n";
     return 1;
   }
-  const fs::path root(directory);
+  // Selections are reported as the filesystem resolves them.
+  const fs::path root = fs::canonical(directory);
   int result = 0;
   try {
     TestVa(root);
