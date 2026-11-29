@@ -1,5 +1,9 @@
 load(":cuda_dependencies.bzl", "cuda_dependencies")
 
+# Loaded by the pin's build file and by the installed SDK's, and read by
+# scripts/sync_deepstream_sources.py --check.
+exports_files(["deepstream_mux.bzl"])
+
 cc_test(
     name = "cuda_dependencies_test",
     size = "small",

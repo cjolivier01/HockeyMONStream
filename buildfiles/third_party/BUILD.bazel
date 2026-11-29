@@ -2,3 +2,10 @@ exports_files([
     "lightglue_onnx.BUILD",
     "onnxruntime.BUILD",
 ])
+
+# scripts/sync_deepstream_sources.py --check reads the installed SDK's build
+# file with the pin's: it is the NVIDIA build's side of the mux recipe.
+exports_files(
+    ["deepstream.BUILD"],
+    visibility = ["//third_party/deepstream:__pkg__"],
+)

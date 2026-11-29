@@ -1,3 +1,5 @@
+load("@gst_plugin_dev//bazel:deepstream_mux.bzl", "DEMUX_RENAMES", "MUX_RENAMES", "SDK_COPIES", "sdk_mux_sources")
+
 INCLUDE_PREFIX = "deepstream"
 
 # DeepStream 9.1.1 moved public headers out of sources/. Older desktop SDKs
@@ -116,36 +118,20 @@ cc_library(
 # from the SDK source with deadline flushing disabled and event/state waits
 # fixed for arbitrary recorded input counts. The generated
 # copies keep the SDK installation and Jetson sysroot immutable.
-genrule(
-    name = "hstream_lossless_nvstreammux_backend_sources",
-    srcs = [
-        "sources/libs/nvstreammux/MuxConfigParser.cpp",
-        "sources/libs/nvstreammux/nvstreammux.cpp",
-        "sources/libs/nvstreammux/nvstreammux_batch.cpp",
-        "sources/libs/nvstreammux/nvstreammux_pads.cpp",
-        "@gst_plugin_dev//src/apps/apps-common:nvstreammux_lossless.patch",
-    ],
-    outs = [
-        "hstream_lossless_nvstreammux_backend/MuxConfigParser.cpp",
-        "hstream_lossless_nvstreammux_backend/nvstreammux.cpp",
-        "hstream_lossless_nvstreammux_backend/nvstreammux_batch.cpp",
-        "hstream_lossless_nvstreammux_backend/nvstreammux_pads.cpp",
-    ],
-    cmd = " && ".join([
-        "cp $(location sources/libs/nvstreammux/MuxConfigParser.cpp) $(RULEDIR)/hstream_lossless_nvstreammux_backend/MuxConfigParser.cpp",
-        "cp $(location sources/libs/nvstreammux/nvstreammux.cpp) $(RULEDIR)/hstream_lossless_nvstreammux_backend/nvstreammux.cpp",
-        "cp $(location sources/libs/nvstreammux/nvstreammux_batch.cpp) $(RULEDIR)/hstream_lossless_nvstreammux_backend/nvstreammux_batch.cpp",
-        "cp $(location sources/libs/nvstreammux/nvstreammux_pads.cpp) $(RULEDIR)/hstream_lossless_nvstreammux_backend/nvstreammux_pads.cpp",
-        "chmod u+w $(RULEDIR)/hstream_lossless_nvstreammux_backend/*.cpp",
-        "patch -p1 -d $(RULEDIR)/hstream_lossless_nvstreammux_backend -i $$(pwd)/$(location @gst_plugin_dev//src/apps/apps-common:nvstreammux_lossless.patch)",
-    ]),
+#
+# One step makes every patched copy, for the mux here and for the demux
+# further down. It is the step the ROCm build runs on the pinned sources
+# (@gst_plugin_dev//third_party/deepstream): the pin's MANIFEST lists the
+# patches, what each applies to and their order, so the two builds cannot come
+# to apply different ones. Each copy a patch changed says so in its first line.
+sdk_mux_sources(
+    name = "hstream_mux_sources",
+    repository = "@gst_plugin_dev",
 )
 
 cc_library(
     name = "hstream_lossless_nvstreammux_backend",
-    srcs = [
-        ":hstream_lossless_nvstreammux_backend_sources",
-    ],
+    srcs = [copy for copy in SDK_COPIES.values() if copy.startswith("hstream_lossless_nvstreammux_backend/")],
     hdrs = glob([
         "sources/libs/nvstreammux/include/*.h",
     ]),
@@ -172,29 +158,13 @@ cc_library(
 # omits P010 even though the batching backend carries its NvBufSurface without
 # conversion. HStream's recorded-input mux adds that caps declaration so 10-bit
 # decode can remain P010 until the post-mux GPU conversion into RGB10A2.
-genrule(
-    name = "hstream_lossless_nvstreammux_gst_source",
-    srcs = [
-        "sources/gst-plugins/gst-nvmultistream2/gstnvstreammux.cpp",
-        "@gst_plugin_dev//src/apps/apps-common:nvstreammux_lossless_state.patch",
-        "@gst_plugin_dev//src/apps/apps-common:nvstreammux_p010_caps.patch",
-    ],
-    outs = ["gstnvstreammux_hstream.cpp"],
-    cmd = " && ".join([
-        "cp $(location sources/gst-plugins/gst-nvmultistream2/gstnvstreammux.cpp) $@",
-        "chmod u+w $@",
-        "patch $@ $$(pwd)/$(location @gst_plugin_dev//src/apps/apps-common:nvstreammux_p010_caps.patch)",
-        "patch $@ $$(pwd)/$(location @gst_plugin_dev//src/apps/apps-common:nvstreammux_lossless_state.patch)",
-    ]),
-)
-
 cc_library(
     name = "hstream_lossless_nvstreammux_impl",
     srcs = [
         "@gst_plugin_dev//src/apps/apps-common:HStreamLosslessMux.cpp",
         "sources/gst-plugins/gst-nvmultistream2/GstNvStreamMuxCtx.cpp",
         "sources/gst-plugins/gst-nvmultistream2/gstnvbufaudio.cpp",
-        ":hstream_lossless_nvstreammux_gst_source",
+        "gstnvstreammux_hstream.cpp",
         "sources/gst-plugins/gst-nvmultistream2/gstnvstreammux_audio.cpp",
         "sources/gst-plugins/gst-nvmultistream2/gstnvstreammux_ntp.cpp",
         "sources/gst-plugins/gst-nvmultistream2/gstnvstreammux_pads.cpp",
@@ -209,17 +179,7 @@ cc_library(
         "-std=c++17",
         "-Wno-deprecated-declarations",
         "-Wno-error=deprecated-declarations",
-        "-DGstNvStreamMux=GstHStreamLosslessMux",
-        "-DGstNvStreamMuxClass=GstHStreamLosslessMuxClass",
-        "-D_GstNvStreamMux=_GstHStreamLosslessMux",
-        "-D_GstNvStreamMuxClass=_GstHStreamLosslessMuxClass",
-        "-Dgst_nvstreammux_2_get_type=gst_hstream_lossless_mux_get_type",
-        "-DGstNvStreamPad=GstHStreamLosslessPad",
-        "-DGstNvStreamPadClass=GstHStreamLosslessPadClass",
-        "-D_GstNvStreamPad=_GstHStreamLosslessPad",
-        "-D_GstNvStreamPadClass=_GstHStreamLosslessPadClass",
-        "-Dgst_nvstream_pad_get_type=gst_hstream_lossless_pad_get_type",
-    ],
+    ] + ["-D" + name for name in MUX_RENAMES],
     includes = [
         "sources/gst-plugins/gst-nvmultistream2",
         "sources/libs/nvstreammux",
@@ -260,25 +220,11 @@ cc_library(
 # stitched canvas remains in a batched NvBufSurface so it can preserve every
 # synchronized pair. Build a private zero-copy demux from the SDK source and
 # extend its otherwise format-agnostic pad templates to accept Main10 P010.
-genrule(
-    name = "hstream_batch_demux_source",
-    srcs = [
-        "sources/gst-plugins/gst-nvmultistream2/gstnvstreamdemux.cpp",
-        "@gst_plugin_dev//src/apps/apps-common:nvstreamdemux_p010_caps.patch",
-    ],
-    outs = ["gstnvstreamdemux_hstream.cpp"],
-    cmd = " && ".join([
-        "cp $(location sources/gst-plugins/gst-nvmultistream2/gstnvstreamdemux.cpp) $@",
-        "chmod u+w $@",
-        "patch $@ $$(pwd)/$(location @gst_plugin_dev//src/apps/apps-common:nvstreamdemux_p010_caps.patch)",
-    ]),
-)
-
 cc_library(
     name = "hstream_batch_demux_impl",
     srcs = [
         "@gst_plugin_dev//src/apps/apps-common:HStreamBatchDemux.cpp",
-        ":hstream_batch_demux_source",
+        "gstnvstreamdemux_hstream.cpp",
     ],
     hdrs = glob([
         "sources/gst-plugins/gst-nvmultistream2/*.h",
@@ -289,12 +235,7 @@ cc_library(
         "-std=c++17",
         "-Wno-deprecated-declarations",
         "-Wno-error=deprecated-declarations",
-        "-DGstNvStreamDemux=GstHStreamBatchDemux",
-        "-DGstNvStreamDemuxClass=GstHStreamBatchDemuxClass",
-        "-D_GstNvStreamDemux=_GstHStreamBatchDemux",
-        "-D_GstNvStreamDemuxClass=_GstHStreamBatchDemuxClass",
-        "-Dgst_nvstreamdemux_2_get_type=gst_hstream_batch_demux_get_type",
-    ],
+    ] + ["-D" + name for name in DEMUX_RENAMES],
     includes = [
         "sources/gst-plugins/gst-nvmultistream2",
         "sources/libs/nvstreammux/include",

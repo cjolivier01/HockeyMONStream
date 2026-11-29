@@ -1,12 +1,16 @@
 # NVIDIA's DeepStream sources at one pinned commit, for the AMD build. The
 # files are unmodified copies; README.md says what they are and MANIFEST names
 # each one, and everything this file changes on a copy of one. NVIDIA builds
-# use the installed SDK (@deepstream), never these targets.
+# use the installed SDK (@deepstream) and build none of these targets; what
+# they read here is MANIFEST, for the patches their mux and demux get.
 #
-# scripts/sync_deepstream_sources.py --check reads this file and holds it to
-# the manifest. To keep that possible, a compile definition is written only in
-# a list whose name ends in _DEFINITIONS or _RENAMES, a patch is named only as
-# an input of the rule that runs the script, and this file loads no macro.
+# scripts/sync_deepstream_sources.py --check reads this file, and
+# //bazel:deepstream_mux.bzl with it, and holds both to the manifest. To keep
+# that possible, a compile definition is written only in a list whose name ends
+# in _DEFINITIONS or _RENAMES, a patch is named only as an input of the rule
+# that runs the script, and this file loads nothing else.
+
+load("//bazel:deepstream_mux.bzl", "DEMUX_RENAMES", "MUX_RENAMES", "SHARED_PATCHES", "patched_mux_sources")
 
 AMD_ONLY = select({
     "//:use_hip": [],
@@ -25,45 +29,26 @@ UPSTREAM_COPTS = [
 # pinned file.
 HEADER_DEFINITIONS = ["CUstream_st=ihipStream_t"]
 
-# The mux's and the demux's types under this repository's element names, as
-# buildfiles/third_party/deepstream.BUILD renames them for NVIDIA.
-MUX_RENAMES = [
-    "GstNvStreamMux=GstHStreamLosslessMux",
-    "GstNvStreamMuxClass=GstHStreamLosslessMuxClass",
-    "_GstNvStreamMux=_GstHStreamLosslessMux",
-    "_GstNvStreamMuxClass=_GstHStreamLosslessMuxClass",
-    "gst_nvstreammux_2_get_type=gst_hstream_lossless_mux_get_type",
-    "GstNvStreamPad=GstHStreamLosslessPad",
-    "GstNvStreamPadClass=GstHStreamLosslessPadClass",
-    "_GstNvStreamPad=_GstHStreamLosslessPad",
-    "_GstNvStreamPadClass=_GstHStreamLosslessPadClass",
-    "gst_nvstream_pad_get_type=gst_hstream_lossless_pad_get_type",
-]
+# The patch for this copy only. The four both backends apply are
+# SHARED_PATCHES; the manifest lists all five.
+PIN_PATCHES = ["patches/nvstreammux_no_cuda_includes.patch"]
 
-DEMUX_RENAMES = [
-    "GstNvStreamDemux=GstHStreamBatchDemux",
-    "GstNvStreamDemuxClass=GstHStreamBatchDemuxClass",
-    "_GstNvStreamDemux=_GstHStreamBatchDemux",
-    "_GstNvStreamDemuxClass=_GstHStreamBatchDemuxClass",
-    "gst_nvstreamdemux_2_get_type=gst_hstream_batch_demux_get_type",
-]
-
-# The patches the manifest lists: the four this repository applies to the mux
-# and demux on both backends, and one for this copy only.
-PATCHES = [
-    "//src/apps/apps-common:nvstreammux_lossless.patch",
-    "//src/apps/apps-common:nvstreammux_p010_caps.patch",
-    "//src/apps/apps-common:nvstreammux_lossless_state.patch",
-    "//src/apps/apps-common:nvstreamdemux_p010_caps.patch",
-    "patches/nvstreammux_no_cuda_includes.patch",
-]
-
-# Read by scripts/sync_deepstream_sources.py --check: everything here, and the
-# patches that live elsewhere.
+# Read by scripts/sync_deepstream_sources.py --check: everything here, and what
+# lives elsewhere. That is the shared patches, the file this one loads, and
+# the installed SDK's build file, which is the NVIDIA build's side.
 filegroup(
     name = "pin",
-    srcs = glob(["**"]) + [patch for patch in PATCHES if patch.startswith("//")],
+    srcs = glob(["**"]) + SHARED_PATCHES + [
+        "//bazel:deepstream_mux.bzl",
+        "//buildfiles/third_party:deepstream.BUILD",
+    ],
     visibility = ["//scripts:__pkg__"],
+)
+
+# The NVIDIA build's recipe reads the manifest too.
+exports_files(
+    ["MANIFEST"],
+    visibility = ["//visibility:public"],
 )
 
 # The SDK's public headers, under both spellings first-party code uses:
@@ -185,20 +170,20 @@ MUX_BACKEND_ROOT = "src/utils/nvstreammux"
 
 MUX_ROOT = "src/gst-plugins/gst-nvmultistream2"
 
-genrule(
+patched_mux_sources(
     name = "mux_patched",
-    srcs = ["MANIFEST"] + glob([
+    srcs = glob([
         MUX_BACKEND_ROOT + "/**",
         MUX_ROOT + "/**",
-    ]) + PATCHES,
+    ]),
     outs = ["mux/backend/" + name for name in MUX_BACKEND_SOURCES + MUX_BACKEND_HEADERS] +
            ["mux/element/" + name for name in MUX_SOURCES + DEMUX_SOURCES + MUX_HEADERS],
-    cmd = "$(location //scripts:sync_deepstream_sources) --directory " + package_name() +
-          " --apply $(RULEDIR)/mux --copy " + MUX_BACKEND_ROOT + "=backend --copy " + MUX_ROOT + "=element > /dev/null",
+    patches = PIN_PATCHES,
+    subdirectory = "/mux",
     target_compatible_with = AMD_ONLY,
-    tools = ["//scripts:sync_deepstream_sources"],
     # //scripts:deepstream_mux_copies_test compares these with the manifest.
     visibility = ["//scripts:__pkg__"],
+    what = "--copy " + MUX_BACKEND_ROOT + "=backend --copy " + MUX_ROOT + "=element",
 )
 
 MUX_COPTS = [

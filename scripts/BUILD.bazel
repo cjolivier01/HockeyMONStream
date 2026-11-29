@@ -1,3 +1,5 @@
+load("//bazel:deepstream_mux.bzl", "sdk_mux_arguments")
+
 # genrule(
 #     name = "link_create_control_points_py",
 #     # point at the file in the external repo
@@ -327,12 +329,13 @@ py_test(
     main = "sync_deepstream_sources.py",
 )
 
-# The build runs it with --apply, to patch copies of the pinned mux as the
-# manifest says.
+# Both builds run it with --apply, to patch copies of the mux as the manifest
+# says: the ROCm build on the pinned sources, the NVIDIA build, from the
+# installed SDK's build file, on that SDK's.
 py_binary(
     name = "sync_deepstream_sources",
     srcs = ["sync_deepstream_sources.py"],
-    visibility = ["//third_party/deepstream:__pkg__"],
+    visibility = ["//visibility:public"],
 )
 
 # The copies of the mux that the ROCm build compiles are exactly what the
@@ -359,6 +362,28 @@ py_test(
     target_compatible_with = select({
         "//:use_hip": [],
         "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+# The same for the NVIDIA build: the copies it compiles are what the
+# manifest's shared patches make of the installed SDK's files.
+py_test(
+    name = "deepstream_mux_copies_sdk_test",
+    size = "small",
+    srcs = ["sync_deepstream_sources.py"],
+    args = [
+        "--verify",
+        "../deepstream",
+    ] + sdk_mux_arguments("../deepstream"),
+    data = [
+        "//third_party/deepstream:pin",
+        "@deepstream//:hstream_mux_sources",
+        "@deepstream//:hstream_mux_sources_upstream",
+    ],
+    main = "sync_deepstream_sources.py",
+    target_compatible_with = select({
+        "//:use_hip": ["@platforms//:incompatible"],
+        "//conditions:default": [],
     }),
 )
 

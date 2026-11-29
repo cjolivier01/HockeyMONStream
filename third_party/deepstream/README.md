@@ -8,8 +8,9 @@ with its SHA-256.
 
 The AMD build compiles them so that plugins written against DeepStream's batch
 metadata build for both GPU backends from one source. They contain no GPU
-code. NVIDIA builds do not use this directory: they use the installed SDK,
-whose libraries are built from the same sources.
+code. NVIDIA builds compile nothing from this directory: they use the
+installed SDK, whose libraries are built from the same sources. What they
+read here is `MANIFEST`, for the patches their mux and demux get.
 
 | Directory | SDK library | What it is |
 | --- | --- | --- |
@@ -69,29 +70,66 @@ say. A patch for one file is run in a directory that holds only that file; a
 patch for a directory is run inside that directory, where only its files are.
 Whatever a patch adds, removes or turns into a link is then refused, so a
 patch can change the text of the files it is for and nothing else. It is GNU
-`patch`, which a build host must have, as NVIDIA's recipe for the mux already
-requires.
+`patch`, which a build host must have, as the NVIDIA build's mux
+always has.
 
-Three checks hold the build to the manifest, each for what it can see:
+The NVIDIA build runs the same step. `bazel/deepstream_mux.bzl` holds what the
+two builds share: the rule that runs the step, the two lists of renames, the
+labels of the four shared patches, and which of the installed SDK's files the
+NVIDIA build patches and where each copy goes. The installed SDK's build file,
+`buildfiles/third_party/deepstream.BUILD`, calls it on the SDK's own files:
+`--from` says where a pinned directory's files are read from, `--file` where
+one file's copy goes, and `--shared-only` leaves out the patch that is for the
+pin's copy alone. Those files are not held to the manifest's hashes, because
+an installed SDK may be another version than the pin, as a Jetson's is. The
+patches are, and one that does not fit the SDK's file stops the build. A copy
+a patch changed carries the notice there too.
+
+Three checks hold both builds to the manifest, each for what it can see:
 
 - `scripts/sync_deepstream_sources.py --check` compares every file with the
   manifest, rejects a file the manifest does not list, and checks each file's
   licence notice. `//scripts:deepstream_pin_test` runs it.
-- The same check reads `BUILD.bazel`, as syntax and not as text, and compares
-  the definition lists and the patches that file names with the manifest. To
-  keep that possible, a definition is written only in a list whose name ends
-  in `_DEFINITIONS` or `_RENAMES`, assigned once and used either as a
-  target's `defines` or as `["-D" + name for name in LIST]`. The check
-  refuses a list that is changed or used any other way, a definition flag or
-  a forced include written out, a patch named inside a longer string, and a
-  loaded macro. It does not read what a rule's command does.
+- The same check reads three build files, as syntax and not as text:
+  `BUILD.bazel` here, `bazel/deepstream_mux.bzl`, which it loads, and the
+  installed SDK's build file. It compares the definition lists and the
+  patches they name with the manifest. To keep that possible, a definition is
+  written only in a list whose name ends in `_DEFINITIONS` or `_RENAMES`,
+  assigned once and used either as a target's `defines` or as
+  `["-D" + name for name in LIST]`. Compiler options are written only in a
+  list whose name ends in `_COPTS` or in the attribute itself, put together
+  with `+`, and each is one of the few the check knows, none of which can
+  define a name or bring in a file. Those are `COMPILER_OPTION` in the
+  script: an option the build needs beyond them is added there, with a case
+  in the script's test. The check refuses a list of either kind that is
+  bound anywhere but once at the top of a file, or named anywhere but in
+  those places, so that it cannot be changed after it is read. A place counts
+  only in a call of a rule, and the rules are named: `RULES` in the script.
+  Anything else, a function, a `dict` or a `struct`, may take a keyword of an
+  attribute's name and hand on what it is given. Nothing in these files may
+  bind a rule's name or `native`. The check refuses a
+  definition or a forced include written out in any spelling, an option it
+  does not know, a `features` attribute, since a feature can switch on
+  options of the toolchain's, `defines`, `copts` or `features` named as a
+  string, and a patch named inside a longer string. A build file may load
+  `.bzl` files of this repository, which are then read the same way; it may
+  not rename what it loads, and what a loaded file loads in turn is refused.
+  The SDK's build file may load only what the pin's loads, and name a patch
+  only by a label, both under this repository's name.
+
+  The check covers what these three files write. It does not read what a
+  rule's command does, and cannot follow an attribute or an option put
+  together from parts. Nor does it see what reaches a compile line from
+  elsewhere: the definitions a dependency exports to what depends on it, the
+  toolchain's own options, the command line and `.bazelrc`.
 - `--verify` looks at the result instead. It applies the manifest's patches
-  to a scratch copy and compares that, byte for byte, with the copies the
-  build produced: a build that did anything else to them fails. A copy may
-  be reached through a link, as each is in a test's runfiles; a link to a
+  to a scratch copy and compares that, byte for byte, with the copies a build
+  produced: a build that did anything else to them fails. A copy may be
+  reached through a link, as each is in a test's runfiles; a link to a
   directory is reported, because what lies behind it is not compared, and a
   directory that cannot be listed is an error.
-  `//scripts:deepstream_mux_copies_test` runs it.
+  `//scripts:deepstream_mux_copies_test` runs it on the ROCm build's copies,
+  `//scripts:deepstream_mux_copies_sdk_test` on the NVIDIA build's.
 
 `//scripts:sync_deepstream_sources_test` breaks a small pin in each way the
 check, the apply step and the verify step must refuse, and expects each to be
