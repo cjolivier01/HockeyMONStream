@@ -48,7 +48,15 @@ KEYWORDS = frozenset(
 # alone, anywhere in the file's leading comment.
 LICENCE = "LicenseRef-NvidiaProprietary"
 
-TEST_MARKERS = ("Test.", "/tests/", "/benchmarks/", "Fixture", "/testutils/")
+TEST_MARKERS = ("Test.", "TestLibrary", "/tests/", "/test/", "/benchmarks/", "Fixture", "/testutils/")
+# Names the SDK also declares that are defined in this repository. Using them
+# is not using the SDK.
+FIRST_PARTY = frozenset(
+    (
+        "gst_nvmessage_force_pipeline_eos",  # src/libs/common/pipeline_utils.cpp
+        "MAX_LABEL_SIZE",  # src/gst-plugins/gst-fieldmask/dsfieldmask_lib.h
+    )
+)
 # Directories whose purpose is NVIDIA's SDK itself. They are not ported.
 NVIDIA_ONLY_DIRECTORIES = (
     "src/libs/nvdsinfer_custom_impl_Yolo/",
@@ -63,6 +71,9 @@ NVIDIA_ONLY_DIRECTORIES = (
 NVIDIA_SIDE_FILES = (
     "src/gst-plugins/gst-dsxvideoconvert/dsxvideoconvert_backend.cpp",
     "src/gst-plugins/gst-dsxvideoconvert/dsxvideoconvert_backend.h",
+    # The tile regions and the merge probe exist because nvinfer is closed.
+    "src/apps/apps-common/TiledInference.cpp",
+    "src/apps/apps-common/TiledInference.h",
 )
 TIERS = (
     ("portable", "must go through `hm::batch`. This is the contract."),
@@ -75,14 +86,30 @@ TIERS = (
 KINDS = ("type", "function", "macro", "enumerator")
 
 
+NOISE = re.compile(
+    r"""
+    /\*.*?\*/                      # block comment
+  | //[^\n]*                       # line comment
+  | "(?:\\.|[^"\\\n])*"            # string literal
+  | '(?:\\.|[^'\\\n])'             # character literal
+    """,
+    re.S | re.X,
+)
+
+
 def strip_noise(text):
     """Remove what is not code: comments, string and character literals, and
-    #include lines, whose header names would otherwise read as identifiers."""
-    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
-    text = re.sub(r"//[^\n]*", " ", text)
+    #include lines, whose header names would otherwise read as identifiers.
+    Comments and literals are matched in one pass, left to right, so a "//"
+    inside a string does not start a comment and a quote inside a comment does
+    not start a string."""
+
+    def blank(match):
+        token = match.group(0)
+        return '""' if token[0] == '"' else "''" if token[0] == "'" else " "
+
     text = re.sub(r"^[ \t]*#[ \t]*include[^\n]*", " ", text, flags=re.M)
-    text = re.sub(r'"(?:\\.|[^"\\\n])*"', '""', text)
-    return re.sub(r"'(?:\\.|[^'\\\n])'", "''", text)
+    return NOISE.sub(blank, text)
 
 
 def sdk_headers(includes, source_texts):
@@ -119,7 +146,7 @@ def sdk_names(headers):
 
     def record(names, kind, declared):
         for name in names:
-            if name in KEYWORDS or NOT_SDK.match(name):
+            if name in KEYWORDS or name in FIRST_PARTY or NOT_SDK.match(name):
                 continue
             if declared or SDK_NAME.match(name):
                 kinds.setdefault(name, kind)
@@ -143,16 +170,20 @@ def sdk_names(headers):
 
 
 def resolve_include(name, including, by_path, by_basename):
-    """The repository file an #include "name" refers to, or None."""
+    """The repository files an #include "name" may refer to. One when it can be
+    resolved, several when only the file name is known and more than one file
+    has it. The caller treats every candidate as included, so an ambiguous
+    include cannot hide a tagged header."""
+    import posixpath
+
     if name.startswith("hstream/"):
-        candidate = name[len("hstream/") :]
+        candidate = posixpath.normpath(name[len("hstream/") :])
         if candidate in by_path:
-            return candidate
-    candidate = (pathlib.PurePosixPath(including).parent / name).as_posix()
+            return [candidate]
+    candidate = posixpath.normpath((pathlib.PurePosixPath(including).parent / name).as_posix())
     if candidate in by_path:
-        return candidate
-    matches = by_basename.get(pathlib.PurePosixPath(name).name, ())
-    return matches[0] if len(matches) == 1 else None
+        return [candidate]
+    return list(by_basename.get(pathlib.PurePosixPath(name).name, ()))
 
 
 def built_names(root):
@@ -168,6 +199,16 @@ def built_names(root):
                 for path in build.parent.rglob("*" + suffix):
                     names.add(path.name)
     return names
+
+
+def sdk_version(includes):
+    """What the SDK says it is, from the version file beside its headers."""
+    version = includes.parent / "version"
+    if version.is_file():
+        fields = dict(line.split(":", 1) for line in version.read_text(errors="replace").splitlines() if ":" in line)
+        if "Version" in fields:
+            return "DeepStream " + fields["Version"].strip()
+    return "version file not found beside " + str(includes)
 
 
 def main():
@@ -195,8 +236,8 @@ def main():
     includes = {
         relative: {
             target
-            for target in (resolve_include(name, relative, sources, by_basename) for name in INCLUDE.findall(raw))
-            if target
+            for name in INCLUDE.findall(raw)
+            for target in resolve_include(name, relative, sources, by_basename)
         }
         for relative, raw in sources.items()
     }
@@ -246,6 +287,7 @@ def main():
         "# DeepStream names used by first-party code",
         "",
         "Generated by `scripts/batch_contract_inventory.py`. Do not edit by hand.",
+        f"SDK headers: {sdk_version(arguments.sdk_includes)}.",
         "",
         "A name is counted when it is declared in a DeepStream header that first-party",
         f"code includes, or in an SDK header one of those includes ({len(headers)} headers), and",
@@ -255,9 +297,10 @@ def main():
         "are recognised by the SDK's name prefixes, because the headers' inline code",
         "also calls GLib and libc. Struct members are not listed: a regular expression",
         "cannot tell which struct a member belongs to. The contract's shape test",
-        "names every member the AMD structs must provide. Names inside",
-        "`#ifdef HAS_NVDS_CUSTOMUSERMETA` are counted although that block is never",
-        "built for AMD.",
+        "names every member the AMD structs must provide. Names the SDK also",
+        "declares but this repository defines are not counted. The tiers come from",
+        "the text of the sources and BUILD files, not from a build: `unbuilt` in",
+        "particular is a file name that no BUILD file mentions.",
         "",
         "Tiers, first match wins:",
         "",
@@ -376,6 +419,14 @@ def main():
         if relative != "src/apps/apps-common/deepstream_config.h"
         and any(name in factories for name in literal.findall(raw))
     )
+    word = re.compile(r"\b(?:" + "|".join(sorted(factories)) + r")\b") if factories else None
+    mentioning = sorted(
+        relative
+        for relative, raw in production.items()
+        if relative != "src/apps/apps-common/deepstream_config.h"
+        and word
+        and any(word.search(text_literal) for text_literal in literal.findall(raw))
+    )
     npp = sorted({name for raw in production.values() for name in re.findall(r"\b(nppi\w+)\s*\(", strip_noise(raw))})
     tensorrt = sorted(
         relative
@@ -402,6 +453,7 @@ def main():
         f"| of those, outside tests | {nvmm_production} |",
         f"| Casts to `NvBufSurface*` outside tests | {surface_casts} |",
         f"| Files outside tests, other than `deepstream_config.h`, with a literal equal to one of its {len(factories)} NVIDIA factory names | {len(naming)} |",
+        f"| of all such files, those with one of those names anywhere inside a literal, such as a launch string | {len(mentioning)} |",
         f"| NPP functions called | {len(npp)}: {', '.join('`' + name + '`' for name in npp)} |",
         f"| Files outside the nvinfer parser that use TensorRT | {len(tensorrt)}: {', '.join('`' + name + '`' for name in tensorrt)} |",
         f"| `gpu_library` targets under `src/` | {kernels} |",
