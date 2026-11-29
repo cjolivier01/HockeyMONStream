@@ -313,3 +313,44 @@ py_test(
     main = "hstream_workflow_local_test.py",
     deps = [":workflow_library"],
 )
+
+# third_party/deepstream holds unmodified upstream files. This fails when one
+# differs from its manifest, is not listed there, or lost its licence notice,
+# and when the definitions and patches its BUILD.bazel applies are not the
+# ones the manifest names.
+py_test(
+    name = "deepstream_pin_test",
+    size = "small",
+    srcs = ["sync_deepstream_sources.py"],
+    args = ["--check"],
+    data = ["//third_party/deepstream:pin"],
+    main = "sync_deepstream_sources.py",
+)
+
+# The check above is a gate, so each way it must fail is tested on a small pin.
+py_test(
+    name = "sync_deepstream_sources_test",
+    size = "small",
+    srcs = ["sync_deepstream_sources_test.py"],
+    data = ["sync_deepstream_sources.py"],
+)
+
+# On a host whose installed SDK is the pinned version, the pinned files are
+# what that SDK ships as its sources. Another version, or no SDK, is reported
+# and passes. It reads the installation, so it cannot run in the sandbox.
+py_test(
+    name = "deepstream_pin_installed_test",
+    size = "small",
+    srcs = ["sync_deepstream_sources.py"],
+    args = [
+        "--installed",
+        "/opt/nvidia/deepstream/deepstream",
+        "/opt/jetson-sysroot/opt/nvidia/deepstream/deepstream",
+    ],
+    data = ["//third_party/deepstream:pin"],
+    main = "sync_deepstream_sources.py",
+    tags = [
+        "local",
+        "no-sandbox",
+    ],
+)

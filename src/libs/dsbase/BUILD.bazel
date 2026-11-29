@@ -1,0 +1,196 @@
+# What plugins use of DeepStream, for both GPU backends: batch metadata, stream
+# events and queries, surfaces and the buffer pool.
+#
+# On NVIDIA it is the installed SDK. On AMD the metadata, events and queries
+# are NVIDIA's published sources, pinned under //third_party/deepstream, and
+# the surfaces and the pool, which NVIDIA does not publish, are written here
+# on HIP. Both go into one shared library. `:deepstream` is the one name
+# portable code depends on.
+
+load("//bazel:gpu_library.bzl", "gpu_library")
+
+AMD_ONLY = select({
+    "//:use_hip": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+# One shared library, and only one: the sources in it keep process-wide state,
+# and plugins are separate shared objects. Its name is its own, never one of
+# the SDK's, so the loader cannot satisfy it with an NVIDIA binary. The name
+# carries the pinned SDK version: a plugin built against another pin does not
+# load, instead of running against structures of another layout.
+cc_binary(
+    name = "libhstream_dsbase_9_2_0.so",
+    additional_linker_inputs = ["exports.lds"],
+    linkopts = [
+        "-Wl,-soname,libhstream_dsbase_9_2_0.so",
+        "-Wl,--no-undefined",
+        "-Wl,--version-script=$(location exports.lds)",
+    ],
+    linkshared = True,
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":surfaces",
+        "//third_party/deepstream:gst_helpers",
+        "//third_party/deepstream:gst_metadata",
+        "//third_party/deepstream:metadata",
+    ],
+)
+
+# The layout of a surface and the format the pool makes of caps, as the SDK
+# does both.
+cc_library(
+    name = "surface_layout",
+    srcs = ["SurfaceLayout.cpp"],
+    hdrs = ["SurfaceLayout.h"],
+    copts = ["-fPIC"],
+    include_prefix = "hstream/src/libs/dsbase",
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        "//third_party/deepstream:headers",
+        "@gstreamer",
+    ],
+)
+
+cc_test(
+    name = "surface_layout_test",
+    size = "small",
+    srcs = ["SurfaceLayoutTest.cpp"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":surface_layout"],
+)
+
+cc_library(
+    name = "surface_transform_headers",
+    hdrs = ["SurfaceTransform.h"],
+    include_prefix = "hstream/src/libs/dsbase",
+    target_compatible_with = AMD_ONLY,
+    deps = ["//src/libs/gpu:runtime"],
+)
+
+gpu_library(
+    name = "surface_transform",
+    srcs = ["SurfaceTransform.cu"],
+    deps = [":surface_transform_headers"],
+)
+
+# NvBufSurfaceCreate, Destroy and Copy, NvBufSurfTransform and its session
+# call, and gst_nvds_buffer_pool_new. Linked into the shared library only.
+cc_library(
+    name = "surfaces",
+    srcs = [
+        "BufferPoolHip.cpp",
+        "SurfaceHip.cpp",
+        "SurfaceTransformHip.cpp",
+    ],
+    copts = ["-fPIC"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":pool_counters",
+        ":surface_layout",
+        ":surface_transform",
+        ":surface_transform_headers",
+        "//src/libs/gpu:runtime",
+        "//third_party/deepstream:headers",
+        "@gstreamer",
+    ],
+    alwayslink = True,
+)
+
+cc_library(
+    name = "pool_counters",
+    hdrs = ["PoolCounters.h"],
+    include_prefix = "hstream/src/libs/dsbase",
+    target_compatible_with = AMD_ONLY,
+)
+
+cc_library(
+    name = "hstream_dsbase",
+    srcs = [":libhstream_dsbase_9_2_0.so"],
+    hdrs = ["PoolCounters.h"],
+    include_prefix = "hstream/src/libs/dsbase",
+    target_compatible_with = AMD_ONLY,
+    deps = ["//third_party/deepstream:headers"],
+)
+
+# For symbol tests in other packages, which check their own binaries.
+exports_files(
+    [
+        "exports.lds",
+        "symbols_test.py",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "shared_library",
+    srcs = [":libhstream_dsbase_9_2_0.so"],
+    target_compatible_with = AMD_ONLY,
+    visibility = ["//visibility:public"],
+)
+
+# The library exports only the names exports.lds allows, and no consumer
+# defines one of them.
+py_test(
+    name = "symbols_test",
+    size = "small",
+    srcs = ["symbols_test.py"],
+    args = [
+        "$(location :libhstream_dsbase_9_2_0.so)",
+        "$(location exports.lds)",
+        "$(location :batch_metadata_test)",
+    ],
+    data = [
+        "exports.lds",
+        ":batch_metadata_test",
+        ":libhstream_dsbase_9_2_0.so",
+    ],
+    target_compatible_with = AMD_ONLY,
+)
+
+# An alias, so that on NVIDIA a target that depends on this name depends on
+# exactly what it named before.
+alias(
+    name = "deepstream",
+    actual = select({
+        "//:use_hip": ":hstream_dsbase",
+        "//conditions:default": "@deepstream//:deepstream_lib",
+    }),
+    visibility = ["//visibility:public"],
+)
+
+# The SDK's buffer pool is a library of its own on NVIDIA, which each target
+# that uses it names in its link options. On AMD it is in the base library.
+NVIDIA_POOL_LINKOPTS = select({
+    "//:use_hip": [],
+    "//conditions:default": ["-l:libnvdsbufferpool.so"],
+})
+
+# What first-party code relies on from the SDK, checked on both backends.
+cc_test(
+    name = "batch_metadata_test",
+    size = "small",
+    srcs = ["BatchMetadataTest.cpp"],
+    deps = [
+        ":deepstream",
+        "@gstreamer",
+    ],
+)
+
+# The surface library and the buffer pool, which NVIDIA does not publish. On
+# NVIDIA this records what the SDK does; on AMD it holds the implementation
+# written here to the same behaviour. It needs a GPU.
+cc_test(
+    name = "surface_behaviour_test",
+    srcs = ["SurfaceBehaviourTest.cpp"],
+    linkopts = NVIDIA_POOL_LINKOPTS,
+    tags = [
+        "manual",
+        "requires-gpu",
+    ],
+    deps = [
+        ":deepstream",
+        "//src/libs/gpu:runtime",
+        "@gstreamer",
+    ],
+)

@@ -1,0 +1,99 @@
+# NVIDIA's DeepStream sources at one pinned commit, for the AMD build. The
+# files are unmodified copies; README.md says what they are and MANIFEST names
+# each one, and everything this file changes on a copy of one. NVIDIA builds
+# use the installed SDK (@deepstream), never these targets.
+#
+# scripts/sync_deepstream_sources.py --check reads this file and holds it to
+# the manifest. To keep that possible, a compile definition is written only in
+# a list whose name ends in _DEFINITIONS or _RENAMES, and this file loads no
+# macro.
+
+AMD_ONLY = select({
+    "//:use_hip": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+# Upstream's C sources are compiled as they are, so their warnings are theirs.
+UPSTREAM_COPTS = [
+    "-fPIC",
+    "-w",
+]
+
+# nvbufsurftransform.h forward-declares CUDA's stream type. In a HIP process
+# the stream type is HIP's, and src/libs/gpu/Runtime.h maps the CUDA name to
+# it. This makes the SDK's declaration name the same type, without editing the
+# pinned file.
+HEADER_DEFINITIONS = ["CUstream_st=ihipStream_t"]
+
+# Read by scripts/sync_deepstream_sources.py --check.
+filegroup(
+    name = "pin",
+    srcs = glob(["**"]),
+    visibility = ["//scripts:__pkg__"],
+)
+
+# The SDK's public headers, under both spellings first-party code uses:
+# "nvdsmeta.h" and "deepstream/sources/includes/nvdsmeta.h".
+cc_library(
+    name = "headers",
+    hdrs = glob(["includes/*.h"]),
+    defines = HEADER_DEFINITIONS,
+    include_prefix = "deepstream/sources/includes",
+    includes = ["includes"],
+    strip_include_prefix = "includes",
+    target_compatible_with = AMD_ONLY,
+    visibility = ["//visibility:public"],
+)
+
+# The three libraries below hold process-wide state: the user-metadata type
+# registry, the GstMeta registration, the event and query names. They are
+# linked into //src/libs/dsbase:libhstream_dsbase_9_2_0.so and nowhere else.
+
+# libnvds_meta: batch metadata, its pools, copies and lock.
+cc_library(
+    name = "metadata",
+    srcs = glob(["src/utils/nvdsmeta/*.c"]) + ["src/utils/nvdsmeta/nvdsmeta_internal.h"],
+    copts = UPSTREAM_COPTS,
+    target_compatible_with = AMD_ONLY,
+    visibility = ["//src/libs/dsbase:__pkg__"],
+    deps = [
+        ":headers",
+        "@glib",
+    ],
+    alwayslink = True,
+)
+
+# libnvdsgst_meta: the GstMeta that carries batch metadata, and latency stamps.
+cc_library(
+    name = "gst_metadata",
+    srcs = glob(["src/gst-utils/gst-nvdsmeta/*.c"]),
+    copts = UPSTREAM_COPTS,
+    target_compatible_with = AMD_ONLY,
+    visibility = ["//src/libs/dsbase:__pkg__"],
+    deps = [
+        ":headers",
+        ":metadata",
+        "@gstreamer",
+    ],
+    alwayslink = True,
+)
+
+# libnvdsgst_helper, without nvdsgstutils: stream events, batch queries,
+# messages, and the memory-type and interpolation enums.
+cc_library(
+    name = "gst_helpers",
+    srcs = [
+        "src/gst-utils/gstnvdshelper/gst-nvcommon.c",
+        "src/gst-utils/gstnvdshelper/gst-nvevent.c",
+        "src/gst-utils/gstnvdshelper/gst-nvmessage.c",
+        "src/gst-utils/gstnvdshelper/gst-nvquery.c",
+    ],
+    copts = UPSTREAM_COPTS,
+    target_compatible_with = AMD_ONLY,
+    visibility = ["//src/libs/dsbase:__pkg__"],
+    deps = [
+        ":headers",
+        "@gstreamer",
+    ],
+    alwayslink = True,
+)
