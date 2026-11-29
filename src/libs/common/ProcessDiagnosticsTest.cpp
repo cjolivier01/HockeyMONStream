@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -350,18 +351,51 @@ int main(int argc, char** argv) {
       require(unfinished_removals(stuck) == 0, "a later start must finish a failed removal");
       require(sessions(stuck).size() == 25, "retention limit wrong after a failed removal");
       // More removals that cannot finish than one start retries, and one that
-      // can. The ones that cannot must not keep it from being reached: a start
-      // retries those attempted least often, so the second one gets to it.
+      // can. A start retries the 64 attempted longest ago and puts its own
+      // date on what it still cannot remove, so that every one's turn comes.
+      // The dates here run against the names, and the removable one has the
+      // first name and the last date: only the order by date gives what is
+      // checked below. They also lie ahead of the clock, as a clock set back
+      // would leave them: an attempt dated by the clock alone would then sort
+      // in front of everything not yet reached, for good.
+      const auto date = [](const fs::path& directory) {
+        struct stat attributes{};
+        require(lstat(directory.c_str(), &attributes) == 0, "a removal that cannot finish was lost");
+        return std::pair<long long, long>(attributes.st_mtim.tv_sec, attributes.st_mtim.tv_nsec);
+      };
+      const auto set_date = [](const fs::path& directory, time_t seconds) {
+        const timespec times[2] = {{0, UTIME_OMIT}, {seconds, 0}};
+        require(utimensat(AT_FDCWD, directory.c_str(), times, AT_SYMLINK_NOFOLLOW) == 0, "cannot date a directory");
+      };
+      const time_t base = time(nullptr) + 100000;
+      std::vector<fs::path> blocked;
       for (int i = 0; i < 65; ++i) {
-        const auto blocked = stuck / (".pruning-blocked-" + std::to_string(100 + i)) / "locked";
-        fs::create_directories(blocked);
-        std::ofstream(blocked / "file") << "kept";
-        require(chmod(blocked.c_str(), 0500) == 0, "chmod failed");
+        blocked.push_back(stuck / (".pruning-blocked-" + std::to_string(200 - i)));
+        fs::create_directories(blocked.back() / "locked");
+        std::ofstream(blocked.back() / "locked" / "file") << "kept";
+        require(chmod((blocked.back() / "locked").c_str(), 0500) == 0, "chmod failed");
+        set_date(blocked.back(), base + i);
       }
-      fs::create_directory(stuck / ".pruning-zz-removable");
-      for (int start = 0; start < 2; ++start)
-        require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
-      require(!fs::exists(stuck / ".pruning-zz-removable"), "removals that cannot finish kept a later one from being retried");
+      const auto removable = stuck / ".pruning-a-removable";
+      fs::create_directory(removable);
+      set_date(removable, base + 1000);
+      const std::pair<long long, long> newest_before(base + 1000, 0);
+      require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
+      // The first start reaches exactly the 64 oldest. Each is dated later than
+      // anything was before, and the other two are as they were.
+      std::pair<long long, long> newest_after_first = newest_before;
+      for (int i = 0; i < 64; ++i) {
+        require(date(blocked[i]) > newest_before, "one start must retry the removals attempted longest ago, and date them");
+        newest_after_first = std::max(newest_after_first, date(blocked[i]));
+      }
+      require(date(blocked[64]) == std::pair<long long, long>(base + 64, 0) && fs::exists(removable) &&
+              date(removable) == newest_before,
+          "one start must retry a bounded number of unfinished removals");
+      require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
+      // The second start begins with the two the first did not reach, and
+      // dates what it attempts later again, even within the same second.
+      require(!fs::exists(removable), "removals that cannot finish kept a later one from being retried");
+      require(date(blocked[64]) > newest_after_first, "a later start must date its attempts after the earlier one's");
       require(unfinished_removals(stuck) == 65, "a removal that cannot finish was lost");
     }
     fs::remove_all(root);

@@ -28,13 +28,18 @@ inactive owned sessions plus the current session and all active sessions. It
 never prunes an active session, or a `run-` directory without the owned format
 marker. One start takes at most 64 older sessions out, oldest first, so a
 backlog is cleared over several starts. A session is renamed to
-`.pruning-<attempts>-<name>` before it is removed. If the removal cannot
-finish, for example because one of its files is open on a network home, later
-starts retry it and count the attempt in the name: at most 64 such directories
-per start, those attempted least often first. The `.pruning-` prefix is retention's own: a directory of this user with
-that prefix is removed without a marker check, because a removal that stopped
-part-way may already have deleted the marker. A start still lists every session
-directory, and probes each one it has to pass to find the 24 it keeps.
+`.pruning-<name>` before it is removed. If the removal cannot finish, for
+example because one of its files is open on a network home, later starts retry
+it: at most 64 such directories per start, those attempted longest ago first.
+A start records an attempt by setting the directory's modification time, to a
+time later than every other unfinished removal's, so each one's turn comes
+whatever the clock does: a fixed set of N is covered in N/64 starts, rounded
+up. A directory whose time cannot be set is retried at every start and does
+not count against the 64. The `.pruning-` prefix is retention's own: a
+directory of this user with that prefix is removed without a marker check,
+because a removal that stopped part-way may already have deleted the marker. A
+start still lists every session directory, and probes each one it has to pass
+to find the 24 it keeps.
 Session directories are mode 0700 and report files 0600. Logs can include local
 paths, media URIs and values already present in application output; inspect
 reports before sharing them. The collector does not dump the environment or

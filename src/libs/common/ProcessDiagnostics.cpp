@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -45,11 +46,8 @@ constexpr size_t kRetainedSessions = 24;
 // earlier start could not finish.
 constexpr size_t kPrunedPerStart = 64;
 // A session being removed is renamed to this prefix first; see retain_recent.
-// The prefix is retention's: a directory of this user under it is removed. The
-// name continues with how many starts have failed to finish the removal, in
-// this many digits, and then the session's name.
+// The prefix is retention's: a directory of this user under it is removed.
 constexpr char kPruning[] = ".pruning-";
-constexpr size_t kAttemptDigits = 5;
 constexpr char kOwner[] = "hstream-process-diagnostics-v1\n";
 struct Record {
   std::array<char, 4352> text{};
@@ -302,63 +300,65 @@ bool finished_session(const fs::path& session) {
   return finished;
 }
 
+// A removal an earlier pass could not finish, for example because a file in
+// it was open somewhere, and when it was last attempted: the directory's
+// modification time, which a failed attempt sets.
+struct UnfinishedRemoval {
+  fs::path path;
+  timespec attempted;
+};
+
 void retain_recent(const fs::path& root) {
   std::vector<fs::path> sessions;
-  std::vector<fs::path> unfinished_removals;
+  std::vector<UnfinishedRemoval> unfinished;
   for (const auto& entry : fs::directory_iterator(root)) {
     const auto name = entry.path().filename().string();
     if (entry.is_symlink() || !entry.is_directory())
       continue;
-    if (name.rfind("run-", 0) == 0)
+    if (name.rfind("run-", 0) == 0) {
       sessions.push_back(entry.path());
-    else if (name.rfind(kPruning, 0) == 0)
-      unfinished_removals.push_back(entry.path());
+    } else if (name.rfind(kPruning, 0) == 0) {
+      struct stat attributes{};
+      if (::lstat(entry.path().c_str(), &attributes) == 0 && S_ISDIR(attributes.st_mode) &&
+          attributes.st_uid == ::geteuid())
+        unfinished.push_back({entry.path(), attributes.st_mtim});
+    }
   }
-  // `.pruning-<attempts>-<session>`. A name without the count has none yet.
-  const auto pruning_name = [](unsigned attempts, const std::string& session) {
-    std::string count = std::to_string(attempts);
-    count.insert(0, kAttemptDigits - std::min(kAttemptDigits, count.size()), '0');
-    return std::string(kPruning) + count + "-" + session;
-  };
-  // False when something is left. The directory then moves on to a name with
-  // one more attempt in it.
-  const auto remove = [&](const fs::path& directory, unsigned attempts, const std::string& session) {
+  // The date this pass puts on a removal it cannot finish. It is later than
+  // the date on every unfinished removal, whatever the clock says and by more
+  // than the coarsest timestamp a filesystem keeps, so what this pass attempts
+  // sorts behind everything it did not reach.
+  timespec now{};
+  ::clock_gettime(CLOCK_REALTIME, &now);
+  for (const UnfinishedRemoval& removal : unfinished)
+    if (removal.attempted.tv_sec < std::numeric_limits<time_t>::max() - 2 && now.tv_sec < removal.attempted.tv_sec + 2)
+      now = {removal.attempted.tv_sec + 2, 0};
+  // True when the attempt took its turn: the directory is gone, or it stays
+  // and carries this pass's date. One that cannot be dated keeps its place at
+  // the front of the next pass, so it does not count against the others.
+  const auto remove = [&now](const fs::path& directory) {
     std::error_code error;
     fs::remove_all(directory, error);
-    struct stat left{};
-    if (!error && ::lstat(directory.c_str(), &left) != 0)
-      return;
-    if (attempts + 1 < 100000)
-      fs::rename(directory, root / pruning_name(attempts + 1, session), error);
+    if (!error)
+      return true;
+    const timespec times[2] = {{0, UTIME_OMIT}, now};
+    return ::utimensat(AT_FDCWD, directory.c_str(), times, AT_SYMLINK_NOFOLLOW) == 0;
   };
-  // What an earlier pass renamed and could not finish removing, for example
-  // because a file in it was open somewhere. A bounded number per start, the
-  // least often attempted first, so that those which still cannot be removed
-  // take their turn behind the others and none is passed over for good.
-  struct Unfinished {
-    fs::path path;
-    unsigned attempts;
-    std::string session;
-  };
-  std::vector<Unfinished> retries;
-  for (const auto& directory : unfinished_removals) {
-    struct stat attributes{};
-    if (::lstat(directory.c_str(), &attributes) != 0 || !S_ISDIR(attributes.st_mode) ||
-        attributes.st_uid != ::geteuid())
-      continue;
-    const std::string rest = directory.filename().string().substr(sizeof(kPruning) - 1);
-    const bool counted = rest.size() > kAttemptDigits + 1 && rest[kAttemptDigits] == '-' &&
-        rest.find_first_not_of("0123456789") == kAttemptDigits;
-    retries.push_back({directory, counted ? static_cast<unsigned>(std::stoul(rest.substr(0, kAttemptDigits))) : 0,
-        counted ? rest.substr(kAttemptDigits + 1) : rest});
-  }
-  std::sort(retries.begin(), retries.end(), [](const Unfinished& a, const Unfinished& b) {
-    return a.attempts != b.attempts ? a.attempts < b.attempts : a.session < b.session;
+  // Unfinished removals first: a bounded number per start, those attempted
+  // longest ago first. Every one's turn comes, however many cannot be removed.
+  std::sort(unfinished.begin(), unfinished.end(), [](const UnfinishedRemoval& a, const UnfinishedRemoval& b) {
+    if (a.attempted.tv_sec != b.attempted.tv_sec)
+      return a.attempted.tv_sec < b.attempted.tv_sec;
+    if (a.attempted.tv_nsec != b.attempted.tv_nsec)
+      return a.attempted.tv_nsec < b.attempted.tv_nsec;
+    return a.path.filename() < b.path.filename();
   });
-  if (retries.size() > kPrunedPerStart)
-    retries.resize(kPrunedPerStart);
-  for (const Unfinished& retry : retries)
-    remove(retry.path, retry.attempts, retry.session);
+  size_t retried = 0;
+  for (const UnfinishedRemoval& removal : unfinished) {
+    if (retried == kPrunedPerStart)
+      break;
+    retried += remove(removal.path) ? 1 : 0;
+  }
   std::sort(sessions.begin(), sessions.end(), [](const auto& a, const auto& b) { return a.filename() > b.filename(); });
   // The newest finished sessions stay.
   size_t first_stale = sessions.size();
@@ -377,14 +377,13 @@ void retain_recent(const fs::path& root) {
       continue;
     // Renamed first, so that a removal which stops part-way leaves something a
     // later pass recognises as its own and finishes.
-    const std::string name = session.filename().string();
-    const fs::path doomed = root / pruning_name(0, name);
+    const fs::path doomed = root / (kPruning + session.filename().string());
     std::error_code error;
     fs::rename(session, doomed, error);
     if (error)
       continue;
     ++taken;
-    remove(doomed, 0, name);
+    (void)remove(doomed);
   }
 }
 
