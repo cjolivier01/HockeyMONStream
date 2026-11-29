@@ -4,6 +4,9 @@
 Also what the two files beside the script must stay: a list of inputs that
 `sha256sum -c` can read from the game's directory, and a user configuration
 with no values in it.
+
+Nothing here depends on how long anything takes. Where the script's own timing
+would decide, the test puts fixed times in its place.
 """
 
 import argparse
@@ -11,10 +14,12 @@ import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from fractions import Fraction
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -25,19 +30,17 @@ SCRIPT = pathlib.Path(__file__).with_name("reference_run.py")
 INPUTS = pathlib.Path(__file__).with_name("reference_run_inputs.sha256")
 USER_CONFIGURATION = pathlib.Path(__file__).with_name("reference_run_user_config.yaml")
 
-# In place of nvidia-smi: 100 MiB the first time it is asked, what LATER holds after that.
+# In place of nvidia-smi: 100 MiB the first time it is asked, what SECOND holds the next time, LATER after that.
 NVIDIA_SMI = """#!/bin/sh
 count=$(cat "$COUNTER" 2>/dev/null || echo 0)
 echo $((count + 1)) > "$COUNTER"
 echo "$*" > "$ASKED"
-if [ "$count" -eq 0 ]; then echo 100; else printf '%s' "$LATER"; fi
+case $count in 0) echo 100 ;; 1) printf '%s' "$SECOND" ;; *) printf '%s' "$LATER" ;; esac
 """
-# A command that prints two progress records a second of video and a fifth of a second apart.
-TWO_RECORDS = (
-    "import os, sys, time;"
-    "print('HSTREAM_PROGRESS processed_ns=0', flush=True); time.sleep(0.2);"
-    "print('HSTREAM_PROGRESS processed_ns=1000000000', flush=True);"
-)
+# A command that prints two progress records, a second of video apart.
+TWO_RECORDS = "import os, sys, time;print('HSTREAM_PROGRESS processed_ns=0', flush=True);print('HSTREAM_PROGRESS processed_ns=1000000000', flush=True);"
+# One that starts another process, which sleeps with the command's output open, and says which.
+STARTS_ANOTHER = "import subprocess; other = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)']{how}); print(os.getpid(), other.pid, flush=True);"
 
 
 def ticks(times):
@@ -76,6 +79,18 @@ def results(rates, memory=5000):
     return {"runs": [{"run": index + 1, "exit": 0, "fps": rate, "peak_memory_mib": amount} for index, (rate, amount) in enumerate(zip(rates, amounts))]}
 
 
+def gone(pid):
+    """Whether process `pid` has ended, waiting a while for it: a zombie has."""
+    for _ in range(1000):
+        try:
+            if pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                return True
+        except OSError:
+            return True
+        time.sleep(0.01)
+    return False
+
+
 def main():
     failures = []
 
@@ -84,7 +99,10 @@ def main():
             failures.append(f"{name}: {found!r}, not {wanted!r}")
 
     def measure(*arguments, **how):
-        return subprocess.run([sys.executable, str(SCRIPT), "measure", *arguments], capture_output=True, text=True, **how)
+        return subprocess.run([sys.executable, str(SCRIPT), "measure", *arguments], capture_output=True, text=True, timeout=300, **how)
+
+    # Nothing the script starts beside its own flow may fail unseen.
+    threading.excepthook = lambda raised: failures.append(f"a thread raised {raised.exc_type.__name__}: {raised.exc_value}")
 
     # Speed is video time over wall time, between the first and the last progress record only.
     lines = [
@@ -131,6 +149,7 @@ def main():
         ("a frame rate without end", [dict(run, fps=float("inf"))], "a run's frame rate is not a positive number"),
         ("a frame rate of nothing", [dict(run, fps=0.0)], "a run's frame rate is not a positive number"),
         ("memory that is not a number", [dict(run, peak_memory_mib=float("nan"))], "a run's GPU memory is not a number"),
+        ("memory below the reading before", [dict(run, peak_memory_mib=-20)], "a run's GPU memory stayed below the reading before it"),
         (
             "memory with a median of zero that differs",
             [dict(run, peak_memory_mib=memory) for memory in (0, 0, 100)],
@@ -153,6 +172,7 @@ def main():
     noisy = results([95.0, 100.0, 105.0])
     expect("at a noisy base's floor", reference_run.compare(noisy, results([90.0, 90.0, 90.0])), [])
     expect("beyond a noisy base's floor", len(reference_run.compare(noisy, results([89.999, 89.999, 89.999]))), 1)
+    # So does a noisy head: 86, 91, 96 is 10/91, and 100 less that is above 89.
     expect("within a noisy head's floor", reference_run.compare(base, results([86.0, 91.0, 96.0])), [])
     # Each quantity has its own floor: noise in the frame rate allows no more memory, and the other way round.
     expect("more memory beside a noisy frame rate", len(reference_run.compare(noisy, results([100.0, 100.0, 100.0], memory=5101))), 1)
@@ -160,6 +180,10 @@ def main():
     expect("at a base's noisy memory", reference_run.compare(uneven, results([100.0, 100.0, 100.0], memory=5500)), [])
     expect("beyond a base's noisy memory", len(reference_run.compare(uneven, results([100.0, 100.0, 100.0], memory=5501))), 1)
     expect("slower beside noisy memory", len(reference_run.compare(uneven, results([97.9, 97.9, 97.9], memory=5000))), 1)
+    # A head's noisy memory: 100, 110, 120 is 20/110 around 110, and 100 with that much more is above 118.
+    steady = results([100.0, 100.0, 100.0], memory=100)
+    expect("within a head's noisy memory", reference_run.compare(steady, results([100.0, 100.0, 100.0], memory=[100, 110, 120])), [])
+    expect("beyond a head's noisy memory", len(reference_run.compare(steady, results([100.0, 100.0, 100.0], memory=[109, 119, 129]))), 1)
     # The limits are exact. 11/101 of 101 is 11, so 90 is at the limit; half a MiB counts; 2.45 less 2% is 2.401.
     expect("at a floor that is not a round number", reference_run.compare(results([95.0, 101.0, 106.0]), results([90.0, 90.0, 90.0])), [])
     expect("beyond a median between two runs", len(reference_run.compare(results([5.0, 5.0], memory=[4999, 5000]), results([5.0, 5.0], memory=5100))), 1)
@@ -177,7 +201,27 @@ def main():
         (scratch / "memory").write_text("1048576000\n")
         constant = ["--source-fps", "60", "--sample-seconds", "0.05", "--vram-file", str(scratch / "memory")]
 
-        # The whole of it, on a command that prints two progress records a little apart.
+        def arguments(command, **changed):
+            """What `run_once` is given for `command`, as the command line would give it."""
+            given = dict(command=[sys.executable, "-c", command], env=[], vram_file=str(scratch / "memory"), nvidia_gpu=None, log_prefix=None, sample_seconds=0.05, source_fps=60.0)
+            return argparse.Namespace(**dict(given, **changed))
+
+        # What is made of the times between the records: speed is video over wall, and frame rate that
+        # times the recording's rate. The times themselves are put in place of the script's own.
+        timing = reference_run.interval
+
+        def four_seconds(lines, clock=None):
+            return (4.0, timing(lines, clock=ticks([0.0, 4.0]))[1] * 2)
+
+        reference_run.interval = four_seconds
+        try:
+            run = reference_run.run_once(arguments(TWO_RECORDS), 7)
+        finally:
+            reference_run.interval = timing
+        expect("a run's number, status and rates", {key: run[key] for key in ("run", "exit", "wall_seconds", "video_seconds", "speed", "fps")}, {"run": 7, "exit": 0, "wall_seconds": 4.0, "video_seconds": 2.0, "speed": 0.5, "fps": 30.0})
+        expect("its memory, which did not change", (run["memory_before_mib"], run["peak_memory_mib"], run["memory_readings"] >= 1, run["memory_readings_failed"]), (1000, 0, True, 0))
+
+        # The whole of it, from the command line, on a command that prints two progress records.
         command = TWO_RECORDS + "open(os.environ['MARK'], 'w').write(f'{sys.argv[1]}, parent {os.getppid()}, input {sys.stdin.read()!r}')"
         for name in ("base", "head"):
             run = measure(
@@ -197,7 +241,7 @@ def main():
                 "run {run} of {pid}",
                 input="not for the command",
             )
-            expect(f"measuring the {name}", run.returncode, 0)
+            expect(f"measuring the {name}", (run.returncode, run.stderr), (0, ""))
         measured = json.loads((scratch / "base.json").read_text())
         expect("two runs measured", [run["run"] for run in measured["runs"]], [1, 2])
         # The command names the process that started it, as the applications require of
@@ -207,18 +251,8 @@ def main():
             starter = mark.partition(" of ")[2].partition(",")[0]
             expect(f"run {number}'s number, the starting process and an empty input", mark, f"run {number} of {starter}, parent {starter}, input ''")
         expect("each run's output kept", (scratch / "base-1.log").read_text().count("HSTREAM_PROGRESS"), 2)
-        for run in measured["runs"]:
-            expect("a second of video", run["video_seconds"], 1.0)
-            # How long the records were apart is the machine's business. What is made of it is not:
-            # speed is video over wall, and frame rate that times the recording's 60.
-            if not (run["wall_seconds"] > 0 and abs(run["speed"] * run["wall_seconds"] - 1.0) <= 0.02):
-                failures.append(f"the speed of a made-up run: {run}")
-            if not abs(run["fps"] - 60 / run["wall_seconds"]) <= 0.02 * run["fps"]:
-                failures.append(f"the frame rate of a made-up run: {run}")
-            if not run["memory_readings"] >= 1 or run["memory_readings_failed"]:
-                failures.append(f"the memory readings of a made-up run: {run}")
-        if not abs(measured["result"]["fps"] - sum(run["fps"] for run in measured["runs"]) / 2) < 1e-6:
-            failures.append(f"the result written is not the two runs' median: {measured}")
+        expect("a second of video in each run", [run["video_seconds"] for run in measured["runs"]], [1.0, 1.0])
+        expect("the result written is the two runs' median", Fraction(str(measured["result"]["fps"])).limit_denominator(10**6), sum(Fraction(str(run["fps"])) for run in measured["runs"]) / 2)
         expect("memory less the reading before", measured["result"]["peak_memory_mib"], 0)
 
         def compared(base, head):
@@ -231,71 +265,116 @@ def main():
         status, reasons = compared("good.json", "worse.json")
         expect("a slower and larger head", (status, len(reasons)), (1, 2))
 
-        # Memory from nvidia-smi: MiB as it prints them, asked of the GPU that was named.
+        # Memory from nvidia-smi: MiB as it prints them, asked of the GPU that was named. The peak is the
+        # largest reading, not the last, less the one before; a reading that fails, or memory that never
+        # reaches the reading before, fails the measurement.
         (scratch / "bin").mkdir()
         (scratch / "bin" / "nvidia-smi").write_text(NVIDIA_SMI)
         (scratch / "bin" / "nvidia-smi").chmod(0o755)
-        nvidia = ["--runs", "1", "--source-fps", "60", "--sample-seconds", "0.05", "--nvidia-gpu", "7", "--", sys.executable, "-c", TWO_RECORDS]
-        for name, later, status, wanted in (
-            ("memory that rose by 300 MiB", "400\n", 0, {"exit": 0, "memory_before_mib": 100, "peak_memory_mib": 300, "memory_readings_failed": 0}),
-            ("a reading that printed nothing", "", 1, {"exit": 0, "memory_before_mib": 100, "peak_memory_mib": 0}),
-            ("a reading that is not a number", "N/A\n", 1, {"exit": 0, "memory_before_mib": 100, "peak_memory_mib": 0}),
+        # The command stays until memory has been read three times: before it, as it starts and once more.
+        thrice = "\nwhile int(open(os.environ['COUNTER']).read() or 0) < 3: time.sleep(0.01)"
+        nvidia = ["--runs", "1", "--source-fps", "60", "--sample-seconds", "0.05", "--nvidia-gpu", "7", "--env", f"COUNTER={scratch}/counter"]
+        nvidia += ["--", sys.executable, "-c", TWO_RECORDS + thrice]
+        for name, second, later, error, wanted in (
+            ("memory that rose by 300 MiB and fell again", "400\n", "200\n", None, {"exit": 0, "memory_before_mib": 100, "peak_memory_mib": 300, "memory_readings_failed": 0}),
+            ("a reading that printed nothing", "", "", "a GPU memory reading failed", {"exit": 0, "memory_before_mib": 100, "peak_memory_mib": 0, "memory_readings": 0}),
+            ("a reading that is not a number", "N/A\n", "200\n", "a GPU memory reading failed", {"exit": 0, "memory_before_mib": 100, "peak_memory_mib": 100, "memory_readings_failed": 1}),
+            ("memory below the reading before", "80\n", "80\n", "a run's GPU memory stayed below the reading before it", {"exit": 0, "memory_before_mib": 100, "peak_memory_mib": -20}),
         ):
             (scratch / "counter").unlink(missing_ok=True)
-            environment = dict(os.environ, PATH=f"{scratch}/bin:{os.environ['PATH']}", COUNTER=str(scratch / "counter"), ASKED=str(scratch / "asked"), LATER=later)
+            environment = dict(os.environ, PATH=f"{scratch}/bin:{os.environ['PATH']}", COUNTER=str(scratch / "counter"), ASKED=str(scratch / "asked"), SECOND=second, LATER=later)
             run = measure(*nvidia, env=environment)
             first, summary = (json.loads(line) for line in run.stdout.splitlines()[:2])
-            expect(name, (run.returncode, {key: first[key] for key in wanted}), (status, wanted))
-            if status:
-                expect(f"{name}: why there is no result", (summary, first["memory_readings_failed"] >= 1), ({"error": "a GPU memory reading failed"}, True))
+            expect(name, (run.returncode, {key: first[key] for key in wanted}), (1 if error else 0, wanted))
+            expect(f"{name}: why there is no result", summary.get("error"), error)
         expect("what nvidia-smi is asked", (scratch / "asked").read_text().split(), ["--id=7", "--query-gpu=memory.used", "--format=csv,noheader,nounits"])
 
-        # The command's environment: the caller's, less what would make the run depend on the caller, and what --env sets.
-        told = "import json, os; json.dump({name: value for name, value in os.environ.items() if name.startswith(('HSTREAM_', 'HM_', 'GST_', 'KEPT')) or name == 'LD_LIBRARY_PATH'}, open(os.environ['KEPT_AT'], 'w'));"
-        caller = dict(os.environ, HSTREAM_UI_PREVIEW_OVERLAYS="players", HM_CONFIG_ROOT="/elsewhere", GST_DEBUG="9", LD_LIBRARY_PATH="/elsewhere", KEPT_AT=str(scratch / "environment"))
-        measure("--runs", "1", *constant, "--env", "HM_GAME_DIR=/games", "--env", "HSTREAM_UI_PARENT_PID={pid}", "--", sys.executable, "-c", told + TWO_RECORDS, env=caller)
+        # The command's environment: eight of the caller's variables and what --env sets, whatever else the caller has.
+        told = "import json; json.dump(dict(os.environ), open(os.environ['TOLD_AT'], 'w'));"
+        caller = {
+            "PATH": os.environ["PATH"],
+            "HOME": "/home/someone",
+            "USER": "someone",
+            "LOGNAME": "someone",
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "TMPDIR": str(scratch),
+            "XDG_RUNTIME_DIR": "/run/user/1",
+            "HM_CONFIG_ROOT": "/elsewhere",
+            "HM_GAME_DIR": "/the/caller's/games",
+            "HSTREAM_UI_PREVIEW_OVERLAYS": "players",
+            "HSTREAM_USER_CONFIG_SNAPSHOT": "/elsewhere",
+            "GST_DEBUG": "9",
+            "LD_LIBRARY_PATH": "/elsewhere",
+            "TEST_SRCDIR": "/elsewhere",
+            "TEST_WORKSPACE": "elsewhere",
+            "BUILD_WORKSPACE_DIRECTORY": "/elsewhere",
+            "USE_NEW_NVSTREAMMUX": "no",
+            "CUDA_VISIBLE_DEVICES": "3",
+            "XDG_CACHE_HOME": "/elsewhere",
+        }
+        run = measure("--runs", "1", *constant, "--env", "HM_GAME_DIR=/games", "--env", "HSTREAM_UI_PARENT_PID={pid}", "--env", f"TOLD_AT={scratch}/environment", "--", sys.executable, "-c", TWO_RECORDS + told, env=caller)
         seen = json.loads((scratch / "environment").read_text())
-        expect("the variables the command is given", sorted(seen), ["HM_GAME_DIR", "HSTREAM_UI_PARENT_PID", "KEPT_AT"])
-        expect("the games it is told of", seen["HM_GAME_DIR"], "/games")
+        starter = seen.pop("HSTREAM_UI_PARENT_PID", "")
+        kept = {name: caller[name] for name in ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR")}
+        expect("the command's environment", seen, dict(kept, HM_GAME_DIR="/games", TOLD_AT=f"{scratch}/environment"))
+        expect("the starting process, named in the environment", starter.isdigit(), True)
 
         # A command that fails after printing its records fails the measurement, and its status is recorded.
         failing = measure("--runs", "1", *constant, "--", sys.executable, "-c", TWO_RECORDS + "sys.exit(3)")
         first, summary = (json.loads(line) for line in failing.stdout.splitlines()[:2])
         expect("a command that fails", (failing.returncode, first["exit"], "fps" in first, summary), (1, 3, True, {"error": "a run failed"}))
-        # Output that is not text does not stop the measuring.
-        noisy_output = "import os; os.write(1, b'\\xff\\xfe not text\\n');" + TWO_RECORDS
-        garbled = measure("--runs", "1", *constant, "--log-prefix", f"{scratch}/garbled-", "--", sys.executable, "-c", noisy_output)
-        expect("a command whose output is not all text", (garbled.returncode, (scratch / "garbled-1.log").read_text().count("HSTREAM_PROGRESS")), (0, 2))
-        # A measurement that is cut short leaves neither the command nor the memory readings running.
-        cut_short = argparse.Namespace(
-            command=[sys.executable, "-c", "import os, time; print(os.getpid(), flush=True); time.sleep(600)"],
-            env=[],
-            vram_file=str(scratch / "memory"),
-            nvidia_gpu=None,
-            log_prefix=None,
-            sample_seconds=0.05,
-            source_fps=60.0,
-        )
-        started = []
+        # Output that is not text does not stop the measuring, nor does a locale that cannot write it down.
+        # A carriage return ends a line as the applications' progress bars use it.
+        garbled_output = "os.write(1, b'\\xff\\xfe not text\\n drawing a bar\\r');"
+        for name, environment in (("in this locale", dict(os.environ)), ("in the C locale", dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0"))):
+            garbled = measure("--runs", "1", *constant, "--log-prefix", f"{scratch}/garbled-", "--", sys.executable, "-c", "import os;" + garbled_output + TWO_RECORDS, env=environment)
+            first = json.loads(garbled.stdout.splitlines()[0]) if garbled.stdout else {}
+            expect(f"a command whose output is not all text, {name}", (garbled.returncode, first.get("video_seconds")), (0, 1.0))
+            expect(f"its log, {name}", (scratch / "garbled-1.log").read_bytes().count(b"HSTREAM_PROGRESS"), 2)
 
-        def interrupted(lines, clock=None):
-            started.append(int(next(iter(lines))))
-            raise KeyboardInterrupt
+        # A last line without its newline is still a line.
+        unfinished = "import sys; sys.stdout.write('HSTREAM_PROGRESS processed_ns=0\\nHSTREAM_PROGRESS processed_ns=3000000000'); sys.stdout.flush()"
+        run = measure("--runs", "1", *constant, "--log-prefix", f"{scratch}/unfinished-", "--", sys.executable, "-c", unfinished)
+        first = json.loads(run.stdout.splitlines()[0]) if run.stdout else {}
+        expect("output that ends without a newline", (run.returncode, first.get("video_seconds"), (scratch / "unfinished-1.log").read_text()), (0, 3.0, "HSTREAM_PROGRESS processed_ns=0\nHSTREAM_PROGRESS processed_ns=3000000000"))
 
-        measuring, reference_run.interval = reference_run.interval, interrupted
-        try:
-            reference_run.run_once(cut_short, 1)
-            failures.append("a measurement that was interrupted returned a result")
-        except KeyboardInterrupt:
-            pass
-        finally:
-            reference_run.interval = measuring
-        try:
-            os.kill(started[0], 0)
-            failures.append("the command of an interrupted measurement is still running")
-        except ProcessLookupError:
-            pass
-        expect("the threads left by an interrupted measurement", [thread.name for thread in threading.enumerate() if thread is not threading.main_thread()], [])
+        # What a command starts and leaves is ended with it, and does not keep the measurement waiting:
+        # neither one in the command's process group, which is killed, nor one that left the group.
+        for name, how, killed in (("in its group", "", True), ("outside its group", ", start_new_session=True", False)):
+            run = measure("--runs", "1", *constant, "--log-prefix", f"{scratch}/left-", "--", sys.executable, "-c", "import os, sys;" + STARTS_ANOTHER.format(how=how) + TWO_RECORDS)
+            command_pid, other_pid = (int(word) for word in (scratch / "left-1.log").read_text().splitlines()[0].split())
+            expect(f"a command that leaves a process {name}", (run.returncode, gone(command_pid)), (0, True))
+            if killed:
+                expect(f"the process left {name}", gone(other_pid), True)
+            else:
+                os.kill(other_pid, signal.SIGKILL)
+
+        # A measurement that is cut short leaves nothing running: not the command, not what it started, not
+        # the readings. The command is asked to end first, and killed if it has not ended in time.
+        waiting, reference_run.GRACE_SECONDS = reference_run.GRACE_SECONDS, 0.3
+        for name, on_request, asked in (
+            ("that ends when asked", f"lambda *_: (open({str(scratch / 'asked')!r}, 'w').close(), os._exit(0))", True),
+            ("that does not end when asked", "signal.SIG_IGN", False),
+        ):
+            started = []
+
+            def interrupted(lines, clock=None):
+                started.extend(int(word) for word in next(iter(lines)).split())
+                raise KeyboardInterrupt
+
+            (scratch / "asked").unlink(missing_ok=True)
+            reference_run.interval = interrupted
+            try:
+                reference_run.run_once(arguments(f"import os, signal, sys, time; signal.signal(signal.SIGTERM, {on_request});" + STARTS_ANOTHER.format(how="") + "time.sleep(600)"), 1)
+                failures.append(f"an interrupted measurement of a command {name} returned a result")
+            except KeyboardInterrupt:
+                pass
+            finally:
+                reference_run.interval = timing
+            expect(f"a command {name}, and what it started", ([gone(pid) for pid in started], (scratch / "asked").exists()), ([True, True], asked))
+            expect(f"the threads left after a command {name}", [thread.name for thread in threading.enumerate() if thread is not threading.main_thread()], [])
+        reference_run.GRACE_SECONDS = waiting
 
         for name, extra in (
             ("no command", constant),

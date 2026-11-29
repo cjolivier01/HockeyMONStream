@@ -77,10 +77,13 @@ The run's settings come from four places:
 4. the command line below.
 
 The measuring script keeps the caller's environment out of it. The command
-gets no `LD_LIBRARY_PATH` and no variable whose name begins with `HSTREAM_`,
-`HM_` or `GST_` but the four the command line sets. `HM_CONFIG_ROOT` is one
-of those it loses, so each application reads the configuration it was built
-with, a base as much as a head.
+gets `HOME`, `PATH`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TMPDIR` and
+`XDG_RUNTIME_DIR` from the caller, the four variables the command line sets,
+and nothing else. So none of the variables that tell an application where its
+configuration is reaches it, `HM_CONFIG_ROOT`, `TEST_SRCDIR` and
+`BUILD_WORKSPACE_DIRECTORY` among them. Each application then finds its
+configuration from where its executable is, which is the configuration it was
+built with, for a base as much as for a head.
 
 What the two applications make of that today. The detector's engine, the
 memory profile, the bitrates and the frame counts are from their output and
@@ -127,7 +130,9 @@ scripts/reference_run.py measure --runs 3 --source-fps 59.94 MEMORY \
 - `SCRATCH` is a directory on a local disk that exists and is empty: a new one
   for each measurement, the first run below included. The script writes its
   logs there before it starts anything, and the AMD application refuses to
-  write over an archive that is already there.
+  write over an archive that is already there. Its filesystem has to have
+  `O_TMPFILE`, as ext4 and XFS do: the AMD application writes its archive
+  through one and has no other way.
 - `HSTREAM_UI_PARENT_PID` is what makes the NVIDIA application print progress
   records. It has to name the process that starts the application, which here
   is the measuring script.
@@ -142,7 +147,9 @@ a host that measures both builds each under a `--output_user_root` of its own.
 ## How it is measured
 
 `scripts/reference_run.py measure` runs the command once for each run and
-reads what it prints.
+reads what it prints. The command runs in a process group of its own. What it
+started and left there is killed when it ends, and a measurement that is cut
+short asks the group to end and kills what is left after 20 seconds.
 
 - **Speed** is the video time between the first and the last
   `HSTREAM_PROGRESS` record divided by the wall time between them. Model
@@ -154,7 +161,9 @@ reads what it prints.
 - **GPU memory** is device-wide: the largest reading of the AMD card's
   `mem_info_vram_used` or of `nvidia-smi --query-gpu=memory.used`, taken as
   the command starts and once a second while it runs, less the reading taken
-  before it started. A reading that fails fails the measurement.
+  before it started. A reading that fails fails the measurement, and so does
+  memory that never reaches the reading before, since something else then
+  gave memory back.
 - **The result** is the median of three runs, for frame rate and for memory.
   A run's frame rate is recorded to a thousandth and its memory to a MiB, and
   the median is of those. Each has a **noise floor**: the range of the three
@@ -206,9 +215,9 @@ differently with the same inputs.
 - GPU memory is the whole device's. The reading before the run is taken off,
   but a process that starts or stops using the GPU during a run moves the
   result.
-- The applications also read what the script leaves in the environment:
-  `HOME`, for the caches the detector is compiled into, and whatever else the
-  GPU runtimes consult.
+- The applications read `HOME` for the caches the detector is compiled into,
+  and what is installed on the host decides the rest: the SDKs, the driver,
+  and the tools on `PATH`.
 - Neither application writes the same bytes twice, so an archive's hash does
   not say whether two runs did the same work.
 - ripper's RTX 3060 Ti cannot run this. Its driver, 580.196.07, does not load
