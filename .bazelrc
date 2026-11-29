@@ -42,6 +42,11 @@ build:rocm --platform_suffix=rocm
 # No file with NVIDIA's proprietary tag in a ROCm build: bazel/licence.bzl reads
 # the files each target names and fails the build on one that carries the tag.
 build:rocm --aspects=//bazel:licence.bzl%licence_check
+# That reading covers a HIP kernel only where the kernel can include no file of
+# the checkout but the declared ones, which is in the sandbox. Each kernel's
+# compilation checks that and fails anywhere else: bazel/gpu_library.bzl. This
+# line keeps a build that is given another strategy for the rest building.
+build:rocm --strategy=HipCompile=sandboxed
 
 build:debug -c dbg --strip="never"
 build:debug --copt=-g3

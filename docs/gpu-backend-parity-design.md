@@ -759,8 +759,10 @@ qualified before it replaces the old.
 
 - Move four CUDA-only kernels to `gpu_library`: `cudaHighBitStitch`,
   `cudaPlayCropper`, `ScoreboardCuda`, `cudaDrawText`. `gpu_library` gains the
-  `copts` and `hdrs` they set, and a dependency file for its HIP objects, which
-  it does not write today.
+  `copts` and `hdrs` they set. An earlier draft also gave its HIP objects a
+  dependency file, to hold a kernel to the files its target declares. The
+  kernels are compiled in the sandbox for that instead; [Per-PR
+  gates](#per-pr-gates) says why.
 - `PreviewTexture.cu` stays NVIDIA-only. Its input is a surface object from
   `cudaGraphicsGLRegisterImage`, which the AMD stack rejects. AMD preview does
   not use it.
@@ -867,8 +869,8 @@ qualified before it replaces the old.
   compilation runs in a sandbox that holds the files its target and what it
   depends on declare, so a header of this repository that nothing declares is
   not there to include, and reading every declared source covers it. The HIP
-  kernels are the exception, below. The check of a staged package comes with
-  the package, at milestone 8.
+  kernels are compiled in the sandbox for the same reason, below. The check of
+  a staged package comes with the package, at milestone 8.
 - **The licence check has two stated exceptions**, both tagged structural YAML
   files that today's ROCm targets take as data. `TAGGED_ALLOWED` in
   `bazel/licence.bzl` holds them, by file and by target:
@@ -1017,13 +1019,18 @@ set are recorded red there: `hstream_ui_test` times out and
 `camera_decoder_test` among them, get a make target of their own for the gates
 that touch them.
 
-The licence check cannot see what a HIP kernel reaches without declaring it:
-the ten HIP compilations of a ROCm build run outside the sandbox and write no
-dependency file. Milestone 3 gives `gpu_library` one, and with it a check of
-those files against what the kernel targets declare. Until then the aspect
-covers the headers those targets list. Run once more with a dependency file
-each, the ten read 32 files of this repository, the kernels and 22 headers,
-none of them tagged.
+The HIP kernel compilations of a ROCm build ran outside the sandbox, where a
+kernel could include a file of the checkout that its target does not declare,
+and the licence check would not have seen it. They run in the sandbox now, as
+the C++ compilations do, and each checks that for itself: it looks for the
+BUILD file of its package, which no kernel declares, before the compiler
+starts, and fails if the file is there. `build:rocm` asks for the sandbox for
+them by name, so that a build given another strategy for the rest still
+compiles its kernels. An earlier draft gave `gpu_library` a compiler
+dependency file to check against what the kernel targets declare. A HIP
+compilation is a pass for the device and a pass for the host, and the file it
+leaves is the host pass's, so a header included for the device alone would
+have passed.
 
 "AMD end-to-end" is the legacy CLI's `amd_program_lifecycle_test` until
 cutover, on every PR. From milestone 5 the streaming graph adds a test of its
@@ -1173,7 +1180,7 @@ cutover.
 3. **Portable foundations.** The libraries plugins sit on lose their fences,
    bottom-up, and their tests run on AMD; `gst_cc_plugin`'s portable mode; the
    four kernels, the conversion kernels and the NPP equivalents; the HIP
-   dependency file.
+   kernel compilations in the sandbox, which is done.
 4. **AMD edge elements,** each with its conformance suite: the import facility
    first, with `hmrinkmap` and the scoreboard camera moved onto it; then the
    converter's two modes, the HIP to VA conversion, the sink bridge, and the

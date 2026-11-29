@@ -714,11 +714,18 @@ What it covers and what it does not:
   declares is not there to include, so reading every declared source covers
   it. Only an include path written as an absolute path into the checkout
   could reach such a header, and none is written that way.
-- The ten HIP kernel compilations run outside the sandbox and write no
-  dependency file. The aspect sees the headers their targets list; a header
-  one reaches without listing it is not seen. Run once more with a
-  dependency file each, they read 32 files of this repository, the ten
-  kernels and 22 headers, and none is tagged. Two genrules of jetson-utils also run outside
+- The HIP kernel compilations run in the sandbox as well, and each checks
+  that for itself: before the compiler starts, `bazel/gpu_library.bzl` looks
+  for the BUILD file of the kernel's package, which no kernel declares, and
+  the compilation fails if it is there. So a kernel that is compiled outside
+  the sandbox fails, whether a strategy on the command line, a mark on the
+  rule or Bazel's fallback put it there. `build:rocm` asks for the sandbox
+  for them by name, `--strategy=HipCompile=sandboxed`, so that a build given
+  another strategy for the rest still compiles its kernels. The compiler's
+  dependency file would not have done: the file a HIP compilation leaves is
+  the host pass's. A debug build's kernel objects give `/proc/self/cwd` as
+  their compilation directory, as its C++ objects do, since the sandbox is
+  gone when the compilation ends. Two genrules of jetson-utils run outside
   the sandbox; they compile that repository's own kernels.
 - Bazel 6.5 does not carry an aspect into the toolchains a target resolves. A
   toolchain's own files are read when it is built, as part of `//...`. It
