@@ -1,10 +1,13 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@gst_plugin_dev//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-player-analytics"
 
 cc_library(
     name = "processor",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["BorrowedImage.cpp", "PlayerAnalyticsProcessor.cpp"],
     hdrs = ["BorrowedImage.h", "PlayerAnalyticsProcessor.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -39,6 +42,8 @@ gst_cc_plugin(
 # Append a real compatible pose bundle to exercise inference and error fencing.
 cc_binary(
     name = "player_analytics_plugin_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayerAnalyticsPluginTest.cpp"],
     data = [":libgsthmplayeranalytics.so"],
     linkopts = ["-ldl", "-lgstcheck-1.0", "-Wl,--export-dynamic"],
@@ -48,6 +53,8 @@ cc_binary(
 # Real odd-width EGL allocation/import regression; executes on native Jetson.
 cc_binary(
     name = "borrowed_image_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["BorrowedImageTest.cpp"],
     deps = [":processor"],
 )
@@ -69,6 +76,8 @@ cc_binary(
 # Explicit actual model/fixture arguments; no network or synthetic model path.
 cc_binary(
     name = "player_analytics_semantic_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayerAnalyticsSemanticTest.cpp"],
     deps = cuda_dependencies("player_analytics_semantic_test", [":processor", "@gstreamer", "@opencv_linux//:opencv"]),
 )

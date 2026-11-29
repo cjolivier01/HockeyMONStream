@@ -1,5 +1,9 @@
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
+
 cc_binary(
   name = "video-player",
+  tags = ["nvidia-only"],
+  target_compatible_with = NVIDIA_ONLY,
   srcs = [
     "video-player.cpp",
   ],

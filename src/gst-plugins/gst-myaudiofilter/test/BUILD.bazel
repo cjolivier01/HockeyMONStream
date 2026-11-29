@@ -1,4 +1,5 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 #
 # Test apps
@@ -6,6 +7,8 @@ load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 
 cc_binary(
   name="myaudioapp",
+  tags = ["nvidia-only"],
+  target_compatible_with = NVIDIA_ONLY,
   srcs=["myaudioapp.cpp"],
   linkopts = [
     "-lGL",

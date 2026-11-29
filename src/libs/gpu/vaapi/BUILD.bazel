@@ -1,3 +1,5 @@
+load("//bazel:backend.bzl", "AMD_ONLY")
+
 package(default_visibility = ["//visibility:public"])
 
 cc_library(
@@ -10,86 +12,69 @@ cc_library(
 
 cc_library(
     name = "va_stereo_video",
+    tags = ["amd-only"],
     srcs = ["VaStereoVideo.cpp"],
     hdrs = ["VaStereoVideo.h"],
     include_prefix = "hstream/src/libs/gpu/vaapi",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":va_video_playlist", "//src/libs/media:stereo_frame_plan"],
 )
 
 cc_test(
     name = "va_stereo_video_test",
     srcs = ["VaStereoVideoTest.cpp"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":va_stereo_video", ":va_hip_frame", "//src/libs/media:test_mp4"],
 )
 
 cc_library(
     name = "va_video_reader",
+    tags = ["amd-only"],
     srcs = ["VaVideoReader.cpp"],
     hdrs = ["VaVideoReader.h"],
     include_prefix = "hstream/src/libs/gpu/vaapi",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":va_element", "//src/libs/media:display_transform_headers", "@gstreamer", "@com_google_absl//absl/status:statusor"],
 )
 
 cc_test(
     name = "va_video_reader_test",
     srcs = ["VaVideoReaderTest.cpp"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":va_video_reader", ":va_hip_frame"],
 )
 
 cc_test(
     name = "va_probe_descriptors_test",
     srcs = ["VaProbeDescriptorsTest.cpp"],
-    tags = ["manual", "gpu", "local"],
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    tags = ["manual", "gpu", "local", "amd-only"],
+    target_compatible_with = AMD_ONLY,
     linkopts = ["-ldl", "-Wl,--export-dynamic"],
     deps = [":va_hip_frame"],
 )
 
 cc_library(
     name = "va_output_pool",
+    tags = ["amd-only"],
     srcs = ["VaOutputPool.cpp"],
     hdrs = ["VaOutputPool.h"],
     include_prefix = "hstream/src/libs/gpu/vaapi",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":va_hip_frame"],
 )
 
 cc_library(
     name = "va_hip_frame",
+    tags = ["amd-only"],
     srcs = ["VaHipFrame.cpp"],
     hdrs = ["VaHipFrame.h"],
     include_prefix = "hstream/src/libs/gpu/vaapi",
     defines = ["GST_USE_UNSTABLE_API"],
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     linkopts = ["-lgstva-1.0"],
     deps = [
         "//src/libs/gpu:runtime",
@@ -103,12 +88,9 @@ cc_library(
 cc_test(
     name = "va_hip_frame_test",
     srcs = ["VaHipFrameTest.cpp"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [
         ":va_hip_frame",
         "//src/libs/draw_display:analytics_overlay",
@@ -117,24 +99,19 @@ cc_test(
 
 cc_library(
     name = "va_video_playlist",
+    tags = ["amd-only"],
     srcs = ["VaVideoPlaylist.cpp"],
     hdrs = ["VaVideoPlaylist.h"],
     include_prefix = "hstream/src/libs/gpu/vaapi",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":va_video_reader", "//src/libs/media:mp4_video_track"],
 )
 
 cc_test(
     name = "va_video_playlist_test",
     srcs = ["VaVideoPlaylistTest.cpp"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":va_video_playlist", ":va_hip_frame", "//src/libs/media:test_mp4", "//src/libs/media:stereo_frame_plan"],
 )

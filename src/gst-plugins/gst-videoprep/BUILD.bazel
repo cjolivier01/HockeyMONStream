@@ -1,4 +1,5 @@
 load("@gst_plugin_dev//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 config_setting(
     name = "x86_64-linux-gnu",
@@ -83,6 +84,8 @@ gst_cc_plugin(
 
 cc_test(
     name = "videoprep_plugin_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "GstVideoPrepPluginTest.cpp",
     ],
@@ -103,6 +106,8 @@ cc_test(
 # Tests inspect startup property ordering without allocating a video pipeline.
 cc_library(
     name = "test_headers",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     testonly = True,
     hdrs = ["gstvideoprep.h", "videoprep_plugins.h"],
     include_prefix = "hstream/src/gst-plugins/gst-videoprep",

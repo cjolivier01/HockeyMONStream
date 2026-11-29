@@ -1,4 +1,5 @@
 load("@bazel_tools//tools/cpp:unix_cc_toolchain_config.bzl", "cc_toolchain_config")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 JETSON_SYSROOT = "/opt/jetson-sysroot"
 
@@ -99,6 +100,8 @@ config_setting(
 
 cc_library(
   name = "cuda_runtime",
+  tags = ["nvidia-only"],
+  target_compatible_with = NVIDIA_ONLY,
   deps = select({
     ":jetson_build": [],
     "//conditions:default": ["@local_cuda//:cuda_runtime"],

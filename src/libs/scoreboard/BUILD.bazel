@@ -1,11 +1,14 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/libs/scoreboard"
 
 cc_library(
     name = "scoreboard",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["Scoreboard.cpp"],
     hdrs = ["Scoreboard.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -25,6 +28,8 @@ cc_library(
 
 cuda_library(
     name = "scoreboard_cuda",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ScoreboardCuda.cu"],
     hdrs = ["ScoreboardCuda.h"],
     copts = ["-Xcompiler=-fPIC"],
@@ -33,6 +38,8 @@ cuda_library(
 
 cc_binary(
     name = "scoreboard_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ScoreboardTest.cpp"],
     deps = [
         ":scoreboard",
@@ -41,6 +48,8 @@ cc_binary(
 
 cc_test(
     name = "scoreboard_interpolation_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ScoreboardInterpolationTest.cpp"],
     deps = [
         ":scoreboard",
@@ -50,8 +59,9 @@ cc_test(
 
 cc_test(
     name = "scoreboard_cuda_alpha_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ScoreboardCudaAlphaTest.cpp"],
-    tags = ["manual", "requires-deepstream-hw"],
+    tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
     deps = [
         ":scoreboard_cuda",
         "@jetson-utils//cuda:cuda_lib",
@@ -84,8 +94,9 @@ cc_library(
 
 cc_test(
     name = "scoreboard_warp_cuda_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ScoreboardWarpCudaTest.cpp"],
-    tags = ["manual", "requires-deepstream-hw"],
+    tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
     deps = [":scoreboard", "@opencv_linux//:opencv"],
 )
 

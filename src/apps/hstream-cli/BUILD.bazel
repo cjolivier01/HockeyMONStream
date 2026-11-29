@@ -1,4 +1,5 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
+load("//bazel:backend.bzl", "NVIDIA_ONLY", "AMD_ONLY")
 
 exports_files([
   "PipelineApp.cpp",
@@ -240,6 +241,8 @@ cc_test(
 
 cc_test(
     name = "archive_nfs_fallback_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "ArchiveNfsFallbackTest.cpp",
         "StitcherOnePassConfig.h",
@@ -254,6 +257,8 @@ cc_test(
 
 cc_test(
     name = "configurator_failure_context_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ConfiguratorFailureContextTest.cpp", "StitcherOnePassConfig.h", "StitchingCalibrationMode.h", "configurator.cpp", "configurator.h", "deepstream_app.h"],
     copts = HSTREAM_CLI_COPTS,
     linkopts = HSTREAM_CLI_LINKOPTS,
@@ -262,6 +267,7 @@ cc_test(
 
 cc_test(
     name = "configurator_rink_mask_precision_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "ConfiguratorRinkMaskPrecisionTest.cpp",
         "StitcherOnePassConfig.h",
@@ -273,11 +279,13 @@ cc_test(
     copts = HSTREAM_CLI_COPTS,
     linkopts = HSTREAM_CLI_LINKOPTS + ["-ltiff"],
     deps = cuda_dependencies("configurator_rink_mask_precision_test", HSTREAM_CLI_DEPS, testonly = True),
-    tags = ["local"],
+    tags = ["local", "nvidia-only"],
 )
 
 cc_test(
     name = "configurator_persistence_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "ConfiguratorPersistenceTest.cpp",
         "StitcherOnePassConfig.h",
@@ -294,6 +302,8 @@ cc_test(
 
 cc_test(
     name = "pipeline_graceful_stop_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "PipelineGracefulStopTest.cpp",
         "deepstream_app.cpp",
@@ -313,6 +323,8 @@ cc_test(
 
 cc_test(
     name = "pipeline_clean_only_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PipelineCleanOnlyTest.cpp"],
     args = [
         "$(location :hstream-cli)",
@@ -328,6 +340,8 @@ cc_test(
 
 cc_test(
     name = "pipeline_asset_options_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "PipelineAssetOptions.h",
         "PipelineAssetOptionsTest.cpp",
@@ -343,37 +357,31 @@ cc_test(
 
 cc_test(
     name = "pipeline_tone_controls_test",
+    tags = ["nvidia-only"],
     srcs = ["PipelineToneControlsTest.cpp"],
     copts = HSTREAM_CLI_COPTS,
-    target_compatible_with = select({
-        "//:use_hip": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
+    target_compatible_with = NVIDIA_ONLY,
     deps = [":pipeline_application_test_library"],
 )
 
 cc_library(
     name = "pipeline_application_test_library",
+    tags = ["nvidia-only"],
     testonly = True,
     srcs = HSTREAM_CLI_SRCS,
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_PIPELINE_APPLICATION_LIBRARY"],
     linkopts = HSTREAM_CLI_LINKOPTS,
-    target_compatible_with = select({
-        "//:use_hip": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
+    target_compatible_with = NVIDIA_ONLY,
     deps = HSTREAM_CLI_DEPS,
 )
 
 cc_test(
     name = "pipeline_seek_admission_test",
+    tags = ["nvidia-only"],
     srcs = ["PipelineSeekAdmissionTest.cpp"],
     data = ["//configs:baseline.yaml"],
     copts = HSTREAM_CLI_COPTS,
-    target_compatible_with = select({
-        "//:use_hip": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
+    target_compatible_with = NVIDIA_ONLY,
     deps = [":pipeline_application_test_library"],
 )
 
@@ -390,6 +398,7 @@ cc_test(
 
 cc_test(
     name = "pipeline_runtime_control_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PipelineRuntimeControlTest.cpp"],
     args = ["$(location :hstream-cli)"],
     data = [":hstream-cli"],
@@ -403,12 +412,14 @@ cc_test(
         "manual",
         "no-cache",
         "requires-deepstream-hw",
+        "nvidia-only",
     ],
     timeout = "moderate",
 )
 
 cc_test(
     name = "pipeline_stitching_calibration_lifecycle_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PipelineStitchingCalibrationLifecycleTest.cpp"],
     args = [
         "$(location :hstream-cli)",
@@ -428,12 +439,14 @@ cc_test(
         "manual",
         "no-cache",
         "requires-deepstream-hw",
+        "nvidia-only",
     ],
     timeout = "long",
 )
 
 cc_test(
     name = "pipeline_chapter_archive_stall_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PipelineChapterArchiveStallTest.cpp"],
     args = [
         "$(location :hstream-cli)",
@@ -451,12 +464,14 @@ cc_test(
         "manual",
         "no-cache",
         "requires-deepstream-hw",
+        "nvidia-only",
     ],
     timeout = "eternal",
 )
 
 py_test(
     name = "scoreboard_overlay_e2e_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ScoreboardOverlayE2eTest.py"],
     main = "ScoreboardOverlayE2eTest.py",
     args = [
@@ -470,7 +485,7 @@ py_test(
         "//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so",
     ],
     size = "enormous",
-    tags = ["local", "manual", "no-cache", "requires-deepstream-hw"],
+    tags = ["local", "manual", "no-cache", "requires-deepstream-hw", "nvidia-only"],
     timeout = "eternal",
     env_inherit = ["DISPLAY", "XAUTHORITY"],
 )
@@ -562,6 +577,8 @@ cc_test(
 
 cc_test(
     name = "stitching_calibration_mode_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "StitchingCalibrationMode.h",
         "StitchingCalibrationModeTest.cpp",
@@ -580,6 +597,8 @@ cc_test(
 
 cc_test(
     name = "stitch_frame_time_cli_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["StitchFrameTimeCliTest.cpp"],
     args = ["$(location :hstream-cli)"],
     data = [":hstream-cli"],
@@ -588,6 +607,8 @@ cc_test(
 
 cc_test(
     name = "tensorrt_model_cache_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     data = [
         "//configs:config_infer_yolov8_hockey_bf16.yaml",
         "//configs:config_infer_yolov8_hockey_int8.yaml",
@@ -616,6 +637,8 @@ cc_test(
 
 cc_test(
     name = "plugin_property_yaml_parser_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "PluginPropertyYamlParserTest.cpp",
         "deepstream_app_config_parser_yaml.cpp",
@@ -679,6 +702,8 @@ cc_test(
 
 cc_test(
     name = "player_frame_scan_mask_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayerFrameScanMask.h", "PlayerFrameScanMaskTest.cpp"],
     deps = cuda_dependencies("player_frame_scan_mask_test", [
         "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
@@ -708,6 +733,8 @@ cc_test(
 
 cc_test(
     name = "player_analytics_mapping_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "PlayerAnalyticsMappingTest.cpp",
         "StitcherOnePassConfig.h",
@@ -731,12 +758,13 @@ cc_test(
 
 py_test(
     name = "player_analytics_calibration_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayerAnalyticsCalibrationTest.py"],
     main = "PlayerAnalyticsCalibrationTest.py",
     args = ["$(location :hstream-cli)"],
     data = [":hstream-cli"],
     env_inherit = ["HOME"],
-    tags = ["local"],
+    tags = ["local", "nvidia-only"],
     size = "medium",
 )
 
@@ -760,25 +788,24 @@ py_test(
     data = [":hstream-cli"],
     env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
         "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
-    tags = ["manual", "local", "gpu"],
+    tags = ["manual", "local", "gpu", "amd-only"],
     timeout = "long",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
 )
 
 cc_test(
     name = "output_rink_map_test",
+    tags = ["nvidia-only"],
     srcs = ["OutputRinkMapTest.cpp", "OutputRinkMap.cpp", "OutputRinkMap.h", "deepstream_app.h", "configurator.h"],
     copts = HSTREAM_CLI_COPTS,
     linkopts = HSTREAM_CLI_LINKOPTS,
     deps = HSTREAM_CLI_DEPS,
-    target_compatible_with = select({"//:use_hip": ["@platforms//:incompatible"], "//conditions:default": []}),
+    target_compatible_with = NVIDIA_ONLY,
 )
 
 cc_test(
     name = "configurator_scoreboard_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ConfiguratorScoreboardTest.cpp", "configurator.cpp"] + glob(["*.h"]),
     copts = HSTREAM_CLI_COPTS,
     data = ["//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
@@ -787,5 +814,5 @@ cc_test(
         "//src/gst-plugins/testutils:gst_plugin_test_harness",
         "//src/libs/media:test_mp4",
     ], testonly = True),
-    tags = ["local"],
+    tags = ["local", "nvidia-only"],
 )

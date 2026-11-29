@@ -1,10 +1,13 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-videoprep/stitcher"
 
 cuda_library(
     name = "high_bit_stitch_cuda",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["cudaHighBitStitch.cu"],
     copts = [
         "-Xcompiler=-fPIC",
@@ -22,6 +25,8 @@ cuda_library(
 
 cc_library(
     name = "high_bit_stitch_cuda_h",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     hdrs = ["cudaHighBitStitch.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
@@ -36,6 +41,8 @@ cc_library(
 
 cc_library(
     name = "stitcher",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
       "stitcher.cpp",
     ],
@@ -68,6 +75,8 @@ cc_library(
 
 cc_test(
     name = "high_bit_stitch_cuda_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["HighBitStitchCudaTest.cpp"],
     deps = cuda_dependencies("high_bit_stitch_cuda_test", [
         ":high_bit_stitch_cuda",
@@ -82,6 +91,8 @@ cc_test(
 
 cc_test(
     name = "one_pass_stitcher_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     # Lazy kernel loading can synchronize before the fault fixture's gated stream reaches its allocation.
     env = {"CUDA_MODULE_LOADING": "EAGER"},
     srcs = [

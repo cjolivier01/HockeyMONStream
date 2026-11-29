@@ -1,7 +1,10 @@
 load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 cc_binary(
     name = "dual-record",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "dual_record.cpp",
     ],
@@ -18,6 +21,8 @@ cc_binary(
 
 cc_binary(
     name = "dual-recordd",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "dual_record_service.cpp",
         "dual_record_service.h",

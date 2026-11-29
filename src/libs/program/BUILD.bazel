@@ -1,4 +1,5 @@
 load("//bazel:gpu_library.bzl", "gpu_library")
+load("//bazel:backend.bzl", "AMD_ONLY")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -105,25 +106,20 @@ cc_test(
 
 cc_library(
     name = "va_program_sink",
+    tags = ["amd-only"],
     srcs = ["VaProgramSink.cpp"],
     hdrs = ["VaProgramSink.h"],
     include_prefix = "hstream/src/libs/program",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = ["@mesa_interop//:gstreamer_gl", ":encoded_colorimetry", "//src/libs/common:paced_playback", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_element", "//src/libs/media:mp4_audio_reader", "//src/libs/media:mp4_audio_edit"],
 )
 
 cc_test(
     name = "va_program_sink_test",
     srcs = ["VaProgramSinkTest.cpp"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":va_program_sink", ":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_element", "//src/libs/media:mp4_video_track",
             "//src/libs/media:test_mp4", "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
 )
@@ -187,37 +183,29 @@ cc_test(
 cc_test(
     name = "va_program_output_test",
     srcs = ["VaProgramOutputTest.cpp"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":gpu", ":va_program_output", ":encoded_colorimetry", "//src/libs/gpu/vaapi:va_output_pool"],
     linkopts = ["-lgstcodecparsers-1.0"],
 )
 
 cc_library(
     name = "va_program_output",
+    tags = ["amd-only"],
     srcs = ["VaProgramOutput.cpp"],
     hdrs = ["VaProgramOutput.h"],
     include_prefix = "hstream/src/libs/program",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":gpu_headers", "//src/libs/gpu/vaapi:va_hip_frame"],
 )
 cc_test(
     name = "va_program_p010_output_test",
     args = ["--p010"],
     srcs = ["VaProgramOutputTest.cpp"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":gpu", ":va_program_output", ":encoded_colorimetry", "//src/libs/gpu/vaapi:va_output_pool"],
     linkopts = ["-lgstcodecparsers-1.0"],
 )
@@ -225,12 +213,9 @@ cc_test(
 cc_test(
     name = "va_program_preview_test",
     srcs = ["VaProgramPreviewTest.cpp"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool",
             "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
 )
@@ -239,23 +224,18 @@ cc_test(
     name = "va_program_p010_preview_test",
     srcs = ["VaProgramPreviewTest.cpp"],
     args = ["--p010"],
-    tags = ["manual", "gpu", "local"],
+    tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool",
             "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
 )
 
 cc_binary(
     name = "hip_program_fixture",
+    tags = ["amd-only"],
     srcs = ["HipProgramFixture.cpp"],
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [
         ":amd_program_processor", ":va_program_sink", ":amd_program_settings",
         ":launch_config", ":detector_settings", "//src/libs/media:stereo_frame_plan",
@@ -299,31 +279,31 @@ cc_test(
 
 cc_library(
     name = "amd_program_types",
+    tags = ["amd-only"],
     hdrs = ["AmdProgramTypes.h"],
     include_prefix = "hstream/src/libs/program",
-    target_compatible_with = select({"//:use_hip": [], "//conditions:default": ["@platforms//:incompatible"]}),
+    target_compatible_with = AMD_ONLY,
     deps = ["//src/libs/media:display_transform_headers", "//src/gst-plugins/gst-rink-map:config", ":render_settings", ":calibration", ":preview_boxes", "//src/libs/detection:hip_detector",
             "//src/libs/tracking:program_tracking", "@hm-cupano//src/pano:cuda_pano"],
 )
 
 cc_library(
     name = "amd_program_processor",
+    tags = ["amd-only"],
     srcs = ["AmdProgramProcessor.cpp"],
     hdrs = ["AmdProgramProcessor.h"],
     include_prefix = "hstream/src/libs/program",
-    target_compatible_with = select({"//:use_hip": [], "//conditions:default": ["@platforms//:incompatible"]}),
+    target_compatible_with = AMD_ONLY,
     deps = [":amd_program_types", ":amd_video_stages"],
 )
 
 cc_library(
     name = "amd_video_stages",
+    tags = ["amd-only"],
     srcs = ["AmdVideoStages.cpp"],
     hdrs = ["AmdVideoStages.h"],
     include_prefix = "hstream/src/libs/program",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [
         ":amd_program_types", ":gpu", ":va_program_output", ":render_settings", ":calibration", ":preview_boxes",
         "//src/libs/gpu:convert_image",

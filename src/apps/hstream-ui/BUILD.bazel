@@ -1,4 +1,5 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 exports_files(["HStreamWindow.cpp"])
 
@@ -426,10 +427,11 @@ cc_library(
 
 cc_library(
     name = "camera_experiment_source",
+    tags = ["nvidia-only"],
     srcs = ["CameraExperimentSource.cpp"],
     hdrs = ["CameraExperimentSource.h"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = [
         ":highlight_plan",
         "//src/libs/recording",
@@ -466,9 +468,10 @@ cc_test(
 
 cc_test(
     name = "camera_experiment_source_test",
+    tags = ["nvidia-only"],
     srcs = ["CameraExperimentSourceTest.cpp"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = cuda_dependencies(
         "camera_experiment_source_test",
         [":camera_experiment_source", "@yaml-cpp"],
@@ -484,10 +487,11 @@ cc_library(
 
 cc_library(
     name = "camera_experiment_web_preview",
+    tags = ["nvidia-only"],
     srcs = ["CameraExperimentWebPreview.cpp"],
     hdrs = ["CameraExperimentWebPreview.h"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = cuda_dependencies("camera_experiment_web_preview", [
         ":camera_experiment_preview",
         ":highlight_web_preview",
@@ -503,10 +507,11 @@ cc_library(
 
 cc_library(
     name = "camera_experiment_preview",
+    tags = ["nvidia-only"],
     srcs = ["CameraExperimentPreview.cpp", "CameraExperimentPreviewOutput.cpp", "CameraExperimentPreviewWorker.cpp"],
     hdrs = ["CameraExperimentPreview.h", "CameraExperimentPreviewWorker.h"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     visibility = ["//visibility:public"],
     data = ["//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
     deps = cuda_dependencies("camera_experiment_preview", [
@@ -527,8 +532,8 @@ cc_binary(
     testonly = True,
     srcs = ["CameraExperimentSourceBenchmark.cpp"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
-    tags = ["manual"],
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+    tags = ["manual", "nvidia-only"],
     data = ["//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
     deps = [":camera_experiment_source", "@gstreamer", "@qt//:qt_core"],
 )
@@ -549,10 +554,11 @@ cc_test(
 
 cc_library(
     name = "camera_experiment_dialog",
+    tags = ["nvidia-only"],
     srcs = ["CameraExperimentDialog.cpp"],
     hdrs = ["CameraExperimentDialog.h", "CameraControlSpecs.h"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     visibility = ["//visibility:public"],
     deps = [
         "//src/libs/common:game_storage",
@@ -857,10 +863,11 @@ cc_test(
 
 cc_library(
     name = "highlights_archive_player",
+    tags = ["nvidia-only"],
     srcs = ["HighlightsArchivePlayer.cpp"],
     hdrs = ["HighlightsArchivePlayer.h"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     visibility = ["//visibility:public"],
     deps = [
         "//src/apps/apps-common:hm_gpu_preview",
@@ -898,10 +905,11 @@ cc_library(
 
 cc_library(
     name = "highlight_web_preview",
+    tags = ["nvidia-only"],
     srcs = ["HighlightWebPreview.cpp"],
     hdrs = ["HighlightWebPreview.h"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = [
         "//src/libs/common:paced_playback",
         "//src/apps/hstream-cli:web_preview_options",
@@ -914,29 +922,32 @@ cc_library(
 
 cc_library(
     name = "highlight_reel_pipeline",
+    tags = ["nvidia-only"],
     srcs = ["HighlightReelPipeline.cpp"],
     hdrs = ["HighlightReelPipeline.h"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = cuda_dependencies("highlight_reel_pipeline", [":highlight_web_preview", ":highlight_scene", ":highlight_mp4_audio", ":highlights_encode_settings", "//src/libs/highlights:texture_blend",
             "//src/apps/apps-common:hm_gpu_preview", "@deepstream//:deepstream_lib", "@gstreamer", "@qt//:qt_gui"]),
 )
 
 cc_library(
     name = "highlight_item_editor",
+    tags = ["nvidia-only"],
     srcs = ["HighlightItemEditor.cpp"],
     hdrs = ["HighlightItemEditor.h"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = [":native_preview_surface", ":highlight_reel_pipeline", ":highlight_tracking", ":action_icons", ":preview_dialog_window", "@qt//:qt_widgets"],
 )
 
 cc_library(
     name = "highlights_dialog",
+    tags = ["nvidia-only"],
     srcs = ["HighlightsDialog.cpp"],
     hdrs = ["HighlightsDialog.h"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = ["//src/libs/common:game_storage",
         ":native_preview_surface",
         ":action_icons",
@@ -956,8 +967,8 @@ cc_test(
     srcs = ["HighlightsDialogTest.cpp"],
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
-    target_compatible_with = QT_UI_COMPATIBILITY,
-    tags = ["local", "manual", "requires-gpu"],
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+    tags = ["local", "manual", "requires-gpu", "nvidia-only"],
     deps = cuda_dependencies(
         "highlights_dialog_test",
         [":archive_catalog", ":highlights_dialog", "@qt//:qt_widgets"],
@@ -1143,9 +1154,10 @@ cc_test(
 
 cc_test(
     name = "camera_experiment_plugin_test",
+    tags = ["nvidia-only"],
     srcs = ["CameraExperimentPluginTest.cpp"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = cuda_dependencies(
         "camera_experiment_plugin_test",
         [":camera_experiment_preview", "@gstreamer", "@qt//:qt_core"],
@@ -1155,10 +1167,11 @@ cc_test(
 
 cc_test(
     name = "camera_experiment_dialog_test",
+    tags = ["nvidia-only"],
     srcs = ["CameraExperimentDialogTest.cpp", "CameraExperimentCaptureTest.cpp", "CameraExperimentCaptureTest.h"],
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     data = ["//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
     deps = cuda_dependencies(
         "camera_experiment_dialog_test",
@@ -1248,11 +1261,11 @@ cc_test(
     env = {"QT_QPA_PLATFORM": "xcb"},
     env_inherit = ["DISPLAY", "XAUTHORITY"],
     linkopts = ["-lX11"],
-    tags = ["manual", "requires-display"],
+    tags = ["manual", "requires-display", "nvidia-only"],
     target_compatible_with = QT_UI_COMPATIBILITY + select({
         "//:use_hip": ["@platforms//:incompatible"],
         "//conditions:default": [],
-    }),
+    }) + NVIDIA_ONLY,
     deps = [
         "//src/apps/apps-common:hm_gpu_preview",
         "@gstreamer",
@@ -1409,10 +1422,11 @@ cc_test(
 
 cc_binary(
     name = "stitching_match_editor_e2e",
+    tags = ["nvidia-only"],
     testonly = True,
     srcs = ["StitchingMatchEditorE2e.cpp"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = [
         ":action_icons",
         ":match_editor_dialog",
@@ -1540,9 +1554,9 @@ cc_test(
     name = "highlight_reel_pipeline_test",
     srcs = ["HighlightReelPipelineTest.cpp"],
     copts = COMMON_COPTS,
-    tags = ["manual", "requires-gpu", "local"],
+    tags = ["manual", "requires-gpu", "local", "nvidia-only"],
     env_inherit = ["DISPLAY", "XAUTHORITY"],
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = cuda_dependencies(
         "highlight_reel_pipeline_test",
         [":highlight_reel_pipeline", "@qt//:qt_widgets"],
@@ -1560,10 +1574,11 @@ cc_test(
 
 cc_test(
     name = "highlight_item_editor_test",
+    tags = ["nvidia-only"],
     srcs = ["HighlightItemEditorTest.cpp"],
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = cuda_dependencies(
         "highlight_item_editor_test",
         [":highlight_item_editor", ":highlight_scene", "@qt//:qt_widgets"],
@@ -1583,10 +1598,10 @@ cc_test(
     name = "highlight_item_editor_interaction_test",
     srcs = ["HighlightItemEditorInteractionTest.cpp"],
     copts = COMMON_COPTS,
-    tags = ["manual", "requires-x11", "local"],
+    tags = ["manual", "requires-x11", "local", "nvidia-only"],
     env = {"QT_QPA_PLATFORM": "xcb"},
     env_inherit = ["DISPLAY", "XAUTHORITY"],
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = cuda_dependencies(
         "highlight_item_editor_interaction_test",
         [":highlight_item_editor", "@qt//:qt_widgets"],
@@ -1625,10 +1640,11 @@ cc_test(
 # Headless workflows share the native dialog libraries, without desktop windows.
 cc_library(
     name = "web_camera_experiment",
+    tags = ["nvidia-only"],
     srcs = ["WebCameraExperiment.cpp", "CameraControlSpecs.h"],
     hdrs = ["WebCameraExperiment.h"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = [
         "//src/libs/tracking:camera_control_specs",
         ":archive_catalog",
@@ -1656,9 +1672,10 @@ cc_library(
 
 cc_test(
     name = "web_camera_experiment_history_test",
+    tags = ["nvidia-only"],
     srcs = ["WebCameraExperimentHistoryTest.cpp"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = cuda_dependencies(
         "web_camera_experiment_history_test",
         [":web_camera_experiment", ":web_job_spec", "//src/libs/playtracker_replay", "@qt//:qt_core"],
@@ -1718,9 +1735,10 @@ cc_binary(
 
 cc_binary(
     name = "hstream-web-job",
+    tags = ["nvidia-only"],
     srcs = ["WebJobMain.cpp", "WebCalibrationFailure.cpp", "WebCalibrationFailure.h", "WebRinkEditor.cpp", "WebRinkEditor.h", "WebRinkMap.cpp", "WebRinkMap.h", "WebSavedCalibration.cpp", "WebSavedCalibration.h", "CameraControlSpecs.h"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     visibility = ["//visibility:public"],
     deps = cuda_dependencies("hstream-web-job", [
         ":source_camera_player",
@@ -1787,8 +1805,8 @@ sh_test(
     srcs = ["WebJobTest.py"],
     args = ["$(location :hstream-web-job)"],
     data = [":hstream-web-job"],
-    target_compatible_with = QT_UI_COMPATIBILITY,
-    tags = ["local"],
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+    tags = ["local", "nvidia-only"],
 )
 
 sh_test(
@@ -1796,8 +1814,8 @@ sh_test(
     srcs = ["WebCalibrationFailureTest.py"],
     args = ["$(location :hstream-web-job)"],
     data = [":hstream-web-job"],
-    target_compatible_with = QT_UI_COMPATIBILITY,
-    tags = ["local"],
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+    tags = ["local", "nvidia-only"],
 )
 
 sh_test(
@@ -1805,8 +1823,8 @@ sh_test(
     srcs = ["WebCameraMetadataTest.py"],
     args = ["$(location :hstream-web-job)", "$(location //src/libs/playtracker_replay:playtracker_replay_test)"],
     data = [":hstream-web-job", "//src/libs/playtracker_replay:playtracker_replay_test"],
-    target_compatible_with = QT_UI_COMPATIBILITY,
-    tags = ["local"],
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+    tags = ["local", "nvidia-only"],
 )
 
 sh_test(
@@ -1814,51 +1832,55 @@ sh_test(
     srcs = ["WebRinkEditorTest.py"],
     args = ["$(location :hstream-web-job)"],
     data = [":hstream-web-job"],
-    target_compatible_with = QT_UI_COMPATIBILITY,
-    tags = ["local"],
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+    tags = ["local", "nvidia-only"],
 )
 
 cc_test(
     name = "web_saved_calibration_test",
+    tags = ["nvidia-only"],
     srcs = ["WebSavedCalibrationTest.cpp"],
     args = ["$(location :hstream-web-job)"],
     data = [":hstream-web-job"],
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = [":web_job_spec", ":web_calibration_controls", "//src/libs/common:baseline_config", "//src/libs/stitching:auto_input_lens", "//src/libs/stitching:canvas_constraint_check", "//src/libs/stitching:game_config", "//src/libs/stitching:player_frame_selection", "//src/libs/stitching:stitching_reframe", "@qt//:qt_gui"],
 )
 
 cc_test(
     name = "web_rink_map_test",
+    tags = ["nvidia-only"],
     srcs = ["WebRinkMapTest.cpp"],
     args = ["$(location :hstream-web-job)"],
     data = [":hstream-web-job"],
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = [":web_job_spec", ":rink_map_dialog", "@qt//:qt_gui"],
 )
 
 cc_test(
     name = "web_matches_test",
+    tags = ["nvidia-only"],
     srcs = ["WebMatchesTest.cpp"],
     args = ["$(location :hstream-web-job)"],
     data = [":hstream-web-job"],
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = [":web_job_spec", "//src/libs/common:baseline_config", "//src/libs/stitching:calibration_matches", "@qt//:qt_gui", "@yaml-cpp"],
 )
 
 cc_test(
     name = "web_card_preview_test",
+    tags = ["nvidia-only"],
     srcs = ["WebCardPreviewTest.cpp"],
     args = ["$(location :hstream-web-job)"],
     data = [":hstream-web-job"],
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = [":highlight_scene", ":web_job_spec", "@qt//:qt_gui"],
 )
 
@@ -1867,8 +1889,8 @@ sh_test(
     srcs = ["WebCardProbeTest.py"],
     args = ["$(location :hstream-web-job)"],
     data = [":hstream-web-job", "WebJobTest.py"],
-    target_compatible_with = QT_UI_COMPATIBILITY,
-    tags = ["local"],
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+    tags = ["local", "nvidia-only"],
 )
 
 cc_test(
@@ -1884,8 +1906,8 @@ cc_binary(
     name = "tone_controls_gpu_test",
     testonly = True,
     srcs = ["ToneControlsGpuTest.cpp"],
-    tags = ["manual", "requires-gpu", "local"],
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    tags = ["manual", "requires-gpu", "local", "nvidia-only"],
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     copts = COMMON_COPTS,
     deps = [":hstream_window", "@qt//:qt_widgets", "@qt//:qt_test"],
 )
@@ -2063,6 +2085,7 @@ cc_test(
 
 sh_test(
     name = "web_scoreboard_camera_test",
+    tags = ["nvidia-only"],
     srcs = ["WebScoreboardCameraTest.py"],
     args = [
         "$(location :hstream-web-job)",
@@ -2072,5 +2095,5 @@ sh_test(
         ":hstream-web-job",
         "//configs:baseline.yaml",
     ],
-    target_compatible_with = QT_UI_COMPATIBILITY,
+    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
 )

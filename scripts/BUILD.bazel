@@ -1,4 +1,5 @@
 load("//bazel:deepstream_mux.bzl", "sdk_mux_arguments")
+load("//bazel:backend.bzl", "NVIDIA_ONLY", "AMD_ONLY")
 
 # genrule(
 #     name = "link_create_control_points_py",
@@ -124,6 +125,15 @@ py_test(
     main = "hstream_workflow_dispatch_test.py",
     data = ["hstream-workflow", "//src/apps/hstream-runtime-worker:hstream-runtime-worker"],
     deps = [":workflow_library"],
+)
+
+# bazel/backend.bzl: the two tags, and the check that a build leaves out what they say.
+py_test(
+    name = "check_target_kinds_test",
+    size = "small",
+    srcs = ["check_target_kinds.py", "check_target_kinds_test.py"],
+    imports = ["."],
+    main = "check_target_kinds_test.py",
 )
 
 py_test(
@@ -358,6 +368,7 @@ py_binary(
 # result.
 py_test(
     name = "deepstream_mux_copies_test",
+    tags = ["amd-only"],
     size = "small",
     srcs = ["sync_deepstream_sources.py"],
     args = [
@@ -373,16 +384,14 @@ py_test(
         "//third_party/deepstream:pin",
     ],
     main = "sync_deepstream_sources.py",
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
 )
 
 # The same for the NVIDIA build: the copies it compiles are what the
 # manifest's shared patches make of the installed SDK's files.
 py_test(
     name = "deepstream_mux_copies_sdk_test",
+    tags = ["nvidia-only"],
     size = "small",
     srcs = ["sync_deepstream_sources.py"],
     args = [
@@ -395,10 +404,7 @@ py_test(
         "@deepstream//:hstream_mux_sources_upstream",
     ],
     main = "sync_deepstream_sources.py",
-    target_compatible_with = select({
-        "//:use_hip": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
+    target_compatible_with = NVIDIA_ONLY,
 )
 
 # The check above is a gate, so each way it must fail is tested on a small pin.

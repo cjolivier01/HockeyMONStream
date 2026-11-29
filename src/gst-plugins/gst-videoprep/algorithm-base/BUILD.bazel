@@ -1,5 +1,6 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-videoprep/algorithm-base"
 
@@ -26,6 +27,8 @@ cc_library(
 
 cc_library (
   name = "algorithm-base",
+  tags = ["nvidia-only"],
+  target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "preputils.cpp",
         "CustomAlgorithmBase.cpp",
@@ -93,6 +96,8 @@ cc_test(
 
 cc_test(
     name = "runtime_output_failure_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["RuntimeOutputFailureTest.cpp"],
     linkopts = ["-lnvdsbufferpool"],
     deps = cuda_dependencies("runtime_output_failure_test", [

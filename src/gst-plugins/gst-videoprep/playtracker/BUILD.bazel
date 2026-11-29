@@ -1,4 +1,5 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-videoprep/playtracker"
 
@@ -17,6 +18,8 @@ cc_library(
 
 cc_library(
     name = "playtracker",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
       "playtracker.cpp",
     ],
@@ -56,6 +59,8 @@ cc_test(
 
 cc_library(
     name = "playtracker_payload",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
       "playtracker_payload.cpp",
     ],
@@ -71,6 +76,8 @@ cc_library(
 
 cc_test(
     name = "playtracker_priv_init_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "PlayTrackerPrivInitTest.cpp",
     ],

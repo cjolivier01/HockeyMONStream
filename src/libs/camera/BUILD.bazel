@@ -1,7 +1,11 @@
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
+
 INCLUDE_PREFIX = "hstream/src/libs/camera"
 
 cc_library(
     name = "camera",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "AutoFocus.cpp",
         "MediaCtl.cpp",
@@ -22,6 +26,8 @@ cc_library(
 
 cc_binary(
     name = "auto_focus_main",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "AutoFocusMain.cpp",
     ],

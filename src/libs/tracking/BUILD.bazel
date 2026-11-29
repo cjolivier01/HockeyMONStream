@@ -1,3 +1,5 @@
+load("//bazel:backend.bzl", "AMD_ONLY")
+
 package(default_visibility = ["//visibility:public"])
 
 cc_library(
@@ -87,11 +89,9 @@ cc_test(
 
 cc_binary(
     name = "hip_video_tracking_fixture",
+    tags = ["amd-only"],
     srcs = ["HipVideoTrackingFixture.cpp"],
-    target_compatible_with = select({
-        "//:use_hip": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = AMD_ONLY,
     deps = [
         ":native_tracker",
         "//src/libs/detection:hip_detector",

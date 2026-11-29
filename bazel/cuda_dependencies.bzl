@@ -6,6 +6,8 @@ HIP elsewhere in the same invocation without leaking HIP headers or defines
 into a DeepStream/TensorRT translation unit.
 """
 
+load(":backend.bzl", "NVIDIA_ONLY", "NVIDIA_ONLY_TAG")
+
 def _cuda_configuration_impl(settings, attr):
     return {"@kstream//:cuda_only": settings["@kstream//:cuda_only"] or attr.force_cuda}
 
@@ -40,7 +42,11 @@ _cuda_dependencies = rule(
 )
 
 def cuda_dependencies(name, deps, testonly = False):
-    """Return CUDA-configured dependencies for an NVIDIA-only native rule."""
+    """Return CUDA-configured dependencies for an NVIDIA-only native rule.
+
+    The wrapper is NVIDIA-only itself, so a ROCm build configures neither it
+    nor, through it, anything for CUDA.
+    """
     _cuda_dependencies(
         name = name + "_cuda_dependencies",
         deps = deps,
@@ -50,7 +56,8 @@ def cuda_dependencies(name, deps, testonly = False):
             "//conditions:default": False,
         }),
         testonly = testonly,
-        tags = ["manual"],
+        tags = ["manual", NVIDIA_ONLY_TAG],
+        target_compatible_with = NVIDIA_ONLY,
         visibility = ["//visibility:private"],
     )
     return [":" + name + "_cuda_dependencies"]

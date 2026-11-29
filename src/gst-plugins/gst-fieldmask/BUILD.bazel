@@ -1,10 +1,13 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@gst_plugin_dev//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-fieldmask"
 
 cc_library(
     name = "dsfieldmask_lib",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "dsfieldmask_lib.cpp",
     ],
@@ -47,6 +50,8 @@ gst_cc_plugin(
 
 cc_library(
     name = "fieldmask_payload",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     hdrs = ["fieldmask_payload.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
@@ -57,6 +62,8 @@ cc_library(
 
 cc_test(
     name = "dsfieldmask_plugin_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "GstDsFieldMaskPluginTest.cpp",
     ],
@@ -76,6 +83,8 @@ cc_test(
 
 cc_test(
     name = "dsfieldmask_noop_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "DsFieldMaskNoopTest.cpp",
     ],
@@ -93,6 +102,8 @@ cc_test(
 
 cc_test(
     name = "dsfieldmask_load_existing_mask_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "DsFieldMaskLoadExistingMaskTest.cpp",
     ],

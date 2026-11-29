@@ -5,6 +5,7 @@ host translation units; no generated copies of source or include trees.
 """
 
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load(":backend.bzl", "AMD_ONLY", "AMD_ONLY_TAG", "NVIDIA_ONLY", "NVIDIA_ONLY_TAG")
 
 def _hip_objects_impl(ctx):
     contexts = [dep[CcInfo].compilation_context for dep in ctx.attr.deps]
@@ -52,31 +53,48 @@ _hip_objects = rule(
     },
 )
 
-def gpu_library(name, srcs, deps = [], visibility = None):
-    """A GPU library whose source uses hstream/src/libs/gpu/Runtime.h."""
-    cuda_library(
-        name = name + "_nvcc",
-        srcs = srcs,
-        deps = deps,
-        tags = ["manual"],
-        target_compatible_with = select({"//:use_hip": ["@platforms//:incompatible"], "//conditions:default": []}),
-    )
+def gpu_library(name, srcs, deps = [], visibility = None, amd_only = False):
+    """A GPU library whose source uses hstream/src/libs/gpu/Runtime.h.
+
+    Args:
+      name: the library's name, an alias for the half the build's backend has.
+      srcs: the kernel sources.
+      deps: what they include.
+      visibility: who may depend on the alias.
+      amd_only: the kernel is one only the AMD build has. It gets no NVCC half.
+    """
+    if amd_only:
+        native.alias(
+            name = name,
+            actual = ":" + name + "_hip",
+            tags = [AMD_ONLY_TAG],
+            target_compatible_with = AMD_ONLY,
+            visibility = visibility,
+        )
+    else:
+        cuda_library(
+            name = name + "_nvcc",
+            srcs = srcs,
+            deps = deps,
+            tags = ["manual", NVIDIA_ONLY_TAG],
+            target_compatible_with = NVIDIA_ONLY,
+        )
+        native.alias(
+            name = name,
+            actual = select({"//:use_hip": ":" + name + "_hip", "//conditions:default": ":" + name + "_nvcc"}),
+            visibility = visibility,
+        )
     _hip_objects(
         name = name + "_hip_objects",
         srcs = srcs,
         deps = deps,
-        tags = ["manual"],
-        target_compatible_with = select({"//:use_hip": [], "//conditions:default": ["@platforms//:incompatible"]}),
+        tags = ["manual", AMD_ONLY_TAG],
+        target_compatible_with = AMD_ONLY,
     )
     native.cc_library(
         name = name + "_hip",
         srcs = [":" + name + "_hip_objects"],
         deps = deps,
-        tags = ["manual"],
-        target_compatible_with = select({"//:use_hip": [], "//conditions:default": ["@platforms//:incompatible"]}),
-    )
-    native.alias(
-        name = name,
-        actual = select({"//:use_hip": ":" + name + "_hip", "//conditions:default": ":" + name + "_nvcc"}),
-        visibility = visibility,
+        tags = ["manual", AMD_ONLY_TAG],
+        target_compatible_with = AMD_ONLY,
     )

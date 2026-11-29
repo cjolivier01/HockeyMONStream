@@ -90,9 +90,9 @@ Three checks hold both builds to the manifest, each for what it can see:
 - `scripts/sync_deepstream_sources.py --check` compares every file with the
   manifest, rejects a file the manifest does not list, and checks each file's
   licence notice. `//scripts:deepstream_pin_test` runs it.
-- The same check reads three build files, as syntax and not as text:
-  `BUILD.bazel` here, `bazel/deepstream_mux.bzl`, which it loads, and the
-  installed SDK's build file. It compares the definition lists and the
+- The same check reads the build files, as syntax and not as text:
+  `BUILD.bazel` here, the two files it loads, `bazel/deepstream_mux.bzl` and
+  `bazel/backend.bzl`, and the installed SDK's build file. It compares the definition lists and the
   patches they name with the manifest. To keep that possible, a definition is
   written only in a list whose name ends in `_DEFINITIONS` or `_RENAMES`,
   assigned once and used either as a target's `defines` or as
@@ -117,7 +117,7 @@ Three checks hold both builds to the manifest, each for what it can see:
   The SDK's build file may load only what the pin's loads, and name a patch
   only by a label, both under this repository's name.
 
-  The check covers what these three files write. It does not read what a
+  The check covers what these files write. It does not read what a
   rule's command does, and cannot follow an attribute or an option put
   together from parts. Nor does it see what reaches a compile line from
   elsewhere: the definitions a dependency exports to what depends on it, the

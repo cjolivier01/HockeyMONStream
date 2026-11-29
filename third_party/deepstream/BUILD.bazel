@@ -11,11 +11,7 @@
 # that runs the script, and this file loads nothing else.
 
 load("//bazel:deepstream_mux.bzl", "DEMUX_RENAMES", "MUX_RENAMES", "SHARED_PATCHES", "patched_mux_sources")
-
-AMD_ONLY = select({
-    "//:use_hip": [],
-    "//conditions:default": ["@platforms//:incompatible"],
-})
+load("//bazel:backend.bzl", "AMD_ONLY")
 
 # Upstream's C sources are compiled as they are, so their warnings are theirs.
 UPSTREAM_COPTS = [
@@ -34,11 +30,12 @@ HEADER_DEFINITIONS = ["CUstream_st=ihipStream_t"]
 PIN_PATCHES = ["patches/nvstreammux_no_cuda_includes.patch"]
 
 # Read by scripts/sync_deepstream_sources.py --check: everything here, and what
-# lives elsewhere. That is the shared patches, the file this one loads, and
+# lives elsewhere. That is the shared patches, the files this one loads, and
 # the installed SDK's build file, which is the NVIDIA build's side.
 filegroup(
     name = "pin",
     srcs = glob(["**"]) + SHARED_PATCHES + [
+        "//bazel:backend.bzl",
         "//bazel:deepstream_mux.bzl",
         "//buildfiles/third_party:deepstream.BUILD",
     ],
@@ -55,6 +52,7 @@ exports_files(
 # "nvdsmeta.h" and "deepstream/sources/includes/nvdsmeta.h".
 cc_library(
     name = "headers",
+    tags = ["amd-only"],
     hdrs = glob(["includes/*.h"]),
     defines = HEADER_DEFINITIONS,
     include_prefix = "deepstream/sources/includes",
@@ -71,6 +69,7 @@ cc_library(
 # libnvds_meta: batch metadata, its pools, copies and lock.
 cc_library(
     name = "metadata",
+    tags = ["amd-only"],
     srcs = glob(["src/utils/nvdsmeta/*.c"]) + ["src/utils/nvdsmeta/nvdsmeta_internal.h"],
     copts = UPSTREAM_COPTS,
     target_compatible_with = AMD_ONLY,
@@ -85,6 +84,7 @@ cc_library(
 # libnvdsgst_meta: the GstMeta that carries batch metadata, and latency stamps.
 cc_library(
     name = "gst_metadata",
+    tags = ["amd-only"],
     srcs = glob(["src/gst-utils/gst-nvdsmeta/*.c"]),
     copts = UPSTREAM_COPTS,
     target_compatible_with = AMD_ONLY,
@@ -101,6 +101,7 @@ cc_library(
 # messages, and the memory-type and interpolation enums.
 cc_library(
     name = "gst_helpers",
+    tags = ["amd-only"],
     srcs = [
         "src/gst-utils/gstnvdshelper/gst-nvcommon.c",
         "src/gst-utils/gstnvdshelper/gst-nvevent.c",
@@ -172,6 +173,7 @@ MUX_ROOT = "src/gst-plugins/gst-nvmultistream2"
 
 patched_mux_sources(
     name = "mux_patched",
+    tags = ["amd-only"],
     srcs = glob([
         MUX_BACKEND_ROOT + "/**",
         MUX_ROOT + "/**",
@@ -195,6 +197,7 @@ MUX_COPTS = [
 
 cc_library(
     name = "mux_backend",
+    tags = ["amd-only"],
     srcs = ["mux/backend/" + name for name in MUX_BACKEND_SOURCES],
     hdrs = ["mux/backend/" + name for name in MUX_BACKEND_HEADERS],
     copts = MUX_COPTS,
@@ -216,6 +219,7 @@ cc_library(
 
 cc_library(
     name = "hstream_lossless_nvstreammux_impl",
+    tags = ["amd-only"],
     srcs = ["//src/apps/apps-common:HStreamLosslessMux.cpp"] +
            ["mux/element/" + name for name in MUX_SOURCES],
     hdrs = ["mux/element/" + name for name in MUX_HEADERS],
@@ -240,6 +244,7 @@ cc_library(
 
 cc_library(
     name = "hstream_batch_demux_impl",
+    tags = ["amd-only"],
     srcs = ["//src/apps/apps-common:HStreamBatchDemux.cpp"] +
            ["mux/element/" + name for name in DEMUX_SOURCES],
     hdrs = ["mux/element/" + name for name in MUX_HEADERS],
