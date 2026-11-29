@@ -165,8 +165,27 @@ StoredStitchingExperiment find_row(const StitchingExperimentStore& store, const 
       return row;
   throw std::runtime_error("NOT_FOUND: Workflow candidate is absent from the experiment catalog");
 }
+QJsonObject program_publication(const fs::path& game, const std::string& id, const std::string& token) {
+  const auto receipt = hm::publication::ReceiptPath(game, id);
+  if (!fs::exists(fs::symlink_status(receipt)))
+    return {};
+  const auto document = YAML::Load(take(
+      hm::stitching::read_bounded_regular_file_no_follow(receipt, 4 * 1024 * 1024, "Program publication receipt")));
+  require(
+      document["id"].as<std::string>("") == id && document["game_dir"].as<std::string>("") == game.string() &&
+          document["game_operation_token"].as<std::string>("") == token,
+      "The Program publication receipt belongs to another run");
+  if (document["state"].as<std::string>("") != "complete")
+    return {};
+  return {{"publication", path(receipt)}};
+}
 QJsonObject admission_command(const std::string& action, const QJsonObject& request) {
   const auto game = absolute_directory(request, "game");
+  if (action == "program-publication") {
+    const auto id = identity(request, "workflow_id"), token = identity(request, "token");
+    verify_owner(game, token, id, "program-job");
+    return program_publication(game, id, token);
+  }
   if (action == "bind" || action == "adopt" || action == "adopt-selection" || action == "adoption-status") {
     const auto token = identity(request, "token"), workflow = identity(request, "workflow_id");
     const auto directory = absolute_directory(request, "workflow_directory");
@@ -389,7 +408,10 @@ QJsonObject probe_gpu() {
 }
 QJsonObject render_program(const Request& request, const std::string& owner_token) {
   const auto& payload = request.payload;
-  require(payload.size() == 2 && payload.value("watch").isBool(), "Invalid Program render request");
+  require(
+      payload.size() == 2 + payload.contains("output_work_dir") + payload.contains("gpu_memory_profile") &&
+          payload.value("watch").isBool(),
+      "Invalid Program render request");
   const auto config = take(
       hm::stitching::read_bounded_regular_file_no_follow(
           request.game / "_hockeymon/config.yaml", 4 * 1024 * 1024, "Program settings"));
@@ -414,6 +436,11 @@ QJsonObject render_program(const Request& request, const std::string& owner_toke
   env.remove("DISPLAY");
   env.remove("HSTREAM_BATCH_PREVIEW_DIR");
   env.remove("HM_OUTPUT_WORK_DIR"); // Resolve the frozen user's output root on compute.
+  if (payload.contains("output_work_dir")) {
+    const auto output = RequiredString(payload, "output_work_dir", 4096);
+    require(fs::path(output.toStdString()).is_absolute(), "Program working directory must be absolute");
+    env.insert("HM_OUTPUT_WORK_DIR", output);
+  }
   QStringList arguments{
       "--game-dir",
       path(request.game),
@@ -429,19 +456,15 @@ QJsonObject render_program(const Request& request, const std::string& owner_toke
       path(cli),
       "--finalizer",
       path(finalizer)};
+  if (payload.contains("gpu_memory_profile"))
+    arguments << "--gpu-memory-profile" << RequiredString(payload, "gpu_memory_profile", 16);
   if (payload.value("watch").toBool())
     arguments << "--watch-program";
   run_process(path(exporter), arguments, path(request.root), env);
   run_process(path(script), {}, path(request.root), env);
-  const auto receipt = hm::publication::ReceiptPath(request.game, id.toStdString());
-  const auto published = YAML::Load(take(
-      hm::stitching::read_bounded_regular_file_no_follow(receipt, 4 * 1024 * 1024, "Program publication receipt")));
-  require(
-      published["state"].as<std::string>("") == "complete" && published["id"].as<std::string>("") == id.toStdString() &&
-          published["game_dir"].as<std::string>("") == request.game.string() &&
-          published["game_operation_token"].as<std::string>("") == owner_token,
-      "The Program archive did not return its completed publication receipt");
-  return {{"publication", path(receipt)}};
+  const auto result = program_publication(request.game, id.toStdString(), owner_token);
+  require(!result.isEmpty(), "The Program archive did not return its completed publication receipt");
+  return result;
 }
 
 QJsonObject execute_task(const QJsonObject& document) {
@@ -515,6 +538,34 @@ QJsonObject execute_task(const QJsonObject& document) {
     outputs = render_program(request, identity(owner, "token"));
   } else if (probe) {
     outputs = probe_gpu();
+    if (request.payload.value("check_program_watch").toBool()) {
+      QProcess encoder;
+      encoder.setProcessChannelMode(QProcess::ForwardedChannels);
+      encoder.start(
+          "gst-launch-1.0",
+          {"-q",
+           "videotestsrc",
+           "num-buffers=2",
+           "!",
+           "video/x-raw,format=I420,width=320,height=240",
+           "!",
+           "nvvideoconvert",
+           "!",
+           "video/x-raw(memory:NVMM),format=NV12",
+           "!",
+           "nvv4l2h264enc",
+           "!",
+           "h264parse",
+           "!",
+           "fakesink"});
+      const bool encoded =
+          encoder.waitForFinished(5000) && encoder.exitStatus() == QProcess::NormalExit && encoder.exitCode() == 0;
+      if (encoder.state() != QProcess::NotRunning) {
+        encoder.kill();
+        encoder.waitForFinished();
+      }
+      outputs.insert("program_watch", encoded);
+    }
   } else if (request.operation == "experiment-create" && request.payload.contains("workspace")) {
     candidate = take(SnapshotStitchingExperimentWorkspace(read_workspace("workspace"), root / "work/candidate"));
   } else if (request.operation == "experiment-create") {
@@ -649,6 +700,7 @@ int main(int argc, char** argv) {
                "adopt",
                "adopt-selection",
                "adoption-status",
+               "program-publication",
                "cancel",
                "release"}}};
 #ifdef HSTREAM_USE_HIP

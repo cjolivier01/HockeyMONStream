@@ -10422,6 +10422,10 @@ gboolean PipelineApplication::complete_runtime_seek_recreation(RuntimeSeekRecrea
 //------------------------------------------------------------------------------
 #ifndef HSTREAM_PIPELINE_APPLICATION_LIBRARY
 int main(int argc, char* argv[]) {
+  if (argc == 2 && std::string(argv[1]) == "--program-batch-capabilities") {
+    std::cout << "program-headless-v1" << std::endl;
+    return 0;
+  }
   const auto child_proof = hm::game_operation::EnableIsolatedChildProof();
   if (!child_proof.ok()) {
     g_printerr("hstream-cli cannot establish descendant cleanup proof: %s\n", child_proof.ToString().c_str());

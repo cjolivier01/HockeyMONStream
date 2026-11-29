@@ -56,7 +56,7 @@ with (root/'calls').open('a') as log: print(cmd,file=log)
 if cmd == 'program-options':
     if (root/'missing').exists():
         print(json.dumps({'error':'Set up your computers'}),file=sys.stderr);sys.exit(2)
-    print(json.dumps({'profiles':[{'id':'gpu','label':'Arena GPUs','seconds':1800}]}))
+    print(json.dumps({'profiles':[{'id':'gpu','label':'Arena GPUs','seconds':1800,'watch':True}]}))
 elif cmd == 'program-submit':
     value=json.loads(Path(sys.argv[sys.argv.index('--request')+1]).read_text())
     (root/'submission').write_text(json.dumps(value))

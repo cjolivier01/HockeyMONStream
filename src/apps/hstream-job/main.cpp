@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
   try {
     fs::path game, output, config, working;
     std::string runner = "hstream-cli", finalizer = "hstream-finalize";
-    std::string requested_sinks;
+    std::string requested_sinks, gpu_memory_profile;
     std::optional<std::string> requested_run_id;
     std::vector<std::string> directives;
     bool watch_program = false;
@@ -259,8 +259,14 @@ int main(int argc, char** argv) {
                      "Use it when an interactive session records archives or Program telemetry; success requires\n"
                      "the native output receipt.\n";
         std::cout << "--watch-program adds a private loopback browser preview to an explicit batch run.\n";
-        std::cout << "Capabilities: telemetry-only-publication-v1\n";
+        std::cout << "Capabilities: telemetry-only-publication-v1 program-archive-v1\n";
         return 0;
+      }
+      if (arg == "--gpu-memory-profile") {
+        if (++i >= argc || (std::string(argv[i]) != "standard" && std::string(argv[i]) != "low"))
+          throw std::runtime_error("--gpu-memory-profile requires standard or low");
+        gpu_memory_profile = argv[i];
+        continue;
       }
       if (arg == "--watch-program") {
         watch_program = true;
@@ -388,6 +394,8 @@ int main(int argc, char** argv) {
       telemetry_only = validate_interactive_publication(job_args, capture_telemetry);
     }
     args.insert(args.end(), job_args.begin(), job_args.end());
+    if (!gpu_memory_profile.empty())
+      args.push_back("--options=runtime.gpu_memory_profile=" + gpu_memory_profile);
     if (std::find(job_args.begin(), job_args.end(), "--stitching-calibration-only") != job_args.end() ||
         std::find(job_args.begin(), job_args.end(), "--stitching-materialize-selected-frames") != job_args.end()) {
       args.push_back("--options=hstream_ui.job.capture_telemetry=false");

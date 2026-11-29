@@ -306,6 +306,44 @@ call(
 )
 assert call("inspect", dict(game=str(game)))["owner"] is None
 
+# A late Stop or lost worker reply must recognize the exact committed Program archive.
+program_id = "00000000-0000-4333-8333-000000000001"
+program_directory = directory.parent / program_id
+program_directory.mkdir()
+program_query = dict(game=str(game), workflow_id=program_id, token="program-test")
+program_owner = call(
+    "acquire",
+    dict(
+        game=str(game),
+        kind="program-job",
+        id=program_id,
+        token="program-test",
+        workflow_directory=str(program_directory),
+    ),
+)
+assert call("program-publication", program_query) == {}
+receipt = game / "_hockeymon" / ("hstream-job-" + program_id + ".yaml")
+record = dict(
+    id=program_id,
+    state="complete",
+    game_dir=str(game),
+    game_operation_token="different-token",
+)
+receipt.write_text(json.dumps(record))
+assert "another run" in call("program-publication", program_query, 1)["error"]
+record["game_operation_token"] = "program-test"
+receipt.write_text(json.dumps(record))
+assert call("program-publication", program_query) == {"publication": str(receipt)}
+call(
+    "release",
+    dict(
+        game=str(game),
+        token="program-test",
+        revision=program_owner["owner"]["revision"],
+        stopped_and_clean=True,
+    ),
+)
+
 # A later batch can prepare an adopted result even when its historical row
 # predates explicit camera and filter settings. The descriptor must still
 # match the exact result, including the absence of those fields.

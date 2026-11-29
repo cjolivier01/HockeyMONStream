@@ -28,6 +28,7 @@ def options(controller, game):
     choices = [
         {
             "id": profile["id"],
+            "watch": "program-watch" in profile["capabilities"],
             "label": profile.get("label", profile["id"]),
             "nodes": profile["resources"]["nodes"],
             "seconds": profile["resources"]["time_seconds"],
@@ -51,7 +52,7 @@ def options(controller, game):
 def submit(controller, game, request):
     require(
         isinstance(request, dict)
-        and set(request)
+        and set(request) - {"output_work_dir", "gpu_memory_profile"}
         == {"id", "profile", "watch", "settings_sha256", "user_config_snapshot"},
         "Invalid Program submission",
     )
@@ -62,12 +63,28 @@ def submit(controller, game, request):
         any(p["id"] == key for p in choices), "Choose an available Program computer"
     )
     require(type(request["watch"]) is bool, "Invalid preview choice")
+    require(
+        not request["watch"] or any(p["id"] == key and p["watch"] for p in choices),
+        "Live preview is unavailable on this computer.",
+    )
     workflow = uuid_value(request["id"], "Program job ID")
     settings = file_digest(game / "_hockeymon/config.yaml", 4 * 1024 * 1024)["sha256"]
     require(
         settings == request["settings_sha256"],
         "Game settings changed. Submit the current settings again.",
     )
+    inputs = {"settings_sha256": settings, "watch": request["watch"]}
+    output = request.get("output_work_dir", "")
+    require(
+        isinstance(output, str) and (not output or Path(output).is_absolute()),
+        "Choose an absolute archive working directory shared with the cluster.",
+    )
+    memory = request.get("gpu_memory_profile", "")
+    require(memory in ("", "standard", "low"), "Invalid GPU memory mode")
+    if memory:
+        inputs["gpu_memory_profile"] = memory
+    if output:
+        inputs["output_work_dir"] = output
     plan = {
         "schema": 1,
         "workflow_id": workflow,
@@ -85,7 +102,7 @@ def submit(controller, game, request):
                 "candidate_id": "",
                 "profile_id": key,
                 "dependencies": [],
-                "inputs": {"settings_sha256": settings, "watch": request["watch"]},
+                "inputs": inputs,
             }
         ],
     }

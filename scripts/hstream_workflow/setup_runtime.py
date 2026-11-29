@@ -70,13 +70,27 @@ def require_current_task(prepared, timeout, deployment_nodes, *, gpu=False):
             "This installed HStream does not support automatic stitching on this computer's GPU. "
             "Choose a computer with the NVIDIA stitching runtime before preparing again.",
         )
+    program = False
+    if gpu and "program-render" in capabilities.get("operations", []):
+        runtime = prepared["runtime"]
+        exporter = Path(runtime["exporter"])
+        finalizer = exporter.with_name("hstream-finalize")
+        if finalizer.is_file() and os.access(finalizer, os.X_OK):
+            env = installation_environment(runtime, os.environ)
+            try:
+                program = "program-archive-v1" in run_readonly(
+                    [str(exporter), "--help"], timeout, env=env
+                ) and "program-headless-v1" in run_readonly(
+                    [runtime["cli"], "--program-batch-capabilities"], timeout, env=env
+                )
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
     return {
         **prepared,
         "features": REQUIRED_FEATURES,
         "gpu_supported": gpu,
         "program_owner": "program-job-owner-v1" in capabilities["features"],
-        "program_render": gpu
-        and "program-render" in capabilities.get("operations", []),
+        "program_render": program,
     }
 
 

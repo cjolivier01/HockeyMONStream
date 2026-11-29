@@ -561,7 +561,11 @@ def test_plan(configuration, profile_id, node, game, snapshot, scan_seconds):
                 "label": "Check HStream and the GPU",
                 "candidate_id": "setup",
                 "dependencies": [],
-                "inputs": {},
+                "inputs": (
+                    {"check_program_watch": True}
+                    if "program-render" in gpu["capabilities"]
+                    else {}
+                ),
                 "profile_id": profile_id,
             }
         ],
@@ -927,7 +931,26 @@ def activate_stopped(root):
             status["tested"],
             "Every computer needs a finished check or a safely deferred busy GPU check before it can be enabled",
         )
-        target_revision = digest(saved["configuration"])
+        configuration = copy.deepcopy(saved["configuration"])
+        for key, profile in configuration["profiles"].items():
+            if "program-render" not in profile["capabilities"]:
+                continue
+            checks = [row for row in status["tests"] if key in row["profiles"]]
+            checked = {row["node"] for row in checks if row["passed"]}
+            if checked != set(profile["resources"]["nodes"]):
+                profile["capabilities"].remove("program-render")
+            elif all(
+                any(
+                    (stage.get("result") or {}).get("program_watch") is True
+                    for stage in row["status"]["nodes"]
+                    if stage["id"] == "probe"
+                )
+                for row in checks
+            ):
+                profile["capabilities"].append("program-watch")
+            for evidence in profile["qualified_nodes"].values():
+                evidence["capabilities"] = list(profile["capabilities"])
+        target_revision = digest(configuration)
         require(
             current_revision(root)
             in {saved["configuration_revision"], target_revision},
@@ -973,14 +996,14 @@ def activate_stopped(root):
             )
             if not backup.exists():
                 write_json(backup, read_json(root / "config.json"), exclusive=True)
-        write_json(root / "config.json", saved["configuration"])
+        write_json(root / "config.json", configuration)
         write_json(
             root / "web-profiles.json",
             {
                 "schema": 1,
                 "profiles": {
                     key: value
-                    for key, value in saved["configuration"]["profiles"].items()
+                    for key, value in configuration["profiles"].items()
                     if value["executor"] == "slurm"
                 },
             },
@@ -990,6 +1013,7 @@ def activate_stopped(root):
             {
                 "revision": saved["revision"],
                 "configuration_revision": current_revision(root),
+                "built_revision": digest(saved["configuration"]),
             },
         )
     return {

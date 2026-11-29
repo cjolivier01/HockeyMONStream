@@ -44,13 +44,15 @@ ProgramJobDialog::ProgramJobDialog(
     bool game_registry,
     bool preview,
     std::function<QString()> save_recipe,
-    QWidget* parent)
+    QWidget* parent,
+    QString gpu_memory_profile)
     : QDialog(parent),
       action_(action),
       game_(game),
       launcher_(launcher),
       settings_(YAML::Clone(settings)),
       game_registry_(game_registry),
+      gpu_memory_profile_(std::move(gpu_memory_profile)),
       save_recipe_(std::move(save_recipe)) {
   const auto flow = settings_["workflow"];
   if (flow["registry"].IsScalar())
@@ -112,6 +114,11 @@ ProgramJobDialog::ProgramJobDialog(
       } else
         refresh();
     });
+  });
+  connect(computers_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
+    const bool enabled = computers_->currentData(Qt::UserRole + 1).toBool();
+    preview_->setEnabled(enabled);
+    preview_->setToolTip(enabled ? QString() : QString("These computers support file-only jobs."));
   });
   submit_->setEnabled(false);
   watch_->hide();
@@ -192,7 +199,13 @@ void ProgramJobDialog::call(QStringList arguments, Reply reply) {
 
 bool ProgramJobDialog::configure(const QString& finish) {
   WorkflowSetupDialog setup(
-      launcher_, registry_, game_, QProcessEnvironment::systemEnvironment(), settings_, this, finish);
+      launcher_,
+      registry_,
+      game_,
+      QProcessEnvironment::systemEnvironment(),
+      settings_,
+      this,
+      finish.isEmpty() ? QString("Finish settings") : finish);
   if (setup.exec() != QDialog::Accepted)
     return false;
   const auto selected = QFileInfo(setup.selectedRegistry()).canonicalFilePath();
@@ -204,7 +217,11 @@ bool ProgramJobDialog::configure(const QString& finish) {
       auto lock = hm::stitching::GameConfigTransactionLock::Acquire(game_.toStdString());
       if (!lock.ok())
         throw std::runtime_error(lock.status().ToString());
-      auto config = YAML::LoadFile((game_ + "/_hockeymon/config.yaml").toStdString());
+      const auto raw = hm::stitching::read_bounded_regular_file_no_follow(
+          (game_ + "/_hockeymon/config.yaml").toStdString(), 4 * 1024 * 1024, "Program settings");
+      if (!raw.ok())
+        throw std::runtime_error(raw.status().ToString());
+      auto config = YAML::Load(*raw);
       config["workflow"]["registry"] = selected.toStdString();
       const auto saved = hm::stitching::publish_game_config(game_.toStdString(), YAML::Dump(config));
       if (!saved.ok())
@@ -263,6 +280,7 @@ void ProgramJobDialog::loadOptions(bool recover, bool resume) {
       computers_->addItem(
           p.value("label").toString() + QString(" · %1 min").arg((p.value("seconds").toInt() + 59) / 60),
           p.value("id").toString());
+      computers_->setItemData(computers_->count() - 1, p.value("watch").toBool(), Qt::UserRole + 1);
     }
     if (!computers_->count()) {
       message_->setText("Choose computers in Cluster settings.");
@@ -273,6 +291,7 @@ void ProgramJobDialog::loadOptions(bool recover, bool resume) {
     const auto index = computers_->findData(selected);
     if (index >= 0)
       computers_->setCurrentIndex(index);
+    preview_->setEnabled(computers_->currentData(Qt::UserRole + 1).toBool());
     submit_->setEnabled(true);
     message_->setText("Choose the computers for this game.");
     if (resume && (index >= 0 || computers_->count() == 1))
@@ -300,7 +319,9 @@ void ProgramJobDialog::submit() {
             QJsonObject{
                 {"id", id},
                 {"profile", key},
-                {"watch", preview_->isChecked()},
+                {"watch", preview_->isEnabled() && preview_->isChecked()},
+                {"gpu_memory_profile", gpu_memory_profile_},
+                {"output_work_dir", qEnvironmentVariable("HM_OUTPUT_WORK_DIR")},
                 {"settings_sha256",
                  QString::fromLatin1(
                      QCryptographicHash::hash(QByteArray::fromStdString(*contents), QCryptographicHash::Sha256)
@@ -335,6 +356,7 @@ void ProgramJobDialog::submit() {
             workflow_.clear();
             computers_->show();
             preview_->show();
+            preview_->setEnabled(computers_->currentData(Qt::UserRole + 1).toBool());
             submit_->setEnabled(true);
             settings_button_->setEnabled(true);
             message_->setText(failure);
@@ -365,6 +387,7 @@ void ProgramJobDialog::refresh() {
         computers_->show();
         preview_->show();
         submit_->show();
+        preview_->setEnabled(computers_->currentData(Qt::UserRole + 1).toBool());
         submit_->setEnabled(true);
         message_->setText("The cluster has no record of this submission. You can submit again.");
       } else

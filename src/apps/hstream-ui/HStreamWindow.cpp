@@ -19918,6 +19918,8 @@ void HStreamWindow::openProgramJob(ProgramJobDialog::Action action) {
         return "The game or its processing owner changed.";
       if (enabledSinkNames(true) == QStringList{"ENCODE_STITCHED_FILE"})
         return "Select a Program archive to process Program.";
+      if (!ConfirmCameraChapterWarning(this, CameraChapterWarning(game.toStdString())))
+        return "Submission cancelled.";
       if (!ensureSavedControlConfigLoaded() || !validatePlayerAnalyticsForRun())
         return "Check the Program settings.";
       if (rink_framing_controls_) {
@@ -19939,7 +19941,10 @@ void HStreamWindow::openProgramJob(ProgramJobDialog::Action action) {
         game_registry,
         render_video_toggle_ && render_video_toggle_->isChecked(),
         save,
-        this);
+        this,
+        gpu_memory_profile_user_selected_ && gpu_memory_profile_combo_
+            ? gpu_memory_profile_combo_->currentData().toString()
+            : QString());
     dialog.exec();
     updateRunControls();
   } catch (const std::exception& e) {

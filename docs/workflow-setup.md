@@ -2,7 +2,7 @@
 
 ## Run Program on the cluster
 
-In the desktop Program view, choose **Submit to Slurm…** beside Play. Choose a computer pool and whether to allow a live preview, then submit. The pool supplies the partition, GPU request, memory and time limit. Its time limit includes model preparation and publication. File outputs follow the saved archive choices and the export fallback. The job uses the saved scoreboard. If no corners have been selected, it processes without a scoreboard inset.
+In the desktop Program view, choose **Submit to Slurm…** beside Play. Choose a computer pool and whether to allow a live preview, then submit. The pool supplies the partition, GPU request, memory and time limit. Setup checks the installed CLI, exporter and finalizer. Its Slurm test encodes two small sample frames on the allocated GPU before enabling live preview. A pool that passes processing checks but lacks a working preview encoder still offers file-only jobs. Its time limit includes model preparation and publication. File outputs follow the saved archive choices and the export fallback. The job uses the saved scoreboard. If no corners have been selected, it processes without a scoreboard inset.
 
 Program and Stitching Experiments share the computer setup. The first submission opens the existing setup assistant when a usable pool is missing. Use **Run → Cluster settings…** to change computers later. The desktop remembers the selected registry for your account and honors an explicit recording override. An older installation must be updated on the main server and compute nodes, then prepared and enabled in the assistant to advertise Program support.
 

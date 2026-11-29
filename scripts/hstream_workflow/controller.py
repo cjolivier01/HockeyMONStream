@@ -155,8 +155,13 @@ class Controller:
             require(
                 profile["executor"] == "slurm"
                 and "program-render" in profile["capabilities"]
-                and set(stage["inputs"]) == {"watch", "settings_sha256"}
+                and set(stage["inputs"]) - {"output_work_dir", "gpu_memory_profile"}
+                == {"watch", "settings_sha256"}
                 and type(stage["inputs"]["watch"]) is bool
+                and (
+                    not stage["inputs"]["watch"]
+                    or "program-watch" in profile["capabilities"]
+                )
                 and stage["inputs"]["settings_sha256"] == plan["configuration_digest"],
                 "Invalid Program job profile or settings",
             )
@@ -762,6 +767,31 @@ class Controller:
         return result
 
     def _committed_adoption(self, directory, root, request, completion, owner):
+        if request["operation"] == "program-render":
+            # The finalizer may commit its receipt just before a late cancellation
+            # or a lost worker reply. Once shutdown is proven it cannot change.
+            outputs = self._native(
+                directory,
+                "program-publication",
+                {
+                    "game": owner["game"],
+                    "token": owner["token"],
+                    "workflow_id": request["workflow_id"],
+                },
+            )
+            if outputs:
+                require(
+                    isinstance(outputs.get("publication"), str),
+                    "Invalid Program publication status",
+                )
+                return {
+                    "verified": True,
+                    "outputs": outputs,
+                    "stopped": True,
+                    "cleanup_complete": True,
+                    "reason": "Program archive published",
+                }
+            return None
         path = root / "adoption-intent.json"
         if not path.exists():
             return None

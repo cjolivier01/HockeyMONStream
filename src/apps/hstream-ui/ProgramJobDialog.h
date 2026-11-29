@@ -23,7 +23,8 @@ class ProgramJobDialog : public QDialog {
       bool game_registry,
       bool preview,
       std::function<QString()> save_recipe,
-      QWidget* parent);
+      QWidget* parent,
+      QString gpu_memory_profile = {});
   ~ProgramJobDialog() override;
 
  private:
@@ -40,6 +41,7 @@ class ProgramJobDialog : public QDialog {
   QString game_, launcher_, registry_, suggested_, workflow_;
   YAML::Node settings_;
   bool game_registry_;
+  QString gpu_memory_profile_;
   std::function<QString()> save_recipe_;
   QLabel* message_;
   QComboBox* computers_;

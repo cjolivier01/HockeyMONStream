@@ -243,7 +243,17 @@ class ControllerTest(unittest.TestCase):
             "inspect_registry",
             return_value={"ready": True, "checks": [{"message": "Ready"}]},
         ):
+            with self.assertRaisesRegex(ValueError, "preview is unavailable"):
+                program.submit(self.controller, self.game, {**request, "watch": True})
+            request.update(
+                output_work_dir=str(self.game.parent / "scratch"),
+                gpu_memory_profile="low",
+            )
             result = program.submit(self.controller, self.game, request)
+            directory, _ = self.controller.registry.lookup(request["id"])
+            inputs = read_json(directory / "plan.json")["stages"][0]["inputs"]
+            self.assertEqual(inputs["gpu_memory_profile"], "low")
+            self.assertEqual(inputs["output_work_dir"], request["output_work_dir"])
             self.assertEqual(result["workflow_id"], request["id"])
             self.assertEqual(
                 program.status(Controller(self.registry), self.game, None), result

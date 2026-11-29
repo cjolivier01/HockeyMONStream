@@ -613,7 +613,8 @@ def progress(root):
                 and active["configuration_revision"] == current_revision(root)
                 and (
                     built_revision is None
-                    or active["configuration_revision"] == built_revision
+                    or active.get("built_revision", active["configuration_revision"])
+                    == built_revision
                 )
             )
     except (OSError, ValueError, KeyError, TypeError) as error:
