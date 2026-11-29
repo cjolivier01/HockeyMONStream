@@ -131,6 +131,8 @@ def main():
     expect("the same in a CUDA build, where it is the build", problems("cuda", CUDA, reached=["//a:portable"]), [])
     everything = {"nvidia": set(), "amd": {label for label, kind in KINDS.items() if kind not in check_target_kinds.UNHELD}}
     expect("a build with nothing in it", problems("cuda", made_of([], sorted(everything["amd"])), everything), ["a cuda build builds nothing"])
+    all_nvidia = {"nvidia": everything["amd"], "amd": set()}
+    expect("a ROCm build with nothing in it", problems("rocm", made_of([], sorted(all_nvidia["nvidia"])), all_nvidia), ["a rocm build builds nothing"])
 
     # A rule left out by a constraint of its own, which is not the backend's. `written` is one dictionary for
     # each select, and one with the default alone for a plain list.
@@ -147,8 +149,10 @@ def main():
         ("a select on the backend that leaves nothing out", [{"//:use_hip": ["@platforms//os:linux"], DEFAULT: []}], (False, False)),
         ("a select on the backend with no default", [{"//:use_hip": []}], (False, False)),
         ("two conditions that name the backend", [{"//:use_hip": [INCOMPATIBLE], "@kstream//:use_hip": []}], (None, None)),
+        ("a select on the backend that chooses between two systems", [{"//:use_hip": ["@platforms//os:windows"], DEFAULT: ["@platforms//os:linux"]}], (True, False)),
+        ("a select on the backend that chooses between two CPUs", [{"//:use_hip": ["@platforms//cpu:x86_64"], DEFAULT: ["@platforms//cpu:aarch64"]}], (False, True)),
     ):
-        expect(f"whether the backend leaves out a rule with {name}", tuple(check_target_kinds.by_the_backend(written, configuration) for configuration in ("rocm", "cuda")), wanted)
+        expect(f"whether the backend leaves out a rule with {name}", tuple(check_target_kinds.by_the_backend(written, configuration, {"@platforms//cpu:x86_64", "@platforms//os:linux"}) for configuration in ("rocm", "cuda")), wanted)
 
     def itself(selected, written, configuration="cuda", cpu="x86_64"):
         return check_target_kinds.left_out_by_itself(selected, written, configuration, cpu, "linux")
@@ -166,6 +170,9 @@ def main():
     expect("an untagged rule with the NVIDIA select written out, in a ROCm build", itself([INCOMPATIBLE], [nvidia_only], "rocm"), False)
     expect("an untagged rule with the AMD select written out, in a CUDA build", itself([INCOMPATIBLE], [amd_only]), False)
     expect("a rule whose select on the backend cannot be read", itself([INCOMPATIBLE], [{"//:use_hip": [], "//:jetson": [INCOMPATIBLE], DEFAULT: []}]), False)
+    by_backend = [{"//:use_hip": ["@platforms//os:windows"], DEFAULT: ["@platforms//os:linux"]}]
+    expect("an untagged rule the backend gives another system, in a ROCm build", itself(["@platforms//os:windows"], by_backend, "rocm"), False)
+    expect("the same in a CUDA build, where it is given this system and left out through what it depends on", itself(["@platforms//os:linux"], by_backend), False)
     expect("a rule with no constraint, left out through what it depends on", itself([], []), False)
     # Excused rules are not problems, and are counted apart from what the backend leaves out.
     excluded = {"//a:nvidia_test"}
@@ -348,7 +355,20 @@ def main():
             status, printed, _, last = check("cuda", configured=left_out, selected=selected({"//a:nvidia_test": came_to}), written=written({"//a:nvidia_test": as_written}))
             expect(name, (status, printed, last), wanted)
         # A name may hold what a query reads as an operator: every label is asked for in quotes.
-        expect("labels as a query takes them", check_target_kinds.quoted(["//a:b", "//a:c+d", "//a:e=f(g)"]), '"//a:b" "//a:c+d" "//a:e=f(g)"')
+        expect("labels as a query takes them", check_target_kinds.quoted(["//a:b", "//a:c+d", "//a:e=f(g)", '//a:h"i', "//a:j'k", "//a:l m"]), """"//a:b" "//a:c+d" "//a:e=f(g)" '//a:h"i' "//a:j'k" "//a:l m\"""")
+        with_space = shown(ROCM) + "@//a:with space compatible as-asked\n"
+        status, printed, asked, last = check("rocm", kinds="".join(f"{kind} rule {label}\n" for label, kind in KINDS.items()) + "cc_library rule //a:with space\n", configured=with_space, reached=with_space)
+        expect("a rule whose name holds a space", (status, printed, last), (0, [], "8 rules: a rocm build has 5 of them, leaves out 3 as nvidia-only and 0 by a constraint of their own; 0 problems"))
+        expect("how it is asked about", '"//a:with space"' in asked[5], True)
+        try:
+            check_target_kinds.quoted(["//a:b", """//a:c"d'e"""])
+            failures.append("a label with both kinds of quote was written into a query")
+        except SystemExit as stopped:
+            expect("a label with both kinds of quote", stopped.code, 2)
+        # A label may hold spaces: what Bazel prints after it is taken from the right.
+        spaced = shown(ROCM) + "@elsewhere//:file with space.txt compatible as-asked\n@elsewhere//:kernel for cuda.cu compatible for-cuda\n"
+        status, printed, _, _ = check("rocm", reached=spaced)
+        expect("labels with spaces among what is reached", (status, printed), (1, ["@elsewhere//:kernel for cuda.cu is configured for CUDA in a rocm build"]))
         # Bazel may print this repository's labels with its sign before them.
         signed = check("cuda", configured=left_out, selected=selected({"@//a:nvidia_test": [f"@platforms//cpu:{other}"]}), written=written({"@//a:nvidia_test": [{DEFAULT: [f"@platforms//cpu:{other}"]}, nvidia_only]}))
         expect("constraints given with the sign before the label", signed[:2], (0, []))

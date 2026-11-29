@@ -74,8 +74,13 @@ def local(label):
     return label if label.startswith("//") else None
 
 
-def by_the_backend(written, configuration):
-    """Whether a `select` on the backend puts `@platforms//:incompatible` into a rule's constraints here.
+def unmet(labels, here):
+    """Whether one of these constraints leaves a rule out on this host: `here` are the host's CPU and system."""
+    return any(label == INCOMPATIBLE or (re.match(PLATFORM, label) and label not in here) for label in labels)
+
+
+def by_the_backend(written, configuration, here=frozenset()):
+    """Whether a `select` on the backend puts a constraint that leaves the rule out into its constraints here.
 
     `written` is the attribute as Bazel lists it unresolved: one dictionary of
     condition to labels for each `select`, a plain list among them being one
@@ -89,7 +94,7 @@ def by_the_backend(written, configuration):
         if len(named) > 1 or set(conditions) - set(named) - {DEFAULT}:
             return None
         chosen = conditions[named[0]] if configuration == "rocm" else conditions.get(DEFAULT, [])
-        if INCOMPATIBLE in chosen:
+        if unmet(chosen, here):
             return True
     return False
 
@@ -99,11 +104,11 @@ def left_out_by_itself(selected, written, configuration, cpu, system):
 
     `selected` is what its `target_compatible_with` came to in the configuration.
     """
-    if by_the_backend(written, configuration) is not False:
+    here = {f"@platforms//cpu:{cpu}", f"@platforms//os:{system}"}
+    if by_the_backend(written, configuration, here) is not False:
         # The backend leaves it out, or may: that takes the tag.
         return False
-    here = {f"@platforms//cpu:{cpu}", f"@platforms//os:{system}"}
-    return any(label == INCOMPATIBLE or (re.match(PLATFORM, label) and label not in here) for label in selected)
+    return unmet(selected, here)
 
 
 def problems(configuration, kinds, tagged, asked, reached=(), excluded=frozenset()):
@@ -175,8 +180,18 @@ def whole(lines, said, what):
 
 
 def quoted(labels):
-    """Labels as one argument of a query's set(): each in quotes, since a name may hold what a query reads as an operator."""
-    return " ".join(f'"{label}"' for label in labels)
+    """Labels as one argument of a query's set(): each in quotes, since a name may hold what a query reads as an operator.
+
+    A query has no way to write a quote inside quotes of the same kind, so a
+    name that holds one kind goes in the other, and one that holds both cannot
+    be asked about.
+    """
+    words = []
+    for label in labels:
+        if '"' in label and "'" in label:
+            unanswered(f"{label} holds both kinds of quote and cannot be written in a query")
+        words.append(f"'{label}'" if '"' in label else f'"{label}"')
+    return " ".join(words)
 
 
 def unanswered(why, said=""):
@@ -228,7 +243,8 @@ def main():
         # configured is reported below by its absence, with the others.
         rules, said = answer(bazel + ["cquery", *flags, "config(//..., target)", "--keep_going", *shape], partial=True)
         whole(rules, said, "its answer about the rules")
-        asked = [(local(label), state) for label, state, _ in (line.split(" ") for line in rules) if local(label)]
+        # A label may hold spaces; the two words after it do not.
+        asked = [(local(label), state) for label, state, _ in (line.rsplit(" ", 2) for line in rules) if local(label)]
         # Bazel configured these, so its list of rules has them. One that it lacks was cut short.
         unlisted = {label for label, _ in asked} - set(kinds)
         if unlisted:
@@ -239,7 +255,7 @@ def main():
         # told from a whole one, and this one has to succeed.
         question.write("deps(config(set(%s), target))" % quoted(sorted({label for label, _ in asked})))
         question.flush()
-        closure = [line.split(" ") for line in whole(*answer(bazel + ["cquery", *flags, f"--query_file={question.name}", *shape]), "its answer about what the build reaches")]
+        closure = [line.rsplit(" ", 2) for line in whole(*answer(bazel + ["cquery", *flags, f"--query_file={question.name}", *shape]), "its answer about what the build reaches")]
     cut_short = {label for label, _ in asked} - {local(label) for label, _, _ in closure}
     if cut_short:
         unanswered(f"what the build reaches lacks {len(cut_short)} of the rules it starts from, {sorted(cut_short)[0]} among them")
