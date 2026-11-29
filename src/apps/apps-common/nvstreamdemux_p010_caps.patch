@@ -1,3 +1,9 @@
+HockeyMONStream's change to NVIDIA's demux element, for hstreambatchdemux.
+
+The pad templates also take P010_10LE. The source pad's caps are not fixed.
+Width and height come from the demux's sink caps, which carry the stitched
+canvas; the per-source update-caps event still describes the camera.
+
 --- gstnvstreamdemux.cpp
 +++ gstnvstreamdemux.cpp
 @@ -63 +63 @@

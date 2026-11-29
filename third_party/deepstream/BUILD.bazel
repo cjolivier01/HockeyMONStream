@@ -5,8 +5,8 @@
 #
 # scripts/sync_deepstream_sources.py --check reads this file and holds it to
 # the manifest. To keep that possible, a compile definition is written only in
-# a list whose name ends in _DEFINITIONS or _RENAMES, and this file loads no
-# macro.
+# a list whose name ends in _DEFINITIONS or _RENAMES, a patch is named only as
+# an input of the rule that runs the script, and this file loads no macro.
 
 AMD_ONLY = select({
     "//:use_hip": [],
@@ -25,10 +25,44 @@ UPSTREAM_COPTS = [
 # pinned file.
 HEADER_DEFINITIONS = ["CUstream_st=ihipStream_t"]
 
-# Read by scripts/sync_deepstream_sources.py --check.
+# The mux's and the demux's types under this repository's element names, as
+# buildfiles/third_party/deepstream.BUILD renames them for NVIDIA.
+MUX_RENAMES = [
+    "GstNvStreamMux=GstHStreamLosslessMux",
+    "GstNvStreamMuxClass=GstHStreamLosslessMuxClass",
+    "_GstNvStreamMux=_GstHStreamLosslessMux",
+    "_GstNvStreamMuxClass=_GstHStreamLosslessMuxClass",
+    "gst_nvstreammux_2_get_type=gst_hstream_lossless_mux_get_type",
+    "GstNvStreamPad=GstHStreamLosslessPad",
+    "GstNvStreamPadClass=GstHStreamLosslessPadClass",
+    "_GstNvStreamPad=_GstHStreamLosslessPad",
+    "_GstNvStreamPadClass=_GstHStreamLosslessPadClass",
+    "gst_nvstream_pad_get_type=gst_hstream_lossless_pad_get_type",
+]
+
+DEMUX_RENAMES = [
+    "GstNvStreamDemux=GstHStreamBatchDemux",
+    "GstNvStreamDemuxClass=GstHStreamBatchDemuxClass",
+    "_GstNvStreamDemux=_GstHStreamBatchDemux",
+    "_GstNvStreamDemuxClass=_GstHStreamBatchDemuxClass",
+    "gst_nvstreamdemux_2_get_type=gst_hstream_batch_demux_get_type",
+]
+
+# The patches the manifest lists: the four this repository applies to the mux
+# and demux on both backends, and one for this copy only.
+PATCHES = [
+    "//src/apps/apps-common:nvstreammux_lossless.patch",
+    "//src/apps/apps-common:nvstreammux_p010_caps.patch",
+    "//src/apps/apps-common:nvstreammux_lossless_state.patch",
+    "//src/apps/apps-common:nvstreamdemux_p010_caps.patch",
+    "patches/nvstreammux_no_cuda_includes.patch",
+]
+
+# Read by scripts/sync_deepstream_sources.py --check: everything here, and the
+# patches that live elsewhere.
 filegroup(
     name = "pin",
-    srcs = glob(["**"]),
+    srcs = glob(["**"]) + [patch for patch in PATCHES if patch.startswith("//")],
     visibility = ["//scripts:__pkg__"],
 )
 
@@ -96,4 +130,143 @@ cc_library(
         "@gstreamer",
     ],
     alwayslink = True,
+)
+
+# hstreamlosslessmux and hstreambatchdemux: the SDK's mux and demux sources
+# with this repository's patches and symbol renames, as
+# buildfiles/third_party/deepstream.BUILD builds them from the installed SDK
+# for NVIDIA. Every file of both directories is copied into a generated one,
+# so that an include between them finds the patched file, and the script
+# applies to the copies what the manifest lists: each patch with no fuzz, and
+# the manifest's notice in the first line of each copy a patch changed.
+
+MUX_BACKEND_SOURCES = [
+    "MuxConfigParser.cpp",
+    "nvstreammux.cpp",
+    "nvstreammux_batch.cpp",
+    "nvstreammux_pads.cpp",
+]
+
+MUX_BACKEND_HEADERS = [
+    "include/MuxConfigParser.h",
+    "include/nvstreammux.h",
+    "include/nvstreammux_batch.h",
+    "include/nvstreammux_debug.h",
+    "include/nvstreammux_pads.h",
+]
+
+MUX_SOURCES = [
+    "GstNvStreamMuxCtx.cpp",
+    "gstnvbufaudio.cpp",
+    "gstnvstreammux.cpp",
+    "gstnvstreammux_audio.cpp",
+    "gstnvstreammux_ntp.cpp",
+    "gstnvstreammux_pads.cpp",
+    "gstnvstreampad.cpp",
+    "gstnvtimesynch.cpp",
+]
+
+DEMUX_SOURCES = ["gstnvstreamdemux.cpp"]
+
+MUX_HEADERS = [
+    "GstNvStreamMuxCtx.h",
+    "gstnvbufaudio.h",
+    "gstnvstreamdemux.h",
+    "gstnvstreammux.h",
+    "gstnvstreammux_audio.h",
+    "gstnvstreammux_impl.h",
+    "gstnvstreammux_ntp.h",
+    "gstnvstreammuxdebug.h",
+    "gstnvstreampad.h",
+    "gstnvtimesynch.h",
+]
+
+MUX_BACKEND_ROOT = "src/utils/nvstreammux"
+
+MUX_ROOT = "src/gst-plugins/gst-nvmultistream2"
+
+genrule(
+    name = "mux_patched",
+    srcs = ["MANIFEST"] + glob([
+        MUX_BACKEND_ROOT + "/**",
+        MUX_ROOT + "/**",
+    ]) + PATCHES,
+    outs = ["mux/backend/" + name for name in MUX_BACKEND_SOURCES + MUX_BACKEND_HEADERS] +
+           ["mux/element/" + name for name in MUX_SOURCES + DEMUX_SOURCES + MUX_HEADERS],
+    cmd = "$(location //scripts:sync_deepstream_sources) --directory " + package_name() +
+          " --apply $(RULEDIR)/mux --copy " + MUX_BACKEND_ROOT + "=backend --copy " + MUX_ROOT + "=element > /dev/null",
+    target_compatible_with = AMD_ONLY,
+    tools = ["//scripts:sync_deepstream_sources"],
+    # //scripts:deepstream_mux_copies_test compares these with the manifest.
+    visibility = ["//scripts:__pkg__"],
+)
+
+MUX_COPTS = [
+    "-fPIC",
+    "-std=c++17",
+    "-Wno-deprecated-declarations",
+    "-Wno-error=deprecated-declarations",
+]
+
+cc_library(
+    name = "mux_backend",
+    srcs = ["mux/backend/" + name for name in MUX_BACKEND_SOURCES],
+    hdrs = ["mux/backend/" + name for name in MUX_BACKEND_HEADERS],
+    copts = MUX_COPTS,
+    includes = [
+        "mux/backend",
+        "mux/backend/include",
+    ],
+    linkopts = ["-luuid"],
+    linkstatic = True,
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":headers",
+        "//src/libs/dsbase:deepstream",
+        "@glib",
+        "@json_glib",
+        "@yaml-cpp",
+    ],
+)
+
+cc_library(
+    name = "hstream_lossless_nvstreammux_impl",
+    srcs = ["//src/apps/apps-common:HStreamLosslessMux.cpp"] +
+           ["mux/element/" + name for name in MUX_SOURCES],
+    hdrs = ["mux/element/" + name for name in MUX_HEADERS],
+    copts = MUX_COPTS + ["-D" + name for name in MUX_RENAMES],
+    includes = ["mux/element"],
+    linkopts = [
+        "-ldl",
+        "-lpthread",
+        "-lm",
+    ],
+    linkstatic = True,
+    target_compatible_with = AMD_ONLY,
+    visibility = ["//src/apps/apps-common:__pkg__"],
+    deps = [
+        ":headers",
+        ":mux_backend",
+        "//src/libs/dsbase:deepstream",
+        "@gstreamer",
+        "@yaml-cpp",
+    ],
+)
+
+cc_library(
+    name = "hstream_batch_demux_impl",
+    srcs = ["//src/apps/apps-common:HStreamBatchDemux.cpp"] +
+           ["mux/element/" + name for name in DEMUX_SOURCES],
+    hdrs = ["mux/element/" + name for name in MUX_HEADERS],
+    copts = MUX_COPTS + ["-D" + name for name in DEMUX_RENAMES],
+    includes = ["mux/element"],
+    linkstatic = True,
+    target_compatible_with = AMD_ONLY,
+    visibility = ["//src/apps/apps-common:__pkg__"],
+    deps = [
+        ":headers",
+        ":mux_backend",
+        "//src/libs/dsbase:deepstream",
+        "@gstreamer",
+    ],
 )

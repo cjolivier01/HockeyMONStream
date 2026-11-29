@@ -1,3 +1,12 @@
+HockeyMONStream's change to the backend of NVIDIA's mux, for hstreamlosslessmux.
+
+Recorded-file stitching must not lose a frame to a timeout. A batch is pushed
+only when it is complete, never because a deadline passed. Leading events are
+drained on every pass, so EOS retires a source as soon as its queue is empty,
+and a batch that can no longer complete is not waited for. A producer blocked
+at capacity is released when the queue is cleared and cannot refill a mux that
+has stopped. The mux's mutex is always taken before a pad's.
+
 --- a/nvstreammux_batch.cpp
 +++ b/nvstreammux_batch.cpp
 @@ -219,21 +219,9 @@
