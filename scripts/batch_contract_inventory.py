@@ -321,6 +321,25 @@ def name_words(text):
     return words
 
 
+def has_computed_glob(tree, skip):
+    """Whether a glob under `tree`, outside the nodes in `skip`, takes patterns that are not written out as strings."""
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        if id(node) in skip:
+            continue
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "glob":
+            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+            include = node.args[0] if node.args else keywords.get("include")
+            written_out = isinstance(include, (ast.List, ast.Tuple)) and all(
+                isinstance(item, ast.Constant) and isinstance(item.value, str) for item in include.elts
+            )
+            if not written_out:
+                return True
+        pending.extend(ast.iter_child_nodes(node))
+    return False
+
+
 def test_only_files(root, repository):
     """Source files that only test rules name.
 
@@ -329,10 +348,12 @@ def test_only_files(root, repository):
     outside the test rules of any BUILD.bazel could be naming it. Outside
     them every string is taken for a possible name: a file is named when a
     string there holds its name, with or without the suffix, as a word, or
-    matches it as a glob's pattern, whatever the glob excludes. So a list a
-    variable holds, a label under any repository name and a name put together
-    from a stem and a suffix all count. That leaves some tests to their
-    names. A name computed in a way that splits the stem is not seen.
+    matches it as a glob's pattern, whatever the glob excludes. A glob whose
+    patterns are not written out as strings is taken to name every file of
+    its package. So a list a variable holds, a label under any repository
+    name, a name put together from a stem and a suffix and a pattern put
+    together from parts all count. That leaves some tests to their names. A
+    file's name computed in a way that splits the stem is not seen.
     """
     in_tests, matched, words = set(), set(), set()
     for build in root.rglob("BUILD.bazel"):
@@ -348,10 +369,14 @@ def test_only_files(root, repository):
             for keyword in rule.keywords:
                 if keyword.arg in ("srcs", "hdrs", "textual_hdrs"):
                     in_tests |= listed_by(keyword.value, build, repository)
-        for literal in literals(tree, skip=frozenset(id(rule) for rule in rules)):
+        outside = frozenset(id(rule) for rule in rules)
+        patterns = [literal for literal in literals(tree, skip=outside) if "*" in literal]
+        if has_computed_glob(tree, outside):
+            patterns.append("**/*")
+        for literal in literals(tree, skip=outside):
             words |= name_words(literal)
-            if "*" in literal:
-                matched |= {path.relative_to(repository).as_posix() for path in files_of(literal, build, repository) if path.is_file()}
+        for pattern in patterns:
+            matched |= {path.relative_to(repository).as_posix() for path in files_of(pattern, build, repository) if path.is_file()}
     return {name for name in in_tests - matched if pathlib.PurePosixPath(name).stem not in words}
 
 

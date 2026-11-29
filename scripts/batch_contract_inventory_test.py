@@ -61,6 +61,36 @@ BUILD_CASES = [
         set(),
     ),
     (
+        "a file a production glob matches and no rule names",
+        {"src/a": 'cc_test(name = "unit", srcs = ["Guard.cpp"])\ncc_library(name = "prod", srcs = glob(["*.cpp"]))\n'},
+        ["src/a/Guard.cpp"],
+        set(),
+    ),
+    (
+        "a file a production glob matches by a pattern put together from parts",
+        {"src/a": 'cc_test(name = "unit", srcs = ["Guard.cpp"])\ncc_library(name = "prod", srcs = glob(["*.{}".format("cpp")]))\n'},
+        ["src/a/Guard.cpp"],
+        set(),
+    ),
+    (
+        "a file a production glob matches by patterns held in a variable",
+        {"src/a": 'PATTERNS = ["*." + "cpp"]\ncc_test(name = "unit", srcs = ["Guard.cpp"])\ncc_library(name = "prod", srcs = glob(PATTERNS))\n'},
+        ["src/a/Guard.cpp"],
+        set(),
+    ),
+    (
+        "a header only a test rule includes as text",
+        {"src/a": 'cc_test(name = "unit", srcs = ["UnitMain.cpp"], textual_hdrs = ["Table.inc"])\n'},
+        ["src/a/UnitMain.cpp", "src/a/Table.inc"],
+        {"src/a/UnitMain.cpp", "src/a/Table.inc"},
+    ),
+    (
+        "a test by its name that an ordinary binary builds",
+        {"src/a": 'cc_binary(name = "guard_test", srcs = ["GuardTest.cpp"])\ncc_library(name = "prod", srcs = ["Guard.cpp"])\n'},
+        ["src/a/GuardTest.cpp", "src/a/Guard.cpp"],
+        set(),
+    ),
+    (
         "a file a production glob keeps through a nested exclusion",
         {
             "src/a": 'cc_test(name = "unit", srcs = ["Guard.cpp"])\n'
@@ -138,7 +168,8 @@ def main():
             if found != expected:
                 failures.append(f"{name}: {sorted(found)} are called tests by their rules, not {sorted(expected)}")
             # A file is also a test by its path, whatever the rules say.
-            if inventory.test_files(repository / "src", repository, files) != expected | {f for f in files if "Test." in f}:
+            by_name = {file for file in files if any(marker in file for marker in inventory.TEST_MARKERS)}
+            if inventory.test_files(repository / "src", repository, files) != expected | by_name:
                 failures.append(f"{name}: the rules' answer and the names' are not joined")
     for name, text, expected in LICENCE_CASES:
         found = provenance.licence_of(text)
