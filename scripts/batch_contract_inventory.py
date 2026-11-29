@@ -236,10 +236,12 @@ def files_of_labels(labels, repository):
     """The source files of this repository that `labels` name, from its root."""
     files = set()
     for label in labels:
-        package, colon, name = label.strip().partition(":")
-        if not colon or not package.startswith("//"):
+        repository_name, slashes, rest = label.strip().partition("//")
+        package, colon, name = rest.partition(":")
+        # A label of another repository names a file of that repository.
+        if repository_name or not slashes or not colon:
             continue
-        relative = f"{package[2:]}/{name}" if package[2:] else name
+        relative = f"{package}/{name}" if package else name
         if pathlib.PurePosixPath(relative).suffix in SOURCE_SUFFIXES and (repository / relative).is_file():
             files.add(relative)
     return files

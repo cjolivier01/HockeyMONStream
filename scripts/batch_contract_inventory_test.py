@@ -73,8 +73,8 @@ RULE_CASES = [
     ),
     (
         "a label of another repository, and one for a file that is not there",
-        [rule("cc_test", "//src/a:unit", srcs=["@other//src/a:Only.cpp", "//src/a:Gone.cpp", "//src/a:Only.cpp"])],
-        ["src/a/Only.cpp"],
+        [rule("cc_test", "//src/a:unit", srcs=["@other//src/a:Outside.cpp", "//src/a:Gone.cpp", "//src/a:Only.cpp"])],
+        ["src/a/Only.cpp", "src/a/Outside.cpp"],
         {"src/a/Only.cpp"},
     ),
     (
