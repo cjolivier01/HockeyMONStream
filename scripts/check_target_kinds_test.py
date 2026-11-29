@@ -109,6 +109,7 @@ def main():
     expect("an AMD rule that cannot be configured", problems("rocm", without(ROCM, "//a:amd")), ["//a:amd cannot be configured for rocm"])
     expect("an AMD rule that cannot be configured, where it should be left out", problems("cuda", without(CUDA, "//a:amd")), ["//a:amd cannot be configured for cuda"])
     expect("a rule tagged for both", problems("rocm", ROCM, tagged(more_amd=["//a:nvidia"])), ["//a:nvidia is tagged for both backends"])
+    expect("a rule tagged for both, in a CUDA build", problems("cuda", CUDA, tagged(more_nvidia=["//a:amd"])), ["//a:amd is tagged for both backends"])
     expect("a tag on something that is not a rule here", problems("cuda", CUDA, tagged(more_nvidia=["//gone:away"])), ["//gone:away is tagged nvidia-only and is not a rule of this workspace"])
     expect("the other tag on something that is not a rule here", problems("rocm", ROCM, tagged(more_amd=["//gone:away"])), ["//gone:away is tagged amd-only and is not a rule of this workspace"])
     # One rule reported two ways is not settled by which report came last.
@@ -389,6 +390,11 @@ def main():
         status, printed, asked, last = check("cuda", configured=both, selected=selected({"//a:nvidia_test": elsewhere, "//a:portable_test": elsewhere}), written=written({"//a:nvidia_test": [{DEFAULT: elsewhere}, nvidia_only], "//a:portable_test": [{DEFAULT: elsewhere}]}))
         expect("two rules for another CPU", (status, printed, last), (0, [], "7 rules: a cuda build has 3 of them, leaves out 2 as amd-only and 2 by a constraint of their own; 0 problems"))
         expect("how the two are asked about", asked[-1], '--output_user_root=/somewhere query set("//a:nvidia_test" "//a:portable_test") --output=streamed_jsonproto --noproto:flatten_selects')
+        # Two rules left out at once that are not alike: one is for another CPU, the other names this one and is
+        # left out through what it depends on. Each is judged by its own constraints.
+        here = [f"@platforms//cpu:{this}"]
+        status, printed, _, _ = check("cuda", configured=both, selected=selected({"//a:nvidia_test": elsewhere, "//a:portable_test": here}), written=written({"//a:nvidia_test": [{DEFAULT: elsewhere}, nvidia_only], "//a:portable_test": [{DEFAULT: here}]}))
+        expect("two rules left out, one of them through what it depends on", (status, printed), (1, ["//a:portable_test is left out of a cuda build and is not tagged amd-only"]))
         # A plain list is written without a select.
         plain = json.dumps({"type": "RULE", "rule": {"name": "//a:nvidia_test", "attribute": [{"name": "target_compatible_with", "type": "LABEL_LIST", "stringListValue": [f"@platforms//cpu:{other}"]}]}}) + "\n"
         expect("a rule for another CPU, written as a plain list", check("cuda", configured=left_out, selected=selected({"//a:nvidia_test": [f"@platforms//cpu:{other}"]}), written=plain)[:2], (0, []))
