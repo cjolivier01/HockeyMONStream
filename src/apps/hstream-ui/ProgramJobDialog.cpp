@@ -469,14 +469,17 @@ void ProgramJobDialog::refresh() {
     }
     if (!error.isEmpty()) {
       message_->setText(error);
-      if (!active_ && !incomplete_log_status_.isEmpty() && !waitingForLogPrefix()) {
-        poll_.stop();
+      if (!incomplete_log_status_.isEmpty() && !waitingForLogPrefix()) {
+        const auto fallback = std::exchange(incomplete_log_status_, {});
         if (changed_)
-          changed_(incomplete_log_status_);
-      } else if (
-          active_ || (action_ == Action::Submit && !workflow_.isEmpty()) || retry_discovery_ || waitingForLogPrefix()) {
-        poll_.start();
+          changed_(fallback);
+        if (!active_) {
+          poll_.stop();
+          return;
+        }
       }
+      if (active_ || (action_ == Action::Submit && !workflow_.isEmpty()) || retry_discovery_ || waitingForLogPrefix())
+        poll_.start();
       return;
     }
     if (value.isEmpty() || value.value("archived").toBool() || value.value("absent").toBool()) {

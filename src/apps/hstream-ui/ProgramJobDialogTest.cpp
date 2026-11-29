@@ -71,11 +71,14 @@ elif cmd == 'program-submit':
     print(json.dumps({'workflow_id':value['id'],'epoch':1,'nodes':[{'state':'queued'}]}))
 elif cmd == 'program-status' and (root/'cursor-fixture').exists():
     job=json.loads((root/'submission').read_text())['id']
+    failing=(root/'cursor-polls-fail').exists()
+    if failing and (root/'first-cursor').exists(): sys.exit(1)
+    (root/'first-cursor').touch()
     ready=(root/'preceding-segment').exists()
     log={'source':'stream','start':'0' if ready else '10','end':'17',
          'text':('disk full\n' if ready else '')+'exit 1\n'}
     if not ready: log['pending_prefix']=True
-    print(json.dumps({'workflow_id':job, 'epoch':0, 'owner_released':True,
+    print(json.dumps({'workflow_id':job, 'epoch':0, 'owner_released':not failing,
                       'nodes':[{'state':'failed','attempts':[{'id':'attempt-one'}]}], 'runtime_log':log}))
 elif cmd == 'program-status' and (root/'window-fixture').exists():
     submission=json.loads((root/'submission').read_text())
@@ -89,12 +92,14 @@ elif cmd == 'program-status' and (root/'window-fixture').exists():
         (root/'reading').touch()
         time.sleep(3)
     watching = (root/'endpoint').exists()
-    cancelled = (root/'cancelled').exists()
+    cancelled = (root/'cancelled').exists() or (root/'report-terminal').exists()
     value={'workflow_id':submission['id'], 'epoch':7, 'watch':True, 'owner_acquired':True, 'owner_released':cancelled,
            'nodes':[{'state':'cancelled' if cancelled else ('running' if watching else 'queued'),
                      'attempts':[{'id':'attempt-one','details':{'scheduler_id':'2481'}}]}]}
-    if not cancelled:
+    if not cancelled or (root/'report-terminal').exists():
         data=(root/'processing-log').read_bytes()
+        if (root/'report-terminal').exists():
+            data+=b'Final publication diagnostic\n'
         start=max(0,len(data)-65536)
         value['runtime_log']={'source':'attempt-one:file-generation','start':str(start),'end':str(len(data)),
                               'text':data[start:].decode()}
@@ -177,7 +182,11 @@ else:
   check(
       calls.open(QIODevice::ReadOnly) && !calls.readAll().contains("cancel"), "Closing the monitor cancelled the job");
   write(temp.filePath("cursor-fixture"), "");
-  for (const bool visible_later : {true, false}) {
+  for (const auto& outcome : {QString("recovered"), QString("missing"), QString("offline")}) {
+    const bool visible_later = outcome == "recovered";
+    QFile::remove(temp.filePath("first-cursor"));
+    if (outcome == "offline")
+      write(temp.filePath("cursor-polls-fail"), "");
     QFile::remove(temp.filePath("preceding-segment"));
     auto bounded = YAML::Clone(settings);
     bounded["workflow"]["command_timeout_seconds"] = 1;
@@ -324,6 +333,10 @@ else:
         "Explicitly release the prior fixture");
   }
   waitFor([&] { return !stop->isEnabled() && toolbar->text() == "Submit to Slurm…"; });
+  check(!log->isHidden(), "Releasing the claim hid an attached Program log before terminal status");
+  write(temp.filePath("report-terminal"), "");
+  waitFor([&] { return !log->isHidden() && log->toPlainText().contains("Final publication diagnostic"); });
+  QFile::remove(temp.filePath("report-terminal"));
   write(temp.filePath("legacy-acquired"), "");
   window.openGame("other", false);
   window.openGame("game", false);

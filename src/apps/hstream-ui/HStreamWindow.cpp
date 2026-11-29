@@ -19684,8 +19684,9 @@ void HStreamWindow::updateRunControls() {
   const bool local_finalizing = isArchiveFinalizing() || waiting_for_start || pipeline_completion_proof_pending_ ||
       archive_completion_proof_pending_ || (!operation_token_.empty() && !running && source_camera_index_ < 0);
   const bool finalizing = local_finalizing || external_operation || remote;
-  if (running || (program_monitor_ && program_monitor_->active() && !remote) ||
-      (external_operation && !remote && program_owner.isEmpty()) || (!operation_token_.empty() && !remote))
+  // The controller releases the game before publishing terminal status. Keep
+  // the attached log visible for that last read, while Stop follows ownership.
+  if (running || (external_operation && !remote && program_owner.isEmpty()) || (!operation_token_.empty() && !remote))
     show_program_log_ = false;
   if (program_log_ && log_) {
     program_log_->setVisible(show_program_log_);
