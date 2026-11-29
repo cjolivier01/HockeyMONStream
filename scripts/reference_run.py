@@ -14,7 +14,10 @@ This script is how it is timed, so that two people measure the same thing.
 in a value given with --env, `{run}` becomes the run's number, so that each
 run can write to a directory of its own, and `{pid}` the number of the process
 that starts the command, which is what `HSTREAM_UI_PARENT_PID` has to name.
-The command's input is empty.
+The command's input is empty. Its environment is the caller's without
+`LD_LIBRARY_PATH` and without any variable whose name begins with `HSTREAM_`,
+`HM_` or `GST_`, so that the run does not depend on what the caller had set;
+--env then sets what the run needs.
 
 - Speed is the video time between the first and the last `HSTREAM_PROGRESS`
   record divided by the wall time between them. Model preparation and
@@ -25,17 +28,22 @@ The command's input is empty.
   --nvidia-gpu, taken as the command starts and once a second while it runs,
   less the reading taken before it started. A reading that fails fails the
   measurement.
-- The result is the median of the runs, for frame rate and for memory. Each
-  has a noise floor: the range of the runs over their median.
+- A run's frame rate is recorded to a thousandth and its memory to a MiB.
+  The result is the median of the runs' recorded values, for frame rate and
+  for memory. Each has a noise floor: the range of the runs over their median.
 
-`compare` applies the budget: the head may be slower than the base by no more
-than the larger of 2% and the two frame-rate noise floors, and may use more
-GPU memory by no more than the larger of 2% and the two memory noise floors.
-It exits 1 otherwise.
+`compare` applies the budget to the runs two results files record: the head
+may be slower than the base by no more than the larger of 2% and the two
+frame-rate noise floors, and may use more GPU memory by no more than the
+larger of 2% and the two memory noise floors. A head exactly at a limit is
+within it; the arithmetic is exact. It exits 1 otherwise.
 """
 
 import argparse
+import contextlib
+import fractions
 import json
+import math
 import os
 import re
 import statistics
@@ -47,11 +55,15 @@ import time
 # Matched from the start of a line.
 PROGRESS = re.compile(r"HSTREAM_PROGRESS .*?processed_ns=(\d+)")
 # The budget's fixed part: what a head may lose to its base.
-TOLERANCE = 0.02
+TOLERANCE = fractions.Fraction(2, 100)
+# What the applications and GStreamer read from the environment by these names would make a run
+# depend on who starts it. The command gets none of it but what --env sets.
+CLEARED_PREFIXES = ("HSTREAM_", "HM_", "GST_")
+CLEARED = ("LD_LIBRARY_PATH",)
 
 
 def read_memory(arguments):
-    """The device's memory in use, in bytes."""
+    """The device's memory in use, in bytes. Raises when there is no reading."""
     if arguments.vram_file:
         with open(arguments.vram_file) as handle:
             return int(handle.read().strip())
@@ -68,12 +80,13 @@ def read_memory(arguments):
 def watch(read, stop, period, readings, failures):
     """Read memory now and then every `period` seconds until `stop` is set.
 
-    Readings go to `readings`; a reading that raises is counted in `failures[0]`.
+    Readings go to `readings`. A reading that raises, whatever it raises, is
+    counted in `failures[0]`.
     """
     while True:
         try:
             readings.append(read())
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except Exception:  # pylint: disable=broad-except
             failures[0] += 1
         if stop.wait(period):
             return
@@ -99,42 +112,58 @@ def interval(lines, clock=time.monotonic):
 
 def run_once(arguments, number):
     """One run of the command: its exit status, speed, frame rate and peak memory."""
+
     def filled(text):
         return text.replace("{run}", str(number)).replace("{pid}", str(os.getpid()))
 
     command = [filled(item) for item in arguments.command]
-    environment = dict(os.environ)
+    environment = {name: value for name, value in os.environ.items() if not name.startswith(CLEARED_PREFIXES) and name not in CLEARED}
     for item in arguments.env:
         name, _, value = item.partition("=")
         environment[name] = filled(value)
     before = read_memory(arguments)
-    readings, failures, stop = [before], [0], threading.Event()
-    sampler = threading.Thread(target=watch, args=(lambda: read_memory(arguments), stop, arguments.sample_seconds, readings, failures), daemon=True)
-    log = open(f"{arguments.log_prefix}{number}.log", "w") if arguments.log_prefix else None
-    process = subprocess.Popen(
-        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=environment
-    )
-    sampler.start()
+    readings, failures, ended, stop = [before], [0], [], threading.Event()
 
-    def lines():
-        for line in process.stdout:
-            if log:
-                log.write(line)
-            yield line
+    def sample():
+        watch(lambda: read_memory(arguments), stop, arguments.sample_seconds, readings, failures)
+        ended.append(True)
 
-    measured = interval(lines())
-    status = process.wait()
-    stop.set()
-    sampler.join()
-    if log:
-        log.close()
+    sampler = threading.Thread(target=sample, daemon=True)
+    with contextlib.ExitStack() as cleanup:
+        log = cleanup.enter_context(open(f"{arguments.log_prefix}{number}.log", "w")) if arguments.log_prefix else None
+        # Output that is not text is kept as replacement characters: it is not a reason to stop measuring.
+        process = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1, env=environment
+        )
+
+        def end():
+            # Whatever ended the measurement, nothing of it is left running.
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            stop.set()
+            if sampler.is_alive():
+                sampler.join()
+
+        cleanup.callback(end)
+        sampler.start()
+
+        def lines():
+            for line in process.stdout:
+                if log:
+                    log.write(line)
+                yield line
+
+        measured = interval(lines())
+        status = process.wait()
     result = {
         "run": number,
         "exit": status,
         "memory_before_mib": round(before / 1048576),
         "peak_memory_mib": round((max(readings) - before) / 1048576),
         "memory_readings": len(readings) - 1,
-        "memory_readings_failed": failures[0],
+        # A watcher that did not come to its end did not read to the end either.
+        "memory_readings_failed": failures[0] + (0 if ended else 1),
     }
     if measured:
         wall, video = measured
@@ -142,41 +171,80 @@ def run_once(arguments, number):
     return result
 
 
+def exact(value):
+    """A recorded number as the fraction its decimal form names."""
+    return fractions.Fraction(str(value))
+
+
 def spread(values):
-    """The median of `values` and their range over it: the noise floor."""
-    median = statistics.median(values)
-    return median, round((max(values) - min(values)) / median, 5) if median else 0.0
+    """The median of `values` and their range over it, the noise floor, both exact.
+
+    The floor is None when the median is zero and the values differ: there is
+    no saying how large the difference is beside nothing.
+    """
+    values = sorted(exact(value) for value in values)
+    median, width = statistics.median(values), values[-1] - values[0]
+    if median == 0:
+        return median, None if width else fractions.Fraction(0)
+    return median, width / median
 
 
 def summarise(runs):
-    """The median frame rate and memory of `runs` with the noise floor of each, or why there is none."""
+    """The median frame rate and memory of `runs` with the noise floor of each, as exact fractions, or why there is none."""
+    if not runs:
+        return {"error": "there are no runs"}
     if any(run["exit"] != 0 for run in runs):
         return {"error": "a run failed"}
     if any("fps" not in run for run in runs):
         return {"error": "a run printed fewer than two progress records"}
     if any(run.get("memory_readings_failed") for run in runs):
         return {"error": "a GPU memory reading failed"}
+    if not all(math.isfinite(run["fps"]) and run["fps"] > 0 for run in runs):
+        return {"error": "a run's frame rate is not a positive number"}
+    if not all(math.isfinite(run["peak_memory_mib"]) and run["peak_memory_mib"] >= 0 for run in runs):
+        return {"error": "a run's GPU memory is not a number"}
     rate, rate_floor = spread([run["fps"] for run in runs])
     memory, memory_floor = spread([run["peak_memory_mib"] for run in runs])
-    return {"fps": round(rate, 3), "noise_floor": rate_floor, "peak_memory_mib": round(memory), "memory_noise_floor": memory_floor}
+    if memory_floor is None:
+        return {"error": "the runs' GPU memory has a median of zero and is not the same in each"}
+    return {"fps": rate, "noise_floor": rate_floor, "peak_memory_mib": memory, "memory_noise_floor": memory_floor}
+
+
+def shown(result):
+    """A summary as it is printed and written: numbers, not fractions."""
+    return {name: value if name == "error" else float(value) for name, value in result.items()}
 
 
 def compare(base, head):
-    """Why `head` is outside the budget set by `base`, one line for each reason. Empty when it is within."""
-    reasons = []
+    """Why `head` is outside the budget set by `base`, one line for each reason. Empty when it is within.
+
+    Both are results as `measure` writes them. Only their runs are read.
+    """
+    reasons, summaries = [], {}
     for name, results in (("base", base), ("head", head)):
-        if "error" in results["result"]:
-            reasons.append(f"the {name} has no result: {results['result']['error']}")
+        summaries[name] = summarise(results["runs"])
+        if "error" in summaries[name]:
+            reasons.append(f"the {name} has no result: {summaries[name]['error']}")
     if reasons:
         return reasons
-    base, head = base["result"], head["result"]
+    base, head = summaries["base"], summaries["head"]
     allowed = max(TOLERANCE, base["noise_floor"], head["noise_floor"])
     if head["fps"] < base["fps"] * (1 - allowed):
-        reasons.append(f"frame rate {head['fps']} is more than {allowed:.2%} below the base's {base['fps']}")
+        reasons.append(f"frame rate {float(head['fps']):g} is more than {float(allowed):.2%} below the base's {float(base['fps']):g}")
     allowed = max(TOLERANCE, base["memory_noise_floor"], head["memory_noise_floor"])
     if head["peak_memory_mib"] > base["peak_memory_mib"] * (1 + allowed):
-        reasons.append(f"peak GPU memory {head['peak_memory_mib']} MiB is more than {allowed:.2%} above the base's {base['peak_memory_mib']} MiB")
+        reasons.append(
+            f"peak GPU memory {float(head['peak_memory_mib']):g} MiB is more than {float(allowed):.2%} above the base's {float(base['peak_memory_mib']):g} MiB"
+        )
     return reasons
+
+
+def positive(text):
+    """A command-line number that is finite and above zero."""
+    value = float(text)
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"{text} is not a positive number")
+    return value
 
 
 def main():
@@ -187,8 +255,8 @@ def main():
     source.add_argument("--vram-file", help="a sysfs counter of device memory in use, in bytes")
     source.add_argument("--nvidia-gpu", help="the index nvidia-smi knows the GPU by")
     measure.add_argument("--runs", type=int, default=3)
-    measure.add_argument("--source-fps", type=float, required=True, help="the recording's frame rate")
-    measure.add_argument("--sample-seconds", type=float, default=1.0, help="how often GPU memory is read while the command runs")
+    measure.add_argument("--source-fps", type=positive, required=True, help="the recording's frame rate")
+    measure.add_argument("--sample-seconds", type=positive, default=1.0, help="how often GPU memory is read while the command runs")
     measure.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="set in the command's environment; {run} and {pid} as in the command")
     measure.add_argument("--log-prefix", help="write each run's output to PREFIX<run>.log")
     measure.add_argument("--output", help="write the results here as JSON")
@@ -206,15 +274,16 @@ def main():
             print("within the budget")
         return 1 if reasons else 0
     arguments.command = arguments.command[1:] if arguments.command[:1] == ["--"] else arguments.command
-    if not arguments.command or arguments.runs < 1 or arguments.sample_seconds <= 0:
-        parser.error("measure needs a command after --, at least one run and a positive --sample-seconds")
+    # A wait takes no more seconds than this, and that is years.
+    if not arguments.command or arguments.runs < 1 or arguments.sample_seconds > threading.TIMEOUT_MAX:
+        parser.error("measure needs a command after --, at least one run and a --sample-seconds a wait can take")
     if any("=" not in item for item in arguments.env):
         parser.error("--env takes NAME=VALUE")
     runs = []
     for number in range(1, arguments.runs + 1):
         runs.append(run_once(arguments, number))
         print(json.dumps(runs[-1]), flush=True)
-    results = {"command": arguments.command, "source_fps": arguments.source_fps, "runs": runs, "result": summarise(runs)}
+    results = {"command": arguments.command, "source_fps": arguments.source_fps, "runs": runs, "result": shown(summarise(runs))}
     print(json.dumps(results["result"]))
     if arguments.output:
         with open(arguments.output, "w") as handle:

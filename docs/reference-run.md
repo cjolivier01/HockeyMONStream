@@ -40,15 +40,17 @@ and opens the others for their headers.
 | Rink-mask input | `_hockeymon/rink-mask-input/624b2cf8…17c90/` | The stitched frame the rink mask was made from. Without it NVIDIA makes the mask again before Program starts, and the one it made on an RTX 3060 Ti was not byte for byte this one |
 | Camera file | `_hockeymon/hstream-ui/play_tracker_config_ae4a655e-….yaml` | The play-tracker settings `config.yaml` names |
 
-Three kinds of file in `_hockeymon/` are not in the list:
+One file belongs to the calibration and is not in the list:
+`_hockeymon/stitching_generation_id`. A copy of the game has to have it.
+Without it the applications give the calibration another identity than the
+token above, and the saved rink mask, which names that token, is refused.
+It cannot be hashed, because beside the token it records each artifact's inode
+and times as a fast path: it differs from copy to copy, and the applications
+rewrite it when they first open one. Its token is the one above, and its last
+line is `51ccd94c826d831d678118a2a764e8dc791d36550f1111f42ce33c15c6825f6a`.
 
-- `stitching_generation_id`. Beside the token it records each artifact's inode
-  and times as a fast path, so it differs from copy to copy and the
-  applications rewrite it when they first open one. Its token is the one
-  above, and its last line is
-  `51ccd94c826d831d678118a2a764e8dc791d36550f1111f42ce33c15c6825f6a`.
-- `manifest.json`, the game's inventory, which a run brings up to date.
-- Locks and journals.
+`manifest.json`, which is the game's inventory, and the locks and journals are
+not in the list either. A run writes them, and a copy needs none of them.
 
 A game is a directory under a games root. The chapters can be hard links. Each
 backend gets a copy of its own, since a run claims the game while it has it.
@@ -60,11 +62,13 @@ matches.
 
 ## Configuration
 
-The run's settings come from four places and no others:
+The run's settings come from four places:
 
-1. `configs/baseline.yaml` and the structural `configs/ds_hockey_app_config.yaml`
-   of the revision being measured;
-2. the game's `_hockeymon/config.yaml`;
+1. the configuration the application was built with: `configs/baseline.yaml`,
+   the structural `configs/ds_hockey_app_config.yaml`, and the files those
+   name, which here are the detector's `configs/config_infer_yolov8_hockey.yaml`
+   and, on NVIDIA, the installed SDK's tracker file;
+2. the game's `_hockeymon/config.yaml` and the camera file it names;
 3. `scripts/reference_run_user_config.yaml`, which is a user configuration
    with nothing in it. `HSTREAM_USER_CONFIG_SNAPSHOT` names it, so both
    applications read it in place of `~/.hstream/hstream.yaml` and
@@ -72,14 +76,22 @@ The run's settings come from four places and no others:
    whose account measures;
 4. the command line below.
 
-What the two applications make of those today, read from their output and
-from the archives they wrote:
+The measuring script keeps the caller's environment out of it. The command
+gets no `LD_LIBRARY_PATH` and no variable whose name begins with `HSTREAM_`,
+`HM_` or `GST_` but the four the command line sets. `HM_CONFIG_ROOT` is one
+of those it loses, so each application reads the configuration it was built
+with, a base as much as a head.
+
+What the two applications make of that today. The detector's engine, the
+memory profile, the bitrates and the frame counts are from their output and
+from the archives they wrote, and what is drawn is from a frame of each. The
+rest is from the configuration and the code that reads it:
 
 | | NVIDIA, on monster | AMD, on ripper |
 | --- | --- | --- |
 | Detector model | `hm_crowdhuman_yolov8_m_1984_736_epoch90-4b701af53e11cd79.onnx`, SHA-256 `4b701af53e11cd79dbdd011c3169aaed70dd0fb09a2a0d1da4a9e6c71028b01f` | The same |
 | Detector precision | FP32, a TensorRT engine for batch 2 | FP32, a MIGraphX program, cache entry `27aa9de6445596d25d1a5a9fe49b6e598429012525298002a11a9b2d555776fb` |
-| Memory profile | `runtime.gpu_memory_profile: auto` gives the standard profile on a 24 GB card. A card of 8 GB or less would get the low one: an FP16 detector at batch 1 and smaller pools | Not read. The stitch workspace is always the compact one |
+| Memory profile | `runtime.gpu_memory_profile: auto` gives the standard profile on a 24 GB card. A card of 8 GB or less gets the low one: an FP16 detector at batch 1 and smaller pools | Not read. The stitch workspace is the compact one, which is the baseline's `runtime.amd.compact_stitch_workspace` |
 | Object tracker | NvDCF, the SDK's `config_tracker_NvDCF_perf.yml` | `NativeTracker`, tuned by `runtime.amd.tracker` |
 | Archive video | HEVC Main, 8 bits, limited range, 29,505.5 kbit/s asked for, 3,608 or 3,609 frames | HEVC Main 10, 10 bits, full range, 29,372 kbit/s asked for, 3,597 frames |
 | Archive file | `program_4k_output-with-audio.mkv`, the working file that publication would turn into an MP4 | `program_4k_output.mp4` |
@@ -110,14 +122,15 @@ scripts/reference_run.py measure --runs 3 --source-fps 59.94 MEMORY \
   `/sys/class/drm/cardN/device/mem_info_vram_used`.
 - `CLI` is the `hstream-cli` that was built. The AMD one is started through
   the two private runtimes' `run` scripts, as
-  [AMD status and tests](amd-gpu.md) describes.
-- `SCRATCH` is on a local disk.
+  [AMD status and tests](amd-gpu.md) describes. Those set the library and
+  plugin paths the AMD application needs.
+- `SCRATCH` is a directory on a local disk that exists and is empty: a new one
+  for each measurement, the first run below included. The script writes its
+  logs there before it starts anything, and the AMD application refuses to
+  write over an archive that is already there.
 - `HSTREAM_UI_PARENT_PID` is what makes the NVIDIA application print progress
   records. It has to name the process that starts the application, which here
   is the measuring script.
-- `LD_LIBRARY_PATH`, `GST_PLUGIN_PATH`, `GST_PLUGIN_PATH_1_0`,
-  `HSTREAM_AMD_VA_RUNTIME` and `HSTREAM_AMD_MIGRAPHX_RUNTIME` are not set when
-  the script starts.
 
 Run it once before measuring. The first run on a host compiles the detector
 for that GPU, which takes minutes. On monster that run then stopped itself,
@@ -143,16 +156,23 @@ reads what it prints.
   the command starts and once a second while it runs, less the reading taken
   before it started. A reading that fails fails the measurement.
 - **The result** is the median of three runs, for frame rate and for memory.
-  Each has a **noise floor**: the range of the three over their median.
+  A run's frame rate is recorded to a thousandth and its memory to a MiB, and
+  the median is of those. Each has a **noise floor**: the range of the three
+  over their median.
 
 `scripts/reference_run.py compare BASE.json HEAD.json` holds a head to its
-base. The head may be slower by no more than the larger of 2% and the two
-frame-rate noise floors, and may use more GPU memory by no more than the
-larger of 2% and the two memory noise floors. It exits 1 otherwise. Base and
-head are measured back to back on one host, from one copy of the game.
+base, from the runs the two files record. The head may be slower by no more
+than the larger of 2% and the two frame-rate noise floors, and may use more
+GPU memory by no more than the larger of 2% and the two memory noise floors.
+A head exactly at a limit is within it. It exits 1 otherwise. Base and head
+are measured back to back on one host, from one copy of the game. Each is
+built in a checkout of its own: a built application reaches its configuration
+through links into its checkout, so two revisions built in turn in one
+checkout would both read the second's.
 
-`//scripts:reference_run_test` checks the arithmetic, the budget and the two
-files beside the script on made-up runs. It runs no pipeline.
+`//scripts:reference_run_test` checks the timing, the memory readings, the
+budget and the two files beside the script on made-up commands. It runs no
+pipeline.
 
 ## Results
 
@@ -186,6 +206,9 @@ differently with the same inputs.
 - GPU memory is the whole device's. The reading before the run is taken off,
   but a process that starts or stops using the GPU during a run moves the
   result.
+- The applications also read what the script leaves in the environment:
+  `HOME`, for the caches the detector is compiled into, and whatever else the
+  GPU runtimes consult.
 - Neither application writes the same bytes twice, so an archive's hash does
   not say whether two runs did the same work.
 - ripper's RTX 3060 Ti cannot run this. Its driver, 580.196.07, does not load
