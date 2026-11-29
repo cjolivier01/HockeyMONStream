@@ -66,6 +66,7 @@ stitching boundary.
   - `bazelisk run //src/libs/scoreboard:scoreboard_test`
 
 Notes:
+- `bazel-bin` is a symlink to the output tree of the last build, and a ROCm build has its own tree. Run a `bazel-bin/...` binary only after building it with the same configuration flags; on a host that builds both backends, a build with other flags repoints the symlink.
 - This repo assumes CUDA/DeepStream/OpenCV and other system headers are installed; see `WORKSPACE.bazel` for local_repository paths (e.g., DeepStream under `/opt/nvidia/deepstream/deepstream`).
 - Some DeepStream components have extra runtime shared-lib deps (e.g. tracker needs `libmosquitto1`).
 - Game directories default to `$HOME/Videos/<game_id>`. Override with `HM_GAME_DIR=/path/to/games_root` (game dir becomes `${HM_GAME_DIR}/<game_id>`).
