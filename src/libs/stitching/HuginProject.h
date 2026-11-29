@@ -34,6 +34,10 @@ class HuginProject {
   static std::optional<StitchSourceSizes> ReadSourceImageSizes(const std::filesystem::path& artifact_directory);
 
   static absl::Status CheckSavedRecordingGeometry(const std::filesystem::path& game, const YAML::Node& config);
+  static absl::Status CheckSavedRecordingGeometry(
+      const std::filesystem::path& game,
+      const YAML::Node& config,
+      const std::optional<StitchSourceSizes>& calibrated);
 
   class ArtifactLock {
    public:

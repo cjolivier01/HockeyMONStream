@@ -7,6 +7,10 @@
 #include <functional>
 #include <mutex>
 
+namespace YAML {
+class Node;
+}
+
 struct SavedStitchingStill {
   QImage image;
   QString name;
@@ -29,4 +33,4 @@ SavedStitchingStill ReadSavedStitchingStill(
     const std::function<bool()>& cancelled = {},
     const std::function<void()>& metadata_locked = {},
     const std::function<void()>& decoding = {},
-    bool inspect_recording_paths = true);
+    const std::function<bool(const YAML::Node&)>& geometry_matches = {});

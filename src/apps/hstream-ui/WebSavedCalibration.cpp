@@ -379,21 +379,14 @@ SavedStitchingStill read_still(
     const Request& request,
     const QString& generation,
     const QByteArray& settings,
-    const std::function<bool()>& cancelled) {
+    const std::function<bool()>& cancelled,
+    const std::function<bool(const YAML::Node&)>& geometry_matches) {
   require(!cancelled || !cancelled(), "Saved stitching preview cancelled");
   const auto directory = text(request.game.string());
   const auto revision = StitchingStillRevision(directory);
   std::mutex metadata_mutex;
   auto result = ReadSavedStitchingStill(
-      directory,
-      generation,
-      settings,
-      revision,
-      metadata_mutex,
-      cancelled,
-      {},
-      {},
-      /*inspect_recording_paths=*/false);
+      directory, generation, settings, revision, metadata_mutex, cancelled, {}, {}, geometry_matches);
   require(!cancelled || !cancelled(), "Saved stitching preview cancelled");
   return result;
 }
@@ -423,7 +416,8 @@ bool publish_still(
 QJsonObject ReadSavedCalibrationStill(
     const Request& request,
     QJsonArray& artifacts,
-    const std::function<bool()>& cancelled) {
+    const std::function<bool()>& cancelled,
+    const std::function<bool(const YAML::Node&)>& geometry_matches) {
   require(
       request.payload.value("config").isObject() &&
           request.payload.size() == (request.payload.contains("expected_generation") ? 2 : 1),
@@ -432,7 +426,7 @@ QJsonObject ReadSavedCalibrationStill(
       ? RequiredString(request.payload, "expected_generation", 1024 * 1024)
       : QString();
   const auto settings = QJsonDocument(request.payload.value("config").toObject()).toJson(QJsonDocument::Compact);
-  const auto still = read_still(request, generation, settings, cancelled);
+  const auto still = read_still(request, generation, settings, cancelled, geometry_matches);
   QJsonObject result{{"calibration_still_version", 1}, {"available", false}, {"retryable", still.retry}};
   if (still.image.isNull())
     return result;
@@ -459,7 +453,7 @@ QString ExportSavedCalibrationPreview(
     const Request& request,
     QJsonArray& artifacts,
     const std::function<bool()>& cancelled) {
-  const auto still = read_still(request, {}, {}, cancelled);
+  const auto still = read_still(request, {}, {}, cancelled, [](const YAML::Node&) { return true; });
   require(!still.image.isNull(), "Saved calibration image is unavailable or changing");
   require(
       !fs::is_symlink(fs::symlink_status(request.game / "_hockeymon/setup-preview.png")),
