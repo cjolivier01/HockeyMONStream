@@ -681,17 +681,21 @@ void CUDART_CB hold(cudaStream_t, cudaError_t, void* data) {
   std::_Exit(1);
 }
 
-// Whether a transform runs on the stream its session names. The stream is
+// Whether a transform waits for the stream its session names. The stream is
 // held by a callback, and the source's fill is queued behind it. A transform
-// issued on that stream is queued behind both, cannot finish while the stream
-// is held, and reads the source filled once it is let go. One issued anywhere
-// else finishes while the stream is still held.
+// that is ordered behind that stream's work cannot finish while the stream is
+// held, and reads the source filled once it is let go. One that is not
+// finishes while the stream is still held.
 //
-// The transform that is right cannot return early, however busy the GPU is,
-// so the case cannot fail one. To catch a wrong one it relies on a single
-// thing: a thread that has said it is about to call the transform does so
-// within the two seconds the stream stays held after that. A wrong transform
-// that started later would find the source filled.
+// What this observes is order and completion, not which stream the kernel ran
+// on. A transform that waited for the session's stream and then ran somewhere
+// else would pass, and would serve a caller the same.
+//
+// A transform that waits cannot return early, however busy the GPU is, so the
+// case cannot fail one. One that does not wait is caught when it gets through
+// its work within the two seconds the stream stays held after the calling
+// thread says it is about to call. Held up for longer, on its way into the
+// call, inside it or on the device, it would find the source filled and pass.
 //
 // Every wait is bounded, and one that runs out fails the case.
 bool transform_follows_its_stream() {
@@ -747,9 +751,9 @@ bool transform_follows_its_stream() {
     std::unique_lock<std::mutex> lock(gate.mutex);
     if (!gate.changed.wait_for(lock, patience, [&calling] { return calling; }))
       give_up("the thread that transforms did not start");
-    // The stream is held and the transform is being called. One that is not
-    // behind the stream has two seconds to come back, far more than the work
-    // takes.
+    // The stream is held and the transform is being called. One that does
+    // not wait for the stream has two seconds to come back, far more than the
+    // work takes.
     ran_ahead = gate.changed.wait_for(lock, std::chrono::seconds(2), [&returned] { return returned; });
     gate.open = true;
     gate.changed.notify_all();
@@ -982,7 +986,7 @@ int main(int argc, char** argv) {
     const unsigned unfinished = unfinished_reads(20);
     std::cout << "transform on a named stream: " << unfinished << " of 20 returns came before the work was done\n";
     require(unfinished == 0, "the transform returned before its work on a named stream was complete");
-    require(transform_follows_its_stream(), "the transform did not run on the stream its session names");
+    require(transform_follows_its_stream(), "the transform did not wait for the stream its session names");
     const unsigned copies = unfinished_copies(20);
     std::cout << "copy: " << copies << " of 20 returns came before the copy was done\n";
     require(copies == 0, "the copy returned before it was complete");

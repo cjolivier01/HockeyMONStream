@@ -30,7 +30,7 @@ unsigned long hm_dsbase_live_surfaces(void);
 //
 // The count is the process's. A creation on any thread takes a turn, so a
 // request left standing refuses whoever comes nth. A creation refused for its
-// arguments or its layout takes none.
+// arguments, its layout or its GPU takes none.
 //
 // Returns how many creations the request it replaces still had to wait for:
 // zero when its refusal has happened, or when there was none.

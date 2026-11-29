@@ -97,10 +97,11 @@ extern "C" int NvBufSurfaceCreate(NvBufSurface** surf, uint32_t batchSize, NvBuf
   hm::dsbase::SurfaceLayout layout{};
   if (!hm::dsbase::LayoutOf(params->colorFormat, params->width, params->height, &layout))
     return -1;
-  if (Refused())
-    return -1;
   const DeviceScope device(params->gpuId);
   if (!device.ok())
+    return -1;
+  // Only a creation that would otherwise go on to allocate takes a turn.
+  if (Refused())
     return -1;
   auto* surface = static_cast<NvBufSurface*>(std::calloc(1, sizeof(NvBufSurface)));
   Allocation allocation;

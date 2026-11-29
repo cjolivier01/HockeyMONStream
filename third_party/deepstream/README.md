@@ -40,7 +40,7 @@ pinned file or directory each applies to, and the `notice` that the first
 line of a patched copy becomes. `scripts/sync_deepstream_sources.py --apply`
 copies pinned directories and applies those patches with no fuzz, and
 `--verify` compares copies a build produced with what `--apply` would write.
-`--apply` writes only under its output directory, follows no link out of it
+`--apply` writes only under its output directory, through no link below it,
 and overwrites nothing. It patches in a scratch directory, and the copies
 reach the output only when every patch has applied: a request it refuses
 leaves the output as it was. It runs GNU `patch`, which a build host must
@@ -64,10 +64,11 @@ read what a rule's command does. `--verify` is for that: it looks at the
 result.
 
 `//scripts:deepstream_pin_test` runs the check, and
-`//scripts:sync_deepstream_sources_test` breaks a small pin 32 ways for the
-check, eight for the apply step and four for the verify step, and expects each
-to be named. It also checks that ten ways of writing outside the output or
-over something are refused, and that no refusal leaves a copy behind.
+`//scripts:sync_deepstream_sources_test` breaks a small pin in each way the
+check, the apply step and the verify step must refuse, and expects each to be
+named. It also asks the apply step to write outside its output, through a
+link or over something, and checks that each request is refused and that no
+refusal leaves a copy behind.
 
 ## Moving the pin
 

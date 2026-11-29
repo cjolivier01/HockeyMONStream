@@ -59,6 +59,14 @@ SHARED = "What it changes and why.\n\n" + diff(FIRST, FIRST.replace("return 1", 
 LOCAL = diff(SECOND, SECOND.replace("return 2", "return 20"), "second.c", "second.c")
 
 
+# In git's form, which GNU patch follows: first.c goes, and comes back as a link.
+AS_A_LINK = (
+    "diff --git a/first.c b/first.c\ndeleted file mode 100644\n"
+    + diff(FIRST, "", "a/first.c", "/dev/null")
+    + "diff --git a/first.c b/first.c\nnew file mode 120000\n--- /dev/null\n+++ b/first.c\n@@ -0,0 +1 @@\n+second.c\n\\ No newline at end of file\n"
+)
+
+
 def make(root):
     """A pin that passes."""
     directory = root / "third_party/deepstream"
@@ -318,6 +326,11 @@ APPLY_CASES = [
         lambda d: reshare(d, diff(FIRST, "", "a/first.c", "/dev/null")),
         "a patch removed lib/first.c",
     ),
+    (
+        "a patch that makes a copy a link to another",
+        lambda d: reshare(d, AS_A_LINK),
+        "a patch made lib/first.c something other than a file",
+    ),
 ]
 
 # What --verify must refuse, each done to copies a correct --apply wrote.
@@ -408,12 +421,23 @@ def file_for_a_directory(directory):
     (out / "blocked").write_text("not a directory\n")
 
 
+def link_within_the_output(directory):
+    """Second names for directories of the output, so that two paths that differ are one place."""
+    out = directory.parent.parent / "out"
+    (out / "lib").mkdir(parents=True)
+    (out / "alias").symlink_to("lib")
+    (out / "all/lib").mkdir(parents=True)
+    (out / "same").symlink_to("all/lib")
+
+
 REFUSED = [
     ("a copy named outside the output", None, ["--apply", "OUT", "--copy", "src/lib=../outside"], "must be relative paths that do not leave"),
     ("a copy named by an absolute path", None, ["--apply", "OUT", "--copy", "src/lib=/tmp/outside"], "must be relative paths that do not leave"),
     ("an output inside the pin", None, ["--apply", "PIN/out", "--copy", "src/lib=lib"], "contain one another"),
     ("the pin as the output", None, ["--apply", "PIN", "--copy", "src/lib=lib"], "contain one another"),
-    ("a directory under the output that links into the pin", link_into_pin, ["--apply", "OUT", "--copy", "src/lib=lib"], "a directory on the way links elsewhere"),
+    ("a directory under the output that links into the pin", link_into_pin, ["--apply", "OUT", "--copy", "src/lib=lib"], "is a link; copies are written through directories only"),
+    ("a copy below a file of another, through a link within the output", link_within_the_output, ["--apply", "OUT", "--copy", "src/lib=lib", "--copy", "includes=alias/first.c"], "is a link; copies are written through directories only"),
+    ("one file copied to one place twice, through a link within the output", link_within_the_output, ["--apply", "OUT", "--copy", "src=all", "--copy", "src/lib=same"], "is a link; copies are written through directories only"),
     ("a file under the output that links into the pin", file_in_the_way, ["--apply", "OUT", "--copy", "src/lib=lib"], "is already there"),
     ("a second copy that is refused", None, ["--apply", "OUT", "--copy", "src/lib=lib", "--copy", "includes=../outside"], "must be relative paths that do not leave"),
     ("a second copy through a file", file_for_a_directory, ["--apply", "OUT", "--copy", "src/lib=lib", "--copy", "includes=blocked/nested"], "it is not a directory"),

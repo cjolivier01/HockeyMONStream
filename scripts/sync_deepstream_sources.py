@@ -301,11 +301,16 @@ def check(directory, fields, entries):
 def check_destinations(output, relatives):
     """Stops unless every copy can go where it is meant to. Nothing is written.
 
-    Each copy must lie under the output once links are followed, so that a
-    directory there which links elsewhere is not written through. None may
-    exist already, so that nothing is written through a file that is a link.
-    Whatever exists on the way to one must be a directory, and no two may want
-    the same place or one a place below another.
+    No two copies may want the same place, or one a place below another.
+    Nothing between the output and a copy may be a link, so that the paths
+    compared for that are the places written, and none of them is outside the
+    output or written through to somewhere else. Whatever else is on the way
+    must be a directory, and no copy may exist already, so that nothing is
+    written through a file that is a link. The output itself may be reached
+    through links.
+
+    This is checked before anything is written. A directory someone else
+    changes while the step runs is not defended against.
     """
     out = os.path.realpath(output)
     wanted = set()
@@ -317,8 +322,11 @@ def check_destinations(output, relatives):
         copy = output / relative
         if any(parent in wanted for parent in relative.parents):
             sys.exit(f"{copy} would be written below another copy")
+        for parent in list(relative.parents)[:-1]:
+            if os.path.islink(output / parent):
+                sys.exit(f"{output / parent} is a link; copies are written through directories only")
         if os.path.commonpath([out, os.path.realpath(copy.parent)]) != out:
-            sys.exit(f"{copy} would be written outside {output}: a directory on the way links elsewhere")
+            sys.exit(f"{copy} would be written outside {output}")
         if os.path.lexists(copy):
             sys.exit(f"{copy} is already there; copies are written where nothing is")
         for parent in copy.parents:
@@ -387,10 +395,18 @@ def apply_changes(directory, entries, changes, output, copies):
             )
             if result.returncode != 0:
                 sys.exit(f"{name} does not apply to {target} without fuzz:\n{result.stdout}{result.stderr}")
-        # A patch changes the copies and nothing else: it adds no file and removes none.
-        left = {pathlib.PurePosixPath(file.relative_to(staged).as_posix()) for file in staged.rglob("*") if not file.is_dir()}
+        # A patch changes the copies and nothing else: it adds no file and
+        # removes none, and a copy stays a file of its own, not a link.
+        left = {
+            pathlib.PurePosixPath(file.relative_to(staged).as_posix())
+            for file in staged.rglob("*")
+            if file.is_symlink() or not file.is_dir()
+        }
         for relative in sorted(left ^ set(originals)):
             sys.exit(f"a patch {'added' if relative in left else 'removed'} {relative}; the manifest lists every copy")
+        for relative in originals:
+            if (staged / relative).is_symlink() or not (staged / relative).is_file():
+                sys.exit(f"a patch made {relative} something other than a file")
         changed = 0
         for relative, original in originals.items():
             data = (staged / relative).read_bytes()
