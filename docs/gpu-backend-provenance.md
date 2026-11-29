@@ -11,7 +11,7 @@ Licences those sources state today:
 - `IJG`: 6 files
 
 A licence is read from the first 4,000 characters of a file. It is an SPDX identifier, this
-repository's `LicenseRef-NvidiaProprietary` tag, a notice written out and known by the words it opens
+repository's `LicenseRef-NvidiaProprietary` tag, a notice written out in a comment and known by the words it opens
 with (MIT, Apache-2.0, BSD, LGPL, GPL, MPL), or a comment line `License: ...`.
 `none recognised` means none of those was found there. Such a file may still state a licence in other words.
 
