@@ -726,6 +726,14 @@ print('{"ready":true}')
         request = self.storage_request()
         write_json(self.registry / "retained-history.json", {"history": "unchanged"})
 
+        stale = str(uuid4())
+        game = self.root / "recordings/missing"
+        entry = {"game": str(game), "directory": str(game / "_hockeymon/workflows" / stale),
+                 "plan_digest": "a" * 64}
+        write_json(self.registry / "registry.json", {
+            "schema": 1, "workflows": {stale: entry}, "reservations": {},
+        })
+
         def check(root, *args):
             return ["stubby"] if Path(root) == self.registry else []
 
@@ -735,6 +743,9 @@ print('{"ready":true}')
         self.assertEqual(moved, repeated)
         self.assertEqual(moved["registry"], request["shared_registry"])
         self.assertIn("Created shared settings", message)
+        self.assertEqual(read_json(self.registry / ("unavailable-" + stale + ".json")), entry)
+        self.assertEqual(read_json(self.registry / "registry.json")["workflows"], {})
+        self.assertFalse(game.exists())
         self.assertEqual(setup.SetupStore(self.registry).read()["draft"], self.draft)
         self.assertEqual(
             read_json(self.registry / "retained-history.json"), {"history": "unchanged"}
@@ -826,40 +837,26 @@ print('{"ready":true}')
         ledger = {"schema": 1, "reservations": {}, "workflows": {workflow: entry}}
         path = self.registry / "registry.json"
         write_json(path, ledger)
-        # A missing legacy recording cannot prove release on its own.
-        with self.assertRaisesRegex(
-            WorkflowError, "different shared settings folder"
-        ) as problem:
-            execution.idle(self.registry)
-        self.assertIn(str(directory), str(problem.exception))
-        entry["ownership_pending"] = False
-        write_json(path, ledger)
-        execution.idle(self.registry)
+        # Historical rows alone do not keep this registry from being used.
+        for pending in (None, False, True):
+            if pending is not None:
+                entry["ownership_pending"] = pending
+            write_json(path, ledger)
+            self.assertEqual(execution.idle(self.registry), [workflow])
         del entry["ownership_pending"]
         write_json(path, ledger)
         game.mkdir(parents=True)
-        with self.assertRaisesRegex(WorkflowError, workflow):
-            execution.idle(self.registry)
+        self.assertEqual(execution.idle(self.registry), [workflow])
         self.assertEqual(read_json(path), ledger)
         self.assertFalse(directory.exists())
-        # An old release may still have a native claim even with no reservation.
+        # A recording claim stays with its game. Archiving a missing reference
+        # cannot clear it or publish anything on behalf of its former workflow.
         claim = game / "_hockeymon/game-operation.yaml"
         claim.parent.mkdir()
-        claim.touch()
-        with (
-            patch.object(Controller, "__init__", return_value=None),
-            patch.object(
-                Controller, "_native", return_value={"owner": {"id": workflow}}
-            ) as inspect,
-        ):
-            with self.assertRaisesRegex(WorkflowError, "old-game"):
-                execution.idle(self.registry)
-            inspect.return_value = {"owner": {"id": str(uuid4())}}
-            with self.assertRaisesRegex(WorkflowError, "different shared settings folder"):
-                execution.idle(self.registry)
-            entry["ownership_pending"] = False
-            write_json(path, ledger)
-            execution.idle(self.registry)
+        claim.write_text("retained")
+        with patch.object(Controller, "_native", side_effect=AssertionError("No game operation")):
+            self.assertEqual(execution.idle(self.registry), [workflow])
+        self.assertEqual(claim.read_text(), "retained")
         claim.unlink()
         directory.mkdir(parents=True, mode=0o700)
         state = {
@@ -876,8 +873,7 @@ print('{"ready":true}')
         (directory / "state.json").unlink()
         entry["ownership_pending"] = True
         write_json(path, ledger)
-        with self.assertRaisesRegex(WorkflowError, "old-game"):
-            execution.idle(self.registry)
+        self.assertEqual(execution.idle(self.registry), [workflow])
         entry["ownership_pending"] = False
         write_json(path, ledger)
         execution.idle(self.registry)
@@ -922,8 +918,7 @@ print('{"ready":true}')
         archive.mkdir()
         recording = directory.parents[2]
         recording.rename(archive / "renamed")
-        with self.assertRaisesRegex(WorkflowError, "different shared settings folder"):
-            execution.idle(self.registry)
+        self.assertEqual(execution.idle(self.registry), [workflow])
         (archive / "renamed").rename(recording)
         original.rmdir()
         unrelated = self.root / "recordings/unrelated"
@@ -935,29 +930,13 @@ print('{"ready":true}')
         owner["released"] = True
         write_json(directory / "owner.json", owner)
         execution.idle(self.registry)
-        # A partial copy can contain both a released journal and a live claim.
-        from hstream_workflow.controller import Controller
-
         claim = recording / "_hockeymon/game-operation.yaml"
-        claim.touch()
-        with (
-            patch.object(Controller, "__init__", return_value=None),
-            patch.object(
-                Controller, "_native", return_value={"owner": {"id": workflow}}
-            ) as inspect,
-        ):
-            with self.assertRaisesRegex(WorkflowError, "corrected-name still has"):
-                execution.idle(self.registry)
-            inspect.assert_called_once_with(
-                self.registry, "inspect", {"game": str(recording)}
-            )
-            inspect.return_value = {"owner": {"id": str(uuid4())}}
-            execution.idle(self.registry)
-        claim.unlink()
+        claim.write_text("retained")
+        self.assertEqual(execution.idle(self.registry), [workflow])
+        self.assertEqual(claim.read_text(), "retained")
         state["nodes"]["render"]["state"] = "failed"
         write_json(directory / "state.json", state)
-        with self.assertRaisesRegex(WorkflowError, workflow):
-            execution.idle(self.registry)
+        self.assertEqual(execution.idle(self.registry), [workflow])
         self.assertEqual(read_json(self.registry / "registry.json"), ledger)
         self.assertFalse(original.exists())
 

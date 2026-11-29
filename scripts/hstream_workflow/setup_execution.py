@@ -932,74 +932,27 @@ def sibling_workflows(parent, roots, workflows):
     return result
 
 
-def moved_workflow_released(game, workflow, entry, candidates, check_claim):
-    from .graph import SUCCESS
-
-    verified = False
-    for directory in candidates:
-        if directory == Path(entry["directory"]):
-            continue
-        # A copied failure could predate a retry. Successful stages cannot be
-        # retried, so only an entirely successful, released run proves retirement.
-        try:
-            owner = read_json(directory / "owner.json")
-            state = read_json(directory / "state.json")
-            plan = read_json(directory / "plan.json")
-            if not (
-                owner.get("workflow_id")
-                == state.get("workflow_id")
-                == plan.get("workflow_id")
-                == workflow
-                and owner.get("game") == str(game)
-                and owner.get("released") is True
-                and state.get("plan_digest") == digest(plan) == entry["plan_digest"]
-                and state.get("nodes")
-                and set(state["nodes"]) == {stage["id"] for stage in plan["stages"]}
-                and all(node["state"] in SUCCESS for node in state["nodes"].values())
-            ):
-                return False
-        except (OSError, WorkflowError, KeyError, TypeError, AttributeError):
-            return False
-        check_claim(directory.parents[2], workflow, directory)
-        verified = True
-    return verified
-
-
-def idle(root):
-    from .controller import Controller
+def idle(root, *, workflow=None, ledger=None):
+    """Check for live work. Return missing histories to retire under the registry lock."""
     from .graph import TERMINAL
     from .state import Registry
 
-    ledger = Registry(root).read()
+    if ledger is None:
+        ledger = Registry(root).read()
+    workflows = ledger["workflows"]
+    reservations = ledger["reservations"].values()
+    if workflow is not None:
+        workflows = {workflow: workflows[workflow]}
+        reservations = [row for row in reservations if row["workflow_id"] == workflow]
     require(
-        not ledger["reservations"],
+        not reservations,
         "Wait for running experiments and cleanup before applying cluster changes",
     )
-    claims = {}
+    missing = []
     siblings = {}
     roots = None
-    controller = None
 
-    def check_claim(game, workflow, directory):
-        nonlocal controller
-        if game not in claims:
-            try:
-                (game / "_hockeymon/game-operation.yaml").lstat()
-            except FileNotFoundError:
-                claims[game] = None
-            else:
-                if controller is None:
-                    controller = Controller(root)
-                claims[game] = controller._native(root, "inspect", {"game": str(game)})[
-                    "owner"
-                ]
-        require(
-            claims[game] is None or claims[game]["id"] != workflow,
-            f"{game.name} still has a recording claim for workflow {workflow}. "
-            f"Use Review ownership for that recording, or restore {directory} to resume its controller.",
-        )
-
-    for workflow, entry in ledger["workflows"].items():
+    for workflow, entry in workflows.items():
         game = Path(entry["game"])
         directory = Path(entry["directory"])
         busy = f"Workflow {workflow} still owns or is waiting for {game.name}. Finish or stop it before applying cluster changes."
@@ -1011,18 +964,8 @@ def idle(root):
             require(owner["released"] is True, busy)
             continue
 
-        outstanding = entry.get("ownership_pending")
-        recover = (
-            f"Cluster setup could not verify workflow {workflow} for {game.name}. "
-            f"If that recording moved, restore its workflow folder at {directory} so the controller can check it. "
-            "To leave this registry in place, choose a different shared settings folder under Advanced on the Connect step."
-        )
-        require(
-            outstanding is None or type(outstanding) is bool,
-            "Invalid indexed workflow ownership",
-        )
-        released = outstanding is False
-        if not released:
+        candidates = {directory}
+        if entry.get("ownership_pending") is not False:
             if roots is None:
                 config = root / "config.json"
                 roots = (
@@ -1031,32 +974,28 @@ def idle(root):
                     else (SetupStore(root).read()["draft"] or {}).get("game_roots", [])
                 )
             if game.parent not in siblings:
-                siblings[game.parent] = sibling_workflows(
-                    game.parent, roots, ledger["workflows"]
-                )
-            released = moved_workflow_released(
-                game,
-                workflow,
-                entry,
-                siblings[game.parent].get(workflow, []),
-                check_claim,
-            )
-        # Old registries kept ownership only inside the recording. Consult any
-        # surviving work and the actual claim without changing either.
-        try:
-            state = read_json(directory / "state.json")
-        except FileNotFoundError:
-            pass
-        else:
+                siblings[game.parent] = sibling_workflows(game.parent, roots, workflows)
+            candidates.update(siblings[game.parent].get(workflow, []))
+        for candidate in candidates:
+            if candidate != directory:
+                try:
+                    owner = read_json(candidate / "owner.json")
+                except FileNotFoundError:
+                    pass
+                else:
+                    require(owner["workflow_id"] == workflow and owner["released"] is True, busy)
+            try:
+                state = read_json(candidate / "state.json")
+            except FileNotFoundError:
+                continue
             require(
                 state["workflow_id"] == workflow
                 and state["plan_digest"] == entry["plan_digest"]
-                and state["nodes"]
                 and all(node["state"] in TERMINAL for node in state["nodes"].values()),
-                recover,
+                busy,
             )
-        check_claim(game, workflow, directory)
-        require(released, recover)
+        missing.append(workflow)
+    return missing
 
 
 def require_current_setup(saved):
@@ -1087,10 +1026,11 @@ def activate_stopped(root):
     from .state import Registry
 
     directory, saved = generation(root)
+    registry = Registry(root)
     with (
         locked(root / "setup.lock"),
         locked(directory / "build.lock"),
-        Registry(root).lock(),
+        registry.lock(),
     ):
         saved = read_json(directory / "build.json")
         require_current_setup(saved)
@@ -1137,7 +1077,7 @@ def activate_stopped(root):
             or same_build,
             "The installed settings changed. Rebuild before applying.",
         )
-        idle(root)
+        missing = idle(root)
         # One activation verifies shared files once across equivalent aliases.
         # This cache lasts only for this operation; every worker still checks its pins.
         verified = set()
@@ -1175,6 +1115,7 @@ def activate_stopped(root):
             backup = root / ("config-before-" + previous + ".json")
             if not backup.exists():
                 write_json(backup, read_json(root / "config.json"), exclusive=True)
+        registry.archive_missing(missing)
         write_json(root / "config.json", configuration)
         write_json(
             root / "web-profiles.json",

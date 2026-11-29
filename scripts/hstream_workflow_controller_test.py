@@ -241,11 +241,23 @@ class ControllerTest(unittest.TestCase):
             "user_config_snapshot": {"schema": 1, "source_path": "", "values": {}},
             "settings_sha256": hashlib.sha256(b"game: {}\n").hexdigest(),
         }
+        stale = str(uuid4())
+        stale_entry = {"kind": "program-render", "submitted_ns": 1, "game": str(self.game),
+                       "directory": str(state / "workflows" / stale), "plan_digest": "a" * 64}
+        registry = self.controller.registry
+        with registry.lock():
+            ledger = registry.read()
+            ledger["workflows"][stale] = stale_entry
+            registry.write(ledger)
         with patch.object(
             program,
             "inspect_registry",
             return_value={"ready": True, "checks": [{"message": "Ready"}]},
         ):
+            self.assertIsNone(program.options(self.controller, self.game)["active"])
+            self.assertEqual(program.status(self.controller, self.game, None), {})
+            self.assertFalse(registry.history_path(stale).exists())
+            self.assertIn(stale, registry.read()["workflows"])
             with self.assertRaisesRegex(ValueError, "preview is unavailable"):
                 program.submit(self.controller, self.game, {**request, "watch": True})
             request.update(
@@ -257,6 +269,10 @@ class ControllerTest(unittest.TestCase):
             inputs = read_json(directory / "plan.json")["stages"][0]["inputs"]
             self.assertEqual(inputs["gpu_memory_profile"], "low")
             self.assertEqual(inputs["output_work_dir"], request["output_work_dir"])
+            self.assertEqual(read_json(registry.history_path(stale)), stale_entry)
+            self.assertNotIn(stale, registry.read()["workflows"])
+            with self.assertRaisesRegex(WorkflowError, "was archived"):
+                program.status(self.controller, self.game, stale)
             self.assertEqual(result["workflow_id"], request["id"])
             self.assertEqual(
                 program.status(Controller(self.registry), self.game, None), result
@@ -276,6 +292,31 @@ class ControllerTest(unittest.TestCase):
                 program.submit(self.controller, self.game, request)
         self.controller.cancel(request["id"])
         self.assertTrue(self.wait(request["id"])["owner_released"])
+
+    def test_unavailable_history_is_retained_and_cannot_run_after_restore(self):
+        from hstream_workflow import setup_execution
+
+        plan, registry = self.plan, self.controller.registry
+        workflow = plan["workflow_id"]
+        self.controller.register(plan, self.game, defer_admission=True)
+        directory, entry = registry.lookup(workflow)
+        moved = self.root / "offline"
+        directory.rename(moved)
+        with registry.lock():
+            self.assertEqual(setup_execution.idle(self.registry), [workflow])
+            registry.archive_missing([workflow])
+        self.assertEqual(read_json(registry.history_path(workflow)), entry)
+        self.assertFalse(directory.exists())
+        moved.rename(directory)
+        self.assertEqual(self.controller.tick_all(), [])
+        with self.assertRaisesRegex(WorkflowError, "was archived"):
+            self.controller.register(plan, self.game)
+        with self.assertRaisesRegex(WorkflowError, "was archived"):
+            self.controller.tick(workflow)
+        with self.assertRaisesRegex(WorkflowError, "unregistered"):
+            registry.reserve(workflow, "test", str(uuid4()), "cpu", self.profile, "a" * 64)
+        self.assertFalse((self.game / "_hockeymon/test-owner.json").exists())
+        self.assertEqual(registry.read()["reservations"], {})
 
     def test_parallel_children_finish_after_controller_recreation(self):
         for stage in self.plan["stages"]:

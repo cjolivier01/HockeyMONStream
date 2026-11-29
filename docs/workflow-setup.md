@@ -93,16 +93,17 @@ independent setup instead of migrating the old registry. Missing old experiment
 history cannot prevent this recovery. Unfinished qualification tests still need
 cleanup, and the destination still needs its own successful tests and activation.
 
-Cluster setup uses the selected recording for its sample. The cluster-wide activity
-check also covers work admitted for other recordings. Setup continues automatically
-past missing historical files when it can verify release, there are no
-reservations, and no surviving stage or recording claim indicates ongoing work.
-For older registries, the controller records the ownership state the next time it
-sees the run. If an old recording has been renamed, setup can match a successful,
-released run in a sibling recording by its workflow ID and original plan digest.
-If the old recording disappeared before its release could be verified, the
-Connect step also lets you choose a separate shared settings folder and leave
-the previous registry in place.
+Cluster setup uses the selected recording for its sample. When cluster settings
+change, open reservations and unfinished workflows still protect running and
+queued work. An old registry entry whose recording history disappeared does
+not require restoring the recording or choosing another settings folder. Setup
+can recognize a renamed sibling with an unfinished workflow. When only a stale
+reference remains, applying settings saves the reference as
+`unavailable-<workflow-id>.json` in the same registry and takes it off the
+controller's schedule. Restoring the old folder later cannot restart the job.
+The recording, its ownership claim and any outputs stay in place. If that
+recording itself is locked, use **Review ownership** on it. Normal Program
+submission also handles unavailable older jobs for the selected recording.
 
 `make deploy` installs the native programs (the desktop package uses
 `/opt/hstream/bin`). After deployment, **Prepare computers** repairs stale

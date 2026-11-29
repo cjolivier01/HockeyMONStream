@@ -38,10 +38,39 @@ class Registry:
     def write(self, value):
         write_json(self.root / "registry.json", value)
 
+    def history_path(self, workflow_id):
+        return self.root / ("unavailable-" + uuid_value(workflow_id, "workflow ID") + ".json")
+
+    def archive_missing(self, workflows, ledger=None):
+        """Call under the registry lock. Preserve each reference before retiring it."""
+        if not workflows:
+            return
+        if ledger is None:
+            ledger = self.read()
+        for workflow in workflows:
+            require(
+                not any(row["workflow_id"] == workflow for row in ledger["reservations"].values()),
+                "A workflow with reserved capacity cannot be archived",
+            )
+            entry = ledger["workflows"].pop(workflow)
+            # The active row remains authoritative if interrupted before the final
+            # atomic write. Repeating the operation preserves its current contents.
+            write_json(self.history_path(workflow), entry)
+        self.write(ledger)
+
+    def require_available(self, workflow_id):
+        require(
+            not self.history_path(workflow_id).exists(),
+            f"Workflow {workflow_id} was archived because its recording history was unavailable. "
+            "Submit a new job to process this recording.",
+        )
+
     def lookup(self, workflow_id):
         uuid_value(workflow_id, "workflow ID")
         with self.lock():
             entry = self.read()["workflows"].get(workflow_id)
+            if entry is None:
+                self.require_available(workflow_id)
         require(entry is not None, "Unknown workflow")
         directory = private_directory(entry["directory"])
         require(

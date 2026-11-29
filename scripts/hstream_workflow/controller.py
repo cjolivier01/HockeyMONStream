@@ -133,6 +133,7 @@ class Controller:
                     absent = (
                         workflow_id
                         and workflow_id not in self.registry.read()["workflows"]
+                        and not self.registry.history_path(workflow_id).exists()
                     )
             except (OSError, ValueError):
                 absent = False
@@ -203,24 +204,15 @@ class Controller:
                 )
                 self._index_owner(ledger, existing, read_json(directory / "owner.json"))
             else:
+                self.registry.require_available(workflow_id)
                 if plan["kind"] == "program-render":
-                    previous = max(
-                        (
-                            row
-                            for row in ledger["workflows"].values()
-                            if row.get("kind") == "program-render"
-                            and row["game"] == str(game)
-                        ),
-                        key=lambda row: row["submitted_ns"],
-                        default=None,
+                    from .program import latest
+
+                    _, owner = latest(self, game, ledger, retire_missing=True)
+                    require(
+                        owner is None or owner["released"],
+                        "A Program job already owns this game. Open its job status.",
                     )
-                    if previous:
-                        require(
-                            read_json(Path(previous["directory"]) / "owner.json")[
-                                "released"
-                            ],
-                            "A Program job already owns this game. Open its job status.",
-                        )
                 require(
                     digest(load_config(self.registry.root)) == digest(self.config),
                     "Cluster settings changed before admission. Reload the profiles and try again.",

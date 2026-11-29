@@ -9,14 +9,42 @@ from .schema import require, uuid_value
 from .setup import inspect_registry
 
 
-def latest(controller, game):
-    with controller.registry.lock():
-        jobs = [
-            (entry["submitted_ns"], key)
-            for key, entry in controller.registry.read()["workflows"].items()
-            if entry.get("kind") == "program-render" and entry["game"] == str(game)
-        ]
-    return max(jobs)[1] if jobs else None
+def latest(controller, game, ledger, *, retire_missing=False):
+    """Find the newest available Program run while holding the registry lock."""
+    from .setup_execution import idle
+
+    jobs = sorted(
+        ((entry["submitted_ns"], key, entry)
+         for key, entry in ledger["workflows"].items()
+         if entry.get("kind") == "program-render" and entry["game"] == str(game)),
+        reverse=True,
+    )
+    missing = []
+    current_owner = None
+    claim_checked = False
+    selected = (None, None)
+    for _, key, entry in jobs:
+        try:
+            owner = read_json(Path(entry["directory"]) / "owner.json")
+        except FileNotFoundError:
+            if not claim_checked:
+                if (game / "_hockeymon/game-operation.yaml").exists():
+                    current_owner = controller._native(controller.registry.root, "inspect", {"game": str(game)})["owner"]
+                claim_checked = True
+            require(
+                current_owner is None or current_owner["id"] != key,
+                f"This recording still belongs to Program job {key}. Use Review ownership for this recording.",
+            )
+            if idle(controller.registry.root, workflow=key, ledger=ledger):
+                missing.append(key)
+                continue
+            # The recording came back while it was being checked.
+            owner = read_json(Path(entry["directory"]) / "owner.json")
+        selected = key, owner
+        break
+    if retire_missing:
+        controller.registry.archive_missing(missing, ledger)
+    return selected
 
 
 def options(controller, game):
@@ -41,8 +69,9 @@ def options(controller, game):
         choices,
         "Prepare your computers with the updated HStream installation to enable Program jobs.",
     )
-    previous = latest(controller, game)
-    active = controller.status(previous) if previous else {}
+    with controller.registry.lock():
+        previous, owner = latest(controller, game, controller.registry.read())
+    active = controller.status(previous) if owner and not owner["released"] else {}
     return {
         "profiles": choices,
         "active": active if active and not active["owner_released"] else None,
@@ -111,23 +140,31 @@ def submit(controller, game, request):
 
 def status(controller, game, workflow):
     game = validate_game(controller.config, game)
-    if not workflow:
+    implicit = not workflow
+    if implicit:
         # Only new Program entries carry this field. Look up once on opening
         # the monitor, then poll the exact workflow, even after a profile edit.
-        workflow = latest(controller, game)
+        with controller.registry.lock():
+            workflow, owner = latest(controller, game, controller.registry.read())
         if not workflow:
             return {}
     else:
         uuid_value(workflow, "Program job ID")
         with controller.registry.lock():
             if workflow not in controller.registry.read()["workflows"]:
+                controller.registry.require_available(workflow)
                 return {"absent": True}
     directory, entry = controller.registry.lookup(workflow)
     require(
         entry["game"] == str(game) and entry.get("kind") == "program-render",
         "Wrong Program job",
     )
-    result = controller.status(workflow)
+    try:
+        result = controller.status(workflow)
+    except FileNotFoundError:
+        if implicit and owner["released"]:
+            return {}
+        raise
     node = result["nodes"][0]
     attempts = node["attempts"]
     if node["state"] != "running" or not attempts or result["cancellation_pending"]:
