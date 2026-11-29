@@ -114,15 +114,16 @@ def main():
 
     def measure(*arguments, **how):
         arguments = list(arguments)
-        if "--" in arguments and "--vram-file" in arguments and arguments[-2] == "-c":
-            # A command of the test's own, whose memory is read from a file: it stays for one reading.
-            before = arguments.index("--")
+        before = arguments.index("--") if "--" in arguments else len(arguments)
+        if "--vram-file" in arguments[:before] and "-c" in arguments[before:]:
+            # A command of the test's own, whose memory is read from a file: it stays for one reading. Its
+            # source is what follows -c, whatever arguments of its own come after.
             if "--log-prefix" not in arguments[:before]:
                 arguments[before:before] = ["--log-prefix", tempfile.mkdtemp(dir=prefixes.name) + "/run-"]
                 before += 2
             prefix = arguments[arguments.index("--log-prefix") + 1]
             arguments[before:before] = ["--env", f"READINGS={prefix}{{run}}.memory"]
-            arguments[-1] += WAITS
+            arguments[arguments.index("-c", before) + 1] += WAITS
         return subprocess.run([sys.executable, str(SCRIPT), "measure", *arguments], capture_output=True, text=True, timeout=300, **how)
 
     # Nothing the script starts beside its own flow may fail unseen.
@@ -373,8 +374,10 @@ def main():
         (scratch / "bin").mkdir()
         (scratch / "bin" / "nvidia-smi").write_text(NVIDIA_SMI)
         (scratch / "bin" / "nvidia-smi").chmod(0o755)
-        # The command stays until memory has been read three times: before it, as it starts and once more.
-        thrice = "\nwhile int(open(os.environ['COUNTER']).read() or 0) < 3: time.sleep(0.01)"
+        # The command stays until memory has been asked for four times: before it, and three times since. The
+        # stand-in counts a reading as it begins, and readings follow one another, so the two that came
+        # before the fourth are finished by then, whether they gave a number or failed.
+        thrice = "\nwhile int(open(os.environ['COUNTER']).read() or 0) < 4: time.sleep(0.01)"
         nvidia = ["--runs", "1", "--source-fps", "60", "--sample-seconds", "0.05", "--nvidia-gpu", "7", "--env", f"COUNTER={scratch}/counter"]
         nvidia += ["--", sys.executable, "-c", TWO_RECORDS + thrice]
         for name, second, later, error, wanted in (

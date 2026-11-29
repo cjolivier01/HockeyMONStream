@@ -957,8 +957,9 @@ the budgets below.
 - Three runs. The median is the result, for frame rate and for memory. Each
   has a noise floor: the range of the three over their median.
 - Base and head are run back to back on the same host, each built in a
-  checkout of its own, with no user configuration and none of the caller's
-  environment.
+  checkout of its own, with no user configuration, and with only the eight
+  variables of the caller's environment that `docs/reference-run.md` lists
+  and the ones the run sets.
 
 Budgets:
 
