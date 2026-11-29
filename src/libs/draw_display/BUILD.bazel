@@ -292,8 +292,6 @@ cc_test(
 
 cc_library(
     name = "player_overlays",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayerOverlays.cpp"],
     hdrs = ["PlayerOverlays.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -309,8 +307,6 @@ cc_library(
 
 cc_binary(
     name = "player_overlays_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayerOverlaysTest.cpp"],
     deps = [
         ":player_overlays",

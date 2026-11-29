@@ -627,6 +627,16 @@ the pool's format for each caps and colorimetry, which are the same on both
 backends for everything an element uses. `surface_layout_test` holds the AMD
 rules to the values recorded from DeepStream 9.2 on an RTX 3060 Ti.
 
+The first-party libraries that use the batch metadata and nothing else of the
+SDK build on this for both backends: `decoded_frame_sequence_meta`,
+`stitching_frame_pair_meta`, `detection_snapshot_meta`, `preview_overlay_meta`
+and `track_color_meta` in `src/libs/common`, `player_analytics:frame_meta`,
+`stitching:stitched_output_generation_meta`, and above them
+`draw_display:player_overlays` and, in `src/apps/apps-common`,
+`preview_overlay_scene_data` and `preview_capture_receipt`. They name the SDK
+as `//src/libs/dsbase:deepstream`. Their tests run on AMD against this
+library, as they run on NVIDIA against the SDK's.
+
 ## Application work still required
 
 | Boundary | Current implementation | Remaining AMD work |
