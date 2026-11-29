@@ -82,6 +82,7 @@ int Child(char** argv) {
     query.cache_root = Value("TEST_CACHE_ROOT");
     query.os_version = "test";
     query.gstreamer_core = GstreamerCore();
+    query.library_path = Value("LD_LIBRARY_PATH");
     query.loaded.gstva = Loaded("libgstva-1.0.so.0", Value("TEST_INSTALLED_GSTVA"));
     query.loaded.migraphx_api = Value("TEST_MIGRAPHX_API");
     query.loaded.migraphx_core = Loaded(kCore, Value("TEST_INSTALLED_CORE"));
@@ -292,6 +293,43 @@ void TestProcess(const std::string& executable, const fs::path& root) {
           {"HOME=" + (root / "home").string(), "XDG_CACHE_HOME=" + (root / "xdg").string()},
           2);
   Check(report["library"] == (xdg / "lib").string(), "XDG_CACHE_HOME must win over HOME");
+
+  // A runtime outside the cache, started through its own `run` script with no
+  // variable naming it. It is usable and already in effect, so it is kept
+  // instead of being swapped for the cached one.
+  report =
+      Run(executable,
+          root,
+          "--process",
+          {"HOME=" + (root / "home").string(), "LD_LIBRARY_PATH=" + library, "GST_PLUGIN_PATH_1_0=" + plugins},
+          1);
+  Check(report["library"] == library && report["plugins"] == plugins, "a launcher's runtime was replaced");
+  Check(report["notes"].empty(), "a runtime in effect needs no explanation");
+
+  // One built for another GStreamer core, in effect the same way. The cached
+  // runtime replaces it.
+  const auto outdated = root / "outdated";
+  Write(outdated / "lib/libgstva-1.0.so.0", "library");
+  Write(outdated / "plugins/libgstva.so", "plugin");
+  Write(outdated / "build-info.txt", "GStreamer core: 0.0.0\n");
+  const auto outdated_library = (outdated / "lib").string();
+  report = Run(
+      executable, root, "--process", {"HOME=" + (root / "home").string(), "LD_LIBRARY_PATH=" + outdated_library}, 2);
+  Check(
+      report["library"] == (cached / "lib").string() + ":" + outdated_library,
+      "a stale runtime in effect was not replaced by the cached one");
+  // With nothing to replace it, startup stops and says why.
+  report =
+      Run(executable,
+          root,
+          "--process",
+          {"XDG_CACHE_HOME=" + empty.string(), "LD_LIBRARY_PATH=" + outdated_library},
+          1,
+          false);
+  Check(
+      report["error"].find("cannot be used") != std::string::npos && report["error"].find("0.0.0") != std::string::npos,
+      "a stale runtime in effect must be named with its mismatch");
+  Check(report["library"] == outdated_library, "a failed selection must not change the process");
 }
 
 // A program that links both libraries: what the loader mapped is the answer.
@@ -309,13 +347,12 @@ void TestLinked(const std::string& executable, const fs::path& root) {
   Write(sdk / "lib/libmigraphx_c.so.3", "api");
   Write(sdk / "lib/migraphx/lib" / kCore, kSdkCoreContent);
   gchar* digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, kSdkCoreContent, -1);
+  const std::string build_info = "SDK: " + sdk.string() + "\nSDK core: " + (sdk / "lib/migraphx/lib" / kCore).string() +
+      "\nSDK core SHA256: " + digest + "\n";
+  g_free(digest);
   const auto core = cache / "migraphx-core-r1";
   Write(core / "lib" / kCore, "private core");
-  Write(
-      core / "build-info.txt",
-      "SDK: " + sdk.string() + "\nSDK core: " + (sdk / "lib/migraphx/lib" / kCore).string() +
-          "\nSDK core SHA256: " + digest + "\n");
-  g_free(digest);
+  Write(core / "build-info.txt", build_info);
   // The order the core's own launcher uses: private core, then the SDK's
   // MIGraphX libraries, then the SDK.
   const auto core_path =
@@ -368,6 +405,25 @@ void TestLinked(const std::string& executable, const fs::path& root) {
           2);
   Check(report["library"] == va_library + ":" + core_path, "an explicit core rejected its own launcher");
 
+  // A core outside the cache, started through its own launcher with no
+  // variable naming it. It is kept, not swapped for the cached one, and the
+  // VA runtime is added in front of it.
+  const auto custom = root / "custom-core";
+  Write(custom / "lib" / kCore, "private core");
+  Write(custom / "build-info.txt", build_info);
+  const auto custom_path =
+      (custom / "lib").string() + ":" + (sdk / "lib/migraphx/lib").string() + ":" + (sdk / "lib").string();
+  report = Run(executable, root, "--linked", with({gstva, api, mgx, "LD_LIBRARY_PATH=" + custom_path}), 2);
+  Check(report["library"] == va_library + ":" + custom_path, "a launcher's core was replaced by the cached one");
+  // With no cache at all it is still the core in use: nothing to change.
+  report =
+      Run(executable,
+          root,
+          "--linked",
+          {"TEST_CACHE_ROOT=" + (root / "no-cache").string(), api, mgx, "LD_LIBRARY_PATH=" + custom_path},
+          1);
+  Check(report["library"] == custom_path, "a launcher's core outside the cache must be left as given");
+
   // A program that does not load MIGraphX never gets a core.
   report = Run(executable, root, "--linked", with({gstva}), 2);
   Check(report["library"] == va_library, "a program without MIGraphX was given a core");
@@ -392,7 +448,7 @@ void TestLinked(const std::string& executable, const fs::path& root) {
           {"TEST_CACHE_ROOT=" + stale_cache.string(), api, mgx, "LD_LIBRARY_PATH=" + (stale / "lib").string()},
           1,
           false);
-  Check(report["error"].find("is not the SDK's") != std::string::npos, "a mapped stale core must stop startup");
+  Check(report["error"].find("cannot be used") != std::string::npos, "a mapped stale core must stop startup");
   Check(report["library"] == (stale / "lib").string(), "a failed selection must not change the process");
 
   // An explicit core for another SDK stops startup and names the variable.

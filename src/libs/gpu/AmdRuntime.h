@@ -46,41 +46,51 @@ struct AmdRuntimeQuery {
   std::string os_version;
   // The GStreamer core this process loaded, "major.minor.micro".
   std::string gstreamer_core;
+  // LD_LIBRARY_PATH. A library the program has not mapped yet is found through
+  // it later, when a plugin loads.
+  std::string library_path;
   AmdLoadedLibraries loaded;
 };
 
 struct AmdRuntimeSelection {
   // Empty when the installed GStreamer VA plugin is used unchanged.
   std::filesystem::path va;
-  // The loaded VA library is `va`'s own file, however it was reached.
-  bool va_loaded{false};
-  // The program has the VA library mapped at all.
-  bool va_linked{false};
+  // `va`'s library is the one in effect: the one the loader mapped, or for a
+  // program that has not mapped it yet, the first one LD_LIBRARY_PATH provides.
+  bool va_in_use{false};
   // Empty when the installed MIGraphX core is used unchanged.
   std::filesystem::path migraphx;
   // The SDK the private core was built against; its libraries follow the core.
   std::filesystem::path migraphx_sdk;
   // The loaded MIGraphX core is `migraphx`'s own file.
-  bool migraphx_loaded{false};
+  bool migraphx_in_use{false};
   // Why a private runtime was not selected, for the startup log. A missing VA
   // runtime is always explained. A missing MIGraphX core is explained only
   // when candidates exist and none is usable, because not every SDK needs one.
   std::vector<std::string> notes;
 };
 
-// An explicit prefix must be usable; an unusable one is an error, never a
-// silent fallback. Otherwise the highest recipe revision in the cache that
-// matches this system:
-//  - VA: gstva-<release>-r<N>, built for the running GStreamer core.
-//  - MIGraphX: migraphx-core-r<N>, containing the core library this process
-//    loads, built against the SDK the process loaded MIGraphX's API from, and
-//    recording the hash of the SDK core it was built from. That hash is checked
-//    against the core the SDK provides now, not against a recorded path: a
-//    path and a file name survive the SDK being replaced in place, or its
-//    symlink moving to another build, and a stale file can outlive both.
-// A program that does not load MIGraphX never gets a core. A program that has
-// already mapped a core which is neither the SDK's nor a usable private one is
-// an error: there is nothing valid to run with.
+// Each runtime is taken from the first of these that applies:
+//  1. The explicit prefix. It must be usable; an unusable one is an error,
+//     never a silent fallback.
+//  2. A private runtime that is already in effect, when it is usable. The
+//     caller started through its `run` script or exported its paths, and that
+//     choice is kept wherever the prefix is, in the cache or not.
+//  3. The highest recipe revision in the cache that is usable.
+// Usable means:
+//  - VA: built for the running GStreamer core. In the cache its name is
+//    gstva-<release>-r<N>.
+//  - MIGraphX: containing the core library this process loads, built against
+//    the SDK the process loaded MIGraphX's API from, and recording the hash of
+//    the SDK core it was built from. That hash is checked against the core the
+//    SDK provides now, not against a recorded path: a path and a file name
+//    survive the SDK being replaced in place, or its symlink moving to another
+//    build, and a stale file can outlive both. In the cache its name is
+//    migraphx-core-r<N>.
+// A program that does not load MIGraphX never gets a core. A private runtime
+// that is in effect, cannot be used and has nothing above to replace it is an
+// error: its library is mapped, or will be, so selecting nothing would not fall
+// back to the installed one.
 absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query);
 
 // Makes the selected runtimes the ones the loader and GStreamer choose: moves
@@ -88,7 +98,8 @@ absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query)
 // and re-executes the program once. Returns when nothing needs to change.
 // After the re-execution it checks the result and fails if a selected runtime
 // still lost, rather than letting the pipeline fail later for no stated reason.
-// On failure the environment is left as it was found.
+// On failure the environment is left as it was found, except that a
+// re-execution marker inherited from another process is always removed.
 absl::Status ApplyAmdRuntime(const AmdRuntimeSelection& selection, char** argv);
 
 // What this process loaded, from the dynamic loader's own list.

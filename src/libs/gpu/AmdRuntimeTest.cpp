@@ -157,16 +157,57 @@ void TestVa(const fs::path& root) {
   // What the loader mapped decides whether the runtime is already in use; a
   // copy from anywhere else means it is not, wherever the path lists it.
   auto linked = Query(cache);
-  found = Find(linked);
-  Check(!found.va_linked && !found.va_loaded, "A program that does not link the library has nothing loaded");
+  Check(!Find(linked).va_in_use, "A program with no VA library in reach is not using the runtime");
   linked.loaded.gstva = "/usr/lib/x86_64-linux-gnu/libgstva-1.0.so.0";
   found = Find(linked);
-  Check(found.va == tenth && found.va_linked && !found.va_loaded, "The installed library is not the runtime's");
+  Check(found.va == tenth && !found.va_in_use, "The installed library is not the runtime's");
   linked.loaded.gstva = tenth / "lib/libgstva-1.0.so.0";
-  found = Find(linked);
-  Check(found.va_linked && found.va_loaded, "The runtime's own library was not recognised as loaded");
+  Check(Find(linked).va_in_use, "The runtime's own library was not recognised as loaded");
+
+  // A usable runtime the caller already put in effect is kept. Starting
+  // through a launcher is a choice, so a newer one in the cache does not
+  // replace it.
   linked.loaded.gstva = first / "lib/libgstva-1.0.so.0";
-  Check(!Find(linked).va_loaded, "Another revision's library is not the selected runtime's");
+  found = Find(linked);
+  Check(found.va == first && found.va_in_use && found.notes.empty(), "A runtime already in effect was replaced");
+  // That holds for a prefix outside the cache, which discovery never finds.
+  const auto custom = VaRuntime(root / "custom", "gstva", "1.28.2");
+  auto launched = Query(root / "absent");
+  launched.loaded.gstva = custom / "lib/libgstva-1.0.so.0";
+  found = Find(launched);
+  Check(
+      found.va == custom && found.va_in_use && found.notes.empty(),
+      "A runtime started through its own launcher, outside the cache, was not kept");
+  // A program that has not mapped the library gets it from the search path
+  // when a plugin loads. The first directory that has one decides.
+  auto pending = Query(root / "absent");
+  pending.library_path = (root / "no-such-directory").string() + ":" + (custom / "lib").string();
+  found = Find(pending);
+  Check(found.va == custom && found.va_in_use, "A runtime leading the search path was not recognised");
+  Write(root / "plain/libgstva-1.0.so.0", "an unpatched copy");
+  pending.library_path = (root / "plain").string() + ":" + (custom / "lib").string();
+  Check(Find(pending).va.empty(), "A runtime behind another copy is not the one in effect");
+  pending.cache_root = cache;
+  found = Find(pending);
+  Check(found.va == tenth && !found.va_in_use, "Another copy leading the search path must not count as the runtime");
+
+  // A runtime in effect that cannot be used gives way to a usable one.
+  const auto outdated = VaRuntime(root / "outdated", "gstva", "1.24.2");
+  auto stale_launch = Query(cache);
+  stale_launch.loaded.gstva = outdated / "lib/libgstva-1.0.so.0";
+  found = Find(stale_launch);
+  Check(found.va == tenth && !found.va_in_use, "A stale runtime in effect was kept over a usable one");
+  stale_launch.explicit_va = custom.string();
+  Check(Find(stale_launch).va == custom, "An explicit runtime must replace a stale one in effect");
+  // With nothing to replace it, startup stops: its library is what is mapped,
+  // so selecting nothing would not fall back to the installed plugin.
+  stale_launch.explicit_va.clear();
+  stale_launch.cache_root = root / "absent";
+  const auto unusable = hm::gpu::FindAmdRuntime(stale_launch);
+  Check(
+      !unusable.ok() && unusable.status().message().find("cannot be used") != std::string::npos &&
+          unusable.status().message().find("was built for GStreamer 1.24.2, not 1.28.2") != std::string::npos,
+      "A stale runtime in effect with no replacement must stop startup and say why");
   // A runtime whose library is a symlink to a file kept elsewhere is still
   // that runtime's library, whichever of the two paths the loader reports.
   const auto shared = root / "shared/libgstva-1.0.so.0.2802.0";
@@ -176,9 +217,9 @@ void TestVa(const fs::path& root) {
   fs::create_symlink(shared, symlinked / "lib/libgstva-1.0.so.0");
   auto through = Query(root / "symlink-cache");
   through.loaded.gstva = symlinked / "lib/libgstva-1.0.so.0";
-  Check(Find(through).va_loaded, "A library reached through its symlink was not recognised");
+  Check(Find(through).va_in_use, "A library reached through its symlink was not recognised");
   through.loaded.gstva = shared;
-  Check(Find(through).va_loaded, "A library reported by its target path was not recognised");
+  Check(Find(through).va_in_use, "A library reported by its target path was not recognised");
 
   // An explicit prefix wins over the cache and is never second-guessed.
   const auto chosen = VaRuntime(root, "elsewhere", "1.28.2");
@@ -227,7 +268,7 @@ void TestMigraphx(const fs::path& root) {
   const auto first = Core(cache, "migraphx-core-r1", kCore, sdk);
   found = Find(query);
   Check(
-      found.migraphx == first && found.migraphx_sdk == sdk.root && !found.migraphx_loaded,
+      found.migraphx == first && found.migraphx_sdk == sdk.root && !found.migraphx_in_use,
       "The matching core and its SDK were not selected");
   const auto second = Core(cache, "migraphx-core-r2", kCore, sdk);
   Check(Find(query).migraphx == second, "The highest core revision was not selected");
@@ -261,10 +302,28 @@ void TestMigraphx(const fs::path& root) {
   auto launched = query;
   launched.loaded.migraphx_core = second / "lib" / kCore;
   found = Find(launched);
-  Check(found.migraphx == second && found.migraphx_loaded, "A core loaded through its launcher was not recognised");
+  Check(found.migraphx == second && found.migraphx_in_use, "A core loaded through its launcher was not recognised");
   launched.explicit_migraphx = second.string();
   found = Find(launched);
-  Check(found.migraphx == second && found.migraphx_loaded, "An explicit core rejected its own launcher");
+  Check(found.migraphx == second && found.migraphx_in_use, "An explicit core rejected its own launcher");
+  // An older usable core the caller started through is kept: the launcher was
+  // a choice. An explicit prefix still overrides it.
+  launched.explicit_migraphx.clear();
+  launched.loaded.migraphx_core = first / "lib" / kCore;
+  found = Find(launched);
+  Check(found.migraphx == first && found.migraphx_in_use, "A core already in effect was replaced");
+  launched.explicit_migraphx = second.string();
+  found = Find(launched);
+  Check(found.migraphx == second && !found.migraphx_in_use, "An explicit core must override the one in effect");
+  // A core outside the cache, which discovery never finds, started through
+  // its own launcher.
+  const auto custom = Core(root / "custom-core", "core", kCore, sdk);
+  auto elsewhere = Query(root / "absent", sdk);
+  elsewhere.loaded.migraphx_core = custom / "lib" / kCore;
+  found = Find(elsewhere);
+  Check(
+      found.migraphx == custom && found.migraphx_sdk == sdk.root && found.migraphx_in_use && !Noted(found, "MIGraphX"),
+      "A core started through its own launcher, outside the cache, was not kept");
 
   // A process whose API library comes from another SDK gets none of these.
   auto moved = Query(cache, other);
@@ -309,9 +368,14 @@ void TestMigraphx(const fs::path& root) {
   stale_launch.loaded.migraphx_core = second / "lib" / kCore;
   auto mapped = hm::gpu::FindAmdRuntime(stale_launch);
   Check(
-      !mapped.ok() && mapped.status().message().find("is not the SDK's") != std::string::npos &&
+      !mapped.ok() && mapped.status().message().find(second.string() + ", cannot be used") != std::string::npos &&
           mapped.status().message().find("is not the one it was built from") != std::string::npos,
       "A rejected core that is already mapped must stop startup and say why");
+  // A usable core in the cache replaces it instead.
+  const auto rebuilt = Core(cache, "migraphx-core-r5", kCore, sdk, "a different build of the same version");
+  found = Find(stale_launch);
+  Check(found.migraphx == rebuilt && !found.migraphx_in_use, "A stale core in effect was kept over a usable one");
+  fs::remove_all(rebuilt);
 
   fs::remove(sdk.core);
   Check(Noted(Find(query), "cannot be read"), "A core whose SDK library is gone must be rejected");
@@ -345,7 +409,7 @@ void TestMigraphx(const fs::path& root) {
   auto flat_query = Query(root / "flat-cache", flat_sdk);
   Check(Find(flat_query).migraphx == flat_core, "A core beside the API library was not matched");
   flat_query.loaded.migraphx_core = flat_core / "lib" / kCore;
-  Check(Find(flat_query).migraphx_loaded, "A launcher-loaded core must find the SDK's core beside the API library");
+  Check(Find(flat_query).migraphx_in_use, "A launcher-loaded core must find the SDK's core beside the API library");
 
   // A core from before the SDK library was recorded cannot be verified.
   const auto fresh = MakeSdk(root / "rocm-fresh");

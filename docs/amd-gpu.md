@@ -260,12 +260,17 @@ scripts/build_amd_gstreamer.sh /tmp/hstream-private-gstva 8
 ```
 
 `hstream-cli` selects this runtime itself; it needs no launcher.
-`gpu/AmdRuntime` looks first at `HSTREAM_AMD_VA_RUNTIME`, then for the highest
-`gstva-<release>-r<N>` under `${XDG_CACHE_HOME:-$HOME/.cache}/hstream` that was
-built for the running GStreamer core. That is where
-`make private-amd-gstreamer` puts it. A prefix anywhere else, such as the
-`/tmp/hstream-private-gstva` above, is not discovered: name it in
-`HSTREAM_AMD_VA_RUNTIME` or launch through its `run`.
+`gpu/AmdRuntime` takes the first of these:
+
+1. the prefix named in `HSTREAM_AMD_VA_RUNTIME`;
+2. a usable private runtime that is already in effect, because the program was
+   started through its `run` or its paths were exported;
+3. the highest `gstva-<release>-r<N>` under
+   `${XDG_CACHE_HOME:-$HOME/.cache}/hstream` that was built for the running
+   GStreamer core. That is where `make private-amd-gstreamer` puts it.
+
+A prefix anywhere else, such as the `/tmp/hstream-private-gstva` above, is not
+discovered: name it in `HSTREAM_AMD_VA_RUNTIME` or launch through its `run`.
 
 The CLI moves the runtime to the front of `LD_LIBRARY_PATH` and of the plugin
 path GStreamer reads, and re-executes once, because the dynamic loader and the
@@ -275,11 +280,12 @@ being listed: an earlier directory with its own copy wins otherwise. The plugin
 directory must lead, since plugins of one name are taken in path order.
 GStreamer reads `GST_PLUGIN_PATH_1_0` when it is set, even to nothing, and
 `GST_PLUGIN_PATH` only otherwise; the CLI follows the same rule and carries a
-legacy value into the versioned variable. A caller that already launched
-through `run` is left alone. After the re-execution the CLI checks the result
-and stops with exit code 78 if the runtime still lost. The private MIGraphX
-core described under MIGraphX and Mesa library isolation is selected in the
-same pass.
+legacy value into the versioned variable. A runtime that is already in effect
+is kept as it is, wherever its prefix is: starting through `run` is a choice,
+and a newer runtime in the cache does not replace it. After the re-execution
+the CLI checks the result and stops with exit code 78 if the runtime still
+lost. The private MIGraphX core described under MIGraphX and Mesa library
+isolation is selected in the same pass.
 
 An explicit prefix that is unusable fails startup with exit code 78; it never
 falls back to the cache or the system. A cached runtime built for another
@@ -288,6 +294,12 @@ nothing usable remains, the CLI names the newest one it rejected and why, says
 it is using the installed plugin, and goes on. On Ubuntu 26.04 that plugin
 offers only tiled DMA-BUF layouts, so the readers then fail with
 `Cannot link VA video reader`.
+
+A runtime that is in effect but unusable, for example one built before a
+distribution upgrade whose paths are still exported, gives way to a usable one
+from the cache. With none, startup fails with exit code 78 and names the
+mismatch. Its library is the one the process maps, so going on would not fall
+back to the installed plugin.
 
 `hstream-ui` makes the same selection at startup. Its camera tabs decode
 through VA in the desktop's own process, and the CLI it starts inherits its
@@ -424,10 +436,11 @@ prefix; the recipe finds MIGraphX in an `extras-<major>` sibling the way
 `bazel/rocm_repository.bzl` does.
 
 `hstream-cli` selects that core at startup, in the same pass as the VA runtime.
-It takes `HSTREAM_AMD_MIGRAPHX_RUNTIME` when set, otherwise the highest
-`migraphx-core-r<N>` in the cache. A prefix with any other name, such as the
-`migraphx-6.4.1-local` above, needs the variable or its `run`. A core is usable
-only when all of these hold:
+It takes `HSTREAM_AMD_MIGRAPHX_RUNTIME` when set, then a usable core the process
+already loaded through that core's `run`, then the highest `migraphx-core-r<N>`
+in the cache. A prefix with any other name, such as the `migraphx-6.4.1-local`
+above, needs the variable or its `run`. A core is usable only when all of these
+hold:
 
 - it contains the core library this process loads;
 - it was built against the SDK the process loaded MIGraphX's API library from;
@@ -436,10 +449,12 @@ only when all of these hold:
   another build of the same version; the contents do not.
 
 A cached core that fails any of them is skipped, and named only when no usable
-one remains; an explicit one fails startup. The core and then the SDK's own
-library directories go first on `LD_LIBRARY_PATH`, in the order the `run`
-launcher uses. A core already loaded through its launcher is recognised as in
-use. A program that does not load MIGraphX never gets a core.
+one remains; an explicit one fails startup. So does a core that was loaded
+through its launcher and fails them, unless a usable one replaces it: that core
+is mapped, and going on would not fall back to the SDK's. The core and then the
+SDK's own library directories go first on `LD_LIBRARY_PATH`, in the order the
+`run` launcher uses. A usable core already loaded through its launcher is kept,
+in the cache or not. A program that does not load MIGraphX never gets a core.
 
 Not every SDK needs one. MIGraphX 2.19 built from source for ROCm 10.2 without
 its MLIR compiler embeds no LLVM, and the interop tests below pass on it with
