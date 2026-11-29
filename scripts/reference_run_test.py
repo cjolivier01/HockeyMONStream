@@ -5,11 +5,15 @@ Also what the two files beside the script must stay: a list of inputs that
 `sha256sum -c` can read from the game's directory, and a user configuration
 with no values in it.
 
-Nothing here depends on how long anything takes. Where the script's own timing
-would decide, the test puts fixed times in its place.
+Where the script's own timing would decide a result, the test puts fixed times
+or a clock of its own in its place. Most cases that start a real command go on
+when the command says or writes something, and not after a time. That does not
+make the test free of time: a host that stalls for long enough can fail a case
+with nothing wrong, and some of its waits have no limit of their own.
 """
 
 import argparse
+import itertools
 import json
 import os
 import pathlib
@@ -20,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 from fractions import Fraction
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -287,7 +292,7 @@ def main():
         expect("its memory, which did not change", (run["memory_before_mib"], run["peak_memory_mib"], run["memory_readings"] >= 1, run["memory_readings_failed"]), (1000, 0, True, 0))
 
         # Memory that misses the reading before by a single byte is below it, and the run has no result.
-        bytes_read = iter([104857600] + [104857599] * 1000)
+        bytes_read = itertools.chain([104857600], itertools.repeat(104857599))
         reading, reference_run.read_memory = reference_run.read_memory, lambda _arguments: next(bytes_read)
         try:
             run = reference_run.run_once(arguments(TWO_RECORDS), 1)
@@ -575,8 +580,8 @@ def main():
         expect("the threads left after it", [thread.name for thread in threading.enumerate() if thread is not threading.main_thread()], [])
 
         # A second request that arrives as the cleaning up begins, before its first step, does not stop it:
-        # the first request holds later ones back from inside its handler. The command here does not end
-        # when asked, so the cleaning up has to see its time out.
+        # the first request holds later ones back from inside its handler. The command is asked to end the
+        # moment it exists, so it may not yet ignore the request; the cleaning up runs to its end either way.
         del started[:]
         deferring, begun = reference_run.deferred_signals, []
 
@@ -669,9 +674,10 @@ def main():
                 reference_run.interval = timing
             expect(f"a command {name}, and what it started", ([gone(pid) for pid in started], (scratch / "asked").exists()), ([True, True], asked))
             expect(f"the threads left after a command {name}", [thread.name for thread in threading.enumerate() if thread is not threading.main_thread()], [])
-        # The time is the one that was asked for. Here the command does not end, and what it started would
-        # take two minutes to: with a third of a second, it is killed before it has finished. Two minutes, so
-        # that no pause of the host between the request and the kill lets it finish all the same.
+        # What is left when the time is up is killed and not waited for. Here the command does not end, and
+        # what it started would take two minutes to: with a third of a second, it is killed before it has
+        # finished. Two minutes, so that only a pause of the host that long, between the request and the
+        # kill, would let it finish all the same.
         unhurried = "import os, signal, time; signal.signal(signal.SIGTERM, lambda *_: (time.sleep(120), open(%r, 'w').close(), os._exit(0))); print('ready', flush=True); time.sleep(600)" % str(scratch / "unhurried")
         started = []
 
@@ -696,7 +702,8 @@ def main():
             reference_run.interval = timing
         expect("a command given a third of a second, and what it started", ([gone(pid) for pid in started], (scratch / "unhurried").exists()), ([True, True], False))
 
-        # What the command started is given the time too, when the command itself ends at once.
+        # What the command started is given the time too, when the command itself ends at once: a minute,
+        # for a process that needs half a second.
         slow = "import os, signal, time; signal.signal(signal.SIGTERM, lambda *_: (time.sleep(0.5), open(%r, 'w').close(), os._exit(0))); print('ready', flush=True); time.sleep(600)" % str(scratch / "finished")
         started = []
 
@@ -711,13 +718,78 @@ def main():
 
         reference_run.interval = interrupted_when_ready
         try:
-            reference_run.run_once(arguments(f"import os, subprocess, sys, time; other = subprocess.Popen([sys.executable, '-c', {slow!r}]); print(os.getpid(), other.pid, flush=True); time.sleep(600)"), 1)
+            reference_run.run_once(
+                arguments(f"import os, subprocess, sys, time; other = subprocess.Popen([sys.executable, '-c', {slow!r}]); print(os.getpid(), other.pid, flush=True); time.sleep(600)", grace_seconds=60.0),
+                1,
+            )
             failures.append("an interrupted measurement of a command with a slow child returned a result")
         except KeyboardInterrupt:
             pass
         finally:
             reference_run.interval = timing
         expect("a process the command started, given time to end", ([gone(pid) for pid in started], (scratch / "finished").exists()), ([True, True], True))
+
+        # How long that time is, on a clock of the test's. The script's own is put aside while a command that
+        # ignores the request is ended, and the stand-in moves one step each time the script waits: a 128th
+        # of a second for the times under two seconds, a quarter for the long one. The command is killed
+        # when the time asked for has passed on that clock and no step later, whether that is less than the
+        # 20 seconds the script has of its own or more, and whether or not it is a round number.
+        for asked, step in ((0.04, 1 / 128), (0.3, 1 / 128), (1.7, 1 / 128), (25.0, 1 / 4)):
+            passed = [0.0]
+
+            def waited(_seconds, step=step):
+                passed[0] += step
+
+            deaf = reference_run.Command([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(600)"], dict(os.environ), asked)
+            own, reference_run.time = reference_run.time, types.SimpleNamespace(monotonic=lambda: passed[0], sleep=waited)
+            try:
+                # It ignores the request from here on.
+                deaf.process.stdout.readline()
+                deaf.end()
+            finally:
+                reference_run.time = own
+                deaf.end()
+            expect(f"the time a command asked to end had with {asked} seconds asked for", (asked <= passed[0] < asked + step, gone(deaf.process.pid)), (True, True))
+
+        # The time comes from the command line: the one given, and 20 seconds when none is. A run is not
+        # started here; what it would be given is taken where the script hands it over.
+        handed = []
+
+        class Handed(Exception):
+            pass
+
+        def handed_over(given, _number):
+            handed.append(given.grace_seconds)
+            raise Handed
+
+        running, stopping, command_line = reference_run.run_once, reference_run.stop_on_signals, sys.argv
+        reference_run.run_once, reference_run.stop_on_signals = handed_over, lambda: None
+        try:
+            for extra in ([], ["--grace-seconds", "3"], ["--grace-seconds", "45.5"]):
+                sys.argv = [str(SCRIPT), "measure", *constant, *extra, "--", "true"]
+                try:
+                    reference_run.main()
+                    failures.append("the script went on without a run")
+                except Handed:
+                    pass
+        finally:
+            reference_run.run_once, reference_run.stop_on_signals, sys.argv = running, stopping, command_line
+        expect("the time a run is given from the command line", handed, [20.0, 3.0, 45.5])
+
+        # And a run starts its command with the time it was given.
+        with_time = []
+        starting = reference_run.Command.__init__
+
+        def started_with(self, command, environment, grace):
+            with_time.append(grace)
+            starting(self, command, environment, grace)
+
+        reference_run.Command.__init__ = started_with
+        try:
+            reference_run.run_once(arguments(TWO_RECORDS, grace_seconds=7.5), 1)
+        finally:
+            reference_run.Command.__init__ = starting
+        expect("the time a run's command is started with", with_time, [7.5])
 
         for name, extra in (
             ("no command", constant),
