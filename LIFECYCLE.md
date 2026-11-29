@@ -38,6 +38,18 @@ Managed runs have a private directory:
     playtracker-runtime/         # effective per-run tracker configuration
 ```
 
+For a quick look at the newest working directory, open
+`<output-root>/<game-id>/runs/latest/`. Each new admission updates this
+relative symlink through a private target in the adjacent
+`.hstream-run-browser/` directory. The link survives a failed run so you
+can inspect its logs. Successful cleanup removes the link if it still
+points to that workspace. Older retained directories remain available by
+their own names. Retrying an existing run leaves the selection alone.
+Existing histories gain the shortcut on their next new admission.
+HStream leaves an unrelated file, directory or symlink named `latest` in place.
+Processing and publication continue if the filesystem cannot update the shortcut.
+For commands and recovery, use the actual run ID, manifest or receipt.
+
 Only enabled file sinks produce videos. The normal Program sink is `ENCODE_FILE`;
 `ENCODE_PROGRAM_4K_FILE` and `ENCODE_STITCHED_FILE` select the other archives.
 Rendering alone does not create an archive.

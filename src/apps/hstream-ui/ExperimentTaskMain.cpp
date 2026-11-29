@@ -474,6 +474,7 @@ QJsonObject render_program(const Request& request, const std::string& owner_toke
   if (payload.value("watch").toBool())
     arguments << "--watch-program";
   run_process(path(exporter), arguments, path(request.root), env);
+  env.insert("HSTREAM_PROGRAM_LOG_ATTEMPT", text(request.run_id));
   run_process(path(script), {}, path(request.root), env);
   const auto result = program_publication(request.game, id.toStdString(), owner_token);
   require(!result.isEmpty(), "The Program archive did not return its completed publication receipt");

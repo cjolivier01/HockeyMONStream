@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-from .files import file_digest, read_json
+from .files import file_digest, private_directory, read_bytes, read_json, read_tail
 from .profiles import validate_game
 from .schema import require, uuid_value
 from .setup import inspect_registry
@@ -148,7 +148,82 @@ def submit(controller, game, request):
     return controller.register(plan, game, defer_admission=True)
 
 
-def status(controller, game, workflow):
+def _publication_record(path):
+    # Only older jobs need this native YAML locator. Current jobs can be viewed
+    # on controllers with the standard Python library alone.
+    contents = read_bytes(path, 64 * 1024)
+    try:
+        import yaml
+
+        # Preserve native scalar spellings, including date-like recording names.
+        document = yaml.load(contents, Loader=yaml.BaseLoader)
+    except ImportError:
+        return None
+    except (yaml.YAMLError, RecursionError):
+        return None
+    require(
+        isinstance(document, dict) and document.get("schema") == "1",
+        "Invalid Program publication",
+    )
+    return document
+
+
+def _runtime_log(root, game, workflow, only_attempt):
+    # New jobs write directly to this shared attempt, even with node-local scratch.
+    try:
+        data = read_tail(root / "pipeline.log", 64 * 1024, allow_append=True)
+    except FileNotFoundError:
+        receipt = _publication_record(
+            game / "_hockeymon" / ("hstream-job-" + workflow + ".yaml")
+        )
+        if not receipt or receipt.get("state") == "complete":
+            return None
+        require(
+            receipt["id"] == workflow
+            and receipt["game_id"] == game.name
+            and receipt["game_dir"] == str(game),
+            "Wrong Program publication",
+        )
+        work = Path(receipt["work"])
+        require(
+            work.is_absolute() and work.name == workflow,
+            "Invalid Program working directory",
+        )
+        info = private_directory(work).stat()
+        identity = receipt["work_identity"]
+        require(
+            info.st_ino == int(identity["inode"]) and identity["directory"] == "true",
+            "Program working directory changed",
+        )
+        if info.st_dev != int(identity["device"]):
+            # Device numbers are assigned by each host. An independently mounted
+            # shared scratch can prove its identity with its original run binding.
+            run = _publication_record(work / "run.yaml")
+            require(
+                run
+                and all(
+                    run.get(key) == receipt[key]
+                    for key in ("id", "game_id", "game_dir", "work", "work_identity")
+                ),
+                "Program run does not match its admission",
+            )
+        path = work / "pipeline.log"
+        if not only_attempt:
+            # The publication uses the workflow ID across retries. Only the
+            # attempt that actually started this pipeline may claim its output.
+            wrapper = read_tail(root / "task.log", 16 * 1024, allow_append=True)
+            if b"Encoding job; log: " + bytes(path) not in wrapper.splitlines():
+                return None
+        data = read_tail(
+            path,
+            64 * 1024,
+            allow_append=True,
+            parent_identity=(info.st_dev, info.st_ino),
+        )
+    return {"source": root.name, "text": data.decode("utf-8", errors="replace")}
+
+
+def status(controller, game, workflow, *, include_log=False):
     implicit = not workflow
     if not implicit:
         uuid_value(workflow, "Program job ID")
@@ -187,10 +262,24 @@ def status(controller, game, workflow):
         raise
     node = result["nodes"][0]
     attempts = node["attempts"]
-    if node["state"] != "running" or not attempts or result["cancellation_pending"]:
+    if not attempts:
         return result
-    attempt = attempts[-1]["id"]
+    attempt = uuid_value(attempts[-1]["id"], "Program render attempt")
     root = directory / "attempts" / attempt
+    if include_log:
+        try:
+            log = _runtime_log(root, game, workflow, len(attempts) == 1)
+            if log is not None:
+                result["runtime_log"] = log
+        except (OSError, ValueError, TypeError, KeyError):
+            # A missing or unreadable diagnostic never hides the job or its Stop action.
+            pass
+    if (
+        not result["watch"]
+        or node["state"] != "running"
+        or result["cancellation_pending"]
+    ):
+        return result
     # A viewer is advisory. It has no authority over task completion or publication.
     try:
         endpoint = read_json(root / "program-preview.json", 4096)

@@ -27,6 +27,28 @@ class ProgramJobDialog : public QDialog {
       QString gpu_memory_profile = {});
   ~ProgramJobDialog() override;
 
+  static QString savedWorkflow(const QString& game);
+  void monitor(const QString& workflow, std::function<void(const QJsonObject&)> changed);
+  void detach();
+  const QString& workflow() const {
+    return workflow_;
+  }
+  bool canCancel() const;
+  bool canWatch() const {
+    return active_ && !endpoint_.isEmpty();
+  }
+  bool active() const {
+    return active_;
+  }
+  void retryDiscovery() {
+    retry_discovery_ = true;
+  }
+  bool supportsRuntimeLog() const {
+    return include_log_;
+  }
+  void cancelJob();
+  void watch();
+
  private:
   using Reply = std::function<void(QJsonObject, QString)>;
   void call(QStringList arguments, Reply reply);
@@ -34,7 +56,6 @@ class ProgramJobDialog : public QDialog {
   bool configure(const QString& finish);
   void submit();
   void refresh();
-  void watch();
   void stopWatching();
   void showState(const QJsonObject& value);
   Action action_;
@@ -52,4 +73,12 @@ class ProgramJobDialog : public QDialog {
   QProcess* tunnel_{nullptr};
   QJsonObject endpoint_;
   int epoch_{0};
+  bool active_{false};
+  bool include_log_{false};
+  bool detached_{false};
+  bool retry_discovery_{false};
+  bool mutating_{false};
+  bool confirming_cancel_{false};
+  std::function<void()> pending_cancel_;
+  std::function<void(const QJsonObject&)> changed_;
 };

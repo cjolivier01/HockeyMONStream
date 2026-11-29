@@ -103,6 +103,19 @@ class FilesTest(unittest.TestCase):
         with self.assertRaises(WorkflowError):
             read_tail(pipe, 7)
 
+    def test_live_tail_accepts_appends_and_reads_one_bounded_snapshot(self):
+        original = os.read
+
+        def append(descriptor, count):
+            with self.path.open("ab") as out:
+                out.write(b" more")
+            return original(descriptor, count)
+
+        with patch("hstream_workflow.files.os.read", side_effect=append):
+            self.assertEqual(
+                read_tail(self.path, 100, allow_append=True), b"native evidence"
+            )
+
     def test_stopped_log_replacement_is_rejected(self):
         original = os.read
 

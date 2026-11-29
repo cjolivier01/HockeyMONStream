@@ -73,6 +73,11 @@ int main(int argc, char** argv) {
         pub::CompletePipeline(true, 0);
         return 0;
       }
+      if (mode == "--shared-log") {
+        require(fs::is_symlink(pub::EnvironmentWorkingDirectory() / "pipeline.log"), "compute scratch exposes the log");
+        std::cout << "HSTREAM_TEST_PIPELINE stdout" << std::endl;
+        std::cerr << "HSTREAM_TEST_PIPELINE stderr" << std::endl;
+      }
       produce(
           argv[2],
           argc > 3 && std::string(argv[3]) == "--broken-db",
@@ -103,6 +108,63 @@ int main(int argc, char** argv) {
           pub::CreateRun(game, game, "contained-work-run") == manifest,
           "in-game working directory admission remains idempotent");
     }
+    {
+      const auto game = base / "browse/game";
+      const auto root = base / "browse/work";
+      fs::create_directories(game);
+      const auto first = pub::CreateRun(game, root, "browse-first");
+      const auto latest = first.parent_path().parent_path() / "latest";
+      require(
+          fs::is_symlink(latest) && fs::read_symlink(latest).is_relative() &&
+              fs::equivalent(latest, first.parent_path()),
+          "latest browses the newly admitted workspace through a relative link");
+      require(
+          pub::RunJob(game, root, "browse-first", {"/bin/false"}) != 0 && fs::equivalent(latest, first.parent_path()),
+          "failed workspace stays available for browsing");
+      const auto older = pub::CreateRun(game, root, "browse-older");
+      const auto newer = pub::CreateRun(game, root, "browse-newer");
+      require(
+          pub::CreateRun(game, root / "changed-root", "browse-older") == older &&
+              fs::equivalent(latest, newer.parent_path()),
+          "reopening an older admission preserves its binding and the newest shortcut");
+      auto telemetry = command;
+      telemetry.push_back("--telemetry-only");
+      require(
+          pub::RunJob(game, root, "browse-older", telemetry, {}, true) == 0 &&
+              fs::equivalent(latest, newer.parent_path()),
+          "publishing an older workspace leaves the newer link alone");
+      require(
+          pub::RunJob(game, root, "browse-newer", telemetry, {}, true) == 0 && !fs::is_symlink(latest) &&
+              fs::exists(first),
+          "publication removes the exact shortcut and retains older failed work");
+      require(
+          pub::RunJob(game, root, "browse-older", {"/bin/false"}) == 0 && !fs::is_symlink(latest),
+          "a completed receipt retry does not recreate latest");
+
+      const auto replaced = pub::CreateRun(game, root, "browse-replaced");
+      const auto original_target = fs::read_symlink(latest);
+      fs::remove(latest);
+      fs::create_symlink(original_target, latest);
+      const auto other = pub::CreateRun(game, root, "browse-another");
+      require(
+          fs::equivalent(latest, replaced.parent_path()) && !fs::equivalent(latest, other.parent_path()),
+          "an unknown symlink with the same text survives another admission");
+      require(
+          pub::RunJob(game, root, "browse-replaced", telemetry, {}, true) == 0 && fs::is_symlink(latest) &&
+              fs::read_symlink(latest) == original_target,
+          "successful retirement preserves an unrelated replacement symlink");
+      fs::remove(latest);
+      std::ofstream(latest) << "keep";
+      require(
+          fs::exists(pub::CreateRun(game, root, "browse-file")) && fs::is_regular_file(latest) &&
+              fs::file_size(latest) == 4,
+          "a real file named latest is preserved without blocking admission");
+      fs::remove(latest);
+      fs::create_directory(latest);
+      std::ofstream(latest / "keep") << "keep";
+      require(fs::exists(pub::CreateRun(game, root, "browse-directory")) && fs::file_size(latest / "keep") == 4,
+              "a real directory named latest is preserved without blocking admission");
+    }
     const auto exercise = [&](const std::string& name,
                               const fs::path& work_root,
                               const char* interruption,
@@ -124,6 +186,9 @@ int main(int argc, char** argv) {
       require(pub::RunJob(game, work_root, id, command) == 0, "resume interrupted transaction");
       require(pub::RunJob(game, work_root, id, {"/bin/false"}) == 0, "completed retry must not encode again");
       require(!fs::exists(work_root / "game/runs" / id), "working run directory removed");
+      require(!fs::is_symlink(work_root / "game/runs/latest"), "completed cleanup leaves no dangling shortcut");
+      for (const auto& entry : fs::recursive_directory_iterator(work_root / "game"))
+        require(!entry.is_symlink(), "successful cleanup retires the shortcut's private link pins");
       require(
           count(game, ".mp4") == 3 && count(game, ".db") == 1 && count(game, ".json") == 3,
           "all outputs published once");
@@ -199,6 +264,26 @@ int main(int argc, char** argv) {
       std::cout << "Bind-mount regression skipped: unprivileged mount namespaces unavailable\n";
     }
     exercise("success", base / "work-success", nullptr);
+    {
+      const auto game = base / "shared-log/game";
+      const std::string workflow = "run-shared-log", attempt = "attempt-shared-log";
+      const auto attempt_dir = game / "_hockeymon/workflows" / workflow / "attempts" / attempt;
+      fs::create_directories(attempt_dir);
+      auto runner = command;
+      runner.push_back("--shared-log");
+      setenv("HSTREAM_PROGRAM_LOG_ATTEMPT", attempt.c_str(), 1);
+      require(pub::RunJob(game, base / "compute-scratch", workflow, runner) == 0, "publish a Program with shared log");
+      unsetenv("HSTREAM_PROGRAM_LOG_ATTEMPT");
+      require(!fs::exists(base / "compute-scratch/game/runs" / workflow), "shared log survives scratch retirement");
+      const auto log = attempt_dir / "pipeline.log";
+      require(fs::is_regular_file(fs::symlink_status(log)), "attempt owns the regular pipeline log");
+      std::ifstream input(log);
+      const std::string text((std::istreambuf_iterator<char>(input)), {});
+      require(
+          text.find("HSTREAM_TEST_PIPELINE stdout") != text.npos &&
+              text.find("HSTREAM_TEST_PIPELINE stderr") != text.npos,
+          "retained actual pipeline stdout and stderr");
+    }
     {
       const auto game = base / "telemetry-only/game";
       const auto root = game.parent_path() / "work";

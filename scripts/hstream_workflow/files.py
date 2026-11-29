@@ -36,7 +36,7 @@ def private_directory(path, create=False):
 
 
 @contextlib.contextmanager
-def _pinned_file(path):
+def _pinned_file(path, *, allow_append=False, parent_identity=None):
     """Traverse with openat and retain every ancestor through validation."""
     path = Path(path).absolute()
     require(".." not in path.parts, "Parent traversal is forbidden")
@@ -53,6 +53,12 @@ def _pinned_file(path):
             )
             directories.append((child, parent, part))
             parent = child
+        if parent_identity is not None:
+            info = os.fstat(parent)
+            require(
+                (info.st_dev, info.st_ino) == parent_identity,
+                "Workflow log directory changed",
+            )
         descriptor = os.open(
             path.name,
             os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
@@ -61,15 +67,23 @@ def _pinned_file(path):
         before = os.fstat(descriptor)
         require(stat.S_ISREG(before.st_mode), "Expected a regular workflow file")
         yield descriptor, before
-        require(
-            identity(before) == identity(os.fstat(descriptor)),
-            "Workflow file changed while reading",
-        )
-        require(
-            identity(before)
-            == identity(os.stat(path.name, dir_fd=parent, follow_symlinks=False)),
-            "Workflow file was replaced while reading",
-        )
+        if allow_append:
+            named = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            require(
+                (before.st_dev, before.st_ino) == (named.st_dev, named.st_ino)
+                and named.st_size >= before.st_size,
+                "Workflow log was replaced or truncated while reading",
+            )
+        else:
+            require(
+                identity(before) == identity(os.fstat(descriptor)),
+                "Workflow file changed while reading",
+            )
+            require(
+                identity(before)
+                == identity(os.stat(path.name, dir_fd=parent, follow_symlinks=False)),
+                "Workflow file was replaced while reading",
+            )
         for child, ancestor, name in directories[1:]:
             opened = os.fstat(child)
             current = os.stat(name, dir_fd=ancestor, follow_symlinks=False)
@@ -130,10 +144,13 @@ def read_json(path, maximum=MAX_PLAN_BYTES):
     return value
 
 
-def read_tail(path, maximum):
-    """Read a bounded tail of a stopped task's log with stable file identity."""
-    with _pinned_file(path) as (descriptor, before):
+def read_tail(path, maximum, *, allow_append=False, parent_identity=None):
+    """Read a bounded tail, optionally allowing a live producer to append."""
+    with _pinned_file(
+        path, allow_append=allow_append, parent_identity=parent_identity
+    ) as (descriptor, before):
         os.lseek(descriptor, max(0, before.st_size - maximum), os.SEEK_SET)
+        maximum = min(maximum, before.st_size)
         chunks, size = [], 0
         while size < maximum:
             chunk = os.read(descriptor, maximum - size)

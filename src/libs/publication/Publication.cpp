@@ -1,5 +1,6 @@
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/publication/Cleanup.h"
+#include "hstream/src/libs/publication/RunBrowseLink.h"
 
 #include <fcntl.h>
 #include <signal.h>
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -256,14 +258,15 @@ class Signals {
  private:
   struct sigaction old_int_{}, old_term_{};
 };
-int execute(const std::vector<std::string>& arguments, const fs::path& log = {}, int inherited_fd = -1) {
+int execute(
+    const std::vector<std::string>& arguments,
+    int inherited_fd = -1,
+    int log_fd = -1,
+    bool shared_log = false) {
   if (arguments.empty())
     fail("Missing child command");
   if (interrupted)
     fail("Job interrupted");
-  Fd output(log.empty() ? -1 : ::open(log.c_str(), O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600));
-  if (!log.empty())
-    check(output.value >= 0, "Cannot open job log");
   std::vector<char*> argv;
   for (const auto& argument : arguments)
     argv.push_back(const_cast<char*>(argument.c_str()));
@@ -278,7 +281,7 @@ int execute(const std::vector<std::string>& arguments, const fs::path& log = {},
       ::_exit(125);
     ::signal(SIGINT, SIG_DFL);
     ::signal(SIGTERM, SIG_DFL);
-    if (output.value >= 0 && (::dup2(output.value, STDOUT_FILENO) < 0 || ::dup2(output.value, STDERR_FILENO) < 0))
+    if (log_fd >= 0 && (::dup2(log_fd, STDOUT_FILENO) < 0 || ::dup2(log_fd, STDERR_FILENO) < 0))
       ::_exit(126);
     if (inherited_fd >= 0 && ::fcntl(inherited_fd, F_SETFD, 0) < 0)
       ::_exit(126);
@@ -290,9 +293,28 @@ int execute(const std::vector<std::string>& arguments, const fs::path& log = {},
   if (interrupted)
     ::kill(-pid, interrupted);
   int status = 0;
-  while (::waitpid(pid, &status, 0) < 0)
-    if (errno != EINTR)
+  off_t flushed = 0;
+  auto next_flush = std::chrono::steady_clock::now();
+  while (true) {
+    const auto waited = ::waitpid(pid, &status, shared_log ? WNOHANG : 0);
+    if (waited == pid)
+      break;
+    if (waited < 0) {
+      if (errno == EINTR)
+        continue;
       fail("Cannot wait for child process");
+    }
+    // NFS clients can buffer writes until close. Flush growing output here,
+    // outside the pipeline, without synchronous writes for each console fragment.
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= next_flush) {
+      const auto position = ::lseek(log_fd, 0, SEEK_CUR);
+      if (position > flushed && ::fdatasync(log_fd) == 0)
+        flushed = position;
+      next_flush = now + std::chrono::seconds(1);
+    }
+    ::usleep(100000);
+  }
   child_pid = 0;
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
@@ -423,6 +445,7 @@ void cleanup(YAML::Node& run, const Progress& progress, Fd& work_lock, std::vect
       remove(item["path"].as<std::string>(), item["identity"], true);
     remove(work, run["work_identity"]);
   }
+  UpdateRunBrowseLink(work, true);
   fault("after-cleanup");
   // A complete receipt is the controller's public outcome after a lost worker
   // reply. Keep the published journal resumable until registration succeeds.
@@ -526,6 +549,7 @@ static fs::path create_run(const fs::path& game, const fs::path& output_root, co
   run["outputs"] = YAML::Node(YAML::NodeType::Sequence);
   save(manifest, run);
   bind_admission(run);
+  UpdateRunBrowseLink(work, false);
   return manifest;
 }
 fs::path CreateRun(const fs::path& game, const fs::path& output_root, const std::string& id) {
@@ -970,7 +994,7 @@ std::vector<PublishedOutput> Finalize(const fs::path& manifest_or_receipt, const
           // The staging filename is private protocol data, not an extension.
           remux.insert(remux.end() - 1, {"-f", "mp4"});
           arguments.insert(arguments.end(), remux.begin(), remux.end());
-          if (execute(arguments, {}, source_fd.value) != 0)
+          if (execute(arguments, source_fd.value) != 0)
             fail("ffmpeg did not finish; working outputs retained");
           if (!matches(source, artifact["source_identity"], true))
             fail("Working video changed during remux");
@@ -1071,8 +1095,27 @@ int RunJob(
     ::setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
     ::setenv("HSTREAM_ARCHIVE_RUN_ID", id.c_str(), 1);
     ::setenv("HSTREAM_RUNTIME_CACHE_DIR", (work / "runtime").c_str(), 1);
-    message(progress, "Encoding job; log: " + (work / "pipeline.log").string());
-    const int code = execute(command, work / "pipeline.log");
+    const auto local_log = work / "pipeline.log";
+    auto log = local_log;
+    const char* attempt = ::getenv("HSTREAM_PROGRAM_LOG_ATTEMPT");
+    const bool shared_log = attempt && *attempt;
+    if (shared_log) {
+      ValidateRunId(attempt);
+      const auto root = game_storage::StatePath(fs::canonical(game), "workflows") / id / "attempts" / attempt;
+      if (fs::canonical(root) != root)
+        fail("Program log attempt directory was replaced");
+      log = root / "pipeline.log";
+    }
+    const int flags = O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | (shared_log ? O_EXCL : O_APPEND);
+    Fd output(::open(log.c_str(), flags, 0600));
+    check(output.value >= 0, "Cannot open job log " + log.string());
+    // Scratch cleanup records and removes links themselves, so the attempt
+    // keeps its sole regular log after successful publication retires work.
+    if (shared_log)
+      fs::create_symlink(log, local_log);
+    message(progress, "Encoding job; log: " + local_log.string());
+    const int code = execute(command, -1, output.value, shared_log);
+    output.close();
     run = load(manifest);
     fault("after-runner-exit");
     const int outcome = interrupted ? 128 + interrupted : code;

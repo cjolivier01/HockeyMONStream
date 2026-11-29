@@ -1,4 +1,5 @@
 #include "src/apps/hstream-ui/ProgramJobDialog.h"
+#include "src/apps/hstream-ui/HStreamWindow.h"
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
@@ -8,7 +9,10 @@
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QMessageBox>
+#include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QScrollBar>
 #include <cstdlib>
 #include <iostream>
 
@@ -51,7 +55,7 @@ int main(int argc, char** argv) {
   write(launcher, R"PY(#!/usr/bin/env python3
 import json,sys
 from pathlib import Path
-root = Path(__file__).parent
+root = Path(__file__).resolve().parent
 cmd = sys.argv[1]
 with (root/'calls').open('a') as log: print(cmd,file=log)
 if cmd == 'program-options':
@@ -64,6 +68,25 @@ elif cmd == 'program-submit':
     value=json.loads(Path(sys.argv[sys.argv.index('--request')+1]).read_text())
     (root/'submission').write_text(json.dumps(value))
     print(json.dumps({'workflow_id':value['id'],'epoch':1,'nodes':[{'state':'queued'}]}))
+elif cmd == 'program-status' and (root/'window-fixture').exists():
+    submission=json.loads((root/'submission').read_text())
+    assert Path(sys.argv[sys.argv.index('--game-dir')+1]) == root/'game'
+    assert sys.argv[sys.argv.index('--workflow')+1] == submission['id']
+    assert '--include-log' in sys.argv
+    watching = (root/'endpoint').exists()
+    cancelled = (root/'cancelled').exists()
+    value={'workflow_id':submission['id'], 'epoch':7, 'watch':True, 'owner_released':cancelled,
+           'nodes':[{'state':'cancelled' if cancelled else ('running' if watching else 'queued'),
+                     'attempts':[{'details':{'scheduler_id':'2481'}}]}],
+           'runtime_log':{'source':'attempt-one','text':(root/'processing-log').read_text()}}
+    if watching and not cancelled:
+        value['preview']={'host':'fixture-compute','port':8412,'path':'/'+submission['id']+'/'}
+    print(json.dumps(value))
+elif cmd == 'cancel':
+    assert sys.argv[sys.argv.index('--workflow')+1] == json.loads((root/'submission').read_text())['id']
+    assert sys.argv[sys.argv.index('--epoch')+1] == '7'
+    (root/'cancelled').touch()
+    print('{}')
 elif cmd == 'program-status':
     value=json.loads((root/'submission').read_text())
     if (root/'archived').exists():
@@ -78,6 +101,7 @@ else:
       "Could not make the fixture executable");
   if (argc != 2)
     return 1;
+  qputenv("HM_CONFIG_ROOT", QFileInfo(argv[1]).absolutePath().toUtf8());
   auto settings = YAML::LoadFile(argv[1]);
   settings["workflow"]["setup"]["registry_path"] = temp.filePath("registry").toStdString();
   settings["workflow"]["poll_interval_ms"] = 100;
@@ -158,4 +182,68 @@ else:
   timer.start(20);
   waitFor([&] { return opened; });
   check(saves == 1, "Cancelling first-time setup submitted another job");
+  first.hide();
+  timer.stop();
+
+  check(QDir().mkpath(temp.filePath("other/_hockeymon")) && QDir().mkpath(temp.filePath("scripts")), "Fixture roots");
+  check(QFile::link(launcher, temp.filePath("scripts/hstream-workflow")), "Install fixture launcher");
+  qputenv("HM_GAME_DIR", temp.path().toUtf8());
+  qputenv("HSTREAM_UI_TEST_RUNNER", "/bin/false");
+  qputenv("PATH", temp.filePath("scripts").toUtf8() + ":" + qgetenv("PATH"));
+  write(
+      temp.filePath("scripts/ssh"), "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/../watch-args\"\nexit 1\n");
+  check(
+      QFile::setPermissions(temp.filePath("scripts/ssh"), QFileDevice::ReadOwner | QFileDevice::ExeOwner),
+      "Install fixture preview transport");
+  check(QDir::setCurrent(temp.path()), "Select fixture launcher directory");
+  write(game + "/_hockeymon/config.yaml", "workflow:\n  poll_interval_ms: 100\n");
+  write(temp.filePath("other/_hockeymon/config.yaml"), "{}");
+  write(temp.filePath("window-fixture"), "");
+  QByteArray output;
+  for (int i = 0; i < 350; ++i)
+    output += "Processing frame " + QByteArray::number(i) + "\n";
+  write(temp.filePath("processing-log"), output);
+  HStreamWindow window;
+  window.show();
+  window.openGame("game", false);
+  auto* toolbar = window.findChild<QPushButton*>("submitProgramButton");
+  auto* stop = window.findChild<QPushButton*>("stopPipelineButton");
+  auto* log = window.findChild<QPlainTextEdit*>("slurmRuntimeLog");
+  waitFor([&] { return stop->isEnabled() && toolbar->text() == "Program job status…" && !log->isHidden(); });
+  check(log->toPlainText().contains("Processing frame 349"), "Queued game did not restore its processing log");
+  toolbar->click();
+  auto* monitor = window.findChild<QDialog*>("programJobDialog");
+  check(monitor && monitor->isVisible(), "Queued job has no accessible monitor");
+  monitor->findChild<QPushButton*>("closeProgramJob")->click();
+  write(temp.filePath("endpoint"), "");
+  waitFor([&] { return toolbar->text() == "Watch Program"; });
+  window.openGame("other", false);
+  waitFor([&] { return !stop->isEnabled() && toolbar->text() == "Submit to Slurm…" && log->isHidden(); });
+  window.openGame("game", false);
+  waitFor([&] {
+    return toolbar->text() == "Watch Program" && stop->isEnabled() && !log->isHidden() &&
+        log->toPlainText().contains("Processing frame 349");
+  });
+  auto* bar = log->verticalScrollBar();
+  check(bar->maximum() > 0 && bar->value() == bar->maximum(), "Reattached log did not open at its tail");
+  bar->setValue(0);
+  write(temp.filePath("processing-log"), output + "Selected game still running\n");
+  waitFor([&] { return log->toPlainText().contains("Selected game still running"); });
+  check(bar->value() == 0, "Polling moved the reader away from earlier output");
+  toolbar->click();
+  waitFor([&] { return QFileInfo::exists(temp.filePath("watch-args")); });
+  QFile watch_args(temp.filePath("watch-args"));
+  check(
+      watch_args.open(QIODevice::ReadOnly) && watch_args.readAll().contains("fixture-compute"),
+      "Watch did not use the controller's verified endpoint");
+  for (auto* child : window.findChildren<QDialog*>())
+    if (child->objectName() == "programJobDialog" && child->isVisible())
+      child->close();
+  check(!QFileInfo::exists(temp.filePath("cancelled")), "Closing or switching games cancelled the Slurm job");
+  stop->click();
+  waitFor([&] { return window.findChild<QMessageBox*>() != nullptr; });
+  window.findChild<QMessageBox*>()->button(QMessageBox::Yes)->click();
+  waitFor([&] {
+    return QFileInfo::exists(temp.filePath("cancelled")) && !stop->isEnabled() && toolbar->text() == "Submit to Slurm…";
+  });
 }
