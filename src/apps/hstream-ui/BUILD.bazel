@@ -1205,7 +1205,7 @@ cc_binary(
         ":backend_options",
         "@qt//:qt_widgets",
     ] + select({
-        "//:use_hip": [],
+        "//:use_hip": ["//src/libs/gpu:amd_runtime"],
         # NVIDIA preview dependencies need the driver API stub for packaging.
         "//conditions:default": ["//src/apps/apps-common:hm_gpu_preview", "@local_cuda//:cuda"],
     }),

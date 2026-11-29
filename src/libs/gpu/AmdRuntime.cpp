@@ -41,14 +41,12 @@ std::optional<std::string> BuildInfo(const fs::path& prefix, const std::string& 
   return std::nullopt;
 }
 
-// `file` resolves to an entry directly in `directory`.
-bool InDirectory(const fs::path& file, const fs::path& directory) {
-  std::error_code error;
-  const auto resolved = fs::weakly_canonical(file, error);
-  if (error)
+// The same file, however each path reaches it: symlinks and hard links count.
+bool SameFile(const fs::path& first, const fs::path& second) {
+  if (first.empty() || second.empty())
     return false;
-  const auto parent = fs::weakly_canonical(directory, error);
-  return !error && resolved.parent_path() == parent;
+  std::error_code error;
+  return fs::equivalent(first, second, error) && !error;
 }
 
 // `file` resolves to somewhere below `root`.
@@ -90,9 +88,30 @@ std::string UnusableVa(const fs::path& prefix, const AmdRuntimeQuery& query) {
   return *built == query.gstreamer_core ? "" : "it was built for GStreamer " + *built + ", not " + query.gstreamer_core;
 }
 
+// The loaded core is the SDK's own when it lies in the tree that provides the
+// API library, which is <root>/lib/libmigraphx_c.so.N in every layout.
+bool SdkOwnsCore(const AmdLoadedLibraries& loaded) {
+  return Below(loaded.migraphx_core, loaded.migraphx_api.parent_path().parent_path());
+}
+
+// The core library the SDK provides now for this process. When the SDK's own
+// core is loaded, that is it. When a private core is loaded instead, it is the
+// file of the same name beside the API library or in the nested directory
+// AMD's packages use. Empty when it cannot be found.
+fs::path SdkCore(const AmdLoadedLibraries& loaded) {
+  if (SdkOwnsCore(loaded))
+    return loaded.migraphx_core;
+  const auto name = loaded.migraphx_core.filename();
+  const auto directory = loaded.migraphx_api.parent_path();
+  for (const auto& candidate : {directory / "migraphx/lib" / name, directory / name})
+    if (IsFile(candidate))
+      return candidate;
+  return {};
+}
+
 // The private core replaces one library of one SDK. It is usable only beside
 // the SDK it was built against, only as the library that SDK loads, and only
-// while the SDK library it replaces is still the one it was built from.
+// while the core the SDK provides now is the one it was built from.
 std::string UnusableMigraphx(const fs::path& prefix, const AmdRuntimeQuery& query, fs::path* sdk) {
   const auto library = query.loaded.migraphx_core.filename();
   if (!IsFile(prefix / "lib" / library))
@@ -103,15 +122,19 @@ std::string UnusableMigraphx(const fs::path& prefix, const AmdRuntimeQuery& quer
   // The API library always comes from the SDK, whichever core is loaded.
   if (!Below(query.loaded.migraphx_api, *built))
     return "it was built against " + *built + ", not the SDK that provides " + query.loaded.migraphx_api.string();
-  const auto replaced = BuildInfo(prefix, "SDK core: ");
   const auto recorded = BuildInfo(prefix, "SDK core SHA256: ");
-  if (!replaced || replaced->empty() || !recorded || recorded->empty())
+  if (!recorded || recorded->empty())
     return "its build-info.txt does not record the SDK library it replaces";
-  const auto current = Sha256(*replaced);
+  // Hash what the SDK provides now. A recorded path can name a file that is
+  // still on disk after the SDK's symlink has moved to another build.
+  const auto current = SdkCore(query.loaded);
   if (current.empty())
-    return "the SDK library it replaces, " + *replaced + ", cannot be read";
-  if (current != *recorded)
-    return "the SDK library it replaces, " + *replaced + ", has changed since it was built";
+    return "the SDK core it replaces cannot be found beside " + query.loaded.migraphx_api.string();
+  const auto digest = Sha256(current);
+  if (digest.empty())
+    return "the SDK core it replaces, " + current.string() + ", cannot be read";
+  if (digest != *recorded)
+    return "the SDK core it replaces, " + current.string() + ", is not the one it was built from";
   std::error_code error;
   *sdk = fs::weakly_canonical(*built, error);
   return error ? "its SDK cannot be resolved" : "";
@@ -186,6 +209,15 @@ bool Contains(const std::vector<std::string>& entries, const std::string& direct
   return std::find(entries.begin(), entries.end(), directory) != entries.end();
 }
 
+// The first directory on the path that has `name` is the one the loader, or a
+// later dlopen from a plugin, will use. True when that file is `wanted`.
+bool FirstProviderIs(const std::vector<std::string>& entries, const std::string& name, const fs::path& wanted) {
+  for (const auto& entry : entries)
+    if (IsFile(fs::path(entry) / name))
+      return SameFile(fs::path(entry) / name, wanted);
+  return false;
+}
+
 // `front`, then every other entry in its original order.
 std::string MovedToFront(const std::vector<std::string>& front, const std::vector<std::string>& entries) {
   std::string joined;
@@ -228,6 +260,8 @@ fs::path CacheRoot() {
 
 AmdLoadedLibraries LoadedAmdLibraries() {
   AmdLoadedLibraries loaded;
+  // The loader lists objects in the order symbol lookup searches them, so the
+  // first mapping of a library is the one in use. Later ones are not recorded.
   ::dl_iterate_phdr(
       +[](struct dl_phdr_info* info, size_t, void* data) {
         auto* loaded = static_cast<AmdLoadedLibraries*>(data);
@@ -235,12 +269,17 @@ AmdLoadedLibraries LoadedAmdLibraries() {
           return 0;
         const fs::path path(info->dlpi_name);
         const auto name = path.filename().string();
-        if (name.rfind("libgstva-1.0.so", 0) == 0)
-          loaded->gstva = path;
-        else if (name.rfind("libmigraphx_c.so", 0) == 0)
-          loaded->migraphx_api = path;
-        else if (name.rfind("libmigraphx.so.", 0) == 0)
-          loaded->migraphx_core = path;
+        if (name.rfind("libgstva-1.0.so", 0) == 0) {
+          if (loaded->gstva.empty())
+            loaded->gstva = path;
+        } else if (name.rfind("libmigraphx_c.so", 0) == 0) {
+          if (loaded->migraphx_api.empty())
+            loaded->migraphx_api = path;
+        } else if (name == "libmigraphx.so" || name.rfind("libmigraphx.so.", 0) == 0) {
+          // The unversioned name too: a preload can map the core through it.
+          if (loaded->migraphx_core.empty())
+            loaded->migraphx_core = path;
+        }
         return 0;
       },
       &loaded);
@@ -274,13 +313,14 @@ absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query)
                ? "none is installed for release " + query.os_version + " under " + query.cache_root.string()
                : found.rejected));
   }
-  selection.va_loaded =
-      selection.va_linked && !selection.va.empty() && InDirectory(query.loaded.gstva, selection.va / "lib");
+  selection.va_loaded = selection.va_linked && !selection.va.empty() &&
+      SameFile(query.loaded.gstva, selection.va / "lib/libgstva-1.0.so.0");
 
   // A program that does not load MIGraphX has no core to replace, whatever
   // the environment says.
   if (query.loaded.migraphx_core.empty() || query.loaded.migraphx_api.empty())
     return selection;
+  std::string rejected;
   if (!query.explicit_migraphx.empty()) {
     const fs::path prefix(query.explicit_migraphx);
     if (!prefix.is_absolute())
@@ -298,13 +338,22 @@ absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query)
       return problem;
     });
     selection.migraphx = found.prefix;
+    rejected = found.rejected;
     if (!found.prefix.empty())
       selection.migraphx_sdk = sdk;
-    else if (!found.rejected.empty())
-      selection.notes.push_back("no private MIGraphX core: " + found.rejected);
+    else if (!rejected.empty())
+      selection.notes.push_back("no private MIGraphX core: " + rejected);
   }
-  selection.migraphx_loaded =
-      !selection.migraphx.empty() && InDirectory(query.loaded.migraphx_core, selection.migraphx / "lib");
+  selection.migraphx_loaded = !selection.migraphx.empty() &&
+      SameFile(query.loaded.migraphx_core, selection.migraphx / "lib" / query.loaded.migraphx_core.filename());
+  // A core that is neither the SDK's nor a usable private one is already
+  // mapped, for example through the launcher of a core whose SDK has since
+  // changed. Selecting nothing would leave it in use, not fall back.
+  if (selection.migraphx.empty() && !SdkOwnsCore(query.loaded))
+    return absl::FailedPreconditionError(
+        "This process loaded the MIGraphX core " + query.loaded.migraphx_core.string() +
+        ", which is not the SDK's and is not a usable private core" + (rejected.empty() ? "" : ": " + rejected) +
+        ". Start without that launcher, or rebuild the core with `make private-amd-migraphx`.");
   return selection;
 }
 
@@ -316,7 +365,8 @@ absl::Status ApplyAmdRuntime(const AmdRuntimeSelection& selection, char** argv) 
   if (marker)
     ::unsetenv(kReexecuted);
 
-  const auto library_path = Split(Variable("LD_LIBRARY_PATH").value_or(""));
+  const auto library_variable = Variable("LD_LIBRARY_PATH");
+  const auto library_path = Split(library_variable.value_or(""));
   // GStreamer reads the versioned variable when it is set, even to nothing,
   // and the legacy one only otherwise.
   const auto versioned = Variable("GST_PLUGIN_PATH_1_0");
@@ -326,16 +376,19 @@ absl::Status ApplyAmdRuntime(const AmdRuntimeSelection& selection, char** argv) 
   std::string lost;
   bool plugins_first = true;
   if (!selection.va.empty()) {
-    const auto library = (selection.va / "lib").string(), plugins = (selection.va / "plugins").string();
-    // What the loader mapped is the answer when the program links the
-    // library. A directory later on the path loses to an earlier copy.
-    const bool chosen = selection.va_linked ? selection.va_loaded : Contains(library_path, library);
+    const auto library = selection.va / "lib", plugins = selection.va / "plugins";
+    // What the loader mapped is the answer when the library is mapped. When
+    // it is not yet, a plugin will load it later through the same path, and
+    // the first directory that has it wins: being listed is not enough.
+    const bool chosen = selection.va_linked
+        ? selection.va_loaded
+        : FirstProviderIs(library_path, "libgstva-1.0.so.0", library / "libgstva-1.0.so.0");
     if (!chosen) {
-      front.push_back(library);
+      front.push_back(library.string());
       lost += " the VA library";
     }
     // Plugins of the same name are taken in path order.
-    plugins_first = !plugin_path.empty() && plugin_path.front() == plugins;
+    plugins_first = !plugin_path.empty() && plugin_path.front() == plugins.string();
   }
   if (!selection.migraphx.empty() && !selection.migraphx_loaded) {
     // The SDK's own libraries follow the private core, as in its launcher:
@@ -353,21 +406,24 @@ absl::Status ApplyAmdRuntime(const AmdRuntimeSelection& selection, char** argv) 
         (lost.empty() ? std::string(" its plugin path") : lost) +
         ". LD_LIBRARY_PATH or GST_PLUGIN_PATH_1_0 is being overridden for this program.");
 
+  // Every failure below leaves the environment as it was found.
+  const auto restore = [&](const std::string& message, int error) {
+    ::unsetenv(kReexecuted);
+    library_variable ? ::setenv("LD_LIBRARY_PATH", library_variable->c_str(), 1) : ::unsetenv("LD_LIBRARY_PATH");
+    versioned ? ::setenv("GST_PLUGIN_PATH_1_0", versioned->c_str(), 1) : ::unsetenv("GST_PLUGIN_PATH_1_0");
+    return absl::InternalError(message + std::strerror(error));
+  };
   if (::setenv(kReexecuted, self.c_str(), 1) != 0)
-    return absl::InternalError(std::string("Cannot mark the re-executed process: ") + std::strerror(errno));
-  bool failed = !front.empty() && ::setenv("LD_LIBRARY_PATH", MovedToFront(front, library_path).c_str(), 1) != 0;
-  if (!selection.va.empty())
-    failed = failed ||
-        ::setenv("GST_PLUGIN_PATH_1_0", MovedToFront({(selection.va / "plugins").string()}, plugin_path).c_str(), 1) !=
-            0;
-  if (failed)
-    return absl::InternalError(std::string("Cannot select the private AMD runtime: ") + std::strerror(errno));
+    return restore("Cannot mark the re-executed process: ", errno);
+  if (!front.empty() && ::setenv("LD_LIBRARY_PATH", MovedToFront(front, library_path).c_str(), 1) != 0)
+    return restore("Cannot select the private AMD runtime: ", errno);
+  if (!selection.va.empty() &&
+      ::setenv("GST_PLUGIN_PATH_1_0", MovedToFront({(selection.va / "plugins").string()}, plugin_path).c_str(), 1) != 0)
+    return restore("Cannot select the private AMD runtime: ", errno);
   // /proc/self/exe is the running binary even when argv[0] is a bare name.
   // argv is passed through so runfiles and usage text keep their program name.
   ::execv("/proc/self/exe", argv);
-  const auto error = errno;
-  ::unsetenv(kReexecuted);
-  return absl::InternalError(std::string("Cannot re-execute with the private AMD runtime: ") + std::strerror(error));
+  return restore("Cannot re-execute with the private AMD runtime: ", errno);
 }
 
 absl::Status UseAmdRuntime(char** argv, std::vector<std::string>* notes) {

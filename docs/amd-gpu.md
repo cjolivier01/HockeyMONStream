@@ -289,10 +289,12 @@ it is using the installed plugin, and goes on. On Ubuntu 26.04 that plugin
 offers only tiled DMA-BUF layouts, so the readers then fail with
 `Cannot link VA video reader`.
 
-The desktop does not use VA in its own process and passes its environment to
-the CLI, so it needs no launcher either. The `run` scripts remain for programs
-that cannot re-execute themselves: the Bazel hardware tests still take both
-runtimes through `--test_env`.
+`hstream-ui` makes the same selection at startup. Its camera tabs decode
+through VA in the desktop's own process, and the CLI it starts inherits its
+environment, so the CLI then finds the VA runtime already in use and only has
+its MIGraphX core left to select. The `run` scripts remain for programs that
+cannot re-execute themselves: the Bazel hardware tests still take both runtimes
+through `--test_env`.
 
 The reader hardware test checks exact timestamps, EOS, seeking after EOS,
 queued-frame flushing, chapter changes, cancellation, failed-transition
@@ -901,9 +903,11 @@ Use `RENDER` for a GL preview, optionally with `--render-window-id=XID` and
 `--options=video_out.output_video_path=/path/to/new.mp4` selects an explicit
 Program filename. Sink names may be comma-separated. Rendering needs an available
 display; a headless host
-can still run FAKE/ENCODE_FILE. The CLI selects the private VA runtime and the
-private MIGraphX core itself, so the commands here work with or without the
-launchers; package discovery and installation are pending.
+can still run FAKE/ENCODE_FILE. The launchers in this example are needed
+because its prefixes are under `/tmp`. With the runtimes where
+`make perf-rocm` puts them, or named in `HSTREAM_AMD_VA_RUNTIME` and
+`HSTREAM_AMD_MIGRAPHX_RUNTIME`, the CLI selects both itself and the same
+command runs without them. Package discovery and installation are pending.
 
 `ProgramFileOutput` holds an unnamed file on the destination filesystem. Only
 after every sink reports EOS does it flush the file and create the final name

@@ -81,15 +81,25 @@ command -v objdump >/dev/null
 # Startup rejects the core unless this exact file is still what it was built
 # from, so an SDK replaced in place cannot be paired with a stale core.
 core_name=$(objdump -p "$sdk/lib/libmigraphx_c.so" | awk '$1 == "NEEDED" && $2 ~ /^libmigraphx\.so\./ {print $2; exit}')
-if [[ -z $core_name || ! -f $sdk/lib/migraphx/lib/$core_name ]]; then
+# AMD's packages keep the core in lib/migraphx/lib; other layouts keep it
+# beside the API library. bazel/rocm_repository.bzl accepts both.
+sdk_core=
+for directory in "$sdk/lib/migraphx/lib" "$sdk/lib"; do
+  if [[ -n $core_name && -f $directory/$core_name ]]; then
+    sdk_core=$(realpath -e -- "$directory/$core_name")
+    break
+  fi
+done
+if [[ -z $sdk_core ]]; then
   echo "Cannot find the MIGraphX core that $sdk/lib/libmigraphx_c.so loads." >&2
   exit 2
 fi
-sdk_core=$(realpath -e -- "$sdk/lib/migraphx/lib/$core_name")
 read -r sdk_core_hash _ < <(sha256sum "$sdk_core")
 if (( ensure )) && [[ -e $prefix ]]; then
   read -r patch_hash _ < <(sha256sum "$patch_file")
-  # -f follows symlinks, so a dangling libmigraphx.so* does not pass.
+  # -f follows symlinks, so a dangling libmigraphx.so* does not pass. The hash
+  # is of the core the SDK provides now, which is also what startup hashes, so
+  # a prefix reused here is one startup accepts.
   if [[ -x $prefix/run && -f $prefix/build-info.txt && -f $prefix/lib/$core_name ]] &&
       grep -Fxq "SDK: $sdk" "$prefix/build-info.txt" &&
       grep -Fxq "SDK core SHA256: $sdk_core_hash" "$prefix/build-info.txt" &&

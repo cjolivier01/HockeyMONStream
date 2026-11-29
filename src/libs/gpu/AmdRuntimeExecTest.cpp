@@ -219,6 +219,25 @@ void TestProcess(const std::string& executable, const fs::path& root) {
           {select, "LD_LIBRARY_PATH=/opt/a:" + library, "GST_PLUGIN_PATH_1_0=" + plugins + ":/x"},
           1);
   Check(report["library"] == "/opt/a:" + library, "a supplied runtime's paths must be left as given");
+  // The library is not mapped yet; a plugin will load it later through this
+  // path. An earlier directory with its own copy would win, so being listed
+  // behind it is not enough.
+  const auto other = root / "other-copy";
+  Write(other / "libgstva-1.0.so.0", "an unpatched copy");
+  report =
+      Run(executable,
+          root,
+          "--process",
+          {select, "LD_LIBRARY_PATH=" + other.string() + ":" + library, "GST_PLUGIN_PATH_1_0=" + plugins},
+          2);
+  Check(report["library"] == library + ":" + other.string(), "the runtime must be moved ahead of another copy");
+  // Behind a directory that does not have the library, it already leads.
+  report = Run(
+      executable,
+      root,
+      "--process",
+      {select, "LD_LIBRARY_PATH=" + (root / "unrelated").string() + ":" + library, "GST_PLUGIN_PATH_1_0=" + plugins},
+      1);
   // The plugin directory must lead: plugins of one name are taken in order.
   report =
       Run(executable,
@@ -359,6 +378,22 @@ void TestLinked(const std::string& executable, const fs::path& root) {
   Check(report["error"].find("still did not get the VA library") != std::string::npos, "a lost runtime must be named");
   report = Run(executable, root, "--linked", with({api, mgx, "TEST_LOADER_IGNORES_PATH=1"}), 2, false);
   Check(report["error"].find("the MIGraphX core") != std::string::npos, "a lost core must be named");
+
+  // Started through the launcher of a core whose SDK has since changed. That
+  // core is mapped and nothing usable replaces it: stop, do not run with it.
+  const auto stale_cache = root / "stale-cache";
+  const auto stale = stale_cache / "migraphx-core-r1";
+  Write(stale / "lib" / kCore, "private core");
+  Write(stale / "build-info.txt", "SDK: " + sdk.string() + "\nSDK core SHA256: 0000\n");
+  report =
+      Run(executable,
+          root,
+          "--linked",
+          {"TEST_CACHE_ROOT=" + stale_cache.string(), api, mgx, "LD_LIBRARY_PATH=" + (stale / "lib").string()},
+          1,
+          false);
+  Check(report["error"].find("is not the SDK's") != std::string::npos, "a mapped stale core must stop startup");
+  Check(report["library"] == (stale / "lib").string(), "a failed selection must not change the process");
 
   // An explicit core for another SDK stops startup and names the variable.
   Write(root / "other/lib/libmigraphx_c.so.3", "api");

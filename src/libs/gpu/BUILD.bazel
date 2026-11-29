@@ -36,6 +36,24 @@ cc_test(
     deps = [":amd_runtime", "@gstreamer"],
 )
 
+# An empty shared object for amd_runtime_loaded_test to map under other names.
+cc_binary(
+    name = "libamd_runtime_fixture.so",
+    testonly = True,
+    srcs = ["AmdRuntimeFixture.cpp"],
+    linkshared = True,
+)
+
+cc_test(
+    name = "amd_runtime_loaded_test",
+    size = "small",
+    srcs = ["AmdRuntimeLoadedTest.cpp"],
+    args = ["$(location :libamd_runtime_fixture.so)"],
+    data = [":libamd_runtime_fixture.so"],
+    linkopts = ["-ldl"],
+    deps = [":amd_runtime"],
+)
+
 test_suite(
     name = "portable_gpu_tests",
     tags = ["manual"],

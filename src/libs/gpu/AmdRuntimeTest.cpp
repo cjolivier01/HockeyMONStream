@@ -54,14 +54,20 @@ Sdk MakeSdk(const fs::path& root) {
   return sdk;
 }
 
-// A prefix shaped like the one scripts/build_amd_migraphx.sh writes.
-fs::path Core(const fs::path& cache, const std::string& name, const std::string& library, const Sdk& sdk) {
+// A prefix shaped like the one scripts/build_amd_migraphx.sh writes. The hash
+// is of the SDK core the private build was made from.
+fs::path Core(
+    const fs::path& cache,
+    const std::string& name,
+    const std::string& library,
+    const Sdk& sdk,
+    const std::string& built_from = kSdkCoreContent) {
   const auto prefix = cache / name;
   Write(prefix / "lib" / library, "private core");
   Write(
       prefix / "build-info.txt",
       "MIGraphX source: ROCm 6.4.1, 2.12.0, 7a810363\nSDK: " + sdk.root.string() + "\nSDK core: " + sdk.core.string() +
-          "\nSDK core SHA256: " + Sha256(kSdkCoreContent) + "\n");
+          "\nSDK core SHA256: " + Sha256(built_from) + "\n");
   return prefix;
 }
 
@@ -161,6 +167,18 @@ void TestVa(const fs::path& root) {
   Check(found.va_linked && found.va_loaded, "The runtime's own library was not recognised as loaded");
   linked.loaded.gstva = first / "lib/libgstva-1.0.so.0";
   Check(!Find(linked).va_loaded, "Another revision's library is not the selected runtime's");
+  // A runtime whose library is a symlink to a file kept elsewhere is still
+  // that runtime's library, whichever of the two paths the loader reports.
+  const auto shared = root / "shared/libgstva-1.0.so.0.2802.0";
+  Write(shared, "patched library");
+  const auto symlinked = VaRuntime(root / "symlink-cache", "gstva-26.04-r1", "1.28.2");
+  fs::remove(symlinked / "lib/libgstva-1.0.so.0");
+  fs::create_symlink(shared, symlinked / "lib/libgstva-1.0.so.0");
+  auto through = Query(root / "symlink-cache");
+  through.loaded.gstva = symlinked / "lib/libgstva-1.0.so.0";
+  Check(Find(through).va_loaded, "A library reached through its symlink was not recognised");
+  through.loaded.gstva = shared;
+  Check(Find(through).va_loaded, "A library reported by its target path was not recognised");
 
   // An explicit prefix wins over the cache and is never second-guessed.
   const auto chosen = VaRuntime(root, "elsewhere", "1.28.2");
@@ -280,12 +298,54 @@ void TestMigraphx(const fs::path& root) {
   Write(sdk.core, "a different build of the same version");
   found = Find(query);
   Check(
-      found.migraphx.empty() && Noted(found, "has changed since it was built"),
+      found.migraphx.empty() && Noted(found, "is not the one it was built from"),
       "A core must be rejected after its SDK library changes in place");
   explicit_query.explicit_migraphx = second.string();
   Check(!hm::gpu::FindAmdRuntime(explicit_query).ok(), "An explicit core for a replaced SDK library must fail");
+
+  // That stale core is already mapped, through its own launcher. Selecting
+  // nothing would leave it running, so this is an error, not a fallback.
+  auto stale_launch = query;
+  stale_launch.loaded.migraphx_core = second / "lib" / kCore;
+  auto mapped = hm::gpu::FindAmdRuntime(stale_launch);
+  Check(
+      !mapped.ok() && mapped.status().message().find("is not the SDK's") != std::string::npos &&
+          mapped.status().message().find("is not the one it was built from") != std::string::npos,
+      "A rejected core that is already mapped must stop startup and say why");
+
   fs::remove(sdk.core);
   Check(Noted(Find(query), "cannot be read"), "A core whose SDK library is gone must be rejected");
+
+  // The SDK's library name is a symlink that moves to another build, while
+  // the build the core was made from stays on disk. Hashing a recorded path
+  // would still find the old file; hashing what the SDK provides now does not.
+  const fs::path moving = root / "rocm-moving";
+  Sdk symlink_sdk{moving, moving / "lib/libmigraphx_c.so.3", moving / "lib/migraphx/lib" / kCore};
+  Write(symlink_sdk.api, "api");
+  Write(moving / "lib/migraphx/lib/core.build-a", "build a");
+  Write(moving / "lib/migraphx/lib/core.build-b", "build b");
+  fs::create_symlink("core.build-a", symlink_sdk.core);
+  const auto moving_cache = root / "moving-cache";
+  const auto built_from_a = Core(moving_cache, "migraphx-core-r1", kCore, symlink_sdk, "build a");
+  Check(
+      Find(Query(moving_cache, symlink_sdk)).migraphx == built_from_a, "A core must match the build it was made from");
+  fs::remove(symlink_sdk.core);
+  fs::create_symlink("core.build-b", symlink_sdk.core);
+  found = Find(Query(moving_cache, symlink_sdk));
+  Check(
+      found.migraphx.empty() && Noted(found, "is not the one it was built from"),
+      "A core must be rejected when the SDK's library moves to another build, even if the old build remains");
+
+  // A layout that keeps the core beside the API library instead of nested.
+  const fs::path flat = root / "rocm-flat";
+  Sdk flat_sdk{flat, flat / "lib/libmigraphx_c.so.3", flat / "lib" / kCore};
+  Write(flat_sdk.api, "api");
+  Write(flat_sdk.core, kSdkCoreContent);
+  const auto flat_core = Core(root / "flat-cache", "migraphx-core-r1", kCore, flat_sdk);
+  auto flat_query = Query(root / "flat-cache", flat_sdk);
+  Check(Find(flat_query).migraphx == flat_core, "A core beside the API library was not matched");
+  flat_query.loaded.migraphx_core = flat_core / "lib" / kCore;
+  Check(Find(flat_query).migraphx_loaded, "A launcher-loaded core must find the SDK's core beside the API library");
 
   // A core from before the SDK library was recorded cannot be verified.
   const auto fresh = MakeSdk(root / "rocm-fresh");
