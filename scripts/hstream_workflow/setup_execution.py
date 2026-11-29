@@ -12,6 +12,7 @@ import platform
 import re
 import shlex
 import socket
+import stat
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -902,6 +903,56 @@ def current_revision(root):
     )
 
 
+def moved_workflow_released(game, workflow, entry, roots):
+    """Return None when no sibling contains this run, or its verified release."""
+    from .graph import SUCCESS
+    from .schema import uuid_value
+
+    uuid_value(workflow, "workflow ID")
+    parent = game.parent
+    if parent != parent.resolve() or not any(
+        parent.is_relative_to(Path(root)) for root in roots
+    ):
+        return None
+    try:
+        siblings = os.scandir(parent)
+    except FileNotFoundError:
+        return None
+    verified = None
+    with siblings:
+        for sibling in siblings:
+            if sibling.path == str(game) or not sibling.is_dir(follow_symlinks=False):
+                continue
+            directory = Path(sibling.path) / "_hockeymon/workflows" / workflow
+            try:
+                directory.lstat()
+            except FileNotFoundError:
+                continue
+            # A copied failure could predate a retry. Successful stages cannot
+            # be retried, so only a released all-success run proves retirement.
+            try:
+                owner = read_json(directory / "owner.json")
+                state = read_json(directory / "state.json")
+                plan = read_json(directory / "plan.json")
+            except (OSError, WorkflowError):
+                return False
+            if not (
+                owner.get("workflow_id")
+                == state.get("workflow_id")
+                == plan.get("workflow_id")
+                == workflow
+                and owner.get("game") == str(game)
+                and owner.get("released") is True
+                and state.get("plan_digest") == digest(plan) == entry["plan_digest"]
+                and state.get("nodes")
+                and set(state["nodes"]) == {stage["id"] for stage in plan["stages"]}
+                and all(node["state"] in SUCCESS for node in state["nodes"].values())
+            ):
+                return False
+            verified = True
+    return verified
+
+
 def idle(root):
     from .controller import Controller
     from .graph import TERMINAL
@@ -912,40 +963,79 @@ def idle(root):
         not ledger["reservations"],
         "Wait for running experiments and cleanup before applying cluster changes",
     )
+    claims = {}
+    roots = None
+    controller = None
     for workflow, entry in ledger["workflows"].items():
         game = Path(entry["game"])
         directory = Path(entry["directory"])
-        busy = f"A workflow still owns or is waiting for {game.name}. Finish or stop it before applying cluster changes."
+        busy = f"Workflow {workflow} still owns or is waiting for {game.name}. Finish or stop it before applying cluster changes."
         try:
             owner = read_json(directory / "owner.json")
         except FileNotFoundError:
-            # Older registries kept the only ownership journal inside the
-            # recording. Setup changes settings; it never retires these runs.
-            require(entry.get("ownership_pending", False) is False, busy)
-            try:
-                state = read_json(directory / "state.json")
-            except FileNotFoundError:
-                pass
-            else:
-                require(
-                    state["workflow_id"] == workflow
-                    and state["plan_digest"] == entry["plan_digest"]
-                    and state["nodes"]
-                    and all(
-                        node["state"] in TERMINAL for node in state["nodes"].values()
-                    ),
-                    busy,
+            pass
+        else:
+            require(owner["released"] is True, busy)
+            continue
+
+        outstanding = entry.get("ownership_pending")
+        recover = (
+            f"Cluster setup could not verify workflow {workflow} for {game.name}. "
+            f"If that recording moved, restore its workflow folder at {directory} so the controller can check it. "
+            "To leave this registry in place, choose a different shared settings folder under Advanced on the Connect step."
+        )
+        require(
+            outstanding is None or type(outstanding) is bool,
+            "Invalid indexed workflow ownership",
+        )
+        moved = None
+        if outstanding is not False:
+            if roots is None:
+                config = root / "config.json"
+                roots = (
+                    read_json(config)["allowed_game_roots"]
+                    if config.exists()
+                    else (SetupStore(root).read()["draft"] or {}).get("game_roots", [])
                 )
+            moved = moved_workflow_released(game, workflow, entry, roots)
+            require(moved is not False, recover)
+        try:
+            game_info = game.lstat()
+        except FileNotFoundError:
+            require(outstanding is False or moved is True, recover)
+            continue
+        require(stat.S_ISDIR(game_info.st_mode) and game == game.resolve(), recover)
+        require(outstanding is not True or moved is True, recover)
+        # Old registries kept ownership only inside the recording. Consult any
+        # surviving work and the actual claim without changing either.
+        try:
+            state = read_json(directory / "state.json")
+        except FileNotFoundError:
+            pass
+        else:
+            require(
+                state["workflow_id"] == workflow
+                and state["plan_digest"] == entry["plan_digest"]
+                and state["nodes"]
+                and all(node["state"] in TERMINAL for node in state["nodes"].values()),
+                recover,
+            )
+        if game not in claims:
             try:
                 (game / "_hockeymon/game-operation.yaml").lstat()
             except FileNotFoundError:
-                continue
-            claim = Controller(root)._native(root, "inspect", {"game": str(game)})[
-                "owner"
-            ]
-            require(claim is None or claim["id"] != workflow, busy)
-        else:
-            require(owner["released"] is True, busy)
+                claims[game] = None
+            else:
+                if controller is None:
+                    controller = Controller(root)
+                claims[game] = controller._native(root, "inspect", {"game": str(game)})[
+                    "owner"
+                ]
+        require(
+            claims[game] is None or claims[game]["id"] != workflow,
+            f"{game.name} still has a recording claim for workflow {workflow}. "
+            f"Use Review ownership for that recording, or restore {directory} to resume its controller.",
+        )
 
 
 def require_current_setup(saved):

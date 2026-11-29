@@ -333,6 +333,28 @@ class ControllerTest(unittest.TestCase):
         )
         self.assertFalse((self.game / "_hockeymon/test-owner.json").exists())
 
+    def test_upgrade_indexes_old_ownership_on_reattach_and_tick(self):
+        registry = self.controller.registry
+        workflow = self.plan["workflow_id"]
+        self.controller.register(self.plan, self.game)
+
+        def legacy():
+            with registry.lock():
+                ledger = registry.read()
+                del ledger["workflows"][workflow]["ownership_pending"]
+                registry.write(ledger)
+
+        legacy()
+        self.controller.register(self.plan, self.game, defer_admission=True)
+        self.assertIs(registry.lookup(workflow)[1]["ownership_pending"], True)
+        legacy()
+        self.controller.tick(workflow)
+        self.assertIs(registry.lookup(workflow)[1]["ownership_pending"], True)
+        self.wait()
+        legacy()
+        self.controller.tick(workflow)
+        self.assertIs(registry.lookup(workflow)[1]["ownership_pending"], False)
+
     def test_deferred_submission_cancelled_before_admission_never_claims_game(self):
         self.controller.register(self.plan, self.game, defer_admission=True)
         native = self.controller._native

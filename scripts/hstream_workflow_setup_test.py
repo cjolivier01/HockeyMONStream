@@ -826,8 +826,17 @@ print('{"ready":true}')
         ledger = {"schema": 1, "reservations": {}, "workflows": {workflow: entry}}
         path = self.registry / "registry.json"
         write_json(path, ledger)
-        # Removed recording, and removed run on a recording that still exists.
+        # A missing legacy recording cannot prove release on its own.
+        with self.assertRaisesRegex(
+            WorkflowError, "different shared settings folder"
+        ) as problem:
+            execution.idle(self.registry)
+        self.assertIn(str(directory), str(problem.exception))
+        entry["ownership_pending"] = False
+        write_json(path, ledger)
         execution.idle(self.registry)
+        del entry["ownership_pending"]
+        write_json(path, ledger)
         game.mkdir(parents=True)
         execution.idle(self.registry)
         self.assertEqual(read_json(path), ledger)
@@ -872,6 +881,48 @@ print('{"ready":true}')
         with self.assertRaisesRegex(WorkflowError, "running experiments"):
             execution.idle(self.registry)
         self.assertEqual(read_json(path), ledger)
+
+    def test_setup_recognizes_a_successful_renamed_legacy_recording(self):
+        self.save()
+        workflow = str(uuid4())
+        original = self.root / "recordings/old-spelling"
+        directory = (
+            self.root / "recordings/corrected-name/_hockeymon/workflows" / workflow
+        )
+        directory.mkdir(mode=0o700, parents=True)
+        plan = {"workflow_id": workflow, "stages": [{"id": "render"}]}
+        entry = {
+            "game": str(original),
+            "directory": str(original / "_hockeymon/workflows" / workflow),
+            "plan_digest": digest(plan),
+        }
+        ledger = {"schema": 1, "reservations": {}, "workflows": {workflow: entry}}
+        write_json(self.registry / "registry.json", ledger)
+        owner = {"workflow_id": workflow, "game": str(original), "released": False}
+        state = {
+            "workflow_id": workflow,
+            "plan_digest": digest(plan),
+            "nodes": {"render": {"state": "succeeded"}},
+        }
+        write_json(directory / "owner.json", owner)
+        write_json(directory / "state.json", state)
+        write_json(directory / "plan.json", plan)
+        with self.assertRaisesRegex(WorkflowError, workflow):
+            execution.idle(self.registry)
+        # Recreating the old name must not conceal the active moved run.
+        original.mkdir()
+        with self.assertRaisesRegex(WorkflowError, workflow):
+            execution.idle(self.registry)
+        original.rmdir()
+        owner["released"] = True
+        write_json(directory / "owner.json", owner)
+        execution.idle(self.registry)
+        state["nodes"]["render"]["state"] = "failed"
+        write_json(directory / "state.json", state)
+        with self.assertRaisesRegex(WorkflowError, workflow):
+            execution.idle(self.registry)
+        self.assertEqual(read_json(self.registry / "registry.json"), ledger)
+        self.assertFalse(original.exists())
 
     def test_shared_recovery_rechecks_relocation_under_destination_lock(self):
         from hstream_workflow import setup_storage as storage

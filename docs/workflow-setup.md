@@ -97,7 +97,12 @@ Cluster setup uses the selected recording for its sample. The cluster-wide activ
 check also covers work admitted for other recordings. Setup continues automatically
 past missing historical files when the registry has no outstanding ownership or
 reservation and the recording has no matching live claim or unfinished stages.
-The history index and recording ownership are preserved.
+For older registries, the controller records the ownership state the next time it
+sees the run. If an old recording has been renamed, setup can match a successful,
+released run in a sibling recording by its workflow ID and original plan digest.
+If the old recording disappeared before its release could be verified, the
+Connect step also lets you choose a separate shared settings folder and leave
+the previous registry in place.
 
 `make deploy` installs the native programs (the desktop package uses
 `/opt/hstream/bin`). After deployment, **Prepare computers** repairs stale

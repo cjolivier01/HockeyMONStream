@@ -201,6 +201,7 @@ class Controller:
                     and existing["plan_digest"] == digest(plan),
                     "Workflow UUID was already used for another plan",
                 )
+                self._index_owner(ledger, existing, read_json(directory / "owner.json"))
             else:
                 if plan["kind"] == "program-render":
                     previous = max(
@@ -278,29 +279,44 @@ class Controller:
         # verification or a service tick holding the reconciliation lock.
         if not defer_admission:
             with locked(directory / "controller.lock"):
-                self._ensure_owner(directory, plan)
+                self._ensure_owner(directory, plan, indexed_pending=existing["ownership_pending"] if existing else True)
         return self.status(workflow_id)
 
+    def _index_owner(self, ledger, entry, owner):
+        require(type(owner["released"]) is bool, "Invalid workflow ownership journal")
+        pending = not owner["released"]
+        if entry.get("ownership_pending") is not pending:
+            entry["ownership_pending"] = pending
+            self.registry.write(ledger)
+
     def _write_owner_transition(self, directory, owner):
-        # Keep admission intent in the registry if a recording is later moved
-        # or deleted. Publish pending intent first and proven release last.
+        # Publish admission intent first and proven release last. A crash
+        # between the two files can only leave a conservative pending marker.
         with self.registry.lock():
             ledger = self.registry.read()
             entry = ledger["workflows"][owner["workflow_id"]]
-            pending = not owner["released"]
-            if pending:
-                entry["ownership_pending"] = True
-                self.registry.write(ledger)
+            if not owner["released"]:
+                self._index_owner(ledger, entry, owner)
             write_json(directory / "owner.json", owner)
-            if not pending:
-                entry["ownership_pending"] = False
-                self.registry.write(ledger)
+            if owner["released"]:
+                self._index_owner(ledger, entry, owner)
 
-    def _ensure_owner(self, directory, plan, control_descriptor=None):
+    def _ensure_owner(
+        self, directory, plan, control_descriptor=None, *, indexed_pending=True
+    ):
         if control_descriptor is None:
             with locked(directory / "control-intent.lock") as descriptor:
-                return self._ensure_owner(directory, plan, descriptor)
+                return self._ensure_owner(
+                    directory, plan, descriptor, indexed_pending=indexed_pending
+                )
         owner = read_json(directory / "owner.json")
+        if indexed_pending is not (not owner["released"]):
+            # Backfill pre-upgrade admissions, or finish an interrupted release.
+            with self.registry.lock():
+                ledger = self.registry.read()
+                self._index_owner(
+                    ledger, ledger["workflows"][plan["workflow_id"]], owner
+                )
         if owner["released"]:
             return owner
         payload = {
@@ -1266,12 +1282,11 @@ class Controller:
                 plan = validate_plan(read_json(directory / "plan.json"))
                 state = graph.refresh(plan, read_json(directory / "state.json"))
                 self._reconcile_reservations(directory, plan, state)
-                owner = self._ensure_owner(directory, plan)
+                owner = self._ensure_owner(
+                    directory, plan, indexed_pending=entry.get("ownership_pending")
+                )
                 state = graph.refresh(plan, read_json(directory / "state.json"))
                 if owner["released"]:
-                    if entry.get("ownership_pending") is True:
-                        # Recover an interrupted registry update from the journal.
-                        self._write_owner_transition(directory, owner)
                     (directory / "controller-error.json").unlink(missing_ok=True)
                     self._save(directory, plan, state)
                     return graph.snapshot(plan, state)
