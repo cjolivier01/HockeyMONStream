@@ -398,6 +398,7 @@ cc_test(
 
 cc_test(
     name = "pipeline_runtime_control_test",
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PipelineRuntimeControlTest.cpp"],
     args = ["$(location :hstream-cli)"],
     data = [":hstream-cli"],
@@ -411,6 +412,7 @@ cc_test(
         "manual",
         "no-cache",
         "requires-deepstream-hw",
+        "nvidia-only",
     ],
     timeout = "moderate",
 )

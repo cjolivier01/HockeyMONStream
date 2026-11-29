@@ -650,8 +650,10 @@ target with neither is portable and builds for both.
 
 Bazel leaves a target out of a configuration it is incompatible with. So
 `--config=rocm //...` builds nothing that needs CUDA, DeepStream or TensorRT,
-and needs no NVIDIA SDK on the host. `make build-rocm` builds that set and
-`make test-rocm` tests it.
+and needs no NVIDIA SDK on the host. `make build-rocm` builds what `//...`
+names and `make test-rocm` runs its tests. `//...` does not name targets
+tagged `manual`: the AMD hardware tests are among those, and the
+qualification targets in Build and test still run them.
 
 Bazel also leaves out, without a word, whatever depends on a target it left
 out. `make check-target-kinds-rocm` and `make check-target-kinds-cuda` ask

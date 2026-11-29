@@ -15,24 +15,36 @@ to the tags:
   backend: `nvidia-only` in a ROCm configuration, `amd-only` in a CUDA one;
 - no rule is tagged for both;
 - the build is not empty;
-- in a ROCm configuration, nothing is configured for CUDA beside it.
+- in a ROCm configuration, nothing the build reaches, in this repository or
+  another, is configured for CUDA beside it.
 
-A rule that names a CPU or an operating system in `target_compatible_with` may
-be left out for that reason, whatever its tag: the Jetson's EGL test is left
-out of every x86-64 build. Aliases and test suites are not held to any of
-this: an alias is its target, and a suite is its tests.
+It exits 1 when one of these does not hold and 2 when Bazel could not answer.
+
+One reason besides the backend is allowed for: a rule that names, in
+`target_compatible_with`, a CPU or an operating system other than this
+host's is left out of every build here, whatever its tag. The Jetson's EGL
+test is one. The platform is taken to be the host's, so this is for native
+builds. Aliases and test suites are not held to any of it: an alias is its
+target, and a suite is its tests.
 """
 
 import argparse
+import platform
 import shlex
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree
 
 TAGS = {"nvidia": "nvidia-only", "amd": "amd-only"}
 # Which backend's own targets each configuration leaves out.
 LEFT_OUT = {"rocm": "nvidia", "cuda": "amd"}
 UNHELD = ("alias", "test_suite")
+# A tag as one whole element of the list Bazel matches against, "[a, b]": not part of a longer tag.
+TAGGED = '(\\[| ){tag}(,|\\])'
+# A constraint on the CPU or the operating system, by its label.
+PLATFORM = "@platforms//(cpu|os):"
+MACHINES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
 FORMAT = """def format(target):
     options = build_options(target)
     state = "incompatible" if "IncompatiblePlatformProvider" in providers(target) else "compatible"
@@ -40,15 +52,30 @@ FORMAT = """def format(target):
 """
 
 
-def problems(configuration, kinds, tagged, configured, elsewhere=frozenset()):
+def local(label):
+    """A label of this repository as queries print it, or None for another repository's."""
+    label = label[1:] if label.startswith("@//") else label
+    return label if label.startswith("//") else None
+
+
+def elsewhere(constraints, cpu, system):
+    """The rules whose own constraints leave them out on this CPU and operating system.
+
+    `constraints` maps a rule to the labels in its `target_compatible_with`.
+    """
+    here = {f"@platforms//cpu:{cpu}", f"@platforms//os:{system}"}
+    return {rule for rule, labels in constraints.items() if any(label.startswith(("@platforms//cpu:", "@platforms//os:")) and label not in here for label in labels)}
+
+
+def problems(configuration, kinds, tagged, asked, reached=(), excluded=frozenset()):
     """What is wrong, one line each.
 
     `kinds` maps every rule's label to its kind. `tagged` maps "nvidia" and
-    "amd" to the labels carrying that tag. `configured` is what Bazel made of
-    the rules in this configuration: (label, "compatible" or "incompatible",
-    whether it was configured for CUDA beside the configuration asked for).
-    `elsewhere` are the rules that name a CPU or an operating system of their
-    own.
+    "amd" to the labels carrying that tag. `asked` is what Bazel made of the
+    rules in the configuration asked for: (label, "compatible" or
+    "incompatible"). `reached` is every label the build reaches that is
+    configured for CUDA beside the configuration asked for. `excluded` are the
+    rules their own CPU or operating system leaves out here.
     """
     found = []
     held = {label for label, kind in kinds.items() if kind not in UNHELD}
@@ -57,30 +84,38 @@ def problems(configuration, kinds, tagged, configured, elsewhere=frozenset()):
     for name, labels in sorted(tagged.items()):
         for label in sorted(labels - set(kinds)):
             found.append(f"{label} is tagged {TAGS[name]} and is not a rule of this workspace")
-    asked = {label: state for label, state, beside in configured if not beside}
-    for label in sorted(held - set(asked)):
+    states = {}
+    for label, state in asked:
+        states.setdefault(label, set()).add(state)
+    for label in sorted(label for label, seen in states.items() if len(seen) > 1 and label in held):
+        found.append(f"{label} is both built and left out in one {configuration} build")
+    for label in sorted(held - set(states)):
         found.append(f"{label} cannot be configured for {configuration}")
-    incompatible = {label for label, state in asked.items() if state == "incompatible"} & held
+    incompatible = {label for label, seen in states.items() if "incompatible" in seen} & held
+    compatible = {label for label, seen in states.items() if "compatible" in seen} & held
     other = LEFT_OUT[configuration]
     declared = tagged[other] & held
-    for label in sorted(incompatible - declared - elsewhere):
+    for label in sorted(incompatible - declared - excluded):
         found.append(f"{label} is left out of a {configuration} build and is not tagged {TAGS[other]}")
-    for label in sorted(declared - incompatible):
+    for label in sorted(declared & compatible):
         found.append(f"{label} is tagged {TAGS[other]} and a {configuration} build would build it")
-    if not {label for label, state in asked.items() if state == "compatible"} & held:
+    if not compatible:
         found.append(f"a {configuration} build builds nothing")
     if configuration == "rocm":
-        for label in sorted({label for label, _, beside in configured if beside}):
+        for label in sorted(set(reached)):
             found.append(f"{label} is configured for CUDA in a rocm build")
     return found
 
 
-def lines(command):
+def answer(command, partial=False):
+    """What a Bazel command prints, by line. `partial` takes what a command that failed printed all the same."""
     done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if done.returncode:
+    if done.returncode and not (partial and done.stdout.strip()):
+        # Not a problem with the tags: the check could not be made.
         sys.stderr.write(done.stderr)
-        sys.exit(f"{' '.join(command)} failed (exit {done.returncode})")
-    return [line for line in done.stdout.splitlines() if line]
+        print(f"{' '.join(command)} failed (exit {done.returncode})", file=sys.stderr)
+        sys.exit(2)
+    return [line for line in done.stdout.splitlines() if line], done.stderr
 
 
 def main():
@@ -90,36 +125,29 @@ def main():
     arguments, flags = parser.parse_known_args()
     bazel = shlex.split(arguments.bazel)
     kinds = {}
-    for line in lines(bazel + ["query", "kind(rule, //...)", "--output=label_kind"]):
+    for line in answer(bazel + ["query", "kind(rule, //...)", "--output=label_kind"])[0]:
         kind, _, label = line.split(" ", 2)
         kinds[label] = kind
-    tagged = {name: set(lines(bazel + ["query", f'attr(tags, "\\b{tag}\\b", //...)'])) for name, tag in TAGS.items()}
+    tagged = {name: set(answer(bazel + ["query", f'attr(tags, "{TAGGED.format(tag=tag)}", //...)'])[0]) for name, tag in TAGS.items()}
+    listed = "\n".join(answer(bazel + ["query", f'attr(target_compatible_with, "{PLATFORM}", //...)', "--output=xml"])[0])
+    constraints = {rule.get("name"): [item.get("value") for item in rule.findall("./list[@name='target_compatible_with']/label")] for rule in xml.etree.ElementTree.fromstring(listed).iter("rule")}
+    excluded = elsewhere(constraints, MACHINES.get(platform.machine().lower(), platform.machine().lower()), platform.system().lower())
     with tempfile.NamedTemporaryFile("w", suffix=".cquery") as layout:
         layout.write(FORMAT)
         layout.flush()
-        # What this build reaches from //... as the build configures it, and however that is configured
-        # on the way. The pattern alone would also match what an earlier command left in the server in
-        # another configuration. --keep_going: a rule that cannot be configured is reported below by its
-        # absence, with the others.
-        done = subprocess.run(
-            bazel + ["cquery", *flags, "kind(rule, deps(config(//..., target)))", "--keep_going", "--output=starlark", f"--starlark:file={layout.name}"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-    configured = []
-    for line in done.stdout.splitlines():
-        label, state, how = line.split(" ")
-        if label.lstrip("@").startswith("//"):
-            configured.append((label.lstrip("@"), state, how == "for-cuda"))
-    if not configured:
-        sys.stderr.write(done.stderr)
-        sys.exit(f"bazel cquery printed nothing (exit {done.returncode})")
-    elsewhere = set(lines(bazel + ["query", 'attr(target_compatible_with, "@platforms//(cpu|os):", //...)']))
-    found = problems(arguments.configuration, kinds, tagged, configured, elsewhere)
+        shape = ["--output=starlark", f"--starlark:file={layout.name}"]
+        # The rules of //... in the configuration asked for, each once. --keep_going: a rule that cannot be
+        # configured is reported below by its absence, with the others.
+        rules, said = answer(bazel + ["cquery", *flags, "config(//..., target)", "--keep_going", *shape], partial=True)
+        # Everything the build reaches from there, in this repository and outside it, however it is
+        # configured on the way.
+        closure, _ = answer(bazel + ["cquery", *flags, "deps(config(//..., target))", "--keep_going", *shape], partial=True)
+    asked = [(local(label), state) for label, state, _ in (line.split(" ") for line in rules) if local(label)]
+    reached = [local(label) or label for label, _, how in (line.split(" ") for line in closure) if how == "for-cuda"]
+    found = problems(arguments.configuration, kinds, tagged, asked, reached, excluded)
     if found:
         # What Bazel said while configuring is only of interest when something is wrong.
-        sys.stderr.write(done.stderr)
+        sys.stderr.write(said)
     for problem in found:
         print(problem)
     held = [label for label, kind in kinds.items() if kind not in UNHELD]

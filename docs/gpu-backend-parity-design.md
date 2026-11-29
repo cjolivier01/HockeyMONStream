@@ -993,7 +993,8 @@ ripper's sysroot directory is empty.
 | Plugin or application | CUDA suite, both NVIDIA memory profiles, the NVIDIA budget, the session comparison where orchestration moved, the AMD suites (the ROCm test set, `make test-amd-kernels`, `-video`, `-inference`, `-tracking`, `-driver-interop`), AMD end-to-end, Jetson cross-build, and a Jetson hardware run where a Jetson path is touched or shared code runs there |
 
 "The ROCm test set" is `make test-rocm`, which is `bazel test --config=rocm
-//...`, on `rocky`. The target kinds are what make it mean something: before
+//...`, on `rocky`: the tests `//...` names, which leaves out those tagged
+`manual`. The target kinds are what make it mean something: before
 them the installed SDK's repository rule failed outright on a host without the
 SDK. `make check-target-kinds-rocm` asserts that the set is not empty and
 fails if a build left out a target that is not NVIDIA-only. Two tests in the
