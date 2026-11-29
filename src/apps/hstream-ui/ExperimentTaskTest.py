@@ -337,6 +337,14 @@ receipt.write_text(json.dumps(record))
 assert "another run" in call("program-publication", program_query, 1)["error"]
 record["game_operation_token"] = "program-test"
 receipt.write_text(json.dumps(record))
+record["state"] = "publishing"
+receipt.write_text(json.dumps(record))
+assert call("program-publication", program_query) == {
+    "pending_publication": str(receipt)
+}
+assert json.loads(receipt.read_text()) == record
+record["state"] = "complete"
+receipt.write_text(json.dumps(record))
 assert call("program-publication", program_query) == {"publication": str(receipt)}
 call(
     "release",

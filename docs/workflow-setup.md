@@ -172,6 +172,8 @@ Slurm, GPU drivers, native packages or a Dagster server. The existing service
 installer is documented in [workflow-deployment.md](workflow-deployment.md).
 Dagster is optional for standalone execution and required for Studio batches.
 
+If an allocation dies during publication, Job status waits for Slurm to confirm termination. An interrupted publication retains its working files and journal, then releases the game and GPU. Status shows the finalizer command to resume that journal on the original compute node while the game is idle. A completed publication remains successful even if the worker reply was lost.
+
 ## Browser and persistence boundaries
 
 The browser Workflow pane links to the same operations in **Cluster setup

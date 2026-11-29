@@ -993,9 +993,17 @@ def activate_stopped(root):
             for evidence in profile["qualified_nodes"].values():
                 evidence["capabilities"] = list(profile["capabilities"])
         target_revision = digest(configuration)
+        previous = current_revision(root)
+        own_activation = root / "setup-active.json"
+        active = read_json(own_activation) if own_activation.exists() else {}
+        same_build = (
+            active.get("revision") == saved["revision"]
+            and active.get("built_revision") == digest(saved["configuration"])
+            and active.get("configuration_revision") == previous
+        )
         require(
-            current_revision(root)
-            in {saved["configuration_revision"], target_revision},
+            previous in {saved["configuration_revision"], target_revision}
+            or same_build,
             "The installed settings changed. Rebuild before applying.",
         )
         idle(root)
@@ -1033,9 +1041,7 @@ def activate_stopped(root):
         if (root / "config.json").exists() and current_revision(
             root
         ) != target_revision:
-            backup = root / (
-                "config-before-" + saved["configuration_revision"] + ".json"
-            )
+            backup = root / ("config-before-" + previous + ".json")
             if not backup.exists():
                 write_json(backup, read_json(root / "config.json"), exclusive=True)
         write_json(root / "config.json", configuration)

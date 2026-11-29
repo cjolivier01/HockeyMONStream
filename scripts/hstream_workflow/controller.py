@@ -1,6 +1,7 @@
 """Durable controller for file-backed, typed native workflows."""
 
 import copy
+import shlex
 import datetime
 import os
 import subprocess
@@ -766,7 +767,7 @@ class Controller:
         )
         return result
 
-    def _program_publication(self, directory, workflow, owner):
+    def _program_publication(self, directory, workflow, owner, host):
         # The finalizer may commit its receipt just before a late cancellation
         # or a lost worker reply. Once shutdown is proven it cannot change.
         outputs = self._native(
@@ -778,6 +779,23 @@ class Controller:
                 "workflow_id": workflow,
             },
         )
+        pending = outputs.get("pending_publication")
+        if isinstance(pending, str):
+            # Publication identities belong to the compute host's mount. A bounded
+            # controller-side metadata helper cannot copy or remux its journal.
+            return {
+                "stopped": True,
+                "cleanup_complete": True,
+                "verified": False,
+                "reason": (
+                    "Archive publication was interrupted. Working files and the recovery journal are retained. "
+                    "After this job releases the recording, resume publication on "
+                    + (host or "the original compute node")
+                    + " with hstream-finalize --manifest "
+                    + shlex.quote(pending)
+                    + "."
+                ),
+            }
         if outputs:
             require(
                 isinstance(outputs.get("publication"), str),
@@ -792,9 +810,13 @@ class Controller:
             }
         return None
 
-    def _committed_adoption(self, directory, root, request, completion, owner):
+    def _committed_adoption(
+        self, directory, root, request, completion, owner, host=None
+    ):
         if request["operation"] == "program-render":
-            return self._program_publication(directory, request["workflow_id"], owner)
+            return self._program_publication(
+                directory, request["workflow_id"], owner, host
+            )
         path = root / "adoption-intent.json"
         if not path.exists():
             return None
@@ -841,7 +863,11 @@ class Controller:
             return copy.deepcopy(details) if response["adopted"] else None
 
     @staticmethod
-    def _restore_committed(plan, state, stage, attempt, committed):
+    def _finish_from_receipt(plan, state, stage, attempt, committed):
+        if not committed.get("verified"):
+            return graph.update_attempt(
+                plan, state, stage["id"], attempt["id"], "failed", committed
+            )
         cancelled = state["cancel_requested"]
         before_cancel = copy.deepcopy(state)
         before_cancel["cancel_requested"] = False
@@ -931,13 +957,13 @@ class Controller:
                 # artifacts. A missing NFS result must not prevent explicit Stop.
                 self._verify_completion(request, complete, profile)
                 committed = self._committed_adoption(
-                    directory, root, request, complete, owner
+                    directory, root, request, complete, owner, observation.get("host")
                 )
                 if committed is not None:
                     # Native adoption precedes any later Cancel even when its
                     # response was lost. Restore that order before cancelling the
                     # remaining graph; this never re-adopts or reads output files.
-                    state = self._restore_committed(
+                    state = self._finish_from_receipt(
                         plan, state, stage, attempt, committed
                     )
                     self._save(directory, plan, state)
@@ -1092,7 +1118,9 @@ class Controller:
                 return state
             if attempt["backend"] == "slurm" and observation["terminal"]:
                 committed = (
-                    self._program_publication(directory, plan["workflow_id"], owner)
+                    self._program_publication(
+                        directory, plan["workflow_id"], owner, observation.get("host")
+                    )
                     if stage["kind"] == "program-render"
                     else None
                 )
@@ -1137,7 +1165,7 @@ class Controller:
                     + observation["state"]
                 )
                 if committed:
-                    state = self._restore_committed(
+                    state = self._finish_from_receipt(
                         plan, state, stage, attempt, committed
                     )
                 else:

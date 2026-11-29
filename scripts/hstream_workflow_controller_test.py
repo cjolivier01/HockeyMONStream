@@ -839,6 +839,33 @@ finally:
         self.assertTrue((root / "completion.json").exists())
         return directory, root
 
+    def test_interrupted_program_publication_retires_after_cancellation(self):
+        directory, root = self.completed_attempt_before_adoption()
+        state = read_json(directory / "state.json")
+        owner = read_json(directory / "owner.json")
+        stage = self.plan["stages"][0]
+        attempt = state["nodes"][stage["id"]]["attempts"][-1]
+        with patch.object(
+            self.controller,
+            "_native",
+            return_value={"pending_publication": "/shared/game/recovery journal.yaml"},
+        ):
+            evidence = self.controller._program_publication(
+                directory, self.plan["workflow_id"], owner, "compute1"
+            )
+        from hstream_workflow import graph
+
+        saved = self.controller._finish_from_receipt(
+            self.plan, graph.cancel(self.plan, state), stage, attempt, evidence
+        )
+        outcome = saved["nodes"][stage["id"]]
+        self.assertEqual(outcome["state"], "cancelled")
+        self.assertIn(
+            "compute1 with hstream-finalize --manifest '/shared/game/recovery journal.yaml'",
+            outcome["reason"],
+        )
+        self.assertIsNone(outcome["result"])
+
     def cancel_without_success_file(self, missing):
         _, root = self.completed_attempt_before_adoption()
         (root / missing).unlink()

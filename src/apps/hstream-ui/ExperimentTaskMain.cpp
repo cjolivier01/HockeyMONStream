@@ -170,7 +170,7 @@ QJsonObject program_publication(
     const fs::path& game,
     const std::string& id,
     const std::string& token,
-    bool recover = false) {
+    bool inspect_journal = false) {
   const auto receipt = hm::publication::ReceiptPath(game, id);
   if (!fs::exists(fs::symlink_status(receipt)))
     return {};
@@ -186,12 +186,9 @@ QJsonObject program_publication(
       document["game_operation_token"].as<std::string>("") == token,
       "The Program publication receipt belongs to another run");
   if (state != "complete") {
-    if (!recover || (state != "publishing" && state != "published"))
-      return {};
-    // The finalizer has already committed its publication intent. Resume the
-    // exact journal after the controller proves termination of the allocation.
-    admission::RegisterAuthorization(game, token);
-    hm::publication::Finalize(receipt);
+    if (inspect_journal && (state == "publishing" || state == "published"))
+      return {{"pending_publication", path(receipt)}};
+    return {};
   }
   return {{"publication", path(receipt)}};
 }

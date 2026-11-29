@@ -1901,6 +1901,66 @@ int main(int argc, char** argv) {
             execution.activate(self.registry)
             self.assertTrue(setup.progress(self.registry)["applied"])
 
+    def test_program_recheck_promotes_only_its_own_unchanged_activation(self):
+        saved = self.save()
+        config = self.compile()
+        key, gpu = next(
+            (key, profile)
+            for key, profile in config["profiles"].items()
+            if profile["executor"] == "slurm"
+        )
+        gpu["capabilities"].append("program-render")
+        for proof in gpu["qualified_nodes"].values():
+            proof["capabilities"] = list(gpu["capabilities"])
+        checks = [
+            {"node": node, "profiles": [key], "passed": False}
+            for node in gpu["resources"]["nodes"]
+        ]
+        with patch.object(
+            execution, "compile_configuration", return_value=config
+        ), patch.object(
+            execution,
+            "qualification_status",
+            return_value={"tested": True, "tests": checks},
+        ), patch(
+            "hstream_workflow.profiles.preflight_runtime"
+        ):
+            execution.build(
+                self.registry,
+                {
+                    "revision": saved["revision"],
+                    "defaults": self.defaults,
+                    "metadata_resources": self.cpu,
+                },
+                prepared=self.verified,
+            )
+            execution.activate(self.registry)
+            self.assertFalse(
+                setup.has_program_pool(read_json(self.registry / "config.json"))
+            )
+            for row in checks:
+                row.update(
+                    passed=True,
+                    status={
+                        "nodes": [
+                            {
+                                "id": "probe",
+                                "result": {
+                                    "program_archive": True,
+                                    "program_watch": True,
+                                },
+                            }
+                        ]
+                    },
+                )
+            execution.activate(self.registry)
+            qualified = read_json(self.registry / "config.json")
+            self.assertIn("program-watch", qualified["profiles"][key]["capabilities"])
+            qualified["profiles"][key]["label"] = "external edit"
+            write_json(self.registry / "config.json", qualified)
+            with self.assertRaisesRegex(ValueError, "installed settings changed"):
+                execution.activate(self.registry)
+
     def test_rebuilding_previous_choices_can_replace_a_newer_configuration(self):
         saved = self.save()
         original = copy.deepcopy(self.draft)
