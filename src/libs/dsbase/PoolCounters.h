@@ -1,7 +1,8 @@
 #pragma once
 
-// AMD only. Two things the video path must not do in steady state, counted for
-// this process so that a graph can assert that neither moves while it plays.
+// AMD only. What the base library counts for this process, so that a graph or a
+// test can assert on it: two things the video path must not do in steady
+// state, and how many surfaces are allocated.
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,6 +19,15 @@ unsigned long hm_dsbase_descriptor_copies(void);
 // then allocates device memory again. Buffers freed because the pool stopped
 // are not counted.
 unsigned long hm_dsbase_pool_discards(void);
+
+// How many surfaces NvBufSurfaceCreate has made that NvBufSurfaceDestroy has
+// not yet freed.
+unsigned long hm_dsbase_live_surfaces(void);
+
+// For tests of what happens when device memory runs out, without having to run
+// it out: the nth surface NvBufSurfaceCreate is asked for from now on is
+// refused, once. Zero withdraws a refusal that has not happened yet.
+void hm_dsbase_refuse_surface(unsigned long nth);
 
 #ifdef __cplusplus
 }

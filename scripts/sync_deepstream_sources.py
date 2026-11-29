@@ -302,14 +302,20 @@ def apply_changes(directory, entries, changes, output, copies):
     `copies` maps a pinned directory to the name of its copy under `output`.
     Everything is checked against the manifest on the way: a pinned file or a
     patch that does not have its recorded hash stops the build. Nothing is
-    written outside `output`, and `output` is not the pin.
+    written outside `output`, also where a directory under it is a link;
+    `output` is not the pin; and no file that is already there is written.
+    It runs GNU patch, which the host must have.
     """
     root = directory.parent.parent
     pin, out = os.path.realpath(directory), os.path.realpath(output)
     if os.path.commonpath([pin, out]) in (pin, out):
         sys.exit(f"{output} and the pin {directory} contain one another; copies are written elsewhere")
     pinned = {entry for entry, _ in entries}
-    originals = {}
+    # Every destination is settled before anything is written. Each must lie
+    # under the output once links are followed, so that a directory there
+    # which links into the pin is not written through, and none may exist
+    # already, so that nothing is written through a file that is a link.
+    planned = []
     for source, name in copies.items():
         if not name or not inside(name) or not inside(source):
             sys.exit(f"--copy {source}={name}: both must be relative paths that do not leave their directory")
@@ -318,13 +324,20 @@ def apply_changes(directory, entries, changes, output, copies):
         if not members:
             sys.exit(f"nothing is pinned under {source}")
         for entry, digest in members:
-            data = (directory / entry).read_bytes()
-            if digest_of(data) != digest:
-                sys.exit(f"differs from the manifest: {entry}")
             copy = output / name / entry[len(prefix) :]
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            copy.write_bytes(data)
-            originals[copy] = data
+            if os.path.commonpath([out, os.path.realpath(copy.parent)]) != out:
+                sys.exit(f"{copy} would be written outside {output}: a directory on the way links elsewhere")
+            if os.path.lexists(copy):
+                sys.exit(f"{copy} is already there; copies are written where nothing is")
+            planned.append((entry, digest, copy))
+    originals = {}
+    for entry, digest, copy in planned:
+        data = (directory / entry).read_bytes()
+        if digest_of(data) != digest:
+            sys.exit(f"differs from the manifest: {entry}")
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(data)
+        originals[copy] = data
     for name, digest, target in changes["patch"]:
         file = root / name
         if not file.is_file() or digest_of(file.read_bytes()) != digest:

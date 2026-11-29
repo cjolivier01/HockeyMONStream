@@ -136,7 +136,9 @@ int main(int argc, char** argv) {
     // small one: this width times four is 2^32 + 4.
     require(!hm::dsbase::LayoutOf(NVBUF_COLOR_FORMAT_RGBA, 1073741825u, 1, &unused), "a row past 4 GB has a layout");
     require(!hm::dsbase::LayoutOf(NVBUF_COLOR_FORMAT_NV12, 4294967295u, 2, &unused), "a padded row past 4 GB has a layout");
-    require(!hm::dsbase::LayoutOf(NVBUF_COLOR_FORMAT_YUV420, 3000000000u, 2, &unused), "planes past 4 GB have a layout");
+    require(!hm::dsbase::LayoutOf(NVBUF_COLOR_FORMAT_YUV420, 3000000000u, 2, &unused), "a plane past 4 GB has a layout");
+    // Each plane fits and their sum does not: 4.0, 1.0 and 1.0 billion bytes.
+    require(!hm::dsbase::LayoutOf(NVBUF_COLOR_FORMAT_YUV420, 2000000000u, 2, &unused), "planes that sum past 4 GB have a layout");
     hm::dsbase::SurfaceLayout large{};
     require(hm::dsbase::LayoutOf(NVBUF_COLOR_FORMAT_RGBA, 16384, 16384, &large) && large.size == 1073741824u &&
             large.plane[0].pitch == 65536u,

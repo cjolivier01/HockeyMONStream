@@ -8,6 +8,7 @@
 //
 // SurfaceBehaviourTest holds these to what the SDK's own library does.
 
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
@@ -15,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "hstream/src/libs/dsbase/PoolCounters.h"
 #include "hstream/src/libs/dsbase/SurfaceLayout.h"
 #include "hstream/src/libs/gpu/Runtime.h"
 #include "nvbufsurface.h"
@@ -61,6 +63,16 @@ Registry& registry() {
   return *instance;
 }
 
+// Counts down to the surface a test asked to have refused. Zero: none.
+std::atomic<unsigned long> refusal{0};
+
+bool Refused() {
+  unsigned long left = refusal.load();
+  while (left != 0 && !refusal.compare_exchange_weak(left, left - 1)) {
+  }
+  return left == 1;
+}
+
 int Release(const Allocation& allocation) {
   int status = 0;
   const DeviceScope device(allocation.device);
@@ -84,6 +96,8 @@ extern "C" int NvBufSurfaceCreate(NvBufSurface** surf, uint32_t batchSize, NvBuf
     return -1;
   hm::dsbase::SurfaceLayout layout{};
   if (!hm::dsbase::LayoutOf(params->colorFormat, params->width, params->height, &layout))
+    return -1;
+  if (Refused())
     return -1;
   const DeviceScope device(params->gpuId);
   if (!device.ok())
@@ -147,6 +161,16 @@ extern "C" int NvBufSurfaceCreate(NvBufSurface** surf, uint32_t batchSize, NvBuf
   }
   *surf = surface;
   return 0;
+}
+
+extern "C" unsigned long hm_dsbase_live_surfaces(void) {
+  Registry& known = registry();
+  const std::lock_guard<std::mutex> lock(known.mutex);
+  return known.surfaces.size();
+}
+
+extern "C" void hm_dsbase_refuse_surface(unsigned long nth) {
+  refusal.store(nth);
 }
 
 // Frees what NvBufSurfaceCreate allocated for this descriptor. A descriptor

@@ -81,6 +81,13 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
       dst->gpuId != static_cast<uint32_t>(session.gpu_id))
     return NvBufSurfTransformError_Invalid_Params;
   const uint32_t flags = transform_params->transform_flag;
+  // A flag this does not implement is refused, not ignored: a caller that
+  // asked for normalisation must not get plain resampling and a success. An
+  // odd crop needs no permission here, since nothing is subsampled.
+  constexpr uint32_t kImplemented = NVBUFSURF_TRANSFORM_CROP_SRC | NVBUFSURF_TRANSFORM_CROP_DST |
+      NVBUFSURF_TRANSFORM_FILTER | NVBUFSURF_TRANSFORM_FLIP | NVBUFSURF_TRANSFORM_ALLOW_ODD_CROP;
+  if (flags & ~kImplemented)
+    return NvBufSurfTransformError_Unsupported;
   if ((flags & NVBUFSURF_TRANSFORM_FLIP) && transform_params->transform_flip != NvBufSurfTransform_None)
     return NvBufSurfTransformError_Unsupported;
   hm::dsbase::TransformFilter filter = hm::dsbase::TransformFilter::kNearest;

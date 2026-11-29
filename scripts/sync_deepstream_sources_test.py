@@ -366,23 +366,49 @@ def applies(scratch, failures):
         failures.append(f"the copies --apply wrote were not verified:\n{output}")
 
 
+def snapshot(root):
+    """Every path under `root` with what it holds, to see whether a run wrote anything."""
+    return sorted(
+        (path.relative_to(root).as_posix(), None if path.is_symlink() or path.is_dir() else path.read_bytes())
+        for path in root.rglob("*")
+    )
+
+
+def link_into_pin(directory):
+    out = directory.parent.parent / "out"
+    out.mkdir()
+    (out / "lib").symlink_to(directory / "src/lib")
+
+
+def file_in_the_way(directory):
+    out = directory.parent.parent / "out"
+    (out / "lib").mkdir(parents=True)
+    (out / "lib/first.c").symlink_to(directory / "src/lib/first.c")
+
+
+REFUSED = [
+    ("a copy named outside the output", None, ["--apply", "OUT", "--copy", "src/lib=../outside"], "must be relative paths that do not leave"),
+    ("a copy named by an absolute path", None, ["--apply", "OUT", "--copy", "src/lib=/tmp/outside"], "must be relative paths that do not leave"),
+    ("an output inside the pin", None, ["--apply", "PIN/out", "--copy", "src/lib=lib"], "contain one another"),
+    ("the pin as the output", None, ["--apply", "PIN", "--copy", "src/lib=lib"], "contain one another"),
+    ("a directory under the output that links into the pin", link_into_pin, ["--apply", "OUT", "--copy", "src/lib=lib"], "a directory on the way links elsewhere"),
+    ("a file under the output that links into the pin", file_in_the_way, ["--apply", "OUT", "--copy", "src/lib=lib"], "is already there"),
+    ("a second copy that is refused", None, ["--apply", "OUT", "--copy", "src/lib=lib", "--copy", "includes=../outside"], "must be relative paths that do not leave"),
+]
+
+
 def refused(scratch, failures):
-    """--apply writes nowhere but under its output, and its output is not the pin."""
-    for index, (name, arguments, message) in enumerate(
-        [
-            ("a copy named outside the output", ["--apply", "OUT", "--copy", "src/lib=../outside"], "must be relative paths that do not leave"),
-            ("a copy named by an absolute path", ["--apply", "OUT", "--copy", "src/lib=/tmp/outside"], "must be relative paths that do not leave"),
-            ("an output inside the pin", ["--apply", "PIN/out", "--copy", "src/lib=lib"], "contain one another"),
-            ("the pin as the output", ["--apply", "PIN", "--copy", "src/lib=lib"], "contain one another"),
-        ]
-    ):
+    """--apply writes nowhere but under its output, its output is not the pin, and it writes nothing before it refuses."""
+    for index, (name, prepare, arguments, message) in enumerate(REFUSED):
         directory = make(scratch / f"refused-{index}")
-        before = sorted(file.relative_to(scratch).as_posix() for file in (scratch / f"refused-{index}").rglob("*"))
+        if prepare:
+            prepare(directory)
+        before = snapshot(scratch / f"refused-{index}")
         arguments = [item.replace("OUT", str(directory.parent.parent / "out")).replace("PIN", str(directory)) for item in arguments]
         code, output = run(directory, *arguments)
         if code == 0 or message not in output:
             failures.append(f"apply, {name}: not refused with `{message}`:\n{output}")
-        if sorted(file.relative_to(scratch).as_posix() for file in (scratch / f"refused-{index}").rglob("*")) != before:
+        if snapshot(scratch / f"refused-{index}") != before:
             failures.append(f"apply, {name}: wrote something before refusing")
 
 
@@ -421,7 +447,7 @@ def main():
     print(
         f"a correct pin passes the check, applies and verifies; {len(CHECK_CASES)} broken ones fail the check, "
         f"{len(APPLY_CASES)} fail to apply and {len(VERIFY_CASES)} sets of copies fail to verify, each with its own message; "
-        "4 ways of writing outside the output are refused"
+f"{len(REFUSED)} ways of writing outside the output or over something are refused"
     )
 
 

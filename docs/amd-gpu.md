@@ -449,13 +449,18 @@ What the AMD side adds where nothing relies on the SDK:
 - `NvBufSurfaceCreate` refuses a `size` given outright, which asks the SDK for
   that many bytes whatever the geometry, and a surface whose rows or planes do
   not fit the descriptor's 32-bit fields.
-- `NvBufSurfTransform` refuses surfaces on another GPU than its session's and
-  a pitch that cannot hold a row. It runs on the stream its session names.
+- `NvBufSurfTransform` refuses surfaces on another GPU than its session's, a
+  pitch that cannot hold a row, and a flag it does not implement. It runs on
+  the stream its session names.
 - A pool that fails to start, because one of its first buffers could not be
   allocated, frees the ones it did allocate. GStreamer's pool leaves them.
 - Only the whole of a pooled memory can be shared.
-- Two counts, declared in `src/libs/dsbase/PoolCounters.h`, for a graph to
-  assert that neither moves while it plays. `hm_dsbase_descriptor_copies()`:
+- `src/libs/dsbase/PoolCounters.h` declares `hm_dsbase_live_surfaces()`, the
+  number of surfaces created and not yet destroyed, and
+  `hm_dsbase_refuse_surface(n)`, with which a test has the nth surface refused
+  to see what a failed allocation does without running memory out.
+- Two more counts there, for a graph to assert that neither moves while it
+  plays. `hm_dsbase_descriptor_copies()`:
   copying a pooled buffer's memory copies its descriptor, not its pixels, and
   the copy does not keep the device memory alive, as with the SDK.
   `hm_dsbase_pool_discards()`: a pooled buffer whose memory a second buffer
