@@ -1,5 +1,39 @@
 """Discover the optional native HIP SDK without changing CUDA toolchains."""
 
+_MIGRAPHX_BUILD = """
+cc_library(
+    name = "migraphx",
+    hdrs = glob(["migraphx/include/migraphx/**"]),
+    includes = ["migraphx/include"],
+    linkopts = %r,
+    deps = [":migraphx_c", ":runtime"],
+)
+cc_import(name = "migraphx_c", shared_library = "migraphx/lib/libmigraphx_c.so")
+"""
+
+# Reported when the SDK has HIP but not MIGraphX. The rule carries its own
+# message rather than failing the fetch: an SDK without MIGraphX still builds
+# the shared kernels, and `make amd-kernels` must keep working there.
+_MIGRAPHX_MISSING_LOAD = 'load(":migraphx_missing.bzl", "migraphx_missing")\n'
+
+_MIGRAPHX_MISSING_BUILD = """
+migraphx_missing(name = "migraphx")
+migraphx_missing(name = "migraphx_c")
+"""
+
+_MIGRAPHX_MISSING_RULE = """\
+def _migraphx_missing_impl(_ctx):
+    fail({message})
+
+migraphx_missing = rule(implementation = _migraphx_missing_impl)
+"""
+
+def _quote(value):
+    # Spell the literal directly. repr() renders a control character in a path
+    # as a \x escape, which Bazel's lexer rejects when it loads the file.
+    escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+    return "\"" + escaped.replace("\n", "\\n").replace("\r", "\\r") + "\""
+
 def _sdk_linkopts(directory):
     lib = directory.replace("'", "'\\''")
     return ["'-Wl,-rpath-link," + lib + "'", "'-Wl,-rpath," + lib + "'"]
@@ -20,6 +54,40 @@ def _resolve_migraphx_root(ctx, root):
         if extras.get_child("lib").get_child("libmigraphx_c.so").exists:
             return str(extras)
     return root
+
+def _migraphx_build(ctx, root):
+    # MIGraphX is packaged separately from the HIP runtime, so the SDK that
+    # answered the hipcc probe above can still be missing it entirely. Without
+    # this, cc_import's absent shared library surfaces as a SolibSymlink action
+    # failure naming neither MIGraphX nor the SDK it was expected in.
+    migraphx_root = _resolve_migraphx_root(ctx, root)
+    required = [
+        migraphx_root + "/lib/libmigraphx_c.so",
+        migraphx_root + "/include/migraphx/migraphx.hpp",
+    ]
+    missing = [path for path in required if not ctx.path(path).exists]
+    if missing:
+        ctx.file("migraphx_missing.bzl", _MIGRAPHX_MISSING_RULE.format(
+            message = _quote(
+                "MIGraphX inference targets need the MIGraphX SDK, which is missing from " +
+                migraphx_root + ": " + ", ".join(missing) + ". Install the MIGraphX " +
+                "runtime and development packages of that ROCm release, or point " +
+                "--repo_env=MIGRAPHX_PATH at an installation that has them. HIP-only " +
+                "targets such as //src/libs/gpu:portable_gpu_tests do not need MIGraphX.",
+            ),
+        ))
+        return struct(prologue = _MIGRAPHX_MISSING_LOAD, targets = _MIGRAPHX_MISSING_BUILD)
+
+    # Keep MIGraphX in its own tree: an extras root is a separate prefix, and
+    # overlaying it on the core include/lib symlinks would hide either SDK.
+    for directory in ["include", "lib"]:
+        ctx.symlink(ctx.path(migraphx_root + "/" + directory), "migraphx/" + directory)
+    linkopts = _sdk_linkopts(migraphx_root + "/lib")
+
+    # AMD extras ship the C++ libraries used by the C API in a nested directory.
+    if ctx.path(migraphx_root + "/lib/migraphx/lib").exists:
+        linkopts += _sdk_linkopts(migraphx_root + "/lib/migraphx/lib")
+    return struct(prologue = "", targets = _MIGRAPHX_BUILD % (linkopts,))
 
 def _impl(ctx):
     root = ctx.os.environ.get("ROCM_PATH", "/opt/rocm")
@@ -63,17 +131,8 @@ def _impl(ctx):
     for directory in ["include", "lib", "bin", "llvm", "amdgcn"]:
         if ctx.path(root + "/" + directory).exists:
             ctx.symlink(root + "/" + directory, directory)
-    migraphx_root = _resolve_migraphx_root(ctx, root)
-    for directory in ["include", "lib"]:
-        path = ctx.path(migraphx_root + "/" + directory)
-        if path.exists:
-            ctx.symlink(path, "migraphx/" + directory)
-    migraphx_lib = migraphx_root + "/lib"
-    migraphx_linkopts = _sdk_linkopts(migraphx_lib)
-    # AMD extras ship the C++ libraries used by the C API in a nested directory.
-    if ctx.path(migraphx_lib + "/migraphx/lib").exists:
-        migraphx_linkopts += _sdk_linkopts(migraphx_lib + "/migraphx/lib")
-    ctx.file("BUILD.bazel", """
+    migraphx = _migraphx_build(ctx, root)
+    common = """
 package(default_visibility = ["//visibility:public"])
 exports_files(["hipcc-wrapper"])
 filegroup(name = "hipcc", srcs = ["hipcc-wrapper"])
@@ -88,15 +147,8 @@ cc_library(
     deps = [":amdhip64"],
 )
 cc_import(name = "amdhip64", shared_library = "lib/libamdhip64.so")
-cc_library(
-    name = "migraphx",
-    hdrs = glob(["migraphx/include/migraphx/**"]),
-    includes = ["migraphx/include"],
-    linkopts = %r,
-    deps = [":migraphx_c", ":runtime"],
-)
-cc_import(name = "migraphx_c", shared_library = "migraphx/lib/libmigraphx_c.so")
-""" % (_sdk_linkopts(root + "/lib"), migraphx_linkopts))
+""" % (_sdk_linkopts(root + "/lib"),)
+    ctx.file("BUILD.bazel", migraphx.prologue + common + migraphx.targets)
 
 rocm_repository = repository_rule(
     implementation = _impl,
