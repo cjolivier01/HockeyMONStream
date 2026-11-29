@@ -253,13 +253,17 @@ def deferred_signals():
 
 
 def stop_on_signals():
-    """Make SIGTERM and SIGHUP end the script as an interruption does, through what cleans up, and collect children as usual."""
+    """Make SIGTERM and SIGHUP end the script as an interruption does, through what cleans up, and collect children as usual.
+
+    One the caller had ignored stays ignored, as Python leaves SIGINT: under nohup a hangup does not end the measurement.
+    """
 
     def stopped(number, _frame):
         sys.exit(128 + number)
 
     for number in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, stopped)
+        if signal.getsignal(number) is not signal.SIG_IGN:
+            signal.signal(number, stopped)
     # Inherited as ignored, SIGCHLD would have the kernel collect the command and lose its status.
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
 

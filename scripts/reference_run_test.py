@@ -93,6 +93,10 @@ def gone(pid, wait=True):
 
 def main():
     failures = []
+    # However this was started, in the background or under nohup, it and what it starts begin from the defaults.
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, signal.SIG_DFL)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
 
     def expect(name, found, wanted):
         if found != wanted:
@@ -435,6 +439,35 @@ def main():
             script.send_signal(which)
             status = script.wait(timeout=120)
             expect(f"the script after {name}", (status != 0, len(pids), [gone(pid) for pid in pids]), (True, 2, [True, True]))
+
+        # A signal the caller ignores stays ignored, as under nohup or for a shell's background job: the
+        # measurement goes on and gives its result.
+        for name, which in (("SIGTERM", signal.SIGTERM), ("SIGHUP", signal.SIGHUP), ("SIGINT", signal.SIGINT)):
+            log, go = scratch / f"ignored-{name}-1.log", scratch / f"ignored-{name}.go"
+            waits = f"import os, sys, time; print(os.getpid(), flush=True)\nwhile not os.path.exists({str(go)!r}): time.sleep(0.01)\n" + TWO_RECORDS
+            script = subprocess.Popen(
+                [sys.executable, str(SCRIPT), "measure", "--runs", "1", *constant, "--log-prefix", f"{scratch}/ignored-{name}-", "--", sys.executable, "-c", waits],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                preexec_fn=lambda which=which: signal.signal(which, signal.SIG_IGN),
+            )
+            for _ in range(6000):
+                if log.exists() and log.read_text().count("\n"):
+                    break
+                time.sleep(0.01)
+            command_pid = int(log.read_text().split()[0])
+            script.send_signal(which)
+            time.sleep(0.5)
+            still_running = not gone(command_pid, wait=False)
+            go.touch()
+            try:
+                printed, _ = script.communicate(timeout=120)
+            except subprocess.TimeoutExpired:
+                script.kill()
+                printed, _ = script.communicate()
+            first = json.loads(printed.splitlines()[0]) if printed else {}
+            expect(f"a measurement whose caller ignores {name}", (still_running, script.returncode, first.get("exit"), first.get("video_seconds")), (True, 0, 0, 1.0))
 
         # A second request to end, while the first is still being carried out, does not cut that short: the
         # command here does not end when asked, and is still killed when its time is up.
