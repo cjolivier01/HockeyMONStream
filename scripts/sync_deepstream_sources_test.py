@@ -443,6 +443,7 @@ REFUSED = [
     ("a second copy through a file", file_for_a_directory, ["--apply", "OUT", "--copy", "src/lib=lib", "--copy", "includes=blocked/nested"], "it is not a directory"),
     ("a second copy below a file of the first", None, ["--apply", "OUT", "--copy", "src/lib=lib", "--copy", "includes=lib/first.c"], "would be written below another copy"),
     ("one file copied to one place twice", None, ["--apply", "OUT", "--copy", "src=all", "--copy", "src/lib=all/lib"], "would be written twice"),
+    ("one file copied to two places", None, ["--apply", "OUT", "--copy", "src=all", "--copy", "src/lib=another"], "would be copied to more than one place"),
 ]
 
 

@@ -364,6 +364,12 @@ def apply_changes(directory, entries, changes, output, copies):
             sys.exit(f"nothing is pinned under {source}")
         planned += [(entry, digest, pathlib.PurePosixPath(name) / entry[len(prefix) :]) for entry, digest in members]
     check_destinations(output, [relative for _, _, relative in planned])
+    # A patch names a pinned file or directory once, so each file has one
+    # copy: of two, only one would be patched.
+    entries_planned = [entry for entry, _, _ in planned]
+    for entry in entries_planned:
+        if entries_planned.count(entry) > 1:
+            sys.exit(f"{entry} would be copied to more than one place; the directories given with --copy overlap")
     with tempfile.TemporaryDirectory() as scratch:
         staged = pathlib.Path(scratch)
         originals = {}
