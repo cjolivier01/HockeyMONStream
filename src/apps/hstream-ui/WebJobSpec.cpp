@@ -146,6 +146,7 @@ QJsonObject Capabilities() {
            "experiment-optics-filtering-v1",
            "experiment-promotion-review-v1",
            "experiment-player-scan-wrap-v1",
+           "program-batch-watch-v1",
            "experiment-materialization-v1",
            "workflow-portable-artifacts-v2",
            "match-editor-v1",

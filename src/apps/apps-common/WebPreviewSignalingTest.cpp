@@ -8,9 +8,13 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <sys/stat.h>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <regex>
 #include <thread>
 #include <vector>
 
@@ -57,8 +61,8 @@ struct Client {
       g_object_unref(connection);
     }
   }
-  void Connect(SoupSession* session, guint port) {
-    const auto uri = "http://127.0.0.1:" + std::to_string(port) + "/ws";
+  void Connect(SoupSession* session, guint port, const std::string& path = "/ws", bool allowed = true) {
+    const auto uri = "http://127.0.0.1:" + std::to_string(port) + path;
     auto* message = soup_message_new("GET", uri.c_str());
     soup_session_websocket_connect_async(
         session,
@@ -91,7 +95,7 @@ struct Client {
         },
         this);
     g_object_unref(message);
-    check(pump([&] { return complete; }) && connection, "WebSocket connection failed");
+    check(pump([&] { return complete; }) && (connection != nullptr) == allowed, "Unexpected WebSocket authorization");
   }
   void Send(const std::string& message) {
     soup_websocket_connection_send_text(connection, message.c_str());
@@ -240,6 +244,31 @@ int main(int argc, char** argv) {
   std::weak_ptr<hm::preview::WebPreviewSignaling> retired = preview;
   preview.reset();
   check(retired.expired(), "Stopped async connections retained the old topology observer");
+  // A batch viewer reconnects through a private loopback endpoint. A stale URL
+  // and the ordinary public /ws route cannot attach to this run.
+  gchar* temporary = g_dir_make_tmp("hstream-batch-preview-XXXXXX", nullptr);
+  check(temporary != nullptr, "Could not create a private test directory");
+  g_setenv("HSTREAM_BATCH_PREVIEW_DIR", temporary, TRUE);
+  check(start_webrtc_signaling_for_sink(endpoint, &config), "Batch signaling startup failed");
+  const std::filesystem::path file = std::filesystem::path(temporary) / "program-preview.json";
+  struct stat info{};
+  check(!stat(file.c_str(), &info) && (info.st_mode & 0777) == 0600, "Preview endpoint permissions changed");
+  std::ifstream description(file);
+  std::string line;
+  std::getline(description, line);
+  std::smatch fields;
+  check(
+      std::regex_match(line, fields, std::regex(R"json(\{"port":([0-9]+),"path":"(/[0-9a-f-]{36}/)"\})json")),
+      "Invalid private endpoint");
+  const auto private_port = static_cast<guint>(std::stoi(fields[1]));
+  Client denied;
+  denied.Connect(session, private_port, "/ws", false);
+  Client private_viewer;
+  private_viewer.Connect(session, private_port, fields[2].str() + "ws");
+  prepare_webrtc_sinks_for_stop(pipeline);
+  g_unsetenv("HSTREAM_BATCH_PREVIEW_DIR");
+  std::filesystem::remove_all(temporary);
+  g_free(temporary);
   soup_session_abort(session);
   g_object_unref(session);
   gst_element_set_state(pipeline, GST_STATE_NULL);

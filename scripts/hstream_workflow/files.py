@@ -177,7 +177,7 @@ def write_json(path, value, *, exclusive=False):
 
 
 @contextlib.contextmanager
-def locked(path, *, blocking=True):
+def locked(path, *, blocking=True, shared=False):
     path = Path(path)
     private_directory(path.parent)
     descriptor = os.open(
@@ -192,7 +192,8 @@ def locked(path, *, blocking=True):
             "Invalid workflow lock owner/type",
         )
         require(not info.st_mode & 0o077, "Workflow lock must be private")
-        fcntl.flock(descriptor, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        fcntl.flock(descriptor, mode | (0 if blocking else fcntl.LOCK_NB))
         require(
             identity(info) == identity(os.stat(path, follow_symlinks=False)),
             "Workflow lock was replaced",

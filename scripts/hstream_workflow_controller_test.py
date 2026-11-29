@@ -94,7 +94,10 @@ class ControllerTest(unittest.TestCase):
             workspace
             / "bazel-bin/src/apps/hstream-runtime-worker/hstream-runtime-worker"
         )
-        packaged = workspace / "src/apps/hstream-runtime-worker/hstream-runtime-worker"
+        runfiles = Path(os.environ.get("TEST_SRCDIR", workspace)) / os.environ.get(
+            "TEST_WORKSPACE", ""
+        )
+        packaged = runfiles / "src/apps/hstream-runtime-worker/hstream-runtime-worker"
         worker = str(
             Path(
                 os.environ.get(
@@ -204,6 +207,291 @@ class ControllerTest(unittest.TestCase):
                 return value
             time.sleep(0.02)
         self.fail(json.dumps(value))
+
+    def test_program_submission_reconnects_and_respects_the_game_owner(self):
+        from hstream_workflow import program
+
+        profile = copy.deepcopy(self.profile)
+        profile.update(
+            executor="slurm",
+            pool="gpu",
+            label="Test computers",
+            capabilities=["program-render"],
+        )
+        profile["resources"].update(
+            partition="test", gres="gpu:1", nodes=["test-node"], gpus=1
+        )
+        profile["qualified_nodes"] = {
+            "test-node": {
+                "runtime_identity": profile["runtime"],
+                "capabilities": profile["capabilities"],
+            }
+        }
+        config = read_json(self.registry / "config.json")
+        config["profiles"]["gpu"] = profile
+        write_json(self.registry / "config.json", config)
+        self.controller = Controller(self.registry)
+        state = self.game / "_hockeymon"
+        state.mkdir(mode=0o700)
+        (state / "config.yaml").write_text("game: {}\n")
+        request = {
+            "id": str(uuid4()),
+            "watch": False,
+            "profile": "gpu",
+            "user_config_snapshot": {"schema": 1, "source_path": "", "values": {}},
+            "settings_sha256": hashlib.sha256(b"game: {}\n").hexdigest(),
+        }
+        stale = str(uuid4())
+        stale_entry = {
+            "kind": "program-render",
+            "submitted_ns": 1,
+            "game": str(self.game),
+            "directory": str(state / "workflows" / stale),
+            "plan_digest": "a" * 64,
+        }
+        registry = self.controller.registry
+        with registry.lock():
+            ledger = registry.read()
+            ledger["workflows"][stale] = stale_entry
+            registry.write(ledger)
+        with patch.object(
+            program,
+            "inspect_registry",
+            return_value={"ready": True, "checks": [{"message": "Ready"}]},
+        ):
+            self.assertIsNone(program.options(self.controller, self.game)["active"])
+            self.assertEqual(program.status(self.controller, self.game, None), {})
+            self.assertFalse(registry.history_path(stale).exists())
+            self.assertIn(stale, registry.read()["workflows"])
+            with self.assertRaisesRegex(ValueError, "preview is unavailable"):
+                program.submit(self.controller, self.game, {**request, "watch": True})
+            request.update(
+                output_work_dir=str(self.game.parent / "scratch"),
+                gpu_memory_profile="low",
+            )
+            result = program.submit(self.controller, self.game, request)
+            directory, _ = self.controller.registry.lookup(request["id"])
+            inputs = read_json(directory / "plan.json")["stages"][0]["inputs"]
+            self.assertEqual(inputs["gpu_memory_profile"], "low")
+            self.assertEqual(inputs["output_work_dir"], request["output_work_dir"])
+            self.assertEqual(read_json(registry.history_path(stale)), stale_entry)
+            self.assertNotIn(stale, registry.read()["workflows"])
+            self.assertEqual(
+                program.status(self.controller, self.game, stale),
+                {"archived": True, "workflow_id": stale},
+            )
+            moved = self.game.with_name("renamed-game")
+            self.game.rename(moved)
+            try:
+                self.assertEqual(
+                    program.status(self.controller, self.game, stale),
+                    {"archived": True, "workflow_id": stale},
+                )
+                with self.assertRaisesRegex(WorkflowError, "Wrong Program job"):
+                    program.status(self.controller, moved, stale)
+            finally:
+                moved.rename(self.game)
+            # A newer released job must not hide this older, active workflow.
+            newer = str(uuid4())
+            directory = state / "workflows" / newer
+            directory.mkdir(mode=0o700)
+            write_json(
+                directory / "owner.json", {"workflow_id": newer, "released": True}
+            )
+            with registry.lock():
+                ledger = registry.read()
+                ledger["workflows"][newer] = {
+                    **stale_entry,
+                    "directory": str(directory),
+                    "submitted_ns": ledger["workflows"][request["id"]]["submitted_ns"]
+                    + 1,
+                }
+                registry.write(ledger)
+            self.assertEqual(result["workflow_id"], request["id"])
+            self.assertEqual(
+                program.status(Controller(self.registry), self.game, None), result
+            )
+            self.assertEqual(
+                program.options(self.controller, self.game)["active"], result
+            )
+            with self.assertRaisesRegex(ValueError, "already owns"):
+                program.submit(
+                    self.controller, self.game, {**request, "id": str(uuid4())}
+                )
+            self.assertTrue(
+                program.status(self.controller, self.game, str(uuid4()))["absent"]
+            )
+            (state / "config.yaml").write_text("game: changed\n")
+            with self.assertRaisesRegex(ValueError, "settings changed"):
+                program.submit(self.controller, self.game, request)
+        self.controller.cancel(request["id"])
+        self.assertTrue(self.wait(request["id"])["owner_released"])
+
+    def test_unavailable_history_is_retained_and_cannot_run_after_restore(self):
+        from hstream_workflow import setup_execution
+
+        plan, registry = self.plan, self.controller.registry
+        workflow = plan["workflow_id"]
+        self.controller.register(plan, self.game, defer_admission=True)
+        directory, entry = registry.lookup(workflow)
+        moved = self.root / "offline"
+        directory.rename(moved)
+        with registry.lock():
+            self.assertEqual(setup_execution.idle(self.registry), [workflow])
+            registry.archive_missing([workflow])
+        self.assertEqual(read_json(registry.history_path(workflow)), entry)
+        self.assertFalse(directory.exists())
+        moved.rename(directory)
+        self.assertEqual(self.controller.tick_all(), [])
+        with self.assertRaisesRegex(WorkflowError, "was archived"):
+            self.controller.register(plan, self.game)
+        with self.assertRaisesRegex(WorkflowError, "was archived"):
+            self.controller.tick(workflow)
+        with self.assertRaisesRegex(WorkflowError, "unregistered"):
+            registry.reserve(
+                workflow, "test", str(uuid4()), "cpu", self.profile, "a" * 64
+            )
+        self.assertFalse((self.game / "_hockeymon/test-owner.json").exists())
+        self.assertEqual(registry.read()["reservations"], {})
+
+    def test_program_first_use_requires_an_absent_configuration(self):
+        launcher = str(Path(__file__).parent / "hstream-workflow")
+
+        def options():
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    launcher,
+                    "program-options",
+                    "--registry",
+                    str(self.registry),
+                    "--game-dir",
+                    str(self.game),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            return json.loads(result.stderr)
+
+        config = self.registry / "config.json"
+        config.write_text("{")
+        self.assertNotIn("setup_required", options())
+        config.unlink()
+        self.assertIs(options()["setup_required"], True)
+
+    def test_setup_classifies_an_unrunnable_deferred_job_as_history(self):
+        from hstream_workflow import setup_execution
+
+        registry = self.controller.registry
+        workflow = self.plan["workflow_id"]
+        self.controller.register(self.plan, self.game, defer_admission=True)
+        directory, _ = registry.lookup(workflow)
+        with self.assertRaisesRegex(WorkflowError, workflow):
+            setup_execution.idle(self.registry)
+        for name in ("state.json", "plan.json", "owner.json"):
+            path = directory / name
+            moved = directory / ("saved-" + name)
+            path.rename(moved)
+            self.assertEqual(setup_execution.idle(self.registry), [workflow])
+            moved.rename(path)
+
+        state = read_json(directory / "state.json")
+        write_json(directory / "state.json", {**state, "nodes": {}})
+        with self.assertRaisesRegex(WorkflowError, "Invalid saved state"):
+            setup_execution.idle(self.registry)
+        (directory / "plan.json").unlink()
+        with registry.lock():
+            missing = setup_execution.idle(self.registry)
+            self.assertEqual(missing, [workflow])
+            registry.archive_missing(missing)
+
+    def test_late_cancel_and_terminal_release_cannot_mutate_an_archived_claim(self):
+        from hstream_workflow import setup_execution
+
+        registry = self.controller.registry
+        workflow = self.plan["workflow_id"]
+        self.controller.register(self.plan, self.game)
+        self.controller.cancel(workflow)
+        directory, entry = registry.lookup(workflow)
+        claim = self.game / "_hockeymon/test-owner.json"
+        before = read_json(claim)
+        self.assertTrue(before["cancel_requested"])
+
+        def previous_lookup(_):
+            moved = self.root / "temporarily-offline"
+            directory.rename(moved)
+            try:
+                with registry.lock():
+                    registry.archive_missing(setup_execution.idle(self.registry))
+            finally:
+                moved.rename(directory)
+            return directory, entry
+
+        with patch.object(registry, "lookup", side_effect=previous_lookup):
+            with self.assertRaisesRegex(WorkflowError, "no longer scheduled"):
+                self.controller.tick(workflow)
+        for action in ("cancel", "release"):
+            with self.assertRaisesRegex(WorkflowError, "no longer scheduled"):
+                self.controller._native(directory, action, {"game": str(self.game)})
+        self.assertEqual(read_json(claim), before)
+        self.assertEqual(self.controller.tick_all(), [])
+
+    def test_archiving_cannot_cross_a_native_acquire_or_an_old_lookup(self):
+        from hstream_workflow import setup_execution
+
+        registry, plan = self.controller.registry, self.plan
+        workflow = plan["workflow_id"]
+        self.controller.register(plan, self.game, defer_admission=True)
+        directory, _ = registry.lookup(workflow)
+        offline = self.root / "offline"
+        (self.game / "hold-acquire").touch()
+        errors = []
+
+        def tick():
+            try:
+                self.controller.tick(workflow)
+            except Exception as error:
+                errors.append(error)
+
+        thread = threading.Thread(target=tick)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 5
+            while not (self.game / "acquire-ready").exists():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            directory.rename(offline)
+            with registry.lock():
+                missing = setup_execution.idle(self.registry)
+                self.assertEqual(missing, [workflow])
+                with self.assertRaisesRegex(
+                    ValueError, "ownership change is in progress"
+                ):
+                    registry.archive_missing(missing)
+                self.assertIn(workflow, registry.read()["workflows"])
+                self.assertFalse(registry.history_path(workflow).exists())
+            offline.rename(directory)
+        finally:
+            if offline.exists():
+                offline.rename(directory)
+            (self.game / "release-acquire").touch()
+            thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertFalse(errors, errors)
+        self.wait(workflow)
+        directory.rename(offline)
+        with registry.lock():
+            registry.archive_missing([workflow])
+        offline.rename(directory)
+        owner = read_json(directory / "owner.json")
+        owner.update(acquired=False, bound=False, released=False)
+        write_json(directory / "owner.json", owner)
+        with self.assertRaisesRegex(WorkflowError, "no longer scheduled"), patch.object(
+            self.controller, "_native", side_effect=AssertionError("Archived acquire")
+        ):
+            self.controller._ensure_owner(directory, plan)
 
     def test_parallel_children_finish_after_controller_recreation(self):
         for stage in self.plan["stages"]:
@@ -637,7 +925,9 @@ finally:
             "Task log (tail):\nfixture solver failed", result["nodes"][0]["reason"]
         )
         retained = result["nodes"][1]["result"]
-        self.controller.retry(self.plan["workflow_id"], ["a"])
+        registry = self.controller.registry
+        workflow = self.plan["workflow_id"]
+        self.controller.retry(workflow, ["a"])
         result = self.wait()
         self.assertEqual(result["nodes"][1]["result"], retained)
         self.assertEqual(len(result["nodes"][0]["attempts"]), 2)
@@ -769,6 +1059,33 @@ finally:
             time.sleep(0.02)
         self.assertTrue((root / "completion.json").exists())
         return directory, root
+
+    def test_interrupted_program_publication_retires_after_cancellation(self):
+        directory, root = self.completed_attempt_before_adoption()
+        state = read_json(directory / "state.json")
+        owner = read_json(directory / "owner.json")
+        stage = self.plan["stages"][0]
+        attempt = state["nodes"][stage["id"]]["attempts"][-1]
+        with patch.object(
+            self.controller,
+            "_native",
+            return_value={"pending_publication": "/shared/game/recovery journal.yaml"},
+        ):
+            evidence = self.controller._program_publication(
+                directory, self.plan["workflow_id"], owner, "compute1"
+            )
+        from hstream_workflow import graph
+
+        saved = self.controller._finish_from_receipt(
+            self.plan, graph.cancel(self.plan, state), stage, attempt, evidence
+        )
+        outcome = saved["nodes"][stage["id"]]
+        self.assertEqual(outcome["state"], "cancelled")
+        self.assertIn(
+            "compute1 with hstream-finalize --manifest '/shared/game/recovery journal.yaml'",
+            outcome["reason"],
+        )
+        self.assertIsNone(outcome["result"])
 
     def cancel_without_success_file(self, missing):
         _, root = self.completed_attempt_before_adoption()

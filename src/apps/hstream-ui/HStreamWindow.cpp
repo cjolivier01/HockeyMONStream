@@ -22,6 +22,8 @@
 #include "src/apps/hstream-ui/BackendPreview.h"
 #include "src/apps/hstream-ui/CameraChapterWarning.h"
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
+#include "src/apps/hstream-ui/ClusterPreferences.h"
+#include "src/apps/hstream-ui/ExperimentTaskRuntime.h"
 #include "src/apps/hstream-ui/SupervisedProcess.h"
 #ifndef HSTREAM_USE_HIP
 #include "src/apps/hstream-ui/CameraExperimentDialog.h"
@@ -5752,8 +5754,19 @@ void HStreamWindow::buildUi() {
   auto* quit = file_menu->addAction(action_icon(ActionIcon::Close), "&Quit");
   connect(quit, &QAction::triggered, this, [this]() { close(); });
   auto* run_menu = menuBar()->addMenu("&Run");
-  for (const char* name : {"startPipelineButton", "pausePipelineButton", "stopPipelineButton", "restartStageButton"})
+  for (const char* name :
+       {"startPipelineButton",
+        "submitProgramButton",
+        "pausePipelineButton",
+        "stopPipelineButton",
+        "restartStageButton"})
     button_action(run_menu, name);
+  auto* program_status = run_menu->addAction(action_icon(ActionIcon::Inspect), "Program job status…");
+  program_status->setObjectName("programJobStatusAction");
+  connect(program_status, &QAction::triggered, this, [this] { openProgramJob(ProgramJobDialog::Action::Status); });
+  auto* cluster = run_menu->addAction(action_icon(ActionIcon::Network), "Cluster settings…");
+  cluster->setObjectName("clusterSettingsAction");
+  connect(cluster, &QAction::triggered, this, [this] { openProgramJob(ProgramJobDialog::Action::Settings); });
   auto* tools_menu = menuBar()->addMenu("&Tools");
   for (const char* name :
        {"cameraExperimentsButton",
@@ -6659,6 +6672,13 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   action_bar->addWidget(playback_start_label);
   action_bar->addWidget(playback_start_time_edit_);
   action_bar->addWidget(start_button_);
+  submit_program_button_ = new QPushButton(action_icon(ActionIcon::Running), "Submit to Slurm…");
+  submit_program_button_->setObjectName("submitProgramButton");
+  submit_program_button_->setToolTip("Process Program on your cluster. Render allows a live preview.");
+  connect(submit_program_button_, &QPushButton::clicked, this, [this] {
+    openProgramJob(ProgramJobDialog::Action::Submit);
+  });
+  action_bar->addWidget(submit_program_button_);
   action_bar->addWidget(pause_button_);
   action_bar->addWidget(restart);
   action_bar->addWidget(save_preset_button_);
@@ -19681,6 +19701,11 @@ void HStreamWindow::updateRunControls() {
         (!editing_defaults_ && !waiting_for_start && !isArchiveFinalizing() && !archive_recovery_blocked &&
          !live_rotation_authorization_pending_ && !findChild<QDialog*>("highlightsDialog")));
   }
+  if (submit_program_button_)
+    submit_program_button_->setEnabled(
+        !backend_.isHockeyMon() && !isCalibrationRun() && !running && !finalizing && !editing_defaults_ &&
+        !game_id_edit_->text().trimmed().isEmpty() && !archive_recovery_blocked &&
+        !live_rotation_authorization_pending_);
   if (pause_button_) {
     pause_button_->setEnabled(
         running && pending_process_pause_generation_ == 0 && pending_process_resume_generation_ == 0 &&
@@ -19856,6 +19881,75 @@ void HStreamWindow::maybeStartDeferredRestart() {
   startPipeline();
   // Revalidation can reject a queued start before its normal control refresh.
   updateRunControls();
+}
+
+void HStreamWindow::openProgramJob(ProgramJobDialog::Action action) {
+  const auto id = game_id_edit_->text().trimmed();
+  const auto game = !editing_defaults_ && !id.isEmpty() ? QFileInfo(gameDirectory(id)).canonicalFilePath() : QString();
+  if (action != ProgramJobDialog::Action::Settings && game.isEmpty()) {
+    QMessageBox::information(this, "Slurm Program job", "Select a game first.");
+    return;
+  }
+  try {
+    auto settings = YAML::Clone(baseline_config_);
+    const auto user = hm::user_config::load_or_create();
+    if (!user.ok())
+      throw std::runtime_error(user.status().ToString());
+    hm::experiment::merge_settings(settings, *user);
+    ApplyClusterPreference(settings);
+    bool game_registry = false;
+    if (!game.isEmpty()) {
+      const auto saved = load_desktop_game_config(fs::path(game.toStdString()) / "_hockeymon/config.yaml");
+      if (!saved.ok())
+        throw std::runtime_error(saved.status().ToString());
+      if (saved->has_value()) {
+        const YAML::Node layer = **saved;
+        const auto flow = layer["workflow"];
+        game_registry = flow && flow.IsMap() && flow["registry"] && flow["registry"].IsScalar();
+        hm::experiment::merge_settings(settings, layer);
+      }
+    }
+    const auto checkout = QDir(pipelineWorkingDirectory()).filePath("scripts/hstream-workflow");
+    const auto launcher =
+        QFileInfo(checkout).isExecutable() ? checkout : QStandardPaths::findExecutable("hstream-workflow");
+    const auto save = [this, game]() -> QString {
+      if (!submit_program_button_->isEnabled() ||
+          QFileInfo(gameDirectory(game_id_edit_->text().trimmed())).canonicalFilePath() != game)
+        return "The game or its processing owner changed.";
+      if (enabledSinkNames(true) == QStringList{"ENCODE_STITCHED_FILE"})
+        return "Select a Program archive to process Program.";
+      if (!ConfirmCameraChapterWarning(this, CameraChapterWarning(game.toStdString())))
+        return "Submission cancelled.";
+      if (!ensureSavedControlConfigLoaded() || !validatePlayerAnalyticsForRun())
+        return "Check the Program settings.";
+      if (rink_framing_controls_) {
+        rink_framing_controls_->setGameDirectory(game);
+        const auto error = rink_framing_controls_->validateForRun();
+        if (!error.isEmpty())
+          return error;
+      }
+      QString error;
+      if (!savePreset(true, &error))
+        return error.isEmpty() ? QString("Could not save the Program settings.") : error;
+      return {};
+    };
+    ProgramJobDialog dialog(
+        action,
+        game,
+        launcher,
+        settings,
+        game_registry,
+        render_video_toggle_ && render_video_toggle_->isChecked(),
+        save,
+        this,
+        gpu_memory_profile_user_selected_ && gpu_memory_profile_combo_
+            ? gpu_memory_profile_combo_->currentData().toString()
+            : QString());
+    dialog.exec();
+    updateRunControls();
+  } catch (const std::exception& e) {
+    QMessageBox::warning(this, "Slurm Program job", QString::fromUtf8(e.what()));
+  }
 }
 
 void HStreamWindow::saveJobScript() {

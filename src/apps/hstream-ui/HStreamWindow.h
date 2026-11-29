@@ -1,5 +1,7 @@
 #pragma once
 
+#include "src/apps/hstream-ui/ProgramJobDialog.h"
+
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/stitching/CalibrationFailureProtocol.h"
 #include "src/apps/hstream-ui/ApplicationIdentity.h"
@@ -416,6 +418,7 @@ class HStreamWindow : public QMainWindow {
   void selectDefaults();
   void resetDefaultsToBaseline();
   void saveJobScript();
+  void openProgramJob(ProgramJobDialog::Action action);
   void resetCameraControls();
   void cleanStitchingCalibration();
   void updateStitchFrameTimeAvailability();
@@ -860,6 +863,7 @@ class HStreamWindow : public QMainWindow {
   bool operation_retirement_proof_unavailable_{false};
   QProcess* pipeline_process_{nullptr};
   QPushButton* start_button_{nullptr};
+  QPushButton* submit_program_button_{nullptr};
   QPushButton* pause_button_{nullptr};
   QPushButton* save_preset_button_{nullptr};
   QPushButton* stitching_experiments_button_{nullptr};

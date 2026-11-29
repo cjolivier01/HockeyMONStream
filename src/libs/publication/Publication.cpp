@@ -424,9 +424,11 @@ void cleanup(YAML::Node& run, const Progress& progress, Fd& work_lock, std::vect
     remove(work, run["work_identity"]);
   }
   fault("after-cleanup");
+  // A complete receipt is the controller's public outcome after a lost worker
+  // reply. Keep the published journal resumable until registration succeeds.
+  register_publication(run);
   run["state"] = "complete";
   checkpoint(run);
-  register_publication(run);
 }
 } // namespace
 

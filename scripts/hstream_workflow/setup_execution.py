@@ -335,13 +335,20 @@ def compile_configuration(
         except WorkflowError as error:
             raise WorkflowError(source["label"] + ": " + str(error)) from error
         runtime["storage_namespace"] = namespace
+        capabilities = CPU + GPU
+        if (
+            variant
+            and variant.get("program_render")
+            and prepared["metadata"].get("program_owner")
+        ):
+            capabilities = [*capabilities, "program-render"]
         profiles[key] = {
             "label": source["label"],
             "executor": "slurm",
             "pool": key,
             "task_command": [task],
             "runtime": runtime,
-            "capabilities": CPU + GPU,
+            "capabilities": capabilities,
             "resources": {
                 **{
                     field: copy.deepcopy(source[field])
@@ -366,7 +373,7 @@ def compile_configuration(
             "qualified_nodes": {
                 node: {
                     "runtime_identity": copy.deepcopy(runtime),
-                    "capabilities": CPU + GPU,
+                    "capabilities": capabilities,
                 }
                 for node in source["nodes"]
             },
@@ -554,13 +561,28 @@ def test_plan(configuration, profile_id, node, game, snapshot, scan_seconds):
                 "label": "Check HStream and the GPU",
                 "candidate_id": "setup",
                 "dependencies": [],
-                "inputs": {},
+                "inputs": (
+                    {"check_program_watch": True}
+                    if "program-render" in gpu["capabilities"]
+                    else {}
+                ),
                 "profile_id": profile_id,
             }
         ],
         "limits": {"max_parallel": 1},
     }
     return validate_plan(plan)
+
+
+def program_probe(status):
+    return next(
+        (
+            (stage.get("result") or {})
+            for stage in status.get("nodes", [])
+            if stage["id"] == "probe"
+        ),
+        {},
+    )
 
 
 def start_test(root, request):
@@ -585,6 +607,7 @@ def start_test(root, request):
             key = representative
             break
     game = validate_game(config, request["game"])
+    program = request.get("program", False) is True
     parallel = request.get("all_computers", False)
     require(type(parallel) is bool, "Choose whether to check all computers")
     with locked(directory / "build.lock"):
@@ -597,8 +620,18 @@ def start_test(root, request):
             if rejection is None:
                 if not status["owner_released"]:
                     active[identity] = test
-                elif status["state"] == "succeeded" or (
-                    saved.get("gpu_supported") and is_deferred(test, status)
+                elif (
+                    status["state"] == "succeeded"
+                    and (
+                        not program
+                        or "program-render"
+                        not in config["profiles"][test["profile"]]["capabilities"]
+                        or program_probe(status).get("program_archive") is True
+                    )
+                ) or (
+                    saved.get("gpu_supported")
+                    and is_deferred(test, status)
+                    and not program
                 ):
                     complete.add(identity)
         require(
@@ -666,13 +699,14 @@ def start_test(root, request):
                 "profile": key,
                 "node": node,
                 "sample": str(game),
+                "program": program,
             }
             saved["tests"][identity] = test
             # Seal each resumable intent before admission or a lost response.
             write_json(directory / "build.json", saved)
             restore_test(test)
             active[identity] = test
-    return qualification_status(root, tick=False)
+    return qualification_status(root, tick=False, program=program)
 
 
 def restore_test(test):
@@ -710,7 +744,7 @@ def restore_test(test):
     return controller, status, None
 
 
-def qualification_status(root, *, tick):
+def qualification_status(root, *, tick, program=False):
     from .setup_runtime import has_current_preparation
 
     directory, saved = generation(root)
@@ -765,7 +799,9 @@ def qualification_status(root, *, tick):
                     controller,
                     test,
                     status,
-                    enabled=current_programs and saved.get("gpu_supported") is True,
+                    enabled=current_programs
+                    and saved.get("gpu_supported") is True
+                    and not test.get("program"),
                 )
                 controller.tick(test["workflow"])
                 status = controller.status(test["workflow"])
@@ -775,6 +811,18 @@ def qualification_status(root, *, tick):
                 finished=status["owner_released"],
                 status=status,
             )
+            if (
+                program
+                and row["passed"]
+                and "program-render" in profile["capabilities"]
+                and program_probe(status).get("program_archive") is not True
+            ):
+                row.update(
+                    passed=False,
+                    ready=False,
+                    state="failed",
+                    next="This computer has no verified HEVC archive encoder. Test it again or choose a different GPU.",
+                )
             # The controller owns bounded live and failed-stage log reads.
             if status["state"] in {"failed", "recovery", "running"}:
                 # A later running/cleanup stage must not hide the failed
@@ -818,9 +866,13 @@ def qualification_status(root, *, tick):
             if saved.get("gpu_supported") is True and is_deferred(test, status):
                 row.update(
                     state="deferred",
-                    ready=True,
+                    ready=not program,
                     finished=True,
-                    next="Slurm resources are busy. Connection, storage and installed HStream are ready; the GPU check is deferred. Workflows will wait for a free GPU.",
+                    next=(
+                        "This GPU was busy. Click Test my computers to qualify it for Program."
+                        if program
+                        else "Slurm resources are busy. Connection, storage and installed HStream are ready; the GPU check is deferred. Workflows will wait for a free GPU."
+                    ),
                 )
         row["ready"] = row.get("ready", row["passed"])
         return row
@@ -851,29 +903,27 @@ def current_revision(root):
 
 
 def idle(root):
-    from .state import Registry
+    """Return references that cannot execute. Call under the registry lock before retiring them."""
+
+    from .state import Registry, indexed_owner
 
     ledger = Registry(root).read()
     require(
         not ledger["reservations"],
         "Wait for running experiments and cleanup before applying cluster changes",
     )
-    for entry in ledger["workflows"].values():
-        owner_path = Path(entry["directory"]) / "owner.json"
-        try:
-            owner = read_json(owner_path)
-        except FileNotFoundError as error:
-            raise WorkflowError(
-                "An older experiment's history is missing for "
-                + Path(entry["game"]).name
-                + ". Setup cannot verify that it finished. Recover the existing shared setup, "
-                "or restore this experiment's history before replacing its registry. Missing file: "
-                + str(owner_path)
-            ) from error
-        require(
-            owner["released"],
-            "An experiment still owns a recording. Finish or stop it before applying cluster changes.",
-        )
+    missing = []
+    for workflow, entry in ledger["workflows"].items():
+        owner = indexed_owner(workflow, entry)
+        if owner is None:
+            missing.append(workflow)
+        else:
+            require(
+                owner["released"],
+                f"Workflow {workflow} still owns or is waiting for {Path(entry['game']).name}. "
+                "Finish or stop it before applying cluster changes.",
+            )
+    return missing
 
 
 def require_current_setup(saved):
@@ -904,10 +954,11 @@ def activate_stopped(root):
     from .state import Registry
 
     directory, saved = generation(root)
+    registry = Registry(root)
     with (
         locked(root / "setup.lock"),
         locked(directory / "build.lock"),
-        Registry(root).lock(),
+        registry.lock(),
     ):
         saved = read_json(directory / "build.json")
         require_current_setup(saved)
@@ -920,13 +971,41 @@ def activate_stopped(root):
             status["tested"],
             "Every computer needs a finished check or a safely deferred busy GPU check before it can be enabled",
         )
-        target_revision = digest(saved["configuration"])
+        configuration = copy.deepcopy(saved["configuration"])
+        for key, profile in configuration["profiles"].items():
+            if "program-render" not in profile["capabilities"]:
+                continue
+            checks = [row for row in status["tests"] if key in row["profiles"]]
+            checked = {
+                row["node"]
+                for row in checks
+                if row["passed"]
+                and program_probe(row["status"]).get("program_archive") is True
+            }
+            if checked != set(profile["resources"]["nodes"]):
+                profile["capabilities"].remove("program-render")
+            elif all(
+                program_probe(row["status"]).get("program_watch") is True
+                for row in checks
+            ):
+                profile["capabilities"].append("program-watch")
+            for evidence in profile["qualified_nodes"].values():
+                evidence["capabilities"] = list(profile["capabilities"])
+        target_revision = digest(configuration)
+        previous = current_revision(root)
+        own_activation = root / "setup-active.json"
+        active = read_json(own_activation) if own_activation.exists() else {}
+        same_build = (
+            active.get("revision") == saved["revision"]
+            and active.get("built_revision") == digest(saved["configuration"])
+            and active.get("configuration_revision") == previous
+        )
         require(
-            current_revision(root)
-            in {saved["configuration_revision"], target_revision},
+            previous in {saved["configuration_revision"], target_revision}
+            or same_build,
             "The installed settings changed. Rebuild before applying.",
         )
-        idle(root)
+        missing = idle(root)
         # One activation verifies shared files once across equivalent aliases.
         # This cache lasts only for this operation; every worker still checks its pins.
         verified = set()
@@ -961,19 +1040,18 @@ def activate_stopped(root):
         if (root / "config.json").exists() and current_revision(
             root
         ) != target_revision:
-            backup = root / (
-                "config-before-" + saved["configuration_revision"] + ".json"
-            )
+            backup = root / ("config-before-" + previous + ".json")
             if not backup.exists():
                 write_json(backup, read_json(root / "config.json"), exclusive=True)
-        write_json(root / "config.json", saved["configuration"])
+        registry.archive_missing(missing)
+        write_json(root / "config.json", configuration)
         write_json(
             root / "web-profiles.json",
             {
                 "schema": 1,
                 "profiles": {
                     key: value
-                    for key, value in saved["configuration"]["profiles"].items()
+                    for key, value in configuration["profiles"].items()
                     if value["executor"] == "slurm"
                 },
             },
@@ -983,6 +1061,7 @@ def activate_stopped(root):
             {
                 "revision": saved["revision"],
                 "configuration_revision": current_revision(root),
+                "built_revision": digest(saved["configuration"]),
             },
         )
     return {
@@ -1118,7 +1197,9 @@ def execute_locked(root, request):
         check_scheduler(request["timeout_seconds"])
         result = start_test(root, request)
     elif action == "test-status":
-        result = qualification_status(root, tick=request.get("tick", True))
+        result = qualification_status(
+            root, tick=request.get("tick", True), program=request.get("program") is True
+        )
     elif action == "cancel-test":
         _, saved = generation(root)
         for test in saved["tests"].values():

@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from uuid import uuid4
 from unittest.mock import Mock, patch
 
 from hstream_workflow import (
@@ -725,6 +726,22 @@ print('{"ready":true}')
         request = self.storage_request()
         write_json(self.registry / "retained-history.json", {"history": "unchanged"})
 
+        stale = str(uuid4())
+        game = self.root / "recordings/missing"
+        entry = {
+            "game": str(game),
+            "directory": str(game / "_hockeymon/workflows" / stale),
+            "plan_digest": "a" * 64,
+        }
+        write_json(
+            self.registry / "registry.json",
+            {
+                "schema": 1,
+                "workflows": {stale: entry},
+                "reservations": {},
+            },
+        )
+
         def check(root, *args):
             return ["stubby"] if Path(root) == self.registry else []
 
@@ -734,6 +751,11 @@ print('{"ready":true}')
         self.assertEqual(moved, repeated)
         self.assertEqual(moved["registry"], request["shared_registry"])
         self.assertIn("Created shared settings", message)
+        self.assertEqual(
+            read_json(self.registry / ("unavailable-" + stale + ".json")), entry
+        )
+        self.assertEqual(read_json(self.registry / "registry.json")["workflows"], {})
+        self.assertFalse(game.exists())
         self.assertEqual(setup.SetupStore(self.registry).read()["draft"], self.draft)
         self.assertEqual(
             read_json(self.registry / "retained-history.json"), {"history": "unchanged"}
@@ -810,28 +832,124 @@ print('{"ready":true}')
         self.assertEqual(read_json(self.registry / "registry.json"), ledger)
         self.assertEqual(read_json(target / "retained-history.json"), {"keep": True})
 
-    def test_missing_experiment_history_explains_the_recording_and_full_path(self):
+    def test_setup_continues_past_missing_recording_history(self):
+        from hstream_workflow.controller import Controller
+
         self.save()
-        directory = self.root / "missing-old-guid"
-        write_json(
-            self.registry / "registry.json",
-            {
-                "schema": 1,
-                "reservations": {},
-                "workflows": {
-                    "old-run": {
-                        "game": "/recordings/old-game",
-                        "directory": str(directory),
-                    }
-                },
-            },
-        )
-        with self.assertRaisesRegex(
-            WorkflowError, "history is missing for old-game"
-        ) as raised:
-            execution.idle(self.registry)
-        self.assertIn(str(directory / "owner.json"), str(raised.exception))
+        game = self.root / "recordings/old-game"
+        workflow = str(uuid4())
+        directory = game / "_hockeymon/workflows" / workflow
+        entry = {
+            "game": str(game),
+            "directory": str(directory),
+            "plan_digest": "a" * 64,
+        }
+        ledger = {"schema": 1, "reservations": {}, "workflows": {workflow: entry}}
+        path = self.registry / "registry.json"
+        write_json(path, ledger)
+        # Historical rows alone do not keep this registry from being used.
+        for pending in (None, False, True):
+            if pending is not None:
+                entry["ownership_pending"] = pending
+            write_json(path, ledger)
+            self.assertEqual(execution.idle(self.registry), [workflow])
+        del entry["ownership_pending"]
+        write_json(path, ledger)
+        game.mkdir(parents=True)
+        self.assertEqual(execution.idle(self.registry), [workflow])
+        self.assertEqual(read_json(path), ledger)
         self.assertFalse(directory.exists())
+        # A recording claim stays with its game. Archiving a missing reference
+        # cannot clear it or publish anything on behalf of its former workflow.
+        claim = game / "_hockeymon/game-operation.yaml"
+        claim.parent.mkdir()
+        claim.write_text("retained")
+        with patch.object(
+            Controller, "_native", side_effect=AssertionError("No game operation")
+        ):
+            self.assertEqual(execution.idle(self.registry), [workflow])
+        self.assertEqual(claim.read_text(), "retained")
+        claim.unlink()
+        directory.mkdir(parents=True, mode=0o700)
+        state = {
+            "workflow_id": workflow,
+            "plan_digest": entry["plan_digest"],
+            "nodes": {"render": {"state": "ready"}},
+        }
+        write_json(directory / "state.json", state)
+        self.assertEqual(execution.idle(self.registry), [workflow])
+        write_json(directory / "state.json", {**state, "nodes": {}})
+        self.assertEqual(execution.idle(self.registry), [workflow])
+        state["nodes"]["render"]["state"] = "succeeded"
+        write_json(directory / "state.json", state)
+        execution.idle(self.registry)
+        (directory / "state.json").unlink()
+        entry["ownership_pending"] = True
+        write_json(path, ledger)
+        self.assertEqual(execution.idle(self.registry), [workflow])
+        entry["ownership_pending"] = False
+        write_json(path, ledger)
+        execution.idle(self.registry)
+        ledger["reservations"]["in-use"] = {"workflow_id": workflow}
+        write_json(path, ledger)
+        with self.assertRaisesRegex(WorkflowError, "running experiments"):
+            execution.idle(self.registry)
+        self.assertEqual(read_json(path), ledger)
+
+    def test_setup_leaves_renamed_recordings_and_their_claims_in_place(self):
+        self.save()
+        workflow = str(uuid4())
+        original = self.root / "recordings/old-spelling"
+        directory = (
+            self.root / "recordings/corrected-name/_hockeymon/workflows" / workflow
+        )
+        directory.mkdir(mode=0o700, parents=True)
+        plan = {"workflow_id": workflow, "stages": [{"id": "render"}]}
+        entry = {
+            "game": str(original),
+            "directory": str(original / "_hockeymon/workflows" / workflow),
+            "plan_digest": digest(plan),
+        }
+        ledger = {"schema": 1, "reservations": {}, "workflows": {workflow: entry}}
+        write_json(self.registry / "registry.json", ledger)
+        owner = {"workflow_id": workflow, "game": str(original), "released": False}
+        state = {
+            "workflow_id": workflow,
+            "plan_digest": digest(plan),
+            "nodes": {"render": {"state": "succeeded"}},
+        }
+        write_json(directory / "owner.json", owner)
+        write_json(directory / "state.json", state)
+        write_json(directory / "plan.json", plan)
+        self.assertEqual(execution.idle(self.registry), [workflow])
+        # An empty replacement directory cannot reactivate the relocated run.
+        original.mkdir()
+        self.assertEqual(execution.idle(self.registry), [workflow])
+        archive = self.root / "recordings/archive"
+        archive.mkdir()
+        recording = directory.parents[2]
+        recording.rename(archive / "renamed")
+        self.assertEqual(execution.idle(self.registry), [workflow])
+        (archive / "renamed").rename(recording)
+        original.rmdir()
+        unrelated = self.root / "recordings/unrelated"
+        unrelated.mkdir()
+        (unrelated / "_hockeymon").touch()
+        hidden = self.root / "recordings/private"
+        hidden.mkdir(mode=0)
+        self.addCleanup(hidden.chmod, 0o700)
+        owner["released"] = True
+        write_json(directory / "owner.json", owner)
+        execution.idle(self.registry)
+        claim = recording / "_hockeymon/game-operation.yaml"
+        claim.write_text("retained")
+        self.assertEqual(execution.idle(self.registry), [workflow])
+        self.assertEqual(claim.read_text(), "retained")
+        state["nodes"]["render"]["state"] = "failed"
+        write_json(directory / "state.json", state)
+        self.assertEqual(execution.idle(self.registry), [workflow])
+        self.assertEqual(read_json(self.registry / "registry.json"), ledger)
+        self.assertFalse(original.exists())
 
     def test_shared_recovery_rechecks_relocation_under_destination_lock(self):
         from hstream_workflow import setup_storage as storage
@@ -1900,6 +2018,66 @@ int main(int argc, char** argv) {
             self.assertFalse(progress["applied"])
             execution.activate(self.registry)
             self.assertTrue(setup.progress(self.registry)["applied"])
+
+    def test_program_recheck_promotes_only_its_own_unchanged_activation(self):
+        saved = self.save()
+        config = self.compile()
+        key, gpu = next(
+            (key, profile)
+            for key, profile in config["profiles"].items()
+            if profile["executor"] == "slurm"
+        )
+        gpu["capabilities"].append("program-render")
+        for proof in gpu["qualified_nodes"].values():
+            proof["capabilities"] = list(gpu["capabilities"])
+        checks = [
+            {"node": node, "profiles": [key], "passed": False}
+            for node in gpu["resources"]["nodes"]
+        ]
+        with patch.object(
+            execution, "compile_configuration", return_value=config
+        ), patch.object(
+            execution,
+            "qualification_status",
+            return_value={"tested": True, "tests": checks},
+        ), patch(
+            "hstream_workflow.profiles.preflight_runtime"
+        ):
+            execution.build(
+                self.registry,
+                {
+                    "revision": saved["revision"],
+                    "defaults": self.defaults,
+                    "metadata_resources": self.cpu,
+                },
+                prepared=self.verified,
+            )
+            execution.activate(self.registry)
+            self.assertFalse(
+                setup.has_program_pool(read_json(self.registry / "config.json"))
+            )
+            for row in checks:
+                row.update(
+                    passed=True,
+                    status={
+                        "nodes": [
+                            {
+                                "id": "probe",
+                                "result": {
+                                    "program_archive": True,
+                                    "program_watch": True,
+                                },
+                            }
+                        ]
+                    },
+                )
+            execution.activate(self.registry)
+            qualified = read_json(self.registry / "config.json")
+            self.assertIn("program-watch", qualified["profiles"][key]["capabilities"])
+            qualified["profiles"][key]["label"] = "external edit"
+            write_json(self.registry / "config.json", qualified)
+            with self.assertRaisesRegex(ValueError, "installed settings changed"):
+                execution.activate(self.registry)
 
     def test_rebuilding_previous_choices_can_replace_a_newer_configuration(self):
         saved = self.save()

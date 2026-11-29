@@ -1,0 +1,55 @@
+#pragma once
+
+#include <yaml-cpp/yaml.h>
+#include <QtCore/QJsonObject>
+#include <QtCore/QProcess>
+#include <QtCore/QTimer>
+#include <QtWidgets/QDialog>
+#include <functional>
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QPushButton;
+
+class ProgramJobDialog : public QDialog {
+ public:
+  enum class Action { Submit, Status, Settings };
+  ProgramJobDialog(
+      Action action,
+      const QString& game,
+      const QString& launcher,
+      const YAML::Node& settings,
+      bool game_registry,
+      bool preview,
+      std::function<QString()> save_recipe,
+      QWidget* parent,
+      QString gpu_memory_profile = {});
+  ~ProgramJobDialog() override;
+
+ private:
+  using Reply = std::function<void(QJsonObject, QString)>;
+  void call(QStringList arguments, Reply reply);
+  void loadOptions(bool recover, bool resume = false);
+  bool configure(const QString& finish);
+  void submit();
+  void refresh();
+  void watch();
+  void stopWatching();
+  void showState(const QJsonObject& value);
+  Action action_;
+  QString game_, launcher_, registry_, suggested_, workflow_;
+  YAML::Node settings_;
+  bool game_registry_, requested_preview_;
+  QString gpu_memory_profile_;
+  std::function<QString()> save_recipe_;
+  QLabel* message_;
+  QComboBox* computers_;
+  QCheckBox* preview_;
+  QPushButton *submit_, *watch_, *cancel_, *settings_button_;
+  QTimer poll_;
+  QProcess* command_{nullptr};
+  QProcess* tunnel_{nullptr};
+  QJsonObject endpoint_;
+  int epoch_{0};
+};

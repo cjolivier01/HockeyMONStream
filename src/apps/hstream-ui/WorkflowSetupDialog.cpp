@@ -65,7 +65,8 @@ QString readableError(QString message) {
 
 struct WorkflowSetupDialog::Impl {
   WorkflowSetupDialog* owner;
-  QString launcher, accepted_registry;
+  QString launcher, accepted_registry, finish_action;
+  bool program_setup{false};
   QString installed_runtime, installed_server;
   QProcessEnvironment environment;
   YAML::Node settings;
@@ -103,7 +104,8 @@ struct WorkflowSetupDialog::Impl {
   bool cancel_pending{false};
 
   bool currentBuild() const {
-    return saved_draft == draft() && progress.value("revision") == revision && progress.value("build_current").toBool();
+    return (!program_setup || progress.value("program_available").toBool()) && saved_draft == draft() &&
+        progress.value("revision") == revision && progress.value("build_current").toBool();
   }
   void showStep(int index) {
     pages->setCurrentIndex(index);
@@ -175,18 +177,16 @@ struct WorkflowSetupDialog::Impl {
           ? "Read the test problem above before trying again. Passed checks are kept."
           : "Run the quick HStream and GPU checks. No video processing; passed checks are kept.";
     } else {
-      label = !accepted_registry.isEmpty() ? "Use these computers"
-          : applied                        ? "Finish setup"
-                                           : "Enable these computers";
+      label = !accepted_registry.isEmpty() ? finish_action : applied ? "Finish setup" : "Enable these computers";
       enabled =
           !accepted_registry.isEmpty() || applied || (currentBuild() && tests_known && tests_passed && !test_running);
-      instruction = !accepted_registry.isEmpty() ? "Ready. Click Use these computers to return to your experiments."
+      instruction = !accepted_registry.isEmpty() ? "Ready. Click " + finish_action + " to continue."
                                                  : "Click " + label +
               ". HStream will save the tested settings, start the background service and check that it works.";
       finish_summary->setText(
           test_summary->text() + "\n\n" +
           (!accepted_registry.isEmpty()
-               ? "Your computers are ready to run stitching experiments."
+               ? "Your computers are ready to run jobs."
                : "Computer checks are finished; busy GPU checks may be deferred. Enabling checks for running experiments before changing settings. "
                  "It restarts HStream’s background service if needed. This does not start an experiment."));
     }
@@ -327,6 +327,10 @@ struct WorkflowSetupDialog::Impl {
     }
     if (action == "load" || action == "import") {
       syncMachines();
+      if (program_setup && profiles->rowCount() && !progress.value("program_available").toBool()) {
+        showStep(2);
+        return;
+      }
       showStep(
           progress.value("applied").toBool()         ? 4
               : progress.value("has_build").toBool() ? 3
@@ -356,6 +360,9 @@ struct WorkflowSetupDialog::Impl {
     } else if (flow == Flow::Prepare && (action == "build" || action == "test-status")) {
       flow = Flow::None;
       showStep(currentBuild() || test_running ? 3 : 2);
+      if (program_setup && action == "build" && !progress.value("program_available").toBool())
+        showProblem(
+            "Install the updated HStream programs on the main server and a GPU computer, then click Prepare computers.");
     } else if (flow == Flow::Tests && value.contains("tests")) {
       if (recovering_tests) {
         recovering_tests = false;
@@ -557,6 +564,8 @@ struct WorkflowSetupDialog::Impl {
     }
   }
   void call(QJsonObject request, std::function<void(QJsonObject)> done) {
+    if (program_setup)
+      request.insert("program", true);
     if (process)
       return;
     accepted_registry.clear();
@@ -779,6 +788,7 @@ struct WorkflowSetupDialog::Impl {
   }
   void operation(const QString& action, QJsonObject extra = {}, std::function<void(QJsonObject)> done = {}) {
     extra.insert("action", action);
+
     extra.insert("registry", registry->text().trimmed());
     extra.insert("timeout_seconds", timeout);
     extra.insert("draft", draft());
@@ -876,11 +886,14 @@ WorkflowSetupDialog::WorkflowSetupDialog(
     const QString& game,
     const QProcessEnvironment& environment,
     const YAML::Node& settings,
-    QWidget* parent)
+    QWidget* parent,
+    const QString& finish_action)
     : QDialog(parent, Qt::Window), impl_(std::make_unique<Impl>()) {
   auto& s = *impl_;
   s.owner = this;
   s.launcher = launcher;
+  s.program_setup = !finish_action.isEmpty();
+  s.finish_action = finish_action.isEmpty() ? QStringLiteral("Use these computers") : finish_action;
   s.environment = environment;
   s.settings = YAML::Clone(settings);
   s.timeout = settings["workflow"]["setup"]["operation_timeout_seconds"].as<int>();
@@ -931,7 +944,7 @@ WorkflowSetupDialog::WorkflowSetupDialog(
   };
   auto* connect_page = page(
       0,
-      "We'll help you connect your computers, check that they work, and use them for stitching experiments. "
+      "We'll help you connect your computers, check that they work, and use them for stitching experiments and Program jobs. "
       "Start with the main server: the computer that manages the others.");
   s.server = new QLineEdit(this);
   s.server->setObjectName("workflowSetupServer");
@@ -1092,7 +1105,7 @@ WorkflowSetupDialog::WorkflowSetupDialog(
     test_tools_layout->addWidget(item);
   details(test_page, "Advanced: individual test controls", test_tools);
 
-  auto* finish_page = page(4, "One last step makes these computers available in Stitching Experiments.");
+  auto* finish_page = page(4, "One last step makes these computers available for jobs.");
   s.finish_summary = new QLabel(this);
   s.finish_summary->setWordWrap(true);
   finish_page->addWidget(s.finish_summary);
@@ -1100,7 +1113,7 @@ WorkflowSetupDialog::WorkflowSetupDialog(
   s.start = button("workflowSetupStart", "Start controller", ActionIcon::Play);
   s.stop_service = button("workflowSetupStopService", "Stop controller", ActionIcon::Stop);
   s.check = button("workflowSetupCheck", "Check installed setup", ActionIcon::Inspect);
-  s.use = button("workflowSetupUse", "Use these computers", ActionIcon::Apply);
+  s.use = button("workflowSetupUse", s.finish_action, ActionIcon::Apply);
   auto* service_tools = new QWidget(this);
   auto* service_layout = new QVBoxLayout(service_tools);
   for (auto* item : {s.stop_service, s.apply, s.start, s.check, s.use})
@@ -1357,7 +1370,12 @@ WorkflowSetupDialog::WorkflowSetupDialog(
          {"timeout_seconds", s.settings["workflow"]["command_timeout_seconds"].as<int>()}},
         [&s, folder](QJsonObject value) {
           s.report(value);
-          if (value.value("ready").toBool()) {
+          if (s.program_setup && value.value("ready").toBool() && !value.value("program_available").toBool()) {
+            s.accepted_registry.clear();
+            s.showStep(s.progress.value("program_available").toBool() ? 3 : 2);
+            s.showProblem(
+                "Program needs a tested GPU with a working archive encoder. Test a previously busy computer or choose a different GPU.");
+          } else if (value.value("ready").toBool()) {
             s.accepted_registry = folder;
             s.use->setEnabled(true);
           }

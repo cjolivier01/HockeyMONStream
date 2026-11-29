@@ -1,5 +1,16 @@
 # Set up an existing Slurm cluster
 
+## Run Program on the cluster
+
+In the desktop Program view, choose **Submit to Slurm…** beside Play. Choose a computer pool and whether to allow a live preview, then submit. The pool supplies the partition, GPU request, memory and time limit. Setup checks the installed CLI, exporter and finalizer. Its Slurm test encodes sample frames in HEVC for the archive and H.264 for preview on the allocated GPU, and checks the WebRTC plugins. A pool that passes processing checks but lacks a working preview encoder still offers file-only jobs. Its time limit includes model preparation and publication. File outputs follow the saved archive choices and the export fallback. The job uses the saved scoreboard. If no corners have been selected, it processes without a scoreboard inset.
+
+Program and Stitching Experiments share the computer setup. The first submission opens the existing setup assistant when a usable pool is missing. Use **Run → Cluster settings…** to change computers later. The desktop remembers the selected registry for your account and honors an explicit recording override. An older installation must be updated on the main server and compute nodes, then prepared and enabled in the assistant to advertise Program support.
+
+**Run → Program job status…** reopens the recording's job. You can close the monitor or the application while Slurm queues, processes and publishes the recording. **Cancel job** asks the controller to stop the allocation. **Watch Program** opens a browser viewer when the optional hardware WebRTC output becomes ready. Closing the desktop monitor closes its SSH tunnel. Reopen status to reconnect. The desktop needs SSH access to the selected compute node, and WebRTC media needs a working ICE route between viewer and node. An unwatched export submitted with preview off uses the usual file-only graph.
+
+In the web workspace the same actions use the site's installed pool registry, scheduler and authenticated preview gateway. Site administrators can change the cluster setup. A signed-in viewer can monitor a job for their own recording across page reloads.
+
+
 Open **Stitching Experiments → Workflow → Set up my cluster**. Setup shows one
 screen at a time with Back and one main action. The desktop uses the recording
 already open in the experiment dialog. Advanced settings stay collapsed.
@@ -81,6 +92,19 @@ If the shared location already has the same saved choices, Prepare resumes that
 independent setup instead of migrating the old registry. Missing old experiment
 history cannot prevent this recovery. Unfinished qualification tests still need
 cleanup, and the destination still needs its own successful tests and activation.
+
+Cluster setup uses the selected recording for its sample. When cluster settings
+change, open reservations and unfinished workflows still protect running and
+queued work. An old registry entry whose recording history disappeared does
+not require restoring the recording or choosing another settings folder. Setup uses the registered location and does not search other recordings. When a
+workflow can no longer run because its history is unavailable, applying settings
+saves the reference as
+`unavailable-<workflow-id>.json` in the same registry and takes it off the
+controller's schedule. Restoring the old folder later cannot restart the job.
+The recording, its ownership claim and any outputs stay in place. If that
+recording itself is locked, use **Review ownership** on it. Normal Program
+submission also handles unavailable older jobs for the selected recording.
+
 `make deploy` installs the native programs (the desktop package uses
 `/opt/hstream/bin`). After deployment, **Prepare computers** repairs stale
 preview-release paths automatically. Programs, libraries and configuration run
@@ -160,6 +184,8 @@ The editor configures HStream on an existing Slurm cluster. It does not install
 Slurm, GPU drivers, native packages or a Dagster server. The existing service
 installer is documented in [workflow-deployment.md](workflow-deployment.md).
 Dagster is optional for standalone execution and required for Studio batches.
+
+If an allocation dies during publication, Job status waits for Slurm to confirm termination. An interrupted publication retains its working files and journal, then releases the game and GPU. Status shows the finalizer command to resume that journal on the original compute node while the game is idle. A completed publication remains successful even if the worker reply was lost.
 
 ## Browser and persistence boundaries
 

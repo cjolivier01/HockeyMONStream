@@ -1,11 +1,13 @@
 """Durable controller for file-backed, typed native workflows."""
 
 import copy
+import shlex
 import datetime
 import os
 import subprocess
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from uuid import uuid4
 
@@ -72,7 +74,30 @@ class Controller:
         payload,
         *,
         runtime_checked=False,
-        control_descriptor=None
+        control_descriptor=None,
+        admission_descriptor=None,
+    ):
+        # Retiring an unavailable history also fences a prior tick that already
+        # acquired the recording and is about to cancel, release or adopt.
+        guard = (
+            self.registry.admission(Path(directory).name)
+            if admission_descriptor is None
+            and action not in {"inspect", "adoption-status"}
+            else nullcontext(admission_descriptor)
+        )
+        with guard as gate:
+            return self._native_command(
+                directory, action, payload, runtime_checked, control_descriptor, gate
+            )
+
+    def _native_command(
+        self,
+        directory,
+        action,
+        payload,
+        runtime_checked,
+        control_descriptor,
+        admission_descriptor,
     ):
         helper = self.config["profiles"][self.config["admission_profile"]]
         if not runtime_checked:
@@ -93,7 +118,11 @@ class Controller:
                 capture_output=True,
                 # Keep the publication/admission barrier alive in the native
                 # helper if the controller dies before its response arrives.
-                pass_fds=() if control_descriptor is None else (control_descriptor,),
+                pass_fds=tuple(
+                    fd
+                    for fd in (control_descriptor, admission_descriptor)
+                    if fd is not None
+                ),
                 timeout=self.defaults["command_timeout_seconds"],
                 check=False,
             )
@@ -132,6 +161,7 @@ class Controller:
                     absent = (
                         workflow_id
                         and workflow_id not in self.registry.read()["workflows"]
+                        and not self.registry.history_path(workflow_id).exists()
                     )
             except (OSError, ValueError):
                 absent = False
@@ -141,6 +171,30 @@ class Controller:
 
     def _register(self, plan, game, *, defer_admission=False):
         plan = validate_plan(plan)
+        programs = [
+            stage for stage in plan["stages"] if stage["kind"] == "program-render"
+        ]
+        if programs or plan["kind"] == "program-render":
+            require(
+                len(programs) == len(plan["stages"]) == 1
+                and plan["kind"] == "program-render",
+                "Program jobs require a single Program stage",
+            )
+            stage = programs[0]
+            profile = plan["profiles"][stage["profile_id"]]
+            require(
+                profile["executor"] == "slurm"
+                and "program-render" in profile["capabilities"]
+                and set(stage["inputs"]) - {"output_work_dir", "gpu_memory_profile"}
+                == {"watch", "settings_sha256"}
+                and type(stage["inputs"]["watch"]) is bool
+                and (
+                    not stage["inputs"]["watch"]
+                    or "program-watch" in profile["capabilities"]
+                )
+                and stage["inputs"]["settings_sha256"] == plan["configuration_digest"],
+                "Invalid Program job profile or settings",
+            )
         if (self.registry.root / "setup-test-only.json").exists():
             require(
                 plan["kind"] == "cluster-qualification"
@@ -150,7 +204,10 @@ class Controller:
                 ),
                 "An unfinished setup registry can only run private qualification tests",
             )
-        if any(stage["kind"].startswith("experiment-") for stage in plan["stages"]):
+        if any(
+            stage["kind"].startswith("experiment-") or stage["kind"] == "program-render"
+            for stage in plan["stages"]
+        ):
             self._user_config_snapshot(plan)
         game = validate_game(self.config, game)
         for key, profile in plan["profiles"].items():
@@ -174,6 +231,15 @@ class Controller:
                     "Workflow UUID was already used for another plan",
                 )
             else:
+                self.registry.require_available(workflow_id)
+                if plan["kind"] == "program-render":
+                    from .program import latest
+
+                    _, owner = latest(self, game, ledger, retire_missing=True)
+                    require(
+                        owner is None or owner["released"],
+                        "A Program job already owns this game. Open its job status.",
+                    )
                 require(
                     digest(load_config(self.registry.root)) == digest(self.config),
                     "Cluster settings changed before admission. Reload the profiles and try again.",
@@ -219,6 +285,11 @@ class Controller:
                     "game": str(game),
                     "plan_digest": digest(plan),
                     "user": os.getuid(),
+                    **(
+                        {"kind": "program-render", "submitted_ns": time.time_ns()}
+                        if plan["kind"] == "program-render"
+                        else {}
+                    ),
                 }
                 self.registry.write(ledger)
         # The durable entry lets the service acquire and bind ownership before
@@ -229,16 +300,29 @@ class Controller:
                 self._ensure_owner(directory, plan)
         return self.status(workflow_id)
 
-    def _ensure_owner(self, directory, plan, control_descriptor=None):
+    def _ensure_owner(
+        self, directory, plan, control_descriptor=None, *, admission_descriptor=None
+    ):
         if control_descriptor is None:
             with locked(directory / "control-intent.lock") as descriptor:
                 return self._ensure_owner(directory, plan, descriptor)
         owner = read_json(directory / "owner.json")
+        if (
+            not owner["released"]
+            and not (owner["acquired"] and owner["bound"])
+            and admission_descriptor is None
+        ):
+            # The native helper inherits the stable registry gate even if the
+            # recording moves or the controller dies before receiving its reply.
+            with self.registry.admission(plan["workflow_id"]) as gate:
+                return self._ensure_owner(
+                    directory, plan, control_descriptor, admission_descriptor=gate
+                )
         if owner["released"]:
             return owner
         payload = {
             "game": owner["game"],
-            "kind": "workflow",
+            "kind": "program-job" if plan["kind"] == "program-render" else "workflow",
             "id": owner["workflow_id"],
             "token": owner["token"],
             "workflow_directory": str(directory),
@@ -254,6 +338,7 @@ class Controller:
                 "inspect",
                 {"game": owner["game"]},
                 control_descriptor=control_descriptor,
+                admission_descriptor=admission_descriptor,
             ).get("owner")
             if current is None or current.get("token") != owner["token"]:
                 self._save(directory, plan, graph.cancel(plan, state))
@@ -265,7 +350,11 @@ class Controller:
         if not owner["acquired"]:
             try:
                 response = self._native(
-                    directory, "acquire", payload, control_descriptor=control_descriptor
+                    directory,
+                    "acquire",
+                    payload,
+                    control_descriptor=control_descriptor,
+                    admission_descriptor=admission_descriptor,
                 )
             except NativeControlError as exc:
                 if exc.code == "conflict":
@@ -298,6 +387,7 @@ class Controller:
                 "bind",
                 {**payload, "workflow_id": plan["workflow_id"], "catalog_keys": keys},
                 control_descriptor=control_descriptor,
+                admission_descriptor=admission_descriptor,
             )
             owner["bound"] = True
             write_json(directory / "owner.json", owner)
@@ -474,9 +564,11 @@ class Controller:
 
     def retry(self, workflow_id, stages, expected_epoch=None, candidate_ids=None):
         directory, _ = self.registry.lookup(workflow_id)
-        with locked(directory / "controller.lock"), locked(
-            directory / "control-intent.lock"
-        ) as descriptor:
+        with (
+            locked(directory / "controller.lock"),
+            locked(directory / "control-intent.lock") as descriptor,
+            self.registry.admission(workflow_id) as gate,
+        ):
             plan = read_json(directory / "plan.json")
             previous = read_json(directory / "state.json")
             require(
@@ -495,7 +587,7 @@ class Controller:
             owner.pop("rejection", None)
             write_json(directory / "owner.json", owner)
             self._save(directory, plan, state)
-            self._ensure_owner(directory, plan, descriptor)
+            self._ensure_owner(directory, plan, descriptor, admission_descriptor=gate)
         return self.status(workflow_id)
 
     def _request_cancellations(self, directory, state, scheduler=True):
@@ -551,7 +643,7 @@ class Controller:
             return self._save(directory, plan, state)
         profile = plan["profiles"][stage["profile_id"]]
         runtime = copy.deepcopy(profile["runtime"])
-        if stage["kind"].startswith("experiment-"):
+        if stage["kind"].startswith("experiment-") or stage["kind"] == "program-render":
             runtime["user_config_snapshot"] = self._user_config_snapshot(plan)
         # A permanently invalid legacy plan or missing prerequisite must not
         # allocate an empty attempt directory on every controller poll.
@@ -716,7 +808,56 @@ class Controller:
         )
         return result
 
-    def _committed_adoption(self, directory, root, request, completion, owner):
+    def _program_publication(self, directory, workflow, owner, host):
+        # The finalizer may commit its receipt just before a late cancellation
+        # or a lost worker reply. Once shutdown is proven it cannot change.
+        outputs = self._native(
+            directory,
+            "program-publication",
+            {
+                "game": owner["game"],
+                "token": owner["token"],
+                "workflow_id": workflow,
+            },
+        )
+        pending = outputs.get("pending_publication")
+        if isinstance(pending, str):
+            # Publication identities belong to the compute host's mount. A bounded
+            # controller-side metadata helper cannot copy or remux its journal.
+            return {
+                "stopped": True,
+                "cleanup_complete": True,
+                "verified": False,
+                "reason": (
+                    "Archive publication was interrupted. Working files and the recovery journal are retained. "
+                    "After this job releases the recording, resume publication on "
+                    + (host or "the original compute node")
+                    + " with hstream-finalize --manifest "
+                    + shlex.quote(pending)
+                    + "."
+                ),
+            }
+        if outputs:
+            require(
+                isinstance(outputs.get("publication"), str),
+                "Invalid Program publication status",
+            )
+            return {
+                "verified": True,
+                "outputs": outputs,
+                "stopped": True,
+                "cleanup_complete": True,
+                "reason": "Program archive published",
+            }
+        return None
+
+    def _committed_adoption(
+        self, directory, root, request, completion, owner, host=None
+    ):
+        if request["operation"] == "program-render":
+            return self._program_publication(
+                directory, request["workflow_id"], owner, host
+            )
         path = root / "adoption-intent.json"
         if not path.exists():
             return None
@@ -761,6 +902,27 @@ class Controller:
                 type(response.get("adopted")) is bool, "Invalid native adoption status"
             )
             return copy.deepcopy(details) if response["adopted"] else None
+
+    @staticmethod
+    def _finish_from_receipt(plan, state, stage, attempt, committed):
+        if not committed.get("verified"):
+            return graph.update_attempt(
+                plan, state, stage["id"], attempt["id"], "failed", committed
+            )
+        cancelled = state["cancel_requested"]
+        before_cancel = copy.deepcopy(state)
+        before_cancel["cancel_requested"] = False
+        state = graph.update_attempt(
+            plan,
+            before_cancel,
+            stage["id"],
+            attempt["id"],
+            "succeeded",
+            committed,
+        )
+        if cancelled:
+            state = graph.cancel(plan, state)
+        return state
 
     def _reconcile_attempt(self, directory, plan, state, stage, owner):
         node = state["nodes"][stage["id"]]
@@ -836,25 +998,15 @@ class Controller:
                 # artifacts. A missing NFS result must not prevent explicit Stop.
                 self._verify_completion(request, complete, profile)
                 committed = self._committed_adoption(
-                    directory, root, request, complete, owner
+                    directory, root, request, complete, owner, observation.get("host")
                 )
                 if committed is not None:
                     # Native adoption precedes any later Cancel even when its
                     # response was lost. Restore that order before cancelling the
                     # remaining graph; this never re-adopts or reads output files.
-                    cancelled = state["cancel_requested"]
-                    before_cancel = copy.deepcopy(state)
-                    before_cancel["cancel_requested"] = False
-                    state = graph.update_attempt(
-                        plan,
-                        before_cancel,
-                        stage["id"],
-                        attempt["id"],
-                        "succeeded",
-                        committed,
+                    state = self._finish_from_receipt(
+                        plan, state, stage, attempt, committed
                     )
-                    if cancelled:
-                        state = graph.cancel(plan, state)
                     self._save(directory, plan, state)
                     self.registry.release(
                         plan["workflow_id"],
@@ -1006,10 +1158,18 @@ class Controller:
                 )
                 return state
             if attempt["backend"] == "slurm" and observation["terminal"]:
+                committed = (
+                    self._program_publication(
+                        directory, plan["workflow_id"], owner, observation.get("host")
+                    )
+                    if stage["kind"] == "program-render"
+                    else None
+                )
                 if (
                     observation["state"] == "COMPLETED"
                     and observation.get("exit_code") == "0:0"
                     and not state["cancel_requested"]
+                    and committed is None
                 ):
                     # Accounting can become visible before NFS invalidates a
                     # negative completion-file lookup on the controller host.
@@ -1045,9 +1205,14 @@ class Controller:
                     "Slurm stopped without a successful supervised native receipt: "
                     + observation["state"]
                 )
-                state = graph.update_attempt(
-                    plan, state, stage["id"], attempt["id"], "failed", details
-                )
+                if committed:
+                    state = self._finish_from_receipt(
+                        plan, state, stage, attempt, committed
+                    )
+                else:
+                    state = graph.update_attempt(
+                        plan, state, stage["id"], attempt["id"], "failed", details
+                    )
                 self._save(directory, plan, state)
                 self.registry.release(
                     plan["workflow_id"],

@@ -221,9 +221,10 @@ int main(int argc, char** argv) {
   try {
     fs::path game, output, config, working;
     std::string runner = "hstream-cli", finalizer = "hstream-finalize";
-    std::string requested_sinks;
+    std::string requested_sinks, gpu_memory_profile;
     std::optional<std::string> requested_run_id;
     std::vector<std::string> directives;
+    bool watch_program = false;
     bool overwrite = false, interactive = false, interactive_publication = false, runtime_only = false,
          calibration_prompts = false;
     for (int i = 1; i < argc; ++i) {
@@ -257,8 +258,19 @@ int main(int argc, char** argv) {
         std::cout << "--interactive-publication preserves interactive sinks and stdin through the managed finalizer.\n"
                      "Use it when an interactive session records archives or Program telemetry; success requires\n"
                      "the native output receipt.\n";
-        std::cout << "Capabilities: telemetry-only-publication-v1\n";
+        std::cout << "--watch-program adds a private loopback browser preview to an explicit batch run.\n";
+        std::cout << "Capabilities: telemetry-only-publication-v1 program-archive-v1\n";
         return 0;
+      }
+      if (arg == "--gpu-memory-profile") {
+        if (++i >= argc || (std::string(argv[i]) != "standard" && std::string(argv[i]) != "low"))
+          throw std::runtime_error("--gpu-memory-profile requires standard or low");
+        gpu_memory_profile = argv[i];
+        continue;
+      }
+      if (arg == "--watch-program") {
+        watch_program = true;
+        continue;
       }
       if (arg == "--force") {
         overwrite = true;
@@ -317,6 +329,8 @@ int main(int argc, char** argv) {
         throw std::runtime_error("--run-id requires managed publication");
       hm::publication::ValidateRunId(*requested_run_id);
     }
+    if (watch_program && (interactive || !requested_run_id))
+      throw std::runtime_error("--watch-program requires a managed archive and explicit run identity");
     const bool portable = !interactive && !requested_run_id;
     // Preserve a symlinked game's logical name, which is also its CLI game ID.
     game = fs::absolute(game).lexically_normal();
@@ -380,6 +394,8 @@ int main(int argc, char** argv) {
       telemetry_only = validate_interactive_publication(job_args, capture_telemetry);
     }
     args.insert(args.end(), job_args.begin(), job_args.end());
+    if (!gpu_memory_profile.empty())
+      args.push_back("--options=runtime.gpu_memory_profile=" + gpu_memory_profile);
     if (std::find(job_args.begin(), job_args.end(), "--stitching-calibration-only") != job_args.end() ||
         std::find(job_args.begin(), job_args.end(), "--stitching-materialize-selected-frames") != job_args.end()) {
       args.push_back("--options=hstream_ui.job.capture_telemetry=false");
@@ -470,7 +486,12 @@ export HM_GAME_DIR="${game_root}"
     }
     if (!working.empty())
       script += "cd -- " + quote(working.string()) + "\n";
-    script += "unset HSTREAM_UI_PARENT_PID\n";
+    script += "unset HSTREAM_UI_PARENT_PID\nunset HSTREAM_BATCH_PREVIEW_DIR\n";
+    if (watch_program) {
+      if (std::find(job_args.begin(), job_args.end(), "--stitching-calibration-only") != job_args.end())
+        throw std::runtime_error("Watch Program requires a Program archive");
+      script += "export HSTREAM_BATCH_PREVIEW_DIR=" + quote(output.parent_path().string()) + "\n";
+    }
     if (!interactive && !calibration_prompts)
       script += "unset HSTREAM_RINK_LEVELING_FLOW HSTREAM_PROJECTION_CROP_FLOW HSTREAM_RINK_MASK_PAINT_FLOW\n";
     if (!interactive)

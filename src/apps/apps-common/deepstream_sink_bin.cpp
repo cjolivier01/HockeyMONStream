@@ -1827,6 +1827,8 @@ done:
 }
 
 static gboolean create_webrtc_sink_bin(NvDsSinkEncoderConfig* config, NvDsSinkBinSubBin* bin) {
+  const bool batch_watch =
+      g_getenv("HSTREAM_BATCH_PREVIEW_DIR") || g_strcmp0(g_getenv("HSTREAM_PROGRAM_WATCH"), "1") == 0;
   GstCaps* raw_caps = NULL;
   GstCaps* rtp_caps = NULL;
   GstPad* rtp_src_pad = NULL;
@@ -1844,6 +1846,10 @@ static gboolean create_webrtc_sink_bin(NvDsSinkEncoderConfig* config, NvDsSinkBi
   const guint uid = next_uid++;
   config->codec = NV_DS_ENCODER_H264;
 
+  if (batch_watch && config->enc_type != NV_DS_ENCODER_TYPE_HW) {
+    NVGSTDS_ERR_MSG_V("Watch Program requires a hardware H.264 encoder");
+    goto done;
+  }
   if (!have_webrtc_ice_plugin()) {
     g_printerr(
         "WEBRTC sink requires the GStreamer libnice plugin (nicesrc/nicesink). "
@@ -1863,6 +1869,12 @@ static gboolean create_webrtc_sink_bin(NvDsSinkEncoderConfig* config, NvDsSinkBi
   if (!bin->queue) {
     NVGSTDS_ERR_MSG_V("Failed to create '%s'", elem_name);
     goto done;
+  }
+
+  if (batch_watch) {
+    // A slow encoder/viewer can discard old preview frames without backing up the archive tee.
+    g_object_set(
+        bin->queue, "leaky", 2, "max-size-buffers", 1U, "max-size-bytes", 0U, "max-size-time", guint64(0), NULL);
   }
 
   g_snprintf(elem_name, sizeof(elem_name), "webrtc_sink_sub_bin_transform%d", uid);
@@ -1889,7 +1901,7 @@ static gboolean create_webrtc_sink_bin(NvDsSinkEncoderConfig* config, NvDsSinkBi
     bin->encoder = gst_element_factory_make(NVDS_ELEM_ENC_H264_SW, encode_name);
   } else {
     bin->encoder = gst_element_factory_make(NVDS_ELEM_ENC_H264_HW, encode_name);
-    if (!bin->encoder) {
+    if (!bin->encoder && !batch_watch) {
       NVGSTDS_INFO_MSG_V("Could not create HW encoder. Falling back to SW encoder");
       bin->encoder = gst_element_factory_make(NVDS_ELEM_ENC_H264_SW, encode_name);
       config->enc_type = NV_DS_ENCODER_TYPE_SW;

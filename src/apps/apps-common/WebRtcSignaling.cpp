@@ -16,6 +16,8 @@
 #include <gst/sdp/sdp.h>
 #include <gst/webrtc/webrtc.h>
 #include <libsoup/soup.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -58,7 +60,9 @@ const char kWebRtcClientHtml[] = R"html(<!doctype html>
   <script>
     const video = document.getElementById('video');
     const status = document.getElementById('status');
-    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    const signaling = new URL("ws", location.href);
+    signaling.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(signaling);
     const pc = new RTCPeerConnection();
     const inboundStream = new MediaStream();
     video.srcObject = inboundStream;
@@ -126,6 +130,7 @@ struct WebRtcSignalServer : std::enable_shared_from_this<WebRtcSignalServer> {
   std::vector<std::pair<guint, std::string>> pending_candidates;
   bool stopped{false};
   guint port{0};
+  std::string page_path{"/"};
   ~WebRtcSignalServer() {
     if (webrtc)
       gst_object_unref(webrtc);
@@ -598,8 +603,8 @@ void on_webrtc_http_request(
 #if SOUP_MAJOR_VERSION < 3
   (void)client;
 #endif
-  (void)user_data;
-  if (g_strcmp0(path, "/") && g_strcmp0(path, "/index.html")) {
+  const auto* state = static_cast<WebRtcSignalServer*>(user_data);
+  if (state->page_path != path && state->page_path + "index.html" != path) {
 #if SOUP_MAJOR_VERSION >= 3
     soup_server_message_set_status(msg, SOUP_STATUS_NOT_FOUND, nullptr);
 #else
@@ -636,30 +641,69 @@ bool Start(GstElement* webrtc, unsigned port, std::shared_ptr<hm::preview::WebPr
     return FALSE;
   }
 
+  const gchar* batch_dir = g_getenv("HSTREAM_BATCH_PREVIEW_DIR");
+  if (batch_dir) {
+    struct stat info{};
+    if (lstat(batch_dir, &info) || !S_ISDIR(info.st_mode) || info.st_uid != geteuid() || (info.st_mode & 0077)) {
+      g_printerr("The Program preview requires a private job directory\n");
+      g_object_unref(signal_server->server);
+      return FALSE;
+    }
+    gchar* key = g_uuid_string_random();
+    signal_server->page_path = "/" + std::string(key) + "/";
+    g_free(key);
+  }
   soup_server_add_handler(signal_server->server, "/", on_webrtc_http_request, signal_server, NULL);
-  soup_server_add_handler(signal_server->server, "/index.html", on_webrtc_http_request, signal_server, NULL);
   soup_server_add_websocket_handler(
       signal_server->server,
-      "/ws",
+      (signal_server->page_path + "ws").c_str(),
       NULL,
       NULL,
       on_webrtc_ws_connected,
       new std::shared_ptr<WebRtcSignalServer>(owned),
       [](gpointer data) { delete static_cast<std::shared_ptr<WebRtcSignalServer>*>(data); });
-  if (!soup_server_listen_all(
-          signal_server->server, signal_server->port, static_cast<SoupServerListenOptions>(0), &error)) {
+  const bool listening = batch_dir
+      ? soup_server_listen_local(signal_server->server, 0, SOUP_SERVER_LISTEN_IPV4_ONLY, &error)
+      : soup_server_listen_all(signal_server->server, port, static_cast<SoupServerListenOptions>(0), &error);
+  if (!listening) {
     g_printerr("Failed to listen for WebRTC signaling on port %u: %s\n", signal_server->port, error->message);
     g_error_free(error);
     g_object_unref(signal_server->server);
     return FALSE;
   }
 
+  if (batch_dir) {
+    // Publish only after bind, using the actual kernel-assigned TCP port. The private path
+    // also fences a delayed viewer if a different run later gets the same loopback port.
+    GSList* listeners = soup_server_get_listeners(signal_server->server);
+    GSocketAddress* address = listeners ? g_socket_get_local_address(G_SOCKET(listeners->data), nullptr) : nullptr;
+    g_slist_free(listeners);
+    if (address && G_IS_INET_SOCKET_ADDRESS(address))
+      signal_server->port = g_inet_socket_address_get_port(G_INET_SOCKET_ADDRESS(address));
+    else
+      signal_server->port = 0;
+    g_clear_object(&address);
+    const std::string location = std::string(batch_dir) + "/program-preview.json";
+    const std::string description =
+        "{\"port\":" + std::to_string(signal_server->port) + ",\"path\":\"" + signal_server->page_path + "\"}\n";
+    if (!signal_server->port ||
+        !g_file_set_contents_full(
+            location.c_str(), description.data(), description.size(), G_FILE_SET_CONTENTS_CONSISTENT, 0600, &error)) {
+      g_printerr("Could not publish Program preview endpoint\n");
+      g_clear_error(&error);
+      g_object_unref(signal_server->server);
+      return FALSE;
+    }
+  }
   start_preview_observer(owned);
   g_mutex_lock(&webrtc_signal_servers_lock);
   webrtc_signal_servers.push_back(std::move(owned));
   g_mutex_unlock(&webrtc_signal_servers_lock);
 
-  g_print("\n *** HStream: WebRTC preview signaling on http://0.0.0.0:%u/ ***\n\n", signal_server->port);
+  if (batch_dir)
+    g_print("Program preview is ready\n");
+  else
+    g_print("\n *** HStream: WebRTC preview signaling on http://0.0.0.0:%u/ ***\n\n", signal_server->port);
   return TRUE;
 }
 

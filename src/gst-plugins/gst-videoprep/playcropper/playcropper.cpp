@@ -1049,6 +1049,10 @@ absl::Status PlayCropperPriv::EnsureScoreboardPerspectiveConfigured(
       return absl::OkStatus();
     }
     scoreboard_configure_attempted_ = true;
+    // A detached archive uses a saved scoreboard. With no saved corners there
+    // is no operator to answer the selector and no selection to persist.
+    if (g_strcmp0(g_getenv("HSTREAM_PROGRAM_BATCH"), "1") == 0)
+      return absl::OkStatus();
   }
 
   if (config_file_.empty()) {

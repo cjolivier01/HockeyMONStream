@@ -11,9 +11,9 @@ from pathlib import Path
 from .controller import Controller, SubmissionRejected, serve
 from .dispatch import dispatch
 from .files import private_directory, read_json, sync_directory, write_json
-from .schema import WorkflowError, digest, require, validate_plan
+from .schema import WorkflowError, digest, require, uuid_value, validate_plan
 from .state import Registry
-
+from .program import SetupRequired
 
 def export_plan(registry, plan_path, output):
     controller = Controller(registry)
@@ -70,6 +70,14 @@ def parser():
     commands = root.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("setup", help="Create, inspect or edit cluster setup")
     setup.add_argument("--request", required=True, type=Path)
+    for name in ("program-options", "program-submit", "program-status"):
+        command = commands.add_parser(name)
+        command.add_argument("--registry", required=True, type=Path)
+        command.add_argument("--game-dir", required=True, type=Path)
+        if name == "program-submit":
+            command.add_argument("--request", required=True, type=Path)
+        if name == "program-status":
+            command.add_argument("--workflow")
     for name in (
         "profiles",
         "submit",
@@ -111,6 +119,7 @@ def parser():
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     args = parser().parse_args(argv)
+    checking_config = args.command == "program-options"
     try:
         if args.command == "setup":
             from .setup import handle_request
@@ -128,7 +137,19 @@ def main(argv=None):
             serve(args.registry, args.once)
             return 0
         controller = Controller(args.registry)
-        if args.command == "profiles":
+        checking_config = False
+        if args.command.startswith("program-"):
+            from . import program
+
+            if args.command == "program-options":
+                result = program.options(controller, args.game_dir)
+            elif args.command == "program-submit":
+                result = program.submit(
+                    controller, args.game_dir, read_json(args.request)
+                )
+            else:
+                result = program.status(controller, args.game_dir, args.workflow)
+        elif args.command == "profiles":
             result = controller.profiles()
         elif args.command in {"submit", "run"}:
             plan = read_json(args.plan)
@@ -188,20 +209,36 @@ def main(argv=None):
         return 2
     except (OSError, WorkflowError, ValueError) as exc:
         response = {"error": str(exc)[:8192]}
+        if isinstance(exc, SetupRequired):
+            response["setup_required"] = True
+        elif checking_config and isinstance(exc, FileNotFoundError):
+            # A missing pinned launcher or runtime file on a configured cluster
+            # is an operational error. Only a missing settings file is first use.
+            try:
+                (args.registry / "config.json").lstat()
+            except FileNotFoundError:
+                response["setup_required"] = True
+            except OSError:
+                pass
         if args.command == "setup":
             from .setup import readable_error
 
             response["error"] = readable_error(exc)[:8192]
-        if args.command == "submit":
+        if args.command in {"submit", "program-submit"}:
             try:
-                plan = validate_plan(read_json(args.plan))
+                workflow_id = (
+                    uuid_value(read_json(args.request)["id"], "Program job ID")
+                    if args.command == "program-submit"
+                    else validate_plan(read_json(args.plan))["workflow_id"]
+                )
                 registry = Registry(args.registry)
                 with registry.lock():
-                    if plan["workflow_id"] not in registry.read()["workflows"]:
-                        response.update(
-                            submission="rejected", workflow_id=plan["workflow_id"]
-                        )
-            except (OSError, ValueError):
+                    if (
+                        workflow_id not in registry.read()["workflows"]
+                        and not registry.history_path(workflow_id).exists()
+                    ):
+                        response.update(submission="rejected", workflow_id=workflow_id)
+            except (KeyError, OSError, ValueError):
                 pass  # An unreadable registry cannot prove non-acceptance.
         print(json.dumps(response), file=sys.stderr)
         return 2

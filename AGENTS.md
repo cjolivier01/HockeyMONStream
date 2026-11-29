@@ -145,6 +145,7 @@ Native preview widgets share `NativePreviewSurface`: while an external sink owns
 
 ## Architecture Overview
 
+- `ProgramJobDialog.*`, `ClusterPreferences.*` and `scripts/hstream_workflow/program.py` own desktop Program submission and reconnection. The existing controller owns the Slurm allocation and recording claim. The native `program-render` stage runs the managed exporter and finalizer. Its private WebRTC endpoint belongs to the attempt. A viewer owns only its SSH tunnel. See `docs/workflow-setup.md`.
 - `WorkflowSetupDialog.*` and `scripts/hstream_workflow/setup*.py` own resumable
   cluster configuration. `setup_storage.py` verifies shared reads/writes before
   deploying helpers and recovers relocated drafts without moving active history.

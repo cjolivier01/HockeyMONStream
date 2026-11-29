@@ -243,8 +243,10 @@ bool hmaudio_sink_requires_raw_audio(const NvDsSinkSubBinConfig* sink_config) {
     return true;
   }
   switch (sink_config->type) {
-    case NV_DS_SINK_UDPSINK:
     case NV_DS_SINK_WEBRTC:
+      // Batch viewing decodes external AAC only on its private preview branch.
+      return !(g_getenv("HSTREAM_BATCH_PREVIEW_DIR") || g_strcmp0(g_getenv("HSTREAM_PROGRAM_WATCH"), "1") == 0);
+    case NV_DS_SINK_UDPSINK:
       return true;
     default:
       return false;
@@ -469,7 +471,7 @@ bool create_rtsp_audio_branch(NvDsHmAudioBin* bin, const HmAudioSinkTarget& targ
   return link_audio_elements({queue, audioconvert, audioresample, capsfilter, payloader, udpsink});
 }
 
-bool create_webrtc_audio_branch(NvDsHmAudioBin* bin, const HmAudioSinkTarget& target) {
+bool create_webrtc_audio_branch(NvDsHmAudioBin* bin, const HmAudioSinkTarget& target, bool encoded_aac) {
   constexpr guint kWebRtcAudioPayloadType = 97;
   if (!target.sub_bin->sink) {
     g_printerr("HMAudio could not find WebRTC sink for sink id %u\n", target.config->sink_id);
@@ -525,7 +527,16 @@ bool create_webrtc_audio_branch(NvDsHmAudioBin* bin, const HmAudioSinkTarget& ta
   g_object_set(G_OBJECT(opusenc), "bitrate", 128000, NULL);
   g_object_set(G_OBJECT(rtppay), "pt", kWebRtcAudioPayloadType, NULL);
 
-  if (!link_audio_elements({queue, audioconvert, audioresample, raw_capsfilter, opusenc, rtppay})) {
+  GstElement* input = queue;
+  if (encoded_aac) {
+    GstElement *parser = nullptr, *decoder = nullptr;
+    if (!make_audio_bin_element(bin, &parser, "aacparse", branch_element_name("webrtc", target.config, "aacparse")) ||
+        !make_audio_bin_element(bin, &decoder, "avdec_aac", branch_element_name("webrtc", target.config, "aacdec")) ||
+        !link_audio_elements({queue, parser, decoder}))
+      return false;
+    input = decoder;
+  }
+  if (!link_audio_elements({input, audioconvert, audioresample, raw_capsfilter, opusenc, rtppay})) {
     return false;
   }
 
@@ -628,7 +639,7 @@ bool create_audio_branch_for_target(
                                               : create_rtsp_audio_branch(bin, target);
   }
   if (target.config->type == NV_DS_SINK_WEBRTC) {
-    return create_webrtc_audio_branch(bin, target);
+    return create_webrtc_audio_branch(bin, target, input_encoded_aac);
   }
   if (target.config->type == NV_DS_SINK_FAKE) {
     return create_fake_audio_branch(bin, target);

@@ -7590,6 +7590,8 @@ absl::Status Configurator::configure_source_bit_depth(
 }
 
 absl::Status Configurator::configure_encode_job(YAML::Node& pipeline, bool stitching_calibration_only) {
+  const bool watch = std::getenv("HSTREAM_BATCH_PREVIEW_DIR") != nullptr;
+  bool have_preview = false;
   bool have_encoder = false;
   for (auto entry : pipeline) {
     const std::string name = entry.first.as<std::string>();
@@ -7599,7 +7601,13 @@ absl::Status Configurator::configure_encode_job(YAML::Node& pipeline, bool stitc
     const int type = get_node_value<int>(sink, "type", 0);
     const bool encoder = type == NV_DS_SINK_ENCODE_FILE || type == NV_DS_SINK_ENCODE_STITCHED_FILE ||
         type == NV_DS_SINK_ENCODE_PROGRAM_4K_FILE || type == NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE;
-    if (!encoder)
+    if (watch && type == NV_DS_SINK_WEBRTC) {
+      if (stitching_calibration_only || have_preview)
+        return absl::InvalidArgumentError("Watch Program needs one Program preview output");
+      sink["enable"] = 1;
+      sink["sync"] = 0;
+      have_preview = true;
+    } else if (!encoder)
       sink["enable"] = 0;
     else {
       if (stitching_calibration_only && is_enabled(sink) && type != NV_DS_SINK_ENCODE_STITCHED_FILE)
@@ -7607,6 +7615,8 @@ absl::Status Configurator::configure_encode_job(YAML::Node& pipeline, bool stitc
       have_encoder |= is_enabled(sink);
     }
   }
+  if (watch && !have_preview)
+    return absl::InvalidArgumentError("The compute installation has no Program WebRTC output");
   if (!have_encoder)
     return absl::InvalidArgumentError("An encoding job requires at least one enabled file encoder");
   if (game_id_.empty() || !get_node_value(config_, "pipeline.application.complete-configuration", false))
