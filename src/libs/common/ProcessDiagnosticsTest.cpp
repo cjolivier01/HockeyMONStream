@@ -350,8 +350,8 @@ int main(int argc, char** argv) {
       require(unfinished_removals(stuck) == 0, "a later start must finish a failed removal");
       require(sessions(stuck).size() == 25, "retention limit wrong after a failed removal");
       // More removals that cannot finish than one start retries, and one that
-      // can. The ones that cannot must not keep it from being reached: each
-      // start begins its retries at a different place.
+      // can. The ones that cannot must not keep it from being reached: a start
+      // retries those attempted least often, so the second one gets to it.
       for (int i = 0; i < 65; ++i) {
         const auto blocked = stuck / (".pruning-blocked-" + std::to_string(100 + i)) / "locked";
         fs::create_directories(blocked);
@@ -359,7 +359,7 @@ int main(int argc, char** argv) {
         require(chmod(blocked.c_str(), 0500) == 0, "chmod failed");
       }
       fs::create_directory(stuck / ".pruning-zz-removable");
-      for (int start = 0; start < 6 && fs::exists(stuck / ".pruning-zz-removable"); ++start)
+      for (int start = 0; start < 2; ++start)
         require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
       require(!fs::exists(stuck / ".pruning-zz-removable"), "removals that cannot finish kept a later one from being retried");
       require(unfinished_removals(stuck) == 65, "a removal that cannot finish was lost");

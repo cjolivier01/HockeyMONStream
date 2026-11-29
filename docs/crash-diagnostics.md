@@ -28,10 +28,10 @@ inactive owned sessions plus the current session and all active sessions. It
 never prunes an active session, or a `run-` directory without the owned format
 marker. One start takes at most 64 older sessions out, oldest first, so a
 backlog is cleared over several starts. A session is renamed to
-`.pruning-<name>` before it is removed. If the removal cannot finish, for
-example because one of its files is open on a network home, later starts retry
-it: at most 64 such directories per start, beginning at a different one each
-time. The `.pruning-` prefix is retention's own: a directory of this user with
+`.pruning-<attempts>-<name>` before it is removed. If the removal cannot
+finish, for example because one of its files is open on a network home, later
+starts retry it and count the attempt in the name: at most 64 such directories
+per start, those attempted least often first. The `.pruning-` prefix is retention's own: a directory of this user with
 that prefix is removed without a marker check, because a removal that stopped
 part-way may already have deleted the marker. A start still lists every session
 directory, and probes each one it has to pass to find the 24 it keeps.
