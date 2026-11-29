@@ -808,9 +808,10 @@ A host with both SDKs must not run NVIDIA code in an AMD pipeline unnoticed.
   satisfied by one of the SDK's libraries.
 - After the graph is built, and again when an element is added, the
   application walks the objects mapped into the process and fails if one comes
-  from an NVIDIA SDK directory. The SDK's libraries define the same symbol
-  names as the base library, so one of them in the process is an error even
-  when nothing has gone wrong yet.
+  from an NVIDIA SDK directory, or if more than one base library is mapped.
+  The SDK's libraries define the same symbol names as the base library, and a
+  base library of another pin holds a second copy of the state, so either in
+  the process is an error even when nothing has gone wrong yet.
 
 ## Suites
 
@@ -866,8 +867,10 @@ Milestone 3, when plugins first link the base library:
 - A staged plugin loads in a process that does not itself link the library.
 - The versioned name makes a plugin built against another pin fail to load
   only when that other library is not on the path. If both are found, both
-  are mapped and the process has two copies of the state. The check after
-  `gst_init` confirms that exactly one base library is mapped.
+  are mapped and the process has two copies of the state. Section 10's walk of
+  mapped objects also confirms that exactly one base library is mapped. It
+  cannot be checked after `gst_init`: a plugin's file is opened when one of
+  its elements is first created, not when the registry is read.
 - The NVIDIA application fails startup with the base library mapped. Until
   plugins link it, nothing can bring it into an NVIDIA process: it does not
   build outside the ROCm configuration.
