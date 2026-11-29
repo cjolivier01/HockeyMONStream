@@ -314,7 +314,21 @@ py_test(
     deps = [":workflow_library"],
 )
 
-# third_party/deepstream holds unmodified upstream files. This fails when one
+# The two report generators decide which files are tests and what a file's
+# head says of its licence without an SDK. Each way of getting that wrong is a
+# case here.
+py_test(
+    name = "batch_contract_inventory_test",
+    size = "small",
+    srcs = [
+        "batch_contract_inventory.py",
+        "batch_contract_inventory_test.py",
+        "sdk_provenance_report.py",
+    ],
+    main = "batch_contract_inventory_test.py",
+)
+
+  # third_party/deepstream holds unmodified upstream files. This fails when one
 # differs from its manifest, is not listed there, or lost its licence notice,
 # and when the definitions and patches its BUILD.bazel applies are not the
 # ones the manifest names.
