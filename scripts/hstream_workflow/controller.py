@@ -7,6 +7,7 @@ import os
 import subprocess
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from uuid import uuid4
 
@@ -75,6 +76,28 @@ class Controller:
         runtime_checked=False,
         control_descriptor=None,
         admission_descriptor=None,
+    ):
+        # Retiring an unavailable history also fences a prior tick that already
+        # acquired the recording and is about to cancel, release or adopt.
+        guard = (
+            self.registry.admission(Path(directory).name)
+            if admission_descriptor is None
+            and action not in {"inspect", "adoption-status"}
+            else nullcontext(admission_descriptor)
+        )
+        with guard as gate:
+            return self._native_command(
+                directory, action, payload, runtime_checked, control_descriptor, gate
+            )
+
+    def _native_command(
+        self,
+        directory,
+        action,
+        payload,
+        runtime_checked,
+        control_descriptor,
+        admission_descriptor,
     ):
         helper = self.config["profiles"][self.config["admission_profile"]]
         if not runtime_checked:

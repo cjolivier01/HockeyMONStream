@@ -14,52 +14,45 @@ def indexed_owner(workflow, entry):
     from .graph import STATES
 
     directory = Path(entry["directory"])
-    missing = (FileNotFoundError, NotADirectoryError)
     try:
-        owner = read_json(directory / "owner.json")
-    except missing:
-        owner = None
-    if owner is not None:
+        # Check completeness before interpreting any leftover document. An
+        # incomplete history cannot run even if one of its remnants is corrupt.
+        files = [
+            (directory / name).lstat()
+            for name in ("owner.json", "state.json", "plan.json")
+        ]
         require(
-            owner["workflow_id"] == workflow and type(owner["released"]) is bool,
+            all(stat.S_ISREG(info.st_mode) for info in files),
+            "Invalid workflow history file",
+        )
+        owner = read_json(directory / "owner.json")
+        require(
+            owner.get("workflow_id") == workflow
+            and type(owner.get("released")) is bool,
             "Invalid workflow ownership journal",
         )
-        if owner["released"]:
-            try:
-                for name in ("state.json", "plan.json"):
-                    require(
-                        stat.S_ISREG((directory / name).lstat().st_mode),
-                        "Invalid workflow history file",
-                    )
-            except missing:
-                return None
-            return owner
-    try:
-        state = read_json(directory / "state.json")
-    except missing:
+        if not owner["released"]:
+            state = read_json(directory / "state.json")
+            require(
+                state.get("workflow_id") == workflow
+                and state.get("plan_digest") == entry["plan_digest"]
+                and isinstance(state.get("nodes"), dict)
+                and state["nodes"]
+                and all(
+                    isinstance(node, dict) and node.get("state") in STATES
+                    for node in state["nodes"].values()
+                ),
+                f"Invalid saved state for workflow {workflow}",
+            )
+            plan = read_json(directory / "plan.json")
+            require(
+                plan.get("workflow_id") == workflow
+                and digest(plan) == entry["plan_digest"],
+                f"Invalid saved plan for workflow {workflow}",
+            )
+        return owner
+    except (FileNotFoundError, NotADirectoryError):
         return None
-    require(
-        state.get("workflow_id") == workflow
-        and state.get("plan_digest") == entry["plan_digest"]
-        and isinstance(state.get("nodes"), dict)
-        and state["nodes"]
-        and all(
-            isinstance(node, dict) and node.get("state") in STATES
-            for node in state["nodes"].values()
-        ),
-        f"Invalid saved state for workflow {workflow}",
-    )
-    if owner is None:
-        return None
-    try:
-        plan = read_json(directory / "plan.json")
-    except missing:
-        return None
-    require(
-        plan.get("workflow_id") == workflow and digest(plan) == entry["plan_digest"],
-        f"Invalid saved plan for workflow {workflow}",
-    )
-    return owner
 
 
 class Registry:
@@ -98,15 +91,15 @@ class Registry:
             "unavailable-" + uuid_value(workflow_id, "workflow ID") + ".json"
         )
 
-    def admission_lock(self, workflow_id, *, blocking=True):
+    def admission_lock(self, workflow_id, *, blocking=True, shared=False):
         path = self.root / (
             "admission-" + uuid_value(workflow_id, "workflow ID") + ".lock"
         )
-        return locked(path, blocking=blocking)
+        return locked(path, blocking=blocking, shared=shared)
 
     @contextmanager
     def admission(self, workflow):
-        with self.admission_lock(workflow) as gate:
+        with self.admission_lock(workflow, shared=True) as gate:
             with self.lock():
                 require(
                     workflow in self.read()["workflows"],

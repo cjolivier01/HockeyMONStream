@@ -397,6 +397,47 @@ class ControllerTest(unittest.TestCase):
             self.assertEqual(setup_execution.idle(self.registry), [workflow])
             moved.rename(path)
 
+        state = read_json(directory / "state.json")
+        write_json(directory / "state.json", {**state, "nodes": {}})
+        with self.assertRaisesRegex(WorkflowError, "Invalid saved state"):
+            setup_execution.idle(self.registry)
+        (directory / "plan.json").unlink()
+        with registry.lock():
+            missing = setup_execution.idle(self.registry)
+            self.assertEqual(missing, [workflow])
+            registry.archive_missing(missing)
+
+    def test_late_cancel_and_terminal_release_cannot_mutate_an_archived_claim(self):
+        from hstream_workflow import setup_execution
+
+        registry = self.controller.registry
+        workflow = self.plan["workflow_id"]
+        self.controller.register(self.plan, self.game)
+        self.controller.cancel(workflow)
+        directory, entry = registry.lookup(workflow)
+        claim = self.game / "_hockeymon/test-owner.json"
+        before = read_json(claim)
+        self.assertTrue(before["cancel_requested"])
+
+        def previous_lookup(_):
+            moved = self.root / "temporarily-offline"
+            directory.rename(moved)
+            try:
+                with registry.lock():
+                    registry.archive_missing(setup_execution.idle(self.registry))
+            finally:
+                moved.rename(directory)
+            return directory, entry
+
+        with patch.object(registry, "lookup", side_effect=previous_lookup):
+            with self.assertRaisesRegex(WorkflowError, "no longer scheduled"):
+                self.controller.tick(workflow)
+        for action in ("cancel", "release"):
+            with self.assertRaisesRegex(WorkflowError, "no longer scheduled"):
+                self.controller._native(directory, action, {"game": str(self.game)})
+        self.assertEqual(read_json(claim), before)
+        self.assertEqual(self.controller.tick_all(), [])
+
     def test_archiving_cannot_cross_a_native_acquire_or_an_old_lookup(self):
         from hstream_workflow import setup_execution
 

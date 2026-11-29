@@ -879,8 +879,7 @@ print('{"ready":true}')
         write_json(directory / "state.json", state)
         self.assertEqual(execution.idle(self.registry), [workflow])
         write_json(directory / "state.json", {**state, "nodes": {}})
-        with self.assertRaisesRegex(WorkflowError, "Invalid saved state"):
-            execution.idle(self.registry)
+        self.assertEqual(execution.idle(self.registry), [workflow])
         state["nodes"]["render"]["state"] = "succeeded"
         write_json(directory / "state.json", state)
         execution.idle(self.registry)
