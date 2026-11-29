@@ -402,19 +402,24 @@ int main(int argc, char** argv) {
       // range as the last one it has, so here every leftover carries that date
       // and no attempt can be dated later. Such attempts must not use up the
       // turns: the removable one, last by name, is reached in the same start.
+      // A filesystem that refuses a date out of its range instead of storing
+      // its last one cannot be put in this state, and the phase is left out.
       const struct timespec beyond[2] = {{0, UTIME_OMIT}, {std::numeric_limits<time_t>::max() - 1, 0}};
-      require(utimensat(AT_FDCWD, blocked[0].c_str(), beyond, AT_SYMLINK_NOFOLLOW) == 0, "cannot date a directory");
-      const time_t last = static_cast<time_t>(date(blocked[0]).first);
-      const auto last_by_name = stuck / ".pruning-zz-removable";
-      fs::create_directory(last_by_name);
-      set_date(last_by_name, last);
-      for (const auto& directory : blocked)
-        set_date(directory, last);
-      require(date(last_by_name) == date(blocked[0]) && date(blocked[64]) == date(blocked[0]),
-          "the filesystem did not keep one last date");
-      require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
-      require(!fs::exists(last_by_name), "attempts that could not be dated later used up the turns of the others");
-      require(unfinished_removals(stuck) == 65, "a removal that cannot finish was lost");
+      if (utimensat(AT_FDCWD, blocked[0].c_str(), beyond, AT_SYMLINK_NOFOLLOW) == 0) {
+        const time_t last = static_cast<time_t>(date(blocked[0]).first);
+        const auto last_by_name = stuck / ".pruning-zz-removable";
+        fs::create_directory(last_by_name);
+        set_date(last_by_name, last);
+        for (const auto& directory : blocked)
+          set_date(directory, last);
+        require(date(last_by_name) == date(blocked[0]) && date(blocked[64]) == date(blocked[0]),
+            "the filesystem did not keep one last date");
+        require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
+        require(!fs::exists(last_by_name), "attempts that could not be dated later used up the turns of the others");
+        require(unfinished_removals(stuck) == 65, "a removal that cannot finish was lost");
+      } else {
+        std::cout << "this filesystem refuses a date out of its range; the last-date case was not run\n";
+      }
     }
     fs::remove_all(root);
     std::cout << "Process diagnostics tests passed\n";
