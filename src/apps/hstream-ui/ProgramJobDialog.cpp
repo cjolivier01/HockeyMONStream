@@ -469,12 +469,19 @@ void ProgramJobDialog::refresh() {
     }
     if (!error.isEmpty()) {
       message_->setText(error);
-      if (active_ || (action_ == Action::Submit && !workflow_.isEmpty()) || retry_discovery_)
+      if (!active_ && !incomplete_log_status_.isEmpty() && !waitingForLogPrefix()) {
+        poll_.stop();
+        if (changed_)
+          changed_(incomplete_log_status_);
+      } else if (
+          active_ || (action_ == Action::Submit && !workflow_.isEmpty()) || retry_discovery_ || waitingForLogPrefix()) {
         poll_.start();
+      }
       return;
     }
     if (value.isEmpty() || value.value("archived").toBool() || value.value("absent").toBool()) {
       active_ = false;
+      incomplete_log_status_ = {};
       endpoint_ = {};
       requires_game_claim_ = false;
       stopWatching();
@@ -522,7 +529,12 @@ void ProgramJobDialog::refresh() {
   });
 }
 
-void ProgramJobDialog::showState(const QJsonObject& value) {
+bool ProgramJobDialog::waitingForLogPrefix() const {
+  return !incomplete_log_status_.isEmpty() &&
+      !prefix_wait_.hasExpired(settings_["workflow"]["command_timeout_seconds"].as<int>() * 1000LL);
+}
+
+void ProgramJobDialog::showState(QJsonObject value) {
   const auto id_from_status = value.value("workflow_id").toString();
   if (id_from_status.isEmpty() || (!workflow_.isEmpty() && workflow_ != id_from_status))
     return;
@@ -554,6 +566,27 @@ void ProgramJobDialog::showState(const QJsonObject& value) {
     stopWatching();
     endpoint_ = {};
   }
+  const auto log = value.value("runtime_log").toObject();
+  const bool incomplete = log.value("pending_prefix").toBool();
+  if (preview_attempt_ != attempt || (!log.isEmpty() && !incomplete))
+    incomplete_log_status_ = {};
+  if (incomplete) {
+    const auto previous = incomplete_log_status_.value("runtime_log").toObject();
+    if (previous.isEmpty() || previous.value("source") != log.value("source"))
+      prefix_wait_.start();
+    incomplete_log_status_ = value;
+  } else if (log.isEmpty() && !incomplete_log_status_.isEmpty()) {
+    const auto last = incomplete_log_status_.value("runtime_log");
+    incomplete_log_status_ = value;
+    incomplete_log_status_["runtime_log"] = last;
+  }
+  // Keep the reader's cursor until NFS exposes the previous segment. A terminal
+  // job gets the same bounded retry and can still show its verified final bytes.
+  const bool waiting = waitingForLogPrefix();
+  if (waiting)
+    value.remove("runtime_log");
+  else if (log.isEmpty() && !incomplete_log_status_.isEmpty())
+    value["runtime_log"] = incomplete_log_status_.value("runtime_log");
   preview_attempt_ = attempt;
   // An atomic worker-state update can hide the endpoint for this poll.
   // Keep an established tunnel until the attempt changes or stops.
@@ -564,10 +597,11 @@ void ProgramJobDialog::showState(const QJsonObject& value) {
   computers_->hide();
   preview_->hide();
   submit_->hide();
-  if (released) {
-    poll_.stop();
+  if (released)
     stopWatching();
-  } else if (!poll_.isActive())
+  if (released && !waiting)
+    poll_.stop();
+  else if (!poll_.isActive())
     poll_.start();
   if (changed_)
     changed_(value);

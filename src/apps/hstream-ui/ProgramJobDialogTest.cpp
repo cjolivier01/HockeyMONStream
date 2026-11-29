@@ -69,6 +69,14 @@ elif cmd == 'program-submit':
     value=json.loads(Path(sys.argv[sys.argv.index('--request')+1]).read_text())
     (root/'submission').write_text(json.dumps(value))
     print(json.dumps({'workflow_id':value['id'],'epoch':1,'nodes':[{'state':'queued'}]}))
+elif cmd == 'program-status' and (root/'cursor-fixture').exists():
+    job=json.loads((root/'submission').read_text())['id']
+    ready=(root/'preceding-segment').exists()
+    log={'source':'stream','start':'0' if ready else '10','end':'17',
+         'text':('disk full\n' if ready else '')+'exit 1\n'}
+    if not ready: log['pending_prefix']=True
+    print(json.dumps({'workflow_id':job, 'epoch':0, 'owner_released':True,
+                      'nodes':[{'state':'failed','attempts':[{'id':'attempt-one'}]}], 'runtime_log':log}))
 elif cmd == 'program-status' and (root/'window-fixture').exists():
     submission=json.loads((root/'submission').read_text())
     assert Path(sys.argv[sys.argv.index('--game-dir')+1]) == root/'game'
@@ -168,6 +176,28 @@ else:
   QFile calls(temp.filePath("calls"));
   check(
       calls.open(QIODevice::ReadOnly) && !calls.readAll().contains("cancel"), "Closing the monitor cancelled the job");
+  write(temp.filePath("cursor-fixture"), "");
+  for (const bool visible_later : {true, false}) {
+    QFile::remove(temp.filePath("preceding-segment"));
+    auto bounded = YAML::Clone(settings);
+    bounded["workflow"]["command_timeout_seconds"] = 1;
+    ProgramJobDialog dialog(ProgramJobDialog::Action::Status, game, launcher, bounded, false, false, {}, nullptr);
+    bool observed = false;
+    QString finalLog;
+    dialog.monitor(request.value("id").toString(), [&](const QJsonObject& reply) {
+      observed = true;
+      finalLog = reply.value("runtime_log").toObject().value("text").toString();
+    });
+    waitFor([&] { return observed; });
+    check(finalLog.isEmpty(), "Terminal observation advanced past the missing predecessor");
+    if (visible_later)
+      write(temp.filePath("preceding-segment"), "");
+    waitFor([&] { return !finalLog.isEmpty(); });
+    check(
+        finalLog == (visible_later ? "disk full\nexit 1\n" : "exit 1\n"),
+        "Terminal observation lost the preceding diagnostic or waited forever");
+  }
+  QFile::remove(temp.filePath("cursor-fixture"));
   write(temp.filePath("busy"), "1");
   {
     ProgramJobDialog busy(ProgramJobDialog::Action::Submit, game, launcher, settings, false, false, {}, nullptr);

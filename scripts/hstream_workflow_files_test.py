@@ -178,6 +178,7 @@ class FilesTest(unittest.TestCase):
         previous.rename(self.directory / "retired")
         previous.write_bytes(b"unrelated".ljust(capacity, b"!"))
         current = log_window(self.path, "attempt", limit, cursor=cursor)
+        self.assertTrue(current["pending_prefix"])
         self.assertEqual(current["text"], " complete\n")
         self.assertEqual(int(current["start"]), capacity + 1)
         cursor["previous_inode"] = str(previous.stat().st_ino)
@@ -185,6 +186,11 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(
             log_window(self.path, "attempt", limit, cursor=cursor), current
         )
+
+        previous.unlink()
+        (self.directory / "retired").rename(previous)
+        cursor["previous_inode"] = str(previous.stat().st_ino)
+        self.assertEqual(log_window(self.path, "attempt", limit, cursor=cursor), after)
 
     def test_stopped_log_replacement_is_rejected(self):
         original = os.read

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <yaml-cpp/yaml.h>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonObject>
 #include <QtCore/QProcess>
 #include <QtCore/QTimer>
@@ -58,7 +59,8 @@ class ProgramJobDialog : public QDialog {
   void submit();
   void refresh();
   void stopWatching();
-  void showState(const QJsonObject& value);
+  void showState(QJsonObject value);
+  bool waitingForLogPrefix() const;
   Action action_;
   QString game_, launcher_, registry_, suggested_, workflow_;
   YAML::Node settings_;
@@ -73,6 +75,8 @@ class ProgramJobDialog : public QDialog {
   QProcess* command_{nullptr};
   QProcess* tunnel_{nullptr};
   QJsonObject endpoint_;
+  QJsonObject incomplete_log_status_;
+  QElapsedTimer prefix_wait_;
   int epoch_{0};
   bool active_{false};
   bool include_log_{false};

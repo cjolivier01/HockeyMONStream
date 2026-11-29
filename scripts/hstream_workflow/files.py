@@ -165,6 +165,7 @@ def read_tail(path, maximum, *, allow_append=False, parent_identity=None):
 def log_window(path, source, maximum, *, cursor=None, parent_identity=None):
     """Return exact source byte offsets for a UTF-8-safe window of a growing log."""
     path = Path(path)
+    pending_prefix = False
     with _pinned_file(path, allow_append=True, parent_identity=parent_identity) as (
         fd,
         info,
@@ -224,6 +225,7 @@ def log_window(path, source, maximum, *, cursor=None, parent_identity=None):
                         )
                 except (OSError, WorkflowError):
                     prefix = b""
+                    pending_prefix = True
                 data = prefix + data
                 start -= len(prefix)
             start += origin
@@ -251,6 +253,7 @@ def log_window(path, source, maximum, *, cursor=None, parent_identity=None):
         "start": str(start),
         "end": str(end - len(pending)),
         "text": text,
+        **({"pending_prefix": True} if pending_prefix else {}),
     }
 
 
