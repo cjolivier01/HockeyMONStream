@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -22,6 +23,7 @@
 #include <link.h>
 #include <signal.h>
 #include <sys/file.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -39,6 +41,14 @@ constexpr size_t kBreadcrumbLimit = 64 * 1024;
 constexpr size_t kCrashLimit = 64 * 1024;
 constexpr size_t kMapLimit = 1024 * 1024;
 constexpr size_t kRetainedSessions = 24;
+// A backlog is cleared over several starts, so that none of them pays for all
+// of it: removing a session directory on a network home takes about 20 ms.
+// One start takes this many sessions out, and retries this many removals an
+// earlier start could not finish.
+constexpr size_t kPrunedPerStart = 64;
+// A session being removed is renamed to this prefix first; see retain_recent.
+// The prefix is retention's: a directory of this user under it is removed.
+constexpr char kPruning[] = ".pruning-";
 constexpr char kOwner[] = "hstream-process-diagnostics-v1\n";
 struct Record {
   std::array<char, 4352> text{};
@@ -270,31 +280,147 @@ struct ScopedFd {
   }
 };
 
+// True when the session carries this user's marker and its process is gone.
+bool finished_session(const fs::path& session) {
+  const int fd = ::open((session / "owner").c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0)
+    return false;
+  char marker[sizeof(kOwner)]{};
+  struct stat attributes{};
+  // A shared lock is enough to see that the owner dropped its exclusive one,
+  // and it needs no write access. An exclusive lock does where flock is
+  // emulated with byte-range locks, as on NFS: requested on this read-only
+  // descriptor it failed there, so every session looked alive.
+  const bool finished = ::fstat(fd, &attributes) == 0 && attributes.st_uid == ::geteuid() &&
+      ::read(fd, marker, sizeof(marker)) == sizeof(kOwner) - 1 &&
+      std::memcmp(marker, kOwner, sizeof(kOwner) - 1) == 0 && ::flock(fd, LOCK_SH | LOCK_NB) == 0;
+  // Closed before anything is removed: NFS renames a file that is unlinked
+  // while open, and its directory then cannot be removed. The caller holds
+  // the retention lock, so no other pass is looking.
+  ::close(fd);
+  return finished;
+}
+
+// A removal an earlier pass could not finish, for example because a file in
+// it was open somewhere, and when it was last attempted: the directory's
+// modification time, which a failed attempt sets.
+struct UnfinishedRemoval {
+  fs::path path;
+  timespec attempted;
+};
+
+// Where a session goes before it is removed: its own name under the prefix,
+// and 64 bits from the kernel. A rename replaces an empty directory at the
+// new name, and a directory there need not be retention's. A name built from
+// the session's alone could be taken, and looking first would leave a gap
+// between the look and the rename. With 64 random bits a directory already
+// at the name is as unlikely as guessing them, and nobody can know the name
+// in time to put one there.
+std::optional<fs::path> pruning_name(const fs::path& root, const fs::path& session) {
+  unsigned long long random = 0;
+  if (::getrandom(&random, sizeof(random), 0) != static_cast<ssize_t>(sizeof(random)))
+    return std::nullopt;
+  char suffix[17];
+  std::snprintf(suffix, sizeof(suffix), "%016llx", random);
+  return root / (kPruning + session.filename().string() + "." + suffix);
+}
+
+// Renames a session to that name. Where the filesystem can refuse to replace,
+// it is asked to, which makes it certain there. NFS cannot, and there the
+// name is the protection.
+bool rename_to_fresh_name(const fs::path& from, const fs::path& to) {
+  if (::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0)
+    return true;
+  return (errno == EINVAL || errno == ENOSYS) && ::rename(from.c_str(), to.c_str()) == 0;
+}
+
+bool later(const timespec& a, const timespec& b) {
+  return a.tv_sec != b.tv_sec ? a.tv_sec > b.tv_sec : a.tv_nsec > b.tv_nsec;
+}
+
 void retain_recent(const fs::path& root) {
-  std::vector<fs::directory_entry> entries;
+  std::vector<fs::path> sessions;
+  std::vector<UnfinishedRemoval> unfinished;
   for (const auto& entry : fs::directory_iterator(root)) {
     const auto name = entry.path().filename().string();
-    if (name.rfind("run-", 0) == 0 && !entry.is_symlink() && entry.is_directory())
-      entries.push_back(entry);
-  }
-  std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
-    return a.path().filename() > b.path().filename();
-  });
-  size_t finished = 0;
-  for (const auto& entry : entries) {
-    const int fd = ::open((entry.path() / "owner").c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0)
+    if (entry.is_symlink() || !entry.is_directory())
       continue;
-    char marker[sizeof(kOwner)]{};
-    struct stat attributes{};
-    const bool owned = ::fstat(fd, &attributes) == 0 && attributes.st_uid == ::geteuid() &&
-        ::read(fd, marker, sizeof(marker)) == sizeof(kOwner) - 1 &&
-        std::memcmp(marker, kOwner, sizeof(kOwner) - 1) == 0;
-    if (owned && ::flock(fd, LOCK_EX | LOCK_NB) == 0 && ++finished > kRetainedSessions) {
-      std::error_code ignored;
-      fs::remove_all(entry.path(), ignored);
+    if (name.rfind("run-", 0) == 0) {
+      sessions.push_back(entry.path());
+    } else if (name.rfind(kPruning, 0) == 0) {
+      struct stat attributes{};
+      if (::lstat(entry.path().c_str(), &attributes) == 0 && S_ISDIR(attributes.st_mode) &&
+          attributes.st_uid == ::geteuid())
+        unfinished.push_back({entry.path(), attributes.st_mtim});
     }
-    ::close(fd);
+  }
+  // The date this pass puts on a removal it cannot finish: the clock's, or
+  // two seconds past the newest date on any unfinished removal if the clock
+  // is not beyond that. Two seconds is more than the coarsest timestamp a
+  // filesystem keeps. What this pass attempts then sorts behind everything it
+  // did not reach, whatever the clock says.
+  timespec newest{};
+  for (const UnfinishedRemoval& removal : unfinished)
+    if (later(removal.attempted, newest))
+      newest = removal.attempted;
+  timespec now{};
+  ::clock_gettime(CLOCK_REALTIME, &now);
+  if (newest.tv_sec <= std::numeric_limits<time_t>::max() - 2 && now.tv_sec < newest.tv_sec + 2)
+    now = {newest.tv_sec + 2, 0};
+  // True when the attempt took its turn: the directory is gone, or it stays
+  // and the date it now carries is later than every date found above. That is
+  // read back, because a filesystem stores a date past its range as the last
+  // one it has, and reports success. A leftover that could not be dated later
+  // would stay at the front of the next pass, so it does not count: counted,
+  // 64 of them would hold every turn.
+  const auto remove = [&now, &newest](const fs::path& directory) {
+    std::error_code error;
+    fs::remove_all(directory, error);
+    if (!error)
+      return true;
+    const timespec times[2] = {{0, UTIME_OMIT}, now};
+    struct stat stored{};
+    return ::utimensat(AT_FDCWD, directory.c_str(), times, AT_SYMLINK_NOFOLLOW) == 0 &&
+        ::lstat(directory.c_str(), &stored) == 0 && later(stored.st_mtim, newest);
+  };
+  // Unfinished removals first: a bounded number per start, those attempted
+  // longest ago first. Every one's turn comes, however many cannot be removed.
+  std::sort(unfinished.begin(), unfinished.end(), [](const UnfinishedRemoval& a, const UnfinishedRemoval& b) {
+    if (a.attempted.tv_sec != b.attempted.tv_sec)
+      return a.attempted.tv_sec < b.attempted.tv_sec;
+    if (a.attempted.tv_nsec != b.attempted.tv_nsec)
+      return a.attempted.tv_nsec < b.attempted.tv_nsec;
+    return a.path.filename() < b.path.filename();
+  });
+  size_t retried = 0;
+  for (const UnfinishedRemoval& removal : unfinished) {
+    if (retried == kPrunedPerStart)
+      break;
+    retried += remove(removal.path) ? 1 : 0;
+  }
+  std::sort(sessions.begin(), sessions.end(), [](const auto& a, const auto& b) { return a.filename() > b.filename(); });
+  // The newest finished sessions stay.
+  size_t first_stale = sessions.size();
+  for (size_t index = 0, kept = 0; index < sessions.size(); ++index) {
+    if (finished_session(sessions[index]) && ++kept > kRetainedSessions) {
+      first_stale = index;
+      break;
+    }
+  }
+  // Older ones go, oldest first and a bounded number per start: a backlog
+  // shrinks from its old end over several starts instead of stalling one.
+  size_t taken = 0;
+  for (size_t index = sessions.size(); index > first_stale && taken < kPrunedPerStart; --index) {
+    const fs::path& session = sessions[index - 1];
+    if (!finished_session(session))
+      continue;
+    // Renamed first, so that a removal which stops part-way leaves something a
+    // later pass recognises as its own and finishes.
+    const std::optional<fs::path> doomed = pruning_name(root, session);
+    if (!doomed || !rename_to_fresh_name(session, *doomed))
+      continue;
+    ++taken;
+    (void)remove(*doomed);
   }
 }
 
