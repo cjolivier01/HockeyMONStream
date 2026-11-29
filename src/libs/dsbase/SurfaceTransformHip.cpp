@@ -1,0 +1,154 @@
+// NvBufSurfTransform and its session parameters on HIP.
+//
+// NVIDIA publishes their declarations in nvbufsurftransform.h and not the
+// library. This is the part first-party code uses: one four-byte-per-pixel
+// surface scaled into another of the same format, with source and destination
+// rectangles, nearest or bilinear. Anything else returns Unsupported, so a
+// caller that needs more fails loudly instead of getting something else.
+//
+// The work has completed when NvBufSurfTransform returns. Session parameters
+// belong to the calling thread; NvBufSurfTransformGetSessionParams is here so
+// that the behaviour suite can show that on both backends, and no product
+// code calls it.
+
+#include "hstream/src/libs/dsbase/SurfaceTransform.h"
+#include "hstream/src/libs/gpu/Runtime.h"
+#include "nvbufsurface.h"
+#include "nvbufsurftransform.h"
+
+namespace {
+// The SDK keeps session parameters per calling thread.
+thread_local NvBufSurfTransformConfigParams session{NvBufSurfTransformCompute_Default, 0, nullptr, {}};
+
+enum class Depth { kNone, kEight, kTen };
+
+Depth DepthOf(NvBufSurfaceColorFormat format) {
+  switch (format) {
+    case NVBUF_COLOR_FORMAT_RGBA:
+    case NVBUF_COLOR_FORMAT_BGRA:
+    case NVBUF_COLOR_FORMAT_ARGB:
+    case NVBUF_COLOR_FORMAT_ABGR:
+    case NVBUF_COLOR_FORMAT_RGBx:
+    case NVBUF_COLOR_FORMAT_BGRx:
+    case NVBUF_COLOR_FORMAT_xRGB:
+    case NVBUF_COLOR_FORMAT_xBGR:
+      return Depth::kEight;
+    case NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709:
+    case NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_2020:
+    case NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709:
+    case NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_2020:
+      return Depth::kTen;
+    default:
+      return Depth::kNone;
+  }
+}
+
+bool Inside(const hm::dsbase::TransformRect& rect, const NvBufSurfaceParams& surface) {
+  return rect.width > 0 && rect.height > 0 && rect.left <= surface.width && rect.top <= surface.height &&
+      rect.width <= surface.width - rect.left && rect.height <= surface.height - rect.top;
+}
+} // namespace
+
+extern "C" NvBufSurfTransform_Error NvBufSurfTransformSetSessionParams(NvBufSurfTransformConfigParams* config_params) {
+  if (!config_params)
+    return NvBufSurfTransformError_Invalid_Params;
+  if (config_params->compute_mode != NvBufSurfTransformCompute_Default &&
+      config_params->compute_mode != NvBufSurfTransformCompute_GPU)
+    return NvBufSurfTransformError_Unsupported;
+  // The SDK refuses a GPU that does not exist here, and so does this.
+  int devices = 0;
+  if (config_params->gpu_id < 0 || cudaGetDeviceCount(&devices) != cudaSuccess || config_params->gpu_id >= devices)
+    return NvBufSurfTransformError_Invalid_Params;
+  session = *config_params;
+  return NvBufSurfTransformError_Success;
+}
+
+extern "C" NvBufSurfTransform_Error NvBufSurfTransformGetSessionParams(NvBufSurfTransformConfigParams* config_params) {
+  if (!config_params)
+    return NvBufSurfTransformError_Invalid_Params;
+  *config_params = session;
+  return NvBufSurfTransformError_Success;
+}
+
+extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
+    NvBufSurface* src, NvBufSurface* dst, NvBufSurfTransformParams* transform_params) {
+  if (!src || !dst || !transform_params || !src->surfaceList || !dst->surfaceList)
+    return NvBufSurfTransformError_Invalid_Params;
+  if (src->numFilled > src->batchSize || src->numFilled > dst->batchSize)
+    return NvBufSurfTransformError_Invalid_Params;
+  // The work runs on the session's GPU, so both surfaces must be on it.
+  if (session.gpu_id < 0 || src->gpuId != static_cast<uint32_t>(session.gpu_id) ||
+      dst->gpuId != static_cast<uint32_t>(session.gpu_id))
+    return NvBufSurfTransformError_Invalid_Params;
+  const uint32_t flags = transform_params->transform_flag;
+  if ((flags & NVBUFSURF_TRANSFORM_FLIP) && transform_params->transform_flip != NvBufSurfTransform_None)
+    return NvBufSurfTransformError_Unsupported;
+  hm::dsbase::TransformFilter filter = hm::dsbase::TransformFilter::kNearest;
+  if (flags & NVBUFSURF_TRANSFORM_FILTER) {
+    switch (transform_params->transform_filter) {
+      case NvBufSurfTransformInter_Nearest:
+      // On a GPU the SDK's default is nearest.
+      case NvBufSurfTransformInter_Default:
+        break;
+      case NvBufSurfTransformInter_Bilinear:
+        filter = hm::dsbase::TransformFilter::kBilinear;
+        break;
+      default:
+        return NvBufSurfTransformError_Unsupported;
+    }
+  }
+  if (((flags & NVBUFSURF_TRANSFORM_CROP_SRC) && !transform_params->src_rect) ||
+      ((flags & NVBUFSURF_TRANSFORM_CROP_DST) && !transform_params->dst_rect))
+    return NvBufSurfTransformError_Invalid_Params;
+
+  int previous = 0;
+  const bool restore = cudaGetDevice(&previous) == cudaSuccess;
+  if (cudaSetDevice(session.gpu_id) != cudaSuccess)
+    return NvBufSurfTransformError_Execution_Error;
+  NvBufSurfTransform_Error result = NvBufSurfTransformError_Success;
+  for (uint32_t index = 0; index < src->numFilled && result == NvBufSurfTransformError_Success; ++index) {
+    const NvBufSurfaceParams& in = src->surfaceList[index];
+    const NvBufSurfaceParams& out = dst->surfaceList[index];
+    const Depth depth = DepthOf(in.colorFormat);
+    if (depth == Depth::kNone || in.colorFormat != out.colorFormat) {
+      result = NvBufSurfTransformError_Unsupported;
+      break;
+    }
+    hm::dsbase::TransformRect from{0, 0, in.width, in.height};
+    hm::dsbase::TransformRect to{0, 0, out.width, out.height};
+    if (flags & NVBUFSURF_TRANSFORM_CROP_SRC) {
+      const NvBufSurfTransformRect& rect = transform_params->src_rect[index];
+      from = {rect.left, rect.top, rect.width, rect.height};
+    }
+    if (flags & NVBUFSURF_TRANSFORM_CROP_DST) {
+      const NvBufSurfTransformRect& rect = transform_params->dst_rect[index];
+      to = {rect.left, rect.top, rect.width, rect.height};
+    }
+    if (!Inside(from, in) || !Inside(to, out)) {
+      result = NvBufSurfTransformError_ROI_Error;
+      break;
+    }
+    // A descriptor built elsewhere is taken at its word, so a pitch that
+    // cannot hold a row is refused here and not found by the kernel.
+    if (in.pitch / 4 < in.width || out.pitch / 4 < out.width || !in.dataPtr || !out.dataPtr) {
+      result = NvBufSurfTransformError_Invalid_Params;
+      break;
+    }
+    if (hm::dsbase::ResamplePacked4(
+            {in.dataPtr, in.pitch, in.width, in.height},
+            from,
+            {out.dataPtr, out.pitch, out.width, out.height},
+            to,
+            filter,
+            depth == Depth::kTen,
+            session.cuda_stream) != cudaSuccess)
+      result = NvBufSurfTransformError_Execution_Error;
+  }
+  // Complete before returning, whatever was queued, so that no caller holds a
+  // surface with work still running on it.
+  if (cudaStreamSynchronize(session.cuda_stream) != cudaSuccess && result == NvBufSurfTransformError_Success)
+    result = NvBufSurfTransformError_Execution_Error;
+  if (restore)
+    (void)cudaSetDevice(previous);
+  return result;
+}

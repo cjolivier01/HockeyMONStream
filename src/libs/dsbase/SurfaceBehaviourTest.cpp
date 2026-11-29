@@ -1,0 +1,810 @@
+// What first-party code relies on from DeepStream's surface library and buffer
+// pool, which NVIDIA does not publish. The cases run against the SDK's own
+// libraries on NVIDIA and against the HIP implementation written here on AMD.
+// Each run also prints what it observed, so that a difference between the
+// backends that no case forbids is still visible.
+
+#include <gst/gst.h>
+#include <gst/video/video.h>
+
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "gstnvdsbufferpool.h"
+#if defined(HSTREAM_USE_HIP)
+#include "hstream/src/libs/dsbase/PoolCounters.h"
+#endif
+#include "hstream/src/libs/gpu/Runtime.h"
+#include "nvbufsurface.h"
+#include "nvbufsurftransform.h"
+
+namespace {
+void require(bool condition, const std::string& message) {
+  if (!condition)
+    throw std::runtime_error(message);
+}
+
+struct Format {
+  NvBufSurfaceColorFormat format;
+  const char* name;
+  const char* caps;
+  unsigned planes;
+  unsigned luma_bytes;
+};
+const Format kFormats[] = {
+    {NVBUF_COLOR_FORMAT_RGBA, "RGBA", "RGBA", 1, 4},
+    {NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709, "RGBA_10_10_10_2_709", nullptr, 1, 4},
+    {NVBUF_COLOR_FORMAT_NV12, "NV12", "NV12", 2, 1},
+    {NVBUF_COLOR_FORMAT_NV12_10LE, "NV12_10LE", "P010_10LE", 2, 2},
+};
+constexpr unsigned kWidth = 322; // Not a multiple of four, so pitch and width differ.
+constexpr unsigned kHeight = 180;
+
+NvBufSurface* create(const Format& format, unsigned batch, NvBufSurfaceMemType memory = NVBUF_MEM_CUDA_DEVICE,
+                     unsigned width = kWidth, unsigned height = kHeight) {
+  NvBufSurfaceCreateParams params{};
+  params.gpuId = 0;
+  params.width = width;
+  params.height = height;
+  params.colorFormat = format.format;
+  params.layout = NVBUF_LAYOUT_PITCH;
+  params.memType = memory;
+  NvBufSurface* surface = nullptr;
+  require(NvBufSurfaceCreate(&surface, batch, &params) == 0 && surface, std::string("create failed: ") + format.name);
+  return surface;
+}
+
+// Every plane of one entry lies inside that entry's allocation, and the
+// fields a consumer reads describe it. Consumers take the layout from these
+// fields, never from the format.
+void layouts() {
+  for (const Format& format : kFormats) {
+    NvBufSurface* surface = create(format, 2);
+    require(surface->batchSize == 2, "batchSize is not the requested size");
+    require(surface->gpuId == 0, "gpuId differs");
+    std::cout << format.name << ": memType=" << surface->memType << " numFilled=" << surface->numFilled
+              << " isContiguous=" << surface->isContiguous;
+    const void* previous = nullptr;
+    for (unsigned index = 0; index < 2; ++index) {
+      const NvBufSurfaceParams& entry = surface->surfaceList[index];
+      require(entry.width == kWidth && entry.height == kHeight, "entry size differs");
+      require(entry.colorFormat == format.format, "entry format differs");
+      require(entry.layout == NVBUF_LAYOUT_PITCH, "entry layout differs");
+      require(entry.dataPtr && entry.dataPtr != previous, "entries share or lack device memory");
+      previous = entry.dataPtr;
+      require(entry.planeParams.num_planes == format.planes, std::string("plane count differs: ") + format.name);
+      require(entry.pitch == entry.planeParams.pitch[0], "pitch and the first plane's pitch differ");
+      require(entry.pitch >= kWidth * format.luma_bytes, "pitch is narrower than a row");
+      for (unsigned plane = 0; plane < format.planes; ++plane) {
+        const auto& planes = entry.planeParams;
+        require(planes.pitch[plane] > 0 && planes.height[plane] > 0 && planes.width[plane] > 0, "an empty plane");
+        require(planes.psize[plane] >= planes.pitch[plane] * planes.height[plane], "a plane is smaller than its rows");
+        require(planes.offset[plane] + planes.psize[plane] <= entry.dataSize, "a plane lies outside the entry");
+        if (plane > 0)
+          require(planes.offset[plane] >= planes.offset[plane - 1] + planes.pitch[plane - 1] * planes.height[plane - 1],
+              "planes overlap");
+        if (index == 0)
+          std::cout << " plane" << plane << "{" << planes.width[plane] << "x" << planes.height[plane]
+                    << " pitch=" << planes.pitch[plane] << " offset=" << planes.offset[plane]
+                    << " psize=" << planes.psize[plane] << " bytesPerPix=" << planes.bytesPerPix[plane] << "}";
+      }
+      require(entry.planeParams.offset[0] == 0, "the first plane does not start the entry");
+      require(entry.planeParams.height[0] == kHeight && entry.planeParams.width[0] == kWidth, "the first plane's size");
+      if (format.planes == 2)
+        require(entry.planeParams.height[1] == kHeight / 2, "the chroma plane's height");
+      if (index == 0)
+        std::cout << " dataSize=" << entry.dataSize;
+    }
+    std::cout << '\n';
+    require(NvBufSurfaceDestroy(surface) == 0, "destroy failed");
+  }
+  // How pitch and plane height follow the size, for a diff between backends.
+  const NvBufSurfaceColorFormat more[] = {NVBUF_COLOR_FORMAT_RGBA, NVBUF_COLOR_FORMAT_RGB, NVBUF_COLOR_FORMAT_GRAY8,
+      NVBUF_COLOR_FORMAT_NV12, NVBUF_COLOR_FORMAT_NV12_10LE, NVBUF_COLOR_FORMAT_YUV420};
+  for (NvBufSurfaceColorFormat format : more) {
+    std::cout << "sizes format=" << format << ":";
+    for (unsigned size : {2u, 66u, 130u, 322u, 510u, 514u, 1000u, 1920u, 3840u, 7680u}) {
+      NvBufSurfaceCreateParams params{};
+      params.width = size;
+      params.height = size == 7680 ? 4320 : (size * 9 / 16 + 1) / 2 * 2;
+      params.colorFormat = format;
+      params.layout = NVBUF_LAYOUT_PITCH;
+      params.memType = NVBUF_MEM_CUDA_DEVICE;
+      NvBufSurface* sized = nullptr;
+      if (NvBufSurfaceCreate(&sized, 1, &params) != 0 || !sized) {
+        std::cout << ' ' << size << "x" << params.height << "=refused";
+        continue;
+      }
+      const auto& planes = sized->surfaceList[0].planeParams;
+      std::cout << ' ' << size << "x" << params.height << "=";
+      for (unsigned plane = 0; plane < planes.num_planes; ++plane)
+        std::cout << (plane ? "," : "") << planes.pitch[plane] << "*" << planes.height[plane] << "@" << planes.offset[plane];
+      NvBufSurfaceDestroy(sized);
+    }
+    std::cout << '\n';
+  }
+  // The default memory type is device memory, and says so, except on a Jetson,
+  // where it is the SDK's surface array.
+  NvBufSurface* surface = create(kFormats[0], 1, NVBUF_MEM_DEFAULT);
+  std::cout << "NVBUF_MEM_DEFAULT: memType=" << surface->memType << '\n';
+#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
+  require(surface->memType == NVBUF_MEM_SURFACE_ARRAY, "the Jetson's default memory is not a surface array");
+#else
+  require(surface->memType == NVBUF_MEM_CUDA_DEVICE, "default memory does not report device memory");
+  require(surface->surfaceList[0].dataPtr, "default memory has no device pointer");
+  require(cudaMemset(surface->surfaceList[0].dataPtr, 0x5a, surface->surfaceList[0].dataSize) == cudaSuccess,
+      "default memory is not device memory");
+#endif
+  require(NvBufSurfaceDestroy(surface) == 0, "destroy failed");
+
+  // Consumers write the descriptor they are handed: how many entries are
+  // filled, and the stitcher the logical size of its canvas. Destroy still
+  // frees what was allocated.
+  surface = create(kFormats[0], 2);
+  surface->numFilled = 2;
+  surface->surfaceList[0].width = 100;
+  surface->surfaceList[0].height = 50;
+  require(NvBufSurfaceDestroy(surface) == 0, "destroy failed on a descriptor a consumer wrote");
+}
+
+std::vector<uint8_t> pattern(const NvBufSurfaceParams& entry, unsigned seed) {
+  std::vector<uint8_t> bytes(entry.dataSize);
+  for (size_t i = 0; i < bytes.size(); ++i)
+    bytes[i] = static_cast<uint8_t>((i * 31 + seed * 17 + (i >> 8)) & 0xff);
+  return bytes;
+}
+
+std::vector<uint8_t> download(const NvBufSurfaceParams& entry) {
+  std::vector<uint8_t> bytes(entry.dataSize);
+  require(cudaMemcpy(bytes.data(), entry.dataPtr, bytes.size(), cudaMemcpyDeviceToHost) == cudaSuccess, "download failed");
+  return bytes;
+}
+
+// What is in device memory now. The read goes through a stream of the test's
+// own that synchronises with no other, so it waits for nothing: work still
+// running on any stream, the default one included, shows as unfinished. A
+// plain synchronous copy would wait for every stream that synchronises with
+// the default one, and so hide it.
+std::vector<uint8_t> read_now(const void* memory, size_t bytes) {
+  static cudaStream_t stream = nullptr;
+  if (!stream)
+    require(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking) == cudaSuccess, "no stream");
+  std::vector<uint8_t> out(bytes);
+  require(cudaMemcpyAsync(out.data(), memory, bytes, cudaMemcpyDeviceToHost, stream) == cudaSuccess &&
+          cudaStreamSynchronize(stream) == cudaSuccess,
+      "download failed");
+  return out;
+}
+
+// Whether three rows of a four-byte surface hold `value` in every sampled
+// pixel, read without waiting.
+bool filled_now(const NvBufSurfaceParams& surface, uint8_t value) {
+  bool filled = true;
+  for (unsigned line : {0u, surface.height / 2, surface.height - 1}) {
+    const std::vector<uint8_t> row = read_now(
+        static_cast<const uint8_t*>(surface.dataPtr) + static_cast<size_t>(line) * surface.pitch,
+        static_cast<size_t>(surface.width) * 4);
+    for (size_t pixel = 0; pixel < row.size(); pixel += 4 * 61)
+      filled = filled && row[pixel] == value;
+  }
+  return filled;
+}
+
+// How often a read straight after NvBufSurfaceCopy sees a copy that is not
+// done. The runtime's own device-to-device copy returns before it has run.
+unsigned unfinished_copies(unsigned rounds) {
+  const Format& rgba = kFormats[0];
+  NvBufSurface* source = nullptr;
+  NvBufSurface* target = nullptr;
+  for (NvBufSurface** surface : {&source, &target}) {
+    NvBufSurfaceCreateParams params{};
+    params.width = 7680;
+    params.height = 4320;
+    params.colorFormat = rgba.format;
+    params.layout = NVBUF_LAYOUT_PITCH;
+    params.memType = NVBUF_MEM_CUDA_DEVICE;
+    require(NvBufSurfaceCreate(surface, 1, &params) == 0 && *surface, "create failed");
+    (*surface)->numFilled = 1;
+  }
+  require(cudaMemset(source->surfaceList[0].dataPtr, 0x6b, source->surfaceList[0].dataSize) == cudaSuccess, "fill failed");
+  unsigned unfinished = 0;
+  for (unsigned round = 0; round < rounds; ++round) {
+    require(cudaMemset(target->surfaceList[0].dataPtr, 0, target->surfaceList[0].dataSize) == cudaSuccess &&
+            cudaDeviceSynchronize() == cudaSuccess,
+        "clear failed");
+    require(NvBufSurfaceCopy(source, target) == 0, "copy failed");
+    unfinished += filled_now(target->surfaceList[0], 0x6b) ? 0 : 1;
+  }
+  require(cudaDeviceSynchronize() == cudaSuccess, "device wait failed");
+  require(NvBufSurfaceDestroy(source) == 0 && NvBufSurfaceDestroy(target) == 0, "destroy failed");
+  return unfinished;
+}
+
+// The rows of every plane, without the padding between a row's end and the
+// pitch, which a copy need not preserve.
+std::vector<uint8_t> rows(const NvBufSurfaceParams& entry, const std::vector<uint8_t>& bytes, unsigned luma_bytes) {
+  std::vector<uint8_t> out;
+  for (unsigned plane = 0; plane < entry.planeParams.num_planes; ++plane) {
+    const auto& planes = entry.planeParams;
+    const size_t row_bytes = static_cast<size_t>(entry.width) * luma_bytes;
+    for (unsigned row = 0; row < planes.height[plane]; ++row) {
+      const uint8_t* start = bytes.data() + planes.offset[plane] + static_cast<size_t>(row) * planes.pitch[plane];
+      out.insert(out.end(), start, start + row_bytes);
+    }
+  }
+  return out;
+}
+
+// NvBufSurfaceCopy copies pixels entry by entry between surfaces of one layout.
+void copy() {
+  for (const Format& format : kFormats) {
+    NvBufSurface* source = create(format, 2);
+    NvBufSurface* target = create(format, 2);
+    source->numFilled = target->numFilled = 2;
+    std::vector<std::vector<uint8_t>> written;
+    for (unsigned index = 0; index < 2; ++index) {
+      const NvBufSurfaceParams& entry = source->surfaceList[index];
+      written.push_back(pattern(entry, index + 1));
+      require(cudaMemcpy(entry.dataPtr, written.back().data(), entry.dataSize, cudaMemcpyHostToDevice) == cudaSuccess,
+          "upload failed");
+      require(cudaMemset(target->surfaceList[index].dataPtr, 0, target->surfaceList[index].dataSize) == cudaSuccess,
+          "clear failed");
+    }
+    require(NvBufSurfaceCopy(source, target) == 0, std::string("copy failed: ") + format.name);
+    for (unsigned index = 0; index < 2; ++index)
+      require(rows(target->surfaceList[index], download(target->surfaceList[index]), format.luma_bytes) ==
+              rows(source->surfaceList[index], written[index], format.luma_bytes),
+          std::string("the copy differs: ") + format.name);
+    require(NvBufSurfaceDestroy(source) == 0 && NvBufSurfaceDestroy(target) == 0, "destroy failed");
+  }
+  // A copy takes every entry of the batch, whatever the source's count says,
+  // and leaves the target's count alone.
+  for (unsigned filled : {0u, 1u}) {
+    NvBufSurface* source = create(kFormats[0], 2);
+    NvBufSurface* target = create(kFormats[0], 2);
+    source->numFilled = filled;
+    target->numFilled = 0;
+    for (unsigned index = 0; index < 2; ++index) {
+      require(cudaMemset(source->surfaceList[index].dataPtr, 0x11 * (index + 1), source->surfaceList[index].dataSize) ==
+              cudaSuccess && cudaMemset(target->surfaceList[index].dataPtr, 0, target->surfaceList[index].dataSize) ==
+              cudaSuccess,
+          "fill failed");
+    }
+    const int status = NvBufSurfaceCopy(source, target);
+    std::cout << "copy with source numFilled=" << filled << ": returns " << status << ", target numFilled="
+              << target->numFilled << ", entries copied:";
+    bool all = true;
+    for (unsigned index = 0; index < 2; ++index) {
+      const bool copied = download(target->surfaceList[index])[0] == 0x11 * (index + 1);
+      std::cout << ' ' << (copied ? "yes" : "no");
+      all = all && copied;
+    }
+    std::cout << '\n';
+    require(status == 0 && all, "a copy did not take every entry of the batch");
+    require(target->numFilled == 0, "a copy changed the target's count");
+    NvBufSurfaceDestroy(source);
+    NvBufSurfaceDestroy(target);
+  }
+  // A copy between different sizes or formats.
+  {
+    NvBufSurface* source = create(kFormats[0], 1);
+    NvBufSurface* smaller = create(kFormats[0], 1, NVBUF_MEM_CUDA_DEVICE, 160, 90);
+    NvBufSurface* other = create(kFormats[2], 1);
+    source->numFilled = smaller->numFilled = other->numFilled = 1;
+    const int into_smaller = NvBufSurfaceCopy(source, smaller);
+    const int into_other = NvBufSurfaceCopy(source, other);
+    std::cout << "copy into a smaller surface returns " << into_smaller << ", into another format returns " << into_other
+              << '\n';
+    require(into_smaller == -1 && into_other == -1, "a copy between surfaces of different sizes was not refused");
+    NvBufSurfaceDestroy(source);
+    NvBufSurfaceDestroy(smaller);
+    NvBufSurfaceDestroy(other);
+  }
+}
+
+// Null when the pool does not take these caps.
+GstBufferPool* pool_for(const char* format, const char* colorimetry, unsigned batch, unsigned buffers) {
+  GstBufferPool* pool = gst_nvds_buffer_pool_new();
+  require(pool, "no pool");
+  GstCaps* caps = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, format, "width", G_TYPE_INT, int(kWidth),
+      "height", G_TYPE_INT, int(kHeight), "framerate", GST_TYPE_FRACTION, 30, 1, nullptr);
+  if (colorimetry)
+    gst_caps_set_simple(caps, "colorimetry", G_TYPE_STRING, colorimetry, nullptr);
+  gst_caps_set_features(caps, 0, gst_caps_features_new("memory:NVMM", nullptr));
+  GstStructure* config = gst_buffer_pool_get_config(pool);
+  gst_buffer_pool_config_set_params(config, caps, sizeof(NvBufSurface), buffers, buffers);
+  gst_structure_set(config, "memtype", G_TYPE_UINT, guint(NVBUF_MEM_CUDA_DEVICE), "gpu-id", G_TYPE_UINT, 0u,
+      "batch-size", G_TYPE_UINT, batch, nullptr);
+  gst_caps_unref(caps);
+  if (!gst_buffer_pool_set_config(pool, config) || !gst_buffer_pool_set_active(pool, TRUE)) {
+    gst_object_unref(pool);
+    return nullptr;
+  }
+  return pool;
+}
+
+NvBufSurface* descriptor(GstBuffer* buffer) {
+  GstMapInfo map;
+  require(gst_buffer_map(buffer, &map, GST_MAP_READ), "the buffer does not map");
+  require(map.size == sizeof(NvBufSurface), "the mapped size is not a descriptor");
+  auto* surface = reinterpret_cast<NvBufSurface*>(map.data);
+  gst_buffer_unmap(buffer, &map);
+  // The pointer stays valid after unmap, for as long as the memory lives.
+  return surface;
+}
+
+// Which surface format the pool makes of each caps format and colorimetry. The
+// first five are what first-party elements ask for and must work; the rest are
+// recorded.
+void pool_formats() {
+  struct Case {
+    const char* format;
+    const char* colorimetry;
+    bool required;
+  };
+  for (const Case& entry : {Case{"RGBA", nullptr, true}, Case{"RGB10A2_LE", "bt709", true},
+           Case{"NV12", nullptr, true}, Case{"P010_10LE", nullptr, true}, Case{"I420", nullptr, true},
+           Case{"RGB10A2_LE", nullptr, false}, Case{"RGB10A2_LE", "bt2020", false}, Case{"BGR10A2_LE", "bt709", false},
+           Case{"NV12", "bt709", false}, Case{"NV12", "bt2020", false}, Case{"P010_10LE", "bt709", false},
+           Case{"P010_10LE", "bt2020", false}, Case{"BGRA", nullptr, false}, Case{"GRAY8", nullptr, false},
+           Case{"RGB", nullptr, false}, Case{"I420", "bt709", false}, Case{"I420", "bt2020", false},
+           Case{"I420", "bt601", false}, Case{"NV12", "bt601", false}, Case{"NV12", "1:3:5:1", false},
+           Case{"NV12", "1:4:0:0", false}, Case{"NV12", "1:9:16:9", false}, Case{"I420", "1:3:5:1", false},
+           Case{"I420", "1:4:0:0", false}, Case{"P010_10LE", "1:3:5:1", false}, Case{"P010_10LE", "bt601", false},
+           Case{"P010_10LE", "bt2100-pq", false}, Case{"P010_10LE", "bt2100-hlg", false},
+           Case{"BGR10A2_LE", nullptr, false}, Case{"BGR10A2_LE", "bt2020", false}, Case{"RGBx", nullptr, false},
+           Case{"BGRx", nullptr, false}, Case{"BGR", nullptr, false}, Case{"NV21", nullptr, false},
+           Case{"YV12", nullptr, false}, Case{"UYVY", nullptr, false}, Case{"Y444", nullptr, false}}) {
+    const std::string name = std::string(entry.format) + (entry.colorimetry ? std::string("/") + entry.colorimetry : "");
+    GstBufferPool* pool = pool_for(entry.format, entry.colorimetry, 1, 1);
+    GstBuffer* buffer = nullptr;
+    if (!pool || gst_buffer_pool_acquire_buffer(pool, &buffer, nullptr) != GST_FLOW_OK) {
+      require(!entry.required, "the pool does not take caps an element uses: " + name);
+      std::cout << "pool caps " << name << ": not taken\n";
+      if (pool)
+        gst_object_unref(pool);
+      continue;
+    }
+    GstMapInfo map;
+    require(gst_buffer_map(buffer, &map, GST_MAP_READ), "the buffer does not map");
+    const NvBufSurfaceParams& surface = reinterpret_cast<NvBufSurface*>(map.data)->surfaceList[0];
+    std::cout << "pool caps " << name << ": colorFormat=" << surface.colorFormat << " planes=" << surface.planeParams.num_planes
+              << " pitch=" << surface.pitch << " dataSize=" << surface.dataSize << '\n';
+    require(surface.width == kWidth && surface.height == kHeight && surface.dataPtr, "a pooled entry differs: " + name);
+    gst_buffer_unmap(buffer, &map);
+    gst_buffer_unref(buffer);
+    gst_buffer_pool_set_active(pool, FALSE);
+    gst_object_unref(pool);
+  }
+}
+
+// The pool as videoprep configures it: caps, a batch size, a maximum.
+void pool() {
+  for (const Format& format : kFormats) {
+    if (!format.caps)
+      continue;
+    GstBufferPool* pool = pool_for(format.caps, nullptr, 2, 2);
+    require(pool, std::string("the pool rejected its configuration: ") + format.name);
+    GstBuffer* first = nullptr;
+    GstBuffer* second = nullptr;
+    require(gst_buffer_pool_acquire_buffer(pool, &first, nullptr) == GST_FLOW_OK, "acquire failed");
+    require(gst_buffer_pool_acquire_buffer(pool, &second, nullptr) == GST_FLOW_OK, "second acquire failed");
+    NvBufSurface* surface = descriptor(first);
+    require(descriptor(first) == surface, "the descriptor moved between maps");
+    require(surface != descriptor(second), "two buffers share a descriptor");
+    require(surface->batchSize == 2, "the pool ignored batch-size");
+    std::cout << "pool " << format.name << ": memType=" << surface->memType << " numFilled=" << surface->numFilled
+              << " memories=" << gst_buffer_n_memory(first) << " allocator="
+              << (gst_buffer_peek_memory(first, 0)->allocator ? gst_buffer_peek_memory(first, 0)->allocator->mem_type : "none")
+              << '\n';
+    for (unsigned index = 0; index < 2; ++index) {
+      const NvBufSurfaceParams& entry = surface->surfaceList[index];
+      require(entry.width == kWidth && entry.height == kHeight && entry.colorFormat == format.format && entry.dataPtr,
+          std::string("a pooled entry differs from the caps: ") + format.name);
+    }
+    require(cudaMemset(surface->surfaceList[1].dataPtr, 0x33, surface->surfaceList[1].dataSize) == cudaSuccess,
+        "pooled memory is not device memory");
+
+    // At its maximum the pool gives nothing more. It does not allocate past it.
+    GstBufferPoolAcquireParams no_wait{};
+    no_wait.flags = GST_BUFFER_POOL_ACQUIRE_FLAG_DONTWAIT;
+    GstBuffer* third = nullptr;
+    const GstFlowReturn exhausted = gst_buffer_pool_acquire_buffer(pool, &third, &no_wait);
+    require(exhausted != GST_FLOW_OK && !third, "the pool allocated past its maximum");
+    // videoprep reads this result as "exhausted".
+    require(exhausted == GST_FLOW_EOS, "an exhausted pool did not return EOS to a caller that will not wait");
+
+    // A released buffer comes back with the same descriptor and device memory.
+    void* const device = surface->surfaceList[0].dataPtr;
+    surface->numFilled = 2;
+    gst_buffer_unref(first);
+    require(gst_buffer_pool_acquire_buffer(pool, &first, nullptr) == GST_FLOW_OK, "re-acquire failed");
+    require(descriptor(first) == surface && surface->surfaceList[0].dataPtr == device, "the pool did not reuse its buffer");
+    std::cout << "pool " << format.name << ": numFilled after reuse=" << surface->numFilled << '\n';
+    require(surface->numFilled == 2, "the pool reset a descriptor it kept");
+
+    // Copying a buffer's memory copies the descriptor, not the pixels.
+#if defined(HSTREAM_USE_HIP)
+    const unsigned long copies_before = hm_dsbase_descriptor_copies();
+#endif
+    GstBuffer* copy = gst_buffer_copy_deep(first);
+#if defined(HSTREAM_USE_HIP)
+    require(hm_dsbase_descriptor_copies() == copies_before + 1, "a descriptor copy was not counted");
+#endif
+    NvBufSurface* copied = descriptor(copy);
+    std::cout << "pool " << format.name << ": deep copy " << (copied == surface ? "shares the descriptor" : "has its own descriptor")
+              << ", " << (copied->surfaceList[0].dataPtr == device ? "the same" : "different") << " device memory\n";
+    require(copied->surfaceList[0].dataPtr == device, "a deep copy allocated device memory");
+    gst_buffer_unref(copy);
+    require(descriptor(first) == surface && surface->surfaceList[0].dataPtr == device, "freeing a copy freed the original");
+    require(cudaMemset(device, 0x44, surface->surfaceList[0].dataSize) == cudaSuccess, "freeing a copy freed device memory");
+
+    gst_buffer_unref(first);
+    gst_buffer_unref(second);
+    require(gst_buffer_pool_set_active(pool, FALSE), "the pool did not stop");
+    gst_object_unref(pool);
+  }
+}
+
+// NvBufSurfTransform as PreviewGpuSurface uses it: scale one RGBA surface into
+// another on the GPU, with source and destination rectangles.
+void transform() {
+  const Format& rgba = kFormats[0];
+  NvBufSurface* source = create(rgba, 1, NVBUF_MEM_CUDA_DEVICE, 640, 360);
+  NvBufSurface* target = create(rgba, 1, NVBUF_MEM_CUDA_DEVICE, 320, 180);
+  source->numFilled = target->numFilled = 1;
+  const NvBufSurfaceParams& in = source->surfaceList[0];
+  const NvBufSurfaceParams& out = target->surfaceList[0];
+  // Left half one colour, right half another.
+  std::vector<uint8_t> image(in.dataSize, 0);
+  for (unsigned row = 0; row < 360; ++row)
+    for (unsigned column = 0; column < 640; ++column) {
+      uint8_t* pixel = image.data() + static_cast<size_t>(row) * in.pitch + column * 4;
+      const bool left = column < 320;
+      pixel[0] = left ? 200 : 20;
+      pixel[1] = left ? 40 : 220;
+      pixel[2] = left ? 60 : 120;
+      pixel[3] = 255;
+    }
+  require(cudaMemcpy(in.dataPtr, image.data(), image.size(), cudaMemcpyHostToDevice) == cudaSuccess, "upload failed");
+  require(cudaMemset(out.dataPtr, 0, out.dataSize) == cudaSuccess, "clear failed");
+
+  NvBufSurfTransformConfigParams session{};
+  session.compute_mode = NvBufSurfTransformCompute_GPU;
+  session.gpu_id = 0;
+  session.cuda_stream = nullptr;
+  require(NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success, "session parameters rejected");
+
+  const auto pixel_at = [&](const std::vector<uint8_t>& bytes, unsigned column, unsigned row) {
+    return bytes.data() + static_cast<size_t>(row) * out.pitch + column * 4;
+  };
+  const auto is_colour = [](const uint8_t* pixel, int r, int g, int b) {
+    return std::abs(pixel[0] - r) <= 2 && std::abs(pixel[1] - g) <= 2 && std::abs(pixel[2] - b) <= 2;
+  };
+
+  // The whole source into the whole target.
+  NvBufSurfTransformParams whole{};
+  whole.transform_flag = NVBUFSURF_TRANSFORM_FILTER;
+  whole.transform_filter = NvBufSurfTransformInter_Bilinear;
+  require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Success, "transform failed");
+  // The work is complete when the call returns: nothing is waited for here.
+  std::vector<uint8_t> result = download(out);
+  require(is_colour(pixel_at(result, 80, 90), 200, 40, 60), "the scaled left half differs");
+  require(is_colour(pixel_at(result, 240, 90), 20, 220, 120), "the scaled right half differs");
+
+  // The right half of the source into the left half of the target.
+  require(cudaMemset(out.dataPtr, 0, out.dataSize) == cudaSuccess, "clear failed");
+  NvBufSurfTransformRect from{0, 320, 320, 360};
+  NvBufSurfTransformRect to{0, 0, 160, 180};
+  NvBufSurfTransformParams cropped{};
+  cropped.transform_flag = NVBUFSURF_TRANSFORM_FILTER | NVBUFSURF_TRANSFORM_CROP_SRC | NVBUFSURF_TRANSFORM_CROP_DST;
+  cropped.transform_filter = NvBufSurfTransformInter_Bilinear;
+  cropped.src_rect = &from;
+  cropped.dst_rect = &to;
+  require(NvBufSurfTransform(source, target, &cropped) == NvBufSurfTransformError_Success, "cropped transform failed");
+  result = download(out);
+  require(is_colour(pixel_at(result, 80, 90), 20, 220, 120), "the destination rectangle was not written from the crop");
+  const uint8_t* outside = pixel_at(result, 240, 90);
+  require(outside[0] == 0 && outside[1] == 0 && outside[2] == 0, "the transform wrote outside its destination rectangle");
+
+  require(NvBufSurfaceDestroy(source) == 0 && NvBufSurfaceDestroy(target) == 0, "destroy failed");
+}
+
+// What the pool does with a buffer whose memory a second buffer also holds,
+// which is how a header-only handoff shares a frame. A pool of one shows it.
+// The pool does not reset a descriptor it keeps and a new one has no entry
+// marked filled, so the count on the next buffer says which happened. Its
+// address would not: a freed descriptor's address is the next one's.
+void pool_sharing() {
+  struct Case {
+    const char* name;
+    bool shared;
+    bool parent_meta;
+    bool header_first;
+  };
+  for (const Case& entry : {Case{"no second buffer", false, false, false},
+           Case{"a second buffer with the same memory and a parent meta", true, true, false},
+           Case{"a second buffer with the same memory and no parent meta, released after the pooled one", true, false, false},
+           Case{"a second buffer with the same memory and no parent meta, released before the pooled one", true, false, true}}) {
+    GstBufferPool* pool = pool_for("RGBA", nullptr, 1, 1);
+    require(pool, "the pool rejected its configuration");
+    GstBuffer* pooled = nullptr;
+    require(gst_buffer_pool_acquire_buffer(pool, &pooled, nullptr) == GST_FLOW_OK, "acquire failed");
+    NvBufSurface* const surface = descriptor(pooled);
+    require(surface->numFilled == 0, "a new pooled surface has entries marked filled");
+    surface->numFilled = 1;
+#if defined(HSTREAM_USE_HIP)
+    const unsigned long discards_before = hm_dsbase_pool_discards();
+#endif
+    if (!entry.shared) {
+      gst_buffer_unref(pooled);
+    } else {
+      GstBuffer* header = gst_buffer_new();
+      gst_buffer_append_memory(header, gst_memory_ref(gst_buffer_peek_memory(pooled, 0)));
+      if (entry.parent_meta)
+        require(gst_buffer_add_parent_buffer_meta(header, pooled) != nullptr, "no parent meta");
+      if (entry.header_first) {
+        gst_buffer_unref(header);
+        gst_buffer_unref(pooled);
+      } else {
+        gst_buffer_unref(pooled);
+        require(descriptor(header) == surface, "the shared memory changed under its second holder");
+        gst_buffer_unref(header);
+      }
+    }
+    GstBuffer* next = nullptr;
+    require(gst_buffer_pool_acquire_buffer(pool, &next, nullptr) == GST_FLOW_OK, "acquire after sharing failed");
+    const bool kept = descriptor(next)->numFilled == 1;
+    std::cout << "pool, " << entry.name << ": " << (kept ? "kept" : "freed and allocated again");
+    require(kept == (!entry.shared || entry.parent_meta || entry.header_first),
+        std::string("the pool did not do what consumers rely on with ") + entry.name);
+#if defined(HSTREAM_USE_HIP)
+    const unsigned long discarded = hm_dsbase_pool_discards() - discards_before;
+    std::cout << ", discards counted " << discarded;
+    require(discarded == (kept ? 0u : 1u), "the discard count disagrees with what the pool did");
+#endif
+    std::cout << '\n';
+    gst_buffer_unref(next);
+    require(gst_buffer_pool_set_active(pool, FALSE), "the pool did not stop");
+#if defined(HSTREAM_USE_HIP)
+    require(hm_dsbase_pool_discards() - discards_before == discarded, "stopping the pool counted as a discard");
+#endif
+    gst_object_unref(pool);
+  }
+}
+
+NvBufSurfTransformParams bilinear() {
+  NvBufSurfTransformParams params{};
+  params.transform_flag = NVBUFSURF_TRANSFORM_FILTER;
+  params.transform_filter = NvBufSurfTransformInter_Bilinear;
+  return params;
+}
+
+// How often work is not done when the transform returns, with a session that
+// names a stream which does not synchronise with the default one. Two signs,
+// both taken before anything waits: the named stream still has work on it,
+// or a read that waits for nothing sees pixels the transform has not written.
+// Neither can prove completion; they catch a return that came too early,
+// which a build with the wait removed shows.
+unsigned unfinished_reads(unsigned rounds) {
+  cudaStream_t stream = nullptr;
+  require(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking) == cudaSuccess, "no stream");
+  const Format& rgba = kFormats[0];
+  NvBufSurface* source = create(rgba, 1, NVBUF_MEM_CUDA_DEVICE, 1920, 1080);
+  NvBufSurface* target = create(rgba, 1, NVBUF_MEM_CUDA_DEVICE, 7680, 4320);
+  source->numFilled = target->numFilled = 1;
+  const NvBufSurfaceParams& out = target->surfaceList[0];
+  require(cudaMemset(source->surfaceList[0].dataPtr, 0x7f, source->surfaceList[0].dataSize) == cudaSuccess, "fill failed");
+  NvBufSurfTransformConfigParams session{};
+  session.compute_mode = NvBufSurfTransformCompute_GPU;
+  session.gpu_id = 0;
+  session.cuda_stream = stream;
+  require(NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success, "session parameters rejected");
+  NvBufSurfTransformParams whole = bilinear();
+  unsigned unfinished = 0;
+  for (unsigned round = 0; round < rounds; ++round) {
+    // The clear is itself queued; wait for it, so that only the transform's
+    // completion is in question.
+    require(cudaMemset(out.dataPtr, 0, out.dataSize) == cudaSuccess && cudaDeviceSynchronize() == cudaSuccess, "clear failed");
+    require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Success, "transform on a named stream failed");
+#if defined(HSTREAM_USE_HIP)
+    const bool idle = hipStreamQuery(stream) == hipSuccess;
+#else
+    const bool idle = cudaStreamQuery(stream) == cudaSuccess;
+#endif
+    unfinished += idle && filled_now(out, 0x7f) ? 0 : 1;
+  }
+  session.cuda_stream = nullptr;
+  require(NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success, "session parameters rejected");
+  require(cudaStreamSynchronize(stream) == cudaSuccess && cudaStreamDestroy(stream) == cudaSuccess, "stream teardown failed");
+  require(NvBufSurfaceDestroy(source) == 0 && NvBufSurfaceDestroy(target) == 0, "destroy failed");
+  return unfinished;
+}
+
+// Session parameters belong to the calling thread. Two threads transform at
+// once, each with its own stream, and what a third thread sets leaves this
+// thread's alone.
+void transform_threads() {
+  const auto worker = [](uint8_t value, std::string* error) {
+    try {
+      require(cudaSetDevice(0) == cudaSuccess, "no GPU on a second thread");
+      cudaStream_t stream = nullptr;
+      require(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking) == cudaSuccess, "no stream");
+      NvBufSurfTransformConfigParams session{};
+      session.compute_mode = NvBufSurfTransformCompute_GPU;
+      session.gpu_id = 0;
+      session.cuda_stream = stream;
+      require(NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success, "session parameters rejected");
+      NvBufSurface* source = create(kFormats[0], 1, NVBUF_MEM_CUDA_DEVICE, 640, 360);
+      NvBufSurface* target = create(kFormats[0], 1, NVBUF_MEM_CUDA_DEVICE, 320, 180);
+      source->numFilled = target->numFilled = 1;
+      require(cudaMemset(source->surfaceList[0].dataPtr, value, source->surfaceList[0].dataSize) == cudaSuccess, "fill failed");
+      NvBufSurfTransformParams whole = bilinear();
+      for (unsigned round = 0; round < 20; ++round) {
+        require(cudaMemset(target->surfaceList[0].dataPtr, 0, target->surfaceList[0].dataSize) == cudaSuccess &&
+                cudaStreamSynchronize(nullptr) == cudaSuccess,
+            "clear failed");
+        require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Success, "transform failed on a thread");
+        require(cudaStreamSynchronize(stream) == cudaSuccess, "stream wait failed");
+        const std::vector<uint8_t> result = download(target->surfaceList[0]);
+        require(result[0] == value && result[static_cast<size_t>(179) * target->surfaceList[0].pitch + 319 * 4] == value,
+            "a thread's transform wrote another thread's pixels");
+      }
+      require(NvBufSurfaceDestroy(source) == 0 && NvBufSurfaceDestroy(target) == 0, "destroy failed");
+      require(cudaStreamDestroy(stream) == cudaSuccess, "stream teardown failed");
+    } catch (const std::exception& failure) {
+      *error = failure.what();
+    }
+  };
+  std::string first_error, second_error;
+  std::thread first(worker, uint8_t{0x21}, &first_error);
+  std::thread second(worker, uint8_t{0x42}, &second_error);
+  first.join();
+  second.join();
+  require(first_error.empty(), first_error);
+  require(second_error.empty(), second_error);
+
+  // This thread's parameters name one stream. Another thread sets and reads
+  // back its own, and then asks for a GPU that does not exist; this thread's
+  // are still what it set.
+  cudaStream_t mine = nullptr;
+  require(cudaStreamCreateWithFlags(&mine, cudaStreamNonBlocking) == cudaSuccess, "no stream");
+  NvBufSurfTransformConfigParams session{};
+  session.compute_mode = NvBufSurfTransformCompute_GPU;
+  session.gpu_id = 0;
+  session.cuda_stream = mine;
+  require(NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success, "session parameters rejected");
+  bool other_reads_its_own = false;
+  bool other_kept_its_own = false;
+  int refused = 0;
+  std::thread other([&] {
+    cudaStream_t theirs = nullptr;
+    if (cudaSetDevice(0) != cudaSuccess || cudaStreamCreateWithFlags(&theirs, cudaStreamNonBlocking) != cudaSuccess)
+      return;
+    NvBufSurfTransformConfigParams own{};
+    own.compute_mode = NvBufSurfTransformCompute_GPU;
+    own.gpu_id = 0;
+    own.cuda_stream = theirs;
+    NvBufSurfTransformConfigParams read{};
+    other_reads_its_own = NvBufSurfTransformSetSessionParams(&own) == NvBufSurfTransformError_Success &&
+        NvBufSurfTransformGetSessionParams(&read) == NvBufSurfTransformError_Success && read.cuda_stream == theirs &&
+        read.gpu_id == 0 && read.compute_mode == NvBufSurfTransformCompute_GPU;
+    NvBufSurfTransformConfigParams unusable = own;
+    unusable.gpu_id = 4096;
+    refused = NvBufSurfTransformSetSessionParams(&unusable);
+    read = {};
+    other_kept_its_own = NvBufSurfTransformGetSessionParams(&read) == NvBufSurfTransformError_Success &&
+        read.cuda_stream == theirs && read.gpu_id == 0 && read.compute_mode == NvBufSurfTransformCompute_GPU;
+    (void)cudaStreamDestroy(theirs);
+  });
+  other.join();
+  require(other_reads_its_own, "a thread did not read back the session parameters it set");
+  NvBufSurfTransformConfigParams read{};
+  require(NvBufSurfTransformGetSessionParams(&read) == NvBufSurfTransformError_Success && read.cuda_stream == mine &&
+          read.gpu_id == 0 && read.compute_mode == NvBufSurfTransformCompute_GPU,
+      "another thread's session parameters replaced this thread's");
+  std::cout << "session parameters for a GPU that does not exist: returns " << refused << ", the thread's own are "
+            << (other_kept_its_own ? "kept" : "changed") << '\n';
+  require(refused == NvBufSurfTransformError_Invalid_Params, "session parameters for a GPU that does not exist were taken");
+  require(other_kept_its_own, "refused session parameters replaced the thread's own");
+  session.cuda_stream = nullptr;
+  require(NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success, "session parameters rejected");
+  require(cudaStreamDestroy(mine) == cudaSuccess, "stream teardown failed");
+}
+
+#if defined(HSTREAM_USE_HIP)
+// Whether the runtime holds a device allocation at this address. For an
+// address it does not know, the query fails on some releases and reports
+// unregistered memory on others.
+bool allocated(void* memory) {
+  hipPointerAttribute_t attributes{};
+  return hipPointerGetAttributes(&attributes, memory) == hipSuccess && attributes.type == hipMemoryTypeDevice;
+}
+
+// What the AMD implementation guarantees where nothing relies on the SDK's
+// behaviour, so that a mistake fails here and not as a fault on the device.
+void amd_only() {
+  // Destroy frees by its own record of what it allocated, on any descriptor
+  // edit, and refuses a descriptor it did not create.
+  NvBufSurface* surface = create(kFormats[0], 2);
+  void* const memory[2] = {surface->surfaceList[0].dataPtr, surface->surfaceList[1].dataPtr};
+  require(allocated(memory[0]) && allocated(memory[1]), "the runtime does not know a surface's memory");
+  surface->surfaceList[1].dataPtr = nullptr;
+  surface->batchSize = 1;
+  require(NvBufSurfaceDestroy(surface) == 0, "destroy failed on an edited descriptor");
+  require(!allocated(memory[0]) && !allocated(memory[1]), "destroy left device memory allocated");
+  NvBufSurface foreign{};
+  require(NvBufSurfaceDestroy(&foreign) == -1, "destroy accepted a descriptor it did not create");
+
+  // The transform refuses a descriptor that names another GPU than the
+  // session's, and one whose pitch cannot hold its rows.
+  NvBufSurface* source = create(kFormats[0], 1, NVBUF_MEM_CUDA_DEVICE, 640, 360);
+  NvBufSurface* target = create(kFormats[0], 1, NVBUF_MEM_CUDA_DEVICE, 320, 180);
+  source->numFilled = target->numFilled = 1;
+  NvBufSurfTransformParams whole = bilinear();
+  source->gpuId = 1;
+  require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Invalid_Params,
+      "the transform took a surface of another GPU than its session's");
+  source->gpuId = 0;
+  const uint32_t pitch = source->surfaceList[0].pitch;
+  source->surfaceList[0].pitch = 640 * 4 - 4;
+  require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Invalid_Params,
+      "the transform took a pitch narrower than a row");
+  source->surfaceList[0].pitch = pitch;
+  require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Success, "transform failed");
+  require(NvBufSurfaceDestroy(source) == 0 && NvBufSurfaceDestroy(target) == 0, "destroy failed");
+
+  // Only the whole of a pooled memory can be shared: part of a descriptor
+  // means nothing.
+  GstBufferPool* pool = pool_for("RGBA", nullptr, 1, 1);
+  require(pool, "the pool rejected its configuration");
+  GstBuffer* buffer = nullptr;
+  require(gst_buffer_pool_acquire_buffer(pool, &buffer, nullptr) == GST_FLOW_OK, "acquire failed");
+  GstMemory* pooled = gst_buffer_peek_memory(buffer, 0);
+  require(gst_memory_share(pooled, 8, 16) == nullptr, "part of a descriptor was shared");
+  GstMemory* whole_share = gst_memory_share(pooled, 0, -1);
+  require(whole_share != nullptr, "the whole memory could not be shared");
+  GstMapInfo map;
+  require(gst_memory_map(whole_share, &map, GST_MAP_READ) && map.data == reinterpret_cast<guint8*>(descriptor(buffer)),
+      "a share does not map to the descriptor");
+  gst_memory_unmap(whole_share, &map);
+  gst_memory_unref(whole_share);
+  gst_buffer_unref(buffer);
+  require(gst_buffer_pool_set_active(pool, FALSE), "the pool did not stop");
+  gst_object_unref(pool);
+}
+#endif
+} // namespace
+
+int main(int argc, char** argv) {
+  gst_init(&argc, &argv);
+  try {
+    require(cudaSetDevice(0) == cudaSuccess, "no GPU");
+    layouts();
+    copy();
+    pool_formats();
+    pool();
+    pool_sharing();
+    transform();
+    const unsigned unfinished = unfinished_reads(20);
+    std::cout << "transform on a named stream: " << unfinished << " of 20 returns came before the work was done\n";
+    require(unfinished == 0, "the transform returned before its work on a named stream was complete");
+    const unsigned copies = unfinished_copies(20);
+    std::cout << "copy: " << copies << " of 20 returns came before the copy was done\n";
+    require(copies == 0, "the copy returned before it was complete");
+    transform_threads();
+#if defined(HSTREAM_USE_HIP)
+    amd_only();
+#endif
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+  std::cout << "Surface behaviour tests passed\n";
+  return 0;
+}

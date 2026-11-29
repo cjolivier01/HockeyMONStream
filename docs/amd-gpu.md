@@ -387,6 +387,99 @@ video fixture and the multi-input FP32/FP16 session tests also pass with this
 private core. System libva, Mesa and ROCm libraries are never modified. Packaging
 and CLI/UI runtime discovery still need to incorporate this qualified runtime.
 
+## DeepStream's batch types on AMD
+
+Plugins are written against DeepStream's batched surface, `NvBufSurface`, and
+its batch metadata, `NvDsBatchMeta`. The ROCm build provides both under the
+same names, so the same plugin source can build for either backend. Nothing
+builds on it yet: the batcher and the unbatcher come next, then the plugins.
+
+Where each part comes from:
+
+| Part | Source |
+| --- | --- |
+| Headers | NVIDIA's, pinned under `third_party/deepstream/includes` |
+| Batch metadata, its `GstMeta`, stream events, batch queries | NVIDIA's sources, pinned under `third_party/deepstream/src`, compiled as published |
+| `NvBufSurfaceCreate`, `Destroy`, `Copy` | `src/libs/dsbase/SurfaceHip.cpp` |
+| `NvBufSurfTransform` and its session calls | `src/libs/dsbase/SurfaceTransformHip.cpp` and `SurfaceTransform.cu` |
+| `gst_nvds_buffer_pool_new` | `src/libs/dsbase/BufferPoolHip.cpp` |
+
+NVIDIA publishes the first two rows under Apache-2.0, and not the other three.
+The pinned files are copies of `github.com/NVIDIA/DeepStream` at the tag
+`third_party/deepstream/MANIFEST` names, never edited here; see that
+directory's `README.md` for how the copy is checked and moved.
+
+What the names mean on AMD:
+
+- A surface's `dataPtr` is HIP device memory. `NVBUF_MEM_DEFAULT` and
+  `NVBUF_MEM_CUDA_DEVICE` both ask for it, and the surface reports the second.
+  Every other memory type is refused.
+- `memory:NVMM` remains the caps feature of a buffer whose memory is a
+  surface descriptor.
+- The plane layout is the SDK's on x86-64: the first plane's rows are padded
+  to 512 bytes, interleaved chroma has the same pitch and planar chroma half
+  of it. The pool gives a surface the colour format the SDK's pool gives it
+  for the same caps and colorimetry.
+- The transform scales one four-byte-per-pixel surface into another of the
+  same format, 8-bit or packed 10-bit, nearest or bilinear, with source and
+  destination rectangles. A flip, a format change or another filter returns
+  `Unsupported` until an element needs it.
+- The copy and the transform have completed when they return, on whatever
+  stream the session names. The runtime's own device-to-device copy has not,
+  so the copy waits for it.
+- Session parameters belong to the calling thread, and a GPU that does not
+  exist is refused, as the SDK refuses it.
+
+It is one shared library, `libhstream_dsbase_9_2_0.so`.
+The glue registers the `GstMeta` that carries batch metadata once per process,
+by name, so a second copy of it in a plugin would get no type. The library's
+name carries the pinned SDK version and is never one of the SDK's names: on a
+host with both SDKs the loader cannot hand an AMD process NVIDIA's binary, and
+a plugin built against another pin does not load. It exports the SDK's
+families of names and `hm_dsbase_*`, as `src/libs/dsbase/exports.lds` lists
+them, and `symbols_test` checks that no consumer carries a copy of any.
+`//src/libs/dsbase:deepstream` is the name portable targets depend on: this
+library on AMD, the installed SDK on NVIDIA.
+
+What the AMD side adds where nothing relies on the SDK:
+
+- `NvBufSurfaceDestroy` frees what `NvBufSurfaceCreate` allocated for that
+  descriptor, from its own record, because consumers write the descriptor they
+  are handed. It refuses a descriptor it did not create.
+- `NvBufSurfTransform` refuses surfaces on another GPU than its session's and
+  a pitch that cannot hold a row.
+- Only the whole of a pooled memory can be shared.
+- Two counts, declared in `src/libs/dsbase/PoolCounters.h`, for a graph to
+  assert that neither moves while it plays. `hm_dsbase_descriptor_copies()`:
+  copying a pooled buffer's memory copies its descriptor, not its pixels, and
+  the copy does not keep the device memory alive, as with the SDK.
+  `hm_dsbase_pool_discards()`: a pooled buffer whose memory a second buffer
+  still holds when it comes back is freed, not kept, and the next acquisition
+  allocates device memory again. A `GstParentBufferMeta` on the second buffer
+  prevents that.
+
+Tests:
+
+```bash
+# On any ROCm host, no GPU needed: the pin and its script, the metadata, the
+# layout rules and the library's exports.
+bazelisk test --config=opt --config=rocm --test_env=HOME="$HOME" \
+  //scripts:deepstream_pin_test //scripts:sync_deepstream_sources_test \
+  //src/libs/dsbase:all
+
+# With an AMD GPU: surfaces, the pool and the transform.
+bazelisk run --config=opt --config=rocm //src/libs/dsbase:surface_behaviour_test
+```
+
+`batch_metadata_test` and `surface_behaviour_test` are also built for CUDA,
+where they run against the SDK's own libraries. They state what first-party
+code relies on, so the two backends are held to one behaviour. On NVIDIA
+`surface_behaviour_test` is run by hand like the other hardware tests. It
+asserts what a caller depends on and prints the rest: the plane layouts and
+the pool's format for each caps and colorimetry, which are the same on both
+backends for everything an element uses. `surface_layout_test` holds the AMD
+rules to the values recorded from DeepStream 9.2 on an RTX 3060 Ti.
+
 ## Application work still required
 
 | Boundary | Current implementation | Remaining AMD work |
