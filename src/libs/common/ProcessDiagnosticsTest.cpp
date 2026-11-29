@@ -254,6 +254,17 @@ int main(int argc, char** argv) {
     require(!fs::exists(root / "disabled"), "disabled logger wrote files");
     const auto retention = root / "retention";
     const pid_t active = spawn(argv[0], "hold", retention);
+    // A failed check below must not leave the held session running: it would
+    // keep this test's output open for whoever is reading it.
+    struct StopOnExit {
+      pid_t child;
+      ~StopOnExit() {
+        if (child > 0) {
+          kill(child, SIGKILL);
+          waitpid(child, nullptr, 0);
+        }
+      }
+    } held_session{active};
     for (int i = 0; i < 100 && !fs::exists(retention / "ready"); ++i)
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
     const auto active_run = sessions(retention).front();
@@ -265,6 +276,7 @@ int main(int argc, char** argv) {
     require(fs::exists(active_run / "process.txt"), "active session pruned");
     kill(active, SIGTERM);
     wait(active);
+    held_session.child = -1;
     // A backlog, as a home on which pruning did not work would have: sessions
     // accumulate while the retention lock is held elsewhere. Each later start
     // removes a bounded number, oldest first, until 24 remain.
