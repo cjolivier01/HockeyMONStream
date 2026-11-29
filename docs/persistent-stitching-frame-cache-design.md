@@ -107,18 +107,83 @@ Ordinary steady-state Program video gains no frame readback.
 The UI/backend owns a persistent store inside the canonical game directory:
 
 ```text
-<game>/.stitching-experiments.lock
-<game>/stitching-experiments/
+<game>/_hockeymon/.stitching-experiments.lock
+<game>/_hockeymon/stitching-experiments/
   owner.yaml
   index.yaml
   sessions/<session-id>/<candidate-game-id>/...
   sessions/<session-id>/runner-output/...
+<game>/_hockeymon/.stitching-experiments-unusable-<UTC>/   kept, never read or deleted
 ```
 
 The game directory determines ownership; working-output overrides do not relocate experiments. `owner.yaml`
 records the version and full canonical game directory, which must match on load. Private directories and owned
 regular manifests must not resolve through arbitrary symlinks. The stable lock sits outside the removable store,
 so concurrent open/discard operations cannot accidentally acquire different lock inodes.
+
+Rows name their game directory in several places: workflow paths in the catalog, media links, frozen frame selections
+and match bundles. A history therefore cannot yet follow a game that is renamed, moved or copied. So that the desktop
+dialog still opens, it goes through `OpenOrRecoverStitchingExperimentStore`, which acts only while no operation owns
+the game. Admission and the store lock are each taken by path, so the store lock is taken only on the private state
+directory that admission was taken on (`game_operation::Lock::Guards`); a different game put at that path in between
+is left untouched. Recovery takes the store lock and the inventory's lock under admission, so it first makes sure no
+two of the three are one file, which a restored backup that hard-links identical files can produce: waiting on a
+file that is already locked would never end, and is reported instead. Workflow tasks keep the strict
+`OpenStitchingExperimentStore`.
+
+A history whose saved data cannot be used from here is renamed to
+`<game>/_hockeymon/.stitching-experiments-unusable-<UTC>` without being read into anything or modified: one saved for
+another directory, a catalog that does not validate, a missing workspace, data without an owner marker, or a store or
+sessions path that is not a directory. A history saved for another directory is recognised from its owner marker
+alone, however little it holds; there is no second path for histories that look empty. If opening the recorded
+directory would open this very history, as a bind mount makes possible, nothing was renamed and the history is in use
+under that name, so it is left alone and the dialog says to open the game there. That takes the recorded text being
+the canonical spelling, character for character, and its store being this one itself, not a link to it. A link left at
+the old name after a rename does not qualify, since opening it leads to the new one. If the recorded name cannot be
+looked up for any reason other than being gone, that is reported and nothing is changed. The lookup is made before any
+lock is taken, since the recorded name can be on a filesystem that has stopped answering and nothing else should wait
+on that; under the locks its result is only compared. The marker is read for it through the store directory opened as
+itself, so a store that is a link is kept aside as the link it is without what it points to being looked into. What is
+found out is about the store the marker was read from; if another open has replaced that store by the time this one
+has the locks, this one ends and is made again. The leading dot keeps workflow snapshots from copying a kept history.
+
+The replacement is three steps under the same admission and stable lock. An empty store is written completely under a
+name created for that attempt, its files created exclusively in a directory seen empty; its owner marker is first
+put through YAML and back in memory, because a directory name that is not valid text does not survive that, and a
+store published with such a marker would be rejected by every later open. The saved history is renamed
+to its kept name. The new store is renamed into place. A strict reader such as a task releasing its game therefore
+never finds a half-made store. Unless the new store was published, the history is put back under the store's name and
+the staged store removed before the locks are released, so that no opener finds the name free. That way back runs on
+every exit, including an exception, and allocates nothing, because running out of memory is one way to need it. Every
+rename and removal is of an entry that was, a moment before, still the inode the attempt judged or created, and a
+lookup that fails is not taken for an answer either way. That narrows what a writer ignoring the locks could cause;
+it does not close it, and the locks are what exclude other writers. A rename that reports failure is checked against
+what is on disk, since NFS can perform one and lose the reply; the staging directory's name is remembered before it is
+made for the same reason. If the history cannot be confirmed back in place, or the staged store is left behind, the
+error names that path. The path the dialog was given is resolved once, before the first open, and that one directory
+is what recovery works in: if the private state directory at the path is no longer the one the first open found,
+recovery stops, and the game now there is recovered when it is opened. Before a history is judged, with its directory
+pinned, recovery confirms that the resolved
+path is still the canonical name of that very directory: the owner marker is compared with that path, and a game
+moved away with a link to another in its place would otherwise have the other game's sound history set aside. The
+open that follows must find the same private state directory, by identity, through
+both the path the dialog was given and its canonical form: a link to the game pointed elsewhere in between ends the
+open rather than showing, or creating, another game's store. If the process dies between the two renames there is no
+store, and the next open creates one as for a new game.
+
+The dialog says why on the open that keeps a history, and lists every kept history on each open. Nothing deletes one:
+it can hold rows whose runners were never confirmed stopped, and a name is not proof of who made a directory, so
+removing it is left to the operator. Only missing or wrongly typed saved data counts as unusable. A failure to read,
+or running out of memory while parsing, is returned as an error and changes nothing. The game inventory is checked
+before anything is moved, because the open that follows refreshes it and so does every other operation on the game: a
+FIFO, socket or device anywhere in private state fails it and is reported instead. It is checked again between the two
+renames. By then the kept name has lengthened every path under the history, and the new store, still under its staging
+name, is listed under the name it is about to get, so the check is of exactly the layout the open will find, including
+what the inventory already records for those paths. If the inventory refuses it, the history goes back as above and
+the reason is reported. Both checks use `game_storage::CheckManifest`, which scans and applies the limits and
+publishes nothing, so recovery itself never publishes an inventory of the game as it is between the two renames.
+Strict readers keep the statuses and messages they always returned; the workflow task derives its protocol code from
+that text. The dialog's notice is where both directories are named.
 Queue preparation fsyncs the exclusive configuration file, owned media-link directory hierarchy, and session
 ancestor links before catalog publication. Directory traversal never follows or syncs source-media targets.
 `index.yaml` is a bounded, atomically replaced catalog, protected by the stable game-level experiment lock. It references safe relative

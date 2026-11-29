@@ -167,7 +167,20 @@ artifacts. Closing retains the complete experiment history, configurations, extr
 `_hockeymon/stitching-experiments/` directory. Reopening restores it. **Discard experiments** explicitly removes this owned
 history after confirming its runners have stopped; the directory can also be removed manually while all experiment
 dialogs and runners are closed. There is no automatic eviction. Promoted inputs live separately in the main game and survive
-experiment-cache removal. The only operation that changes
+experiment-cache removal.
+
+The history does not yet follow its game. Rows name the game directory in workflow paths, media links, frame
+selections and match bundles, so after the game directory is renamed, moved or copied the dialog keeps the saved
+history untouched as `_hockeymon/.stitching-experiments-unusable-<UTC>`, starts an empty one and says why. The same
+happens when the saved catalog no longer validates. Every kept history is listed beside the cache location on each
+open. Nothing deletes one automatically, **Discard experiments** included; remove that folder by hand once nothing is
+still running from it. None of this happens while another operation owns the game.
+
+A saved frame selection also names its recordings by the path they had when it was made, so after a rename a
+candidate with that same frame count cannot reuse it. Remove the rows that failed or were skipped in that Add, then
+use a different frame count, which does not use that selection.
+
+The only operation that changes
 the main game's stitching state is the explicit **Use selected in main Program** action described below. If a stopped
 runner's isolated process session cannot be confirmed dead, the tool reports and retains its temporary workspace path
 instead of risking deletion while a descendant still uses it; that retained directory can be removed after the

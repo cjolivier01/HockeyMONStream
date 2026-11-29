@@ -625,6 +625,7 @@ cc_test(
         ":stitching_experiment_backend",
         ":stitching_experiment_store",
         "//src/libs/common:game_operation_owner",
+        "//src/libs/common:game_storage",
         "//src/libs/stitching:player_frame_selection",
         "@yaml-cpp",
     ],

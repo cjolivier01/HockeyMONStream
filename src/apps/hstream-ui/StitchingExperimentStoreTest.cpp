@@ -3,21 +3,29 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/file.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "hstream/src/libs/common/GameOperationOwner.h"
+#include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 
 namespace fs = std::filesystem;
@@ -799,6 +807,1008 @@ bool manual_match_settings(const fs::path& root) {
   return ok;
 }
 
+// Whether that thread came to be asleep in one of these system calls. Gives up
+// after a few seconds.
+bool wait_until_in(const std::atomic<pid_t>& thread, std::initializer_list<long> calls) {
+  for (int attempt = 0; attempt < 5000; ++attempt) {
+    if (const pid_t id = thread.load(); id > 0) {
+      std::ifstream state("/proc/self/task/" + std::to_string(id) + "/syscall");
+      long number = -1;
+      if (state >> number && std::find(calls.begin(), calls.end(), number) != calls.end())
+        return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return false;
+}
+
+// flock() is where an open waits for a store lock someone else holds.
+bool wait_until_locked_out(const std::atomic<pid_t>& thread) {
+  return wait_until_in(thread, {SYS_flock});
+}
+
+// A history with everything a row can name its game directory in: a frozen
+// selection, a retired workflow result, and media links into the game.
+struct SavedHistory {
+  StitchingExperimentStore store;
+  StoredStitchingExperiment local;
+  StoredStitchingExperiment remote;
+  std::vector<fs::path> workspaces;
+};
+
+SavedHistory make_history(const fs::path& game) {
+  SavedHistory history;
+  history.store = open_store(game);
+  const auto& store = history.store;
+  write_file(store.game_directory / "left.mp4", "left-recording");
+  write_file(store.game_directory / "cam2/right.mp4", "right-recording");
+  history.local = make_record(store, "session", 1);
+  install_plan(history.local, make_plan(store.game_directory, 2));
+  history.remote = make_record(store, "session", 2);
+  auto& remote = history.remote;
+  auto status = SaveStitchingExperiment(store, history.local);
+  if (status.ok())
+    status = SaveStitchingExperiment(store, remote);
+  if (!status.ok())
+    throw std::runtime_error(status.ToString());
+  remote.workflow_id = "moved-workflow";
+  remote.workflow_directory = store.game_directory / "_hockeymon/workflows" / remote.workflow_id;
+  remote.workflow_active = true;
+  auto owner = hm::game_operation::LocalOwner("workflow", remote.workflow_id, "moved-workflow-token");
+  owner.workflow_directory = remote.workflow_directory.string();
+  {
+    auto lock = hm::game_operation::Lock::Acquire(store.game_directory);
+    if (!lock.ok() || !(*lock)->Claim(owner).ok())
+      throw std::runtime_error("Cannot claim the saved history fixture");
+  }
+  hm::game_operation::RegisterAuthorization(store.game_directory, owner.token);
+  auto result = remote.workspace;
+  result.root = remote.workflow_directory / "attempts/solve/work/candidate";
+  result.game_directory = result.root / result.game_id;
+  write_file(
+      result.game_directory / "_hockeymon/config.yaml",
+      read_file(remote.workspace.game_directory / "_hockeymon/config.yaml"));
+  remote.result_workspace = result;
+  remote.result_attempt_id = "solve";
+  remote.artifact_generation_id = "moved-generation";
+  remote.state = "complete";
+  status = SaveStitchingExperiment(store, remote);
+  remote.workflow_active = false;
+  if (status.ok())
+    status = SaveStitchingExperiment(store, remote);
+  {
+    auto lock = hm::game_operation::Lock::Acquire(store.game_directory);
+    if (!status.ok() || !lock.ok() || !(*lock)->Release(owner.token, owner.revision, true).ok())
+      throw std::runtime_error("Cannot retire the saved history fixture: " + status.ToString());
+  }
+  hm::game_operation::ForgetAuthorization(store.game_directory, owner.token);
+  history.workspaces = {history.local.workspace.game_directory, remote.workspace.game_directory, result.game_directory};
+  for (const auto& workspace : history.workspaces) {
+    fs::create_directories(workspace / "cam2");
+    fs::create_symlink(store.game_directory / "left.mp4", workspace / "left.mp4");
+    fs::create_symlink(store.game_directory / "cam2/right.mp4", workspace / "cam2/right.mp4");
+  }
+  return history;
+}
+
+fs::path moved(const fs::path& path, const fs::path& from, const fs::path& to) {
+  return to / path.lexically_relative(from);
+}
+
+// No media link was rewritten: each still names the directory it was made for.
+bool links_untouched(const std::vector<fs::path>& workspaces, const fs::path& game) {
+  for (const auto& workspace : workspaces) {
+    if (fs::read_symlink(workspace / "left.mp4") != game / "left.mp4" ||
+        fs::read_symlink(workspace / "cam2/right.mp4") != game / "cam2/right.mp4")
+      return false;
+  }
+  return true;
+}
+
+std::vector<fs::path> kept_histories(const fs::path& game) {
+  std::vector<fs::path> kept;
+  for (const auto& entry : fs::directory_iterator(game / "_hockeymon"))
+    if (entry.path().filename().string().rfind(".stitching-experiments-unusable-", 0) == 0)
+      kept.push_back(entry.path());
+  std::sort(kept.begin(), kept.end());
+  return kept;
+}
+
+// A complete, empty store for game: what recovery publishes in place of a
+// history it keeps aside.
+bool fresh_store(const StitchingExperimentStore& store, const fs::path& game) {
+  const auto catalog = LoadStitchingExperimentStore(store);
+  return store.game_directory == game && !store.discard_pending && catalog.ok() && catalog->experiments.empty() &&
+      catalog->selected_by_count.empty() &&
+      YAML::Load(read_file(store.directory / "index.yaml"))["reservations"].size() == 0 &&
+      YAML::Load(read_file(store.directory / "owner.yaml"))["game_directory"].as<std::string>() == game.string() &&
+      fs::is_directory(store.directory / "sessions") && !fs::is_symlink(store.directory / "sessions") &&
+      fs::is_empty(store.directory / "sessions") && OpenStitchingExperimentStore(game).ok();
+}
+
+// Directories a replacement is written in before it is published.
+std::vector<fs::path> staged_replacements(const fs::path& game) {
+  std::vector<fs::path> staged;
+  for (const auto& entry : fs::directory_iterator(game / "_hockeymon"))
+    if (entry.path().filename().string().rfind(".stitching-experiments-new", 0) == 0)
+      staged.push_back(entry.path());
+  return staged;
+}
+
+// The dialog must always get a working store. A history it cannot use is kept
+// aside exactly as found, and never while something else owns the game.
+bool unusable_history(const fs::path& temporary) {
+  bool ok = true;
+  // Stores record canonical directories; compare against the same spelling.
+  const fs::path root = fs::canonical(temporary);
+  const fs::path store_path = "_hockeymon/stitching-experiments";
+
+  // A renamed game: every row names the directory the history was saved in.
+  auto history = make_history(root / "renamed-from");
+  const fs::path before = history.store.game_directory;
+  const fs::path after = root / "relocated";
+  const auto saved_owner = read_file(history.store.directory / "owner.yaml");
+  const auto saved_index = read_file(history.store.directory / "index.yaml");
+  fs::rename(before, after);
+  const auto strict = OpenStitchingExperimentStore(after);
+  ok &= expect(
+      !strict.ok() && absl::IsInvalidArgument(strict.status()) &&
+          strict.status().message() ==
+              "Invalid saved stitching experiments: Experiment store belongs to another game or schema",
+      "the strict open reports a history saved elsewhere exactly as it always has");
+  ok &= expect(
+      !LoadStitchingExperimentStore({after / store_path, after}).ok() && kept_histories(after).empty(),
+      "a workflow task neither uses nor replaces a history saved for another directory");
+  auto opening = OpenOrRecoverStitchingExperimentStore(after);
+  if (!expect(opening.ok() && opening->unusable.size() == 1, "a renamed game opens with a working store")) {
+    std::cerr << opening.status() << '\n';
+    return false;
+  }
+  const fs::path kept = opening->unusable.front();
+  ok &= expect(
+      opening->notice.find("saved for " + before.string() + ", but this game is " + after.string()) !=
+              std::string::npos &&
+          opening->notice.find(kept.string()) != std::string::npos && opening->kept == kept &&
+          kept.parent_path() == after / "_hockeymon" && kept.filename().string().front() == '.' &&
+          fresh_store(opening->store, after) && staged_replacements(after).empty(),
+      "the history saved for the old directory is kept aside, reported, and replaced by a complete empty store");
+  ok &= expect(
+      read_file(kept / "owner.yaml") == saved_owner && read_file(kept / "index.yaml") == saved_index &&
+          links_untouched(
+              {moved(history.workspaces[0], before / store_path, kept),
+               moved(history.workspaces[1], before / store_path, kept),
+               moved(history.workspaces[2], before, after)},
+              before),
+      "a history that is kept aside is not read into something else or modified");
+  const auto again = OpenOrRecoverStitchingExperimentStore(after);
+  ok &= expect(
+      again.ok() && again->notice.empty() && again->kept.empty() && again->unusable.size() == 1 &&
+          again->unusable.front() == kept,
+      "the new history opens silently and the kept copy stays listed");
+
+  // A copied game is in the same position, and its original is not touched.
+  auto original = make_history(root / "copied-from");
+  const auto original_index = read_file(original.store.directory / "index.yaml");
+  const auto original_owner = read_file(original.store.directory / "owner.yaml");
+  const fs::path copy = root / "duplicate";
+  fs::copy(original.store.game_directory, copy, fs::copy_options::recursive | fs::copy_options::copy_symlinks);
+  const auto copied = OpenOrRecoverStitchingExperimentStore(copy);
+  ok &= expect(
+      copied.ok() && !copied->notice.empty() && copied->unusable.size() == 1 && fresh_store(copied->store, copy) &&
+          LoadStitchingExperimentStore(original.store).ok() &&
+          read_file(original.store.directory / "index.yaml") == original_index &&
+          read_file(original.store.directory / "owner.yaml") == original_owner &&
+          links_untouched(original.workspaces, original.store.game_directory),
+      "a copied game starts its own history and leaves the original's alone");
+
+  // The owner marker decides it, however little the history holds: there is
+  // one way of dealing with a history saved elsewhere, not a second one for
+  // histories that look empty.
+  auto empty = open_store(root / "empty-from");
+  const auto empty_owner = read_file(empty.directory / "owner.yaml");
+  fs::rename(empty.game_directory, root / "empty-to");
+  const auto emptied = OpenOrRecoverStitchingExperimentStore(root / "empty-to");
+  ok &= expect(
+      emptied.ok() && !emptied->notice.empty() && emptied->unusable.size() == 1 &&
+          read_file(emptied->kept / "owner.yaml") == empty_owner && fresh_store(emptied->store, root / "empty-to"),
+      "an empty history saved for another directory is kept aside like any other");
+
+  // A workspace can be on disk without a row. It stays with its history.
+  auto unlisted = open_store(root / "unlisted-from");
+  write_file(unlisted.directory / "sessions/session/candidate-1/_hockeymon/config.yaml", "stitching: {}\n");
+  fs::rename(unlisted.game_directory, root / "unlisted-to");
+  const auto kept_unlisted = OpenOrRecoverStitchingExperimentStore(root / "unlisted-to");
+  ok &= expect(
+      kept_unlisted.ok() && !kept_unlisted->notice.empty() && kept_unlisted->unusable.size() == 1 &&
+          fs::exists(kept_unlisted->unusable.front() / "sessions/session/candidate-1/_hockeymon/config.yaml") &&
+          fresh_store(kept_unlisted->store, root / "unlisted-to") &&
+          !fs::exists(kept_unlisted->store.directory / "sessions/session"),
+      "a workspace without a row is kept aside with its store, out of reach of Discard");
+
+  // So does anything else in it, whatever its name.
+  auto padded = open_store(root / "padded-from");
+  write_file(padded.directory / ".lock/notes.txt", "kept by hand");
+  fs::rename(padded.game_directory, root / "padded-to");
+  const auto kept_padded = OpenOrRecoverStitchingExperimentStore(root / "padded-to");
+  ok &= expect(
+      kept_padded.ok() && !kept_padded->notice.empty() && kept_padded->unusable.size() == 1 &&
+          read_file(kept_padded->unusable.front() / ".lock/notes.txt") == "kept by hand" &&
+          !fs::exists(kept_padded->store.directory / ".lock"),
+      "whatever else a store holds is kept aside with it");
+  // A history the game inventory cannot read is reported, not moved.
+  if (::geteuid() != 0) {
+    auto hidden = open_store(root / "hidden-from");
+    write_file(hidden.directory / "sessions/session/candidate-1/_hockeymon/config.yaml", "stitching: {}\n");
+    fs::rename(hidden.game_directory, root / "hidden-to");
+    const fs::path sessions_directory = root / "hidden-to" / store_path / "sessions";
+    fs::permissions(sessions_directory, fs::perms::none);
+    const auto unknown = OpenOrRecoverStitchingExperimentStore(root / "hidden-to");
+    fs::permissions(sessions_directory, fs::perms::owner_all);
+    ok &= expect(
+        !unknown.ok() && kept_histories(root / "hidden-to").empty() &&
+            YAML::Load(read_file(root / "hidden-to" / store_path / "owner.yaml"))["game_directory"].as<std::string>() ==
+                hidden.game_directory.string(),
+        "an unreadable sessions directory is an error, and the history stays where it is");
+  }
+
+  // A catalog that no longer validates must not leave the dialog without a store.
+  auto broken = open_store(root / "broken-catalog");
+  auto lost = make_record(broken, "session", 1);
+  ok &= expect(SaveStitchingExperiment(broken, lost).ok(), "save a row whose workspace will be lost");
+  fs::remove_all(lost.workspace.game_directory);
+  ok &= expect(!OpenStitchingExperimentStore(broken.game_directory).ok(), "a lost workspace fails the strict open");
+  // Any owner keeps the history as it is, including one this process holds.
+  auto owner = hm::game_operation::LocalOwner("experiment", "busy", "busy-token");
+  {
+    auto lock = hm::game_operation::Lock::Acquire(broken.game_directory);
+    ok &= expect(lock.ok() && (*lock)->Claim(owner).ok(), "claim the game before recovery");
+  }
+  for (const bool authorized : {false, true}) {
+    if (authorized)
+      hm::game_operation::RegisterAuthorization(broken.game_directory, owner.token);
+    const auto refused = OpenOrRecoverStitchingExperimentStore(broken.game_directory);
+    ok &= expect(
+        !refused.ok() && refused.status().message().find("left as it is") != std::string::npos &&
+            fs::exists(broken.directory / "index.yaml") && kept_histories(broken.game_directory).empty(),
+        authorized ? "an operation this process owns keeps an unusable history in place"
+                   : "another operation keeps an unusable history in place");
+  }
+  {
+    auto lock = hm::game_operation::Lock::Acquire(broken.game_directory);
+    ok &= expect(lock.ok() && (*lock)->Release(owner.token, owner.revision, true).ok(), "release the game");
+  }
+  hm::game_operation::ForgetAuthorization(broken.game_directory, owner.token);
+  // Directories that merely have a staging name are not this attempt's to remove,
+  // including the first name this process would have chosen.
+  const fs::path parked = broken.game_directory / "_hockeymon/.stitching-experiments-new";
+  const fs::path taken_name =
+      broken.game_directory / "_hockeymon" / (".stitching-experiments-new-" + std::to_string(::getpid()) + "-0");
+  write_file(parked / "notes.txt", "parked by hand");
+  write_file(taken_name / "index.yaml", "left by an interrupted attempt");
+  const auto replaced = OpenOrRecoverStitchingExperimentStore(broken.game_directory);
+  if (!expect(replaced.ok() && replaced->unusable.size() == 1, "an unusable catalog is replaced once the game is idle"))
+    return false;
+  ok &= expect(
+      !replaced->notice.empty() && replaced->notice.find("could not be used") != std::string::npos &&
+          fs::exists(replaced->unusable.front() / "index.yaml") && fresh_store(replaced->store, broken.game_directory),
+      "the replaced history is kept and reported");
+  ok &= expect(
+      read_file(parked / "notes.txt") == "parked by hand" &&
+          read_file(taken_name / "index.yaml") == "left by an interrupted attempt" &&
+          staged_replacements(broken.game_directory).size() == 2,
+      "a replacement is staged under a name of its own and removes nothing it did not create");
+  fs::remove_all(parked);
+  fs::remove_all(taken_name);
+  auto fresh_row = make_record(replaced->store, "session", 1);
+  ok &= expect(SaveStitchingExperiment(replaced->store, fresh_row).ok(), "the new history accepts rows");
+  // The next unusable catalog must get a name of its own, in the same second or not.
+  write_file(replaced->store.directory / "index.yaml", "experiments: [unterminated");
+  // Something else beside the store that merely shares the prefix is not ours.
+  const fs::path foreign = broken.game_directory / "_hockeymon/.stitching-experiments-unusable-my-backup";
+  fs::create_directories(foreign);
+  const auto twice = OpenOrRecoverStitchingExperimentStore(broken.game_directory);
+  if (!expect(twice.ok() && twice->unusable.size() == 2, "each unusable history is kept, and only those are listed"))
+    return false;
+  const auto first = replaced->unusable.front();
+  const auto second = twice->unusable.front() == first ? twice->unusable.back() : twice->unusable.front();
+  std::vector<fs::path> both{first, second};
+  std::sort(both.begin(), both.end());
+  ok &= expect(
+      second != first && twice->kept == second && twice->unusable == both && fs::exists(foreign) &&
+          fs::exists(first / "index.yaml") && fs::exists(second / "sessions/session/candidate-1") &&
+          fresh_store(twice->store, broken.game_directory),
+      "a second kept copy does not overwrite the first, and exactly those two are listed");
+  // A replacement interrupted between its two renames leaves no store at all.
+  // The next open creates one as for a new game, and the kept copies stay listed.
+  fs::rename(twice->store.directory, broken.game_directory / "_hockeymon/.stitching-experiments-new-1-0");
+  const auto resumed_open = OpenOrRecoverStitchingExperimentStore(broken.game_directory);
+  ok &= expect(
+      resumed_open.ok() && resumed_open->notice.empty() && resumed_open->unusable == twice->unusable &&
+          fresh_store(resumed_open->store, broken.game_directory),
+      "an interrupted replacement still leaves a working dialog and its kept copies listed");
+  fs::remove_all(broken.game_directory / "_hockeymon/.stitching-experiments-new-1-0");
+  ok &= expect(
+      DiscardStitchingExperimentStore(twice->store).ok() && !fs::exists(twice->store.directory) &&
+          fs::exists(first / "index.yaml") && fs::exists(second / "index.yaml") && fs::exists(foreign),
+      "discard removes the store and never a kept copy");
+
+  // A reader that cannot read a sound catalog is not a bad history.
+  if (::geteuid() != 0) {
+    auto unreadable = open_store(root / "unreadable-catalog");
+    auto row = make_record(unreadable, "session", 1);
+    ok &= expect(SaveStitchingExperiment(unreadable, row).ok(), "save a row behind an unreadable catalog");
+    fs::permissions(unreadable.directory / "index.yaml", fs::perms::none);
+    const auto failed = OpenOrRecoverStitchingExperimentStore(unreadable.game_directory);
+    fs::permissions(unreadable.directory / "index.yaml", fs::perms::owner_read | fs::perms::owner_write);
+    ok &= expect(
+        !failed.ok() && absl::IsInternal(failed.status()) && kept_histories(unreadable.game_directory).empty() &&
+            LoadStitchingExperimentStore(unreadable).ok(),
+        "an I/O failure is reported and the history stays where it is");
+  }
+
+  // Data with no ownership marker is nobody's store to open.
+  const fs::path unowned = root / "unowned-store";
+  write_file(unowned / store_path / "sessions/session/candidate-1/_hockeymon/config.yaml", "stitching: {}\n");
+  const auto adopted = OpenOrRecoverStitchingExperimentStore(unowned);
+  ok &= expect(
+      adopted.ok() && !adopted->notice.empty() && adopted->unusable.size() == 1 &&
+          fs::exists(adopted->unusable.front() / "sessions/session/candidate-1/_hockeymon/config.yaml") &&
+          fresh_store(adopted->store, unowned),
+      "data without an ownership marker is kept aside, not adopted as a store");
+
+  // Something that is not a directory can never be opened as a store.
+  const fs::path linked = root / "linked-store";
+  const fs::path elsewhere = root / "store-kept-elsewhere";
+  write_file(elsewhere / "sentinel", "not ours to delete");
+  // What the link points to can be anywhere, a share that has stopped
+  // answering included. It is kept aside as a link without being looked into,
+  // even where it holds what looks like a store.
+  write_file(elsewhere / "owner.yaml", "version: 1\ngame_directory: /somewhere/else\n");
+  fs::create_directories(linked / "_hockeymon");
+  fs::create_directory_symlink(elsewhere, linked / store_path);
+  ok &= expect(!OpenStitchingExperimentStore(linked).ok(), "a redirected store fails the strict open");
+  const int watch = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+  if (watch < 0 || ::inotify_add_watch(watch, elsewhere.c_str(), IN_OPEN | IN_ACCESS) < 0)
+    throw std::runtime_error("Cannot watch the redirected store's target");
+  const auto unlinked = OpenOrRecoverStitchingExperimentStore(linked);
+  std::array<char, 4096> looked{};
+  const bool looked_into = ::read(watch, looked.data(), looked.size()) > 0;
+  ::close(watch);
+  ok &= expect(
+      unlinked.ok() && !unlinked->notice.empty() && unlinked->unusable.size() == 1 &&
+          fs::is_symlink(unlinked->unusable.front()) && fresh_store(unlinked->store, linked) && !looked_into &&
+          read_file(elsewhere / "sentinel") == "not ours to delete",
+      "a redirected store is kept aside as the link it is, and what it points to is not looked into");
+
+  // The same holds for the sessions directory, even with nothing saved in it.
+  auto redirected = open_store(root / "redirected-sessions");
+  fs::remove(redirected.directory / "sessions");
+  fs::create_directory_symlink(elsewhere, redirected.directory / "sessions");
+  ok &=
+      expect(!OpenStitchingExperimentStore(redirected.game_directory).ok(), "redirected sessions fail the strict open");
+  const auto sessions = OpenOrRecoverStitchingExperimentStore(redirected.game_directory);
+  ok &= expect(
+      sessions.ok() && !sessions->notice.empty() && sessions->unusable.size() == 1 &&
+          fs::is_symlink(sessions->unusable.front() / "sessions") &&
+          fresh_store(sessions->store, redirected.game_directory) && fs::exists(elsewhere / "sentinel"),
+      "redirected sessions are kept aside with their catalog, still as the link they were");
+
+  // The game inventory rejects a FIFO anywhere in private state, so moving a
+  // history that holds one could not give the dialog a store. It is reported.
+  const fs::path special = root / "special-store";
+  fs::create_directories(special / "_hockeymon");
+  if (::mkfifo((special / store_path).c_str(), 0600) != 0)
+    throw std::runtime_error("Cannot create the special-file fixture");
+  const auto reported = OpenOrRecoverStitchingExperimentStore(special);
+  ok &= expect(
+      !reported.ok() && reported.status().message().find("special file") != std::string::npos &&
+          fs::is_fifo(special / store_path) && kept_histories(special).empty() && staged_replacements(special).empty(),
+      "a special file where the store belongs is reported and never renamed");
+  auto inside = open_store(root / "special-inside");
+  fs::remove(inside.directory / "index.yaml");
+  if (::mkfifo((inside.directory / "index.yaml").c_str(), 0600) != 0)
+    throw std::runtime_error("Cannot create the special-catalog fixture");
+  const auto reported_inside = OpenOrRecoverStitchingExperimentStore(inside.game_directory);
+  ok &= expect(
+      !reported_inside.ok() && reported_inside.status().message().find("special file") != std::string::npos &&
+          fs::is_fifo(inside.directory / "index.yaml") && kept_histories(inside.game_directory).empty() &&
+          staged_replacements(inside.game_directory).empty(),
+      "a special file inside the history is reported and the history is not moved");
+
+  // An interrupted discard is still finished by Discard where the history was
+  // saved, and is kept aside like any other history after the game is renamed.
+  auto pending = open_store(root / "pending-from");
+  auto pending_row = make_record(pending, "session", 1);
+  ok &= expect(SaveStitchingExperiment(pending, pending_row).ok(), "save a row before an interrupted discard");
+  auto pending_marker = YAML::Load(read_file(pending.directory / "owner.yaml"));
+  pending_marker["discard_pending"] = true;
+  write_file(pending.directory / "owner.yaml", YAML::Dump(pending_marker) + "\n");
+  const auto in_place = OpenOrRecoverStitchingExperimentStore(pending.game_directory);
+  ok &= expect(
+      in_place.ok() && in_place->store.discard_pending && in_place->notice.empty() && in_place->unusable.empty(),
+      "an interrupted discard is left for Discard to finish");
+  fs::rename(pending.game_directory, root / "pending-to");
+  const auto renamed = OpenOrRecoverStitchingExperimentStore(root / "pending-to");
+  ok &= expect(
+      renamed.ok() && !renamed->notice.empty() && renamed->unusable.size() == 1 &&
+          YAML::Load(read_file(renamed->unusable.front() / "owner.yaml"))["discard_pending"].as<bool>(false) &&
+          fresh_store(renamed->store, root / "pending-to"),
+      "an interrupted discard saved for another directory is kept aside, not finished from here");
+
+  // A kept name that is taken, whoever took it, is never reused: the next
+  // history gets a suffix. Every name of the next two minutes is taken, so the
+  // open below finds its own second among them.
+  auto dated = open_store(root / "dated-names");
+  write_file(dated.directory / "index.yaml", "experiments: [unterminated");
+  std::vector<fs::path> dated_names;
+  const std::time_t dated_now = std::time(nullptr);
+  for (int ahead = 0; ahead < 120; ++ahead) {
+    const std::time_t second = dated_now + ahead;
+    std::tm utc{};
+    ::gmtime_r(&second, &utc);
+    std::array<char, 32> stamp{};
+    std::strftime(stamp.data(), stamp.size(), "%Y%m%dT%H%M%SZ", &utc);
+    dated_names.push_back(
+        dated.game_directory / "_hockeymon" / (std::string(".stitching-experiments-unusable-") + stamp.data()));
+    write_file(dated_names.back() / "sentinel", "taken");
+  }
+  const auto suffixed = OpenOrRecoverStitchingExperimentStore(dated.game_directory);
+  const std::string suffixed_name = suffixed.ok() ? suffixed->kept.string() : std::string();
+  ok &= expect(
+      suffixed_name.size() > 2 && suffixed_name.compare(suffixed_name.size() - 2, 2, "-1") == 0 &&
+          std::find(dated_names.begin(), dated_names.end(), suffixed_name.substr(0, suffixed_name.size() - 2)) !=
+              dated_names.end() &&
+          read_file(suffixed->kept / "index.yaml") == "experiments: [unterminated" &&
+          std::all_of(
+              dated_names.begin(),
+              dated_names.end(),
+              [](const fs::path& name) { return read_file(name / "sentinel") == "taken"; }) &&
+          fresh_store(suffixed->store, dated.game_directory),
+      "a kept name that is taken is left alone, and the next history gets a suffix");
+
+  // Rows that lost their workspaces are still explained by where the history
+  // was saved, not by what a row looks like when read against this directory.
+  auto bare = open_store(root / "bare-from");
+  auto bare_row = make_record(bare, "session", 1);
+  ok &= expect(SaveStitchingExperiment(bare, bare_row).ok(), "save a row whose workspace is removed before a rename");
+  fs::remove_all(bare.directory / "sessions/session");
+  fs::rename(bare.game_directory, root / "bare-to");
+  const auto bare_opening = OpenOrRecoverStitchingExperimentStore(root / "bare-to");
+  ok &= expect(
+      bare_opening.ok() && bare_opening->unusable.size() == 1 &&
+          bare_opening->notice.find(
+              "saved for " + bare.game_directory.string() + ", but this game is " + (root / "bare-to").string()) !=
+              std::string::npos &&
+          fresh_store(bare_opening->store, root / "bare-to"),
+      "a renamed game whose rows lost their workspaces still says where its history was saved");
+
+  // Where a history was saved decides it without its catalog being read.
+  if (::geteuid() != 0) {
+    auto sealed = open_store(root / "sealed-from");
+    auto sealed_row = make_record(sealed, "session", 1);
+    ok &= expect(SaveStitchingExperiment(sealed, sealed_row).ok(), "save a row behind a catalog made unreadable");
+    fs::permissions(sealed.directory / "index.yaml", fs::perms::none);
+    fs::rename(sealed.game_directory, root / "sealed-to");
+    const auto sealed_opening = OpenOrRecoverStitchingExperimentStore(root / "sealed-to");
+    ok &= expect(
+        sealed_opening.ok() && sealed_opening->unusable.size() == 1 &&
+            sealed_opening->notice.find("saved for " + sealed.game_directory.string()) != std::string::npos &&
+            fs::exists(sealed_opening->unusable.front() / "index.yaml") &&
+            fresh_store(sealed_opening->store, root / "sealed-to"),
+        "a renamed game with saved workspaces is kept aside even when its catalog cannot be read");
+  }
+
+  // A game opened through a link is recovered, and then opened, as the
+  // directory that link named: the open that follows recovery goes by path and
+  // would create a store wherever the link pointed by then.
+  auto aliased = open_store(root / "aliased-game");
+  write_file(aliased.directory / "index.yaml", "experiments: [unterminated");
+  fs::create_directory_symlink(aliased.game_directory, root / "aliased-link");
+  const auto through_link = OpenOrRecoverStitchingExperimentStore(root / "aliased-link");
+  ok &= expect(
+      through_link.ok() && through_link->store.game_directory == aliased.game_directory &&
+          through_link->unusable.size() == 1 &&
+          through_link->kept.parent_path() == aliased.game_directory / "_hockeymon" &&
+          read_file(through_link->kept / "index.yaml") == "experiments: [unterminated" &&
+          fresh_store(through_link->store, aliased.game_directory),
+      "a game opened through a link is recovered and opened as the directory the link names");
+
+  // The caller's path is resolved once, before the first open. A link pointed
+  // at another game while that open waits for the store lock does not send
+  // recovery to the other game; the open ends, because the path the caller
+  // will go on using no longer names the game that was recovered.
+  auto waited = open_store(root / "waited-game");
+  write_file(waited.directory / "index.yaml", "experiments: [unterminated");
+  const fs::path waited_other = root / "waited-other";
+  const fs::path waited_link = root / "waited-link";
+  fs::create_directories(waited_other / "_hockeymon");
+  fs::create_directory_symlink(waited.game_directory, waited_link);
+  const int held =
+      ::open((waited.game_directory / "_hockeymon/.stitching-experiments.lock").c_str(), O_RDWR | O_CLOEXEC);
+  if (held < 0 || ::flock(held, LOCK_EX) != 0)
+    throw std::runtime_error("Cannot hold the store lock");
+  absl::StatusOr<StitchingExperimentStoreOpening> waiting = absl::UnknownError("the open did not run");
+  std::atomic<pid_t> opener_thread{0};
+  std::thread opener([&] {
+    opener_thread = static_cast<pid_t>(::syscall(SYS_gettid));
+    waiting = OpenOrRecoverStitchingExperimentStore(waited_link);
+  });
+  // The open has resolved the link by the time it waits for the lock.
+  const bool opener_waited = wait_until_locked_out(opener_thread);
+  fs::create_directory_symlink(waited_other, root / "waited-link-next");
+  fs::rename(root / "waited-link-next", waited_link);
+  ::flock(held, LOCK_UN);
+  ::close(held);
+  opener.join();
+  ok &= expect(opener_waited, "the open was waiting for the store lock when its link was pointed elsewhere");
+  ok &= expect(
+      !waiting.ok() && absl::IsAborted(waiting.status()) &&
+          waiting.status().message().find("The game was replaced") != std::string::npos &&
+          kept_histories(waited.game_directory).size() == 1 && !fs::exists(waited_other / store_path) &&
+          kept_histories(waited_other).empty(),
+      "a link pointed elsewhere while the first open waits does not send recovery to the other game");
+
+  // And once more with the link pointed at a game whose private state is itself
+  // a link to the recovered game's. Followed, it leads to the right directory;
+  // but the strict open does not follow it, so the path the caller goes on
+  // using could not open what this open would return.
+  auto shared_state = open_store(root / "shared-state-game");
+  write_file(shared_state.directory / "index.yaml", "experiments: [unterminated");
+  const fs::path sharing = root / "shared-state-other";
+  const fs::path shared_link = root / "shared-state-link";
+  fs::create_directories(sharing);
+  fs::create_directory_symlink(shared_state.game_directory / "_hockeymon", sharing / "_hockeymon");
+  fs::create_directory_symlink(shared_state.game_directory, shared_link);
+  const int shared_lock =
+      ::open((shared_state.game_directory / "_hockeymon/.stitching-experiments.lock").c_str(), O_RDWR | O_CLOEXEC);
+  if (shared_lock < 0 || ::flock(shared_lock, LOCK_EX) != 0)
+    throw std::runtime_error("Cannot hold the shared-state game's store lock");
+  absl::StatusOr<StitchingExperimentStoreOpening> sharing_open = absl::UnknownError("the open did not run");
+  std::atomic<pid_t> sharing_thread{0};
+  std::thread sharer([&] {
+    sharing_thread = static_cast<pid_t>(::syscall(SYS_gettid));
+    sharing_open = OpenOrRecoverStitchingExperimentStore(shared_link);
+  });
+  const bool sharer_waited = wait_until_locked_out(sharing_thread);
+  fs::create_directory_symlink(sharing, root / "shared-state-link-next");
+  fs::rename(root / "shared-state-link-next", shared_link);
+  ::flock(shared_lock, LOCK_UN);
+  ::close(shared_lock);
+  sharer.join();
+  ok &= expect(sharer_waited, "the open was waiting for the store lock when its link was pointed at the sharing game");
+  ok &= expect(
+      !sharing_open.ok() && absl::IsAborted(sharing_open.status()) &&
+          sharing_open.status().message().find("The game was replaced") != std::string::npos &&
+          kept_histories(shared_state.game_directory).size() == 1,
+      "a path that reaches the recovered private state only through a link does not get its store");
+
+  // The same wait, but now the game itself is moved away and a link to another
+  // game, a healthy one, is put at its path. That game's history is sound. Its
+  // owner marker only looks wrong against a path that is not its name, so it
+  // must not be set aside.
+  auto departed = open_store(root / "departed-game");
+  write_file(departed.directory / "index.yaml", "experiments: [unterminated");
+  auto healthy = make_history(root / "healthy-game");
+  const auto healthy_owner = read_file(healthy.store.directory / "owner.yaml");
+  const auto healthy_index = read_file(healthy.store.directory / "index.yaml");
+  const fs::path departed_path = departed.game_directory;
+  const int departed_lock =
+      ::open((departed_path / "_hockeymon/.stitching-experiments.lock").c_str(), O_RDWR | O_CLOEXEC);
+  if (departed_lock < 0 || ::flock(departed_lock, LOCK_EX) != 0)
+    throw std::runtime_error("Cannot hold the departing game's store lock");
+  absl::StatusOr<StitchingExperimentStoreOpening> departing = absl::UnknownError("the open did not run");
+  std::atomic<pid_t> departing_thread{0};
+  std::thread departer([&] {
+    departing_thread = static_cast<pid_t>(::syscall(SYS_gettid));
+    departing = OpenOrRecoverStitchingExperimentStore(departed_path);
+  });
+  const bool departer_waited = wait_until_locked_out(departing_thread);
+  fs::rename(departed_path, root / "departed-moved");
+  fs::create_directory_symlink(healthy.store.game_directory, departed_path);
+  ::flock(departed_lock, LOCK_UN);
+  ::close(departed_lock);
+  departer.join();
+  ok &= expect(departer_waited, "the open was waiting for the store lock when its game was moved away");
+  ok &= expect(
+      !departing.ok() && absl::IsAborted(departing.status()) &&
+          read_file(healthy.store.directory / "owner.yaml") == healthy_owner &&
+          read_file(healthy.store.directory / "index.yaml") == healthy_index &&
+          kept_histories(healthy.store.game_directory).empty() && kept_histories(root / "departed-moved").empty() &&
+          read_file(root / "departed-moved" / store_path / "index.yaml") == "experiments: [unterminated",
+      "a game replaced by a link to a healthy one does not get that game's history set aside");
+
+  // Recovery takes the store lock and the inventory's lock while it holds game
+  // admission. A restored backup that hard-links identical files can make two
+  // of those one file, since lock files are all empty, and waiting for a lock
+  // on a file that is already locked would never end. It is reported instead.
+  // Each pair of the three: the first name is replaced by a link to the second.
+  const std::array<std::array<const char*, 2>, 3> lock_pairs{{
+      {".stitching-experiments.lock", ".game-operation.lock"},
+      {".manifest.lock", ".game-operation.lock"},
+      {".manifest.lock", ".stitching-experiments.lock"},
+  }};
+  for (const auto& [aliased, target] : lock_pairs) {
+    const fs::path before_rename = root / (std::string("one-lock-from") + aliased + target);
+    const fs::path one_lock = root / (std::string("one-lock-to") + aliased + target);
+    auto fixture = open_store(before_rename);
+    auto fixture_row = make_record(fixture, "session", 1);
+    ok &= expect(
+        SaveStitchingExperiment(fixture, fixture_row).ok() && hm::game_operation::Inspect(before_rename).ok(),
+        "save a row in a game whose locks will be one file");
+    fs::rename(before_rename, one_lock);
+    const fs::path state = one_lock / "_hockeymon";
+    const auto one_lock_owner = read_file(state / "stitching-experiments/owner.yaml");
+    fs::remove(state / aliased);
+    fs::create_hard_link(state / target, state / aliased);
+    const auto refused = OpenOrRecoverStitchingExperimentStore(one_lock);
+    ok &= expect(
+        !refused.ok() && absl::IsFailedPrecondition(refused.status()) &&
+            refused.status().message().find(aliased) != std::string::npos &&
+            refused.status().message().find(" in " + state.string() + " ") != std::string::npos &&
+            refused.status().message().find("one file") != std::string::npos && kept_histories(one_lock).empty() &&
+            staged_replacements(one_lock).empty() &&
+            read_file(state / "stitching-experiments/owner.yaml") == one_lock_owner,
+        std::string("locks that are one file are reported, not waited on: ") + aliased + " and " + target);
+  }
+
+  // A directory whose name is not valid text does not survive being written
+  // into an owner marker. No store can be published for it that the next open
+  // would accept, so none is, however often the dialog is opened.
+  // "Montréal" with its é as the single Latin-1 byte, which is not UTF-8.
+  const fs::path unwritable_name = root /
+      "Lions & Montr\xE9"
+      "al";
+  (void)open_store(unwritable_name);
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    const auto unrecordable = OpenOrRecoverStitchingExperimentStore(unwritable_name);
+    ok &= expect(
+        !unrecordable.ok() && unrecordable.status().message().find("left as it is") != std::string::npos &&
+            unrecordable.status().message().find("cannot be recorded") != std::string::npos &&
+            kept_histories(unwritable_name).empty() && staged_replacements(unwritable_name).empty(),
+        "a game directory whose name cannot be recorded keeps its history and gains no kept copies");
+  }
+
+  // The same wait once more, with a different real game moved into the path.
+  // Its history was saved for the name it had, so it looks like one to keep
+  // aside, and when that game is opened it will be. This open was for the
+  // game that was there, though, and ends.
+  auto vacated = open_store(root / "vacated-game");
+  write_file(vacated.directory / "index.yaml", "experiments: [unterminated");
+  auto incoming = make_history(root / "incoming-game");
+  const auto incoming_owner = read_file(incoming.store.directory / "owner.yaml");
+  const auto incoming_index = read_file(incoming.store.directory / "index.yaml");
+  const fs::path vacated_path = vacated.game_directory;
+  const int vacated_lock =
+      ::open((vacated_path / "_hockeymon/.stitching-experiments.lock").c_str(), O_RDWR | O_CLOEXEC);
+  if (vacated_lock < 0 || ::flock(vacated_lock, LOCK_EX) != 0)
+    throw std::runtime_error("Cannot hold the vacated game's store lock");
+  absl::StatusOr<StitchingExperimentStoreOpening> vacating = absl::UnknownError("the open did not run");
+  std::atomic<pid_t> vacating_thread{0};
+  std::thread vacater([&] {
+    vacating_thread = static_cast<pid_t>(::syscall(SYS_gettid));
+    vacating = OpenOrRecoverStitchingExperimentStore(vacated_path);
+  });
+  const bool vacater_waited = wait_until_locked_out(vacating_thread);
+  fs::rename(vacated_path, root / "vacated-moved");
+  fs::rename(incoming.store.game_directory, vacated_path);
+  ::flock(vacated_lock, LOCK_UN);
+  ::close(vacated_lock);
+  vacater.join();
+  ok &= expect(vacater_waited, "the open was waiting for the store lock when another game took its path");
+  ok &= expect(
+      !vacating.ok() && absl::IsAborted(vacating.status()) &&
+          read_file(vacated_path / store_path / "owner.yaml") == incoming_owner &&
+          read_file(vacated_path / store_path / "index.yaml") == incoming_index &&
+          kept_histories(vacated_path).empty() && kept_histories(root / "vacated-moved").empty() &&
+          read_file(root / "vacated-moved" / store_path / "index.yaml") == "experiments: [unterminated",
+      "a different game moved into the path during an open is not recovered by that open");
+
+  // A game renamed with a link left at its old name. The link is not a second
+  // name the history could be in use under: opening it leads to the new name.
+  // So the history is kept aside as after any rename, and the dialog is not
+  // sent to a path that brings it straight back here.
+  auto renamed_linked = make_history(root / "linked-old-name");
+  const fs::path linked_old = renamed_linked.store.game_directory;
+  const fs::path linked_new = root / "linked-new-name";
+  fs::rename(linked_old, linked_new);
+  fs::create_directory_symlink(linked_new, linked_old);
+  const auto by_new_name = OpenOrRecoverStitchingExperimentStore(linked_new);
+  ok &= expect(
+      by_new_name.ok() && by_new_name->unusable.size() == 1 &&
+          by_new_name->notice.find("saved for " + linked_old.string() + ", but this game is " + linked_new.string()) !=
+              std::string::npos &&
+          fresh_store(by_new_name->store, linked_new),
+      "a game renamed with a link left at the old name has its history kept aside, as after any rename");
+  const auto by_old_name = OpenOrRecoverStitchingExperimentStore(linked_old);
+  ok &= expect(
+      by_old_name.ok() && by_old_name->notice.empty() && by_old_name->store.game_directory == linked_new &&
+          by_old_name->unusable == by_new_name->unusable,
+      "and opening it through the old name opens the same store");
+
+  // What counts as another name is exactly what the strict open would accept.
+  // A recorded name that is this directory spelled differently is not one:
+  // the strict open compares text, so that name could never open the history.
+  auto respelled = make_history(root / "respelled");
+  auto respelled_marker = YAML::Load(read_file(respelled.store.directory / "owner.yaml"));
+  const std::string doubled = root.string() + "//respelled";
+  respelled_marker["game_directory"] = doubled;
+  write_file(respelled.store.directory / "owner.yaml", YAML::Dump(respelled_marker) + "\n");
+  const auto by_text = OpenOrRecoverStitchingExperimentStore(respelled.store.game_directory);
+  ok &= expect(
+      by_text.ok() && by_text->unusable.size() == 1 &&
+          by_text->notice.find(
+              "saved for " + doubled + ", but this game is " + respelled.store.game_directory.string()) !=
+              std::string::npos &&
+          fresh_store(by_text->store, respelled.store.game_directory),
+      "a recorded name that only spells this directory differently is not a name the history can be opened under");
+
+  // Nor is an old directory whose private state is now a link to the state
+  // that moved: the strict open does not follow such a link.
+  auto state_linked = make_history(root / "state-linked-old");
+  const fs::path state_old = state_linked.store.game_directory;
+  const fs::path state_new = root / "state-linked-new";
+  fs::rename(state_old, state_new);
+  fs::create_directories(state_old);
+  fs::create_directory_symlink(state_new / "_hockeymon", state_old / "_hockeymon");
+  const auto by_state = OpenOrRecoverStitchingExperimentStore(state_new);
+  ok &= expect(
+      by_state.ok() && by_state->unusable.size() == 1 &&
+          by_state->notice.find("saved for " + state_old.string() + ", but this game is " + state_new.string()) !=
+              std::string::npos &&
+          fresh_store(by_state->store, state_new),
+      "an old directory whose private state is a link here is not a name the history can be opened under");
+
+  // Whether the recorded name is another name of this directory has to be
+  // answered. A name that cannot be looked up, for any reason but its being
+  // gone, is not an answer: a history in use under it must not be set aside on
+  // the strength of a failed lookup.
+  if (::geteuid() != 0) {
+    auto unreachable = make_history(root / "unreachable-name");
+    fs::create_directories(root / "no-entry/inside");
+    auto unreachable_marker = YAML::Load(read_file(unreachable.store.directory / "owner.yaml"));
+    unreachable_marker["game_directory"] = (root / "no-entry/inside/game").string();
+    write_file(unreachable.store.directory / "owner.yaml", YAML::Dump(unreachable_marker) + "\n");
+    const auto unreachable_owner = read_file(unreachable.store.directory / "owner.yaml");
+    fs::permissions(root / "no-entry", fs::perms::none);
+    const auto unanswered = OpenOrRecoverStitchingExperimentStore(unreachable.store.game_directory);
+    fs::permissions(root / "no-entry", fs::perms::owner_all);
+    ok &= expect(
+        !unanswered.ok() && absl::IsInternal(unanswered.status()) &&
+            unanswered.status().message().find("Cannot tell whether " + (root / "no-entry/inside/game").string()) !=
+                std::string::npos &&
+            read_file(unreachable.store.directory / "owner.yaml") == unreachable_owner &&
+            kept_histories(unreachable.store.game_directory).empty() &&
+            staged_replacements(unreachable.store.game_directory).empty(),
+        "a recorded name that cannot be looked up is reported, and the history stays");
+  }
+
+  // What recovery finds out about the recorded name, it finds out before it has
+  // the locks, about the store that is there then. Another open can replace
+  // that store in the meantime with one whose marker reads the same. This one
+  // then starts again rather than judge the newcomer by the old one's answer.
+  // Here admission is held, so recovery sleeps between its attempts to take
+  // it, which is after the lookup; the store is swapped while it sleeps.
+  auto overtaken = make_history(root / "overtaken-from");
+  const fs::path overtaken_game = root / "overtaken-to";
+  fs::rename(overtaken.store.game_directory, overtaken_game);
+  const fs::path overtaken_store = overtaken_game / store_path;
+  absl::StatusOr<StitchingExperimentStoreOpening> overtaking = absl::UnknownError("the open did not run");
+  std::atomic<pid_t> overtaking_thread{0};
+  bool overtaker_slept = false;
+  std::string swapped_owner, swapped_index;
+  {
+    auto held_admission = hm::game_operation::Lock::Acquire(overtaken_game);
+    if (!held_admission.ok())
+      throw std::runtime_error("Cannot hold admission on the overtaken game");
+    std::thread overtaker([&] {
+      overtaking_thread = static_cast<pid_t>(::syscall(SYS_gettid));
+      overtaking = OpenOrRecoverStitchingExperimentStore(overtaken_game);
+    });
+    overtaker_slept = wait_until_in(overtaking_thread, {SYS_clock_nanosleep, SYS_nanosleep});
+    // Another store under the same name, with the same marker text.
+    fs::rename(overtaken_store, overtaken_game / "_hockeymon/overtaken-store");
+    fs::create_directories(overtaken_store / "sessions");
+    fs::copy_file(overtaken_game / "_hockeymon/overtaken-store/owner.yaml", overtaken_store / "owner.yaml");
+    write_file(
+        overtaken_store / "index.yaml", "version: 1\nexperiments: []\nselected_by_count: {}\nreservations: {}\n");
+    swapped_owner = read_file(overtaken_store / "owner.yaml");
+    swapped_index = read_file(overtaken_store / "index.yaml");
+    held_admission->reset();
+    overtaker.join();
+  }
+  ok &= expect(overtaker_slept, "recovery was waiting for admission when the store was replaced");
+  ok &= expect(
+      !overtaking.ok() && absl::IsAborted(overtaking.status()) &&
+          overtaking.status().message().find("changed while they were being opened") != std::string::npos &&
+          read_file(overtaken_store / "owner.yaml") == swapped_owner &&
+          read_file(overtaken_store / "index.yaml") == swapped_index && kept_histories(overtaken_game).empty() &&
+          staged_replacements(overtaken_game).empty(),
+      "a store that replaced the one looked up is not judged by what the old one's name led to");
+
+  // Whatever stops a replacement after the history has moved, the history goes
+  // back under the store's name before the locks are released, so that no
+  // opener finds that name free. That includes running out of memory, which
+  // is an exception rather than a status and has nothing to allocate with.
+  auto interrupted = open_store(root / "interrupted");
+  write_file(interrupted.directory / "index.yaml", "experiments: [unterminated");
+  ::setenv("HSTREAM_TEST_EXPERIMENT_REPLACEMENT_FAILURE", "inventory", 1);
+  const auto out_of_memory = OpenOrRecoverStitchingExperimentStore(interrupted.game_directory);
+  ::unsetenv("HSTREAM_TEST_EXPERIMENT_REPLACEMENT_FAILURE");
+  ok &= expect(
+      !out_of_memory.ok() && absl::IsResourceExhausted(out_of_memory.status()) &&
+          read_file(interrupted.directory / "index.yaml") == "experiments: [unterminated" &&
+          fs::is_directory(interrupted.directory / "sessions") && kept_histories(interrupted.game_directory).empty() &&
+          staged_replacements(interrupted.game_directory).empty(),
+      "a replacement stopped by an exception leaves the history in place and nothing staged");
+  // A publication that fails comes after the inventory has accepted the
+  // layout. The history goes back all the same, and the published inventory is
+  // the one from before: the check in between publishes nothing.
+  const bool interrupted_current = hm::game_storage::RefreshManifest(interrupted.game_directory, "test").ok();
+  const auto interrupted_inventory = read_file(interrupted.game_directory / "_hockeymon/manifest.json");
+  ::setenv("HSTREAM_TEST_EXPERIMENT_REPLACEMENT_FAILURE", "publish", 1);
+  const auto unpublished = OpenOrRecoverStitchingExperimentStore(interrupted.game_directory);
+  ::unsetenv("HSTREAM_TEST_EXPERIMENT_REPLACEMENT_FAILURE");
+  ok &= expect(
+      !unpublished.ok() && absl::IsInternal(unpublished.status()) &&
+          unpublished.status().message().find("It was left as it is: Cannot publish a new experiment history") !=
+              std::string::npos &&
+          read_file(interrupted.directory / "index.yaml") == "experiments: [unterminated" &&
+          kept_histories(interrupted.game_directory).empty() &&
+          staged_replacements(interrupted.game_directory).empty() && interrupted_current &&
+          read_file(interrupted.game_directory / "_hockeymon/manifest.json") == interrupted_inventory,
+      "a publication that fails leaves the history in place and the inventory as it was published");
+  // A rename can happen and its reply be lost, as on NFS. Each one is then
+  // settled by where the entry is, and the replacement goes through.
+  ::setenv("HSTREAM_TEST_EXPERIMENT_REPLACEMENT_FAILURE", "rename-reply", 1);
+  const auto resumed = OpenOrRecoverStitchingExperimentStore(interrupted.game_directory);
+  ::unsetenv("HSTREAM_TEST_EXPERIMENT_REPLACEMENT_FAILURE");
+  ok &= expect(
+      resumed.ok() && resumed->unusable.size() == 1 &&
+          read_file(resumed->kept / "index.yaml") == "experiments: [unterminated" &&
+          fresh_store(resumed->store, interrupted.game_directory),
+      "the same history is kept aside by the next open, though every rename's reply is lost");
+
+  // Keeping a history aside lengthens every path under it and adds a store, so
+  // the game inventory can refuse the result after accepting the game as it
+  // was. Nothing may stay moved or added then: every operation on the game
+  // needs the inventory.
+  auto crowded = open_store(root / "crowded-from");
+  auto crowded_row = make_record(crowded, "session", 1);
+  ok &= expect(SaveStitchingExperiment(crowded, crowded_row).ok(), "save a row in a game near its inventory limit");
+  const fs::path crowded_game = root / "crowded-to";
+  fs::rename(crowded.game_directory, crowded_game);
+  const auto crowded_owner = read_file(crowded_game / store_path / "owner.yaml");
+  const auto crowded_index = read_file(crowded_game / store_path / "index.yaml");
+  const auto inventoried = [&]() -> size_t {
+    if (!hm::game_storage::RefreshManifest(crowded_game, "test").ok())
+      return 0;
+    const auto manifest = read_file(crowded_game / "_hockeymon/manifest.json");
+    size_t entries = 0;
+    for (size_t at = manifest.find("\n{\"path\":"); at != std::string::npos; at = manifest.find("\n{\"path\":", at + 1))
+      ++entries;
+    return entries;
+  };
+  // Adds or removes filler files, each one inventory entry.
+  size_t filler_files = 0;
+  const auto fill = [&](long change) {
+    const fs::path filler = crowded_game / "_hockeymon/filler";
+    const int directory = ::open(filler.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (directory < 0)
+      throw std::runtime_error("Cannot open the filler directory");
+    for (; change > 0; --change) {
+      const int file =
+          ::openat(directory, std::to_string(filler_files++).c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+      if (file < 0)
+        throw std::runtime_error("Cannot fill the crowded game");
+      ::close(file);
+    }
+    for (; change < 0; ++change) {
+      if (filler_files == 0 || ::unlinkat(directory, std::to_string(--filler_files).c_str(), 0) != 0)
+        throw std::runtime_error("Cannot make room in the crowded game");
+    }
+    ::close(directory);
+  };
+  // hm::game_storage inventories at most this many entries. Two below it, the
+  // game is accepted as it is and refused with a new store's four entries.
+  const long inventory_limit = 100000;
+  // Every lock file recovery takes is in the inventory before it is counted.
+  ok &= expect(hm::game_operation::Inspect(crowded_game).ok(), "inspect the crowded game");
+  fs::create_directories(crowded_game / "_hockeymon/filler");
+  fill(inventory_limit - 2 - static_cast<long>(inventoried()));
+  // A staged store that cannot be removed still counts, so the error names it.
+  ::setenv("HSTREAM_TEST_EXPERIMENT_REPLACEMENT_FAILURE", "unstage", 1);
+  const auto littered = OpenOrRecoverStitchingExperimentStore(crowded_game);
+  ::unsetenv("HSTREAM_TEST_EXPERIMENT_REPLACEMENT_FAILURE");
+  const auto litter = staged_replacements(crowded_game);
+  ok &= expect(
+      !littered.ok() && litter.size() == 1 && littered.status().message().find("left as it is") != std::string::npos &&
+          littered.status().message().find(litter.front().string() + " was left behind") != std::string::npos &&
+          kept_histories(crowded_game).empty() && read_file(crowded_game / store_path / "index.yaml") == crowded_index,
+      "a staged store that was left behind is named, and the history is back in place");
+  for (const auto& left : litter)
+    fs::remove_all(left);
+  // The inventory as it is published now: a replacement that is put back must
+  // never have described the game as it was in between.
+  const bool inventory_current = hm::game_storage::RefreshManifest(crowded_game, "test").ok();
+  const auto published_inventory = read_file(crowded_game / "_hockeymon/manifest.json");
+  const auto crowded_opening = OpenOrRecoverStitchingExperimentStore(crowded_game);
+  ok &= expect(
+      !crowded_opening.ok() && absl::IsResourceExhausted(crowded_opening.status()) &&
+          crowded_opening.status().message().find("left as it is") != std::string::npos &&
+          crowded_opening.status().message().find("does not accept a kept copy beside a new history") !=
+              std::string::npos &&
+          crowded_opening.status().message().find("left behind") == std::string::npos && inventory_current &&
+          read_file(crowded_game / "_hockeymon/manifest.json") == published_inventory,
+      "a kept copy the game inventory refuses is the reason the history stays, and the inventory was not touched");
+  ok &= expect(
+      kept_histories(crowded_game).empty() && staged_replacements(crowded_game).empty() &&
+          read_file(crowded_game / store_path / "owner.yaml") == crowded_owner &&
+          read_file(crowded_game / store_path / "index.yaml") == crowded_index &&
+          fs::is_directory(crowded_game / store_path / "sessions/session") &&
+          static_cast<long>(inventoried()) == inventory_limit - 2,
+      "the history is put back exactly as it was, two entries below the limit, and the inventory still refreshes");
+  fill(-8);
+  // Once the game has room the history is kept aside. Here the game is opened
+  // through a link, and the link is pointed at another game while recovery
+  // runs: as soon as the staged store appears, with an inventory scan of this
+  // size still to come. The open that follows recovery goes by path, and so
+  // does the caller afterwards, so it must end instead of returning one game's
+  // store for a path that now names another, or creating a store there.
+  const fs::path other_game = root / "crowded-other";
+  const fs::path game_link = root / "crowded-link";
+  fs::create_directories(other_game / "_hockeymon");
+  fs::create_directory_symlink(crowded_game, game_link);
+  std::atomic<bool> give_up{false};
+  std::thread retarget([&] {
+    try {
+      while (!give_up && staged_replacements(crowded_game).empty())
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      if (give_up)
+        return;
+      fs::create_directory_symlink(other_game, root / "crowded-link-next");
+      fs::rename(root / "crowded-link-next", game_link);
+    } catch (const std::exception&) {
+    }
+  });
+  const auto repointed = OpenOrRecoverStitchingExperimentStore(game_link);
+  give_up = true;
+  retarget.join();
+  const auto crowded_kept = kept_histories(crowded_game);
+  if (!expect(crowded_kept.size() == 1, "the recovery behind the re-pointed link kept the history aside"))
+    return false;
+  ok &= expect(
+      !repointed.ok() && absl::IsAborted(repointed.status()) && crowded_kept.size() == 1 &&
+          repointed.status().message().find("They were kept in " + crowded_kept.front().string()) !=
+              std::string::npos &&
+          repointed.status().message().find("The game was replaced") != std::string::npos &&
+          fs::read_symlink(game_link) == other_game && !fs::exists(other_game / store_path),
+      "a link pointed at another game during recovery ends the open, says what was kept, and creates nothing there");
+  // Nothing has refreshed the inventory since but that open itself.
+  const auto settled = read_file(crowded_game / "_hockeymon/manifest.json");
+  ok &= expect(
+      settled.find("\"_hockeymon/" + crowded_kept.front().filename().string() + "/index.yaml\"") != std::string::npos &&
+          settled.find("\"_hockeymon/stitching-experiments/owner.yaml\"") != std::string::npos &&
+          settled.find("\"_hockeymon/stitching-experiments/index.yaml\"") != std::string::npos &&
+          settled.find("\"_hockeymon/stitching-experiments/sessions\"") != std::string::npos &&
+          settled.find(".stitching-experiments-new-") == std::string::npos,
+      "the recovered game's inventory lists the kept history and the new store, and nothing staged");
+  // Nothing has opened the new store yet, so this is what was published: all
+  // of it, as a strict reader waiting on the lock would have found it.
+  ok &= expect(
+      fs::is_directory(crowded_game / store_path / "sessions") &&
+          YAML::Load(read_file(crowded_game / store_path / "owner.yaml"))["game_directory"].as<std::string>() ==
+              crowded_game.string() &&
+          YAML::Load(read_file(crowded_game / store_path / "index.yaml"))["experiments"].size() == 0 &&
+          staged_replacements(crowded_game).empty(),
+      "the new store is complete when it is published");
+  const auto roomier = OpenOrRecoverStitchingExperimentStore(crowded_game);
+  ok &= expect(
+      roomier.ok() && roomier->notice.empty() && roomier->unusable == crowded_kept &&
+          read_file(crowded_kept.front() / "index.yaml") == crowded_index && fresh_store(roomier->store, crowded_game),
+      "the history kept aside by that recovery is listed, and the game has its new store");
+  return ok;
+}
+
 bool run(const fs::path& root) {
   bool ok = true;
   ok &= manual_match_settings(root / "manual-settings");
@@ -1234,6 +2244,7 @@ bool run(const fs::path& root) {
   ok &= completed_result_removal(root);
   ok &= workflow_references(root);
   ok &= workflow_preview(root);
+  ok &= unusable_history(root);
   return ok;
 }
 

@@ -37,6 +37,17 @@ class Lock final {
   Lock(const Lock&) = delete;
   Lock& operator=(const Lock&) = delete;
   static absl::StatusOr<std::unique_ptr<Lock>> Acquire(const std::filesystem::path& game, bool wait = true);
+  // Whether the open directory `state` is the private state directory this
+  // admission was taken on. Admission is taken by path, and so is whatever a
+  // caller opens afterwards; a caller about to change that state through its
+  // own descriptor uses this to prove a game swapped in at the path in between
+  // is not changed under another game's admission.
+  absl::StatusOr<bool> Guards(int state) const;
+  // Whether the open file `descriptor` is this admission's own lock file under
+  // another name. A caller about to take a second lock while holding this one
+  // must not wait on the file it already has locked: a restored backup can
+  // hard-link identical files, and lock files are all empty.
+  absl::StatusOr<bool> LockedOn(int descriptor) const;
   absl::StatusOr<std::optional<Owner>> Read() const;
   absl::Status Authorize(const std::string& token) const;
   absl::StatusOr<bool> Revoked(const std::string& token) const;

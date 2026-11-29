@@ -682,6 +682,8 @@ struct StitchingExperimentDialog::Impl {
   std::optional<QueueAvailability> observed_queue;
   std::optional<std::array<int64_t, 5>> observed_index;
   std::optional<StitchingExperimentStore> store;
+  // Histories kept aside because they could not be used. Discard never reaches them.
+  QStringList kept_histories;
   QString store_error;
   std::vector<Candidate> candidates;
   std::unique_ptr<QProcess> calibration_process;
@@ -1637,16 +1639,41 @@ struct StitchingExperimentDialog::Impl {
     // or retained calibration data cannot currently be read.
     if (workflow && !owned->isEmpty())
       workflow->attach(*owned);
-    auto opened = OpenStitchingExperimentStore(game_directory.toStdString());
+    // This dialog must always get a working store. A saved history it cannot
+    // use, such as one saved before the game was renamed, is kept aside.
+    auto opened = OpenOrRecoverStitchingExperimentStore(game_directory.toStdString());
     if (!opened.ok()) {
       store_error = QString::fromStdString(opened.status().ToString());
       show_status(store_error, true);
       return;
     }
-    store = *opened;
-    cache_location->setText(
-        "Frame and experiment cache: " + QString::fromStdString(store->directory.string()) +
-        " — retained when this dialog closes.");
+    store = opened->store;
+    const QString store_notice = QString::fromStdString(opened->notice);
+    QString location = "Frame and experiment cache: " + QString::fromStdString(store->directory.string()) +
+        " — retained when this dialog closes.";
+    // The status line is replaced by the next message, sometimes before the
+    // dialog is shown. What happened to the saved history stays on this line
+    // for this open, and every kept copy is listed here on each one.
+    if (!store_notice.isEmpty())
+      location += " " + store_notice;
+    QStringList earlier;
+    kept_histories.clear();
+    for (const auto& path : opened->unusable) {
+      kept_histories.append(QString::fromStdString(path.string()));
+      if (path != opened->kept)
+        earlier.append(kept_histories.back());
+    }
+    if (!earlier.isEmpty())
+      location += (earlier.size() == 1 ? " An earlier history that could not be used is kept in "
+                                       : " Earlier histories that could not be used are kept in ") +
+          earlier.join(", ") + "; nothing deletes " + (earlier.size() == 1 ? "it" : "them") + " automatically.";
+    cache_location->setText(location);
+    if (!store_notice.isEmpty())
+      qWarning().noquote() << "Stitching Experiments:" << store_notice;
+    const auto report_store_notice = qScopeGuard([this, store_notice] {
+      if (!store_notice.isEmpty() && store_error.isEmpty())
+        show_status(store_notice, true);
+    });
     auto catalog = LoadStitchingExperimentStore(*store);
     if (!catalog.ok()) {
       store_error = QString::fromStdString(catalog.status().ToString());
@@ -3180,10 +3207,15 @@ struct StitchingExperimentDialog::Impl {
     const bool retains_workflow_history = std::any_of(candidates.begin(), candidates.end(), [](const Candidate& row) {
       return row.stored && !row.stored->workflow_id.empty();
     });
-    prompt.setInformativeText(
-        retains_workflow_history
-            ? "The main calibration and retained workflow attempts, artifacts and logs are preserved. This removes the experiment catalog and local session files; workflow history remains managed separately."
-            : "The main game's promoted calibration and its saved frame bundle are preserved. This deletion cannot be undone.");
+    QString preserved = retains_workflow_history
+        ? "The main calibration and retained workflow attempts, artifacts and logs are preserved. This removes the experiment catalog and local session files; workflow history remains managed separately."
+        : "The main game's promoted calibration and its saved frame bundle are preserved. This deletion cannot be undone.";
+    // "All" above is the history this dialog shows. What was kept aside is not in it.
+    if (!kept_histories.isEmpty())
+      preserved += kept_histories.size() == 1
+          ? " The earlier history kept beside the cache location is not deleted either."
+          : " The earlier histories kept beside the cache location are not deleted either.";
+    prompt.setInformativeText(preserved);
     auto* discard = prompt.addButton("Discard experiments and cache", QMessageBox::DestructiveRole);
     auto* keep = prompt.addButton("Cancel", QMessageBox::RejectRole);
     discard->setIcon(action_icon(ActionIcon::Delete));
@@ -3219,7 +3251,11 @@ struct StitchingExperimentDialog::Impl {
         batch_started = false;
         results_applied = false;
         restore_persistent_store(initial_settings);
-        show_status("Experiment history and caches deleted. The main calibration is preserved.");
+        show_status(
+            kept_histories.isEmpty()
+                ? "Experiment history and caches deleted. The main calibration is preserved."
+                : "Experiment history and caches deleted. The main calibration is preserved, and so are the kept "
+                  "histories listed with the cache location.");
       }
       update_controls();
       maybe_finish_close();
@@ -4927,9 +4963,12 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   s.status = new QLabel("Choose options and add their combinations to the batch. The main Program remains unchanged.");
   s.status->setObjectName("stitchExperimentStatus");
   s.status->setWordWrap(true);
+  // Both show paths, which are text whatever characters they hold.
+  s.status->setTextFormat(Qt::PlainText);
   s.cache_location = new QLabel();
   s.cache_location->setObjectName("stitchExperimentCacheLocation");
   s.cache_location->setWordWrap(true);
+  s.cache_location->setTextFormat(Qt::PlainText);
   s.cache_location->setTextInteractionFlags(Qt::TextSelectableByMouse);
   s.log = new LogTextEdit();
   s.log->setObjectName("stitchExperimentLog");

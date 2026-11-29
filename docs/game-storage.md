@@ -26,6 +26,7 @@ game/
     calibration-matches/, player-frame-inputs/, rink-mask-input/
     calibration-frame-inspection/, player-frame-inspection/
     stitching-experiments/
+    .stitching-experiments-unusable-<UTC>/
     hstream-ui/, hstream-runtime/
     hstream-job-<run-id>.yaml
     transaction journals, locks, temporary work and publication staging
@@ -90,6 +91,12 @@ claiming ownership of its target. Arbitrary
 root files and original recordings are never inferred to be owned from their
 names. Removed entries disappear on refresh. Directory entries and child files
 are both recorded; apparent file sizes are not deduplicated disk-usage totals.
+`CheckManifest` runs the same scan against the same limits and publishes
+nothing. It is for a caller that changes private state provisionally and has
+to be able to put it back without the inventory ever having described the
+provisional layout. It can list one entry directly under private state under
+the name the caller is about to give it, so that what is checked is what a
+refresh will find after that rename.
 
 Writers serialize read/update/replace through `_hockeymon/.manifest.lock`,
 publish an exclusive temporary file with atomic rename, and fsync the result.

@@ -178,6 +178,20 @@ Lock::~Lock() {
     ::close(directory_);
 }
 
+absl::StatusOr<bool> Lock::Guards(int state) const {
+  struct stat admitted{}, other{};
+  if (::fstat(directory_, &admitted) != 0 || ::fstat(state, &other) != 0)
+    return io("Cannot inspect game admission directory");
+  return admitted.st_dev == other.st_dev && admitted.st_ino == other.st_ino;
+}
+
+absl::StatusOr<bool> Lock::LockedOn(int descriptor) const {
+  struct stat held{}, other{};
+  if (::fstat(descriptor_, &held) != 0 || ::fstat(descriptor, &other) != 0)
+    return io("Cannot inspect game admission lock");
+  return held.st_dev == other.st_dev && held.st_ino == other.st_ino;
+}
+
 absl::StatusOr<std::unique_ptr<Lock>> Lock::Acquire(const std::filesystem::path& game, bool wait) {
   auto status = game_storage::EnsureStateDirectory(game);
   if (!status.ok())
