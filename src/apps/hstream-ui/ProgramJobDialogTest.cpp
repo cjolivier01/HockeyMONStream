@@ -7,6 +7,7 @@
 #include <QtCore/QThread>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
+#include <QtWidgets/QLabel>
 #include <QtWidgets/QPushButton>
 #include <cstdlib>
 #include <iostream>
@@ -54,8 +55,10 @@ root = Path(__file__).parent
 cmd = sys.argv[1]
 with (root/'calls').open('a') as log: print(cmd,file=log)
 if cmd == 'program-options':
+    if (root/'busy').exists():
+        print(json.dumps({'error':'This recording has an active job'}),file=sys.stderr);sys.exit(2)
     if (root/'missing').exists():
-        print(json.dumps({'error':'Set up your computers'}),file=sys.stderr);sys.exit(2)
+        print(json.dumps({'error':'Set up your computers','setup_required':True}),file=sys.stderr);sys.exit(2)
     print(json.dumps({'profiles':[{'id':'gpu','label':'Arena GPUs','seconds':1800,'watch':True}]}))
 elif cmd == 'program-submit':
     value=json.loads(Path(sys.argv[sys.argv.index('--request')+1]).read_text())
@@ -63,7 +66,10 @@ elif cmd == 'program-submit':
     print(json.dumps({'workflow_id':value['id'],'epoch':1,'nodes':[{'state':'queued'}]}))
 elif cmd == 'program-status':
     value=json.loads((root/'submission').read_text())
-    print(json.dumps({'workflow_id':value['id'],'epoch':1,'nodes':[{'state':'succeeded'}],'owner_released':True}))
+    if (root/'archived').exists():
+        print(json.dumps({'workflow_id':value['id'],'archived':True}))
+    else:
+        print(json.dumps({'workflow_id':value['id'],'epoch':1,'nodes':[{'state':'queued'}]}))
 else:
     print('{}')
 )PY");
@@ -108,14 +114,35 @@ else:
   {
     ProgramJobDialog dialog(ProgramJobDialog::Action::Status, game, launcher, settings, false, true, {}, nullptr);
     dialog.show();
-    waitFor([&] {
-      QFile calls(temp.filePath("calls"));
-      return calls.open(QIODevice::ReadOnly) && calls.readAll().contains("program-status");
-    });
+    auto* cancel = dialog.findChild<QPushButton*>("cancelProgramJob");
+    waitFor([&] { return cancel && cancel->isVisible(); });
+    write(temp.filePath("archived"), "1");
+    waitFor([&] { return !cancel->isVisible(); });
+    QFile calls(temp.filePath("calls"));
+    check(calls.open(QIODevice::ReadOnly), "Could not read monitor calls");
+    const auto count = calls.readAll().count("program-status");
+    QElapsedTimer elapsed;
+    elapsed.start();
+    waitFor([&] { return elapsed.elapsed() > 350; });
+    calls.seek(0);
+    check(calls.readAll().count("program-status") == count, "The archived monitor kept polling");
   }
   QFile calls(temp.filePath("calls"));
   check(
       calls.open(QIODevice::ReadOnly) && !calls.readAll().contains("cancel"), "Closing the monitor cancelled the job");
+  write(temp.filePath("busy"), "1");
+  {
+    ProgramJobDialog busy(ProgramJobDialog::Action::Submit, game, launcher, settings, false, false, {}, nullptr);
+    busy.show();
+    waitFor([&] {
+      for (auto* label : busy.findChildren<QLabel*>())
+        if (label->text() == "This recording has an active job")
+          return true;
+      return false;
+    });
+    check(!busy.findChild<QDialog*>("workflowSetupDialog"), "A recording error opened cluster setup");
+  }
+  QFile::remove(temp.filePath("busy"));
   write(temp.filePath("missing"), "1");
   ProgramJobDialog first(ProgramJobDialog::Action::Submit, game, launcher, settings, false, false, {}, nullptr);
   first.show();

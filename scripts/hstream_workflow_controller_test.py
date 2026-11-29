@@ -242,8 +242,13 @@ class ControllerTest(unittest.TestCase):
             "settings_sha256": hashlib.sha256(b"game: {}\n").hexdigest(),
         }
         stale = str(uuid4())
-        stale_entry = {"kind": "program-render", "submitted_ns": 1, "game": str(self.game),
-                       "directory": str(state / "workflows" / stale), "plan_digest": "a" * 64}
+        stale_entry = {
+            "kind": "program-render",
+            "submitted_ns": 1,
+            "game": str(self.game),
+            "directory": str(state / "workflows" / stale),
+            "plan_digest": "a" * 64,
+        }
         registry = self.controller.registry
         with registry.lock():
             ledger = registry.read()
@@ -271,8 +276,26 @@ class ControllerTest(unittest.TestCase):
             self.assertEqual(inputs["output_work_dir"], request["output_work_dir"])
             self.assertEqual(read_json(registry.history_path(stale)), stale_entry)
             self.assertNotIn(stale, registry.read()["workflows"])
-            with self.assertRaisesRegex(WorkflowError, "was archived"):
-                program.status(self.controller, self.game, stale)
+            self.assertEqual(
+                program.status(self.controller, self.game, stale),
+                {"archived": True, "workflow_id": stale},
+            )
+            # A newer released job must not hide this older, active workflow.
+            newer = str(uuid4())
+            directory = state / "workflows" / newer
+            directory.mkdir(mode=0o700)
+            write_json(
+                directory / "owner.json", {"workflow_id": newer, "released": True}
+            )
+            with registry.lock():
+                ledger = registry.read()
+                ledger["workflows"][newer] = {
+                    **stale_entry,
+                    "directory": str(directory),
+                    "submitted_ns": ledger["workflows"][request["id"]]["submitted_ns"]
+                    + 1,
+                }
+                registry.write(ledger)
             self.assertEqual(result["workflow_id"], request["id"])
             self.assertEqual(
                 program.status(Controller(self.registry), self.game, None), result
@@ -314,9 +337,82 @@ class ControllerTest(unittest.TestCase):
         with self.assertRaisesRegex(WorkflowError, "was archived"):
             self.controller.tick(workflow)
         with self.assertRaisesRegex(WorkflowError, "unregistered"):
-            registry.reserve(workflow, "test", str(uuid4()), "cpu", self.profile, "a" * 64)
+            registry.reserve(
+                workflow, "test", str(uuid4()), "cpu", self.profile, "a" * 64
+            )
         self.assertFalse((self.game / "_hockeymon/test-owner.json").exists())
         self.assertEqual(registry.read()["reservations"], {})
+
+    def test_setup_classifies_an_unrunnable_deferred_job_as_history(self):
+        from hstream_workflow import setup_execution
+
+        registry = self.controller.registry
+        workflow = self.plan["workflow_id"]
+        self.controller.register(self.plan, self.game, defer_admission=True)
+        directory, _ = registry.lookup(workflow)
+        with self.assertRaisesRegex(WorkflowError, workflow):
+            setup_execution.idle(self.registry)
+        for name in ("state.json", "plan.json", "owner.json"):
+            path = directory / name
+            moved = directory / ("saved-" + name)
+            path.rename(moved)
+            self.assertEqual(setup_execution.idle(self.registry), [workflow])
+            moved.rename(path)
+
+    def test_archiving_cannot_cross_a_native_acquire_or_an_old_lookup(self):
+        from hstream_workflow import setup_execution
+
+        registry, plan = self.controller.registry, self.plan
+        workflow = plan["workflow_id"]
+        self.controller.register(plan, self.game, defer_admission=True)
+        directory, _ = registry.lookup(workflow)
+        offline = self.root / "offline"
+        (self.game / "hold-acquire").touch()
+        errors = []
+
+        def tick():
+            try:
+                self.controller.tick(workflow)
+            except Exception as error:
+                errors.append(error)
+
+        thread = threading.Thread(target=tick)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 5
+            while not (self.game / "acquire-ready").exists():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            directory.rename(offline)
+            with registry.lock():
+                missing = setup_execution.idle(self.registry)
+                self.assertEqual(missing, [workflow])
+                with self.assertRaisesRegex(
+                    ValueError, "ownership change is in progress"
+                ):
+                    registry.archive_missing(missing)
+                self.assertIn(workflow, registry.read()["workflows"])
+                self.assertFalse(registry.history_path(workflow).exists())
+            offline.rename(directory)
+        finally:
+            if offline.exists():
+                offline.rename(directory)
+            (self.game / "release-acquire").touch()
+            thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertFalse(errors, errors)
+        self.wait(workflow)
+        directory.rename(offline)
+        with registry.lock():
+            registry.archive_missing([workflow])
+        offline.rename(directory)
+        owner = read_json(directory / "owner.json")
+        owner.update(acquired=False, bound=False, released=False)
+        write_json(directory / "owner.json", owner)
+        with self.assertRaisesRegex(WorkflowError, "no longer scheduled"), patch.object(
+            self.controller, "_native", side_effect=AssertionError("Archived acquire")
+        ):
+            self.controller._ensure_owner(directory, plan)
 
     def test_parallel_children_finish_after_controller_recreation(self):
         for stage in self.plan["stages"]:
@@ -350,8 +446,7 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(status["workflow_id"], self.plan["workflow_id"])
         self.assertFalse(status["owner_released"])
         self.assertTrue(all(not node["attempts"] for node in status["nodes"]))
-        directory, entry = self.controller.registry.lookup(self.plan["workflow_id"])
-        self.assertIs(entry["ownership_pending"], True)
+        directory, _ = self.controller.registry.lookup(self.plan["workflow_id"])
         self.assertEqual(read_json(directory / "plan.json"), self.plan)
         self.assertFalse(read_json(directory / "owner.json")["acquired"])
         self.assertFalse((self.game / "acquire-ready").exists())
@@ -369,35 +464,7 @@ class ControllerTest(unittest.TestCase):
         (self.game / "release-acquire").touch()
         self.controller = Controller(self.registry)
         self.assertEqual(self.wait()["state"], "succeeded")
-        self.assertIs(
-            self.controller.registry.lookup(self.plan["workflow_id"])[1][
-                "ownership_pending"
-            ],
-            False,
-        )
         self.assertFalse((self.game / "_hockeymon/test-owner.json").exists())
-
-    def test_upgrade_indexes_old_ownership_on_reattach_and_tick(self):
-        registry = self.controller.registry
-        workflow = self.plan["workflow_id"]
-        self.controller.register(self.plan, self.game)
-
-        def legacy():
-            with registry.lock():
-                ledger = registry.read()
-                del ledger["workflows"][workflow]["ownership_pending"]
-                registry.write(ledger)
-
-        legacy()
-        self.controller.register(self.plan, self.game, defer_admission=True)
-        self.assertIs(registry.lookup(workflow)[1]["ownership_pending"], True)
-        legacy()
-        self.controller.tick(workflow)
-        self.assertIs(registry.lookup(workflow)[1]["ownership_pending"], True)
-        self.wait()
-        legacy()
-        self.controller.tick(workflow)
-        self.assertIs(registry.lookup(workflow)[1]["ownership_pending"], False)
 
     def test_deferred_submission_cancelled_before_admission_never_claims_game(self):
         self.controller.register(self.plan, self.game, defer_admission=True)
@@ -781,11 +848,8 @@ finally:
         retained = result["nodes"][1]["result"]
         registry = self.controller.registry
         workflow = self.plan["workflow_id"]
-        self.assertIs(registry.lookup(workflow)[1]["ownership_pending"], False)
         self.controller.retry(workflow, ["a"])
-        self.assertIs(registry.lookup(workflow)[1]["ownership_pending"], True)
         result = self.wait()
-        self.assertIs(registry.lookup(workflow)[1]["ownership_pending"], False)
         self.assertEqual(result["nodes"][1]["result"], retained)
         self.assertEqual(len(result["nodes"][0]["attempts"]), 2)
         events = self.controller.events(self.plan["workflow_id"], "a")["events"]

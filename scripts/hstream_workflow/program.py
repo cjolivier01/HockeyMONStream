@@ -7,41 +7,51 @@ from .files import file_digest, read_json
 from .profiles import validate_game
 from .schema import require, uuid_value
 from .setup import inspect_registry
+from .state import indexed_owner
+
+
+class SetupRequired(ValueError):
+    """A Program pool must be configured before submitting this recording."""
 
 
 def latest(controller, game, ledger, *, retire_missing=False):
     """Find the newest available Program run while holding the registry lock."""
-    from .setup_execution import idle
-
     jobs = sorted(
-        ((entry["submitted_ns"], key, entry)
-         for key, entry in ledger["workflows"].items()
-         if entry.get("kind") == "program-render" and entry["game"] == str(game)),
+        (
+            (entry["submitted_ns"], key, entry)
+            for key, entry in ledger["workflows"].items()
+            if entry.get("kind") == "program-render" and entry["game"] == str(game)
+        ),
         reverse=True,
     )
     missing = []
-    current_owner = None
-    claim_checked = False
     selected = (None, None)
     for _, key, entry in jobs:
-        try:
-            owner = read_json(Path(entry["directory"]) / "owner.json")
-        except FileNotFoundError:
-            if not claim_checked:
-                if (game / "_hockeymon/game-operation.yaml").exists():
-                    current_owner = controller._native(controller.registry.root, "inspect", {"game": str(game)})["owner"]
-                claim_checked = True
+        owner = indexed_owner(key, entry)
+        if owner is None:
+            missing.append(key)
+        elif not owner["released"]:
+            selected = key, owner
+            break
+        elif selected[0] is None:
+            selected = key, owner
+    if missing:
+        unavailable = set(missing)
+        require(
+            not any(
+                row["workflow_id"] in unavailable
+                for row in ledger["reservations"].values()
+            ),
+            "A Program job for this recording still has reserved capacity. Wait for cleanup.",
+        )
+        if (game / "_hockeymon/game-operation.yaml").exists():
+            current = controller._native(
+                controller.registry.root, "inspect", {"game": str(game)}
+            )["owner"]
             require(
-                current_owner is None or current_owner["id"] != key,
-                f"This recording still belongs to Program job {key}. Use Review ownership for this recording.",
+                current is None or current["id"] not in unavailable,
+                "A Program job still owns this recording. Use Review ownership for this recording.",
             )
-            if idle(controller.registry.root, workflow=key, ledger=ledger):
-                missing.append(key)
-                continue
-            # The recording came back while it was being checked.
-            owner = read_json(Path(entry["directory"]) / "owner.json")
-        selected = key, owner
-        break
     if retire_missing:
         controller.registry.archive_missing(missing, ledger)
     return selected
@@ -65,10 +75,10 @@ def options(controller, game):
         if profile["executor"] == "slurm"
         and "program-render" in profile["capabilities"]
     ]
-    require(
-        choices,
-        "Prepare your computers with the updated HStream installation to enable Program jobs.",
-    )
+    if not choices:
+        raise SetupRequired(
+            "Prepare your computers with the updated HStream installation to enable Program jobs."
+        )
     with controller.registry.lock():
         previous, owner = latest(controller, game, controller.registry.read())
     active = controller.status(previous) if owner and not owner["released"] else {}
@@ -152,8 +162,16 @@ def status(controller, game, workflow):
         uuid_value(workflow, "Program job ID")
         with controller.registry.lock():
             if workflow not in controller.registry.read()["workflows"]:
-                controller.registry.require_available(workflow)
-                return {"absent": True}
+                try:
+                    archived = read_json(controller.registry.history_path(workflow))
+                except FileNotFoundError:
+                    return {"absent": True}
+                require(
+                    archived["game"] == str(game)
+                    and archived.get("kind") == "program-render",
+                    "Wrong Program job",
+                )
+                return {"archived": True, "workflow_id": workflow}
     directory, entry = controller.registry.lookup(workflow)
     require(
         entry["game"] == str(game) and entry.get("kind") == "program-render",

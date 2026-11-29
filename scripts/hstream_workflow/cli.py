@@ -13,7 +13,7 @@ from .dispatch import dispatch
 from .files import private_directory, read_json, sync_directory, write_json
 from .schema import WorkflowError, digest, require, uuid_value, validate_plan
 from .state import Registry
-
+from .program import SetupRequired
 
 def export_plan(registry, plan_path, output):
     controller = Controller(registry)
@@ -119,6 +119,7 @@ def parser():
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     args = parser().parse_args(argv)
+    checking_config = args.command == "program-options"
     try:
         if args.command == "setup":
             from .setup import handle_request
@@ -136,6 +137,7 @@ def main(argv=None):
             serve(args.registry, args.once)
             return 0
         controller = Controller(args.registry)
+        checking_config = False
         if args.command.startswith("program-"):
             from . import program
 
@@ -207,6 +209,10 @@ def main(argv=None):
         return 2
     except (OSError, WorkflowError, ValueError) as exc:
         response = {"error": str(exc)[:8192]}
+        if isinstance(exc, SetupRequired) or (
+            checking_config and isinstance(exc, (WorkflowError, FileNotFoundError))
+        ):
+            response["setup_required"] = True
         if args.command == "setup":
             from .setup import readable_error
 
@@ -220,7 +226,10 @@ def main(argv=None):
                 )
                 registry = Registry(args.registry)
                 with registry.lock():
-                    if workflow_id not in registry.read()["workflows"]:
+                    if (
+                        workflow_id not in registry.read()["workflows"]
+                        and not registry.history_path(workflow_id).exists()
+                    ):
                         response.update(submission="rejected", workflow_id=workflow_id)
             except (KeyError, OSError, ValueError):
                 pass  # An unreadable registry cannot prove non-acceptance.

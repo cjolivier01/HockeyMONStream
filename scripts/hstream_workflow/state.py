@@ -1,10 +1,65 @@
 """Private workflow registry, atomic state and shared capacity reservations."""
 
 import os
+import stat
+from contextlib import contextmanager
 from pathlib import Path
 
 from .files import locked, private_directory, read_json, write_json
 from .schema import digest, require, uuid_value
+
+
+def indexed_owner(workflow, entry):
+    """Return the owner of a reachable run, or None if its execution files are gone."""
+    from .graph import STATES
+
+    directory = Path(entry["directory"])
+    missing = (FileNotFoundError, NotADirectoryError)
+    try:
+        owner = read_json(directory / "owner.json")
+    except missing:
+        owner = None
+    if owner is not None:
+        require(
+            owner["workflow_id"] == workflow and type(owner["released"]) is bool,
+            "Invalid workflow ownership journal",
+        )
+        if owner["released"]:
+            try:
+                for name in ("state.json", "plan.json"):
+                    require(
+                        stat.S_ISREG((directory / name).lstat().st_mode),
+                        "Invalid workflow history file",
+                    )
+            except missing:
+                return None
+            return owner
+    try:
+        state = read_json(directory / "state.json")
+    except missing:
+        return None
+    require(
+        state.get("workflow_id") == workflow
+        and state.get("plan_digest") == entry["plan_digest"]
+        and isinstance(state.get("nodes"), dict)
+        and state["nodes"]
+        and all(
+            isinstance(node, dict) and node.get("state") in STATES
+            for node in state["nodes"].values()
+        ),
+        f"Invalid saved state for workflow {workflow}",
+    )
+    if owner is None:
+        return None
+    try:
+        plan = read_json(directory / "plan.json")
+    except missing:
+        return None
+    require(
+        plan.get("workflow_id") == workflow and digest(plan) == entry["plan_digest"],
+        f"Invalid saved plan for workflow {workflow}",
+    )
+    return owner
 
 
 class Registry:
@@ -39,7 +94,25 @@ class Registry:
         write_json(self.root / "registry.json", value)
 
     def history_path(self, workflow_id):
-        return self.root / ("unavailable-" + uuid_value(workflow_id, "workflow ID") + ".json")
+        return self.root / (
+            "unavailable-" + uuid_value(workflow_id, "workflow ID") + ".json"
+        )
+
+    def admission_lock(self, workflow_id, *, blocking=True):
+        path = self.root / (
+            "admission-" + uuid_value(workflow_id, "workflow ID") + ".lock"
+        )
+        return locked(path, blocking=blocking)
+
+    @contextmanager
+    def admission(self, workflow):
+        with self.admission_lock(workflow) as gate:
+            with self.lock():
+                require(
+                    workflow in self.read()["workflows"],
+                    "This workflow is no longer scheduled.",
+                )
+            yield gate
 
     def archive_missing(self, workflows, ledger=None):
         """Call under the registry lock. Preserve each reference before retiring it."""
@@ -49,13 +122,27 @@ class Registry:
             ledger = self.read()
         for workflow in workflows:
             require(
-                not any(row["workflow_id"] == workflow for row in ledger["reservations"].values()),
+                not any(
+                    row["workflow_id"] == workflow
+                    for row in ledger["reservations"].values()
+                ),
                 "A workflow with reserved capacity cannot be archived",
             )
-            entry = ledger["workflows"].pop(workflow)
-            # The active row remains authoritative if interrupted before the final
-            # atomic write. Repeating the operation preserves its current contents.
-            write_json(self.history_path(workflow), entry)
+            try:
+                with self.admission_lock(workflow, blocking=False):
+                    entry = ledger["workflows"][workflow]
+                    require(
+                        indexed_owner(workflow, entry) is None,
+                        "The workflow history became available. Try again.",
+                    )
+                    # A durable copy precedes the atomic removal from the scheduler.
+                    # The active entry takes precedence after an interrupted write.
+                    write_json(self.history_path(workflow), entry)
+                    del ledger["workflows"][workflow]
+            except BlockingIOError as error:
+                raise ValueError(
+                    "A recording ownership change is in progress. Try again when it finishes."
+                ) from error
         self.write(ledger)
 
     def require_available(self, workflow_id):

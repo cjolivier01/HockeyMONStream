@@ -244,6 +244,8 @@ void ProgramJobDialog::loadOptions(bool recover, bool resume) {
   call({"program-options", "--game-dir", game_}, [this, recover, resume](QJsonObject value, QString error) {
     if (!error.isEmpty()) {
       message_->setText(error);
+      if (!value.value("setup_required").toBool())
+        return;
       if (recover && !game_registry_ && registry_ != suggested_ && QFileInfo::exists(suggested_ + "/config.json")) {
         const auto original = registry_;
         registry_ = suggested_;
@@ -385,6 +387,23 @@ void ProgramJobDialog::refresh() {
   call(args, [this](QJsonObject value, QString error) {
     if (!error.isEmpty()) {
       message_->setText(error);
+      return;
+    }
+    if (value.value("archived").toBool()) {
+      poll_.stop();
+      stopWatching();
+      endpoint_ = {};
+      workflow_.clear();
+      watch_->hide();
+      cancel_->hide();
+      settings_button_->setEnabled(true);
+      message_->setText("This job was archived because its recording history was unavailable.");
+      if (action_ == Action::Submit) {
+        computers_->show();
+        preview_->show();
+        submit_->show();
+        loadOptions(false);
+      }
       return;
     }
     if (value.value("absent").toBool()) {

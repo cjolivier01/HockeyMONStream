@@ -728,11 +728,19 @@ print('{"ready":true}')
 
         stale = str(uuid4())
         game = self.root / "recordings/missing"
-        entry = {"game": str(game), "directory": str(game / "_hockeymon/workflows" / stale),
-                 "plan_digest": "a" * 64}
-        write_json(self.registry / "registry.json", {
-            "schema": 1, "workflows": {stale: entry}, "reservations": {},
-        })
+        entry = {
+            "game": str(game),
+            "directory": str(game / "_hockeymon/workflows" / stale),
+            "plan_digest": "a" * 64,
+        }
+        write_json(
+            self.registry / "registry.json",
+            {
+                "schema": 1,
+                "workflows": {stale: entry},
+                "reservations": {},
+            },
+        )
 
         def check(root, *args):
             return ["stubby"] if Path(root) == self.registry else []
@@ -743,7 +751,9 @@ print('{"ready":true}')
         self.assertEqual(moved, repeated)
         self.assertEqual(moved["registry"], request["shared_registry"])
         self.assertIn("Created shared settings", message)
-        self.assertEqual(read_json(self.registry / ("unavailable-" + stale + ".json")), entry)
+        self.assertEqual(
+            read_json(self.registry / ("unavailable-" + stale + ".json")), entry
+        )
         self.assertEqual(read_json(self.registry / "registry.json")["workflows"], {})
         self.assertFalse(game.exists())
         self.assertEqual(setup.SetupStore(self.registry).read()["draft"], self.draft)
@@ -854,7 +864,9 @@ print('{"ready":true}')
         claim = game / "_hockeymon/game-operation.yaml"
         claim.parent.mkdir()
         claim.write_text("retained")
-        with patch.object(Controller, "_native", side_effect=AssertionError("No game operation")):
+        with patch.object(
+            Controller, "_native", side_effect=AssertionError("No game operation")
+        ):
             self.assertEqual(execution.idle(self.registry), [workflow])
         self.assertEqual(claim.read_text(), "retained")
         claim.unlink()
@@ -865,7 +877,9 @@ print('{"ready":true}')
             "nodes": {"render": {"state": "ready"}},
         }
         write_json(directory / "state.json", state)
-        with self.assertRaisesRegex(WorkflowError, "old-game"):
+        self.assertEqual(execution.idle(self.registry), [workflow])
+        write_json(directory / "state.json", {**state, "nodes": {}})
+        with self.assertRaisesRegex(WorkflowError, "Invalid saved state"):
             execution.idle(self.registry)
         state["nodes"]["render"]["state"] = "succeeded"
         write_json(directory / "state.json", state)
@@ -883,7 +897,7 @@ print('{"ready":true}')
             execution.idle(self.registry)
         self.assertEqual(read_json(path), ledger)
 
-    def test_setup_recognizes_a_successful_renamed_legacy_recording(self):
+    def test_setup_leaves_renamed_recordings_and_their_claims_in_place(self):
         self.save()
         workflow = str(uuid4())
         original = self.root / "recordings/old-spelling"
@@ -908,12 +922,10 @@ print('{"ready":true}')
         write_json(directory / "owner.json", owner)
         write_json(directory / "state.json", state)
         write_json(directory / "plan.json", plan)
-        with self.assertRaisesRegex(WorkflowError, workflow):
-            execution.idle(self.registry)
-        # Recreating the old name must not conceal the active moved run.
+        self.assertEqual(execution.idle(self.registry), [workflow])
+        # An empty replacement directory cannot reactivate the relocated run.
         original.mkdir()
-        with self.assertRaisesRegex(WorkflowError, workflow):
-            execution.idle(self.registry)
+        self.assertEqual(execution.idle(self.registry), [workflow])
         archive = self.root / "recordings/archive"
         archive.mkdir()
         recording = directory.parents[2]

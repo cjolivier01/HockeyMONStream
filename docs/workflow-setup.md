@@ -96,9 +96,9 @@ cleanup, and the destination still needs its own successful tests and activation
 Cluster setup uses the selected recording for its sample. When cluster settings
 change, open reservations and unfinished workflows still protect running and
 queued work. An old registry entry whose recording history disappeared does
-not require restoring the recording or choosing another settings folder. Setup
-can recognize a renamed sibling with an unfinished workflow. When only a stale
-reference remains, applying settings saves the reference as
+not require restoring the recording or choosing another settings folder. Setup uses the registered location and does not search other recordings. When a
+workflow can no longer run because its history is unavailable, applying settings
+saves the reference as
 `unavailable-<workflow-id>.json` in the same registry and takes it off the
 controller's schedule. Restoring the old folder later cannot restart the job.
 The recording, its ownership claim and any outputs stay in place. If that

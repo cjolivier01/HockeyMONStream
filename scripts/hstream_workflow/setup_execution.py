@@ -902,99 +902,27 @@ def current_revision(root):
     )
 
 
-def sibling_workflows(parent, roots, workflows):
-    """Index only registered IDs, one recording level below an approved parent."""
+def idle(root):
+    """Return references that cannot execute. Call under the registry lock before retiring them."""
 
-    result = {}
-    if parent != parent.resolve() or not any(
-        parent.is_relative_to(Path(root)) for root in roots
-    ):
-        return result
-    inaccessible = (FileNotFoundError, NotADirectoryError, PermissionError)
-    try:
-        siblings = os.scandir(parent)
-    except inaccessible:
-        return result
-    with siblings:
-        for sibling in siblings:
-            try:
-                if not sibling.is_dir(follow_symlinks=False):
-                    continue
-                runs = Path(sibling.path) / "_hockeymon/workflows"
-                if runs.parent.is_symlink() or runs.is_symlink():
-                    continue
-                with os.scandir(runs) as entries:
-                    for item in entries:
-                        if item.name in workflows:
-                            result.setdefault(item.name, []).append(Path(item.path))
-            except inaccessible:
-                continue
-    return result
+    from .state import Registry, indexed_owner
 
-
-def idle(root, *, workflow=None, ledger=None):
-    """Check for live work. Return missing histories to retire under the registry lock."""
-    from .graph import TERMINAL
-    from .state import Registry
-
-    if ledger is None:
-        ledger = Registry(root).read()
-    workflows = ledger["workflows"]
-    reservations = ledger["reservations"].values()
-    if workflow is not None:
-        workflows = {workflow: workflows[workflow]}
-        reservations = [row for row in reservations if row["workflow_id"] == workflow]
+    ledger = Registry(root).read()
     require(
-        not reservations,
+        not ledger["reservations"],
         "Wait for running experiments and cleanup before applying cluster changes",
     )
     missing = []
-    siblings = {}
-    roots = None
-
-    for workflow, entry in workflows.items():
-        game = Path(entry["game"])
-        directory = Path(entry["directory"])
-        busy = f"Workflow {workflow} still owns or is waiting for {game.name}. Finish or stop it before applying cluster changes."
-        try:
-            owner = read_json(directory / "owner.json")
-        except FileNotFoundError:
-            pass
+    for workflow, entry in ledger["workflows"].items():
+        owner = indexed_owner(workflow, entry)
+        if owner is None:
+            missing.append(workflow)
         else:
-            require(owner["released"] is True, busy)
-            continue
-
-        candidates = {directory}
-        if entry.get("ownership_pending") is not False:
-            if roots is None:
-                config = root / "config.json"
-                roots = (
-                    read_json(config)["allowed_game_roots"]
-                    if config.exists()
-                    else (SetupStore(root).read()["draft"] or {}).get("game_roots", [])
-                )
-            if game.parent not in siblings:
-                siblings[game.parent] = sibling_workflows(game.parent, roots, workflows)
-            candidates.update(siblings[game.parent].get(workflow, []))
-        for candidate in candidates:
-            if candidate != directory:
-                try:
-                    owner = read_json(candidate / "owner.json")
-                except FileNotFoundError:
-                    pass
-                else:
-                    require(owner["workflow_id"] == workflow and owner["released"] is True, busy)
-            try:
-                state = read_json(candidate / "state.json")
-            except FileNotFoundError:
-                continue
             require(
-                state["workflow_id"] == workflow
-                and state["plan_digest"] == entry["plan_digest"]
-                and all(node["state"] in TERMINAL for node in state["nodes"].values()),
-                busy,
+                owner["released"],
+                f"Workflow {workflow} still owns or is waiting for {Path(entry['game']).name}. "
+                "Finish or stop it before applying cluster changes.",
             )
-        missing.append(workflow)
     return missing
 
 

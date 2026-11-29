@@ -73,7 +73,8 @@ class Controller:
         payload,
         *,
         runtime_checked=False,
-        control_descriptor=None
+        control_descriptor=None,
+        admission_descriptor=None,
     ):
         helper = self.config["profiles"][self.config["admission_profile"]]
         if not runtime_checked:
@@ -94,7 +95,11 @@ class Controller:
                 capture_output=True,
                 # Keep the publication/admission barrier alive in the native
                 # helper if the controller dies before its response arrives.
-                pass_fds=() if control_descriptor is None else (control_descriptor,),
+                pass_fds=tuple(
+                    fd
+                    for fd in (control_descriptor, admission_descriptor)
+                    if fd is not None
+                ),
                 timeout=self.defaults["command_timeout_seconds"],
                 check=False,
             )
@@ -202,7 +207,6 @@ class Controller:
                     and existing["plan_digest"] == digest(plan),
                     "Workflow UUID was already used for another plan",
                 )
-                self._index_owner(ledger, existing, read_json(directory / "owner.json"))
             else:
                 self.registry.require_available(workflow_id)
                 if plan["kind"] == "program-render":
@@ -258,7 +262,6 @@ class Controller:
                     "game": str(game),
                     "plan_digest": digest(plan),
                     "user": os.getuid(),
-                    "ownership_pending": True,
                     **(
                         {"kind": "program-render", "submitted_ns": time.time_ns()}
                         if plan["kind"] == "program-render"
@@ -271,43 +274,26 @@ class Controller:
         # verification or a service tick holding the reconciliation lock.
         if not defer_admission:
             with locked(directory / "controller.lock"):
-                self._ensure_owner(directory, plan, indexed_pending=existing["ownership_pending"] if existing else True)
+                self._ensure_owner(directory, plan)
         return self.status(workflow_id)
 
-    def _index_owner(self, ledger, entry, owner):
-        require(type(owner["released"]) is bool, "Invalid workflow ownership journal")
-        pending = not owner["released"]
-        if entry.get("ownership_pending") is not pending:
-            entry["ownership_pending"] = pending
-            self.registry.write(ledger)
-
-    def _write_owner_transition(self, directory, owner):
-        # Publish admission intent first and proven release last. A crash
-        # between the two files can only leave a conservative pending marker.
-        with self.registry.lock():
-            ledger = self.registry.read()
-            entry = ledger["workflows"][owner["workflow_id"]]
-            if not owner["released"]:
-                self._index_owner(ledger, entry, owner)
-            write_json(directory / "owner.json", owner)
-            if owner["released"]:
-                self._index_owner(ledger, entry, owner)
-
     def _ensure_owner(
-        self, directory, plan, control_descriptor=None, *, indexed_pending=True
+        self, directory, plan, control_descriptor=None, *, admission_descriptor=None
     ):
         if control_descriptor is None:
             with locked(directory / "control-intent.lock") as descriptor:
-                return self._ensure_owner(
-                    directory, plan, descriptor, indexed_pending=indexed_pending
-                )
+                return self._ensure_owner(directory, plan, descriptor)
         owner = read_json(directory / "owner.json")
-        if indexed_pending is not (not owner["released"]):
-            # Backfill pre-upgrade admissions, or finish an interrupted release.
-            with self.registry.lock():
-                ledger = self.registry.read()
-                self._index_owner(
-                    ledger, ledger["workflows"][plan["workflow_id"]], owner
+        if (
+            not owner["released"]
+            and not (owner["acquired"] and owner["bound"])
+            and admission_descriptor is None
+        ):
+            # The native helper inherits the stable registry gate even if the
+            # recording moves or the controller dies before receiving its reply.
+            with self.registry.admission(plan["workflow_id"]) as gate:
+                return self._ensure_owner(
+                    directory, plan, control_descriptor, admission_descriptor=gate
                 )
         if owner["released"]:
             return owner
@@ -329,18 +315,23 @@ class Controller:
                 "inspect",
                 {"game": owner["game"]},
                 control_descriptor=control_descriptor,
+                admission_descriptor=admission_descriptor,
             ).get("owner")
             if current is None or current.get("token") != owner["token"]:
                 self._save(directory, plan, graph.cancel(plan, state))
                 owner["released"] = True
-                self._write_owner_transition(directory, owner)
+                write_json(directory / "owner.json", owner)
                 return owner
             owner.update(acquired=True, record=current)
             write_json(directory / "owner.json", owner)
         if not owner["acquired"]:
             try:
                 response = self._native(
-                    directory, "acquire", payload, control_descriptor=control_descriptor
+                    directory,
+                    "acquire",
+                    payload,
+                    control_descriptor=control_descriptor,
+                    admission_descriptor=admission_descriptor,
                 )
             except NativeControlError as exc:
                 if exc.code == "conflict":
@@ -349,7 +340,7 @@ class Controller:
                     state = graph.cancel(plan, read_json(directory / "state.json"))
                     self._save(directory, plan, state)
                     owner.update(released=True, rejection=str(exc))
-                    self._write_owner_transition(directory, owner)
+                    write_json(directory / "owner.json", owner)
                 raise
             require(
                 isinstance(response.get("owner"), dict)
@@ -373,6 +364,7 @@ class Controller:
                 "bind",
                 {**payload, "workflow_id": plan["workflow_id"], "catalog_keys": keys},
                 control_descriptor=control_descriptor,
+                admission_descriptor=admission_descriptor,
             )
             owner["bound"] = True
             write_json(directory / "owner.json", owner)
@@ -549,9 +541,11 @@ class Controller:
 
     def retry(self, workflow_id, stages, expected_epoch=None, candidate_ids=None):
         directory, _ = self.registry.lookup(workflow_id)
-        with locked(directory / "controller.lock"), locked(
-            directory / "control-intent.lock"
-        ) as descriptor:
+        with (
+            locked(directory / "controller.lock"),
+            locked(directory / "control-intent.lock") as descriptor,
+            self.registry.admission(workflow_id) as gate,
+        ):
             plan = read_json(directory / "plan.json")
             previous = read_json(directory / "state.json")
             require(
@@ -568,9 +562,9 @@ class Controller:
                 acquired=False, released=False, bound=False, token=str(uuid4())
             )
             owner.pop("rejection", None)
-            self._write_owner_transition(directory, owner)
+            write_json(directory / "owner.json", owner)
             self._save(directory, plan, state)
-            self._ensure_owner(directory, plan, descriptor)
+            self._ensure_owner(directory, plan, descriptor, admission_descriptor=gate)
         return self.status(workflow_id)
 
     def _request_cancellations(self, directory, state, scheduler=True):
@@ -1268,15 +1262,13 @@ class Controller:
                 )
 
     def tick(self, workflow_id):
-        directory, entry = self.registry.lookup(workflow_id)
+        directory, _ = self.registry.lookup(workflow_id)
         try:
             with locked(directory / "controller.lock", blocking=False):
                 plan = validate_plan(read_json(directory / "plan.json"))
                 state = graph.refresh(plan, read_json(directory / "state.json"))
                 self._reconcile_reservations(directory, plan, state)
-                owner = self._ensure_owner(
-                    directory, plan, indexed_pending=entry.get("ownership_pending")
-                )
+                owner = self._ensure_owner(directory, plan)
                 state = graph.refresh(plan, read_json(directory / "state.json"))
                 if owner["released"]:
                     (directory / "controller-error.json").unlink(missing_ok=True)
@@ -1321,7 +1313,7 @@ class Controller:
                                 control_descriptor=descriptor,
                             )
                         owner["released"] = True
-                        self._write_owner_transition(directory, owner)
+                        write_json(directory / "owner.json", owner)
                 (directory / "controller-error.json").unlink(missing_ok=True)
                 return graph.snapshot(plan, state)
         except BlockingIOError:
