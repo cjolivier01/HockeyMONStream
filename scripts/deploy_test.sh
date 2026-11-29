@@ -746,6 +746,85 @@ fi
 expect_equal "${output}" 'ERROR: DEPLOY_DEEPSTREAM must be 0 or 1.' \
   "make_deb_jetson.sh rejects an invalid DeepStream option before building"
 
+# The Jetson build runs under a HOME made for that one build, while Bazel's
+# output base stays in the build host's own cache for the next build.  Two
+# cache roots default to a place under HOME and must not follow it.  One is
+# bazelisk's: it puts the directory holding the Bazel it downloaded, which is
+# under that root, first on PATH, and an action that inherits PATH has it in
+# its cache key, so a PATH no earlier build had runs those actions again for an
+# unchanged source.  The other is the root Bazel unpacks its install base
+# under.
+#
+# Run the script the builder sends to the Jetson as two builds with different
+# temporary roots, each up to the point where it starts Bazel.  Its PATH holds
+# only the stand-ins below, which answer or record and do nothing else, so a
+# command without one fails here instead of running.
+fixture_root="$(mktemp -d)"
+trap 'rm -rf "${fixture_root}"' EXIT
+jetson_script="${fixture_root}/remote-build.sh"
+awk "/<<'REMOTE_BUILD'\$/ { inside = 1; next } /^REMOTE_BUILD\$/ { inside = 0 } inside" \
+  "${SCRIPT_DIR}/make_deb_jetson.sh" > "${jetson_script}"
+[[ -s "${jetson_script}" ]] || fail "make_deb_jetson.sh has no REMOTE_BUILD script to send to the Jetson"
+jetson_tools="${fixture_root}/tools"
+mkdir -p "${jetson_tools}"
+jetson_tool() {
+  printf '#!%s\n%s\n' "${BASH}" "$2" > "${jetson_tools}/$1"
+  chmod +x "${jetson_tools}/$1"
+}
+jetson_tool mkdir 'exit 0'
+jetson_tool git 'exit 0'
+jetson_tool python3 'exit 0'
+jetson_tool sudo 'exit 0'
+# Every build package reads as installed, so the script asks nothing of APT.
+jetson_tool dpkg-query "printf 'install ok installed'"
+# The two roots as bazelisk 1.27 and Bazel 6.5 choose them.  bazelisk takes the
+# variable named for the OS, then BAZELISK_HOME, then the user cache directory.
+# Bazel takes --output_user_root, else a directory named for the user under
+# HOME/.cache/bazel; any one name serves here.
+jetson_tool bazelisk '
+bazelisk_root="${BAZELISK_HOME_LINUX:-${BAZELISK_HOME:-${XDG_CACHE_HOME:-${HOME}/.cache}/bazelisk}}"
+bazel_root="${HOME}/.cache/bazel/_bazel_user"
+for argument in "$@"; do
+  case "${argument}" in
+    --output_user_root=*) bazel_root="${argument#*=}" ;;
+    build) break ;;
+  esac
+done
+printf "%s\n%s\n" "${bazelisk_root}" "${bazel_root}" > "${JETSON_TEST_STARTED_FROM}"
+exit 77'
+jetson_started_from() {
+  local root="${fixture_root}/$1"
+  local status=0
+  mkdir -p "${root}/source"
+  printf 'test-revision 0\n' > "${root}/source/.hstream-package-source"
+  # A build host can set either variable itself.  bazelisk expands $HOME in
+  # them when it starts, and by then that is the build's HOME.
+  env -i HOME="${fixture_root}/login-home" PATH="${jetson_tools}" \
+    'BAZELISK_HOME=$HOME/.cache/bazelisk' 'BAZELISK_HOME_LINUX=$HOME/.cache/bazelisk' \
+    JETSON_TEST_STARTED_FROM="${root}/started-from" \
+    "${BASH}" -s -- "${root}" 1.2.3 1 1 < "${jetson_script}" > "${root}/output" 2>&1 || status=$?
+  if [[ "${status}" -ne 77 ]]; then
+    fail "the Jetson build script stopped with status ${status} before starting Bazel: $(tail -n 2 "${root}/output" | tr '\n' ' ')"
+  fi
+  cat "${root}/started-from"
+}
+first_jetson_build="$(jetson_started_from tmp-build-one)"
+second_jetson_build="$(jetson_started_from tmp-build-two)"
+jetson_root_is_kept() {
+  local first second
+  first="$(sed -n "$1p" <<< "${first_jetson_build}")"
+  second="$(sed -n "$1p" <<< "${second_jetson_build}")"
+  # bazelisk expands $HOME and a leading ~ when it starts, and Bazel resolves a
+  # relative root from the build's own source directory.
+  if [[ "${first}" != /* || "${first}" == *'$'* ]]; then
+    fail "$2 is not an absolute path used as written: ${first}"
+  fi
+  expect_equal "${second}" "${first}" "$2 in a second Jetson build"
+}
+jetson_root_is_kept 1 "bazelisk's cache root"
+jetson_root_is_kept 2 "the root Bazel unpacks its install base under"
+rm -rf "${fixture_root}"
+
 # The installer is copied to each node on its own and carries no copy of this
 # file.  Running it is what pins the option deploy.sh passes to the one it
 # parses: an installer that dropped --no-deepstream would reject it as unknown

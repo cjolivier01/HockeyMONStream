@@ -158,6 +158,17 @@ output_base="${persistent_cache_root}/output"
 sandbox_base="${persistent_cache_root}/sandboxes"
 
 export HOME="${package_home}"
+# That HOME is new for every build. Two cache roots default to a place under it
+# and must not move with it:
+# - bazelisk's, where it keeps the Bazel it downloads. It puts the directory
+#   holding that Bazel first on PATH, and an action that inherits PATH has it
+#   in its cache key, so a PATH no earlier build had runs those actions again
+#   for an unchanged source: compiles, links, genrules. A new root is also a
+#   new download. bazelisk reads BAZELISK_HOME_LINUX ahead of BAZELISK_HOME.
+# - Bazel's, where it unpacks its install base, again on every build.
+export BAZELISK_HOME="${persistent_cache_root}/bazelisk"
+export BAZELISK_HOME_LINUX="${BAZELISK_HOME}"
+bazel_user_root="${persistent_cache_root}/bazel"
 mkdir -p "${persistent_cache_root}/repository" "${sandbox_base}"
 git config --global url.https://github.com/.insteadOf ssh://git@github.com/
 cd "${source_dir}"
@@ -271,7 +282,7 @@ python3 scripts/sync_stream_contract.py --hstream-root . \
   --output dist/web-contract/hstream-web-contract.json \
   --config-checksums dist/web-contract/configs.sha256
 
-bazelisk --batch --output_base="${output_base}" build \
+bazelisk --batch --output_user_root="${bazel_user_root}" --output_base="${output_base}" build \
   --repository_cache="${persistent_cache_root}/repository" \
   --sandbox_base="${sandbox_base}" \
   --action_env=TMPDIR=/var/tmp \
