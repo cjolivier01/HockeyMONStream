@@ -28,7 +28,7 @@
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/common/UserConfig.h"
-#include "hstream/src/libs/gpu/vaapi/VaRuntime.h"
+#include "hstream/src/libs/gpu/AmdRuntime.h"
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 #include "hstream/src/libs/media/AudioPlaylist.h"
 #include "hstream/src/libs/program/AmdProgramAdmission.h"
@@ -817,8 +817,8 @@ int main(int argc, char** argv) {
     }
   }
   // Before diagnostics, so the re-executed process owns the only report.
-  std::string system_va_reason;
-  if (const auto runtime = hm::gpu::UseVaRuntime(argv, &system_va_reason); !runtime.ok()) {
+  std::vector<std::string> runtime_notes;
+  if (const auto runtime = hm::gpu::UseAmdRuntime(argv, &runtime_notes); !runtime.ok()) {
     std::cerr << "hstream-cli runtime setup failed: " << runtime << '\n';
     return 78;
   }
@@ -847,13 +847,11 @@ int main(int argc, char** argv) {
       nullptr);
   if (!hm::diagnostics::Directory().empty())
     g_printerr("HStream diagnostics: %s\n", hm::diagnostics::Directory().c_str());
-  // The installed plugin can lack what the VA readers need. Say which one is in
-  // use, so a later "Cannot link VA video reader" has its cause beside it.
-  if (!system_va_reason.empty())
-    g_printerr(
-        "Using the installed GStreamer VA plugin; no private VA runtime: %s. "
-        "Build one with `make private-amd-gstreamer`.\n",
-        system_va_reason.c_str());
+  // The installed libraries can lack what this pipeline needs. Say when they
+  // are in use, so a later "Cannot link VA video reader" or an LLVM option
+  // collision has its cause beside it.
+  for (const auto& note : runtime_notes)
+    g_printerr("Using installed AMD libraries: %s. `make perf-rocm` prepares the private builds.\n", note.c_str());
   int result = 0;
   std::filesystem::path owned_game;
   std::string owned_token;

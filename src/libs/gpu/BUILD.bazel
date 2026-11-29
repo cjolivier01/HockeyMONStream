@@ -11,6 +11,31 @@ cc_library(
     }),
 )
 
+# Startup selection of the private VA and MIGraphX builds. CPU-only, and built
+# for every backend so the launch contract is tested wherever GStreamer is.
+cc_library(
+    name = "amd_runtime",
+    srcs = ["AmdRuntime.cpp"],
+    hdrs = ["AmdRuntime.h"],
+    include_prefix = "hstream/src/libs/gpu",
+    visibility = ["//visibility:public"],
+    deps = ["@gstreamer", "@com_google_absl//absl/status", "@com_google_absl//absl/status:statusor"],
+)
+
+cc_test(
+    name = "amd_runtime_test",
+    size = "small",
+    srcs = ["AmdRuntimeTest.cpp"],
+    deps = [":amd_runtime"],
+)
+
+cc_test(
+    name = "amd_runtime_exec_test",
+    size = "small",
+    srcs = ["AmdRuntimeExecTest.cpp"],
+    deps = [":amd_runtime", "@gstreamer"],
+)
+
 test_suite(
     name = "portable_gpu_tests",
     tags = ["manual"],

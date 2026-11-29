@@ -260,13 +260,15 @@ scripts/build_amd_gstreamer.sh /tmp/hstream-private-gstva 8
 ```
 
 `hstream-cli` selects this runtime itself; it needs no launcher.
-`gpu/vaapi/VaRuntime` looks first at `HSTREAM_AMD_VA_RUNTIME`, then for the
-highest `gstva-<release>-r<N>` under `${XDG_CACHE_HOME:-$HOME/.cache}/hstream`
-that was built for the running GStreamer core. That is where
+`gpu/AmdRuntime` looks first at `HSTREAM_AMD_VA_RUNTIME`, then for the highest
+`gstva-<release>-r<N>` under `${XDG_CACHE_HOME:-$HOME/.cache}/hstream` that was
+built for the running GStreamer core. That is where
 `make private-amd-gstreamer` puts it. The CLI puts the runtime first on
 `LD_LIBRARY_PATH` and `GST_PLUGIN_PATH_1_0` and re-executes once, because the
 dynamic loader and the plugin registry read both before `main()` runs. A caller
-that already launched through `run` is left alone.
+that already launched through `run` is left alone. The private MIGraphX core
+described under MIGraphX and Mesa library isolation is selected in the same
+pass.
 
 An explicit prefix that is unusable fails startup with exit code 78; it never
 falls back to the cache or the system. A cached runtime built for another
@@ -276,9 +278,9 @@ On Ubuntu 26.04 that plugin offers only tiled DMA-BUF layouts, so the readers
 fail with `Cannot link VA video reader`.
 
 The desktop does not use VA in its own process and passes its environment to
-the CLI, so it needs no launcher either. The `run` script remains for programs
-that cannot re-execute themselves: the Bazel hardware tests still take the
-runtime through `--test_env`.
+the CLI, so it needs no launcher either. The `run` scripts remain for programs
+that cannot re-execute themselves: the Bazel hardware tests still take both
+runtimes through `--test_env`.
 
 The reader hardware test checks exact timestamps, EOS, seeking after EOS,
 queued-frame flushing, chapter changes, cancellation, failed-transition
@@ -398,6 +400,25 @@ scripts/build_amd_migraphx.sh /opt/rocm "$HOME/.cache/hstream/migraphx-6.4.1-loc
 "$HOME/.cache/hstream/migraphx-6.4.1-local/run" make test-amd-driver-interop
 ```
 
+`make private-amd-migraphx`, a prerequisite of `make perf-rocm`, calls the same
+recipe with `--ensure` and writes `migraphx-core-r<N>` in the user cache. With
+`--ensure` an existing core is reused when its recorded SDK and patch still
+match, and an SDK the recipe does not cover is reported and left alone instead
+of failing the build.
+
+`hstream-cli` selects that core at startup, in the same pass as the VA runtime.
+It takes `HSTREAM_AMD_MIGRAPHX_RUNTIME` when set, otherwise the highest
+`migraphx-core-r<N>` in the cache. Either must have been built against the SDK
+the process loaded MIGraphX from and must contain that SDK's core library;
+anything else is skipped and named, or fails startup when it was explicit. The
+core and then the SDK's own library directories go first on `LD_LIBRARY_PATH`,
+in the order the `run` launcher uses. A program that does not load MIGraphX
+never gets a core.
+
+Not every SDK needs one. MIGraphX 2.19 built from source for ROCm 10.2 without
+its MLIR compiler embeds no LLVM, and the interop tests below pass on it with
+the installed core.
+
 The generated `run` launcher selects the private core before process startup.
 Bazel tests need `--test_env=LD_LIBRARY_PATH` to retain that selection and
 `--test_env=GST_PLUGIN_PATH_1_0` for the private VA plugin; the Make
@@ -406,7 +427,7 @@ in opposite orders and render a synthetic OpenGL framebuffer on the selected
 HIP device. Their only pixel readback is four test bytes. The real 120-frame
 video fixture and the multi-input FP32/FP16 session tests also pass with this
 private core. System libva, Mesa and ROCm libraries are never modified. Packaging
-and CLI/UI runtime discovery still need to incorporate this qualified runtime.
+still needs to incorporate this qualified runtime.
 
 ## Application work still required
 
@@ -856,10 +877,9 @@ Use `RENDER` for a GL preview, optionally with `--render-window-id=XID` and
 `--options=video_out.output_video_path=/path/to/new.mp4` selects an explicit
 Program filename. Sink names may be comma-separated. Rendering needs an available
 display; a headless host
-can still run FAKE/ENCODE_FILE. The CLI selects the private VA runtime itself, as
-described under VA-API video interoperability. The private MIGraphX core still
-needs its launcher where graphics and inference share a process; package
-discovery and installation are pending.
+can still run FAKE/ENCODE_FILE. The CLI selects the private VA runtime and the
+private MIGraphX core itself, so the commands here work with or without the
+launchers; package discovery and installation are pending.
 
 `ProgramFileOutput` holds an unnamed file on the destination filesystem. Only
 after every sink reports EOS does it flush the file and create the final name
@@ -1153,7 +1173,7 @@ Camera Experiments and Highlights still own NVIDIA-only video pipelines. Their
 buttons are disabled with an explanation in the ROCm build; no placeholder video
 backend is substituted. The AMD desktop launcher requires the matching CLI and
 preserves the caller's VA/MIGraphX search paths; the CLI then selects the private
-VA runtime itself. It does not stage
+VA runtime and MIGraphX core itself. It does not stage
 DeepStream plugins/libraries and uses a separate GStreamer registry. Installed
 runtime packaging remains pending.
 
