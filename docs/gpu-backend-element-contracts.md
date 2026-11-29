@@ -221,8 +221,9 @@ Memory types:
 - Shared on x86-64, and AMD: `NVBUF_MEM_DEFAULT` gives the same, and the
   surface reports `NVBUF_MEM_CUDA_DEVICE`. On a Jetson the SDK's default is
   its surface array.
-- AMD-only: every other type is refused, by `NvBufSurfaceCreate` and by the
-  pool's configuration, with a message that names it. No first-party caller
+- AMD-only: every other type is refused. `NvBufSurfaceCreate` returns an
+  error for it; the pool's configuration fails with a message that names the
+  type. No first-party caller
   asks for one: unified memory is only ever accepted on an incoming surface,
   and pinned is requested once, by the tagged sink bin, of the SDK's
   converter. The stitcher and the cropper hand `dataPtr` to a kernel without
@@ -266,7 +267,10 @@ Create, destroy, copy, transform:
   the source filled once it is let go; one issued anywhere else returns at
   once. DeepStream 9.2 and 9.1.1 and the AMD build all wait; an AMD build
   that issues and waits on the default stream returns while the stream is
-  held. The case does not depend on how busy the GPU is.
+  held. A right transform cannot return early, however busy the GPU is. To
+  catch a wrong one, the case relies on the calling thread reaching the
+  transform within two seconds of saying it is about to; its waits are
+  bounded.
 - AMD-only: a kernel launch reports through the thread's last error, which
   still holds whatever failed before, so that error is cleared first. Without
   that a transform after a failed allocation reported failure.
@@ -358,8 +362,9 @@ Acquisition:
 - AMD-only: a pool that fails to start because one of its first buffers
   could not be allocated frees the ones it did allocate. GStreamer's pool
   leaves them queued, and stop only runs for a pool that started. The case
-  has the library refuse the second surface and counts the surfaces left,
-  so it does not depend on how much device memory is free.
+  has the library refuse the second surface, checks that the refusal
+  happened, and counts the surfaces left, so it does not depend on how much
+  device memory is free.
 - Shared: the pool's configuration is caps, a minimum that may be below the
   maximum, and `memtype`, `gpu-id` and `batch-size`. The converter also sets
   `bl-output`, `contiguous-alloc` and `clear-chroma`, which the AMD pool

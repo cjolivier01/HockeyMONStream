@@ -395,7 +395,9 @@ its own copy. `DecodedFrameSequenceMeta.cpp` already works around exactly
 that.
 
 - Its sources are private to it, and it exports the SDK's families of names
-  and its own two counters, `hm_dsbase_*`, and nothing else. A test fails if
+  and its own `hm_dsbase_*`, and nothing else. Those are four: two counts of
+  what steady playback must not do, the number of surfaces allocated, and a
+  hook with which a test has one allocation refused. A test fails if
   any other object defines one of its
   symbols: plugin, application or test, static symbols included, because a
   stray static copy in an executable would shadow the library for every

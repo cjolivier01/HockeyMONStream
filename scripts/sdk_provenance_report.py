@@ -37,6 +37,18 @@ import sys
 SUFFIXES = {".c", ".cc", ".cpp", ".cu", ".h", ".hpp"}
 LICENCE = re.compile(r"SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)")
 TAG = "LicenseRef-NvidiaProprietary"
+# Notices written out in place of an identifier, by words each one opens with.
+NOTICES = (
+    ("MIT notice", "Permission is hereby granted, free of charge, to any person obtaining a copy"),
+    ("Apache-2.0 notice", "Licensed under the Apache License, Version 2.0"),
+    ("BSD notice", "Redistribution and use in source and binary forms"),
+    ("LGPL notice", "GNU Lesser General Public License"),
+    ("GPL notice", "GNU General Public License"),
+    ("MPL notice", "Mozilla Public License"),
+)
+STATED = re.compile(r"(?im)^[\s*/#]*licen[cs]e\s*:\s*(\S.*?)[\s*/]*$")
+# None of those. The file may still say something this script cannot read.
+UNRECOGNISED = "none recognised"
 TEST_MARKERS = ("Test.", "TestLibrary", "/tests/", "/test/", "/benchmarks/", "Fixture", "/testutils/")
 RUN = 10
 # A file is listed when it shares this many runs with one SDK file, and those
@@ -83,10 +95,21 @@ def runs_of(text):
 
 
 def licence_of(text):
-    match = LICENCE.search(text[:4000])
+    """What a file's head says about its licence: an identifier, the tag, or a notice written out."""
+    head = text[:4000]
+    match = LICENCE.search(head)
     if match:
         return match.group(1)
-    return TAG if TAG in text[:4000] else "none stated"
+    if TAG in head:
+        return TAG
+    # A notice is wrapped over comment lines, so the comment marks go first.
+    flat = " ".join(re.sub(r"[*/#]+", " ", head).split())
+    for name, opening in NOTICES:
+        if opening in flat:
+            return name
+    # A comment line of its own that names one: "License: ...".
+    match = STATED.search(head)
+    return "stated as " + match.group(1)[:60] if match else UNRECOGNISED
 
 
 def main():
@@ -197,6 +220,11 @@ def main():
     ]
     lines += [f"- `{licence}`: {count} files" for licence, count in licences.most_common()]
     lines += [
+        "",
+        "A licence is read from the first 4,000 characters of a file. It is an SPDX identifier, this",
+        f"repository's `{TAG}` tag, a notice written out and known by the words it opens",
+        "with (" + ", ".join(name.removesuffix(" notice") for name, _ in NOTICES) + "), or a comment line `License: ...`.",
+        f"`{UNRECOGNISED}` means none of those was found there. Such a file may still state a licence in other words.",
         "",
         f"Each file is reduced to its code tokens and to every run of {RUN} consecutive tokens;",
         "comments are removed and string contents emptied first. Operators are split into",
