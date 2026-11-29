@@ -489,7 +489,14 @@ absl::Status configure_candidate(
   } else {
     // The exact persisted timestamp spelling (including absence) belongs to
     // the plan's source context. Solve settings do not replace these inputs.
-    HM_RETURN_IF_ERROR(hm::stitching::validate_player_frame_selection_sources(config));
+    const auto reusable = hm::stitching::validate_player_frame_selection_sources(config);
+    // A selection names its recordings by the path they had, so a renamed game
+    // ends up here. Say what still works; which row to act on is the caller's to say.
+    if (!reusable.ok())
+      return absl::Status(
+          reusable.code(),
+          std::string(reusable.message()) +
+              ". The saved frame selection cannot be reused; a candidate with a different frame count does not use it");
   }
   if (settings.rink_rotation_degrees.has_value()) {
     auto framing = hm::stitching::read_stitch_projection_framing(config);

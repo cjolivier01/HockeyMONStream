@@ -472,6 +472,24 @@ bool in_game_input_aliases(const fs::path& root) {
           clone.ok() && fs::is_symlink(clone->game_directory / "left_calibration.json"),
           "editable copies must keep the localized sidecar alias"))
     return false;
+  // The selection names its recordings by the path they had when it was made.
+  const fs::path renamed_game = root / "alias-game-renamed";
+  fs::rename(game, renamed_game);
+  const auto stale = CreateStitchingExperimentWorkspace(renamed_game, experiments, settings, 7);
+  const auto reselected = CreateStitchingExperimentWorkspace(renamed_game, experiments, {100, 3, "00:00:08"}, 8);
+  fs::rename(renamed_game, game);
+  if (!expect(
+          !stale.ok() &&
+              stale.status().message().find("a candidate with a different frame count does not use it") !=
+                  std::string::npos,
+          "a selection saved before the game was renamed must say what still works") ||
+      !expect(
+          reselected.ok() &&
+              !YAML::LoadFile((reselected->game_directory / "_hockeymon/config.yaml")
+                                  .string())["stitching"]["calibration_frame_selection"]
+                   .IsDefined(),
+          "another frame count must queue a candidate without the stale selection"))
+    return false;
   if (!input_inventory(clone->game_directory, {"left.mp4", "right.mp4", "left_calibration.json"}))
     return false;
 

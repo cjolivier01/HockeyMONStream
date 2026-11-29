@@ -1,6 +1,7 @@
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 
+#include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <cerrno>
@@ -58,6 +59,39 @@ int main() {
   } cleanup{root};
   try {
     check(op::EnableIsolatedChildProof());
+    {
+      // Admission is taken by path. It must still say which private state
+      // directory it holds once another game has been put at that path.
+      const fs::path game = root / "guarded";
+      const auto open_state = [](const fs::path& directory) {
+        return ::open(hm::game_storage::StateDirectory(directory).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+      };
+      fs::create_directory(game);
+      auto lock = take(op::Lock::Acquire(game));
+      const int admitted = open_state(game);
+      fs::rename(game, root / "guarded-moved");
+      fs::create_directory(game);
+      check(hm::game_storage::EnsureStateDirectory(game));
+      const int replaced = open_state(game);
+      require(admitted >= 0 && replaced >= 0, "cannot open the guarded state directories");
+      require(take(lock->Guards(admitted)), "admission must recognise the state directory it was taken on");
+      require(!take(lock->Guards(replaced)), "a game put at the admitted path is not the game that was admitted");
+      require(!lock->Guards(-1).ok(), "a descriptor that cannot be inspected is an error, not a match");
+      // The lock file under a second name is still the file that is locked.
+      const fs::path state = hm::game_storage::StateDirectory(root / "guarded-moved");
+      fs::create_hard_link(state / ".game-operation.lock", state / "another.lock");
+      std::ofstream(state / "separate.lock") << "";
+      const int aliased = ::open((state / "another.lock").c_str(), O_RDONLY | O_CLOEXEC);
+      const int separate = ::open((state / "separate.lock").c_str(), O_RDONLY | O_CLOEXEC);
+      require(aliased >= 0 && separate >= 0, "cannot open the lock fixtures");
+      require(take(lock->LockedOn(aliased)), "a hard link to the admission lock is the admission lock");
+      require(!take(lock->LockedOn(separate)), "another file is not the admission lock");
+      require(!lock->LockedOn(-1).ok(), "a descriptor that cannot be inspected is an error here too");
+      ::close(aliased);
+      ::close(separate);
+      ::close(admitted);
+      ::close(replaced);
+    }
     for (const std::string kind : {"pipeline", "int8", "workflow"}) {
       const fs::path game = root / kind;
       fs::create_directory(game);
