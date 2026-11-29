@@ -41,11 +41,19 @@ line of a patched copy becomes. `scripts/sync_deepstream_sources.py --apply`
 copies pinned directories and applies those patches with no fuzz, and
 `--verify` compares copies a build produced with what `--apply` would write.
 `--apply` writes only under its output directory, through no link below it,
-and overwrites nothing. It patches in a scratch directory, and the copies
-reach the output only when every patch has applied: a request it refuses
-leaves the output as it was. It runs GNU `patch`, which a build host must
-have, as NVIDIA's recipe for the mux already requires. Nothing uses either
-yet; the mux and the demux will.
+and overwrites nothing. It stages the files in a scratch directory under the
+names the pin gives them and patches them there, so a patch sees the files
+of what the manifest says it applies to and no others, wherever the copies
+are to go. The copies reach the output only when every patch has applied: a
+request it refuses, for where it writes, what it reads or what it applies,
+leaves the output as it was. Writing the finished copies out is not undone
+if it fails part-way, as on a disk that fills. It runs GNU `patch`, which a
+build host must have, as NVIDIA's recipe for the mux already requires.
+Nothing uses either yet; the mux and the demux will.
+
+`--verify` compares bytes, so a copy may be reached through a link, as each
+is in a test's runfiles. A link to a directory is reported: what lies behind
+it is not compared.
 
     scripts/sync_deepstream_sources.py --check
 

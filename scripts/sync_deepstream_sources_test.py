@@ -319,17 +319,17 @@ APPLY_CASES = [
     (
         "a patch that adds a file",
         lambda d: reshare(d, SHARED + "--- /dev/null\n+++ b/added.c\n@@ -0,0 +1 @@\n+int added;\n"),
-        "a patch added lib/added.c",
+        "a patch added src/lib/added.c",
     ),
     (
         "a patch that removes a file",
         lambda d: reshare(d, diff(FIRST, "", "a/first.c", "/dev/null")),
-        "a patch removed lib/first.c",
+        "a patch removed src/lib/first.c",
     ),
     (
         "a patch that makes a copy a link to another",
         lambda d: reshare(d, AS_A_LINK),
-        "a patch made lib/first.c something other than a file",
+        "a patch made src/lib/first.c something other than a file",
     ),
 ]
 
@@ -347,6 +347,11 @@ VERIFY_CASES = [
     ),
     ("a file beside the copies", lambda out: (out / "lib/extra.c").write_text("int extra;\n"), "the build produced lib/extra.c"),
     ("a copy that is missing", lambda out: (out / "lib/first.c").unlink(), "the build did not produce lib/first.c"),
+    (
+        "a link to a directory beside the copies",
+        lambda out: (out / "injected").symlink_to(out.parent / "src"),
+        "injected is a link to a directory or to nothing",
+    ),
 ]
 
 
@@ -395,6 +400,20 @@ def applies(scratch, failures):
         failures.append(f"the copies --apply wrote were not verified:\n{output}")
 
 
+def merged(scratch, failures):
+    """Two pinned directories copied to one place: every patch lands, and none reaches the other's files."""
+    directory = make(scratch / "merged")
+    out = directory.parent.parent / "out"
+    code, output = run(directory, "--apply", str(out), "--copy", "src/lib=both", "--copy", "includes=both")
+    expected = {
+        "first.c": FIRST.replace("return 1", "return 10").replace("/*", NOTICE, 1),
+        "second.c": SECOND.replace("return 2", "return 20").replace("/*", NOTICE, 1),
+        "a.h": HEADER,
+    }
+    if code != 0 or {name: (out / "both" / name).read_text() for name in expected} != expected:
+        failures.append(f"two directories copied to one place were not applied as the manifest says:\n{output}")
+
+
 def snapshot(root):
     """Every path under `root` with what it holds, to see whether a run wrote anything."""
     return sorted(
@@ -421,6 +440,17 @@ def file_for_a_directory(directory):
     (out / "blocked").write_text("not a directory\n")
 
 
+def unwritable_directory(directory):
+    out = directory.parent.parent / "out"
+    (out / "lib").mkdir(parents=True)
+    (out / "lib").chmod(0o555)
+
+
+def patch_that_reaches_a_header(directory):
+    """The patch for src/lib gains a hunk for a file of another pinned directory."""
+    reshare(directory, SHARED + diff(HEADER, HEADER.replace("int value;", "int other;"), "a/a.h", "b/a.h"))
+
+
 def link_within_the_output(directory):
     """Second names for directories of the output, so that two paths that differ are one place."""
     out = directory.parent.parent / "out"
@@ -444,6 +474,8 @@ REFUSED = [
     ("a second copy below a file of the first", None, ["--apply", "OUT", "--copy", "src/lib=lib", "--copy", "includes=lib/first.c"], "would be written below another copy"),
     ("one file copied to one place twice", None, ["--apply", "OUT", "--copy", "src=all", "--copy", "src/lib=all/lib"], "would be written twice"),
     ("one file copied to two places", None, ["--apply", "OUT", "--copy", "src=all", "--copy", "src/lib=another"], "would be copied to more than one place"),
+    ("a directory under the output that cannot be written to", unwritable_directory, ["--apply", "OUT", "--copy", "src/lib=lib"], "cannot be written to"),
+    ("a patch that reaches a file of another directory copied to the same place", patch_that_reaches_a_header, ["--apply", "OUT", "--copy", "src/lib=merged", "--copy", "includes=merged"], "does not apply to src/lib without fuzz"),
 ]
 
 
@@ -460,6 +492,10 @@ def refused(scratch, failures):
             failures.append(f"apply, {name}: not refused with `{message}`:\n{output}")
         if snapshot(scratch / f"refused-{index}") != before:
             failures.append(f"apply, {name}: wrote something before refusing")
+        # What a case made unwritable is given back, so that the scratch directory can be removed.
+        for path in (scratch / f"refused-{index}").rglob("*"):
+            if path.is_dir() and not path.is_symlink():
+                path.chmod(0o755)
 
 
 def main():
@@ -470,6 +506,7 @@ def main():
         if code != 0:
             failures.append(f"a correct pin was rejected:\n{output}")
         applies(scratch, failures)
+        merged(scratch, failures)
         refused(scratch, failures)
         for runner, cases, kind in ((lambda d: run(d, "--check"), CHECK_CASES, "check"), (apply, APPLY_CASES, "apply")):
             for index, (name, breakage, message) in enumerate(cases):
