@@ -10,8 +10,9 @@
 namespace hm::gpu {
 
 // Two private builds stand in for installed libraries on AMD. Both are chosen
-// when the process starts, because the dynamic loader and the GStreamer
-// registry read their search paths before main() can change them.
+// when the process starts, because the dynamic loader reads its search path
+// before main() and never again. The plugin path GStreamer reads at
+// initialisation is set in the same step.
 //
 //  - The patched GStreamer VA library and plugin written by
 //    scripts/build_amd_gstreamer.sh: linear DMA-BUF, descriptor ownership and
@@ -54,12 +55,13 @@ struct AmdRuntimeQuery {
 };
 
 struct AmdRuntimeSelection {
-  // Empty when the installed GStreamer VA plugin is used unchanged.
+  // Empty when no private VA runtime is selected. The process then runs with
+  // whatever VA library and plugin its environment already provides.
   std::filesystem::path va;
   // `va`'s library is the one in effect: the one the loader mapped, or for a
   // program that has not mapped it yet, the first one LD_LIBRARY_PATH provides.
   bool va_in_use{false};
-  // Empty when the installed MIGraphX core is used unchanged.
+  // Empty when no private MIGraphX core is selected.
   std::filesystem::path migraphx;
   // The SDK the private core was built against; its libraries follow the core.
   std::filesystem::path migraphx_sdk;

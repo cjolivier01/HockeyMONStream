@@ -275,8 +275,9 @@ A prefix anywhere else, such as the `/tmp/hstream-private-gstva` above, is not
 discovered: name it in `HSTREAM_AMD_VA_RUNTIME` or launch through its `run`.
 
 The CLI moves the runtime to the front of `LD_LIBRARY_PATH` and of the plugin
-path GStreamer reads, and re-executes once, because the dynamic loader and the
-plugin registry read both before `main()` runs. Whether the runtime is already
+path GStreamer reads, and re-executes once, because the dynamic loader reads
+its search path before `main()` runs and never again. The plugin path, which
+GStreamer reads when it initialises, is set in the same step. Whether the runtime is already
 in use is decided by the library the loader actually mapped, not by a directory
 being listed: an earlier directory with its own copy wins otherwise. Files and
 directories are compared by identity, so a symlinked prefix or a path with dot

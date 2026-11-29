@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
     Check(loaded.migraphx_api == api, "The mapped MIGraphX API library was not reported");
     Check(loaded.migraphx_core == core, "The mapped MIGraphX core was not reported");
 
-    // Mapped twice: the first mapping is the one symbol lookup uses.
+    // Mapped twice: the first mapping in the loader's list is the one reported.
     void* second = Map(fixture, root / "second/libgstva-1.0.so.0");
     void* second_core = Map(fixture, root / "second/libmigraphx.so.2012000");
     loaded = hm::gpu::LoadedAmdLibraries();

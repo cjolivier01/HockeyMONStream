@@ -170,8 +170,13 @@ void TestVa(const fs::path& root) {
   linked.loaded.gstva = first / "lib/libgstva-1.0.so.0";
   found = Find(linked);
   Check(found.va == first && found.va_in_use && found.notes.empty(), "A runtime already in effect was replaced");
-  // That holds for a prefix outside the cache, which discovery never finds.
+  // An explicit prefix still overrides a usable runtime that is in effect.
   const auto custom = VaRuntime(root / "custom", "gstva", "1.28.2");
+  linked.explicit_va = custom.string();
+  found = Find(linked);
+  Check(found.va == custom && !found.va_in_use, "An explicit runtime must override the one in effect");
+  linked.explicit_va.clear();
+  // Keeping holds for a prefix outside the cache, which discovery never finds.
   auto launched = Query(root / "absent");
   launched.loaded.gstva = custom / "lib/libgstva-1.0.so.0";
   found = Find(launched);
@@ -211,8 +216,14 @@ void TestVa(const fs::path& root) {
   spelled = Query(cache);
   spelled.explicit_va = (root / "custom/./gstva").string();
   Check(Find(spelled).va == custom, "An explicit prefix with a dot component must be resolved");
-  fs::create_directory_symlink(custom, root / "custom-link");
+  // The same file under another name, as a hard link.
+  fs::create_directories(root / "elsewhere-linked");
+  fs::create_hard_link(custom / "lib/libgstva-1.0.so.0", root / "elsewhere-linked/libgstva-1.0.so.0");
+  spelled.loaded.gstva = root / "elsewhere-linked/libgstva-1.0.so.0";
+  found = Find(spelled);
+  Check(found.va == custom && found.va_in_use, "A hard link to the runtime's library is that library");
   spelled.explicit_va.clear();
+  fs::create_directory_symlink(custom, root / "custom-link");
   spelled.loaded.gstva = root / "custom-link/lib/libgstva-1.0.so.0";
   found = Find(spelled);
   Check(found.va == custom && found.va_in_use, "A runtime reached through a symlinked prefix was not recognised");
@@ -302,15 +313,6 @@ void TestMigraphx(const fs::path& root) {
   idle.explicit_migraphx = (root / "missing").string();
   Check(Find(idle).migraphx.empty(), "A program without MIGraphX must not select a core");
 
-  // Half of MIGraphX is not MIGraphX: without both libraries there is nothing
-  // to pair a core with.
-  auto partial = Query(cache);
-  partial.loaded.migraphx_api = sdk.api;
-  Check(Find(partial).migraphx.empty(), "A program with only the API library must not select a core");
-  partial = Query(cache);
-  partial.loaded.migraphx_core = sdk.core;
-  Check(Find(partial).migraphx.empty(), "A program with only the core must not select a core");
-
   const auto query = Query(cache, sdk);
   // Not every SDK needs a private core, so its absence is not worth a note.
   auto found = Find(query);
@@ -323,6 +325,23 @@ void TestMigraphx(const fs::path& root) {
       "The matching core and its SDK were not selected");
   const auto second = Core(cache, "migraphx-core-r2", kCore, sdk);
   Check(Find(query).migraphx == second, "The highest core revision was not selected");
+
+  // Half of MIGraphX is not MIGraphX: without both libraries there is nothing
+  // to pair a core with. Candidates exist here and a variable names one, so
+  // entering selection by mistake would show as a selection, a note about a
+  // rejected candidate, or an error.
+  for (const bool api_only : {true, false}) {
+    auto partial = Query(cache);
+    (api_only ? partial.loaded.migraphx_api : partial.loaded.migraphx_core) = api_only ? sdk.api : sdk.core;
+    for (const auto& variable : {std::string(), second.string(), (root / "missing").string()}) {
+      partial.explicit_migraphx = variable;
+      found = Find(partial);
+      Check(
+          found.migraphx.empty() && !Noted(found, "MIGraphX"),
+          std::string("A program with only the ") + (api_only ? "API library" : "core") +
+              " must not enter core selection");
+    }
+  }
 
   // The compiled-model cache and other directories share the name stem.
   fs::create_directories(cache / "migraphx");
@@ -396,6 +415,11 @@ void TestMigraphx(const fs::path& root) {
   farmed.loaded.migraphx_core = custom / "lib" / kCore;
   found = Find(farmed);
   Check(found.migraphx == custom && found.migraphx_in_use, "An API library behind a file symlink lost its SDK");
+  // Something else of the core's name sits beside the link. The SDK's core is
+  // the one beside the real file.
+  Write(root / "farm" / kCore, "not the SDK's core");
+  found = Find(farmed);
+  Check(found.migraphx == custom && found.migraphx_in_use, "A file beside the link was taken for the SDK's core");
 
   // An SDK root that is a real directory whose lib/ links into another tree.
   // The recorded root and the loaded library's real path share no prefix; the
@@ -454,6 +478,14 @@ void TestMigraphx(const fs::path& root) {
       !mapped.ok() && mapped.status().message().find(second.string() + ", cannot be used") != std::string::npos &&
           mapped.status().message().find("is not the one it was built from") != std::string::npos,
       "A rejected core that is already mapped must stop startup and say why");
+  // A core prefix without its build-info.txt is not a recipe's: it is neither
+  // kept as a private core nor refused as one.
+  const auto bare = Core(root / "bare-core", "core", kCore, sdk);
+  fs::remove(bare / "build-info.txt");
+  auto unmarked = Query(root / "absent", sdk);
+  unmarked.loaded.migraphx_core = bare / "lib" / kCore;
+  found = Find(unmarked);
+  Check(found.migraphx.empty() && !Noted(found, "MIGraphX"), "A prefix without build-info.txt is not a private core");
   // A usable core in the cache replaces it instead.
   const auto rebuilt = Core(cache, "migraphx-core-r5", kCore, sdk, "a different build of the same version");
   found = Find(stale_launch);

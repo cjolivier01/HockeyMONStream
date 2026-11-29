@@ -104,13 +104,14 @@ std::string UnusableVa(const fs::path& prefix, const AmdRuntimeQuery& query) {
 
 // The core library the SDK itself provides to this process: the file with the
 // loaded core's name beside the API library, or in the nested directory AMD's
-// packages use. It is looked for where the loader found the API library and
-// where that file really is, which differ when it is reached through a
-// symlink. The loaded core is not trusted to be it: a private core, or any
-// other copy put ahead of the SDK's, would then be hashed in its place.
+// packages use. It is looked for where the API library really is, and then
+// where the loader found it; the two differ when the library is reached
+// through a symlink, and the real location is the SDK's. The loaded core is
+// not trusted to be it: a private core, or any other copy put ahead of the
+// SDK's, would then be hashed in its place.
 fs::path SdkCore(const AmdLoadedLibraries& loaded, bool private_core_loaded) {
   const auto name = loaded.migraphx_core.filename();
-  for (const auto& directory : {loaded.migraphx_api.parent_path(), Resolved(loaded.migraphx_api).parent_path()}) {
+  for (const auto& directory : {Resolved(loaded.migraphx_api).parent_path(), loaded.migraphx_api.parent_path()}) {
     if (directory.empty())
       continue;
     for (const auto& candidate : {directory / "migraphx/lib" / name, directory / name})
@@ -456,7 +457,8 @@ absl::Status Apply(const AmdRuntimeSelection& selection, bool reexecuted, char**
     return absl::FailedPreconditionError(
         "The private AMD runtime was put first on the search paths, but the process still did not get" +
         (lost.empty() ? std::string(" its plugin path") : lost) +
-        ". LD_LIBRARY_PATH or GST_PLUGIN_PATH_1_0 is being overridden for this program.");
+        ". Something outranks them for this program: a preload, an rpath, or a wrapper that resets"
+        " LD_LIBRARY_PATH or GST_PLUGIN_PATH_1_0.");
 
   // Every failure below leaves the environment as it was found.
   const auto restore = [&](const std::string& message, int error) {

@@ -274,6 +274,25 @@ void TestProcess(const std::string& executable, const fs::path& root) {
       1,
       false);
 
+  // The re-execution itself fails. One environment string may not exceed 32
+  // pages; LD_LIBRARY_PATH is filled to just under that, so adding the
+  // runtime's directory makes exec refuse the new image. The program stays in
+  // the first one and must find its environment exactly as it was.
+  const size_t budget = static_cast<size_t>(::sysconf(_SC_PAGESIZE)) * 32 - 1 - std::strlen("LD_LIBRARY_PATH=") - 8;
+  const std::string filler = "/nonexistent/" + std::string(3000, 'a');
+  std::string crowded = filler;
+  while (crowded.size() + filler.size() + 1 <= budget)
+    crowded += ":" + filler;
+  if (budget - crowded.size() > 14)
+    crowded += ":/nonexistent/" + std::string(budget - crowded.size() - 14, 'b');
+  report = Run(executable, root, "--process", {select, "LD_LIBRARY_PATH=" + crowded}, 1, false);
+  Check(
+      report["error"].find("Cannot re-execute") != std::string::npos,
+      "a refused exec must be reported: " + report["error"]);
+  Check(
+      report["library"] == crowded && report["plugins"].empty(),
+      "a failed re-execution must leave the search paths as they were");
+
   // Nothing installed: the installed plugin is used and the caller is told why.
   const auto empty = root / "empty";
   fs::create_directories(empty / "hstream");
