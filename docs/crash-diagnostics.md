@@ -25,16 +25,16 @@ Each `run-<timestamp>-<component>-<random>` directory contains:
 
 The root is shared by UI and CLI. On startup, retention keeps the 24 most recent
 inactive owned sessions plus the current session and all active sessions. It
-never prunes an active session or a directory without the owned format marker.
-One start takes at most 64 older sessions out, oldest first, so a backlog is
-cleared over several starts. A session is renamed to `.pruning-<name>` before
-it is removed. If the removal cannot finish, for example because one of its
-files is open on a network home, later starts retry it, at most 64 such
-directories per start. The `.pruning-` prefix is retention's own: a directory
-of this user with that prefix is removed without a marker check, because a
-removal that stopped part-way may already have deleted the marker. A start
-still lists every session directory, and probes each one it has to pass to
-find the 24 it keeps.
+never prunes an active session, or a `run-` directory without the owned format
+marker. One start takes at most 64 older sessions out, oldest first, so a
+backlog is cleared over several starts. A session is renamed to
+`.pruning-<name>` before it is removed. If the removal cannot finish, for
+example because one of its files is open on a network home, later starts retry
+it: at most 64 such directories per start, beginning at a different one each
+time. The `.pruning-` prefix is retention's own: a directory of this user with
+that prefix is removed without a marker check, because a removal that stopped
+part-way may already have deleted the marker. A start still lists every session
+directory, and probes each one it has to pass to find the 24 it keeps.
 Session directories are mode 0700 and report files 0600. Logs can include local
 paths, media URIs and values already present in application output; inspect
 reports before sharing them. The collector does not dump the environment or

@@ -316,13 +316,16 @@ void retain_recent(const fs::path& root) {
     fs::remove_all(directory, ignored);
   };
   // What an earlier pass renamed and could not finish removing, for example
-  // because a file in it was open somewhere. Oldest first, a bounded number.
+  // because a file in it was open somewhere. A bounded number per start,
+  // beginning at a different one each time: those that still cannot be removed
+  // must not keep the same later ones from ever being retried.
   std::sort(unfinished_removals.begin(), unfinished_removals.end());
-  size_t retried = 0;
-  for (const auto& directory : unfinished_removals) {
+  const size_t unfinished = unfinished_removals.size();
+  const size_t first =
+      unfinished ? static_cast<size_t>(std::chrono::steady_clock::now().time_since_epoch().count()) % unfinished : 0;
+  for (size_t step = 0, retried = 0; step < unfinished && retried < kPrunedPerStart; ++step) {
+    const fs::path& directory = unfinished_removals[(first + step) % unfinished];
     struct stat attributes{};
-    if (retried == kPrunedPerStart)
-      break;
     if (::lstat(directory.c_str(), &attributes) == 0 && S_ISDIR(attributes.st_mode) &&
         attributes.st_uid == ::geteuid()) {
       ++retried;
