@@ -239,10 +239,11 @@ The DeepStream names that code uses:
 | Unbuilt sources | 7 | 73 | 180 |
 | Tests, fixtures, benchmarks | 48 | 81 | 838 |
 
-The inventory is a lexical census of the sources, not a build. Its tiers come
-from text: `unbuilt` means no BUILD file mentions the file name. It is
-reproducible and matches independent recounts; milestone 1b's target tags are
-what the build itself will enforce.
+The inventory is a lexical census of the sources, not a build. Which files are
+targets, and which rules list them, it takes from `bazel query`: `unbuilt`
+means the file is no target, and a test is a file whose path says so or one
+that only test rules list. It is reproducible and matches independent
+recounts; milestone 1b's target tags are what the build itself will enforce.
 
 Other measured facts the design depends on:
 

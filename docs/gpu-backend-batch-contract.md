@@ -12,16 +12,16 @@ are recognised by the SDK's name prefixes, because the headers' inline code
 also calls GLib and libc. Struct members are not listed: a regular expression
 cannot tell which struct a member belongs to. Names the SDK also
 declares but this repository defines are not counted. The tiers come from
-the text of the sources and BUILD files, not from a build: `unbuilt` in
-particular is a file that no BUILD file names, by path, by label or through
-a glob. A glob's exclusions are not applied, so a file it excludes still
-counts as built. Includes are read from the source with comments removed;
-preprocessor conditions are not evaluated.
+the text of the sources and from `bazel query`, not from a build. `unbuilt`
+is a file that is not a target: no BUILD file under `src/` names it, by
+path, by label or through a glob, as Bazel reads those files. A package
+`.bazelignore` leaves out has no targets. Includes are read from the source
+with comments removed; preprocessor conditions are not evaluated.
 
 Tiers, first match wins:
 
-- **test**: tests, fixtures and benchmarks: a file whose path says so, or one that only test rules name in the BUILD files. A test rule is one whose kind ends in `_test`, or one with `testonly = True`.
-- **unbuilt**: no `BUILD.bazel` names the file. Nothing compiles it.
+- **test**: tests, fixtures and benchmarks: a file whose path says so, or one that is among the sources or headers of test rules and of no other rule. A test rule is one whose kind ends in `_test`, or one with `testonly = True`.
+- **unbuilt**: the file is not a target. Nothing compiles it.
 - **nvidia-tagged**: the file carries `LicenseRef-NvidiaProprietary` and stays NVIDIA-only.
 - **nvidia-side**: the directory exists to drive NVIDIA's SDK, or the file is NVIDIA's side of an existing backend seam.
 - **includes-tagged**: not tagged itself, but includes a tagged header, directly or through another first-party header. It cannot be compiled for AMD as it is.
@@ -57,7 +57,7 @@ Portable tier by kind:
 | `src/apps/hstream-job` | 559 |  |  |  |  |  |
 | `src/apps/hstream-ui` | 72,572 | 454 |  |  |  | 58,433 |
 | `src/apps/int8-calib-builder` |  |  |  | 903 |  | 53 |
-| `src/apps/pstudio` | 2,661 |  |  |  |  | 185 |
+| `src/apps/pstudio` |  |  |  |  | 2,661 | 185 |
 | `src/apps/simple-pipeline` |  |  |  |  | 1,696 |  |
 | `src/apps/video-player` | 863 |  |  |  |  |  |
 | `src/gst-plugins/(other)` |  |  |  |  |  | 424 |
@@ -89,7 +89,7 @@ Portable tier by kind:
 | `src/libs/scoreboard` | 2,431 |  |  |  |  | 1,165 |
 | `src/libs/stitching` | 39,516 |  |  |  |  | 22,952 |
 | `src/libs/tracking` | 1,894 |  |  |  |  | 949 |
-| **Total** | **205,652** | **30,807** | **18,980** | **8,207** | **15,286** | **149,133** |
+| **Total** | **202,991** | **30,807** | **18,980** | **8,207** | **17,947** | **149,133** |
 
 ## Portable tier: types (38)
 

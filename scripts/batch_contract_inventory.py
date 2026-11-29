@@ -13,6 +13,12 @@ each one is: this repository also declares many `NvDs*` names of its own. With
 `--sdk-sources` it also reports where each function is defined. That is the
 `sources` directory of an installed SDK or a checkout of NVIDIA's repository.
 
+It asks Bazel which files are targets and which rules list them, with two
+`bazel query` calls over `//src/...`. They need no package outside `src/`,
+so no SDK and no platform's runtime has to be there; the files the BUILD
+files load have to be. `--bazel` gives the command, with the startup options
+this checkout's server runs under.
+
     scripts/batch_contract_inventory.py \
         --sdk-includes /opt/nvidia/deepstream/deepstream/includes \
         --sdk-sources /opt/nvidia/deepstream/deepstream/sources \
@@ -20,11 +26,12 @@ each one is: this repository also declares many `NvDs*` names of its own. With
 """
 
 import argparse
-import ast
 import collections
 import pathlib
 import re
+import subprocess
 import sys
+import xml.etree.ElementTree
 
 # C, C++ and CUDA sources, headers and the fragments they include.
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cu", ".cuh", ".h", ".hpp", ".inc"}
@@ -89,8 +96,8 @@ TIERS = (
     ("includes-tagged", "not tagged itself, but includes a tagged header, directly or through another first-party header. It cannot be compiled for AMD as it is."),
     ("nvidia-tagged", "the file carries `LicenseRef-NvidiaProprietary` and stays NVIDIA-only."),
     ("nvidia-side", "the directory exists to drive NVIDIA's SDK, or the file is NVIDIA's side of an existing backend seam."),
-    ("unbuilt", "no `BUILD.bazel` names the file. Nothing compiles it."),
-    ("test", "tests, fixtures and benchmarks: a file whose path says so, or one that only test rules name in the BUILD files. A test rule is one whose kind ends in `_test`, or one with `testonly = True`."),
+    ("unbuilt", "the file is not a target. Nothing compiles it."),
+    ("test", "tests, fixtures and benchmarks: a file whose path says so, or one that is among the sources or headers of test rules and of no other rule. A test rule is one whose kind ends in `_test`, or one with `testonly = True`."),
 )
 KINDS = ("type", "function", "macro", "enumerator")
 
@@ -215,174 +222,72 @@ def resolve_include(name, including, by_path, by_basename):
     return list(by_basename.get(pathlib.PurePosixPath(name).name, ()))
 
 
-def built_files(root, repository):
-    """The source files some BUILD.bazel under `root` names, outside its
-    comments: literally, by label, or through a glob. Paths are from the
-    repository's root, so that one package's main.cpp does not stand for
-    another's. A glob's exclusions and package boundaries are not applied,
-    which can only count a file as built that is not."""
-    built = set()
-    for build in root.rglob("BUILD.bazel"):
-        text = re.sub(r"#[^\n]*", "", build.read_text(errors="replace"))
-        for literal in re.findall(r'"([^"\s]+)"', text):
-            if "*" in literal:
-                # A pattern need not end in a suffix: glob(["**"]) names sources too.
-                candidates = [path for path in build.parent.glob(literal) if path.suffix in SOURCE_SUFFIXES]
-            elif pathlib.PurePosixPath(literal).suffix not in SOURCE_SUFFIXES:
-                continue
-            elif literal.startswith("//"):
-                package, _, name = literal[2:].partition(":")
-                candidates = [repository / package / name]
-            else:
-                candidates = [build.parent / literal.lstrip(":")]
-            built.update(path.relative_to(repository).as_posix() for path in candidates if path.is_file())
-    return built
+# What Bazel is asked, over the packages under src/: every rule, with its
+# attributes, and every file that is a target. Neither query needs a package
+# outside src/, so the repositories that hold the SDKs and the runtimes are
+# not fetched for them. What the BUILD files load still has to be there.
+RULES = "kind(rule, //src/...)"
+NAMED = 'kind("source file", //src/...:*)'
+# The attributes that make a file a source or a header of a rule.
+SOURCE_ATTRIBUTES = ("srcs", "hdrs", "textual_hdrs")
 
 
-def in_package(path, package):
-    """Whether `path` belongs to the package in `package`: a glob stops at a directory that has a BUILD file of its own."""
-    return not any(
-        (directory / name).is_file()
-        for directory in path.parents
-        if directory != package and package in directory.parents
-        for name in ("BUILD.bazel", "BUILD")
-    )
-
-
-def is_test_rule(node):
-    """A rule whose kind ends in `_test`, or one with `testonly = True`."""
-    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
-        return False
-    keywords = {keyword.arg: keyword.value for keyword in node.keywords if keyword.arg}
-    marked = keywords.get("testonly")
-    return "name" in keywords and (node.func.id.endswith("_test") or (isinstance(marked, ast.Constant) and marked.value is True))
-
-
-def literals(node, skip=frozenset()):
-    """The string literals under `node`, passing over every node whose identity is in `skip`."""
-    pending = [node]
-    while pending:
-        item = pending.pop()
-        if id(item) in skip:
+def files_of_labels(labels, repository):
+    """The source files of this repository that `labels` name, from its root."""
+    files = set()
+    for label in labels:
+        package, colon, name = label.strip().partition(":")
+        if not colon or not package.startswith("//"):
             continue
-        if isinstance(item, ast.Constant) and isinstance(item.value, str):
-            yield item.value
-        else:
-            pending.extend(ast.iter_child_nodes(item))
+        relative = f"{package[2:]}/{name}" if package[2:] else name
+        if pathlib.PurePosixPath(relative).suffix in SOURCE_SUFFIXES and (repository / relative).is_file():
+            files.add(relative)
+    return files
 
 
-def files_of(literal, build, repository):
-    """The source files of this repository a literal names in `build`: by path, by label, or as a glob's pattern."""
-    if "*" in literal:
-        return {path for path in build.parent.glob(literal) if path.suffix in SOURCE_SUFFIXES and in_package(path, build.parent)}
-    if pathlib.PurePosixPath(literal).suffix not in SOURCE_SUFFIXES or literal.startswith("@"):
-        return set()
-    if literal.startswith("//"):
-        package, _, name = literal[2:].partition(":")
-        return {repository / package / name}
-    return {build.parent / literal.lstrip(":")}
+def rule_sources(rules, repository):
+    """The sources and headers of test rules, and those of every other rule, from `bazel query --output=xml`.
 
-
-def listed_by(value, build, repository):
-    """The files a test rule's attribute lists, where they are written out.
-
-    A glob's exclusions are taken off, and so is everything written under
-    them: a nested or conditional exclusion takes off more than Bazel would,
-    which can only keep a file from being called a test.
+    A test rule is one whose kind ends in `_test`, or one with
+    `testonly = True`. Bazel lists an attribute with every value it can
+    take, whatever a `select` chooses, so a file a rule lists for one
+    platform only is among its sources.
     """
-    files, pending = set(), [value]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "glob":
-            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
-            include = node.args[0] if node.args else keywords.get("include")
-            found = set().union(*(files_of(item, build, repository) for item in literals(include))) if include is not None else set()
-            if "exclude" in keywords:
-                found -= set().union(*(files_of(item, build, repository) for item in literals(keywords["exclude"])))
-            files |= found
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            files |= files_of(node.value, build, repository)
-        else:
-            pending.extend(ast.iter_child_nodes(node))
-    return {path.relative_to(repository).as_posix() for path in files if path.is_file()}
+    of_tests, of_others = set(), set()
+    for rule in xml.etree.ElementTree.fromstring(rules).iter("rule"):
+        testonly = any(item.get("name") == "testonly" and item.get("value") == "true" for item in rule.findall("boolean"))
+        labels = [
+            label.get("value", "")
+            for attribute in rule.findall("list")
+            if attribute.get("name") in SOURCE_ATTRIBUTES
+            for label in attribute.iter("label")
+        ]
+        (of_tests if rule.get("class", "").endswith("_test") or testonly else of_others).update(files_of_labels(labels, repository))
+    return of_tests, of_others
 
 
-# A word of a string that may be a file's name: it may hold dots and dashes.
-NAME_WORD = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*")
+def ask_bazel(repository, bazel):
+    """What `bazel query` says of the sources under src/: which are targets, which test rules list, which other rules list.
 
-
-def name_words(text):
-    """The words of `text` a file could be named by, each also without its suffixes."""
-    words = set()
-    for word in NAME_WORD.findall(text):
-        while word:
-            words.add(word)
-            word = word.rpartition(".")[0]
-    return words
-
-
-def has_computed_glob(tree, skip):
-    """Whether a glob under `tree`, outside the nodes in `skip`, takes patterns that are not written out as strings."""
-    pending = [tree]
-    while pending:
-        node = pending.pop()
-        if id(node) in skip:
-            continue
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "glob":
-            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
-            include = node.args[0] if node.args else keywords.get("include")
-            written_out = isinstance(include, (ast.List, ast.Tuple)) and all(
-                isinstance(item, ast.Constant) and isinstance(item.value, str) for item in include.elts
-            )
-            if not written_out:
-                return True
-        pending.extend(ast.iter_child_nodes(node))
-    return False
-
-
-def test_only_files(root, repository):
-    """Source files that only test rules name.
-
-    Each BUILD.bazel under `root` is read as syntax. A file counts when the
-    `srcs`, `hdrs` or `textual_hdrs` of a test rule list it and nothing
-    outside the test rules of any BUILD.bazel could be naming it. Outside
-    them every string is taken for a possible name: a file is named when a
-    string there holds its name, with or without the suffix, as a word, or
-    matches it as a glob's pattern, whatever the glob excludes. A glob whose
-    patterns are not written out as strings is taken to name every file of
-    its package. So a list a variable holds, a label under any repository
-    name, a name put together from a stem and a suffix and a pattern put
-    together from parts all count. That leaves some tests to their names. A
-    file's name computed in a way that splits the stem is not seen.
+    Bazel reads the BUILD files, so a glob and what it excludes, a list a
+    variable or a loaded file holds, a macro and a label under any name of
+    this repository are all as the build has them. A query that fails stops
+    the report.
     """
-    in_tests, matched, words = set(), set(), set()
-    for build in root.rglob("BUILD.bazel"):
-        text = build.read_text(errors="replace")
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
-            # Nothing in a file that cannot be read is known to be a test rule.
-            words |= name_words(text)
-            continue
-        rules = [node for node in ast.walk(tree) if is_test_rule(node)]
-        for rule in rules:
-            for keyword in rule.keywords:
-                if keyword.arg in ("srcs", "hdrs", "textual_hdrs"):
-                    in_tests |= listed_by(keyword.value, build, repository)
-        outside = frozenset(id(rule) for rule in rules)
-        patterns = [literal for literal in literals(tree, skip=outside) if "*" in literal]
-        if has_computed_glob(tree, outside):
-            patterns.append("**/*")
-        for literal in literals(tree, skip=outside):
-            words |= name_words(literal)
-        for pattern in patterns:
-            matched |= {path.relative_to(repository).as_posix() for path in files_of(pattern, build, repository) if path.is_file()}
-    return {name for name in in_tests - matched if pathlib.PurePosixPath(name).stem not in words}
+
+    def query(expression, *options):
+        result = subprocess.run([*bazel, "query", expression, *options], cwd=repository, capture_output=True, text=True)
+        if result.returncode != 0:
+            sys.exit(f"`{' '.join(bazel)} query {expression}` failed:\n{result.stderr[-2000:]}")
+        return result.stdout
+
+    of_tests, of_others = rule_sources(query(RULES, "--output=xml"), repository)
+    return {"named": files_of_labels(query(NAMED).splitlines(), repository), "of_tests": of_tests, "of_others": of_others}
 
 
-def test_files(root, repository, names):
-    """Which of `names` are tests: by their path, or because only test rules list them."""
-    only = test_only_files(root, repository)
+def test_files(names, answers):
+    """Which of `names` are tests: by their path, or because test rules list them and no other rule does."""
+    only = answers["of_tests"] - answers["of_others"]
     return {name for name in names if name in only or any(marker in name for marker in TEST_MARKERS)}
 
 
@@ -436,6 +341,7 @@ def main():
     parser.add_argument("--sdk-includes", required=True, type=pathlib.Path)
     parser.add_argument("--sdk-sources", type=pathlib.Path, help="the SDK's published sources, to report where each function is defined")
     parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1])
+    parser.add_argument("--bazel", default="bazelisk", help="the command that runs `query` for this repository, with its startup options")
     parser.add_argument("--output", type=pathlib.Path)
     arguments = parser.parse_args()
     if not arguments.sdk_includes.is_dir():
@@ -476,8 +382,9 @@ def main():
             if any(target in tied or (target in tagged and pathlib.PurePosixPath(target).suffix in HEADER_SUFFIXES) for target in targets):
                 tied.add(relative)
                 changed = True
-    built = built_files(root / "src", root)
-    tests = test_files(root / "src", root, sources)
+    answers = ask_bazel(root, arguments.bazel.split())
+    built = answers["named"]
+    tests = test_files(sources, answers)
 
     def tier(relative):
         if relative in tests:
@@ -522,11 +429,11 @@ def main():
         "also calls GLib and libc. Struct members are not listed: a regular expression",
         "cannot tell which struct a member belongs to. Names the SDK also",
         "declares but this repository defines are not counted. The tiers come from",
-        "the text of the sources and BUILD files, not from a build: `unbuilt` in",
-        "particular is a file that no BUILD file names, by path, by label or through",
-        "a glob. A glob's exclusions are not applied, so a file it excludes still",
-        "counts as built. Includes are read from the source with comments removed;",
-        "preprocessor conditions are not evaluated.",
+        "the text of the sources and from `bazel query`, not from a build. `unbuilt`",
+        "is a file that is not a target: no BUILD file under `src/` names it, by",
+        "path, by label or through a glob, as Bazel reads those files. A package",
+        "`.bazelignore` leaves out has no targets. Includes are read from the source",
+        "with comments removed; preprocessor conditions are not evaluated.",
         "",
         "Tiers, first match wins:",
         "",

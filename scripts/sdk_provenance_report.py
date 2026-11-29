@@ -36,7 +36,7 @@ import sys
 
 # What a source is and what a test is are the inventory's to say, so that the
 # two reports count the same files.
-from batch_contract_inventory import HEAD, head_comments, test_files
+from batch_contract_inventory import HEAD, ask_bazel, head_comments, test_files
 from batch_contract_inventory import SOURCE_SUFFIXES as SUFFIXES
 
 LICENCE = re.compile(r"SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)")
@@ -120,6 +120,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sdk-sources", required=True, type=pathlib.Path)
     parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1])
+    parser.add_argument("--bazel", default="bazelisk", help="the command that runs `query` for this repository, with its startup options")
     parser.add_argument("--output", type=pathlib.Path)
     arguments = parser.parse_args()
     if not arguments.sdk_sources.is_dir():
@@ -152,7 +153,7 @@ def main():
         for path in sorted((arguments.root / "src").rglob("*"))
         if path.suffix in SUFFIXES and path.is_file()
     }
-    tests = test_files(arguments.root / "src", arguments.root, ours_by_name)
+    tests = test_files(ours_by_name, ask_bazel(arguments.root, arguments.bazel.split()))
     rows = {}
     tagged = []
     tagged_runs = tagged_runs_in_sdk = 0
