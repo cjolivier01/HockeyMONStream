@@ -398,10 +398,12 @@ int main(int argc, char** argv) {
       require(!fs::exists(removable), "removals that cannot finish kept a later one from being retried");
       require(date(blocked[64]) > newest_after_first, "a later start must date its attempts after the earlier one's");
       require(unfinished_removals(stuck) == 65, "a removal that cannot finish was lost");
-      // A session is not renamed over a directory that already has its new
-      // name: a rename would replace an empty one, and it need not be
-      // retention's. The directory here is this user's, dated after every
-      // other leftover so that the 64 retries do not reach it first.
+      // A session is not renamed over a directory that is in the way. A rename
+      // would replace an empty one, and it need not be retention's, so a
+      // session goes to a name that carries 64 random bits and nothing can
+      // have. The directory here has the name a session's alone would give,
+      // and is dated after every other leftover so that the 64 retries do not
+      // reach it: it must survive the start that prunes that session.
       {
         auto finished = sessions(stuck);
         std::sort(finished.begin(), finished.end());
@@ -413,8 +415,8 @@ int main(int argc, char** argv) {
           newest = std::max(newest, date(directory));
         set_date(in_the_way, static_cast<time_t>(newest.first) + 5000);
         require(wait(spawn(argv[0], "normal", stuck)) == 0, "stuck probe failed");
-        require(fs::is_directory(in_the_way) && fs::is_directory(oldest) && fs::exists(oldest / "owner"),
-            "a session was renamed over a directory that already had its new name");
+        require(fs::is_directory(in_the_way), "a session was renamed over a directory that was in the way");
+        require(!fs::exists(oldest) && unfinished_removals(stuck) == 66, "a session was not pruned past a directory in the way");
         fs::remove(in_the_way);
       }
       // Dates that cannot be passed. Every leftover is given the date the

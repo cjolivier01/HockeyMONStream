@@ -28,9 +28,10 @@ inactive owned sessions plus the current session and all active sessions. It
 never prunes an active session, or a `run-` directory without the owned format
 marker. One start takes at most 64 older sessions out, oldest first, so a
 backlog is cleared over several starts. A session is renamed to
-`.pruning-<name>` before it is removed, and only if nothing has that name: a
-rename would replace an empty directory, which need not be retention's. If the
-removal cannot finish, for
+`.pruning-<name>.<16 hex digits>` before it is removed. The digits are random,
+so nothing can already have that name: a rename would replace an empty
+directory there, which need not be retention's. If the removal cannot finish,
+for
 example because one of its files is open on a network home, later starts retry
 it: at most 64 such directories per start, those attempted longest ago first.
 A start records an attempt by setting the directory's modification time, to a

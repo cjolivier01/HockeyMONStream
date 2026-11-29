@@ -23,6 +23,7 @@
 #include <link.h>
 #include <signal.h>
 #include <sys/file.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -308,22 +309,27 @@ struct UnfinishedRemoval {
   timespec attempted;
 };
 
-// Renames a directory to a name nothing has. A plain rename replaces an empty
-// directory at the new name, and what is in the way there need not be
-// retention's: a directory of another user under the prefix is not.
-bool rename_without_replacing(const fs::path& from, const fs::path& to) {
+// Where a session goes before it is removed: its own name under the prefix,
+// and 64 bits from the kernel. A rename replaces an empty directory at the
+// new name, and a directory there need not be retention's, so the name is one
+// nothing can already have and nobody can put there ahead of the rename. A
+// name built from the session's alone could be taken; looking first would
+// leave a gap between the look and the rename.
+std::optional<fs::path> pruning_name(const fs::path& root, const fs::path& session) {
+  unsigned long long random = 0;
+  if (::getrandom(&random, sizeof(random), 0) != static_cast<ssize_t>(sizeof(random)))
+    return std::nullopt;
+  char suffix[17];
+  std::snprintf(suffix, sizeof(suffix), "%016llx", random);
+  return root / (kPruning + session.filename().string() + "." + suffix);
+}
+
+// Renames a session to that name. Where the filesystem can refuse to replace,
+// it is asked to. NFS cannot, and there the name alone is the protection.
+bool rename_to_fresh_name(const fs::path& from, const fs::path& to) {
   if (::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0)
     return true;
-  if (errno != EINVAL && errno != ENOSYS)
-    return false;
-  // This filesystem has no such rename; NFS is one. Linux refuses a name that
-  // exists before it asks the filesystem, so getting here already means the
-  // name was free. It is looked for once more all the same, since that order
-  // is the kernel's and not a promise. Between the look and the rename only
-  // something else writing in this private directory could put a name
-  // there, and the retention lock keeps other passes out.
-  struct stat present{};
-  return ::lstat(to.c_str(), &present) != 0 && errno == ENOENT && ::rename(from.c_str(), to.c_str()) == 0;
+  return (errno == EINVAL || errno == ENOSYS) && ::rename(from.c_str(), to.c_str()) == 0;
 }
 
 bool later(const timespec& a, const timespec& b) {
@@ -408,11 +414,11 @@ void retain_recent(const fs::path& root) {
       continue;
     // Renamed first, so that a removal which stops part-way leaves something a
     // later pass recognises as its own and finishes.
-    const fs::path doomed = root / (kPruning + session.filename().string());
-    if (!rename_without_replacing(session, doomed))
+    const std::optional<fs::path> doomed = pruning_name(root, session);
+    if (!doomed || !rename_to_fresh_name(session, *doomed))
       continue;
     ++taken;
-    (void)remove(doomed);
+    (void)remove(*doomed);
   }
 }
 
