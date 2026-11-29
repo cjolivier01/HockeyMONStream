@@ -18,6 +18,7 @@
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDebug>
 #include <QtCore/QDir>
+#include <QtCore/QDirIterator>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -68,6 +69,7 @@
 #include <cstddef>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -127,14 +129,14 @@ bool wait_until(const std::function<bool()>& ready, int timeout_ms) {
   return false;
 }
 
-void add_options(StitchingExperimentDialog& dialog) {
+void add_options(StitchingExperimentDialog& dialog, int timeout_ms = 30000) {
   if (!widget<QPushButton>(dialog, "addStitchExperimentsToBatchButton")->isEnabled()) {
     std::cerr << widget<QLabel>(dialog, "stitchExperimentStatus")->text().toStdString() << '\n'
               << widget<QComboBox>(dialog, "stitchExperimentControlPointResolution")->toolTip().toStdString() << '\n';
     throw std::runtime_error("Cannot queue options while the editor is disabled");
   }
   widget<QPushButton>(dialog, "addStitchExperimentsToBatchButton")->click();
-  if (!wait_until([&] { return widget<QLineEdit>(dialog, "stitchExperimentControlPoints")->isEnabled(); }, 30000)) {
+  if (!wait_until([&] { return widget<QLineEdit>(dialog, "stitchExperimentControlPoints")->isEnabled(); }, timeout_ms)) {
     std::cerr << widget<QLabel>(dialog, "stitchExperimentStatus")->text().toStdString() << '\n'
               << widget<QPlainTextEdit>(dialog, "stitchExperimentLog")->toPlainText().toStdString() << '\n';
     throw std::runtime_error("Queued workspace persistence did not finish");
@@ -540,9 +542,26 @@ void exercise_reference_defaults(const QString& game, const QString& root) {
         {},
         "00:03:45.125");
     const auto expected = reference == "00:00:00" ? QString("00:03:45.125") : reference;
+    auto* first = widget<QLineEdit>(dialog, "stitchExperimentStartFrames");
+    auto* passage = widget<QTimeEdit>(dialog, "stitchExperimentPreviewStart");
+    require(first->text() == expected, "Only a zero reference must inherit the main Playback start");
+    const QTime zero(0, 0);
     require(
-        widget<QLineEdit>(dialog, "stitchExperimentStartFrames")->text() == expected,
-        "Only a zero reference must inherit the main Playback start");
+        passage->time() == (reference.startsWith('-') ? zero : QTime::fromString(expected, "HH:mm:ss.zzz")),
+        "Passage start must default to the effective first absolute calibration time");
+    if (reference != "00:00:00")
+      continue;
+    passage->setTime(zero);
+    first->setText(",00:00:08.375,-00:00:01");
+    first->editingFinished();
+    require(passage->time() == QTime(0, 0, 8, 375), "Use the first time in a calibration matrix");
+    passage->setTime(QTime(0, 1, 17));
+    first->setText("00:00:00.000,00:00:12");
+    first->editingFinished();
+    require(passage->time() == QTime(0, 1, 17), "A nonzero passage start must survive calibration edits");
+    passage->setTime(zero);
+    first->editingFinished();
+    require(passage->time() == QTime(0, 3, 45, 125), "A zero first matrix entry must resolve to Playback start");
   }
 }
 
@@ -589,6 +608,79 @@ void exercise_match_selection_queue(const QString& game, const QString& root) {
             config["stitching"]["control_point_selection"].as<std::string>() == expected,
         "Stored rows and immutable worker configs must freeze the same mode");
   }
+}
+
+void exercise_shared_queue_capacity(const QString& game, const QString& root) {
+  StitchingExperimentDialog dialog(
+      game,
+      "/bin/false",
+      root,
+      root + "/_hockeymon/config.yaml",
+      QProcessEnvironment::systemEnvironment(),
+      100,
+      1,
+      "00:00:00");
+  dialog.show();
+  auto* start = widget<QPushButton>(dialog, "startStitchExperimentBatchButton");
+  auto* rows = widget<QTableWidget>(dialog, "stitchExperimentCandidates");
+  require(!start->isEnabled(), "A newly opened empty queue must disable Start");
+  {
+    StitchingExperimentDialog writer(
+        game,
+        "/bin/false",
+        root,
+        root + "/_hockeymon/config.yaml",
+        QProcessEnvironment::systemEnvironment(),
+        220,
+        1,
+        "00:00:00");
+    add_options(writer);
+  }
+  require(
+      wait_until([&] { return start->isEnabled(); }, 5000) && rows->rowCount() == 0,
+      "A new external candidate must enable Start without changing the displayed rows");
+  const auto idle = hm::game_operation::Inspect(game.toStdString());
+  require(idle.ok() && !idle->has_value(), "Observing an external queue must leave the game unowned");
+  start->click();
+  require(
+      wait_until(
+          [&] { return widget<QLabel>(dialog, "stitchExperimentStatus")->text().startsWith("Batch complete."); },
+          10000) &&
+          rows->rowCount() == 1 && rows->item(0, 1)->text() == "220",
+      "Start from an initially empty observer must load and run the new candidate");
+  discard_experiments(dialog);
+  QStringList points;
+  for (int i = 0; i < 64; ++i)
+    points.append(QString::number(100 + i));
+  auto* counts = widget<QLineEdit>(dialog, "stitchExperimentControlPoints");
+  counts->setText(points.join(','));
+  // Each of the 64 workspaces is independently committed and synced to disk.
+  add_options(dialog, 120000);
+  auto* add = widget<QPushButton>(dialog, "addStitchExperimentsToBatchButton");
+  require(rows->rowCount() == 64 && !add->isEnabled(), "The full shared queue must disable Add");
+  counts->setText("250");
+  const auto store = OpenStitchingExperimentStore(game.toStdString());
+  require(store.ok(), "Cannot inspect the full queue");
+  const auto catalog = LoadStitchingExperimentStore(*store);
+  require(catalog.ok() && catalog->experiments.size() == 64, "Full queue was not committed");
+  const auto key = catalog->experiments.front().workspace.game_directory.lexically_relative(store->directory).string();
+  require(RemoveStitchingExperiments(*store, {key}).ok(), "Cannot free a slot from another client");
+  require(
+      wait_until([&] { return add->isEnabled(); }, 5000) && rows->rowCount() == 64 && counts->text() == "250",
+      "An external removal must enable Add while preserving the open matrix and draft");
+  add_options(dialog);
+  require(
+      rows->rowCount() == 64 && rows->item(63, 1)->text() == "250" && !add->isEnabled(),
+      "Add must refresh the full queue and use exactly the freed slot");
+  require(DiscardStitchingExperimentStore(*store).ok(), "Cannot discard the full queue from another client");
+  require(
+      wait_until([&] { return add->isEnabled() && !start->isEnabled(); }, 5000) &&
+          !std::filesystem::exists(store->directory),
+      "Observing an externally discarded store must expose Add without recreating any files");
+  add_options(dialog);
+  require(
+      rows->rowCount() == 1 && rows->item(0, 1)->text() == "250" && start->isEnabled(),
+      "Explicit Add must recreate a discarded store and queue only the current draft");
 }
 
 void exercise_filtering_queue(const QString& game, const QString& root) {
@@ -1284,6 +1376,245 @@ void exercise_player_queue(const QString& game, const QString& root) {
   require(wait_until([&] { return !dialog.isVisible(); }, 1000), "Player queue dialog did not close");
 }
 
+// A renamed game must still open Stitching Experiments. Its saved rows name
+// the old directory, so that history is kept aside and a new one starts.
+void exercise_moved_history(const QString& game, const QString& root) {
+  const auto environment = QProcessEnvironment::systemEnvironment();
+  const auto open = [&](const QString& directory) {
+    auto dialog = std::make_unique<StitchingExperimentDialog>(
+        directory, "/bin/false", root, root + "/_hockeymon/config.yaml", environment, 100, 2, "00:00:00");
+    dialog->show();
+    return dialog;
+  };
+  const auto close = [](StitchingExperimentDialog& dialog) {
+    dialog.reject();
+    require(wait_until([&] { return !dialog.isVisible(); }, 1000), "Experiment history did not close");
+  };
+  const auto queue_one = [](StitchingExperimentDialog& dialog, const QString& points) {
+    widget<QLineEdit>(dialog, "stitchExperimentControlPoints")->setText(points);
+    widget<QCheckBox>(dialog, "stitchExperimentPreferPlayerFrames")->setChecked(false);
+    add_options(dialog);
+  };
+  const auto kept = [](const QString& directory) {
+    return QDir(directory + "/_hockeymon")
+        .entryList({".stitching-experiments-unusable-*"}, QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+  };
+  {
+    auto queued = open(game);
+    queue_one(*queued, "100,150");
+    require(
+        widget<QTableWidget>(*queued, "stitchExperimentCandidates")->rowCount() == 2,
+        "Moved-history fixture must queue two rows");
+    close(*queued);
+  }
+  // A name that shares nothing with the old one, so a message naming only one is caught.
+  const QString renamed = root + "/relocated-game";
+  require(QDir().rename(game, renamed), "Cannot rename the fixture game");
+  QString kept_path;
+  {
+    auto reopened = open(renamed);
+    auto* table = widget<QTableWidget>(*reopened, "stitchExperimentCandidates");
+    const auto status = widget<QLabel>(*reopened, "stitchExperimentStatus")->text();
+    const auto copies = kept(renamed);
+    if (copies.size() != 1)
+      std::cerr << status.toStdString() << '\n';
+    require(copies.size() == 1, "A history saved for another directory must be kept under its own name");
+    kept_path = renamed + "/_hockeymon/" + copies.front();
+    require(
+        table->rowCount() == 0 && status.contains("could not be used") && status.contains(game) &&
+            status.contains("but this game is " + renamed) && status.contains(kept_path) &&
+            QFileInfo::exists(kept_path + "/index.yaml") &&
+            QDir(kept_path + "/sessions").entryList(QDir::Dirs | QDir::NoDotAndDotDot).size() == 1,
+        "A renamed game must open with an empty history and say where the saved one was kept");
+    require(
+        widget<QLabel>(*reopened, "stitchExperimentCacheLocation")->text().contains(status),
+        "The explanation must also stay beside the cache location, where no later message replaces it");
+    require(
+        widget<QPushButton>(*reopened, "addStitchExperimentsToBatchButton")->isEnabled() &&
+            !widget<QPushButton>(*reopened, "clearStitchExperimentBatchButton")->isEnabled(),
+        "The new history must be editable, and Discard must not reach the kept copy");
+    const QString screenshot_dir = qEnvironmentVariable("HSTREAM_TEST_SCREENSHOT_DIR");
+    if (!screenshot_dir.isEmpty())
+      require(
+          reopened->grab().save(screenshot_dir + "/qt-renamed-game-history-kept.png"),
+          "Cannot capture the renamed game");
+    queue_one(*reopened, "100");
+    require(table->rowCount() == 1, "The new history must accept rows");
+    close(*reopened);
+  }
+  {
+    auto reminded = open(renamed);
+    auto* table = widget<QTableWidget>(*reminded, "stitchExperimentCandidates");
+    auto* location = widget<QLabel>(*reminded, "stitchExperimentCacheLocation");
+    require(
+        table->rowCount() == 1 && table->item(0, 5)->text() == "Queued" &&
+            !widget<QLabel>(*reminded, "stitchExperimentStatus")->text().contains("could not be used") &&
+            location->text().contains("An earlier history that could not be used is kept in " + kept_path),
+        "The new history must reopen with its row and keep listing the kept copy without repeating why");
+    discard_experiments(*reminded);
+    require(
+        table->rowCount() == 0 && QFileInfo::exists(kept_path + "/index.yaml") && location->text().contains(kept_path),
+        "Discarding the new history must leave the kept copy alone and keep listing it");
+    close(*reminded);
+  }
+  // A second history that cannot be used gets a copy of its own. The first
+  // copy stays listed beside the explanation for the second.
+  QString second_path;
+  {
+    // The store Discard left behind it, with its owner marker: what is damaged
+    // is a catalog in a store that is otherwise this game's own.
+    const QString store_directory = renamed + "/_hockeymon/stitching-experiments";
+    QFile catalog(store_directory + "/index.yaml");
+    require(
+        QFileInfo::exists(store_directory + "/owner.yaml") &&
+            catalog.open(QIODevice::WriteOnly | QIODevice::Truncate) && catalog.write("experiments: [unterminated") > 0,
+        "Cannot damage the fixture catalog");
+    catalog.close();
+    auto again = open(renamed);
+    const auto copies = kept(renamed);
+    require(copies.size() == 2, "A second unusable history must be kept under a name of its own");
+    second_path =
+        renamed + "/_hockeymon/" + (renamed + "/_hockeymon/" + copies[0] == kept_path ? copies[1] : copies[0]);
+    const auto location = widget<QLabel>(*again, "stitchExperimentCacheLocation")->text();
+    require(
+        location.contains("could not be used: they do not validate") &&
+            location.contains("They were kept in " + second_path + ",") &&
+            location.contains("An earlier history that could not be used is kept in " + kept_path + ";") &&
+            widget<QPushButton>(*again, "addStitchExperimentsToBatchButton")->isEnabled(),
+        "A second kept history must be explained while the first one stays listed");
+    close(*again);
+  }
+  require(
+      QDir(kept_path).removeRecursively() && QDir(second_path).removeRecursively(),
+      "Cannot delete the kept copies by hand");
+  {
+    auto cleared = open(renamed);
+    const auto location = widget<QLabel>(*cleared, "stitchExperimentCacheLocation")->text();
+    require(
+        location.contains(renamed + "/_hockeymon/stitching-experiments") && !location.contains("could not be used") &&
+            widget<QPushButton>(*cleared, "addStitchExperimentsToBatchButton")->isEnabled(),
+        "A kept copy that was deleted by hand must no longer be listed beside the working store");
+    close(*cleared);
+  }
+}
+
+hm::stitching::PlayerFrameSelectionPlan selected_plan_fixture(const QString& game, YAML::Node& config);
+void answer_close_guard(StitchingExperimentDialog& dialog, const char* choice, bool expect_use_enabled);
+
+// The same with a completed main calibration and its saved frame bundle. Its
+// row comes back in the new, empty history, which makes Discard available.
+// Discard must leave the main calibration, its bundle and the kept history
+// alone.
+void exercise_moved_history_with_main(const QString& game, const QString& root) {
+  using namespace hm::stitching;
+  YAML::Node config = YAML::Load(read(game + "/_hockeymon/config.yaml").toStdString());
+  auto plan = selected_plan_fixture(game, config);
+  config["stitching"]["calibration_frame_selection"] = PlayerFrameSelectionPlanYaml(plan);
+  std::vector<std::array<std::filesystem::path, 2>> inputs;
+  for (size_t index = 0; index < plan.selected.size(); ++index) {
+    std::array<std::filesystem::path, 2> pair;
+    for (size_t camera = 0; camera < 2; ++camera) {
+      pair[camera] = (game + QString("/input-%1-%2.png").arg(index).arg(camera)).toStdString();
+      require(
+          cv::imwrite(pair[camera].string(), cv::Mat(12, 16, CV_8UC3, cv::Scalar(index + 10, camera + 20, 30))),
+          "Cannot create the main calibration's frame fixture");
+    }
+    inputs.push_back(pair);
+  }
+  require(
+      PublishPlayerFrameInputs(game.toStdString(), plan, inputs).ok(),
+      "Cannot publish the main calibration's frame bundle");
+  config["stitching"]["calibration_frame_inputs_fingerprint"] = plan.fingerprint;
+  // The promoted calibration itself: project, maps, seam and panorama.
+  for (const char* name : {"hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_file.png", "panorama.tif"})
+    write(game + "/_hockeymon/" + name, QByteArray("promoted ") + name);
+  // Everything the main calibration owns in private state, by path below the
+  // game: the saved frame bundle and the promoted artifacts.
+  const auto frame_bundle = [](const QString& directory) {
+    QMap<QString, QByteArray> files;
+    QDirIterator walk(
+        directory + "/_hockeymon/player-frame-inputs", QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (walk.hasNext()) {
+      const QString path = walk.next();
+      files.insert(QDir(directory).relativeFilePath(path), read(path));
+    }
+    for (const char* name : {"hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_file.png", "panorama.tif"})
+      files.insert(QString("_hockeymon/") + name, read(directory + "/_hockeymon/" + name));
+    return files;
+  };
+  config["hstream_ui"]["stitching_calibration"]["invalidation_id"] = "fixture-main-calibration";
+  config["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+  config["hstream_ui"]["stitching_calibration"]["control_points"] = 100;
+  config["hstream_ui"]["stitching_calibration"]["frame_count"] = 2;
+  write(game + "/_hockeymon/config.yaml", QByteArray::fromStdString(YAML::Dump(config)));
+  const auto environment = QProcessEnvironment::systemEnvironment();
+  const auto open = [&](const QString& directory) {
+    auto dialog = std::make_unique<StitchingExperimentDialog>(
+        directory, "/bin/false", root, root + "/_hockeymon/config.yaml", environment, 100, 2, "00:00:00");
+    dialog->show();
+    return dialog;
+  };
+  const auto close = [](StitchingExperimentDialog& dialog) {
+    dialog.reject();
+    require(wait_until([&] { return !dialog.isVisible(); }, 1000), "Main-calibration history did not close");
+  };
+  {
+    auto queued = open(game);
+    auto* table = widget<QTableWidget>(*queued, "stitchExperimentCandidates");
+    require(
+        table->rowCount() == 1 && table->item(0, 0)->text() == "Main calibration",
+        "The fixture must list its main calibration");
+    widget<QLineEdit>(*queued, "stitchExperimentControlPoints")->setText("100,150");
+    add_options(*queued);
+    require(table->rowCount() > 1, "The fixture must queue rows beside its main calibration");
+    // Rows with selected frames are guarded on close.
+    answer_close_guard(*queued, "stitchExperimentCloseDiscard", false);
+  }
+  // The main calibration's saved frames, outside the store: neither recovery
+  // nor Discard may touch them.
+  const auto saved_frames = frame_bundle(game);
+  require(saved_frames.size() > 6, "The fixture must have a saved frame bundle and promoted artifacts");
+  const QString renamed = root + "/relocated-main";
+  require(QDir().rename(game, renamed), "Cannot rename the main-calibration fixture game");
+  // The main game's configuration, which records the saved selection and its
+  // fingerprint. Neither recovery nor Discard has any business in it.
+  const QByteArray main_config = read(renamed + "/_hockeymon/config.yaml");
+  auto reopened = open(renamed);
+  auto* table = widget<QTableWidget>(*reopened, "stitchExperimentCandidates");
+  const auto copies =
+      QDir(renamed + "/_hockeymon")
+          .entryList({".stitching-experiments-unusable-*"}, QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+  require(copies.size() == 1, "A renamed game with a main calibration must keep its saved history aside");
+  const QString kept_path = renamed + "/_hockeymon/" + copies.front();
+  require(
+      table->rowCount() == 1 && table->item(0, 0)->text() == "Main calibration" &&
+          widget<QLabel>(*reopened, "stitchExperimentStatus")->text().contains("could not be used") &&
+          widget<QPushButton>(*reopened, "clearStitchExperimentBatchButton")->isEnabled() &&
+          frame_bundle(renamed) == saved_frames && read(renamed + "/_hockeymon/config.yaml") == main_config,
+      "The main calibration must be listed in the new history, where Discard is available, with its frames intact");
+  // Something only a real discard removes: it deletes the store and starts another.
+  const QString sentinel = renamed + "/_hockeymon/stitching-experiments/discarded-with-the-store";
+  write(sentinel, "sentinel");
+  bool told = false;
+  QTimer::singleShot(0, reopened.get(), [&]() {
+    if (auto* prompt = reopened->findChild<QMessageBox*>("stitchExperimentDiscardGuard"))
+      told = prompt->informativeText().contains("kept beside the cache location is not deleted either");
+  });
+  discard_experiments(*reopened);
+  require(told, "The Discard prompt must say that the kept history is not part of what it deletes");
+  require(
+      widget<QLabel>(*reopened, "stitchExperimentStatus")->text().contains("and so are the kept histories"),
+      "The message after Discard must say that the kept history is still there");
+  require(
+      !QFileInfo::exists(sentinel) && QFileInfo::exists(renamed + "/_hockeymon/stitching-experiments/owner.yaml") &&
+          frame_bundle(renamed) == saved_frames && read(renamed + "/_hockeymon/config.yaml") == main_config &&
+          table->rowCount() == 1 && table->item(0, 0)->text() == "Main calibration" &&
+          QFileInfo::exists(kept_path + "/index.yaml") &&
+          widget<QLabel>(*reopened, "stitchExperimentCacheLocation")->text().contains(kept_path),
+      "Discard beside a main calibration must delete the store and leave the calibration and the kept history alone");
+  close(*reopened);
+}
+
 void answer_close_guard(StitchingExperimentDialog& dialog, const char* choice, bool expect_use_enabled) {
   bool saw_guard = false;
   bool correct_state = false;
@@ -1562,6 +1893,19 @@ void exercise_match_save_retry(const QString& game, const QString& root) {
   dialog.show();
   auto* table = widget<QTableWidget>(dialog, "stitchExperimentCandidates");
   require(table->rowCount() == 1, "Retry fixture must expose its main calibration");
+  add_options(dialog);
+  {
+    // Remove a row ahead of the edited candidate, then queue an unrelated row
+    // in the other dialog while this editor still has the older table order.
+    StitchingExperimentDialog other(
+        game, runner, root, root + "/_hockeymon/config.yaml", environment, 350, 2, "00:00:00");
+    auto* other_table = widget<QTableWidget>(other, "stitchExperimentCandidates");
+    other_table->selectRow(1);
+    widget<QPushButton>(other, "removeStitchExperimentFromBatchButton")->click();
+    require(other_table->rowCount() == 1, "Could not remove the earlier queue row");
+    add_options(other);
+    require(other_table->rowCount() == 2 && other_table->item(1, 1)->text() == "350", "Cannot queue unrelated solve");
+  }
   table->selectRow(0);
   bool finished = false;
   std::string failure;
@@ -1599,7 +1943,7 @@ void exercise_match_save_retry(const QString& game, const QString& root) {
           editor->editedSet().frames[0].matches[0].left.x == 17.25f && undo->isEnabled() &&
               (status->text().contains("NOT_FOUND") || status->text().contains("FAILED_PRECONDITION")),
           "Failed save must preserve edited points, history, and a visible error");
-      require(table->rowCount() == 1 && !QFile::exists(marker), "Failed save must not publish or run a candidate");
+      require(table->rowCount() == 2 && !QFile::exists(marker), "Failed save must not publish or run a candidate");
       undo->click();
       require(editor->editedSet().frames[0].matches[0].left.x == 10.0f, "Undo history must survive failed saving");
       redo->click();
@@ -1607,12 +1951,14 @@ void exercise_match_save_retry(const QString& game, const QString& root) {
       save->click();
       require(
           wait_until([&] { return !editor || !editor->isVisible(); }, 30000), "Successful retry did not close editor");
-      require(table->rowCount() == 2, "Successful retry must publish exactly one new candidate");
+      require(table->rowCount() == 3, "Starting the edited solve must refresh the shared queue");
       const auto store = OpenStitchingExperimentStore(game.toStdString());
       require(store.ok(), "Cannot inspect retry catalog");
       const auto catalog = LoadStitchingExperimentStore(*store);
-      require(catalog.ok() && catalog->experiments.size() == 1, "Successful retry must durably save one candidate");
-      const auto& workspace = catalog->experiments.front().workspace;
+      require(
+          catalog.ok() && catalog->experiments.size() == 2 && catalog->experiments.front().state == "queued",
+          "Starting the edited candidate must preserve the unrelated queued solve");
+      const auto& workspace = catalog->experiments.back().workspace;
       require(workspace.settings.manual_control_points.has_value(), "Retry candidate must retain manual identity");
       const auto saved = LoadCalibrationMatches(workspace.game_directory, *workspace.settings.manual_control_points);
       require(
@@ -1634,6 +1980,14 @@ void exercise_match_save_retry(const QString& game, const QString& root) {
   require(
       wait_until([&] { return widget<QLineEdit>(dialog, "stitchExperimentControlPoints")->isEnabled(); }, 30000),
       "Retry fixture runner did not finish");
+  const auto store = OpenStitchingExperimentStore(game.toStdString());
+  require(store.ok(), "Cannot inspect the finished match retry");
+  const auto final = LoadStitchingExperimentStore(*store);
+  require(
+      final.ok() && final->experiments.size() == 2 && final->experiments.front().state == "queued" &&
+          final->experiments.back().state == "failed" &&
+          final->experiments.back().workspace.settings.manual_control_points,
+      "Only the edited solve may run after its original table position changes");
   answer_close_guard(dialog, "stitchExperimentCloseDiscard", false);
   require(wait_until([&] { return !dialog.isVisible(); }, 1000), "Retry dialog did not close after its runner stopped");
 }
@@ -2274,7 +2628,9 @@ void exercise_saved_selection(const QString& game, const QString& root) {
         "Main calibration must never be individually removable");
     widget<QLineEdit>(dialog, "stitchExperimentStartFrames")->setText("00:00:01");
     add_options(dialog);
-    require(table->rowCount() == 3 && status->text().contains("reference"), "Saved reference conflicts must fail");
+    require(
+        table->rowCount() == 3 && status->text().contains("reference"),
+        qPrintable("Saved reference conflicts must fail: " + status->text()));
     widget<QLineEdit>(dialog, "stitchExperimentStartFrames")->setText("00:00:00");
     widget<QPushButton>(dialog, "startStitchExperimentBatchButton")->click();
     require(
@@ -2545,13 +2901,14 @@ void exercise_saved_selection(const QString& game, const QString& root) {
         table->rowCount() == 3 && table->item(2, 0)->text().startsWith("Players"),
         "In-memory Add must reuse the queued main-derived count after main switches counts");
     add_options(observer);
+    auto* observer_rows = widget<QTableWidget>(observer, "stitchExperimentCandidates");
     require(
-        widget<QTableWidget>(observer, "stitchExperimentCandidates")->rowCount() == 1 &&
-            widget<QLabel>(observer, "stitchExperimentStatus")
-                ->text()
-                .contains("Another dialog saved this frame count"),
-        "A newly discovered count owner requires reload instead of falling through to an ordinary solve");
-    observer.reject();
+        observer_rows->rowCount() == 4 && observer_rows->item(3, 0)->text().startsWith("Players") &&
+            observer_rows->item(3, 1)->text() == "200",
+        "Add must discover another dialog's retained count and preserve this dialog's requested settings");
+    add_options(observer);
+    require(observer_rows->rowCount() == 4, "Refreshing another dialog's history must preserve Add deduplication");
+    answer_close_guard(observer, "stitchExperimentCloseDiscard", false);
     answer_close_guard(queued, "stitchExperimentCloseDiscard", false);
     require(wait_until([&] { return !queued.isVisible(); }, 1000), "Retained-count queue did not close");
   }
@@ -2565,7 +2922,7 @@ void exercise_saved_selection(const QString& game, const QString& root) {
     auto* table = widget<QTableWidget>(reopened, "stitchExperimentCandidates");
     add_options(reopened);
     require(
-        table->rowCount() == 4 && table->item(3, 0)->text().startsWith("Players"),
+        table->rowCount() == 5 && table->item(4, 0)->text().startsWith("Players"),
         "Reopening an unstarted frozen count must add only a solve, without a new baseline");
     widget<QPushButton>(reopened, "startStitchExperimentBatchButton")->click();
     require(
@@ -2574,13 +2931,13 @@ void exercise_saved_selection(const QString& game, const QString& root) {
             10000),
         "Retained count solve queue did not finish");
     require(
-        table->item(3, 5)->text().contains("RMS is too large") && !read(arguments).contains("--force-reconfigure") &&
+        table->item(4, 5)->text().contains("RMS is too large") && !read(arguments).contains("--force-reconfigure") &&
             !read(arguments).contains("--stitching-player-scan-output"),
         "Retained count variants must run directly using their frozen inputs");
     const auto opened = OpenStitchingExperimentStore(game.toStdString());
     require(opened.ok(), "Cannot open retained-count results");
     const auto catalog = LoadStitchingExperimentStore(*opened);
-    require(catalog.ok() && catalog->experiments.size() == 3, "Every retained-count solve must remain durable");
+    require(catalog.ok() && catalog->experiments.size() == 4, "Every retained-count solve must remain durable");
     for (const auto& row : catalog->experiments) {
       const auto retained = LoadPlayerFrameInputs(row.workspace.game_directory, plan);
       require(
@@ -2771,6 +3128,35 @@ void exercise_workflow_frame_selection(const QString& game, const QString& root)
   record.workflow_active = false;
   record.failure.clear();
   publish("succeeded", true);
+  // A later solve can publish the same count from its own result attempt.
+  // Its catalog key then names this sibling, rather than the original frame stage.
+  auto sibling_settings = record.workspace.settings;
+  sibling_settings.control_point_matcher = "akaze-hamming";
+  const auto workspace = CreateStitchingExperimentWorkspace(
+      store->game_directory, record.workspace.root, sibling_settings, record.sequence + 1);
+  require(workspace.ok(), "Cannot prepare a sibling using the workflow's frozen inputs");
+  StoredStitchingExperiment sibling;
+  sibling.workspace = *workspace;
+  sibling.sequence = record.sequence + 1;
+  sibling.selection_owner_sequence = record.sequence;
+  sibling.selection_owner_workspace_key = key.toStdString();
+  sibling.selection_fingerprint = plan.fingerprint;
+  sibling.state = "complete";
+  sibling.artifact_generation_id = "sibling-solve-generation";
+  sibling.workflow_id = record.workflow_id;
+  sibling.workflow_directory = record.workflow_directory;
+  sibling.result_attempt_id = "sibling-solve";
+  auto result = *workspace;
+  result.root = record.workflow_directory / "attempts" / sibling.result_attempt_id / "workspace";
+  result.game_directory = result.root / result.game_id;
+  std::filesystem::create_directories(result.root);
+  std::filesystem::copy(
+      workspace->game_directory,
+      result.game_directory,
+      std::filesystem::copy_options::recursive | std::filesystem::copy_options::copy_symlinks);
+  sibling.result_workspace = result;
+  require(SaveStitchingExperiment(*store, sibling, true).ok(), "Cannot publish the sibling as the saved count owner");
+  std::filesystem::remove_all(workspace->game_directory / "_hockeymon/player-frame-inputs");
   {
     auto lock = hm::game_operation::Lock::Acquire(store->game_directory);
     require(
@@ -2787,6 +3173,77 @@ void exercise_workflow_frame_selection(const QString& game, const QString& root)
           },
           5000),
       "Completion must release controls without changing the saved-frame policy");
+
+  config["stitching"].remove("calibration_frame_selection");
+  config["stitching"].remove("calibration_frame_inputs_fingerprint");
+  write(game + "/_hockeymon/config.yaml", QByteArray::fromStdString(YAML::Dump(config)));
+  StitchingExperimentDialog variants(
+      game, "/bin/false", working, game + "/_hockeymon/config.yaml", environment, 150, 2, "00:00:00");
+  variants.show();
+  auto* rows = widget<QTableWidget>(variants, "stitchExperimentCandidates");
+  auto* matcher = widget<QComboBox>(variants, "stitchExperimentControlPointMatcher");
+  matcher->setCurrentIndex(matcher->findData("akaze-hamming"));
+  widget<QToolButton>(variants, "stitchExperimentGeometricFilteringToggle")->click();
+  auto* epipolar = widget<QCheckBox>(variants, "stitchExperimentEpipolarRansac");
+  auto* homography = widget<QCheckBox>(variants, "stitchExperimentHomographyConsistency");
+  epipolar->setChecked(true);
+  homography->setChecked(true);
+  widget<QCheckBox>(variants, "stitchExperimentPreferPlayerFrames")->setChecked(false);
+  const int retained_rows = rows->rowCount();
+  add_options(variants);
+  if (!screenshot_dir.isEmpty()) {
+    variants.resize(1800, 1000);
+    widget<QSplitter>(variants, "stitchExperimentSplitter")->setSizes({1150, 610});
+    QCoreApplication::processEvents();
+    rows->scrollToItem(rows->item(rows->rowCount() - 1, 8));
+    require(variants.grab().save(screenshot_dir + "/qt-retained-akaze-variant.png"), "Cannot capture AKAZE variant");
+  }
+  require(
+      rows->rowCount() == retained_rows + 1, "A completed workflow sibling must supply frames to a new AKAZE solve");
+  epipolar->click();
+  add_options(variants);
+  homography->click();
+  add_options(variants);
+  widget<QLineEdit>(variants, "stitchExperimentControlPoints")->setText("350");
+  add_options(variants);
+  add_options(variants);
+  require(
+      rows->rowCount() == retained_rows + 4, "Each changed filter or point cap must queue one distinct AKAZE solve");
+  widget<QLineEdit>(variants, "stitchExperimentFrameCounts")->setText("1");
+  add_options(variants);
+  require(rows->rowCount() == retained_rows + 5, "Changing just the frame count must queue another AKAZE solve");
+
+  widget<QPushButton>(variants, "startStitchExperimentBatchButton")->click();
+  require(
+      wait_until(
+          [&] { return widget<QLabel>(variants, "stitchExperimentStatus")->text().startsWith("Batch complete."); },
+          30000),
+      "The retained workflow variants did not reach local solves");
+  auto completed = LoadStitchingExperimentStore(*store);
+  require(completed.ok() && completed->experiments.size() == 7, "Lost the saved AKAZE variant history");
+  const auto sibling_key = workspace->game_directory.lexically_relative(store->directory).generic_string();
+  for (size_t i = 2; i < 6; ++i) {
+    const auto& variant = completed->experiments[i];
+    const auto inputs = LoadPlayerFrameInputs(variant.workspace.game_directory, plan);
+    require(
+        variant.selection_owner_workspace_key == sibling_key && variant.selection_fingerprint == plan.fingerprint &&
+            inputs.ok() && inputs->has_value() && variant.workspace.settings.control_point_matcher == "akaze-hamming" &&
+            variant.workspace.settings.control_point_filtering == ControlPointFiltering{i == 2, i <= 3} &&
+            variant.workspace.settings.control_points == (i < 5 ? 150 : 350),
+        "Each AKAZE solve must use the adopted images, its own filtering and its own point cap");
+  }
+  require(
+      completed->experiments.back().selection_fingerprint.empty() &&
+          completed->experiments.back().workspace.settings.frame_count == 1,
+      "One-frame solve must keep its own anchor policy");
+  rows->selectRow(0);
+  remove_completed_experiments(variants, false, 5);
+  remove_completed_experiments(variants, true, 5);
+  const auto remaining = LoadStitchingExperimentStore(*store);
+  require(
+      remaining.ok() && remaining->experiments.size() == 1 &&
+          remaining->experiments.front().workspace.settings.frame_count == 1,
+      "Removing the original frame owner must include its cached sibling and all four dependent variants");
 }
 
 #ifdef Q_OS_LINUX
@@ -3259,8 +3716,13 @@ void exercise_preview_and_promotion_failure(const QString& game, const QString& 
       game, runner, root, root + "/_hockeymon/config.yaml", environment, 100, 1, "00:00:00");
   dialog.show();
   const auto original_config = read(game + "/_hockeymon/config.yaml");
-  widget<QLineEdit>(dialog, "stitchExperimentControlPoints")->setText("100,150");
   add_options(dialog);
+  auto other = std::make_unique<StitchingExperimentDialog>(
+      game, runner, root, root + "/_hockeymon/config.yaml", environment, 150, 1, "00:00:00");
+  add_options(*other);
+  require(
+      widget<QTableWidget>(dialog, "stitchExperimentCandidates")->rowCount() == 1,
+      "The first dialog should still display its original queue before Start");
   auto* remove = widget<QPushButton>(dialog, "removeStitchExperimentFromBatchButton");
   auto* tabs = widget<QTabWidget>(dialog, "stitchExperimentViewTabs");
   widget<QPushButton>(dialog, "startStitchExperimentBatchButton")->click();
@@ -3273,6 +3735,21 @@ void exercise_preview_and_promotion_failure(const QString& game, const QString& 
   require(
       table->rowCount() == 2 && table->item(0, 5)->text() == "Ready" && table->item(1, 5)->text() == "Ready",
       "Synthetic candidates must complete before testing removal and promotion failure");
+  const auto idle = [&] {
+    const auto owner = hm::game_operation::Inspect(game.toStdString());
+    return owner.ok() && !owner->has_value();
+  };
+  require(wait_until(idle, 5000), "Completed local batch did not release the game");
+  const QString catalog_path = game + "/_hockeymon/stitching-experiments/index.yaml";
+  const auto completed_catalog = read(catalog_path);
+  widget<QPushButton>(*other, "startStitchExperimentBatchButton")->click();
+  auto* refreshed = widget<QTableWidget>(*other, "stitchExperimentCandidates");
+  require(
+      refreshed->item(0, 5)->text() == "Ready" && refreshed->item(1, 5)->text() == "Ready" &&
+          !widget<QPushButton>(*other, "startStitchExperimentBatchButton")->isEnabled() && idle() &&
+          read(catalog_path) == completed_catalog,
+      "Starting from the other dialog must retain both completed solves and release its empty-batch claim");
+  other.reset();
   require(tabs->currentIndex() == 1, "Batch completion must not steal the chosen Workflow tab");
   table->selectRow(1);
   tabs->setCurrentIndex(1);
@@ -3593,7 +4070,13 @@ void exercise_blend_preview(const QString& game, const QString& root) {
     return read(captured);
   };
 
+  auto* first = widget<QLineEdit>(dialog, "stitchExperimentStartFrames");
+  first->setText("00:00:12.125");
+  first->editingFinished();
+  auto* passage = widget<QTimeEdit>(dialog, "stitchExperimentPreviewStart");
+  passage->setTime(QTime(0, 0));
   const QString laplacian_args = preview_arguments();
+  require(laplacian_args.contains("--start-time=00:00:12.125"), "Play must resolve a passage reset to zero");
   require(
       laplacian_args.contains("--options=stitching.blend_mode=laplacian"),
       "The preview must carry the selected seam blend");
@@ -3603,7 +4086,9 @@ void exercise_blend_preview(const QString& game, const QString& root) {
 
   blend->setCurrentIndex(blend->findData("alpha"));
   feather->setValue(0.3);
+  passage->setTime(QTime(0, 1, 3));
   const QString alpha_args = preview_arguments();
+  require(alpha_args.contains("--start-time=00:01:03"), "Play must use an explicit nonzero passage start");
   require(
       alpha_args.contains("--options=stitching.blend_mode=alpha,stitching.blend_feather_fraction=0.3"),
       "Alpha must carry both the mode and its width");
@@ -4493,6 +4978,11 @@ int main(int argc, char** argv) {
         std::cout << "Stitching experiment layout checks passed\n";
         return 0;
       }
+      if (qEnvironmentVariableIntValue("HSTREAM_TEST_SHARED_QUEUE_ONLY") != 0) {
+        exercise_shared_queue_capacity(make_game("queue-capacity"), fixture.path());
+        std::cout << "Stitching shared queue availability checks passed\n";
+        return 0;
+      }
       if (qEnvironmentVariableIntValue("HSTREAM_TEST_BLEND_ONLY") != 0) {
         exercise_preview_and_promotion_failure(make_game("promotion"), fixture.path());
         exercise_completed_workflow_preview(make_game("workflow-preview"), fixture.path());
@@ -4527,6 +5017,12 @@ int main(int argc, char** argv) {
         std::cout << "Stitching experiment source-change checks passed\n";
         return 0;
       }
+      if (qEnvironmentVariableIntValue("HSTREAM_TEST_MOVED_HISTORY_ONLY") != 0) {
+        exercise_moved_history(make_game("moved-history"), fixture.path());
+        exercise_moved_history_with_main(make_game("moved-main-history"), fixture.path());
+        std::cout << "Stitching renamed-game history checks passed\n";
+        return 0;
+      }
       exercise_match_selection_queue(make_game("match-selection"), fixture.path());
       if (qEnvironmentVariableIntValue("HSTREAM_TEST_MATCH_SELECTION_ONLY") != 0)
         return 0;
@@ -4539,6 +5035,8 @@ int main(int argc, char** argv) {
       exercise_generated_matcher(make_game("generated-matcher"), fixture.path());
       exercise_player_queue(make_game("queue"), fixture.path());
       exercise_queued_reopen(make_game("queued-reopen"), fixture.path());
+      exercise_moved_history(make_game("moved-history"), fixture.path());
+      exercise_moved_history_with_main(make_game("moved-main-history"), fixture.path());
       exercise_restart_remaining_failures(make_game("restart-failures"), fixture.path());
       exercise_baseline_retry(make_game("baseline-reference-retry"), fixture.path(), "reference");
       exercise_baseline_retry(make_game("baseline-source-retry"), fixture.path(), "source");
@@ -4566,6 +5064,7 @@ int main(int argc, char** argv) {
       exercise_workflow_frame_selection(make_game("workflow-selection"), fixture.path());
       exercise_blend_preview(make_game("blend-preview"), fixture.path());
       exercise_completed_dependency_removal(make_game("completed-dependencies"), fixture.path());
+      exercise_shared_queue_capacity(make_game("queue-capacity"), fixture.path());
       exercise_stale_completed_removal(make_game("stale-completed"), fixture.path());
       exercise_inspection_during_batch(make_game("batch-browse"), fixture.path());
       exercise_player_cancellation(make_game("cancel"), fixture.path());

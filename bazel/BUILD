@@ -26,3 +26,11 @@ py_test(
     ],
     main = "player_tensorrt_sdk_repository_test.py",
 )
+
+py_test(
+    name = "rocm_repository_test",
+    size = "small",
+    srcs = ["rocm_repository_test.py"],
+    data = ["rocm_repository.bzl"],
+    main = "rocm_repository_test.py",
+)

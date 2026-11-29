@@ -247,6 +247,14 @@ sh_test(
     ],
 )
 
+py_test(
+    name = "restart_workflow_controllers_test",
+    size = "small",
+    srcs = ["restart_workflow_controllers.py", "restart_workflow_controllers_test.py"],
+    main = "restart_workflow_controllers_test.py",
+    deps = [":workflow_library"],
+)
+
 sh_test(
     name = "publish_release_test",
     size = "small",
@@ -304,4 +312,94 @@ py_test(
     srcs = ["hstream_workflow_local_test.py"],
     main = "hstream_workflow_local_test.py",
     deps = [":workflow_library"],
+)
+
+# The two report generators decide which files are tests and what a file's
+# head says of its licence without an SDK. Each way of getting that wrong is a
+# case here.
+py_test(
+    name = "batch_contract_inventory_test",
+    size = "small",
+    srcs = [
+        "batch_contract_inventory.py",
+        "batch_contract_inventory_test.py",
+        "sdk_provenance_report.py",
+    ],
+    main = "batch_contract_inventory_test.py",
+)
+
+  # third_party/deepstream holds unmodified upstream files. This fails when one
+# differs from its manifest, is not listed there, or lost its licence notice,
+# and when the definitions and patches its BUILD.bazel applies are not the
+# ones the manifest names.
+py_test(
+    name = "deepstream_pin_test",
+    size = "small",
+    srcs = ["sync_deepstream_sources.py"],
+    args = ["--check"],
+    data = ["//third_party/deepstream:pin"],
+    main = "sync_deepstream_sources.py",
+)
+
+# The build runs it with --apply, to patch copies of the pinned mux as the
+# manifest says.
+py_binary(
+    name = "sync_deepstream_sources",
+    srcs = ["sync_deepstream_sources.py"],
+    visibility = ["//third_party/deepstream:__pkg__"],
+)
+
+# The copies of the mux that the ROCm build compiles are exactly what the
+# manifest's patches make of the pinned files. The check above reads the pin's
+# build file and cannot see what a rule's command does; this looks at the
+# result.
+py_test(
+    name = "deepstream_mux_copies_test",
+    size = "small",
+    srcs = ["sync_deepstream_sources.py"],
+    args = [
+        "--verify",
+        "third_party/deepstream/mux",
+        "--copy",
+        "src/utils/nvstreammux=backend",
+        "--copy",
+        "src/gst-plugins/gst-nvmultistream2=element",
+    ],
+    data = [
+        "//third_party/deepstream:mux_patched",
+        "//third_party/deepstream:pin",
+    ],
+    main = "sync_deepstream_sources.py",
+    target_compatible_with = select({
+        "//:use_hip": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+# The check above is a gate, so each way it must fail is tested on a small pin.
+py_test(
+    name = "sync_deepstream_sources_test",
+    size = "small",
+    srcs = ["sync_deepstream_sources_test.py"],
+    data = ["sync_deepstream_sources.py"],
+)
+
+# On a host whose installed SDK is the pinned version, the pinned files are
+# what that SDK ships as its sources. Another version, or no SDK, is reported
+# and passes. It reads the installation, so it cannot run in the sandbox.
+py_test(
+    name = "deepstream_pin_installed_test",
+    size = "small",
+    srcs = ["sync_deepstream_sources.py"],
+    args = [
+        "--installed",
+        "/opt/nvidia/deepstream/deepstream",
+        "/opt/jetson-sysroot/opt/nvidia/deepstream/deepstream",
+    ],
+    data = ["//third_party/deepstream:pin"],
+    main = "sync_deepstream_sources.py",
+    tags = [
+        "local",
+        "no-sandbox",
+    ],
 )

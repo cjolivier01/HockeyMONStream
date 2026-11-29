@@ -313,9 +313,14 @@ Quick export checks:
 
 ```bash
 bazelisk test --config=opt --cpu=k8 //src/apps/hstream-job:job_script_test
+bazelisk build --config=opt --cpu=k8 //src/apps/hstream-ui:hstream_ui_test
 QT_QPA_PLATFORM=offscreen HSTREAM_UI_TEST_JOB_EXPORT_ONLY=1 \
   bazel-bin/src/apps/hstream-ui/hstream_ui_test
 ```
+
+`bazel-bin` follows the last build, and a ROCm build has its own output
+directory. Build the UI test with the same flags as the line before it, adding
+`--config=rocm` to both for the AMD desktop.
 
 The UI check covers all eight archive checkbox combinations in both run modes, exporting
 valid scripts through the real tool and checking that invalid combinations show a popup

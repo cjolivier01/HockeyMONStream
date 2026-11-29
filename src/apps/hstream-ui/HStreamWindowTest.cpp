@@ -2397,6 +2397,39 @@ bool test_matching_development_runtime_selection() {
   if (!selected_ok)
     return false;
 
+  // A second configuration beside the first in the same output base, as
+  // --config=rocm builds with its platform suffix. Each UI keeps its own tree
+  // and its own CLI, whichever one bazel-bin currently points at.
+  const fs::path suffixed_apps = execution_root / "bazel-out" / "k8-opt-rocm" / "bin" / "src" / "apps";
+  const fs::path suffixed_application = suffixed_apps / "hstream-ui" / "hstream-ui";
+  const fs::path suffixed_runner = suffixed_apps / "hstream-cli" / "hstream-cli";
+  fs::create_directories(suffixed_application.parent_path(), error);
+  fs::create_directories(suffixed_runner.parent_path(), error);
+  if (error)
+    return expect(false, "Could not create a second synthetic Bazel configuration: " + error.message());
+  for (const fs::path& path : {suffixed_application, suffixed_runner}) {
+    std::ofstream(path) << "synthetic executable\n";
+    fs::permissions(
+        path, fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec, fs::perm_options::replace, error);
+    if (error)
+      return expect(false, "Could not make a second synthetic executable: " + error.message());
+  }
+  const auto canonical = [](const QString& path) { return QFileInfo(path).canonicalFilePath(); };
+  const auto text = [](const fs::path& path) { return QString::fromStdString(path.string()); };
+  if (!expect(
+          canonical(hm::ui_internal::matching_development_pipeline_runner(text(suffixed_application))) ==
+              canonical(text(suffixed_runner)),
+          "A UI in a suffixed Bazel configuration must select the CLI built in that configuration") ||
+      !expect(
+          canonical(hm::ui_internal::matching_development_bazel_bin(text(suffixed_application))) ==
+              canonical(text(suffixed_apps.parent_path().parent_path())),
+          "A UI in a suffixed Bazel configuration must keep that configuration's output tree") ||
+      !expect(
+          canonical(hm::ui_internal::matching_development_pipeline_runner(text(application))) ==
+              canonical(text(matching_runner)),
+          "A neighbouring Bazel configuration must not change which CLI a UI selects"))
+    return false;
+
   const fs::path runfiles = application.string() + ".runfiles/kstream";
   const fs::path runfiles_application = runfiles / "src/apps/hstream-ui/hstream-ui";
   const fs::path unrelated_workspace = fs::path(temporary_root.path().toStdString()) / "unrelated-workspace";
@@ -5333,7 +5366,8 @@ bool test_rink_leveling_response_protocol(HStreamWindow* window) {
   const bool crop_stop_ignored = !fs::exists(staging_dir / ".projection-crop-response");
   HStreamWindowTestAccess::setPipelineStopRequested(window, false);
   QTemporaryDir paint(QString::fromStdString((game_dir / "_hockeymon/hstream-field-mask-input-XXXXXX").string()));
-  if (!paint.isValid() || !source.save(paint.filePath("paint-preview.png")))
+  if (!paint.isValid() || !source.save(paint.filePath("paint-preview.png")) ||
+      !source.save(paint.filePath("paint-source.png")))
     return expect(false, "Could not write the ice painting fixture");
   if (HStreamWindowTestAccess::receiveIceMaskPrompt(window, paint.path(), false))
     return expect(false, "Ice painting must be opt-in");
@@ -18669,6 +18703,13 @@ bool fresh_config_projection_matches(const YAML::Node& actual, const YAML::Node&
   return YAML::Dump(actual) == YAML::Dump(expected);
 }
 
+bool fresh_blend_unchanged(const YAML::Node& saved, const YAML::Node& admitted) {
+  YAML::Node before, after;
+  const bool had_blend = lookup_yaml_path(saved, {"stitching", "blend_mode"}, &before);
+  const bool has_blend = lookup_yaml_path(admitted, {"stitching", "blend_mode"}, &after);
+  return had_blend == has_blend && (!had_blend || YAML::Dump(before) == YAML::Dump(after));
+}
+
 bool fresh_admitted_calibration_matches(const QByteArray& captured, const QJsonObject& expected) {
   try {
     const auto actual = YAML::Load(captured.toStdString());
@@ -18729,7 +18770,8 @@ bool reveal_fresh_control(HStreamWindow* window, QWidget* widget) {
       return bar->rect().contains(rect) && bar->tabAt(rect.center()) == index && !bar->childAt(rect.center());
     };
     for (int attempt = 0; !reachable() && attempt < 2 * tabs->count(); ++attempt) {
-      const auto desired = bar->tabRect(index).center().x() < 0 ? Qt::LeftArrow : Qt::RightArrow;
+      // The first part of a tab can be clipped while its center is still on screen.
+      const auto desired = bar->tabRect(index).left() < bar->rect().left() ? Qt::LeftArrow : Qt::RightArrow;
       QToolButton* arrow = nullptr;
       for (auto* button : bar->findChildren<QToolButton*>())
         if (button->isVisible() && button->isEnabled() && button->arrowType() == desired)
@@ -18833,6 +18875,14 @@ bool test_fresh_calibration_evidence_controls(HStreamWindow* window) {
           rejected_disabled &&
               !reveal_fresh_control(window, window->findChild<QWidget*>("stitchCameraConfigurationCombo")),
           "Evidence navigation cannot enable controls or reveal the Defaults-only global profile"))
+    return false;
+  const auto roles_only = YAML::Load("{game: {videos: {}}}");
+  const auto reference_only = YAML::Load("{stitching: {stitch_frame_time: '00:00:05'}}");
+  const auto saved_blend = YAML::Load("{stitching: {blend_mode: laplacian}}");
+  if (!expect(fresh_blend_unchanged(roles_only, reference_only) && fresh_blend_unchanged(saved_blend, saved_blend) &&
+                  !fresh_blend_unchanged(roles_only, saved_blend) && !fresh_blend_unchanged(saved_blend, reference_only) &&
+                  !fresh_blend_unchanged(saved_blend, YAML::Load("{stitching: {blend_mode: alpha}}")),
+              "Fresh Play must preserve both the presence and value of the saved blend setting"))
     return false;
   auto expected = HStreamWindowTestAccess::freshCalibrationExpectedConfig(window);
   auto captured = YAML::Load(expected["required_yaml"].toString().toStdString());
@@ -19333,7 +19383,7 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
     const auto original = YAML::Load(saved_baseline.bytes.toStdString());
     if (!expect(
             fresh_admitted_calibration_matches(observer->admitted.bytes, expected_config) &&
-                YAML::Dump(admitted["stitching"]["blend_mode"]) == YAML::Dump(original["stitching"]["blend_mode"]) &&
+                fresh_blend_unchanged(original, admitted) &&
                 save_clicks == 0,
             "Captured Starting config must persist the exact reference, starts, optics and calibration subset without saving blend"))
       return false;

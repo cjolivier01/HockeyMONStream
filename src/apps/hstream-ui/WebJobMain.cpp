@@ -14,6 +14,7 @@
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "src/apps/hstream-ui/CalibrationImage.h"
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
@@ -186,11 +187,10 @@ class PinnedArchive {
       require(pinned_.open(descriptor, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle), "Cannot own archive input");
     }
     if (portable) {
-      require(request.operation == "source-camera-preview", "Portable source binding requires camera playback");
       const auto actual = Identity();
       auto portable_actual = actual;
       portable_actual.remove("dev");
-      require(expected_ == portable_actual, "Immutable camera source changed before playback");
+      require(expected_ == portable_actual, "Immutable camera source changed before processing");
       // Admission owns immutable upload UUID paths on the shared storage namespace.
       // Bind the exact opened descriptor locally; device numbers differ across mounts.
       expected_ = actual;
@@ -714,9 +714,7 @@ void run_process(
   QProcess process;
   process.setWorkingDirectory(directory);
   process.setProcessEnvironment(environment);
-  // The outer supervisor bounds logs and owns every descendant, including
-  // plugin helpers. Forwarding prevents QProcess accumulating pipeline logs.
-  process.setProcessChannelMode(QProcess::ForwardedChannels);
+  hm::experiment::forward_job_output(process);
   process.start(program, arguments);
   require(process.waitForStarted(5000), "Could not start native experiment process");
   auto stopped_at = std::chrono::steady_clock::time_point::max();
@@ -1364,40 +1362,73 @@ QJsonObject source_camera_preview(const Request& request) {
 QJsonObject run_saved_calibration(const Request& request, QJsonArray& artifacts) {
   const bool still = request.operation == "calibration-still-read";
   std::vector<std::unique_ptr<PinnedArchive>> pins;
+  YAML::Node pinned_config;
+  std::optional<hm::stitching::StitchSourceSizes> recorded_sizes;
+  bool compatible = true;
+  bool check_orientation = false;
   if (request.runtime.contains("calibration_geometry")) {
+    const auto version = integer(request.runtime, "calibration_geometry_version", 1, 2, 1);
     const auto entries = request.runtime.value("calibration_geometry").toArray();
     require(
-        entries.size() <= 2 && (!still || entries.size() == request.authorized_media.size()),
+        (version == 2 || entries.size() <= 2) && (!still || entries.size() == request.authorized_media.size()),
         "Invalid saved preview camera count");
     std::set<QString> roles, paths;
-    bool compatible = entries.size() == 2;
+    hm::stitching::StitchSourceSizes calibrated{};
+    int size_count = 0;
+    check_orientation = version == 2;
     for (const auto& value : entries) {
       const auto entry = value.toObject();
       const auto original = RequiredString(entry, "path", 4096);
       const auto role = RequiredString(entry, "role", 8);
+      const bool first = roles.insert(role).second;
       require(
-          (role == "left" || role == "right") && roles.insert(role).second && paths.insert(original).second &&
+          (role == "left" || role == "right") && (version == 2 || first) && paths.insert(original).second &&
               request.authorized_media.contains(original),
           "Invalid saved preview camera binding");
       Request source = request;
       source.authorized_media = QJsonArray{original};
       source.runtime = QJsonObject{{"camera", QJsonObject{{"path", original}, {"identity", entry.value("identity")}}}};
-      auto pinned = std::make_unique<PinnedArchive>(source, "camera");
-      const auto dimensions = hm::stitching::ReadRecordingSize(pinned->path());
-      const auto size = entry.value("size").toArray();
-      require(size.size() == 2 && size[0].toInt() > 0 && size[1].toInt() > 0, "Invalid saved camera dimensions");
-      compatible &= dimensions.ok() && *dimensions == std::array<int, 2>{size[0].toInt(), size[1].toInt()};
+      auto pinned = std::make_unique<PinnedArchive>(source, "camera", version == 2);
+      pinned_config["game"]["videos"][role.toStdString()].push_back(pinned->path().string());
+      if (version == 1 || entry.contains("size")) {
+        const auto size = entry.value("size").toArray();
+        require(
+            first && size.size() == 2 && size[0].toInt() > 0 && size[1].toInt() > 0, "Invalid saved camera dimensions");
+        auto& expected = calibrated[role == "left" ? 0 : 1];
+        expected = {size[0].toInt(), size[1].toInt()};
+        ++size_count;
+        if (version == 1) {
+          const auto dimensions = hm::stitching::ReadRecordingSize(pinned->path());
+          compatible &= dimensions.ok() && *dimensions == expected;
+        }
+      }
       pinned->Verify();
       pins.push_back(std::move(pinned));
     }
-    if (!compatible) {
-      require(still, "The saved calibration uses different camera dimensions");
-      return {{"calibration_still_version", 1}, {"available", false}, {"retryable", false}};
-    }
+    compatible &= roles.size() == 2 && (size_count == 0 || size_count == 2);
+    if (size_count == 2)
+      recorded_sizes = calibrated;
   }
+  const auto geometry_matches = [&](const YAML::Node& saved) {
+    if (!compatible || !check_orientation)
+      return compatible;
+    if (saved.IsMap() && saved["stitching"])
+      pinned_config["stitching"] = saved["stitching"];
+    return hm::stitching::HuginProject::CheckSavedRecordingGeometry(request.game, pinned_config, recorded_sizes).ok();
+  };
   const auto cancelled = [] { return interrupted != 0; };
-  auto result = still ? hm::web::ReadSavedCalibrationStill(request, artifacts, cancelled)
-                      : hm::web::RunSavedCalibration(request, artifacts, cancelled);
+  QJsonObject result;
+  if (still) {
+    result = hm::web::ReadSavedCalibrationStill(request, artifacts, cancelled, geometry_matches);
+  } else {
+    if (check_orientation && compatible) {
+      const auto saved = hm::stitching::read_bounded_regular_file_no_follow(
+          request.game / "_hockeymon/config.yaml", 4 * 1024 * 1024, "saved calibration settings");
+      compatible = saved.ok() && geometry_matches(YAML::Load(*saved));
+    }
+    require(compatible, "The saved calibration uses different camera dimensions or display orientation");
+    result = hm::web::RunSavedCalibration(request, artifacts, cancelled);
+  }
   for (const auto& pin : pins)
     pin->Verify();
   return result;

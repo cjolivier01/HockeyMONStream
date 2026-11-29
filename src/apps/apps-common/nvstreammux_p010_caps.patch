@@ -1,3 +1,7 @@
+HockeyMONStream's change to NVIDIA's mux element, for hstreamlosslessmux.
+
+The pad templates also take P010_10LE and RGB10A2_LE, for 10-bit recordings.
+
 --- gstnvstreammux.cpp
 +++ gstnvstreammux.cpp
 @@ -122,8 +122,8 @@

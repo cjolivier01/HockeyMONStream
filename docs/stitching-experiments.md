@@ -124,9 +124,16 @@ The scan serializes its per-frame mask-authority check with game metadata access
 including cancellation polling. Temporary lock contention waits for that access
 to finish; a changed owner or output authorization still fails validation before
 the sampled frame is scored.
-The first pair remains the anchor, and a one-frame candidate needs no scan. All variants with the same frame count share one frozen selection: changing control-point limits, matcher, image size or rotation
-runs only another solve. The first search duration is authoritative for that count. A different frame count can
-establish another selection; an incompatible reference time for an established count is an error. Baselines count toward the 64-row limit; removing one removes its dependent automatic rows.
+The first pair remains the anchor, and a one-frame candidate needs no scan. Once a selection is frozen,
+changing the control-point limit, matcher, image size, rotation or either advanced geometric filter queues a
+new solve using those pairs. For example, two four-frame AKAZE candidates can use the same images with
+different CP limits or with Epipolar RANSAC enabled for only one of them. A later batch can reuse the frames
+from a completed distributed result, including a sibling that used the original scan.
+Add and Start batch refresh the game's saved queue, so a second open dialog can pick up new candidates and
+completed frame selections without reopening. Repeating the same options in one dialog skips that combination.
+Each frame count has its own selection and first search duration. A different count reuses its own saved
+selection if available. An incompatible reference time for an established count is an error.
+Baselines count toward the 64-row limit; removing one removes its dependent automatic rows.
 
 An empty passage or insufficient separated people leaves the automatic row unavailable with a reason. Source,
 model, inference, or mask failures are errors. The ordinary baseline remains available. Automatic frame selection
@@ -160,7 +167,20 @@ artifacts. Closing retains the complete experiment history, configurations, extr
 `_hockeymon/stitching-experiments/` directory. Reopening restores it. **Discard experiments** explicitly removes this owned
 history after confirming its runners have stopped; the directory can also be removed manually while all experiment
 dialogs and runners are closed. There is no automatic eviction. Promoted inputs live separately in the main game and survive
-experiment-cache removal. The only operation that changes
+experiment-cache removal.
+
+The history does not yet follow its game. Rows name the game directory in workflow paths, media links, frame
+selections and match bundles, so after the game directory is renamed, moved or copied the dialog keeps the saved
+history untouched as `_hockeymon/.stitching-experiments-unusable-<UTC>`, starts an empty one and says why. The same
+happens when the saved catalog no longer validates. Every kept history is listed beside the cache location on each
+open. Nothing deletes one automatically, **Discard experiments** included; remove that folder by hand once nothing is
+still running from it. None of this happens while another operation owns the game.
+
+A saved frame selection also names its recordings by the path they had when it was made, so after a rename a
+candidate with that same frame count cannot reuse it. Remove the rows that failed or were skipped in that Add, then
+use a different frame count, which does not use that selection.
+
+The only operation that changes
 the main game's stitching state is the explicit **Use selected in main Program** action described below. If a stopped
 runner's isolated process session cannot be confirmed dead, the tool reports and retains its temporary workspace path
 instead of risking deletion while a descendant still uses it; that retained directory can be removed after the
@@ -175,6 +195,11 @@ committed calibration generation; unsuccessful or replaced calibrations remain u
 Select a ready row and choose **Play selected** (or double-click it). The existing GPU-native stitched preview replays
 the configured passage start and duration; Loop restarts that exact passage. The candidate matrix and results sit
 beside the preview, with passage start and duration on separate labeled rows below it.
+
+When **Passage start** is zero, opening the dialog, finishing an edit to **First calibration frames**, or
+choosing **Play selected** fills it from the first time in the list. A zero first entry uses the main Playback
+start, including milliseconds.
+An end-relative first entry leaves the passage at zero because preview playback takes an absolute time.
 
 **Seam blend** and **Feather width** affect preview rendering without recalibrating a
 candidate. They start from the effective baseline, user, and game configuration,

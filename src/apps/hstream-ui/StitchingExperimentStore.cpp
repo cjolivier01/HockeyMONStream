@@ -2,6 +2,7 @@
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -12,12 +13,19 @@
 #include <atomic>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <limits>
 #include <memory>
+#include <new>
+#include <regex>
 #include <set>
 #include <stdexcept>
+#include <system_error>
+#include <thread>
 #include <utility>
 
 #include "hstream/src/libs/common/StatusMacros.h"
@@ -54,6 +62,8 @@ struct Descriptor {
 };
 
 struct StoreLock {
+  // The game's private state directory, which holds the stable lock file.
+  hm::stitching::PinnedDirectory state;
   hm::stitching::PinnedDirectory directory;
   Descriptor descriptor;
   bool discard_pending{false};
@@ -518,10 +528,35 @@ StoredStitchingExperiment parse_record(const StitchingExperimentStore& store, co
   return record;
 }
 
+// Opens parent/name as a directory without following a link. The status says
+// whether the saved data is at fault (NotFound: it is missing, InvalidArgument:
+// it is a link or some other non-directory) or the filesystem refused
+// (Internal), so recovery never mistakes the latter for a bad history.
+absl::StatusOr<hm::stitching::PinnedDirectory> open_owned_directory(
+    const hm::stitching::PinnedDirectory& parent,
+    const std::string& name,
+    const std::string& description) {
+  struct stat metadata{};
+  if (::fstatat(parent.descriptor(), name.c_str(), &metadata, AT_SYMLINK_NOFOLLOW) != 0)
+    return errno == ENOENT ? absl::NotFoundError("The " + description + " " + name + " is missing")
+                           : io_error("Cannot inspect the " + description + " " + name);
+  if (!S_ISDIR(metadata.st_mode))
+    return absl::InvalidArgumentError("The " + description + " " + name + " is not a directory");
+  auto child = parent.OpenChild(name, description);
+  if (!child.ok())
+    return absl::InternalError(std::string(child.status().message()));
+  if (!child->has_value())
+    return absl::NotFoundError("The " + description + " " + name + " is missing");
+  return std::move(**child);
+}
+
+// Strict callers get the statuses they always got, which the workflow task
+// maps into its error protocol. Recovery asks for the precise ones.
 absl::StatusOr<hm::stitching::PinnedDirectory> open_workspace(
     const StoreLock& lock,
     const StitchingExperimentStore& store,
-    const fs::path& path) {
+    const fs::path& path,
+    bool precise = false) {
   const auto workflow_root = store.game_directory / "_hockeymon/workflows";
   const auto workflow_relative = path.lexically_relative(workflow_root);
   const bool workflow =
@@ -534,6 +569,15 @@ absl::StatusOr<hm::stitching::PinnedDirectory> open_workspace(
   if (!current.ok())
     return current.status();
   for (const auto& component : key) {
+    if (precise) {
+      auto next = open_owned_directory(*current, component.string(), "experiment workspace directory");
+      if (absl::IsNotFound(next.status()))
+        return absl::NotFoundError("Saved experiment workspace is missing: " + path.string());
+      if (!next.ok())
+        return next.status();
+      current = std::move(*next);
+      continue;
+    }
     auto next = current->OpenChild(component.string(), "experiment workspace");
     if (!next.ok())
       return next.status();
@@ -627,11 +671,55 @@ int64_t plan_anchor(const hm::stitching::PlayerFrameSelectionPlan& plan) {
 
 absl::Status make_private_directory(const fs::path& path);
 
-absl::StatusOr<std::unique_ptr<StoreLock>> acquire(
+// Recovery's view of owner.yaml. Strict readers validate it inline, exactly as
+// they always have: the workflow task derives its protocol code from the text
+// of an error.
+struct OwnerMarker {
+  uint64_t version{0};
+  // The canonical game directory the store was created in.
+  std::string game_directory;
+  bool discard_pending{false};
+};
+
+OwnerMarker parse_owner(const std::string& text) {
+  const auto marker = YAML::Load(text);
+  keys(marker, {"version", "game_directory", "discard_pending"});
+  return {
+      uint_value(marker["version"]),
+      string_value(marker["game_directory"], kMaximumOwnerBytes),
+      marker["discard_pending"].as<bool>(false)};
+}
+
+// Recovery's reader for owner.yaml and index.yaml. A missing, oversized or
+// non-regular file is invalid saved data; failing to read a sound file is an
+// I/O error, which must never be mistaken for a bad history. Strict readers
+// keep read_bounded_regular_file_no_follow and the statuses it has always had.
+absl::StatusOr<std::string> read_catalog_file(
+    const hm::stitching::PinnedDirectory& directory,
+    const char* name,
+    size_t maximum,
+    const std::string& description) {
+  struct stat metadata{};
+  if (::fstatat(directory.descriptor(), name, &metadata, AT_SYMLINK_NOFOLLOW) != 0)
+    return errno == ENOENT ? absl::NotFoundError("The " + description + " is missing")
+                           : io_error("Cannot inspect the " + description);
+  if (!S_ISREG(metadata.st_mode) || metadata.st_size < 0 || static_cast<uint64_t>(metadata.st_size) > maximum)
+    return absl::InvalidArgumentError("The " + description + " is not a bounded regular file");
+  auto text = hm::stitching::read_bounded_regular_file_no_follow(directory.path() / name, maximum, description);
+  if (!text.ok())
+    return absl::InternalError(std::string(text.status().message()));
+  return text;
+}
+
+// Takes the stable game-level lock. The store directory need not exist. With
+// an admission, nothing is created or locked unless the private state directory
+// found here is the one that admission was taken on: both are found by path,
+// and a game put at the path in between may be owned by something else.
+absl::StatusOr<std::unique_ptr<StoreLock>> lock_store(
     const StitchingExperimentStore& store,
-    bool validate_owner = true,
-    bool create = false,
-    bool allow_pending_discard = false) {
+    bool create,
+    bool advisory,
+    const hm::game_operation::Lock* admission = nullptr) {
   require(
       store.directory.is_absolute() && store.directory == store.directory.lexically_normal() &&
           store.game_directory.is_absolute() && store.game_directory == store.game_directory.lexically_normal(),
@@ -645,23 +733,58 @@ absl::StatusOr<std::unique_ptr<StoreLock>> acquire(
       hm::game_storage::StateDirectory(store.game_directory), "experiment game state");
   if (!game.ok())
     return game.status();
+  if (admission != nullptr) {
+    bool admitted = false;
+    HM_ASSIGN_OR_RETURN(admitted, admission->Guards(game->descriptor()));
+    if (!admitted)
+      return absl::AbortedError("The game was replaced while its saved experiments were being opened");
+  }
   auto lock = std::make_unique<StoreLock>();
   // This inode survives explicit cache deletion. A lock inside the removable
   // directory would let a concurrent opener create a second lock during discard.
   lock->descriptor.value = ::openat(
-      game->descriptor(), ".stitching-experiments.lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
+      game->descriptor(),
+      ".stitching-experiments.lock",
+      (advisory ? O_RDONLY : O_CREAT | O_RDWR) | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK,
+      0600);
   if (lock->descriptor.value < 0)
     return io_error("Cannot open experiment store lock");
   struct stat metadata{};
   if (::fstat(lock->descriptor.value, &metadata) != 0 || !S_ISREG(metadata.st_mode))
     return absl::FailedPreconditionError("Experiment store lock is not a regular file");
-  while (::flock(lock->descriptor.value, LOCK_EX) != 0) {
+  if (admission != nullptr) {
+    // Waiting for a lock on the file admission already has locked would never end.
+    bool aliased = false;
+    HM_ASSIGN_OR_RETURN(aliased, admission->LockedOn(lock->descriptor.value));
+    if (aliased)
+      return absl::FailedPreconditionError(
+          ".stitching-experiments.lock and .game-operation.lock in " +
+          hm::game_storage::StateDirectory(store.game_directory).string() +
+          " are one file. Delete both while nothing is using the game; they are made again when needed");
+  }
+  while (::flock(lock->descriptor.value, advisory ? LOCK_SH | LOCK_NB : LOCK_EX) != 0) {
+    if (advisory && errno == EWOULDBLOCK)
+      return absl::UnavailableError("Experiment catalog is being updated");
     if (errno != EINTR)
       return io_error("Cannot lock experiment store");
   }
+  lock->state = std::move(*game);
+  return lock;
+}
+
+absl::StatusOr<std::unique_ptr<StoreLock>> acquire(
+    const StitchingExperimentStore& store,
+    bool validate_owner = true,
+    bool create = false,
+    bool allow_pending_discard = false,
+    bool advisory = false) {
+  auto locked = lock_store(store, create, advisory);
+  if (!locked.ok())
+    return locked.status();
+  auto lock = std::move(*locked);
   if (create)
-    HM_RETURN_IF_ERROR(make_private_directory(game->path() / "stitching-experiments"));
-  auto directory = game->OpenChild("stitching-experiments", "experiment store");
+    HM_RETURN_IF_ERROR(make_private_directory(lock->state.path() / "stitching-experiments"));
+  auto directory = lock->state.OpenChild("stitching-experiments", "experiment store");
   if (!directory.ok())
     return directory.status();
   if (!directory->has_value())
@@ -725,7 +848,7 @@ absl::Status atomic_write(const StoreLock& lock, const std::string& name, const 
   return ::fsync(lock.directory.descriptor()) == 0 ? absl::OkStatus() : io_error("Cannot sync experiment store");
 }
 
-absl::Status write_index(const StoreLock& lock, const StitchingExperimentStore& store, const Index& index) {
+absl::StatusOr<std::string> index_text(const StitchingExperimentStore& store, const Index& index) {
   if (index.catalog.experiments.size() > kMaximumStoredStitchingExperiments)
     return absl::ResourceExhaustedError("Experiment history is full; retained frame sets were not removed");
   YAML::Node node;
@@ -748,11 +871,21 @@ absl::Status write_index(const StoreLock& lock, const StitchingExperimentStore& 
   emitter << node;
   if (!emitter.good() || emitter.size() + 1 > kMaximumStitchingExperimentCatalogBytes)
     return absl::ResourceExhaustedError("Experiment catalog is full; retained history was not truncated");
-  HM_RETURN_IF_ERROR(atomic_write(lock, "index.yaml", std::string(emitter.c_str()) + '\n'));
+  return std::string(emitter.c_str()) + '\n';
+}
+
+absl::Status write_index(const StoreLock& lock, const StitchingExperimentStore& store, const Index& index) {
+  std::string text;
+  HM_ASSIGN_OR_RETURN(text, index_text(store, index));
+  HM_RETURN_IF_ERROR(atomic_write(lock, "index.yaml", text));
   return hm::game_storage::RefreshManifest(store.game_directory, "stitching-experiments");
 }
 
-absl::StatusOr<Index> read_index(const StoreLock& lock, const StitchingExperimentStore& store) {
+absl::StatusOr<Index> read_index(
+    const StoreLock& lock,
+    const StitchingExperimentStore& store,
+    bool advisory = false,
+    bool precise = false) {
   std::string text;
   HM_ASSIGN_OR_RETURN(
       text,
@@ -774,9 +907,11 @@ absl::StatusOr<Index> read_index(const StoreLock& lock, const StitchingExperimen
     require(
         session_sequences.emplace(record.workspace.root, record.sequence).second,
         "Duplicate experiment sequence within one session");
-    auto directory = open_workspace(lock, store, record.workspace.game_directory);
-    if (!directory.ok())
-      return directory.status();
+    if (!advisory) {
+      auto directory = open_workspace(lock, store, record.workspace.game_directory, precise);
+      if (!directory.ok())
+        return directory.status();
+    }
     index.catalog.experiments.push_back(std::move(record));
   }
   for (const auto& record : index.catalog.experiments) {
@@ -843,13 +978,875 @@ absl::Status invalid_catalog(const std::exception& error) {
   return absl::InvalidArgumentError("Invalid saved stitching experiments: " + std::string(error.what()));
 }
 
+std::string owner_text(const fs::path& game) {
+  YAML::Node marker;
+  marker["version"] = 1;
+  marker["game_directory"] = game.generic_string();
+  std::string contents = YAML::Dump(marker) + '\n';
+  require(contents.size() <= kMaximumOwnerBytes, "Canonical game path exceeds the owner-marker limit");
+  return contents;
+}
+
+absl::Status write_owner(const StoreLock& lock, const fs::path& game) {
+  return atomic_write(lock, "owner.yaml", owner_text(game));
+}
+
+constexpr char kStoreName[] = "stitching-experiments";
+// A history the dialog cannot use is renamed to a hidden sibling of the store,
+// named with this prefix and the UTC time. The leading dot keeps workflow
+// snapshots, which copy a game's private state, from taking it along. Nothing
+// deletes it: a kept copy can hold rows whose runners were never confirmed
+// stopped, so only the operator can decide that it is no longer needed.
+constexpr char kUnusablePrefix[] = ".stitching-experiments-unusable-";
+// The empty store that takes its place is written under a name with this
+// prefix, made for the attempt, and renamed into place complete.
+constexpr char kStagedPrefix[] = ".stitching-experiments-new-";
+
+// Recovery acts only on what it found in the saved data itself: something
+// missing (NotFound) or of the wrong kind (InvalidArgument). Every other status
+// is the filesystem refusing this time and goes back to the caller untouched.
+bool history_unusable(const absl::Status& status) {
+  return absl::IsInvalidArgument(status) || absl::IsNotFound(status);
+}
+
+// Only the names a replacement produces, sorted by name. A directory someone
+// else put beside the store is not listed as a kept history. A listing that
+// cannot be read to the end is an error, not a shorter list.
+absl::StatusOr<std::vector<fs::path>> unusable_histories(const fs::path& game) {
+  static const std::regex kept(R"(\.stitching-experiments-unusable-[0-9]{8}T[0-9]{6}Z(-[0-9]{1,2})?)");
+  std::vector<fs::path> result;
+  std::error_code error;
+  for (fs::directory_iterator entry(hm::game_storage::StateDirectory(game), error), end; !error && entry != end;
+       entry.increment(error)) {
+    if (std::regex_match(entry->path().filename().string(), kept))
+      result.push_back(entry->path());
+  }
+  if (error)
+    return absl::InternalError("Cannot list the kept experiment histories: " + error.message());
+  std::sort(result.begin(), result.end());
+  return result;
+}
+
+// Opening creates a missing sessions directory; anything else under that name
+// can never hold a workspace.
+absl::Status check_sessions(const StoreLock& lock) {
+  struct stat sessions{};
+  if (::fstatat(lock.directory.descriptor(), "sessions", &sessions, AT_SYMLINK_NOFOLLOW) != 0)
+    return errno == ENOENT ? absl::OkStatus() : io_error("Cannot inspect experiment sessions");
+  return S_ISDIR(sessions.st_mode) ? absl::OkStatus()
+                                   : absl::InvalidArgumentError("Experiment sessions is not a directory");
+}
+
+// Where the name recorded in an owner marker leads, found out before any lock
+// is taken. The name can be anywhere, including on a filesystem that has
+// stopped answering, and nothing but this open should have to wait on that.
+struct RecordedName {
+  // As recorded. Empty when the marker could not be read or names this game.
+  std::string text;
+  // The store the marker was read from. What was found out is about that one:
+  // another open can have replaced it by the time this one has the locks.
+  struct stat read_from{};
+  // Why the marker could not be read here, if the filesystem refused.
+  std::string unread;
+  // The store the strict open would use under that name: the text is a
+  // canonical spelling, character for character as the strict open compares
+  // it, and its private state and store directories are there as themselves,
+  // not as links.
+  bool leads_somewhere{false};
+  struct stat store{};
+  // Why the lookup has no answer, if it failed for any reason but the name
+  // being gone.
+  std::string unanswered;
+};
+
+RecordedName look_up_recorded_name(const StitchingExperimentStore& store) {
+  RecordedName recorded;
+  std::string text;
+  {
+    // Through the private state and store directories opened as themselves. A
+    // store that is a link is kept aside as the link it is, unread: what it
+    // points to can be anywhere, and is not this open's to look into.
+    Descriptor state, directory, file;
+    state.value = ::open(
+        hm::game_storage::StateDirectory(store.game_directory).c_str(),
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (state.value < 0)
+      return recorded;
+    directory.value = ::openat(state.value, kStoreName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (directory.value < 0)
+      return recorded;
+    if (::fstat(directory.value, &recorded.read_from) != 0) {
+      recorded.unread = std::strerror(errno);
+      return recorded;
+    }
+    file.value = ::openat(directory.value, "owner.yaml", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (file.value < 0) {
+      if (errno != ENOENT && errno != ELOOP)
+        recorded.unread = std::strerror(errno);
+      return recorded;
+    }
+    struct stat metadata{};
+    if (::fstat(file.value, &metadata) != 0) {
+      recorded.unread = std::strerror(errno);
+      return recorded;
+    }
+    // Anything but a marker of ordinary size is judged under the lock.
+    if (!S_ISREG(metadata.st_mode) || metadata.st_size < 0 ||
+        static_cast<uint64_t>(metadata.st_size) > kMaximumOwnerBytes)
+      return recorded;
+    text.resize(static_cast<size_t>(metadata.st_size));
+    size_t offset = 0;
+    while (offset < text.size()) {
+      const ssize_t count = ::read(file.value, text.data() + offset, text.size() - offset);
+      if (count < 0 && errno == EINTR)
+        continue;
+      if (count < 0) {
+        recorded.unread = std::strerror(errno);
+        return recorded;
+      }
+      if (count == 0)
+        break;
+      offset += static_cast<size_t>(count);
+    }
+    text.resize(offset);
+  }
+  try {
+    const auto marker = parse_owner(text);
+    if (marker.game_directory == store.game_directory.generic_string())
+      return recorded;
+    recorded.text = marker.game_directory;
+  } catch (const std::bad_alloc&) {
+    throw;
+  } catch (const std::exception&) {
+    // A marker that does not parse is judged under the lock.
+    return recorded;
+  }
+  const fs::path name(recorded.text);
+  if (!name.is_absolute())
+    return recorded;
+  std::error_code error;
+  const fs::path canonical = fs::canonical(name, error);
+  if (error) {
+    if (error != std::errc::no_such_file_or_directory && error != std::errc::not_a_directory)
+      recorded.unanswered = error.message();
+    return recorded;
+  }
+  if (canonical.generic_string() != recorded.text)
+    return recorded;
+  // Both directories as themselves, and the store's own identity: a mount can
+  // cover the store under one name of the game and not under another.
+  struct stat state{};
+  const fs::path state_directory = hm::game_storage::StateDirectory(name);
+  for (const auto& [path, found] :
+       {std::pair{state_directory, &state}, std::pair{state_directory / kStoreName, &recorded.store}}) {
+    if (::lstat(path.c_str(), found) != 0) {
+      if (errno != ENOENT && errno != ENOTDIR)
+        recorded.unanswered = std::strerror(errno);
+      return recorded;
+    }
+    if (!S_ISDIR(found->st_mode))
+      return recorded;
+  }
+  recorded.leads_somewhere = true;
+  return recorded;
+}
+
+// What is wrong with the saved history, if anything. Throws, like every catalog
+// reader, for contents that do not parse. recorded is what was found out about
+// the marker's name before the locks were taken.
+absl::Status judge(const StoreLock& lock, const StitchingExperimentStore& store, const RecordedName& recorded) {
+  auto text = read_catalog_file(lock.directory, "owner.yaml", kMaximumOwnerBytes, "experiment store owner");
+  if (absl::IsNotFound(text.status())) {
+    // Without a marker only an empty directory is a store; opening creates it.
+    std::error_code error;
+    for (fs::directory_iterator entry(lock.directory.path(), error), end; !error && entry != end;
+         entry.increment(error)) {
+      if (entry->path().filename() != ".lock")
+        return absl::InvalidArgumentError("Experiment store has data but no valid ownership marker");
+    }
+    return error ? absl::InternalError("Cannot read the saved experiments: " + error.message()) : absl::OkStatus();
+  }
+  if (!text.ok())
+    return text.status();
+  const auto marker = parse_owner(*text);
+  if (marker.game_directory != store.game_directory.generic_string()) {
+    // The recorded name can still be a canonical name of this very directory:
+    // a bind mount gives one directory two. Then nothing was renamed. The
+    // history is in use under the other name, and setting it aside here would
+    // take it away from there, and the next open there would do the same to
+    // this one. What counts is whether opening the recorded name would open
+    // this history. A link left at the old name after a rename does not
+    // qualify: opening it leads here. A lookup that failed for any reason but
+    // the name being gone is not an answer, and is reported. The lookup itself
+    // was done before the locks were taken; here its result is only compared.
+    // What was looked up is about the store the marker was read from then, and
+    // the name it held. Another open can have replaced that store since, with
+    // one whose marker reads the same; this one starts again rather than judge
+    // the newcomer by what the old one's name led to.
+    struct stat judged{};
+    if (::fstat(lock.directory.descriptor(), &judged) != 0)
+      return io_error("Cannot inspect the saved experiments");
+    if (!recorded.unread.empty())
+      return absl::InternalError("Cannot read the experiment store owner: " + recorded.unread);
+    if (recorded.text != marker.game_directory || recorded.read_from.st_dev != judged.st_dev ||
+        recorded.read_from.st_ino != judged.st_ino)
+      return absl::AbortedError("The saved experiments changed while they were being opened");
+    if (!recorded.unanswered.empty())
+      return absl::InternalError(
+          "Cannot tell whether " + marker.game_directory +
+          ", which the saved stitching experiments were saved for, is another name of this directory: " +
+          recorded.unanswered);
+    if (recorded.leads_somewhere) {
+      // The store that name leads to against the one being judged here.
+      if (recorded.store.st_dev == judged.st_dev && recorded.store.st_ino == judged.st_ino)
+        return absl::FailedPreconditionError(
+            "The saved stitching experiments were saved for " + marker.game_directory +
+            ", which is another name of this same directory. Open the game under that name: an experiment " +
+            "history does not yet follow its game to another name");
+    }
+    // Saved for another directory: the game was renamed, moved or copied. Rows
+    // name that directory in their workflow paths, media links, frame
+    // selections and match bundles, so they cannot be used from here. The
+    // marker decides that; nothing else in the history is read, however little
+    // it holds.
+    return absl::InvalidArgumentError(
+        "they were saved for " + marker.game_directory + ", but this game is " + store.game_directory.generic_string() +
+        ", and an experiment history does not yet follow its game to another directory");
+  }
+  if (marker.version != 1)
+    return absl::InvalidArgumentError("Unknown experiment store version");
+  // An interrupted discard is finished by Discard, which the dialog offers.
+  if (marker.discard_pending)
+    return absl::OkStatus();
+  HM_RETURN_IF_ERROR(check_sessions(lock));
+  // The strict reader reports a missing catalog and one it could not read with
+  // the same status. Tell them apart before reading it for its contents.
+  const auto catalog =
+      read_catalog_file(lock.directory, "index.yaml", kMaximumStitchingExperimentCatalogBytes, "experiment catalog");
+  if (!catalog.ok())
+    return catalog.status();
+  return read_index(lock, store, /*advisory=*/false, /*precise=*/true).status();
+}
+
+// Whether name in directory is this inode. kUnknown when the lookup itself
+// failed, which a caller must not take for "it is something else".
+enum class Named { kYes, kNo, kUnknown };
+Named named(int directory, const char* name, const struct stat& inode) noexcept {
+  struct stat entry{};
+  if (::fstatat(directory, name, &entry, AT_SYMLINK_NOFOLLOW) != 0)
+    return errno == ENOENT ? Named::kNo : Named::kUnknown;
+  return entry.st_dev == inode.st_dev && entry.st_ino == inode.st_ino ? Named::kYes : Named::kNo;
+}
+
+// Test hook, in the manner of HM_TEST_TRANSACTION_RMDIR_FAILURE. An allocation
+// failure half way through a replacement, a publication that fails, a rename
+// whose reply is lost and a staged store that cannot be removed cannot be
+// produced from outside.
+bool injected_failure(const char* step) noexcept {
+  const char* failure = std::getenv("HSTREAM_TEST_EXPERIMENT_REPLACEMENT_FAILURE");
+  return failure != nullptr && std::strcmp(failure, step) == 0;
+}
+
+// Renames from to a free name, never onto an existing entry, and says whether
+// moved is now under to. It renames only while from is still moved; if it is
+// not, moved may already be under to, and that is the answer. NFS can perform a
+// rename and still report failure when its reply is lost, so after an error
+// the answer also comes from what is on disk, and can be kUnknown; errno is
+// then still the rename's. NFS has no no-replace rename either. There the
+// destination is looked at once more just before the rename: it was last seen
+// free under locks that every cooperating writer takes, but that can be a
+// whole inventory scan ago.
+Named rename_to_free_name(int directory, const char* from, const char* to, const struct stat& moved) noexcept {
+  const Named source = named(directory, from, moved);
+  if (source != Named::kYes)
+    return source == Named::kUnknown ? Named::kUnknown : named(directory, to, moved);
+  int error = 0;
+  if (::renameat2(directory, from, directory, to, RENAME_NOREPLACE) != 0) {
+    error = errno;
+    if (error == EINVAL || error == ENOSYS || error == EOPNOTSUPP || error == ENOTSUP) {
+      struct stat taken{};
+      if (::fstatat(directory, to, &taken, AT_SYMLINK_NOFOLLOW) == 0)
+        error = EEXIST;
+      else if (errno != ENOENT)
+        error = errno;
+      else
+        error = ::renameat(directory, from, directory, to) == 0 ? 0 : errno;
+    }
+  }
+  // A rename that happened and whose reply was lost, for a test.
+  if (error == 0 && injected_failure("rename-reply"))
+    error = EIO;
+  if (error == 0)
+    return Named::kYes;
+  const Named there = named(directory, to, moved);
+  errno = error;
+  return there;
+}
+
+// Whether a directory has any entry at all. Stops at the first one.
+absl::StatusOr<bool> has_entries(int directory) {
+  const int copy = ::fcntl(directory, F_DUPFD_CLOEXEC, 0);
+  const std::unique_ptr<DIR, int (*)(DIR*)> stream(copy < 0 ? nullptr : ::fdopendir(copy), ::closedir);
+  if (!stream) {
+    if (copy >= 0)
+      ::close(copy);
+    return io_error("Cannot read the new experiment history");
+  }
+  ::rewinddir(stream.get());
+  for (;;) {
+    errno = 0;
+    const dirent* entry = ::readdir(stream.get());
+    if (!entry)
+      return errno == 0 ? absl::StatusOr<bool>(false) : io_error("Cannot read the new experiment history");
+    if (std::strcmp(entry->d_name, ".") != 0 && std::strcmp(entry->d_name, "..") != 0)
+      return true;
+  }
+}
+
+// An entry a replacement makes in its staged directory. attempted is set before
+// the call that makes it, because the call can succeed and still report
+// failure; the inode is known once the entry has been looked at.
+struct StagedEntry {
+  bool attempted{false};
+  bool known{false};
+  struct stat inode{};
+};
+
+// Creates name in directory with these contents, never over an existing entry.
+absl::Status create_file(int directory, const char* name, const std::string& contents, StagedEntry* entry) {
+  entry->attempted = true;
+  Descriptor output;
+  output.value = ::openat(directory, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (output.value < 0) {
+    // Something else put it there. It is not this attempt's to remove.
+    entry->attempted = errno != EEXIST;
+    return io_error("Cannot create a new experiment catalog");
+  }
+  entry->known = ::fstat(output.value, &entry->inode) == 0;
+  size_t offset = 0;
+  while (offset < contents.size()) {
+    const ssize_t written = ::write(output.value, contents.data() + offset, contents.size() - offset);
+    if (written < 0 && errno == EINTR)
+      continue;
+    if (written <= 0)
+      return io_error("Cannot write a new experiment catalog");
+    offset += written;
+  }
+  return ::fsync(output.value) == 0 ? absl::OkStatus() : io_error("Cannot sync a new experiment catalog");
+}
+
+// A replacement in progress, and the way back from one that is not finished.
+//
+// Under game admission and the stable lock, which every cooperating opener
+// takes, an empty store is written completely under a name made for the
+// attempt, the saved history is renamed to its kept name, and the new store is
+// renamed into place. A strict reader, such as a workflow task releasing its
+// game, therefore never finds a store half made.
+//
+// Unless the new store was published, revert() puts the history back under the
+// store's name and removes the staged store, so that no opener finds that name
+// free or a staged store left to count in the game inventory. The destructor
+// calls it on every way out, including an exception, and it allocates nothing:
+// running out of memory is one of the ways to get there.
+//
+// Every rename and removal is of an entry that was, a moment before, still the
+// inode this attempt judged or created. That is as far as the attempt can
+// vouch for what it touches. Something that changes private state without the
+// locks can still win the moment in between; the locks are what keep that from
+// happening, not this class.
+class Replacement {
+ public:
+  // state is the game's private state directory, open for as long as this
+  // object lives. history is the entry under the store's name that was judged.
+  Replacement(int state, const struct stat& history) : state_(state), history_(history) {}
+  ~Replacement() {
+    revert();
+  }
+  Replacement(const Replacement&) = delete;
+  Replacement& operator=(const Replacement&) = delete;
+
+  // Writes the empty store: files created exclusively, in a directory that was
+  // seen empty.
+  absl::Status stage(const StitchingExperimentStore& store) {
+    std::string index;
+    HM_ASSIGN_OR_RETURN(index, index_text(store, {}));
+    const std::string owner = owner_text(store.game_directory);
+    // A name that is not valid text does not survive being written to YAML.
+    // The store published here would be rejected by the next open, and by the
+    // one after it, each keeping another empty history aside.
+    if (parse_owner(owner).game_directory != store.game_directory.generic_string())
+      return absl::FailedPreconditionError(
+          "the name of the game directory cannot be recorded in an experiment store, so no store can be opened "
+          "for it until the directory is renamed");
+    for (int attempt = 0; attempt < 16 && staged_name_.empty(); ++attempt) {
+      std::string name = kStagedPrefix + std::to_string(::getpid()) + "-" + std::to_string(attempt);
+      // A name that is taken is someone else's, or an earlier attempt's.
+      struct stat taken{};
+      if (::fstatat(state_, name.c_str(), &taken, AT_SYMLINK_NOFOLLOW) == 0)
+        continue;
+      if (errno != ENOENT)
+        return io_error("Cannot inspect the game's private state");
+      staged_name_ = std::move(name);
+    }
+    if (staged_name_.empty())
+      return absl::ResourceExhaustedError("Cannot name a new experiment history");
+    // The name was free a moment ago, under locks that every cooperating
+    // writer takes, and is remembered from here on: NFS can make the directory
+    // and lose the reply, so whatever this call reports, a directory under the
+    // name now is the one it made, and the way back looks for it.
+    if (::mkdirat(state_, staged_name_.c_str(), 0700) != 0 && errno != EEXIST)
+      return io_error("Cannot create a new experiment history");
+    staged_.value = ::openat(state_, staged_name_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (staged_.value < 0 || ::fstat(staged_.value, &staged_inode_) != 0)
+      return io_error("Cannot open the new experiment history");
+    bool occupied = false;
+    HM_ASSIGN_OR_RETURN(occupied, has_entries(staged_.value));
+    if (occupied) {
+      // Not the directory made above: that one is empty. Leave this one alone.
+      staged_name_.clear();
+      return absl::AbortedError("The new experiment history was replaced while it was being written");
+    }
+    staged_open_ = true;
+    HM_RETURN_IF_ERROR(create_file(staged_.value, "index.yaml", index, &index_));
+    HM_RETURN_IF_ERROR(create_file(staged_.value, "owner.yaml", owner, &owner_));
+    sessions_.attempted = true;
+    if (::mkdirat(staged_.value, "sessions", 0700) != 0) {
+      sessions_.attempted = errno != EEXIST;
+      return io_error("Cannot create experiment sessions");
+    }
+    sessions_.known = ::fstatat(staged_.value, "sessions", &sessions_.inode, AT_SYMLINK_NOFOLLOW) == 0;
+    return ::fsync(staged_.value) == 0 ? absl::OkStatus() : io_error("Cannot sync the new experiment history");
+  }
+
+  // Renames the history to a kept name, unread and unmodified. The name is
+  // chosen first, so that the way back has nothing left to allocate.
+  absl::Status set_aside() {
+    const std::time_t now = std::time(nullptr);
+    std::tm utc{};
+    ::gmtime_r(&now, &utc);
+    std::array<char, 32> stamp{};
+    std::strftime(stamp.data(), stamp.size(), "%Y%m%dT%H%M%SZ", &utc);
+    for (int attempt = 0; attempt < 100 && kept_name_.empty(); ++attempt) {
+      std::string candidate =
+          std::string(kUnusablePrefix) + stamp.data() + (attempt ? "-" + std::to_string(attempt) : std::string());
+      struct stat taken{};
+      if (::fstatat(state_, candidate.c_str(), &taken, AT_SYMLINK_NOFOLLOW) == 0)
+        continue;
+      if (errno != ENOENT)
+        return io_error("Cannot inspect the game's private state");
+      kept_name_ = std::move(candidate);
+    }
+    if (kept_name_.empty())
+      return absl::ResourceExhaustedError("Too many unusable experiment histories are kept for this game");
+    // Only the entry that was judged.
+    switch (named(state_, kStoreName, history_)) {
+      case Named::kNo:
+        return absl::AbortedError("The saved experiments changed while they were being set aside");
+      case Named::kUnknown:
+        return io_error("Cannot inspect the saved experiments");
+      case Named::kYes:
+        break;
+    }
+    aside_ = rename_to_free_name(state_, kStoreName, kept_name_.c_str(), history_);
+    if (aside_ == Named::kYes)
+      return absl::OkStatus();
+    return io_error(
+        aside_ == Named::kNo ? "Cannot set the saved experiments aside"
+                             : "Cannot tell whether the saved experiments were set aside");
+  }
+
+  // Renames the staged store into place.
+  absl::Status publish() {
+    // Only the directory stage() made, not something put under its name since.
+    switch (named(state_, staged_name_.c_str(), staged_inode_)) {
+      case Named::kNo:
+        return absl::AbortedError("The new experiment history was replaced before it could be published");
+      case Named::kUnknown:
+        return io_error("Cannot inspect the new experiment history");
+      case Named::kYes:
+        break;
+    }
+    if (injected_failure("publish")) {
+      errno = EIO;
+      return io_error("Cannot publish a new experiment history");
+    }
+    const Named published = rename_to_free_name(state_, staged_name_.c_str(), kStoreName, staged_inode_);
+    published_ = published == Named::kYes;
+    if (published_)
+      return absl::OkStatus();
+    return io_error(
+        published == Named::kNo ? "Cannot publish a new experiment history"
+                                : "Cannot tell whether a new experiment history was published");
+  }
+
+  // Once: what it leaves is what the accessors below describe.
+  void revert() noexcept {
+    if (settled_ || published_)
+      return;
+    settled_ = true;
+    // Also when it is not known whether the history moved: if it did not, it
+    // is found under the store's name and there is nothing to do.
+    if (aside_ != Named::kNo) {
+      if (rename_to_free_name(state_, kept_name_.c_str(), kStoreName, history_) == Named::kYes) {
+        aside_ = Named::kNo;
+        sync();
+      } else {
+        back_error_ = errno;
+      }
+    }
+    unstage();
+  }
+
+  // Whether the history was set aside, or may have been, and is not known to
+  // be back.
+  bool aside() const {
+    return aside_ != Named::kNo;
+  }
+  int back_error() const {
+    return back_error_;
+  }
+  const std::string& kept_name() const {
+    return kept_name_;
+  }
+  // After revert(): nonzero if putting things back could not be made durable.
+  int sync_error() const {
+    return sync_error_;
+  }
+  // After revert(): whether the staged store is still there, or may be.
+  bool staged_left() const {
+    return unstage_error_ != 0;
+  }
+  bool staged_unknown() const {
+    return unstage_unknown_;
+  }
+  int unstage_error() const {
+    return unstage_error_;
+  }
+  const std::string& staged_name() const {
+    return staged_name_;
+  }
+
+ private:
+  void sync() noexcept {
+    if (::fsync(state_) != 0 && sync_error_ == 0)
+      sync_error_ = errno;
+  }
+
+  // The staged directory was empty when it was opened, and under the locks
+  // nothing else writes into it. An entry this attempt tried to make there is
+  // therefore its own even where the result of the call, or a look at the
+  // entry, was lost. Where the inode is known, it has to be that one still.
+  void remove_created(const char* name, const StagedEntry& entry, int flags) noexcept {
+    if (entry.attempted && (!entry.known || named(staged_.value, name, entry.inode) == Named::kYes))
+      ::unlinkat(staged_.value, name, flags);
+  }
+
+  // Removing the staged directory failed. NFS can remove it and lose the
+  // reply, so look again before saying that it is still there.
+  void left(int error) noexcept {
+    struct stat entry{};
+    if (::fstatat(state_, staged_name_.c_str(), &entry, AT_SYMLINK_NOFOLLOW) == 0) {
+      unstage_error_ = error;
+    } else if (errno == ENOENT) {
+      staged_name_.clear();
+      sync();
+    } else {
+      unstage_error_ = error;
+      unstage_unknown_ = true;
+    }
+  }
+
+  void unstage() noexcept {
+    if (staged_name_.empty())
+      return;
+    if (!staged_open_) {
+      // Made, or perhaps made, but never seen empty. Removing it only works
+      // while it is empty, and one that is not empty is not the directory that
+      // was made.
+      if (::unlinkat(state_, staged_name_.c_str(), AT_REMOVEDIR) == 0) {
+        staged_name_.clear();
+        sync();
+      } else if (errno == ENOENT || errno == ENOTEMPTY || errno == EEXIST) {
+        staged_name_.clear();
+      } else {
+        left(errno);
+      }
+      return;
+    }
+    switch (named(state_, staged_name_.c_str(), staged_inode_)) {
+      case Named::kNo:
+        // Gone, or the name is something else's now.
+        staged_name_.clear();
+        return;
+      case Named::kUnknown:
+        unstage_error_ = errno;
+        unstage_unknown_ = true;
+        return;
+      case Named::kYes:
+        break;
+    }
+    remove_created("index.yaml", index_, 0);
+    remove_created("owner.yaml", owner_, 0);
+    remove_created("sessions", sessions_, AT_REMOVEDIR);
+    if (injected_failure("unstage")) {
+      unstage_error_ = ENOTEMPTY;
+      return;
+    }
+    // Once more that it is still this directory under the name; then the
+    // removal, which fails, and is reported, if anything is left in it.
+    switch (named(state_, staged_name_.c_str(), staged_inode_)) {
+      case Named::kNo:
+        staged_name_.clear();
+        return;
+      case Named::kUnknown:
+        unstage_error_ = errno;
+        unstage_unknown_ = true;
+        return;
+      case Named::kYes:
+        break;
+    }
+    if (::unlinkat(state_, staged_name_.c_str(), AT_REMOVEDIR) != 0 && errno != ENOENT) {
+      left(errno);
+      return;
+    }
+    staged_name_.clear();
+    sync();
+  }
+
+  const int state_;
+  const struct stat history_;
+  std::string staged_name_;
+  Descriptor staged_;
+  struct stat staged_inode_{};
+  bool staged_open_{false};
+  StagedEntry index_;
+  StagedEntry owner_;
+  StagedEntry sessions_;
+  std::string kept_name_;
+  // Whether the history is under kept_name_.
+  Named aside_{Named::kNo};
+  bool published_{false};
+  bool settled_{false};
+  int back_error_{0};
+  int unstage_error_{0};
+  bool unstage_unknown_{false};
+  int sync_error_{0};
+};
+
+// The replacement stands but the open that would have refreshed the inventory
+// is not going to happen. Bring it up to date now; any later refresh would too.
+void resettle(const fs::path& game) noexcept {
+  try {
+    (void)hm::game_storage::RefreshManifest(game, "stitching-experiments");
+  } catch (...) {
+  }
+}
+
+// Called after the strict open rejected the saved history. Judges it again
+// under the lock and, if the saved data itself is unusable, keeps it aside and
+// starts an empty history; the caller then opens again. Returns `rejected`,
+// with the reason, when the history has to stay as it is. *state is the private
+// state directory all of this happened in. expected, where known, is the one
+// the rejected open found at this path: recovery is for that game, not for one
+// put in its place since, whose own next open will see to it.
+absl::Status recover(
+    const fs::path& game,
+    const absl::Status& rejected,
+    const struct stat* expected,
+    StitchingExperimentStoreOpening* opening,
+    struct stat* state) {
+  // The history stays as it is. Say why, with the status of what stopped this.
+  const auto deferred = [&](absl::StatusCode code, const std::string& why) {
+    return absl::Status(code, std::string(rejected.message()) + ". It was left as it is: " + why);
+  };
+  // The owner marker is read against this spelling of the game's directory,
+  // and everything is done through the private state directory pinned below.
+  // The spelling has to be the canonical name of that very directory when its
+  // history is judged. A game moved away, with a link to another put in its
+  // place, would otherwise have the other game's sound history taken for one
+  // saved somewhere else. This is looked at before admission touches anything
+  // at the path, and again once the directory is pinned.
+  const auto still_named = [&](const struct stat* pinned) -> absl::Status {
+    std::error_code error;
+    const fs::path canonical = fs::canonical(game, error);
+    if (error)
+      return absl::InternalError("Cannot resolve the game directory: " + error.message());
+    struct stat current{};
+    if (pinned != nullptr && ::lstat(hm::game_storage::StateDirectory(game).c_str(), &current) != 0)
+      return io_error("Cannot inspect the game's private state");
+    if (canonical != game ||
+        (pinned != nullptr && (current.st_dev != pinned->st_dev || current.st_ino != pinned->st_ino)))
+      return absl::AbortedError("The game was replaced while its saved experiments were being opened");
+    return absl::OkStatus();
+  };
+  HM_RETURN_IF_ERROR(still_named(nullptr));
+  const StitchingExperimentStore store{game / "_hockeymon" / kStoreName, game};
+  const RecordedName recorded = look_up_recorded_name(store);
+  // Nothing else may be using these experiments, including an operation this
+  // process owns. The dialog thread must not wait long on a busy game, but
+  // another dialog recovering the same history holds admission only briefly,
+  // and afterwards there is nothing left to recover.
+  auto admission = hm::game_operation::Mutation(game, /*wait=*/false);
+  for (int attempt = 0; attempt < 20 && absl::IsUnavailable(admission.status()); ++attempt) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    admission = hm::game_operation::Mutation(game, /*wait=*/false);
+  }
+  // Still busy: whatever has the game may be recovering this very history, so
+  // all this open can say is that it did not.
+  if (absl::IsUnavailable(admission.status()))
+    return absl::UnavailableError(
+        std::string(rejected.message()) + ". This open did not try to recover them, because something else is using " +
+        "the game: " + std::string(admission.status().message()));
+  if (!admission.ok())
+    return deferred(admission.status().code(), std::string(admission.status().message()));
+  const auto owner = (*admission)->Read();
+  if (!owner.ok())
+    return owner.status();
+  if (owner->has_value())
+    return deferred(absl::StatusCode::kFailedPrecondition, (**owner).kind + " " + (**owner).id + " owns this game");
+
+  // The store lock is taken on the private state directory admission was
+  // taken on, or not at all: a game put at this path in between may be owned.
+  auto locked = lock_store(store, /*create=*/false, /*advisory=*/false, admission->get());
+  if (!locked.ok())
+    return locked.status();
+  StoreLock& lock = **locked;
+  if (::fstat(lock.state.descriptor(), state) != 0)
+    return io_error("Cannot inspect the game's private state");
+  if (expected != nullptr && (state->st_dev != expected->st_dev || state->st_ino != expected->st_ino))
+    return absl::AbortedError("The game was replaced while its saved experiments were being opened");
+  HM_RETURN_IF_ERROR(still_named(state));
+  // The inventory checks below take the inventory's lock under admission and
+  // the store lock. If it is one file with either of them, which a restored
+  // backup that hard-links identical files can produce, that would wait for
+  // ever, on the dialog's thread.
+  Descriptor inventory_lock;
+  inventory_lock.value =
+      ::openat(lock.state.descriptor(), ".manifest.lock", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (inventory_lock.value < 0 && errno != ENOENT)
+    return io_error("Cannot inspect the game inventory lock");
+  if (inventory_lock.value >= 0) {
+    bool aliased = false;
+    HM_ASSIGN_OR_RETURN(aliased, (*admission)->LockedOn(inventory_lock.value));
+    struct stat inventory{}, held{};
+    if (::fstat(inventory_lock.value, &inventory) != 0 || ::fstat(lock.descriptor.value, &held) != 0)
+      return io_error("Cannot inspect the game inventory lock");
+    if (aliased || (inventory.st_dev == held.st_dev && inventory.st_ino == held.st_ino))
+      return absl::FailedPreconditionError(
+          ".manifest.lock in " + hm::game_storage::StateDirectory(game).string() +
+          " is one file with .game-operation.lock or .stitching-experiments.lock. Delete them while nothing is " +
+          "using the game; they are made again when needed");
+  }
+  struct stat entry{};
+  if (::fstatat(lock.state.descriptor(), kStoreName, &entry, AT_SYMLINK_NOFOLLOW) != 0)
+    return errno == ENOENT ? absl::OkStatus() : io_error("Cannot inspect the saved experiments");
+  absl::Status problem;
+  if (S_ISDIR(entry.st_mode)) {
+    auto directory = open_owned_directory(lock.state, kStoreName, "experiment store");
+    if (!directory.ok())
+      return absl::IsNotFound(directory.status()) ? absl::OkStatus() : directory.status();
+    lock.directory = std::move(*directory);
+    // What is judged is what is opened here, so that is what is set aside.
+    if (::fstat(lock.directory.descriptor(), &entry) != 0)
+      return io_error("Cannot inspect the saved experiments");
+    try {
+      problem = judge(lock, store, recorded);
+    } catch (const std::bad_alloc&) {
+      // Running out of memory or failing a system call says nothing about the
+      // saved data.
+      return absl::ResourceExhaustedError("Not enough memory to read the saved experiments");
+    } catch (const std::system_error& error) {
+      return absl::InternalError(std::string("Cannot read the saved experiments: ") + error.what());
+    } catch (const std::exception& error) {
+      problem = absl::InvalidArgumentError(std::string("they do not validate: ") + error.what());
+    }
+  } else {
+    // A link or a file under the store's name can never be opened as a store.
+    problem = absl::InvalidArgumentError(store.directory.string() + " is not a directory");
+  }
+  if (problem.ok())
+    return absl::OkStatus();
+  if (!history_unusable(problem))
+    return problem;
+  // The open that follows refreshes the game inventory, which rejects a FIFO,
+  // socket or device anywhere in private state and has its own size limits. If
+  // it could not be refreshed now, moving the history aside would not give the
+  // dialog a store either, so leave everything where it is and say why.
+  const auto inventory = hm::game_storage::CheckManifest(game, "stitching-experiments");
+  if (!inventory.ok())
+    return deferred(inventory.code(), std::string(inventory.message()));
+
+  const fs::path state_directory = hm::game_storage::StateDirectory(game);
+  Replacement replacement(lock.state.descriptor(), entry);
+  // What the caller is told when the replacement does not happen: the reason,
+  // and by path whatever could not be put back or removed.
+  const auto reverted = [&](absl::StatusCode code, const std::string& why) {
+    replacement.revert();
+    absl::Status status = deferred(code, why);
+    if (replacement.aside())
+      status = absl::InternalError(
+          std::string(rejected.message()) + ". " + why +
+          ". The saved experiments could not be put back and may now be in " +
+          (state_directory / replacement.kept_name()).string() + ": " + std::strerror(replacement.back_error()));
+    if (replacement.staged_left())
+      status = absl::Status(
+          status.code(),
+          std::string(status.message()) + ". The unfinished new history " +
+              (state_directory / replacement.staged_name()).string() +
+              (replacement.staged_unknown() ? " may have been left behind: " : " was left behind: ") +
+              std::strerror(replacement.unstage_error()));
+    if (replacement.sync_error() != 0)
+      status = absl::Status(
+          status.code(),
+          std::string(status.message()) +
+              ". Putting things back could not be made durable: " + std::strerror(replacement.sync_error()));
+    return status;
+  };
+  auto step = replacement.stage(store);
+  if (step.ok())
+    step = replacement.set_aside();
+  if (!step.ok())
+    return reverted(step.code(), std::string(step.message()));
+  // The kept name lengthens every path under the history, and the new store
+  // adds entries. The check lists the staged store under the name it is about
+  // to get, so it is of exactly what the open will find, with whatever the
+  // inventory already records for those paths. An inventory that refuses that
+  // would fail the open and every other operation on the game, so the history
+  // goes back where it was. Nothing is published by the check: the inventory
+  // never describes the game as it is between the two renames.
+  if (injected_failure("inventory"))
+    throw std::bad_alloc();
+  step = hm::game_storage::CheckManifest(game, "stitching-experiments", replacement.staged_name(), kStoreName);
+  if (!step.ok())
+    return reverted(
+        step.code(),
+        "the game inventory does not accept a kept copy beside a new history: " + std::string(step.message()));
+  // What the caller is told on success is put together before the new store is
+  // published, so that nothing after that point can fail for want of memory.
+  fs::path kept = state_directory / replacement.kept_name();
+  std::string notice = "The saved stitching experiments could not be used: " + std::string(problem.message()) +
+      ". They were kept in " + kept.string() +
+      ", which nothing deletes automatically, and a new, empty history was started.";
+  step = replacement.publish();
+  if (!step.ok())
+    return reverted(step.code(), std::string(step.message()));
+  // Done. The caller has the notice from here on, whatever follows.
+  opening->notice = std::move(notice);
+  opening->kept = std::move(kept);
+  // One sync for both renames. Whichever of them a crash keeps, the history is
+  // under one of its two names and there is at most one store.
+  if (::fsync(lock.state.descriptor()) != 0)
+    return io_error("That could not be made durable");
+  return absl::OkStatus();
+}
+
 } // namespace
 
 absl::StatusOr<StitchingExperimentStore> OpenStitchingExperimentStore(const fs::path& game_directory) {
   try {
     const auto game = fs::canonical(game_directory);
     require(fs::is_directory(game), "Experiment game is not a directory");
-    const fs::path directory = game / "_hockeymon/stitching-experiments";
+    const fs::path directory = game / "_hockeymon" / kStoreName;
     StitchingExperimentStore store{directory, game};
     auto lock = acquire(store, false, true);
     if (!lock.ok())
@@ -862,12 +1859,7 @@ absl::StatusOr<StitchingExperimentStore> OpenStitchingExperimentStore(const fs::
       for (const auto& entry : fs::directory_iterator((*lock)->directory.path()))
         require(entry.path().filename() == ".lock", "Experiment store has data but no valid ownership marker");
       HM_RETURN_IF_ERROR(write_index(**lock, store, {}));
-      YAML::Node marker;
-      marker["version"] = 1;
-      marker["game_directory"] = game.generic_string();
-      const std::string contents = YAML::Dump(marker) + '\n';
-      require(contents.size() <= kMaximumOwnerBytes, "Canonical game path exceeds the owner-marker limit");
-      HM_RETURN_IF_ERROR(atomic_write(**lock, "owner.yaml", contents));
+      HM_RETURN_IF_ERROR(write_owner(**lock, game));
     } else {
       std::string text;
       HM_ASSIGN_OR_RETURN(
@@ -895,13 +1887,106 @@ absl::StatusOr<StitchingExperimentStore> OpenStitchingExperimentStore(const fs::
   }
 }
 
-absl::StatusOr<StitchingExperimentCatalog> LoadStitchingExperimentStore(const StitchingExperimentStore& store) {
+absl::StatusOr<StitchingExperimentStoreOpening> OpenOrRecoverStitchingExperimentStore(const fs::path& game_directory) {
+  StitchingExperimentStoreOpening opening;
+  // The caller's path is resolved once. The first open, recovery and the open
+  // after it all use that one directory, whatever a link in the path names
+  // later.
+  fs::path game;
+  // The private state directory recovery worked in.
+  struct stat recovered{};
+  // The private state directory under a path, as itself: the strict open does
+  // not follow a link there, so one is not the directory that was recovered.
+  const auto still_recovered = [&](const fs::path& path) -> absl::Status {
+    struct stat current{};
+    if (::lstat(hm::game_storage::StateDirectory(path).c_str(), &current) != 0)
+      return io_error("Cannot inspect the game's private state");
+    return current.st_dev == recovered.st_dev && current.st_ino == recovered.st_ino
+        ? absl::OkStatus()
+        : absl::AbortedError("The game was replaced while its saved experiments were being opened");
+  };
+  // What went wrong after recovery, behind what recovery did. By then the
+  // history is kept and the new store published, and the open that would have
+  // refreshed the game inventory is not going to happen. Refresh it here, if
+  // the path still names the game that was recovered.
+  const auto after_recovery = [&](absl::StatusCode code, const std::string& what) {
+    if (opening.notice.empty())
+      return absl::Status(code, what);
+    if (still_recovered(game).ok())
+      resettle(game);
+    return absl::Status(code, opening.notice + " " + what);
+  };
   try {
-    auto lock = acquire(store);
+    try {
+      game = fs::canonical(game_directory);
+    } catch (const std::exception& error) {
+      // As the strict open reports a game it cannot resolve.
+      return invalid_catalog(error);
+    }
+    // The private state directory that is at the path now, which is the one
+    // the open below is about to look at. A new game has none yet.
+    struct stat found{};
+    const bool found_known = ::lstat(hm::game_storage::StateDirectory(game).c_str(), &found) == 0;
+    if (!found_known && errno != ENOENT)
+      return io_error("Cannot inspect the game's private state");
+    auto opened = OpenStitchingExperimentStore(game);
+    // These codes can mean saved data the strict open will never accept. recover
+    // decides that for itself and changes nothing unless it finds such data.
+    if (absl::IsInvalidArgument(opened.status()) || absl::IsNotFound(opened.status()) ||
+        absl::IsFailedPrecondition(opened.status())) {
+      const auto done = recover(game, opened.status(), found_known ? &found : nullptr, &opening, &recovered);
+      if (!done.ok())
+        return after_recovery(done.code(), std::string(done.message()));
+      // Recovery worked in one directory, through descriptors. The open that
+      // follows goes by path and creates a store where there is none, and the
+      // caller goes on using the path it gave. Both must still name that
+      // directory: a link to the game can be pointed elsewhere, and a game put
+      // in another's place, at any moment.
+      for (const auto& path : {game, game_directory}) {
+        const auto same = still_recovered(path);
+        if (!same.ok())
+          return after_recovery(same.code(), std::string(same.message()));
+      }
+      opened = OpenStitchingExperimentStore(game);
+      if (!opened.ok() && !opening.notice.empty())
+        return after_recovery(
+            opened.status().code(), "The new history then failed to open: " + std::string(opened.status().message()));
+    }
+    if (!opened.ok())
+      return opened.status();
+    opening.store = *opened;
+    auto unusable = unusable_histories(opening.store.game_directory);
+    if (!unusable.ok())
+      return after_recovery(unusable.status().code(), std::string(unusable.status().message()));
+    opening.unusable = std::move(*unusable);
+    return opening;
+  } catch (const std::bad_alloc&) {
+    // What recovery had not finished it has undone on the way out. What it
+    // finished is in the notice, if there is memory to say so.
+    try {
+      return after_recovery(
+          absl::StatusCode::kResourceExhausted, "Not enough memory to open the saved stitching experiments");
+    } catch (...) {
+      return absl::Status(absl::StatusCode::kResourceExhausted, "");
+    }
+  } catch (const std::system_error& error) {
+    return after_recovery(
+        absl::StatusCode::kInternal, std::string("Cannot open the saved stitching experiments: ") + error.what());
+  } catch (const std::exception& error) {
+    return after_recovery(
+        absl::StatusCode::kInvalidArgument, "Invalid saved stitching experiments: " + std::string(error.what()));
+  }
+}
+
+absl::StatusOr<StitchingExperimentCatalog> LoadStitchingExperimentStore(
+    const StitchingExperimentStore& store,
+    bool advisory) {
+  try {
+    auto lock = acquire(store, /*validate_owner=*/true, /*create=*/false, /*allow_pending_discard=*/false, advisory);
     if (!lock.ok())
       return lock.status();
     Index index;
-    HM_ASSIGN_OR_RETURN(index, read_index(**lock, store));
+    HM_ASSIGN_OR_RETURN(index, read_index(**lock, store, advisory));
     return std::move(index.catalog);
   } catch (const std::exception& error) {
     return invalid_catalog(error);

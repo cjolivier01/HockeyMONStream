@@ -150,13 +150,18 @@ absl::Status Read(int state_fd, Entries* entries) {
   return absl::OkStatus();
 }
 
+// renamed applies to the directory the scan starts in: the entry of the first
+// name is listed under the second, as it will be once a caller has renamed it.
+// *renamed_seen says whether that entry was there.
 absl::Status Scan(
     int directory_fd,
     const fs::path& relative,
     const Entries& previous,
     Entries* entries,
     const std::string& producer,
-    unsigned depth) {
+    unsigned depth,
+    const std::pair<std::string, std::string>* renamed = nullptr,
+    bool* renamed_seen = nullptr) {
   if (depth > kMaxDepth)
     return absl::ResourceExhaustedError("Game inventory exceeds directory depth limit");
   DIR* directory = ::fdopendir(::dup(directory_fd));
@@ -182,8 +187,11 @@ absl::Status Scan(
         continue; // Another operation finished cleanup.
       return Failure("Inspect game artifact");
     }
+    const bool pending = renamed != nullptr && name == renamed->first;
+    if (pending && renamed_seen != nullptr)
+      *renamed_seen = true;
     Entry entry;
-    entry.path = (relative / name).generic_string();
+    entry.path = (relative / (pending ? renamed->second : name)).generic_string();
     entry.kind = S_ISREG(st.st_mode) ? "file"
         : S_ISDIR(st.st_mode)        ? "directory"
         : S_ISLNK(st.st_mode)        ? "symlink"
@@ -201,7 +209,11 @@ absl::Status Scan(
     }
     if (S_ISREG(st.st_mode))
       entry.size_bytes = st.st_size;
-    entries->emplace(entry.path, entry);
+    // A directory that changes while it is read can return a name twice; the
+    // first entry stands, as it always has. Two different entries under one
+    // name can only come of a pending rename onto a name that is taken.
+    if (!entries->emplace(entry.path, entry).second && renamed != nullptr)
+      return absl::FailedPreconditionError("Game inventory would list one path twice: " + entry.path);
     if (entries->size() > kMaxEntries)
       return absl::ResourceExhaustedError("Too many game artifacts");
     if (S_ISDIR(st.st_mode)) {
@@ -236,7 +248,7 @@ std::string JsonString(const std::string& text) {
   return result + "\"";
 }
 
-absl::Status Write(int state_fd, const Entries& entries, const std::string& producer) {
+absl::Status Write(int state_fd, const Entries& entries, const std::string& producer, bool publish) {
   if (entries.size() > kMaxEntries)
     return absl::ResourceExhaustedError("Too many game artifacts");
   std::ostringstream out;
@@ -257,9 +269,15 @@ absl::Status Write(int state_fd, const Entries& entries, const std::string& prod
     out << '}';
   }
   out << "\n]}\n";
+  // An insertion that cannot allocate sets the stream's state and nothing
+  // more. What the stream then holds is a prefix, not the manifest.
+  if (!out)
+    return absl::ResourceExhaustedError("Not enough memory to assemble the game manifest");
   const std::string bytes = out.str();
   if (bytes.size() > kMaxManifestBytes)
     return absl::ResourceExhaustedError("Game manifest exceeds document limit");
+  if (!publish)
+    return absl::OkStatus();
   std::string name;
   Descriptor output(-1);
   for (unsigned attempt = 0; attempt < 128; ++attempt) {
@@ -336,7 +354,12 @@ absl::Status InspectRegistered(int game_fd, Entry* entry, bool published) {
   return absl::OkStatus();
 }
 
-absl::Status Update(const fs::path& game, const std::string& producer, Entry* published) {
+absl::Status Update(
+    const fs::path& game,
+    const std::string& producer,
+    Entry* published,
+    bool publish = true,
+    const std::pair<std::string, std::string>* renamed = nullptr) {
   const auto ensured = EnsureStateDirectory(game);
   if (!ensured.ok())
     return ensured;
@@ -359,9 +382,12 @@ absl::Status Update(const fs::path& game, const std::string& producer, Entry* pu
   auto status = Read(state_fd.fd, &previous);
   if (!status.ok())
     return status;
-  status = Scan(state_fd.fd, kDirectory, previous, &entries, producer, 0);
+  bool renamed_seen = false;
+  status = Scan(state_fd.fd, kDirectory, previous, &entries, producer, 0, renamed, &renamed_seen);
   if (!status.ok())
     return status;
+  if (renamed != nullptr && !renamed_seen)
+    return absl::NotFoundError("Nothing to rename in game state: " + renamed->first);
   for (auto& [path, entry] : previous) {
     if (entry.role != "published" && entry.role != "input-reference")
       continue;
@@ -381,7 +407,7 @@ absl::Status Update(const fs::path& game, const std::string& producer, Entry* pu
       return status;
     entries[published->path] = *published;
   }
-  return Write(state_fd.fd, entries, producer);
+  return Write(state_fd.fd, entries, producer, publish);
 }
 } // namespace
 
@@ -413,6 +439,24 @@ absl::Status EnsureStateDirectory(const std::filesystem::path& game) {
 
 absl::Status RefreshManifest(const std::filesystem::path& game, const std::string& producer) {
   return Update(game, producer, nullptr);
+}
+
+absl::Status CheckManifest(
+    const std::filesystem::path& game,
+    const std::string& producer,
+    const std::string& renamed_from,
+    const std::string& renamed_to) {
+  if (renamed_from.empty() && renamed_to.empty())
+    return Update(game, producer, nullptr, /*publish=*/false);
+  for (const auto& name : {renamed_from, renamed_to}) {
+    // The manifest is not inventoried, and a refresh makes its own lock and
+    // temporary file again, so none of them can stand for an entry here.
+    if (!Relative(name) || fs::path(name).has_parent_path() || name == kManifest || name == kLock ||
+        name.rfind(kTemporary, 0) == 0)
+      return absl::InvalidArgumentError("An inventory check of a rename takes two names directly under private state");
+  }
+  const std::pair<std::string, std::string> renamed{renamed_from, renamed_to};
+  return Update(game, producer, nullptr, /*publish=*/false, &renamed);
 }
 
 absl::StatusOr<fs::path> ConfineWorkDirectory(const fs::path& game, const fs::path& requested) {

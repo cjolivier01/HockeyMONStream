@@ -1,3 +1,11 @@
+HockeyMONStream's change to NVIDIA's mux element, for hstreamlosslessmux.
+
+The context lock is released on the three paths where downstream rejects
+caps. The backend is configured on READY to PAUSED, before a streaming thread
+can deliver caps or EOS, with every requested source active. The source task
+is woken before pads are deactivated, since the lossless backend waits without
+a timeout. A replay after EOS or cancellation starts a new stream.
+
 --- gstnvstreammux.cpp
 +++ gstnvstreammux.cpp
 @@ -879,4 +879,5 @@

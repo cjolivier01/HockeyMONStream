@@ -1,4 +1,5 @@
 #include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
+#include "hstream/src/apps/apps-common/TestSurfaceUpload.h"
 
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
@@ -75,7 +76,7 @@ bool run(
   for (unsigned i = 0; i < lengths.size(); ++i) {
     description << "videotestsrc num-buffers=" << lengths[i]
                 << " ! video/x-raw,format=RGBA,width=64,height=48,framerate=30/1 "
-                << "! nvvideoconvert ! video/x-raw(memory:NVMM),format=" << format << " ";
+                << "! " << test_surface_upload() << " ! video/x-raw(memory:NVMM),format=" << format << " ";
     if (i + 1 == lengths.size() && delay_us)
       description << "! identity sleep-time=" << delay_us << " ";
     if (i + 1 == lengths.size() && delay_eos)

@@ -11,6 +11,51 @@ cc_library(
     }),
 )
 
+# Startup selection of the private VA and MIGraphX builds. CPU-only, and built
+# for every backend so the launch contract is tested wherever GStreamer is.
+cc_library(
+    name = "amd_runtime",
+    srcs = ["AmdRuntime.cpp"],
+    hdrs = ["AmdRuntime.h"],
+    include_prefix = "hstream/src/libs/gpu",
+    visibility = ["//visibility:public"],
+    deps = ["@gstreamer", "@com_google_absl//absl/status", "@com_google_absl//absl/status:statusor"],
+)
+
+cc_test(
+    name = "amd_runtime_test",
+    size = "small",
+    srcs = ["AmdRuntimeTest.cpp"],
+    deps = [":amd_runtime"],
+)
+
+# An empty shared object the tests below map under the libraries' names.
+cc_binary(
+    name = "libamd_runtime_fixture.so",
+    testonly = True,
+    srcs = ["AmdRuntimeFixture.cpp"],
+    linkshared = True,
+)
+
+cc_test(
+    name = "amd_runtime_exec_test",
+    size = "small",
+    srcs = ["AmdRuntimeExecTest.cpp"],
+    args = ["$(location :libamd_runtime_fixture.so)"],
+    data = [":libamd_runtime_fixture.so"],
+    deps = [":amd_runtime", "@gstreamer"],
+)
+
+cc_test(
+    name = "amd_runtime_loaded_test",
+    size = "small",
+    srcs = ["AmdRuntimeLoadedTest.cpp"],
+    args = ["$(location :libamd_runtime_fixture.so)"],
+    data = [":libamd_runtime_fixture.so"],
+    linkopts = ["-ldl"],
+    deps = [":amd_runtime"],
+)
+
 test_suite(
     name = "portable_gpu_tests",
     tags = ["manual"],

@@ -625,6 +625,7 @@ cc_test(
         ":stitching_experiment_backend",
         ":stitching_experiment_store",
         "//src/libs/common:game_operation_owner",
+        "//src/libs/common:game_storage",
         "//src/libs/stitching:player_frame_selection",
         "@yaml-cpp",
     ],
@@ -735,6 +736,8 @@ cc_library(
 cc_test(
     name = "stitching_experiment_dialog_test",
     srcs = ["StitchingExperimentDialogTest.cpp"],
+    # The full dialog workflow includes 64 independent workspace commits on Jetson storage.
+    timeout = "long",
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
     linkopts = ["-lxcb"],
@@ -1203,7 +1206,7 @@ cc_binary(
         ":backend_options",
         "@qt//:qt_widgets",
     ] + select({
-        "//:use_hip": [],
+        "//:use_hip": ["//src/libs/gpu:amd_runtime"],
         # NVIDIA preview dependencies need the driver API stub for packaging.
         "//conditions:default": ["//src/apps/apps-common:hm_gpu_preview", "@local_cuda//:cuda"],
     }),

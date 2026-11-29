@@ -221,7 +221,7 @@ cc_binary(
             "//src/libs/program:detector_settings", "//src/libs/program:output_config",
             "//src/libs/program:scoreboard_config", "//src/libs/program:runtime_control",
             "//src/libs/program:audio_config", "//src/libs/media:audio_playlist",
-            "//src/libs/program:va_program_sink", "//src/libs/gpu/vaapi:va_stereo_video",
+            "//src/libs/program:va_program_sink", "//src/libs/gpu:amd_runtime", "//src/libs/gpu/vaapi:va_stereo_video",
             "//src/libs/common:baseline_config", "//src/libs/common:config_path", "//src/libs/common:game_storage", "//src/libs/common:game_operation_owner",
             "//src/libs/common:runtime_console", "//src/libs/common:process_diagnostics", "//src/libs/common:utils_base",
             "//src/libs/stitching:stitching_algorithms",

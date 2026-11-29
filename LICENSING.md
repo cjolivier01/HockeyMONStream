@@ -18,6 +18,13 @@ use those copies under the terms they received.
 - Files and components with their own terms keep those terms. Examples include
   the Apache-2.0 `dsxvideoconvert` plugin, the MIT-licensed `kmeans` library
   and the CC0 camera lens catalog.
+- `third_party/deepstream/` contains unmodified copies of the Apache-2.0
+  sources NVIDIA publishes for DeepStream. The ROCm build uses these files.
+  Each imported file retains its upstream notice.
+  `third_party/deepstream/LICENSE` contains their license, and
+  `third_party/deepstream/MANIFEST` records the upstream repository, commit
+  and SHA-256 of each imported file. NVIDIA builds use the separately
+  installed DeepStream SDK.
 - NVIDIA-derived files marked `LicenseRef-NvidiaProprietary` carry NVIDIA's
   proprietary-use notice. Use and redistribution of that material require the
   applicable NVIDIA permissions. NVIDIA DeepStream and other SDKs have their
