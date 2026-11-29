@@ -1,5 +1,6 @@
 """Bounded, pinned filesystem operations for private workflow state."""
 
+import codecs
 import contextlib
 import fcntl
 import hashlib
@@ -159,6 +160,49 @@ def read_tail(path, maximum, *, allow_append=False, parent_identity=None):
             chunks.append(chunk)
             size += len(chunk)
         return b"".join(chunks)
+
+
+def log_window(path, source, maximum, *, cursor=None, parent_identity=None):
+    """Return exact source byte offsets for a UTF-8-safe window of a growing log."""
+    with _pinned_file(path, allow_append=True, parent_identity=parent_identity) as (
+        fd,
+        info,
+    ):
+        end = info.st_size
+        if cursor is not None:
+            require(
+                type(cursor["generation"]) is int
+                and cursor["generation"] >= 0
+                and cursor["inode"] == str(info.st_ino)
+                and type(cursor["end"]) is int
+                and 0 <= cursor["end"] <= end,
+                "Task log cursor no longer identifies this segment",
+            )
+            source += ":" + str(cursor["generation"])
+            end = cursor["end"]
+        start = max(0, end - maximum)
+        data = os.pread(fd, end - start, start)
+        require(len(data) == end - start, "Task log was truncated while reading")
+        source += f":{info.st_dev:x}:{info.st_ino:x}"
+    if start:
+        # A retained tail may start inside a codepoint.
+        skip = 0
+        while skip < min(3, len(data)) and 0x80 <= data[skip] <= 0xBF:
+            skip += 1
+        start += skip
+        data = data[skip:]
+    decoder = codecs.getincrementaldecoder("utf-8")("surrogateescape")
+    text = decoder.decode(data)
+    pending, _ = decoder.getstate()
+    # Preserve one output byte per malformed input byte, so offsets still apply
+    # to the displayed UTF-8 text. A split final codepoint waits for its suffix.
+    text = text.encode("utf-8", errors="replace").decode("utf-8")
+    return {
+        "source": source,
+        "start": str(start),
+        "end": str(end - len(pending)),
+        "text": text,
+    }
 
 
 def sync_directory(path):

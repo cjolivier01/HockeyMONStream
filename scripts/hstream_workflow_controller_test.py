@@ -384,7 +384,9 @@ class ControllerTest(unittest.TestCase):
                 log = root / "pipeline.log"
                 log.write_bytes(b"old-start" + b"x" * 70000 + b"\n**PERF: 30 FPS\n")
                 expected = {
-                    "source": attempt,
+                    "source": f"{attempt}:{log.stat().st_dev:x}:{log.stat().st_ino:x}",
+                    "start": str(log.stat().st_size - 65536),
+                    "end": str(log.stat().st_size),
                     "text": log.read_bytes()[-65536:].decode(),
                 }
                 for lookup in (None, workflow):
@@ -440,7 +442,12 @@ class ControllerTest(unittest.TestCase):
                     program.status(self.controller, game, workflow, include_log=True)[
                         "runtime_log"
                     ],
-                    {"source": attempt, "text": old.read_text()},
+                    {
+                        "source": f"{attempt}:{old.stat().st_dev:x}:{old.stat().st_ino:x}",
+                        "start": "0",
+                        "end": str(old.stat().st_size),
+                        "text": old.read_text(),
+                    },
                 )
                 binding["work_identity"]["device"] += 1
                 write_json(receipt, binding)
@@ -469,7 +476,29 @@ class ControllerTest(unittest.TestCase):
                     program.status(self.controller, game, workflow, include_log=True),
                 )
                 log.unlink()
-                log.write_text("Last GPU line\n")
+                capture = root / "task.log"
+                capture.write_text("Last GPU line\n")
+                (root / "program-runtime.log").symlink_to("task.log")
+                cursor = root / "worker/tasks" / attempt.replace("-", "") / "log.json"
+                cursor.parent.mkdir(parents=True, mode=0o700)
+                write_json(
+                    cursor,
+                    {"generation": 3, "inode": str(capture.stat().st_ino), "end": 4},
+                )
+                first = program.status(
+                    self.controller, game, workflow, include_log=True
+                )["runtime_log"]
+                self.assertEqual(
+                    (first["start"], first["end"], first["text"]), ("0", "4", "Last")
+                )
+                write_json(
+                    cursor,
+                    {
+                        "generation": 3,
+                        "inode": str(capture.stat().st_ino),
+                        "end": capture.stat().st_size,
+                    },
+                )
                 state = graph.update_attempt(
                     plan,
                     state,
@@ -491,7 +520,12 @@ class ControllerTest(unittest.TestCase):
                 self.assertIs(terminal["watch"], watch)
                 self.assertEqual(
                     terminal["runtime_log"],
-                    {"source": attempt, "text": "Last GPU line\n"},
+                    {
+                        "source": first["source"],
+                        "start": "0",
+                        "end": str(capture.stat().st_size),
+                        "text": "Last GPU line\n",
+                    },
                 )
 
     def test_unavailable_history_is_retained_and_cannot_run_after_restore(self):

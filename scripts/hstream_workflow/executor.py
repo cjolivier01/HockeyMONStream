@@ -143,6 +143,8 @@ def prepare(root, request, profile, settings, intent):
         "timeout_ms": task_ms,
         "rotate_log": True,
     }
+    if request.get("operation") == "program-render":
+        spec["report_log_cursor"] = True
     value = {
         "schema": SCHEMA,
         "id": request["attempt_id"],

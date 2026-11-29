@@ -123,8 +123,11 @@ bytes consumed at startup, in addition to the session ID and token.
 A launch spec can set `rotate_log: true` with a single combined stdout/stderr path.
 The native owner drains a pipe into the current log and one previous `.1` segment,
 each bounded by `max_log_bytes`. The child never opens those log paths. Capture
-continues during retirement and must reach EOF before completion. Explicit
-`unset_environment` names clear inherited settings before applying frozen overrides.
+continues during retirement and must reach EOF before completion. A task with
+`report_log_cursor: true` also publishes its segment generation, inode and
+committed byte count in `tasks/<task-id>/log.json`. Shared readers can follow
+the current segment after the worker flushes it at its heartbeat or final close.
+Explicit `unset_environment` names clear inherited settings before applying frozen overrides.
 
 Run `bazelisk test --config=opt //src/libs/runtime_worker:runtime_worker_test`
 for the Linux process/protocol integration tests. These tests use CPU helpers;

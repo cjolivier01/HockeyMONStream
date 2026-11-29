@@ -145,10 +145,16 @@ void ProgramJobDialog::monitor(const QString& workflow, std::function<void(const
   changed_ = std::move(changed);
 }
 
+void ProgramJobDialog::retryDiscovery() {
+  retry_discovery_ = true;
+  requires_game_claim_ = true;
+  if (!active_ && !poll_.isActive())
+    poll_.start();
+}
+
 void ProgramJobDialog::detach() {
   detached_ = true;
   changed_ = {};
-  pending_cancel_ = {};
   poll_.stop();
   hide();
   stopWatching();
@@ -158,7 +164,7 @@ void ProgramJobDialog::detach() {
 }
 
 bool ProgramJobDialog::canCancel() const {
-  return active_ && !cancel_->isHidden() && !confirming_cancel_ && !mutating_ && !pending_cancel_;
+  return active_ && !cancel_->isHidden() && !confirming_cancel_ && !mutating_;
 }
 
 void ProgramJobDialog::cancelJob() {
@@ -180,33 +186,36 @@ void ProgramJobDialog::cancelJob() {
     confirming_cancel_ = false;
     if (answer != QMessageBox::Yes || detached_)
       return;
-    auto send = [this, id, epoch] {
-      if (!canCancel() || detached_ || workflow_ != id || epoch_ != epoch)
-        return;
-      call({"cancel", "--workflow", id, "--epoch", QString::number(epoch)}, [this](QJsonObject, QString error) {
-        if (!error.isEmpty()) {
-          show();
-          message_->setText(error);
-          poll_.start();
-        } else
-          refresh();
-      });
-    };
-    if (command_)
-      pending_cancel_ = std::move(send);
-    else
-      send();
+    if (!canCancel() || workflow_ != id || epoch_ != epoch)
+      return;
+    // Only a status read can be in flight here. Dispatch the confirmed write
+    // now so that a subsequent game switch cannot discard it with that read.
+    if (auto* read = std::exchange(command_, nullptr)) {
+      read->disconnect(this);
+      connect(read, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), read, &QObject::deleteLater);
+      read->kill();
+    }
+    call({"cancel", "--workflow", id, "--epoch", QString::number(epoch)}, [this](QJsonObject, QString error) {
+      if (!error.isEmpty()) {
+        show();
+        message_->setText(error);
+        poll_.start();
+      } else
+        refresh();
+    });
   });
   question->open();
 }
 
 ProgramJobDialog::~ProgramJobDialog() {
-  if (command_) {
-    command_->disconnect(this);
-    command_->kill();
-    command_->waitForFinished();
-  }
   stopWatching();
+  for (auto* process : findChildren<QProcess*>(QString(), Qt::FindDirectChildrenOnly)) {
+    process->disconnect(this);
+    if (process->state() != QProcess::NotRunning) {
+      process->kill();
+      process->waitForFinished();
+    }
+  }
 }
 
 void ProgramJobDialog::call(QStringList arguments, Reply reply) {
@@ -238,8 +247,6 @@ void ProgramJobDialog::call(QStringList arguments, Reply reply) {
     }
     process->deleteLater();
     reply(result.object(), failure);
-    if (auto send = std::exchange(pending_cancel_, {}))
-      send();
   };
   connect(process, &QProcess::errorOccurred, this, [process, finish](QProcess::ProcessError error) {
     if (error == QProcess::FailedToStart)
@@ -469,6 +476,7 @@ void ProgramJobDialog::refresh() {
     if (value.isEmpty() || value.value("archived").toBool() || value.value("absent").toBool()) {
       active_ = false;
       endpoint_ = {};
+      requires_game_claim_ = false;
       stopWatching();
       watch_->hide();
       cancel_->hide();
@@ -477,7 +485,8 @@ void ProgramJobDialog::refresh() {
     }
     if (value.value("archived").toBool()) {
       poll_.stop();
-      workflow_.clear();
+      if (action_ == Action::Submit)
+        workflow_.clear();
       settings_button_->setEnabled(true);
       message_->setText("This job was archived because its recording history was unavailable.");
       if (action_ == Action::Submit) {
@@ -490,7 +499,8 @@ void ProgramJobDialog::refresh() {
     }
     if (value.value("absent").toBool()) {
       poll_.stop();
-      workflow_.clear();
+      if (action_ == Action::Submit)
+        workflow_.clear();
       settings_button_->setEnabled(true);
       if (action_ == Action::Submit) {
         computers_->show();
@@ -533,12 +543,23 @@ void ProgramJobDialog::showState(const QJsonObject& value) {
   message_->setText(status + "\n" + reason);
   const bool released = value.value("owner_released").toBool();
   active_ = !released;
-  cancel_->setVisible(!released && !value.value("cancellation_pending").toBool());
+  const bool cancelling = value.value("cancellation_pending").toBool() || value.value("cancel_requested").toBool();
+  cancel_->setVisible(!released && !cancelling);
+  const auto state = node.value("state").toString();
+  const auto attempt = attempts.isEmpty() ? QString() : attempts.last().toObject().value("id").toString();
+  requires_game_claim_ |= value.value("owner_acquired").toBool(state == "running");
   const auto endpoint = value.value("preview").toObject();
-  if (endpoint_ != endpoint)
+  const bool viewing = !released && !cancelling && state == "running";
+  if (!viewing || preview_attempt_ != attempt || (!endpoint.isEmpty() && endpoint_ != endpoint)) {
     stopWatching();
-  endpoint_ = endpoint;
-  watch_->setVisible(!released && !endpoint_.isEmpty());
+    endpoint_ = {};
+  }
+  preview_attempt_ = attempt;
+  // An atomic worker-state update can hide the endpoint for this poll.
+  // Keep an established tunnel until the attempt changes or stops.
+  if (viewing && (!endpoint.isEmpty() || !tunnel_))
+    endpoint_ = endpoint;
+  watch_->setVisible(canWatch());
   settings_button_->setEnabled(released);
   computers_->hide();
   preview_->hide();

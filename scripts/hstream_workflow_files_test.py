@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from hstream_workflow.files import file_digest, read_json, read_tail
+from hstream_workflow.files import file_digest, log_window, read_json, read_tail
 from hstream_workflow.schema import MAX_PLAN_BYTES, WorkflowError, canonical
 
 
@@ -115,6 +115,28 @@ class FilesTest(unittest.TestCase):
             self.assertEqual(
                 read_tail(self.path, 100, allow_append=True), b"native evidence"
             )
+
+    def test_live_windows_keep_source_offsets_through_split_utf8_and_rotation(self):
+        self.path.write_bytes("A🎥GPU".encode() + b"\xff\xe2\x82")
+        first = log_window(self.path, "attempt", 9)
+        self.assertEqual(
+            (first["start"], first["end"], first["text"]), ("5", "9", "GPU?")
+        )
+        with self.path.open("ab") as stream:
+            stream.write(b"\xac")
+        second = log_window(self.path, "attempt", 9)
+        self.assertEqual(second["source"], first["source"])
+        self.assertEqual(
+            (second["start"], second["end"], second["text"]), ("5", "12", "GPU?€")
+        )
+        self.assertEqual(
+            len(second["text"].encode()), int(second["end"]) - int(second["start"])
+        )
+        self.path.rename(self.directory / "old")
+        self.path.write_bytes(b"next")
+        self.assertNotEqual(
+            log_window(self.path, "attempt", 9)["source"], first["source"]
+        )
 
     def test_stopped_log_replacement_is_rejected(self):
         original = os.read

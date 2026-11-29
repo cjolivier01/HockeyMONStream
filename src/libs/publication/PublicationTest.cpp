@@ -271,12 +271,25 @@ int main(int argc, char** argv) {
       fs::create_directories(attempt_dir);
       auto runner = command;
       runner.push_back("--shared-log");
-      setenv("HSTREAM_PROGRAM_LOG_ATTEMPT", attempt.c_str(), 1);
-      require(pub::RunJob(game, base / "compute-scratch", workflow, runner) == 0, "publish a Program with shared log");
-      unsetenv("HSTREAM_PROGRAM_LOG_ATTEMPT");
+      const auto log = attempt_dir / "task.log";
+      const auto child = ::fork();
+      require(child >= 0, "fork the monitored finalizer");
+      if (!child) {
+        const auto capture = ::open(log.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (capture < 0 || ::dup2(capture, STDOUT_FILENO) < 0 || ::dup2(capture, STDERR_FILENO) < 0)
+          ::_exit(125);
+        ::close(capture);
+        setenv("HSTREAM_PROGRAM_LOG_ATTEMPT", attempt.c_str(), 1);
+        ::_exit(pub::RunJob(game, base / "compute-scratch", workflow, runner));
+      }
+      int status = 0;
+      require(
+          ::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "publish a Program with captured stdout and stderr");
       require(!fs::exists(base / "compute-scratch/game/runs" / workflow), "shared log survives scratch retirement");
-      const auto log = attempt_dir / "pipeline.log";
-      require(fs::is_regular_file(fs::symlink_status(log)), "attempt owns the regular pipeline log");
+      require(
+          fs::read_symlink(attempt_dir / "program-runtime.log") == "task.log", "attempt identifies captured output");
+      require(!fs::exists(attempt_dir / "pipeline.log"), "no separate retained copy of pipeline output");
       std::ifstream input(log);
       const std::string text((std::istreambuf_iterator<char>(input)), {});
       require(

@@ -6678,7 +6678,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   submit_program_button_->setObjectName("submitProgramButton");
   submit_program_button_->setToolTip("Process Program on your cluster. Render allows a live preview.");
   connect(submit_program_button_, &QPushButton::clicked, this, [this] {
-    if (program_monitor_ && program_monitor_->active()) {
+    if (program_current_) {
       openProgramJob(ProgramJobDialog::Action::Status);
       if (program_monitor_ && program_monitor_->canWatch())
         program_monitor_->watch();
@@ -8438,7 +8438,7 @@ void HStreamWindow::buildLog(QVBoxLayout* root) {
   if (interface_point_size > 0)
     log_font.setPointSizeF(std::max(7.5, interface_point_size - 1.0));
   log_->setFont(log_font);
-  program_log_ = new LogTextEdit;
+  program_log_ = new LogWindowTextEdit(kMaxCapturedLogCharacters);
   program_log_->setObjectName("slurmRuntimeLog");
   program_log_->setFont(log_font);
   program_log_->setReadOnly(true);
@@ -8448,8 +8448,7 @@ void HStreamWindow::buildLog(QVBoxLayout* root) {
   program_log_->hide();
   connect(clear, &QPushButton::clicked, log_, [this]() {
     if (!program_log_->isHidden()) {
-      cleared_program_log_ = program_log_tail_;
-      program_log_->setLogText({}, program_log_source_);
+      program_log_->clearWindow();
       return;
     }
     log_->clear();
@@ -12077,7 +12076,7 @@ void HStreamWindow::requestPlay() {
 }
 
 void HStreamWindow::startPipeline() {
-  if (program_monitor_ && program_monitor_->active())
+  if (program_current_)
     return;
   stopSourceCamera();
   if (deferred_play_requested_ || deferred_restart_requested_)
@@ -12884,8 +12883,7 @@ void HStreamWindow::pauseOrResumePipeline() {
 }
 
 void HStreamWindow::confirmStopPipeline() {
-  if (program_monitor_ && program_monitor_->active() &&
-      (!pipeline_process_ || pipeline_process_->state() == QProcess::NotRunning)) {
+  if (program_current_ && (!pipeline_process_ || pipeline_process_->state() == QProcess::NotRunning)) {
     program_monitor_->cancelJob();
     return;
   }
@@ -19641,8 +19639,10 @@ void HStreamWindow::updateRunControls() {
   }
 
   updateProgramMonitor(selected_game, program_owner);
-  const bool remote = program_monitor_ && program_monitor_->active() &&
-      (!external_operation || program_owner == program_monitor_->workflow()) && operation_token_.empty();
+  program_current_ = program_monitor_ && program_monitor_->active() && operation_token_.empty() &&
+      (program_owner == program_monitor_->workflow() ||
+       (!external_operation && !program_monitor_->requiresGameClaim()));
+  const bool remote = program_current_;
   if (remote) {
     ownership_notice = "This game is processing on Slurm.";
     if (pipeline_state_)
@@ -19684,7 +19684,8 @@ void HStreamWindow::updateRunControls() {
   const bool local_finalizing = isArchiveFinalizing() || waiting_for_start || pipeline_completion_proof_pending_ ||
       archive_completion_proof_pending_ || (!operation_token_.empty() && !running && source_camera_index_ < 0);
   const bool finalizing = local_finalizing || external_operation || remote;
-  if (running || (external_operation && !remote && program_owner.isEmpty()) || (!operation_token_.empty() && !remote))
+  if (running || (program_monitor_ && program_monitor_->active() && !remote) ||
+      (external_operation && !remote && program_owner.isEmpty()) || (!operation_token_.empty() && !remote))
     show_program_log_ = false;
   if (program_log_ && log_) {
     program_log_->setVisible(show_program_log_);
@@ -19956,17 +19957,15 @@ void HStreamWindow::maybeStartDeferredRestart() {
 }
 
 void HStreamWindow::detachProgramMonitor() {
+  program_current_ = false;
   if (program_monitor_) {
     program_monitor_->detach();
     program_monitor_ = nullptr;
   }
   program_state_.clear();
   show_program_log_ = false;
-  program_log_source_.clear();
-  program_log_tail_.clear();
-  cleared_program_log_.clear();
   if (program_log_)
-    program_log_->setLogText({}, {});
+    program_log_->resetWindow();
 }
 
 void HStreamWindow::bindProgramMonitor(ProgramJobDialog* dialog, const QString& workflow) {
@@ -19993,33 +19992,22 @@ void HStreamWindow::bindProgramMonitor(ProgramJobDialog* dialog, const QString& 
       }
     }
     if (show_program_log_ && program_log_ && !status.isEmpty()) {
-      const auto log = status.value("runtime_log").toObject();
-      const auto source = dialog->workflow() + "/" + log.value("source").toString();
-      QString text = log.value("text").toString();
-      if (source != program_log_source_) {
-        cleared_program_log_.clear();
-        program_log_source_ = source;
-      }
-      if (log.isEmpty())
-        text = dialog->supportsRuntimeLog()
-            ? QString("Waiting for the Slurm processing log…")
-            : QString("The cluster controller for this job does not provide the processing log.");
-      program_log_tail_ = text.right(512);
-      if (!cleared_program_log_.isEmpty()) {
-        const auto through = text.indexOf(cleared_program_log_);
-        if (through >= 0)
-          text.remove(0, through + cleared_program_log_.size());
-        else
-          cleared_program_log_.clear();
-      }
+      const auto attempt = attempts.isEmpty() ? QString() : attempts.last().toObject().value("id").toString();
       const bool dark = program_log_->palette().color(QPalette::Base).lightness() < 128;
-      program_log_->setLogText(
-          text, source, [dark, style = hm::ui::AnsiTextStyle{}](const QString& line, bool visible) mutable {
+      program_log_->updateWindow(
+          dialog->workflow(),
+          attempt,
+          status.value("runtime_log").toObject(),
+          dialog->supportsRuntimeLog()
+              ? QString("Waiting for the Slurm processing log…")
+              : QString("The cluster controller for this job does not provide the processing log."),
+          [dark, style = hm::ui::AnsiTextStyle{}](const QString& line, bool visible) mutable {
             return hm::ui::stage_log_line_html(line, dark, style, visible);
           });
     }
     // A log append need not re-run ownership and control checks for the whole window.
-    const QJsonArray controls{program_state_, dialog->active(), dialog->canCancel(), dialog->canWatch()};
+    const QJsonArray controls{
+        program_state_, dialog->active(), dialog->canCancel(), dialog->canWatch(), dialog->requiresGameClaim()};
     if (controls != previous) {
       previous = controls;
       updateRunControls();
@@ -20037,8 +20025,12 @@ void HStreamWindow::updateProgramMonitor(const QString& game, const QString& own
     return;
   program_monitor_game_ = game;
   program_owner_ = owner;
-  if (!changed_game && (owner.isEmpty() || (program_monitor_ && program_monitor_->workflow() == owner)))
+  if (!changed_game && owner.isEmpty())
     return;
+  if (!changed_game && program_monitor_ && program_monitor_->workflow() == owner) {
+    program_monitor_->retryDiscovery();
+    return;
+  }
   detachProgramMonitor();
   if (game.isEmpty())
     return;
@@ -20078,8 +20070,7 @@ ProgramJobDialog* HStreamWindow::createProgramDialog(ProgramJobDialog::Action ac
   const auto launcher =
       QFileInfo(checkout).isExecutable() ? checkout : QStandardPaths::findExecutable("hstream-workflow");
   const auto save = [this, game]() -> QString {
-    if (!submit_program_button_->isEnabled() || (program_monitor_ && program_monitor_->active()) ||
-        !program_owner_.isEmpty() ||
+    if (!submit_program_button_->isEnabled() || program_current_ || !program_owner_.isEmpty() ||
         QFileInfo(gameDirectory(game_id_edit_->text().trimmed())).canonicalFilePath() != game)
       return "The game or its processing owner changed.";
     if (enabledSinkNames(true) == QStringList{"ENCODE_STITCHED_FILE"})
@@ -20124,8 +20115,8 @@ void HStreamWindow::openProgramJob(ProgramJobDialog::Action action) {
     if (action == ProgramJobDialog::Action::Settings) {
       std::unique_ptr<ProgramJobDialog> dialog(createProgramDialog(action, game));
       dialog->exec();
-    } else if (action == ProgramJobDialog::Action::Status || (program_monitor_ && program_monitor_->active())) {
-      if (!program_monitor_ || (!program_monitor_->active() && program_owner_.isEmpty())) {
+    } else if (action == ProgramJobDialog::Action::Status || program_current_) {
+      if (!program_current_) {
         detachProgramMonitor();
         bindProgramMonitor(createProgramDialog(ProgramJobDialog::Action::Status, game), program_owner_);
       }

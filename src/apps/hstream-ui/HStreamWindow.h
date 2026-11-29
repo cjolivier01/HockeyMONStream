@@ -50,7 +50,7 @@
 #include <vector>
 
 class StitchingStillPreview;
-class LogTextEdit;
+class LogWindowTextEdit;
 class QProcessEnvironment;
 class QCloseEvent;
 class QDialog;
@@ -794,10 +794,10 @@ class HStreamWindow : public QMainWindow {
   QRadioButton* role_center_{nullptr};
   QRadioButton* role_right_{nullptr};
   QTextEdit* log_{nullptr};
-  LogTextEdit* program_log_{nullptr};
+  LogWindowTextEdit* program_log_{nullptr};
   ProgramJobDialog* program_monitor_{nullptr};
-  QString program_monitor_game_, program_owner_, program_state_, program_log_source_, program_log_tail_,
-      cleared_program_log_;
+  bool program_current_{false};
+  QString program_monitor_game_, program_owner_, program_state_;
   bool show_program_log_{false};
   // Tail following is a remembered state, not a per-append guess: any viewport
   // height change (window resize, splitter drag, horizontal scrollbar) moves

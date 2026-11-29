@@ -10,7 +10,7 @@ Select the recording again to follow its Slurm job in the main window. The runti
 
 Closing the dialog leaves the job, log and any open preview connected. Switching recordings or closing the application disconnects the desktop viewer while Slurm continues processing. Select the original recording and click **Watch Program** to reconnect. The desktop uses SSH to reach the compute node and WebRTC needs a working ICE route between viewer and node. The preview choice is saved at submission.
 
-New jobs retain the pipeline log with the workflow attempt, including when the compute node uses local scratch. Older jobs can show their existing log while their verified working directory is accessible. A controller installed before runtime-log support still provides job status, Watch and Stop.
+New jobs send pipeline stdout and stderr to the shared attempt’s rotating task log, including when the compute node uses local scratch. The worker retains the current and previous 8 MiB segments. The desktop reads up to 64 KiB from the current segment and follows new output by byte position. While processing, the compute-side `pipeline.log` links to that same current segment. Older jobs can show their existing log while their verified working directory is accessible. A controller installed before runtime-log support still provides job status, Watch and Stop.
 
 In the web workspace the same actions use the site's installed pool registry, scheduler and authenticated preview gateway. Site administrators can change the cluster setup. Returning to the recording restores its job and log. **Watch Program** selects the Program pane.
 

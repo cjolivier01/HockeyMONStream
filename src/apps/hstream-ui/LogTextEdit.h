@@ -1,7 +1,10 @@
 #pragma once
 
+#include <QtCore/QJsonObject>
 #include <QtCore/QScopedValueRollback>
+#include <QtGui/QTextBlock>
 #include <QtGui/QTextCursor>
+#include <QtGui/QTextDocumentFragment>
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QScrollBar>
 
@@ -110,18 +113,26 @@ class LogTextEdit : public QPlainTextEdit {
     preserveViewport([&] { QPlainTextEdit::resizeEvent(event); });
   }
 
- private:
-  void preserveViewport(const std::function<void()>& change, bool reset = false) {
+  void preserveViewport(const std::function<void()>& change, bool reset = false, bool trackBlock = false) {
     const int vertical = verticalScrollBar()->value();
     const int horizontal = horizontalScrollBar()->value();
+    QTextCursor reader;
+    int withinBlock = 0;
+    if (trackBlock && !reset && !follows_tail_) {
+      reader = QTextCursor(firstVisibleBlock());
+      reader.setKeepPositionOnInsert(true);
+      withinBlock = vertical - reader.block().firstLineNumber();
+    }
     QScopedValueRollback<bool> guard(updating_, true);
     if (reset)
       follows_tail_ = true;
     change();
-    verticalScrollBar()->setValue(follows_tail_ ? verticalScrollBar()->maximum() : vertical);
+    const int restore = reader.isNull() ? vertical : reader.block().firstLineNumber() + withinBlock;
+    verticalScrollBar()->setValue(follows_tail_ ? verticalScrollBar()->maximum() : restore);
     horizontalScrollBar()->setValue(reset ? 0 : horizontal);
   }
 
+ private:
   void scrollToTail() {
     if (!follows_tail_)
       return;
@@ -135,4 +146,163 @@ class LogTextEdit : public QPlainTextEdit {
   FormatLine last_line_format_;
   bool formatted_dark_ = false;
   std::optional<QString> snapshot_;
+};
+
+// The controller returns overlapping byte ranges from one attempt's processing log.
+class LogWindowTextEdit : public LogTextEdit {
+ public:
+  explicit LogWindowTextEdit(int maximumCharacters) : maximumCharacters_(maximumCharacters) {}
+
+  void resetWindow() {
+    workflow_.clear();
+    attempt_.clear();
+    source_.clear();
+    end_ = 0;
+    clearWindow();
+  }
+
+  void clearWindow() {
+    // The byte cursor survives Clear, so the next poll cannot replay old output.
+    partial_.clear();
+    partialFormat_ = {};
+    setPlaceholderText({});
+    editLog([&] { clear(); }, true);
+  }
+
+  void updateWindow(
+      const QString& workflow,
+      const QString& attempt,
+      const QJsonObject& window,
+      const QString& waiting,
+      const FormatLine& format = {}) {
+    if (workflow != workflow_ || (!attempt.isEmpty() && attempt != attempt_)) {
+      resetWindow();
+      workflow_ = workflow;
+      attempt_ = attempt;
+    }
+    if (source_.isEmpty())
+      setPlaceholderText(waiting);
+    const auto source = window.value("source").toString();
+    bool validStart = false, validEnd = false;
+    const auto start = window.value("start").toString().toULongLong(&validStart);
+    const auto end = window.value("end").toString().toULongLong(&validEnd);
+    if (attempt.isEmpty() || source.isEmpty() || !validStart || !validEnd || end < start ||
+        !window.value("text").isString())
+      return;
+    const bool reset = source != source_;
+    if (!reset && end <= end_)
+      return;
+    const auto bytes = window.value("text").toString().toUtf8();
+    if (end - start != static_cast<quint64>(bytes.size()))
+      return;
+    const bool gap = !reset && start > end_;
+    const auto overlap = !reset && start < end_ ? static_cast<qsizetype>(end_ - start) : 0;
+    QString added = QString::fromUtf8(bytes.constData() + overlap, bytes.size() - overlap);
+    if (reset) {
+      clearWindow();
+      endedWithCR_ = false;
+    }
+    if (!gap && endedWithCR_ && added.startsWith('\n'))
+      added.remove(0, 1);
+    endedWithCR_ = bytes.endsWith('\r');
+    added.replace("\r\n", "\n").replace('\r', '\n');
+    if (gap) {
+      added.prepend(QString("\n[%1 log bytes skipped]\n").arg(start - end_));
+      partialFormat_ = {};
+    }
+    source_ = source;
+    end_ = end;
+    setPlaceholderText({});
+    if (!added.isEmpty())
+      appendWindowText(added, format);
+  }
+
+ private:
+  void appendWindowText(const QString& added, const FormatLine& format) {
+    // Reformat only the unfinished line so a split ANSI sequence or severity is
+    // rendered exactly as it would be in a complete line.
+    const QString text = partial_ + added;
+    auto renderer = partialFormat_ ? partialFormat_ : format;
+    preserveViewport(
+        [&] {
+          QTextCursor out(document());
+          out.movePosition(QTextCursor::End);
+          out.movePosition(QTextCursor::StartOfBlock);
+          const int oldStart = out.position();
+          const auto selection = textCursor();
+          const bool selectedText = selection.hasSelection();
+          const int anchorOffset = selection.anchor() - oldStart, positionOffset = selection.position() - oldStart;
+          out.beginEditBlock();
+          out.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+          out.removeSelectedText();
+          int firstLineTrim = 0;
+          qsizetype start = 0;
+          for (;;) {
+            const auto newline = text.indexOf('\n', start);
+            auto line = text.mid(start, newline < 0 ? -1 : newline - start);
+            // A newline-free producer can run indefinitely. Bound even the raw
+            // partial line to one 64 KiB protocol window before formatting it.
+            const int limit = std::min(maximumCharacters_, 65536);
+            if (line.size() > limit) {
+              qsizetype trim = line.size() - limit;
+              if (line.at(trim).isLowSurrogate())
+                ++trim;
+              const auto prefix = line.left(trim);
+              if (renderer && !start && selectedText) {
+                firstLineTrim = QTextDocumentFragment::fromHtml(renderer(prefix, true)).toPlainText().size();
+              } else {
+                if (renderer)
+                  renderer(prefix, false);
+                if (!start)
+                  firstLineTrim = trim;
+              }
+              line.remove(0, trim);
+            }
+            if (newline < 0) {
+              partial_ = line;
+              partialFormat_ = renderer;
+            }
+            out.setCharFormat({});
+            if (renderer)
+              out.insertHtml(renderer(line, true));
+            else
+              out.insertText(line);
+            if (newline < 0)
+              break;
+            out.insertBlock();
+            start = newline + 1;
+          }
+          out.endEditBlock();
+          if (selectedText) {
+            const int firstBlock = document()->blockCount() - 1 - text.count('\n');
+            const auto restored = [&](int offset) {
+              if (firstBlock < 0)
+                return 0;
+              const auto block = document()->findBlockByNumber(firstBlock);
+              if (offset < 0)
+                return std::max(0, block.position() + offset);
+              return block.position() + std::clamp(offset - firstLineTrim, 0, block.length() - 1);
+            };
+            QTextCursor selected(document());
+            selected.setPosition(restored(anchorOffset));
+            selected.setPosition(restored(positionOffset), QTextCursor::KeepAnchor);
+            setTextCursor(selected);
+          }
+          const int overflow = document()->characterCount() - 1 - maximumCharacters_;
+          if (overflow > 0) {
+            const auto next = document()->findBlock(overflow).next();
+            QTextCursor prefix(document());
+            prefix.setPosition(next.isValid() ? next.position() : overflow, QTextCursor::KeepAnchor);
+            prefix.removeSelectedText();
+          }
+        },
+        false,
+        true);
+  }
+
+  const int maximumCharacters_;
+  QString workflow_, attempt_, source_, partial_;
+  quint64 end_{0};
+  bool endedWithCR_{false};
+  FormatLine partialFormat_;
 };

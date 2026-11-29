@@ -40,8 +40,9 @@ class ProgramJobDialog : public QDialog {
   bool active() const {
     return active_;
   }
-  void retryDiscovery() {
-    retry_discovery_ = true;
+  void retryDiscovery();
+  bool requiresGameClaim() const {
+    return requires_game_claim_;
   }
   bool supportsRuntimeLog() const {
     return include_log_;
@@ -79,6 +80,7 @@ class ProgramJobDialog : public QDialog {
   bool retry_discovery_{false};
   bool mutating_{false};
   bool confirming_cancel_{false};
-  std::function<void()> pending_cancel_;
+  bool requires_game_claim_{false};
+  QString preview_attempt_;
   std::function<void(const QJsonObject&)> changed_;
 };

@@ -145,6 +145,48 @@ class WorkerTest(unittest.TestCase):
             (self.workspace / "task.log").read_bytes().endswith(b"final diagnostic\n")
         )
 
+    def test_cursor_tracks_rotations_and_committed_tail_after_exit(self):
+        limit = 1024 * 1024
+        self.request["limits"]["max_log_bytes"] = limit
+        task = self.batch(
+            f"import os; os.write(1, b'x' * {3 * limit}); os.write(1, b'actual stdout\\n'); os.write(2, b'actual stderr\\n')"
+        )
+        self.request["batch"]["spec"]["report_log_cursor"] = True
+        self.start()
+        self.assertTrue(self.batch_result()["ok"])
+        log = self.workspace / "task.log"
+        previous = self.workspace / "task.log.1"
+        self.assertEqual(log.read_bytes(), b"actual stdout\nactual stderr\n")
+        self.assertEqual(previous.stat().st_size, limit)
+        self.assertEqual(set(self.workspace.glob("task.log*")), {log, previous})
+        cursor = json.loads((self.root / "tasks" / task / "log.json").read_text())
+        self.assertEqual(
+            cursor,
+            {
+                "generation": 3,
+                "inode": str(log.stat().st_ino),
+                "end": log.stat().st_size,
+            },
+        )
+
+    def test_unavailable_live_cursor_preserves_task_result(self):
+        task = self.batch(
+            "from pathlib import Path; import time\n"
+            "while not Path('resume').exists(): time.sleep(.01)\n"
+            "print('pipeline completed', flush=True)"
+        )
+        self.request["batch"]["spec"]["report_log_cursor"] = True
+        self.start()
+        cursor = self.root / "tasks" / task / "log.json"
+        self.until(cursor.is_file)
+        cursor.unlink()
+        cursor.mkdir()
+        (self.workspace / "resume").touch()
+        self.assertTrue(self.batch_result()["ok"])
+        self.assertEqual(
+            (self.workspace / "task.log").read_text(), "pipeline completed\n"
+        )
+
     def test_batch_cancel_is_bound_to_current_epoch_and_retires_detached_child(self):
         task = self.batch(
             "import subprocess,sys,time; from pathlib import Path; p=subprocess.Popen([sys.executable,'-c','import os,time; os.setsid(); time.sleep(60)']); Path('child').write_text(str(p.pid)); time.sleep(60)"

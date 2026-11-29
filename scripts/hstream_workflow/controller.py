@@ -448,6 +448,7 @@ class Controller:
         stages = {stage["id"]: stage for stage in plan["stages"]}
         if plan["kind"] == "program-render":
             value["watch"] = stages[value["nodes"][0]["id"]]["inputs"]["watch"]
+            value["owner_acquired"] = owner["acquired"]
         for node in value["nodes"]:
             profile_id = stages[node["id"]]["profile_id"]
             node["profile_id"] = profile_id

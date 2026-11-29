@@ -419,7 +419,11 @@ inode/mtime/ctime requirements for subsequent HTTP reads, documented in
 
 Inspect stage reasons, attempt IDs, scheduler IDs, resource requests and logs
 before retrying. Standalone native logs retain two 8 MiB segments; `log` returns
-at most the current segment's last 1 MiB. State transitions retain two 1 MiB
+at most the current segment's last 1 MiB. `program-status --include-log` returns
+up to 64 KiB of processing output in `runtime_log.text`. The opaque `source`
+identifies the attempt and log segment. Decimal strings `start` and `end` bound
+the half-open byte interval in that source. A partial UTF-8 codepoint at the end
+becomes visible when its remaining bytes arrive. State transitions retain two 1 MiB
 append-only diagnostic event segments; `events` returns at most 512 records and
 can select one stage. `state.json` remains authoritative if a crash interrupts
 a diagnostic append. Metadata and artifact verification also

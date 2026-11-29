@@ -3,7 +3,14 @@
 import re
 from pathlib import Path
 
-from .files import file_digest, private_directory, read_bytes, read_json, read_tail
+from .files import (
+    file_digest,
+    log_window,
+    private_directory,
+    read_bytes,
+    read_json,
+    read_tail,
+)
 from .profiles import validate_game
 from .schema import require, uuid_value
 from .setup import inspect_registry
@@ -169,9 +176,25 @@ def _publication_record(path):
 
 
 def _runtime_log(root, game, workflow, only_attempt):
-    # New jobs write directly to this shared attempt, even with node-local scratch.
     try:
-        data = read_tail(root / "pipeline.log", 64 * 1024, allow_append=True)
+        capture = (root / "program-runtime.log").readlink()
+    except FileNotFoundError:
+        capture = None
+    if capture is not None:
+        require(capture == Path("task.log"), "Invalid Program runtime log marker")
+        # The finalizer only installs the marker for a worker that reports the
+        # bytes made visible on shared storage, including its final rotation.
+        record = root / "worker/tasks" / root.name.replace("-", "") / "log.json"
+        cursor = read_json(record, 1024)
+        result = log_window(root / "task.log", root.name, 64 * 1024, cursor=cursor)
+        require(
+            read_json(record, 1024)["generation"] == cursor["generation"],
+            "Task log rotated while reading",
+        )
+        return result
+    try:
+        # Compatibility with workers that retained an attempt-local pipeline log.
+        return log_window(root / "pipeline.log", root.name, 64 * 1024)
     except FileNotFoundError:
         receipt = _publication_record(
             game / "_hockeymon" / ("hstream-job-" + workflow + ".yaml")
@@ -214,13 +237,9 @@ def _runtime_log(root, game, workflow, only_attempt):
             wrapper = read_tail(root / "task.log", 16 * 1024, allow_append=True)
             if b"Encoding job; log: " + bytes(path) not in wrapper.splitlines():
                 return None
-        data = read_tail(
-            path,
-            64 * 1024,
-            allow_append=True,
-            parent_identity=(info.st_dev, info.st_ino),
+        return log_window(
+            path, root.name, 64 * 1024, parent_identity=(info.st_dev, info.st_ino)
         )
-    return {"source": root.name, "text": data.decode("utf-8", errors="replace")}
 
 
 def status(controller, game, workflow, *, include_log=False):
