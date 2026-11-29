@@ -1,10 +1,11 @@
 # One pipeline for NVIDIA and AMD
 
-**Status: proposed.** Milestone 1 and the output-directory suffix of 1b are
-implemented in pull requests that are open; nothing in this document is on
-master yet. `docs/amd-gpu.md` describes what the ROCm build does today.
+**Status: proposed.** Milestone 1, the output-directory suffix of 1b and
+milestone 2 are implemented in pull requests that are open; nothing in this
+document is on master yet. `docs/amd-gpu.md` describes what the ROCm build
+does today.
 
-This is revision 6, after five review rounds. Revision 5 changed the base of
+This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
 one NVIDIA publishes. See [What NVIDIA publishes now](#what-nvidia-publishes-now)
 and the [Review record](#review-record).
