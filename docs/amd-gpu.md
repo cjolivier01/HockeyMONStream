@@ -424,9 +424,12 @@ What the names mean on AMD:
   same format, 8-bit or packed 10-bit, nearest or bilinear, with source and
   destination rectangles. A flip, a format change or another filter returns
   `Unsupported` until an element needs it.
-- The copy and the transform have completed when they return, on whatever
-  stream the session names. The runtime's own device-to-device copy has not,
-  so the copy waits for it.
+- The copy and the transform have completed when they return. The transform
+  runs on the stream its session names, behind the work queued there, and
+  waits for that stream. The copy does not read the session. It uses the
+  runtime's device-to-device copy, which returns before it has run, and waits
+  on the default stream; work queued on a non-blocking stream is not ordered
+  before it.
 - Session parameters belong to the calling thread, and a GPU that does not
   exist is refused, as the SDK refuses it.
 
@@ -458,7 +461,9 @@ What the AMD side adds where nothing relies on the SDK:
 - `src/libs/dsbase/PoolCounters.h` declares `hm_dsbase_live_surfaces()`, the
   number of surfaces created and not yet destroyed, and
   `hm_dsbase_refuse_surface(n)`, with which a test has the nth surface refused
-  to see what a failed allocation does without running memory out.
+  to see what a failed allocation does without running memory out. The count
+  is the process's, and the call returns what the request it replaces still
+  had to wait for, so the test can tell that the refusal happened.
 - Two more counts there, for a graph to assert that neither moves while it
   plays. `hm_dsbase_descriptor_copies()`:
   copying a pooled buffer's memory copies its descriptor, not its pixels, and

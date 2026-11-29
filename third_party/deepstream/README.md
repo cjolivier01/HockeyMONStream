@@ -40,10 +40,12 @@ pinned file or directory each applies to, and the `notice` that the first
 line of a patched copy becomes. `scripts/sync_deepstream_sources.py --apply`
 copies pinned directories and applies those patches with no fuzz, and
 `--verify` compares copies a build produced with what `--apply` would write.
-`--apply` writes only under its output directory, follows no link out of it,
-overwrites nothing, and runs GNU `patch`, which a build host must have, as
-NVIDIA's recipe for the mux already requires. Nothing uses either yet; the mux
-and the demux will.
+`--apply` writes only under its output directory, follows no link out of it
+and overwrites nothing. It patches in a scratch directory, and the copies
+reach the output only when every patch has applied: a request it refuses
+leaves the output as it was. It runs GNU `patch`, which a build host must
+have, as NVIDIA's recipe for the mux already requires. Nothing uses either
+yet; the mux and the demux will.
 
     scripts/sync_deepstream_sources.py --check
 
@@ -63,9 +65,9 @@ result.
 
 `//scripts:deepstream_pin_test` runs the check, and
 `//scripts:sync_deepstream_sources_test` breaks a small pin 32 ways for the
-check, six for the apply step and four for the verify step, expects each to be
-named, and checks that seven ways of writing outside the output or over
-something are refused before anything is written.
+check, eight for the apply step and four for the verify step, and expects each
+to be named. It also checks that ten ways of writing outside the output or
+over something are refused, and that no refusal leaves a copy behind.
 
 ## Moving the pin
 

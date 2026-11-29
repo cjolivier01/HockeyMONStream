@@ -27,7 +27,14 @@ unsigned long hm_dsbase_live_surfaces(void);
 // For tests of what happens when device memory runs out, without having to run
 // it out: the nth surface NvBufSurfaceCreate is asked for from now on is
 // refused, once. Zero withdraws a refusal that has not happened yet.
-void hm_dsbase_refuse_surface(unsigned long nth);
+//
+// The count is the process's. A creation on any thread takes a turn, so a
+// request left standing refuses whoever comes nth. A creation refused for its
+// arguments or its layout takes none.
+//
+// Returns how many creations the request it replaces still had to wait for:
+// zero when its refusal has happened, or when there was none.
+unsigned long hm_dsbase_refuse_surface(unsigned long nth);
 
 #ifdef __cplusplus
 }

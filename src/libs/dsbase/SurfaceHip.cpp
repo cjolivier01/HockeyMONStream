@@ -169,8 +169,8 @@ extern "C" unsigned long hm_dsbase_live_surfaces(void) {
   return known.surfaces.size();
 }
 
-extern "C" void hm_dsbase_refuse_surface(unsigned long nth) {
-  refusal.store(nth);
+extern "C" unsigned long hm_dsbase_refuse_surface(unsigned long nth) {
+  return refusal.exchange(nth);
 }
 
 // Frees what NvBufSurfaceCreate allocated for this descriptor. A descriptor

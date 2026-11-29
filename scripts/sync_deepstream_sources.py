@@ -29,7 +29,8 @@ text under other paths; an SDK of another version is reported and not compared.
 --copy under OUT, applies the manifest's patches to the copies in the
 manifest's order, each only if it has the recorded hash and with no fuzz, and
 writes the manifest's notice into the first line of every copy a patch
-changed. The patches are read from the manifest and from nowhere else.
+changed. The patches are read from the manifest and from nowhere else. The
+copies reach OUT only when all of that has worked.
 --verify BUILT does the same into a scratch directory and compares: the copies
 a build produced must be exactly those, so a build that also does something
 else to them fails.
@@ -45,6 +46,7 @@ import hashlib
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -296,25 +298,54 @@ def check(directory, fields, entries):
     return problems
 
 
+def check_destinations(output, relatives):
+    """Stops unless every copy can go where it is meant to. Nothing is written.
+
+    Each copy must lie under the output once links are followed, so that a
+    directory there which links elsewhere is not written through. None may
+    exist already, so that nothing is written through a file that is a link.
+    Whatever exists on the way to one must be a directory, and no two may want
+    the same place or one a place below another.
+    """
+    out = os.path.realpath(output)
+    wanted = set()
+    for relative in relatives:
+        if relative in wanted:
+            sys.exit(f"{output / relative} would be written twice")
+        wanted.add(relative)
+    for relative in relatives:
+        copy = output / relative
+        if any(parent in wanted for parent in relative.parents):
+            sys.exit(f"{copy} would be written below another copy")
+        if os.path.commonpath([out, os.path.realpath(copy.parent)]) != out:
+            sys.exit(f"{copy} would be written outside {output}: a directory on the way links elsewhere")
+        if os.path.lexists(copy):
+            sys.exit(f"{copy} is already there; copies are written where nothing is")
+        for parent in copy.parents:
+            if os.path.lexists(parent):
+                if not os.path.isdir(parent):
+                    sys.exit(f"{parent} is in the way of {copy}: it is not a directory")
+                break
+
+
 def apply_changes(directory, entries, changes, output, copies):
     """Copies of pinned directories under `output`, patched as the manifest says and marked where changed.
 
     `copies` maps a pinned directory to the name of its copy under `output`.
     Everything is checked against the manifest on the way: a pinned file or a
-    patch that does not have its recorded hash stops the build. Nothing is
-    written outside `output`, also where a directory under it is a link;
-    `output` is not the pin; and no file that is already there is written.
-    It runs GNU patch, which the host must have.
+    patch that does not have its recorded hash stops the build.
+
+    Where the copies go is settled first (check_destinations), and `output` is
+    not the pin. They are then made and patched in a scratch directory and
+    reach `output` only when every patch has applied, so a request that is
+    refused, for where it writes or for what it applies, leaves `output` as it
+    was. It runs GNU patch, which the host must have.
     """
     root = directory.parent.parent
     pin, out = os.path.realpath(directory), os.path.realpath(output)
     if os.path.commonpath([pin, out]) in (pin, out):
         sys.exit(f"{output} and the pin {directory} contain one another; copies are written elsewhere")
     pinned = {entry for entry, _ in entries}
-    # Every destination is settled before anything is written. Each must lie
-    # under the output once links are followed, so that a directory there
-    # which links into the pin is not written through, and none may exist
-    # already, so that nothing is written through a file that is a link.
     planned = []
     for source, name in copies.items():
         if not name or not inside(name) or not inside(source):
@@ -323,54 +354,58 @@ def apply_changes(directory, entries, changes, output, copies):
         members = [(entry, digest) for entry, digest in entries if entry.startswith(prefix)]
         if not members:
             sys.exit(f"nothing is pinned under {source}")
-        for entry, digest in members:
-            copy = output / name / entry[len(prefix) :]
-            if os.path.commonpath([out, os.path.realpath(copy.parent)]) != out:
-                sys.exit(f"{copy} would be written outside {output}: a directory on the way links elsewhere")
-            if os.path.lexists(copy):
-                sys.exit(f"{copy} is already there; copies are written where nothing is")
-            planned.append((entry, digest, copy))
-    originals = {}
-    for entry, digest, copy in planned:
-        data = (directory / entry).read_bytes()
-        if digest_of(data) != digest:
-            sys.exit(f"differs from the manifest: {entry}")
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(data)
-        originals[copy] = data
-    for name, digest, target in changes["patch"]:
-        file = root / name
-        if not file.is_file() or digest_of(file.read_bytes()) != digest:
-            sys.exit(f"differs from the manifest: {name}")
-        # patch changes directory before it reads -i, so the patch is named in full.
-        patch = os.path.abspath(file)
-        for source, copy in copies.items():
-            source = source.rstrip("/")
-            if target == source or target.startswith(source + "/"):
-                where = output / copy / target[len(source) + 1 :]
-                break
-        else:
-            sys.exit(f"{name} applies to {target}, which is not being copied")
-        # A pinned file is patched as that file. Anything else the manifest
-        # names is a directory, patched with its a/ and b/ paths stripped.
-        arguments = [str(where), patch] if target in pinned else ["-p1", "-d", str(where), "-i", patch]
-        result = subprocess.run(
-            ["patch", "--quiet", "--fuzz=0", "--no-backup-if-mismatch", *arguments], capture_output=True, text=True
-        )
-        if result.returncode != 0:
-            sys.exit(f"{name} does not apply to {target} without fuzz:\n{result.stdout}{result.stderr}")
-    changed = 0
-    for copy, original in originals.items():
-        data = copy.read_bytes()
-        if data == original:
-            continue
-        if changes["notice"] is None:
-            sys.exit("the manifest has no `notice` for the copies its patches change")
-        first, newline, rest = data.partition(b"\n")
-        if first != COMMENT_START or not newline:
-            sys.exit(f"{copy} does not open with a line that only starts a comment, so the notice has nowhere to go")
-        copy.write_bytes(changes["notice"].encode() + newline + rest)
-        changed += 1
+        planned += [(entry, digest, pathlib.PurePosixPath(name) / entry[len(prefix) :]) for entry, digest in members]
+    check_destinations(output, [relative for _, _, relative in planned])
+    with tempfile.TemporaryDirectory() as scratch:
+        staged = pathlib.Path(scratch)
+        originals = {}
+        for entry, digest, relative in planned:
+            data = (directory / entry).read_bytes()
+            if digest_of(data) != digest:
+                sys.exit(f"differs from the manifest: {entry}")
+            (staged / relative).parent.mkdir(parents=True, exist_ok=True)
+            (staged / relative).write_bytes(data)
+            originals[relative] = data
+        for name, digest, target in changes["patch"]:
+            file = root / name
+            if not file.is_file() or digest_of(file.read_bytes()) != digest:
+                sys.exit(f"differs from the manifest: {name}")
+            # patch changes directory before it reads -i, so the patch is named in full.
+            patch = os.path.abspath(file)
+            for source, copy in copies.items():
+                source = source.rstrip("/")
+                if target == source or target.startswith(source + "/"):
+                    where = staged / copy / target[len(source) + 1 :]
+                    break
+            else:
+                sys.exit(f"{name} applies to {target}, which is not being copied")
+            # A pinned file is patched as that file. Anything else the manifest
+            # names is a directory, patched with its a/ and b/ paths stripped.
+            arguments = [str(where), patch] if target in pinned else ["-p1", "-d", str(where), "-i", patch]
+            result = subprocess.run(
+                ["patch", "--quiet", "--fuzz=0", "--no-backup-if-mismatch", *arguments], capture_output=True, text=True
+            )
+            if result.returncode != 0:
+                sys.exit(f"{name} does not apply to {target} without fuzz:\n{result.stdout}{result.stderr}")
+        # A patch changes the copies and nothing else: it adds no file and removes none.
+        left = {pathlib.PurePosixPath(file.relative_to(staged).as_posix()) for file in staged.rglob("*") if not file.is_dir()}
+        for relative in sorted(left ^ set(originals)):
+            sys.exit(f"a patch {'added' if relative in left else 'removed'} {relative}; the manifest lists every copy")
+        changed = 0
+        for relative, original in originals.items():
+            data = (staged / relative).read_bytes()
+            if data == original:
+                continue
+            if changes["notice"] is None:
+                sys.exit("the manifest has no `notice` for the copies its patches change")
+            first, newline, rest = data.partition(b"\n")
+            if first != COMMENT_START or not newline:
+                sys.exit(f"{output / relative} does not open with a line that only starts a comment, so the notice has nowhere to go")
+            (staged / relative).write_bytes(changes["notice"].encode() + newline + rest)
+            changed += 1
+        for relative in originals:
+            (output / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(staged / relative, output / relative)
     return len(originals), changed
 
 

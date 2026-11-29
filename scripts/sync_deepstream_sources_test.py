@@ -115,6 +115,12 @@ def apply(directory):
     return run(directory, "--apply", str(directory.parent.parent / "out"), "--copy", "src/lib=lib")
 
 
+def reshare(directory, text):
+    """Replace the patch for the directory and record its new hash."""
+    (directory.parent.parent / "src/shared/shared.patch").write_text(text)
+    edit(directory / "MANIFEST", digest(SHARED), digest(text))
+
+
 def repin(directory, name, text):
     """Change a pinned file and record its new hash, so that only what follows is at fault."""
     old = (directory / name).read_text()
@@ -302,6 +308,16 @@ APPLY_CASES = [
         lambda d: edit(d / "MANIFEST", f"notice {NOTICE}\n", ""),
         "no `notice` for the copies its patches change",
     ),
+    (
+        "a patch that adds a file",
+        lambda d: reshare(d, SHARED + "--- /dev/null\n+++ b/added.c\n@@ -0,0 +1 @@\n+int added;\n"),
+        "a patch added lib/added.c",
+    ),
+    (
+        "a patch that removes a file",
+        lambda d: reshare(d, diff(FIRST, "", "a/first.c", "/dev/null")),
+        "a patch removed lib/first.c",
+    ),
 ]
 
 # What --verify must refuse, each done to copies a correct --apply wrote.
@@ -386,6 +402,12 @@ def file_in_the_way(directory):
     (out / "lib/first.c").symlink_to(directory / "src/lib/first.c")
 
 
+def file_for_a_directory(directory):
+    out = directory.parent.parent / "out"
+    out.mkdir()
+    (out / "blocked").write_text("not a directory\n")
+
+
 REFUSED = [
     ("a copy named outside the output", None, ["--apply", "OUT", "--copy", "src/lib=../outside"], "must be relative paths that do not leave"),
     ("a copy named by an absolute path", None, ["--apply", "OUT", "--copy", "src/lib=/tmp/outside"], "must be relative paths that do not leave"),
@@ -394,6 +416,9 @@ REFUSED = [
     ("a directory under the output that links into the pin", link_into_pin, ["--apply", "OUT", "--copy", "src/lib=lib"], "a directory on the way links elsewhere"),
     ("a file under the output that links into the pin", file_in_the_way, ["--apply", "OUT", "--copy", "src/lib=lib"], "is already there"),
     ("a second copy that is refused", None, ["--apply", "OUT", "--copy", "src/lib=lib", "--copy", "includes=../outside"], "must be relative paths that do not leave"),
+    ("a second copy through a file", file_for_a_directory, ["--apply", "OUT", "--copy", "src/lib=lib", "--copy", "includes=blocked/nested"], "it is not a directory"),
+    ("a second copy below a file of the first", None, ["--apply", "OUT", "--copy", "src/lib=lib", "--copy", "includes=lib/first.c"], "would be written below another copy"),
+    ("one file copied to one place twice", None, ["--apply", "OUT", "--copy", "src=all", "--copy", "src/lib=all/lib"], "would be written twice"),
 ]
 
 
@@ -430,6 +455,9 @@ def main():
                     failures.append(f"{kind}, {name}: accepted")
                 elif message not in output:
                     failures.append(f"{kind}, {name}: failed without saying `{message}`:\n{output}")
+                # The copies reach the output only when everything applied.
+                if (directory.parent.parent / "out").exists():
+                    failures.append(f"{kind}, {name}: wrote copies before failing")
         for index, (name, breakage, message) in enumerate(VERIFY_CASES):
             directory = make(scratch / f"verify-{index}")
             code, output = apply(directory)
@@ -447,7 +475,7 @@ def main():
     print(
         f"a correct pin passes the check, applies and verifies; {len(CHECK_CASES)} broken ones fail the check, "
         f"{len(APPLY_CASES)} fail to apply and {len(VERIFY_CASES)} sets of copies fail to verify, each with its own message; "
-f"{len(REFUSED)} ways of writing outside the output or over something are refused"
+        f"{len(REFUSED)} ways of writing outside the output or over something are refused, and no refusal leaves a copy behind"
     )
 
 

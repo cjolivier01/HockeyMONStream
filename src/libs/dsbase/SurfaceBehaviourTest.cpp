@@ -12,6 +12,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <mutex>
@@ -673,13 +674,28 @@ void CUDART_CB hold(cudaStream_t, cudaError_t, void* data) {
   gate->changed.wait(lock, [gate] { return gate->open; });
 }
 
+// For a wait that ran out while the runtime still holds a callback or a thread
+// of this test. Neither can be unwound, so the process ends.
+[[noreturn]] void give_up(const std::string& message) {
+  std::cerr << message << std::endl;
+  std::_Exit(1);
+}
+
 // Whether a transform runs on the stream its session names. The stream is
 // held by a callback, and the source's fill is queued behind it. A transform
 // issued on that stream is queued behind both, cannot finish while the stream
 // is held, and reads the source filled once it is let go. One issued anywhere
-// else finishes while the stream is still held. Nothing here depends on how
-// busy the GPU is: the transform that is right cannot return early.
+// else finishes while the stream is still held.
+//
+// The transform that is right cannot return early, however busy the GPU is,
+// so the case cannot fail one. To catch a wrong one it relies on a single
+// thing: a thread that has said it is about to call the transform does so
+// within the two seconds the stream stays held after that. A wrong transform
+// that started later would find the source filled.
+//
+// Every wait is bounded, and one that runs out fails the case.
 bool transform_follows_its_stream() {
+  const auto patience = std::chrono::seconds(30);
   cudaStream_t stream = nullptr;
   require(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking) == cudaSuccess, "no stream");
   const Format& rgba = kFormats[0];
@@ -698,7 +714,20 @@ bool transform_follows_its_stream() {
   require(cudaStreamAddCallback(stream, hold, &gate, 0) == cudaSuccess, "no stream callback");
 #endif
   require(cudaMemsetAsync(in.dataPtr, 0x7f, in.dataSize, stream) == cudaSuccess, "fill failed");
-  std::atomic<bool> returned{false};
+  // Nothing is measured before the callback holds the stream.
+  {
+    std::unique_lock<std::mutex> lock(gate.mutex);
+    if (!gate.changed.wait_for(lock, patience, [&gate] { return gate.reached; }))
+      give_up("the stream's callback did not run");
+  }
+  // Where the thread that transforms has got to, under the gate's lock.
+  bool calling = false;
+  bool returned = false;
+  const auto reach = [&gate](bool* step) {
+    const std::lock_guard<std::mutex> lock(gate.mutex);
+    *step = true;
+    gate.changed.notify_all();
+  };
   NvBufSurfTransform_Error result = NvBufSurfTransformError_Execution_Error;
   std::thread worker([&] {
     NvBufSurfTransformConfigParams session{};
@@ -706,28 +735,28 @@ bool transform_follows_its_stream() {
     session.gpu_id = 0;
     session.cuda_stream = stream;
     NvBufSurfTransformParams whole = bilinear();
-    if (cudaSetDevice(0) == cudaSuccess &&
-        NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success)
+    const bool ready = cudaSetDevice(0) == cudaSuccess &&
+                       NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success;
+    reach(&calling);
+    if (ready)
       result = NvBufSurfTransform(source, target, &whole);
-    returned = true;
+    reach(&returned);
   });
-  bool held = false;
+  bool ran_ahead = false;
   {
     std::unique_lock<std::mutex> lock(gate.mutex);
-    held = gate.changed.wait_for(lock, std::chrono::seconds(30), [&gate] { return gate.reached; });
-  }
-  // The stream is held. A transform that is not behind it has two seconds to
-  // come back, which is far more than the work takes.
-  if (held)
-    std::this_thread::sleep_for(std::chrono::seconds(2));
-  const bool ran_ahead = returned.load();
-  {
-    const std::lock_guard<std::mutex> lock(gate.mutex);
+    if (!gate.changed.wait_for(lock, patience, [&calling] { return calling; }))
+      give_up("the thread that transforms did not start");
+    // The stream is held and the transform is being called. One that is not
+    // behind the stream has two seconds to come back, far more than the work
+    // takes.
+    ran_ahead = gate.changed.wait_for(lock, std::chrono::seconds(2), [&returned] { return returned; });
     gate.open = true;
+    gate.changed.notify_all();
+    if (!gate.changed.wait_for(lock, patience, [&returned] { return returned; }))
+      give_up("a transform did not return after its stream was let go");
   }
-  gate.changed.notify_all();
   worker.join();
-  require(held, "the stream's callback did not run");
   require(result == NvBufSurfTransformError_Success, "transform on a held stream failed");
   require(cudaDeviceSynchronize() == cudaSuccess, "device wait failed");
   const bool filled = filled_now(out, 0x7f);
@@ -877,7 +906,10 @@ void amd_only() {
     require(gst_buffer_pool_set_config(pool, config), "the pool rejected its configuration");
     hm_dsbase_refuse_surface(2);
     const gboolean started = gst_buffer_pool_set_active(pool, TRUE);
-    hm_dsbase_refuse_surface(0);
+    // Nothing left to wait for says the refusal happened: the pool asked for
+    // its second surface, which it does only once it has the first. A first
+    // surface that failed on its own would leave the refusal waiting.
+    require(hm_dsbase_refuse_surface(0) == 0, "the pool did not get as far as its second surface");
     require(!started, "a pool whose second buffer could not be allocated started");
     require(hm_dsbase_live_surfaces() == live_before, "a pool that failed to start kept a surface");
     require(hm_dsbase_pool_discards() == discards_before, "a failed start counted its buffers as discarded");
