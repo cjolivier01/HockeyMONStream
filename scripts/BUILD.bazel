@@ -136,6 +136,21 @@ py_test(
     main = "check_target_kinds_test.py",
 )
 
+# bazel/licence.bzl runs this on the files of every target of a ROCm build.
+py_binary(
+    name = "check_licence_tags",
+    srcs = ["check_licence_tags.py"],
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "check_licence_tags_test",
+    size = "small",
+    srcs = ["check_licence_tags.py", "check_licence_tags_test.py"],
+    imports = ["."],
+    main = "check_licence_tags_test.py",
+)
+
 py_test(
     name = "side_by_side_video_test",
     size = "small",

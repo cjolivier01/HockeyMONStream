@@ -817,9 +817,9 @@ qualified before it replaces the old.
 - **A target that is not portable says so,** anywhere in the workspace, not
   only under `src/`, in two attributes from `bazel/backend.bzl`: a tag,
   `nvidia-only` or `amd-only`, and the matching `target_compatible_with`. A
-  target with neither is portable. The tag is the declaration, which the
-  licence check reads too; the other attribute makes a build leave the target
-  out. Bazel also leaves out, without a word, whatever depends on a target it
+  target with neither is portable. The tag is the declaration; the other
+  attribute makes a build leave the target out. The licence check below reads
+  neither: it reads the files a target names. Bazel also leaves out, without a word, whatever depends on a target it
   left out, so `scripts/check_target_kinds.py` asks Bazel what each
   configuration leaves out and fails unless that is exactly what is tagged
   for the other backend, apart from a rule that a constraint of its own, such
@@ -851,25 +851,36 @@ qualified before it replaces the old.
   transition. The `cuda_only` flag and the 107 wrappers stay until a PR of
   their own removes them; both external-repository patches define `use_hip` on
   that flag.
-- **The licence limit is checked by the build.** In a HIP configuration, a
-  target that is not NVIDIA-only lists no tagged file in `srcs`, `hdrs` or
-  `data`. An aspect enabled in `build:rocm` reads the files, with the
-  inventory's predicate, since one notice wraps across lines. It reads the
-  file, not the dependency graph: `//src/apps/apps-common:webrtc_signaling`
-  compiles a tagged file over portable dependencies. Two more checks cover
-  what Bazel does not see: no compiler dependency file of a ROCm build names a
-  tagged file, and no file in the staged AMD package carries the tag.
-- **The licence check starts with two stated exceptions**, both tagged
-  structural YAML files that today's ROCm targets take as data:
+- **The licence limit is checked by the build.** `build:rocm` applies the
+  `licence_check` aspect of `bazel/licence.bzl` to everything it builds. For
+  each target, each source file of this repository that it names, in `srcs`,
+  `hdrs`, `data` or any other attribute, is read with
+  `scripts/check_licence_tags.py`, and the build fails if one carries the tag.
+  It reads the file, not the dependency graph and not the target's kind:
+  `//src/apps/apps-common:webrtc_signaling` compiled a tagged file over
+  portable dependencies, for no AMD consumer, and is NVIDIA-only now. It reads
+  what the configuration selects: the test that no Python is used at run time
+  took the NVIDIA application's sources as data in a ROCm build, two tagged
+  files among them, and now takes the sources that build compiles. It
+  follows a generated file to the sources of what made it. Nothing reads
+  compiler dependency files, which an earlier draft called for: a C++
+  compilation runs in a sandbox that holds the files its target and what it
+  depends on declare, so a header of this repository that nothing declares is
+  not there to include, and reading every declared source covers it. The HIP
+  kernels are the exception, below. The check of a staged package comes with
+  the package, at milestone 8.
+- **The licence check has two stated exceptions**, both tagged structural YAML
+  files that today's ROCm targets take as data. `TAGGED_ALLOWED` in
+  `bazel/licence.bzl` holds them, by file and by target:
 
-  | File | Named as data or an argument in BUILD files | Other consumers |
-  | --- | --- | --- |
-  | `configs/ds_hockey_app_config.yaml` | 15 targets: five in `src/libs/program`, five in `src/apps/hstream-cli` with the ROCm CLI itself among them, four in `src/apps/hstream-ui`, one in `src/apps/hstream-job` | The AMD application's default path (`AmdPipelineApp.cpp:165`); the desktop, which passes it with `-c` and reads it; `run.sh` and the installed launcher that packaging generates; `WebJobMain.cpp` and workflow setup by name; packaging, which copies `configs/` whole |
-  | `configs/ds_hockey_configure_stitching.yaml` | Five targets: four in `src/apps/hstream-ui`, one in `src/apps/hstream-cli` | The desktop, for Clean; `run.sh` and the installed launcher; packaging |
+  | File | Targets of a ROCm build that name it | Carry it in their runfiles through those | Other consumers |
+  | --- | --- | --- | --- |
+  | `configs/ds_hockey_app_config.yaml` | 11: the ROCm CLI, `hstream-job`, five tests in `src/libs/program`, four in `src/apps/hstream-ui` | Three: the desktop, `job_script_test` and `no_python_runtime_test` | The AMD application's default path (`AmdPipelineApp.cpp:165`); the desktop, which passes it with `-c` and reads it; `run.sh` and the installed launcher that packaging generates; `WebJobMain.cpp` and workflow setup by name; packaging, which copies `configs/` whole |
+  | `configs/ds_hockey_configure_stitching.yaml` | Four tests in `src/apps/hstream-ui` | None | The desktop, for Clean; `run.sh` and the installed launcher; packaging |
 
-  Milestone 1b turns those counts into the exact targets of the configured
-  ROCm build, runfiles included. Both exceptions end at milestone 7, before
-  the package gate at milestone 8: under route 2 with the first-party
+  A target on the list that stops naming its file fails the build, and so
+  does a listed file that loses its tag. Both exceptions end at milestone 7,
+  before the package gate at milestone 8: under route 2 with the first-party
   structural files, and the launchers selecting them on AMD while NVIDIA keeps
   its own; under route 1 with the owner's answer. Nothing is exempt after
   that, and the exceptions never allow a tagged file into a package: the two
@@ -1006,9 +1017,13 @@ set are recorded red there: `hstream_ui_test` times out and
 `camera_decoder_test` among them, get a make target of their own for the gates
 that touch them.
 
-The licence check's scan of compiler dependency files cannot see HIP objects
-until milestone 3 gives `gpu_library` a dependency file. Until then the aspect
-covers them through the kernel targets' declared headers.
+The licence check cannot see what a HIP kernel reaches without declaring it:
+the ten HIP compilations of a ROCm build run outside the sandbox and write no
+dependency file. Milestone 3 gives `gpu_library` one, and with it a check of
+those files against what the kernel targets declare. Until then the aspect
+covers the headers those targets list. Run once more with a dependency file
+each, the ten read 32 files of this repository, the kernels and 22 headers,
+none of them tagged.
 
 "AMD end-to-end" is the legacy CLI's `amd_program_lifecycle_test` until
 cutover, on every PR. From milestone 5 the streaming graph adds a test of its
@@ -1139,7 +1154,8 @@ cutover.
      `rocky`. Done: `bazel/backend.bzl`, `scripts/check_target_kinds.py`,
      `make build-rocm` and `make test-rocm`;
    - the licence check, with its two exceptions and their consumers listed
-     from the configured build, data and runfiles included;
+     from the configured build, data and runfiles included. Done:
+     `bazel/licence.bzl` and `scripts/check_licence_tags.py`;
    - the provenance audit of every file that set compiles, and its outcomes.
 2. **The base library on AMD.** The pin with its manifest, sync script and
    check, and a test on NVIDIA hosts that the pinned files equal the installed

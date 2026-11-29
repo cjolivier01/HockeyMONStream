@@ -683,6 +683,52 @@ SDKs; those targets are built and tested in the CUDA configuration only.
 None of this provides an AMD implementation of DeepStream, TensorRT or NPP
 workflows.
 
+### Files a ROCm build may not have
+
+`LICENSING.md` says what `LicenseRef-NvidiaProprietary` means. A file that
+carries the tag belongs to NVIDIA's build. A ROCm build names none.
+`build:rocm` applies the `licence_check` aspect of `bazel/licence.bzl` to
+everything it builds. For each target, `scripts/check_licence_tags.py` reads
+every source file of this repository that the target names, in `srcs`,
+`hdrs`, `data` or any other attribute, and the build fails if one carries the
+tag. It reads what the configuration selects, so a file that a `select` names
+for NVIDIA alone is not in question, and it follows a generated file to the
+sources of what made it.
+
+Two tagged files are allowed, by name and by target, in `TAGGED_ALLOWED`:
+`configs/ds_hockey_app_config.yaml`, which the ROCm CLI, `hstream-job`, five
+tests of `src/libs/program` and four of `src/apps/hstream-ui` name as data,
+and `configs/ds_hockey_configure_stitching.yaml`, which those four desktop
+tests name. They are structural configuration that the AMD application and
+the desktop read; nothing compiles them. A target on the list that stops
+naming its file fails the build, and so does a listed file that loses its
+tag, so the list cannot outlive its reasons.
+
+What it covers and what it does not:
+
+- A C++ compilation runs in a sandbox that holds the files its target and
+  what it depends on declare. A header of this repository that nothing
+  declares is not there to include, so reading every declared source covers
+  it. Only an include path written as an absolute path into the checkout
+  could reach such a header, and none is written that way.
+- The ten HIP kernel compilations run outside the sandbox and write no
+  dependency file. The aspect sees the headers their targets list; a header
+  one reaches without listing it is not seen. Run once more with a
+  dependency file each, they read 32 files of this repository, the ten
+  kernels and 22 headers, and none is tagged. Two genrules of jetson-utils also run outside
+  the sandbox; they compile that repository's own kernels.
+- Bazel 6.5 does not carry an aspect into the toolchains a target resolves. A
+  toolchain's own files are read when it is built, as part of `//...`. It
+  shows an aspect nothing of what a `cc_toolchain_suite` names either, so one
+  in this repository is refused; there is none.
+- A target tagged `manual` is read when it is built.
+- A file is tagged when its head gives the tag as its SPDX licence
+  identifier. A file that quotes that whole line in its first 4,000 bytes
+  counts as tagged and has to be reworded.
+- A Python rule's `main` is not read: it picks one of the rule's sources by
+  base name and need not exist where its label points.
+- No AMD package is staged yet. The check of a staged package comes with it.
+
 CUDA discovery honors
 `CUDA_PATH` first, then `CUDA_HOME`, before the existing PATH-based discovery.
 The CUDA compiler dependency scan includes direct `lib64` entries and stubs,
