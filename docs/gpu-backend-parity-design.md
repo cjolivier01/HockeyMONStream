@@ -206,12 +206,12 @@ the feature code compile for both backends instead of being written twice.
 
 How fast the AMD path is today, on [the reference run](reference-run.md):
 **5.28 frames per second** on ripper's RX 9060 XT. Three runs gave 5.284,
-5.271 and 5.285. Memory peaked at 6.3 GB of the card's 8 GB, 5.5 GB above its
-idle reading. The GPU was about a
+5.271 and 5.285. Memory peaked at 6,308 MiB of the card's 8 GB, 5,550 MiB
+above its idle reading. The GPU was about a
 third busy when sampled, which suggests the one-pair loop is the limit and not
-the GPU. Two of the application's threads are busy for the whole run, and the
-frame rate falls when the host's CPU is hot, which points the same way. No
-stage timing has established it. The 16.3 fps in
+the GPU. Two of the application's threads are busy for the whole run, and a
+run that follows a build on the host measures slower, which points the same
+way. No stage timing has established it. The 16.3 fps in
 `docs/amd-gpu.md` came from 120 frames of another recording.
 
 How the application divides under the fourth limit:
@@ -476,7 +476,8 @@ constraints hold in all three: wake a waiter before joining its thread, and
 complete GPU work on a buffer before releasing the last reference to it.
 
 **Memory headroom is thin on the validation card.** ripper's RX 9060 XT has
-8 GB, and today's path peaks at 6.3 GB on the reference run with one archive.
+8 GB, and today's path peaks at 6,308 MiB on the reference run with one
+archive.
 AMD is qualified there with the buffer counts the low-memory profile selects.
 Today's AMD CLI does not read the profile, so the harness sets those counts
 itself until the application does.
@@ -965,7 +966,7 @@ Budgets:
   peak GPU memory no worse than the base by more than the larger of 2% and the
   noise floor.
 - AMD at cutover: no slower than today's CLI on the reference run, which is a
-  median of 5.284 fps with a noise floor of 0.27%, and within the card's
+  median of 5.284 fps with a noise floor of 0.26%, and within the card's
   memory.
 
 Hosts: `ripper` has an RTX 3060 Ti with DeepStream 9.2 and an 8 GB RX 9060 XT
@@ -1322,7 +1323,7 @@ refusal is removed, and the shared application code is what runs it.
   model.
 - **The import facility is unproven.** If a driver cannot keep an import
   across uses, that driver pays a device-wide wait per frame.
-- **Memory.** 6.7 GB of 8 GB today with one archive. By arithmetic every
+- **Memory.** 6,308 MiB of 8 GB today with one archive. By arithmetic every
   archive and analytics together need 10 to 13 GB. The single-source cropper
   also writes an intermediate Program frame that today's AMD path renders
   straight into the encoder's surface: 126.5 MiB for one buffer at 7678x4320,

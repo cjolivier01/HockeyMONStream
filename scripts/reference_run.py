@@ -23,9 +23,10 @@ The command runs in a process group of its own. When it ends, whatever it
 started and left in that group is killed, and its output is read to the end of
 what had been written by then. A measurement that is cut short, by an
 interruption or by SIGTERM or SIGHUP, asks the group to end, gives it 20
-seconds or --grace-seconds, and kills what is left; a second such signal
-waits until that is done. A process that leaves the group is not followed. This is for Linux: it waits on the command without collecting it,
-and looks for the group's processes in /proc.
+seconds or --grace-seconds, and kills what is left. After the first such
+signal a second changes nothing, and one the caller ignores stays ignored. A process that leaves the group is not followed. This is for
+Linux: it waits on the command without collecting it, and looks for the
+group's processes in /proc.
 
 - Speed is the video time between the first and the last `HSTREAM_PROGRESS`
   record divided by the wall time between them. Model preparation and
@@ -34,9 +35,12 @@ and looks for the group's processes in /proc.
 - GPU memory is device-wide: the largest reading of the sysfs counter given
   with --vram-file, or of `nvidia-smi --query-gpu=memory.used` for
   --nvidia-gpu, taken as the command starts and once a second until it has
-  ended, less the reading taken before it started. A reading that fails fails the
-  measurement, and so does memory that never reaches the reading before:
-  something else gave memory back.
+  ended, less the reading taken before it started. A reading counts when it
+  was finished while the command ran. A reading that fails fails the
+  measurement. So does memory that never reaches the reading before, since
+  something else gave memory back, and so does a command that ended before
+  its memory was read once. With --log-prefix the readings that count are
+  written as they are taken.
 - A run's frame rate is recorded to a thousandth and its memory to a MiB.
   The result is the median of the runs' recorded values, for frame rate and
   for memory. Each has a noise floor: the range of the runs over their median.
@@ -93,17 +97,27 @@ def read_memory(arguments):
     return int(out.strip().splitlines()[0]) * 1024 * 1024
 
 
-def watch(read, stop, period, readings, failures):
+def watch(read, stop, period, readings, failures, note=None):
     """Read memory now and then every `period` seconds until `stop` is set.
 
-    Readings go to `readings`. A reading that raises, whatever it raises, is
-    counted in `failures[0]`.
+    A reading counts when it was finished before `stop` was set: one still
+    being taken then may be of what came after. Those that count go to
+    `readings`, and to `note` when there is one. One that raises, whatever it
+    raises, is counted in `failures[0]`.
     """
-    while True:
+    while not stop.is_set():
         try:
-            readings.append(read())
+            value, failed = read(), False
         except Exception:  # pylint: disable=broad-except
+            value, failed = None, True
+        if stop.is_set():
+            return
+        if failed:
             failures[0] += 1
+        else:
+            readings.append(value)
+            if note:
+                note(value)
         if stop.wait(period):
             return
 
@@ -162,7 +176,13 @@ class Command:
         self.cut_short = threading.Event()
         self.lost = False
         self.watcher = threading.Thread(target=self._watch, daemon=True)
-        self.watcher.start()
+        try:
+            self.watcher.start()
+        except BaseException:
+            # Nothing will watch the command, and nobody holds it yet to end it: it does not outlive this.
+            self._signal(signal.SIGKILL)
+            self.process.wait()
+            raise
 
     def _signal(self, which):
         # The group's number is the command's, and stays its own for as long as the command is not collected.
@@ -253,15 +273,22 @@ def deferred_signals():
 
 
 def stop_on_signals():
-    """Make SIGTERM and SIGHUP end the script as an interruption does, through what cleans up, and collect children as usual.
+    """Make SIGTERM, SIGHUP and an interruption end the script through what cleans up, once, and collect children as usual.
+
+    The first of the three to arrive ends the script. A later one changes
+    nothing, so that it cannot interrupt the cleaning up the first set off:
+    not between two steps of it, and not before its first.
 
     One the caller had ignored stays ignored, as Python leaves SIGINT: under nohup a hangup does not end the measurement.
     """
+    first = []
 
     def stopped(number, _frame):
-        sys.exit(128 + number)
+        if not first:
+            first.append(number)
+            sys.exit(128 + number)
 
-    for number in (signal.SIGTERM, signal.SIGHUP):
+    for number in STOPPING:
         if signal.getsignal(number) is not signal.SIG_IGN:
             signal.signal(number, stopped)
     # Inherited as ignored, SIGCHLD would have the kernel collect the command and lose its status.
@@ -284,19 +311,24 @@ def run_once(arguments, number):
     with contextlib.ExitStack() as cleanup:
         # Written line by line, so that the log can be followed while the command runs.
         log = cleanup.enter_context(open(f"{arguments.log_prefix}{number}.log", "w", encoding="utf-8", buffering=1)) if arguments.log_prefix else None
+        # Each reading that counts, as it is taken: seconds since the command started, and bytes.
+        trace = cleanup.enter_context(open(f"{arguments.log_prefix}{number}.memory", "w", encoding="utf-8", buffering=1)) if arguments.log_prefix else None
         # A request to stop the script waits from before the command exists until its end is arranged for.
         with deferred_signals():
             command = Command(command, environment, arguments.grace_seconds)
 
+            started = time.monotonic()
+
             def sample():
                 # Memory is read until the command has ended, not for as long as its output takes to read.
-                watch(lambda: read_memory(arguments), command.ended, arguments.sample_seconds, readings, failures)
+                note = (lambda value: trace.write(f"{time.monotonic() - started:.3f} {value}\n")) if trace else None
+                watch(lambda: read_memory(arguments), command.ended, arguments.sample_seconds, readings, failures, note)
                 watched.append(True)
 
             sampler = threading.Thread(target=sample, daemon=True)
 
             def end():
-                # Whatever ended the measurement, nothing of it is left running. A second request to stop waits for this.
+                # Whatever ended the measurement, nothing of it is left running.
                 with deferred_signals():
                     command.end()
                     if sampler.is_alive():
@@ -358,6 +390,8 @@ def summarise(runs):
         return {"error": "a run printed fewer than two progress records"}
     if any(run.get("memory_readings_failed") for run in runs):
         return {"error": "a GPU memory reading failed"}
+    if not all(run.get("memory_readings") for run in runs):
+        return {"error": "a run ended before its GPU memory was read"}
     if not all(math.isfinite(run["fps"]) and run["fps"] > 0 for run in runs):
         return {"error": "a run's frame rate is not a positive number"}
     if not all(math.isfinite(run["peak_memory_mib"]) for run in runs):
@@ -420,7 +454,7 @@ def main():
     measure.add_argument("--sample-seconds", type=positive, default=1.0, help="how often GPU memory is read while the command runs")
     measure.add_argument("--grace-seconds", type=positive, default=GRACE_SECONDS, help="how long a command that is asked to end has before it is killed")
     measure.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="set in the command's environment; {run} and {pid} as in the command")
-    measure.add_argument("--log-prefix", help="write each run's output to PREFIX<run>.log")
+    measure.add_argument("--log-prefix", help="write each run's output to PREFIX<run>.log and its memory readings to PREFIX<run>.memory")
     measure.add_argument("--output", help="write the results here as JSON")
     measure.add_argument("command", nargs=argparse.REMAINDER, help="after --: the command; {run} is the run's number, {pid} this process's")
     against = modes.add_parser("compare", help="hold a head's results to a base's")

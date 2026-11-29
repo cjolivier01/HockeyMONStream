@@ -149,9 +149,12 @@ reads what it prints. The command runs in a process group of its own. What it
 started and left there is killed when it ends. A measurement that is cut
 short, by an interruption or by SIGTERM or SIGHUP to the script, asks the
 group to end, gives it 20 seconds or `--grace-seconds`, and kills what is
-left; a second such signal waits until that is done. A signal the caller
+left. After the first such signal a second changes nothing. A signal the
+caller
 ignores stays ignored, so a measurement started under `nohup` outlives its
-terminal. Each run's log is written line by line, so it can be followed.
+terminal. With `--log-prefix`, each run's output is written line by line to
+`PREFIXn.log`, so it can be followed, and each memory reading that counts to
+`PREFIXn.memory`: seconds since the command started, and bytes.
 
 - **Speed** is the video time between the first and the last
   `HSTREAM_PROGRESS` record divided by the wall time between them. Model
@@ -163,9 +166,11 @@ terminal. Each run's log is written line by line, so it can be followed.
 - **GPU memory** is device-wide: the largest reading of the AMD card's
   `mem_info_vram_used` or of `nvidia-smi --query-gpu=memory.used`, taken as
   the command starts and once a second until it has ended, less the reading
-  taken before it started. A reading that fails fails the measurement, and so does
-  memory that never reaches the reading before, since something else then
-  gave memory back.
+  taken before it started. A reading counts when it was finished while the
+  command ran: one still being taken as it ended may be of what came after.
+  A reading that fails fails the measurement. So does memory that never
+  reaches the reading before, since something else then gave memory back, and
+  so does a command that ended before its memory was read once.
 - **The result** is the median of three runs, for frame rate and for memory.
   A run's frame rate is recorded to a thousandth and its memory to a MiB, and
   the median is of those. Each has a **noise floor**: the range of the three
@@ -198,7 +203,7 @@ Measured on 2026-11-29 at master `8d21cd67d`, built with `--config=opt`, and
 | Wall seconds between the records | 55.007, 55.072, 55.841 | 680.328, 681.997, 680.239 |
 | Video seconds between the records | 52.319, 52.486, 53.203 | 59.974 in each |
 | **Median frames per second** | **57.108** | **5.284** |
-| Its noise floor | 0.20% | 0.27% |
+| Its noise floor | 0.20% | 0.26% |
 | GPU memory before the run | 543, 541, 539 MiB | 757, 758, 758 MiB |
 | Peak GPU memory above that | 8,020 MiB in each | 5,551, 5,550, 5,550 MiB, which is 6,308 MiB on the device each time |
 | **Median peak GPU memory** | **8,020 MiB** | **5,550 MiB** |
@@ -227,12 +232,14 @@ differently with the same inputs.
   (`cudaErrorUnsupportedPtxVersion`), and the detector does not start. So the
   NVIDIA result is from a 24 GB card, and the low memory profile is not
   measured.
-- A host that has just been busy measures slower, and a set's own noise
-  floor may not show it. ripper's CPU was at 94 °C with two threads of the AMD
-  application busy for the whole run. The run that began ten seconds after a
-  build there measured 5.111 frames per second, and the two after it 5.237 and
-  5.266. The set above was measured after ten idle minutes. Start a set on a
-  host that has settled, and measure a base and a head one after the other.
+- A host that has just been busy can measure slower, and a set's own noise
+  floor does not have to show it. The AMD run that began ten seconds after a
+  build on ripper measured 5.111 frames per second, and the two after it
+  5.237 and 5.266. The set above was measured after ten idle minutes. Two
+  threads of the AMD application are busy for the whole run and ripper's CPU
+  read 94 °C under them, so heat is the likely reason; nothing here isolates
+  it. Start a set on a host that has settled, and measure a base and a head
+  one after the other.
 - `-t 60` ends the AMD run after 3,597 frames and the NVIDIA run after 3,608
   to 3,610, so the two archives are not the same length, and NVIDIA's is not
   the same length each time.

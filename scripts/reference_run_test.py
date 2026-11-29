@@ -39,6 +39,9 @@ case $count in 0) echo 100 ;; 1) printf '%s' "$SECOND" ;; *) printf '%s' "$LATER
 """
 # A command that prints two progress records, a second of video apart.
 TWO_RECORDS = "import os, sys, time;print('HSTREAM_PROGRESS processed_ns=0', flush=True);print('HSTREAM_PROGRESS processed_ns=1000000000', flush=True);"
+# Added to a command so that it stays until its memory has been read once: the script writes each reading
+# that counts to a file beside the run's log, and READINGS names that file.
+WAITS = "\nimport os, time\nos.environ.get('READINGS') and any(os.path.getsize(os.environ['READINGS']) or time.sleep(0.005) for _ in iter(int, 1))"
 # One that starts another process, which sleeps with the command's output open, and says which.
 STARTS_ANOTHER = "import subprocess; other = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)']{how}); print(os.getpid(), other.pid, flush=True);"
 
@@ -50,14 +53,19 @@ def ticks(times):
 
 
 class Stops:
-    """In place of the event that ends memory readings: set on the wait after `waits` of them."""
+    """In place of the event that ends memory readings: set on the wait after `waits` of them, or by a test."""
 
     def __init__(self, waits):
         self.waits = waits
+        self.over = False
+
+    def is_set(self):
+        return self.over
 
     def wait(self, _period):
         self.waits -= 1
-        return self.waits < 0
+        self.over = self.over or self.waits < 0
+        return self.over
 
 
 def reader(values):
@@ -76,7 +84,7 @@ def reader(values):
 def results(rates, memory=5000):
     """Results as `measure` writes them, for runs at `rates`, each using `memory` or the amounts listed in it."""
     amounts = memory if isinstance(memory, list) else [memory] * len(rates)
-    return {"runs": [{"run": index + 1, "exit": 0, "fps": rate, "peak_memory_mib": amount} for index, (rate, amount) in enumerate(zip(rates, amounts))]}
+    return {"runs": [{"run": index + 1, "exit": 0, "fps": rate, "peak_memory_mib": amount, "memory_readings": 60} for index, (rate, amount) in enumerate(zip(rates, amounts))]}
 
 
 def gone(pid, wait=True):
@@ -102,7 +110,19 @@ def main():
         if found != wanted:
             failures.append(f"{name}: {found!r}, not {wanted!r}")
 
+    prefixes = tempfile.TemporaryDirectory()
+
     def measure(*arguments, **how):
+        arguments = list(arguments)
+        if "--" in arguments and "--vram-file" in arguments and arguments[-2] == "-c":
+            # A command of the test's own, whose memory is read from a file: it stays for one reading.
+            before = arguments.index("--")
+            if "--log-prefix" not in arguments[:before]:
+                arguments[before:before] = ["--log-prefix", tempfile.mkdtemp(dir=prefixes.name) + "/run-"]
+                before += 2
+            prefix = arguments[arguments.index("--log-prefix") + 1]
+            arguments[before:before] = ["--env", f"READINGS={prefix}{{run}}.memory"]
+            arguments[-1] += WAITS
         return subprocess.run([sys.executable, str(SCRIPT), "measure", *arguments], capture_output=True, text=True, timeout=300, **how)
 
     # Nothing the script starts beside its own flow may fail unseen.
@@ -147,26 +167,48 @@ def main():
     expect("a reading at once and one after each wait", (readings, failed), ([100, 300, 200], [0]))
     # Whatever a reading raises, it is a reading that failed, and the ones after it are still taken.
     for error in (OSError("gone"), ValueError("not a number"), IndexError("nothing printed"), subprocess.TimeoutExpired("nvidia-smi", 10)):
-        readings, failed = [], [0]
-        reference_run.watch(reader([100, error, 200]), Stops(2), 1.0, readings, failed)
-        expect(f"a reading that raises {type(error).__name__}", (readings, failed), ([100, 200], [1]))
+        readings, failed, noted = [], [0], []
+        reference_run.watch(reader([100, error, 200]), Stops(2), 1.0, readings, failed, noted.append)
+        expect(f"a reading that raises {type(error).__name__}", (readings, failed, noted), ([100, 200], [1], [100, 200]))
+    # A reading counts when it was finished while the command ran. None is taken once it has ended, and one
+    # that was being taken as it ended is of what came after: it does not count, and neither does its failing.
+    readings, failed, taken, over = [], [0], [], Stops(5)
+    over.over = True
+    reference_run.watch(lambda: taken.append(True) or 100, over, 1.0, readings, failed)
+    expect("readings of a command that had ended before the first", (readings, failed, taken), ([], [0], []))
+    for name, last in (("a reading", 900), ("a failed reading", OSError("gone"))):
+        readings, failed, noted, ending = [], [0], [], Stops(5)
+        remaining = iter([100, 300, last])
+
+        def read_as_it_ends(remaining=remaining, ending=ending):
+            value = next(remaining)
+            if value not in (100, 300):
+                ending.over = True
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        reference_run.watch(read_as_it_ends, ending, 1.0, readings, failed, noted.append)
+        expect(f"{name} that was being taken as the command ended", (readings, failed, noted), ([100, 300], [0], [100, 300]))
 
     # The result is the median of what the runs recorded, and each noise floor the range over the median, exactly.
-    three = [{"exit": 0, "fps": rate, "peak_memory_mib": memory} for rate, memory in ((5.263, 5551), (5.236, 5540), (5.253, 5560))]
+    three = [{"exit": 0, "fps": rate, "peak_memory_mib": memory, "memory_readings": 60} for rate, memory in ((5.263, 5551), (5.236, 5540), (5.253, 5560))]
     expect(
         "the median of three runs",
         reference_run.summarise(three),
         {"fps": Fraction("5.253"), "noise_floor": Fraction(27, 5253), "peak_memory_mib": Fraction(5551), "memory_noise_floor": Fraction(20, 5551)},
     )
     expect("as it is shown", reference_run.shown(reference_run.summarise(three))["fps"], 5.253)
-    two = reference_run.summarise([{"exit": 0, "fps": 5.0, "peak_memory_mib": memory} for memory in (4999, 5000)])
+    two = reference_run.summarise([{"exit": 0, "fps": 5.0, "peak_memory_mib": memory, "memory_readings": 60} for memory in (4999, 5000)])
     expect("the median of two runs", (two["peak_memory_mib"], two["memory_noise_floor"]), (Fraction(9999, 2), Fraction(2, 9999)))
-    run = {"exit": 0, "fps": 5.0, "peak_memory_mib": 1}
+    run = {"exit": 0, "fps": 5.0, "peak_memory_mib": 1, "memory_readings": 60}
     for name, runs, error in (
         ("no runs", [], "there are no runs"),
         ("a run that failed", [run, dict(run, exit=1)], "a run failed"),
         ("a run without an interval", [{"exit": 0, "peak_memory_mib": 1}], "a run printed fewer than two progress records"),
         ("a memory reading that failed", [dict(run, memory_readings_failed=1)], "a GPU memory reading failed"),
+        ("a run whose memory was never read", [run, dict(run, memory_readings=0)], "a run ended before its GPU memory was read"),
+        ("a run that does not say how often its memory was read", [{key: value for key, value in run.items() if key != "memory_readings"}], "a run ended before its GPU memory was read"),
         ("a frame rate that is not a number", [dict(run, fps=float("nan"))], "a run's frame rate is not a positive number"),
         ("a frame rate without end", [dict(run, fps=float("inf"))], "a run's frame rate is not a positive number"),
         ("a frame rate of nothing", [dict(run, fps=0.0)], "a run's frame rate is not a positive number"),
@@ -225,7 +267,7 @@ def main():
 
         def arguments(command, **changed):
             """What `run_once` is given for `command`, as the command line would give it."""
-            given = dict(command=[sys.executable, "-c", command], env=[], vram_file=str(scratch / "memory"), nvidia_gpu=None, log_prefix=None, sample_seconds=0.05, source_fps=60.0, grace_seconds=60.0)
+            given = dict(command=[sys.executable, "-c", command + WAITS], env=[f"READINGS={scratch}/once-{{run}}.memory"], vram_file=str(scratch / "memory"), nvidia_gpu=None, log_prefix=str(scratch / "once-"), sample_seconds=0.05, source_fps=60.0, grace_seconds=60.0)
             return argparse.Namespace(**dict(given, **changed))
 
         # What is made of the times between the records: speed is video over wall, and frame rate that
@@ -376,6 +418,8 @@ def main():
         run = measure("--runs", "1", *constant, "--env", "HM_GAME_DIR=/games", "--env", "HSTREAM_UI_PARENT_PID={pid}", "--env", f"TOLD_AT={scratch}/environment", "--", sys.executable, "-c", TWO_RECORDS + told, env=caller)
         seen = json.loads((scratch / "environment").read_text())
         starter, parent = seen.pop("HSTREAM_UI_PARENT_PID", ""), seen.pop("PARENT", None)
+        # The test's own addition, which names where the run's memory readings go.
+        expect("where the command is told its memory readings go", seen.pop("READINGS", "").endswith("1.memory"), True)
         kept = {name: caller[name] for name in ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR")}
         expect("the command's environment", seen, dict(kept, HM_GAME_DIR="/games", TOLD_AT=f"{scratch}/environment"))
         expect("the starting process, named in the environment", starter, parent)
@@ -416,6 +460,9 @@ def main():
         command_pid, other_pid = (int(word) for word in re.search(r"^(\d+ \d+)$", (scratch / "writer-1.log").read_text(), re.MULTILINE).group(1).split())
         first = json.loads(run.stdout.splitlines()[0]) if run.stdout else {}
         expect("a command that leaves a process writing", (run.returncode, first.get("video_seconds"), gone(command_pid)), (0, 1.0, True))
+        # Beside the run's log, each memory reading that counted: seconds since the command started, and bytes.
+        noted = (scratch / "writer-1.memory").read_text().splitlines()
+        expect("the readings written beside the log", (len(noted), all(re.fullmatch(r"\d+\.\d{3} \d+", line) for line in noted)), (first.get("memory_readings"), True))
         os.kill(other_pid, signal.SIGKILL)
 
         # A caller that ignores SIGCHLD would have the kernel collect the command, and its status with it.
@@ -491,8 +538,16 @@ def main():
 
         # A request to end that arrives as the command is being started waits until its end is arranged for.
         # Here it arrives the moment the command exists, before the script has done anything else with it.
-        starting, handlers = reference_run.Command.__init__, {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGCHLD)}
+        starting, handlers = reference_run.Command.__init__, {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGCHLD)}
         started = []
+
+        def settle():
+            """Undo what the script's handlers did here: a request still waiting is dropped, the three are let through again, and the test's own handlers are back."""
+            for number in reference_run.STOPPING:
+                signal.signal(number, signal.SIG_IGN)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, reference_run.STOPPING)
+            for number, handler in handlers.items():
+                signal.signal(number, handler)
 
         def told_at_once(self, *given):
             starting(self, *given)
@@ -508,10 +563,79 @@ def main():
             expect("the script's status when told to end", stopped.code, 128 + signal.SIGTERM)
         finally:
             reference_run.Command.__init__ = starting
-            for number, handler in handlers.items():
-                signal.signal(number, handler)
+            settle()
         expect("a command started as the script was told to end", [gone(pid) for pid in started], [True])
         expect("the threads left after it", [thread.name for thread in threading.enumerate() if thread is not threading.main_thread()], [])
+
+        # A second request that arrives as the cleaning up begins, before its first step, does not stop it:
+        # the first request holds later ones back from inside its handler. The command here does not end
+        # when asked, so the cleaning up has to see its time out.
+        del started[:]
+        deferring, begun = reference_run.deferred_signals, []
+
+        def and_again():
+            begun.append(True)
+            if len(begun) == 2:
+                os.kill(os.getpid(), signal.SIGTERM)
+            return deferring()
+
+        reference_run.Command.__init__, reference_run.deferred_signals = told_at_once, and_again
+        reference_run.stop_on_signals()
+        try:
+            reference_run.run_once(arguments("import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(600)", grace_seconds=0.5), 1)
+            failures.append("a measurement told twice to end returned a result")
+        except SystemExit as stopped:
+            expect("the script's status when told again as it began to clean up", stopped.code, 128 + signal.SIGTERM)
+        finally:
+            reference_run.Command.__init__, reference_run.deferred_signals = starting, deferring
+            settle()
+        expect("how often signals were held back", len(begun), 2)
+        expect("a command whose script was told again as it began to clean up", [gone(pid) for pid in started], [True])
+        expect("the threads left after that", [thread.name for thread in threading.enumerate() if thread is not threading.main_thread()], [])
+
+        # A command that was started and cannot be watched is ended before the failure goes on.
+        making, thread, made = subprocess.Popen, threading.Thread, []
+
+        def recorded(*given, **how):
+            made.append(making(*given, **how))
+            return made[-1]
+
+        class Unstartable(thread):
+            def start(self):
+                raise RuntimeError("can't start new thread")
+
+        reference_run.subprocess.Popen, reference_run.threading.Thread = recorded, Unstartable
+        try:
+            reference_run.run_once(arguments("import time; time.sleep(600)"), 1)
+            failures.append("a measurement whose command could not be watched returned a result")
+        except RuntimeError as error:
+            expect("why it could not be watched", str(error), "can't start new thread")
+        finally:
+            reference_run.subprocess.Popen, reference_run.threading.Thread = making, thread
+        expect("a command that could not be watched", [(gone(process.pid), process.returncode is not None) for process in made], [(True, True)])
+
+        # A command that has ended before its memory could be read once has no reading: what is read
+        # afterwards is not its own. Here the first reading of the run is held until the command has ended.
+        commands, asked = [], []
+
+        def kept(self, *given):
+            starting(self, *given)
+            commands.append(self)
+
+        def too_late(_arguments):
+            asked.append(True)
+            if len(asked) > 1:
+                commands[0].ended.wait()
+            return 1048576 * (100 if len(asked) == 1 else 900)
+
+        reading, reference_run.read_memory, reference_run.Command.__init__ = reference_run.read_memory, too_late, kept
+        try:
+            # The command as it is, without the wait for a reading that the other cases give theirs.
+            run = reference_run.run_once(argparse.Namespace(**dict(vars(arguments(TWO_RECORDS)), command=[sys.executable, "-c", TWO_RECORDS])), 1)
+        finally:
+            reference_run.read_memory, reference_run.Command.__init__ = reading, starting
+        expect("a command that ended before its memory was read", (run["exit"], run["memory_readings"], run["peak_memory_mib"], run["memory_readings_failed"]), (0, 0, 0, 0))
+        expect("its result", reference_run.summarise([run]), {"error": "a run ended before its GPU memory was read"})
 
         # A measurement that is cut short leaves nothing running: not the command, not what it started, not
         # the readings. The command is asked to end first, and killed if it has not ended in time.
