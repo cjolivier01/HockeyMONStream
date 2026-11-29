@@ -316,9 +316,12 @@ bool rename_without_replacing(const fs::path& from, const fs::path& to) {
     return true;
   if (errno != EINVAL && errno != ENOSYS)
     return false;
-  // This filesystem has no such rename; NFS is one. Look first. Between the
-  // two calls only something else writing in this private directory could
-  // put a name there, and the retention lock keeps other passes out.
+  // This filesystem has no such rename; NFS is one. Linux refuses a name that
+  // exists before it asks the filesystem, so getting here already means the
+  // name was free. It is looked for once more all the same, since that order
+  // is the kernel's and not a promise. Between the look and the rename only
+  // something else writing in this private directory could put a name
+  // there, and the retention lock keeps other passes out.
   struct stat present{};
   return ::lstat(to.c_str(), &present) != 0 && errno == ENOENT && ::rename(from.c_str(), to.c_str()) == 0;
 }
