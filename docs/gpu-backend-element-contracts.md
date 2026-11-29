@@ -244,10 +244,16 @@ Create, destroy, copy, transform:
   output; NVIDIA's own elements do the same; and deferred completion is a
   different call. So a stream named in the session is where the work is
   issued, and the function waits on it before returning. The case names a
-  stream that does not synchronise with the default one and reads the result
-  back at once, twenty times, on a 7680 by 4320 target; no read sees
-  unfinished work on DeepStream 9.2 or 9.1.1, or on AMD, and it does on an
-  AMD build with the wait removed.
+  stream that does not synchronise with the default one, on a 7680 by 4320
+  target, twenty times. Straight after the call it asks that stream whether
+  it is idle, and reads the result through a stream of its own that waits for
+  nothing, since a read on the default stream would wait for other streams
+  and hide unfinished work. No return comes early on DeepStream 9.2 or 9.1.1,
+  for the transform or the copy, or on AMD; on an AMD build with either wait
+  removed, 20 of 20 do. An observation cannot prove completion; it catches a
+  return that came too early.
+- AMD-only: the runtime's own device-to-device copy returns before it has
+  run, so `NvBufSurfaceCopy` waits for it, after a failure too.
 - Shared: session parameters belong to the calling thread. A thread reads
   back what it set, through `NvBufSurfTransformGetSessionParams`, after
   another thread has set its own.
@@ -847,9 +853,12 @@ Milestone 1b:
 
 Milestone 2, done on its branch: the library's limited exports and the symbol
 test over its consumers; the counts of descriptor copies and of pool discards;
-completion shown on a stream of its own; sessions on two threads; the
-manifest naming every definition and patch, with a test of the check; the
-notice in each patched copy; the re-pin steps, the NOTICE audit among them.
+completion shown without a waiting read, for the transform and the copy;
+session parameters per thread, through the getter; the surface suite's
+observations asserted where a first-party caller depends on them; the
+manifest naming every definition, patch and the notice, with the build
+applying the patches from it and a test of both; the re-pin steps, the NOTICE
+audit among them.
 
 Milestone 2, still owed:
 

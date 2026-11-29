@@ -311,13 +311,22 @@ sources and 48 headers, 32 of them the SDK's public ones. That is 22,364
 lines, all Apache-2.0. The first PR brings the 43 that the metadata library,
 the glue and the helpers need; the mux and demux bring theirs. With them go
 NVIDIA's licence file and a manifest: the upstream repository, the commit, a
-SHA-256 for every file, and every compile definition and patch the build
-applies to a copy, each patch with its hash. A script copies the files from a
-checkout at that commit; a test checks the tree against the manifest without
-one, rejects a file the manifest does not list, checks each file's licence
-line, and holds the build file to the manifest's definitions and patches, no
-more and no fewer. A second test breaks a small pin eleven ways and expects
-the check to name each.
+SHA-256 for every file, and everything the build changes on a copy: each
+compile definition, each patch with its hash and what it applies to, and the
+notice a changed copy carries. A script copies the files from a checkout at
+that commit; a test checks the tree against the manifest without one, rejects
+a file the manifest does not list, and checks each file's licence line.
+
+The build has no patch list of its own. One step runs the same script, which
+copies the pinned mux, reads the patches from the manifest, applies each with
+no fuzz and only if it has the recorded hash, and marks the copies it
+changed. So the build cannot apply a patch the manifest does not name.
+Definitions cannot be driven that way, because one of them has to reach every
+target that includes the headers. For those the check reads the build file,
+as syntax and not as text: a definition is written only in a named list, and
+a definition flag anywhere else, a patch named inside a command, or a loaded
+macro fails the check. A second test breaks a small pin 23 ways and the apply
+step six ways and expects each to be named.
 
 They are copied, not fetched at build time. A cold build of this repository
 already needs the network, so that is not the reason. The reasons are that the
@@ -349,10 +358,11 @@ met:
   no notice.
 - A changed file says so. No file in the tree is changed; each patch states
   at its head what it changes and why; and a copy the build has patched
-  carries a notice in its first line, written by the same build step on the
-  line that opens the file's licence comment, so that no line number moves. A
-  file that opens differently fails the build. The NVIDIA recipe gains the
-  same step with the shared mux macro, under that PR's hash gate.
+  carries a notice in its first line. The notice's text is in the manifest,
+  and the step that applies the patches writes it on the line that opens the
+  file's licence comment, so that no line number moves. A file whose first
+  line is anything but the comment's start fails the build. The NVIDIA recipe
+  gains the same step with the shared mux macro, under that PR's hash gate.
 - Each package carries a notice for what it contains. The AMD package names
   the repository, the commit, the files compiled, and the patches and
   definitions applied. The NVIDIA package names the installed SDK's version,
@@ -1469,4 +1479,28 @@ changes to the text, all applied:
 - **The manifest** names every definition and patch the build applies, and
   the check holds the build file to it.
 - **Numbers** that had drifted from the generated reports are corrected.
+
+The four reviewers who had asked for changes then checked them. None reopened
+the design. Two found defects in the milestone-2 code and its tests, all
+fixed on that branch before it is proposed:
+
+- The AMD `NvBufSurfaceCopy` returned before a device-to-device copy had run.
+  It waits now, and a build without the wait fails the suite 20 times in 20
+  on both ROCm releases.
+- The completion case read its result back on the default stream, which waits
+  for other streams and so could hide an SDK that used one of its own. It now
+  asks the named stream whether it is idle and reads through a stream that
+  waits for nothing. NVIDIA's binaries pass it, for the transform and for the
+  copy, on x86-64 and on the Jetson.
+- Four observations the suite printed are asserted: what the pool does with a
+  shared buffer, that refused session parameters leave a thread's own, and
+  what a copy does with a partial count and with surfaces of different sizes.
+- The manifest check read the build file as text, and missed a flag in single
+  quotes and a patch whose invocation had been deleted. The build now applies
+  the patches from the manifest itself, and the check reads the file as
+  syntax.
+- The notice guard accepted a first line that was not the comment's start;
+  the notice was not in the manifest; four patches had no head.
+- The check for a second base library belongs where plugins are loaded, not
+  after `gst_init`.
 
