@@ -8,6 +8,30 @@ cc_library(
     deps = ["@gstreamer"],
 )
 
+# Selection is CPU-only and builds for every backend, so the launch contract is
+# tested wherever GStreamer is installed.
+cc_library(
+    name = "va_runtime",
+    srcs = ["VaRuntime.cpp"],
+    hdrs = ["VaRuntime.h"],
+    include_prefix = "hstream/src/libs/gpu/vaapi",
+    deps = ["@gstreamer", "@com_google_absl//absl/status", "@com_google_absl//absl/status:statusor"],
+)
+
+cc_test(
+    name = "va_runtime_test",
+    size = "small",
+    srcs = ["VaRuntimeTest.cpp"],
+    deps = [":va_runtime"],
+)
+
+cc_test(
+    name = "va_runtime_exec_test",
+    size = "small",
+    srcs = ["VaRuntimeExecTest.cpp"],
+    deps = [":va_runtime", "@gstreamer"],
+)
+
 cc_library(
     name = "va_stereo_video",
     srcs = ["VaStereoVideo.cpp"],

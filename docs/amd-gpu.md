@@ -259,6 +259,27 @@ scripts/build_amd_gstreamer.sh /tmp/hstream-private-gstva 8
   make test-amd-video
 ```
 
+`hstream-cli` selects this runtime itself; it needs no launcher.
+`gpu/vaapi/VaRuntime` looks first at `HSTREAM_AMD_VA_RUNTIME`, then for the
+highest `gstva-<release>-r<N>` under `${XDG_CACHE_HOME:-$HOME/.cache}/hstream`
+that was built for the running GStreamer core. That is where
+`make private-amd-gstreamer` puts it. The CLI puts the runtime first on
+`LD_LIBRARY_PATH` and `GST_PLUGIN_PATH_1_0` and re-executes once, because the
+dynamic loader and the plugin registry read both before `main()` runs. A caller
+that already launched through `run` is left alone.
+
+An explicit prefix that is unusable fails startup with exit code 78; it never
+falls back to the cache or the system. A cached runtime built for another
+GStreamer core, for example after a distribution upgrade, is skipped and named.
+With no private runtime the CLI says so on stderr and uses the installed plugin.
+On Ubuntu 26.04 that plugin offers only tiled DMA-BUF layouts, so the readers
+fail with `Cannot link VA video reader`.
+
+The desktop does not use VA in its own process and passes its environment to
+the CLI, so it needs no launcher either. The `run` script remains for programs
+that cannot re-execute themselves: the Bazel hardware tests still take the
+runtime through `--test_env`.
+
 The reader hardware test checks exact timestamps, EOS, seeking after EOS,
 queued-frame flushing, chapter changes, cancellation, failed-transition
 retirement, and retained pixels after reader destruction. Sixteen seeks and
@@ -835,8 +856,10 @@ Use `RENDER` for a GL preview, optionally with `--render-window-id=XID` and
 `--options=video_out.output_video_path=/path/to/new.mp4` selects an explicit
 Program filename. Sink names may be comma-separated. Rendering needs an available
 display; a headless host
-can still run FAKE/ENCODE_FILE. Private runtime launchers remain required on the
-qualified host; package discovery and installation are pending.
+can still run FAKE/ENCODE_FILE. The CLI selects the private VA runtime itself, as
+described under VA-API video interoperability. The private MIGraphX core still
+needs its launcher where graphics and inference share a process; package
+discovery and installation are pending.
 
 `ProgramFileOutput` holds an unnamed file on the destination filesystem. Only
 after every sink reports EOS does it flush the file and create the final name
@@ -1129,7 +1152,8 @@ threshold. CUDA builds retain their existing query and optional dialogs.
 Camera Experiments and Highlights still own NVIDIA-only video pipelines. Their
 buttons are disabled with an explanation in the ROCm build; no placeholder video
 backend is substituted. The AMD desktop launcher requires the matching CLI and
-preserves the caller's private VA/MIGraphX runtime paths. It does not stage
+preserves the caller's VA/MIGraphX search paths; the CLI then selects the private
+VA runtime itself. It does not stage
 DeepStream plugins/libraries and uses a separate GStreamer registry. Installed
 runtime packaging remains pending.
 
