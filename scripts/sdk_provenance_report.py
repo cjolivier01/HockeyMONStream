@@ -4,14 +4,14 @@
 The repository marks some files `LicenseRef-NvidiaProprietary`. That tag was
 applied by hand and does not say where a file's code came from: tagged files
 contain code written here, and untagged files contain code from the samples.
-This script measures kinship, so the owner can decide from data.
+This script measures overlap, so the owner can decide from data.
 
 It compares token sequences, not lines. Each file is reduced to its code
 tokens, with comments removed and string contents emptied, and then to every
-run of ten consecutive tokens. A file's kinship with an SDK file is the share
+run of ten consecutive tokens. A file's overlap with an SDK file is the share
 of its runs that also occur in that SDK file. Reformatting does not change a
 token run, and a renamed identifier breaks only the runs that contain it, so
-a file that was reformatted and renamed still shows where it came from.
+a file that was reformatted and renamed still shows its overlap.
 
 What the numbers mean:
 
@@ -57,7 +57,7 @@ NOISE = re.compile(
     re.S | re.X,
 )
 TOKEN = re.compile(r"[A-Za-z_]\w*|\d[\w.]*|\S")
-# Files that must show kinship if the measure works: each carries NVIDIA's
+# Files that must show overlap if the measure works: each carries NVIDIA's
 # notice, or keeps an SDK sample's own header.
 KNOWN_DESCENDANTS = (
     "src/gst-plugins/gst-fieldmask/gstdsfieldmask.cpp",
@@ -203,7 +203,7 @@ def main():
         "share, or absence from this table, shows only that this measure found",
         "little: it is not a clearance. The last column is what the SDK",
         "file states today, which may not be what it stated when code was taken from",
-        "it. The run was refused unless it saw kinship for "
+        "it. The run was refused unless it saw overlap for "
         + ", ".join(f"`{pathlib.PurePosixPath(name).name}`" for name in KNOWN_DESCENDANTS)
         + ", which are known descendants.",
         "",

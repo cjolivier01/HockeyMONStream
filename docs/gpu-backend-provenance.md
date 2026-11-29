@@ -24,7 +24,7 @@ are the same: runs are compared as sets, with string contents emptied. A low
 share, or absence from this table, shows only that this measure found
 little: it is not a clearance. The last column is what the SDK
 file states today, which may not be what it stated when code was taken from
-it. The run was refused unless it saw kinship for `gstdsfieldmask.cpp`, `customlib_impl.cpp`, `deepstream_config.h`, which are known descendants.
+it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customlib_impl.cpp`, `deepstream_config.h`, which are known descendants.
 
 | File | Our notice | Lines | Closest SDK file | Of ours | Of theirs | Any SDK file | That file's licence today |
 | --- | --- | ---: | --- | ---: | ---: | ---: | --- |
