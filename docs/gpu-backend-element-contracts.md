@@ -59,40 +59,56 @@ What `tee` shares:
   passthrough, and videoprep's in-place path. The field mask also removes
   objects there.
 
-What is serialized, and what is not:
+What is serialized, and what is not. The batch has one recursive lock, and
+the SDK's functions take it for less than their names suggest:
 
-- Shared: each batch has one recursive lock. The API's own operations take it
-  themselves: acquiring an entry from a pool, adding it, removing it, and
-  copying or releasing an entry (`nvdsmeta_pool.c`, `nvdsmeta_copy.c`). Of the
-  38 such calls in portable code, 35 hold no lock of their own and depend on
-  this.
-- Shared: a deep copy holds the source batch's lock for each list it copies.
-- Shared: a caller may also hold the lock across a sequence, as the stitcher
-  does. It is recursive.
-- Shared: nothing else is serialized. Walking a list, reading a payload and
-  replacing one are the caller's, and first-party readers do them without the
-  lock: `FindFrameResult` and `ShareFrameResult` walk `frame_user_meta_list`
-  (`FrameMeta.cpp:148`, `:194`). A reader that walks a list while another
-  thread adds to it is a race on both backends.
-- What keeps the graph correct is therefore order, not the lock. An element
-  that writes metadata a branch reads sits upstream of that branch's tee, as
-  the application places analytics before play tracking and cropping
+- Shared: acquiring an entry from a pool is serialized. The whole operation is
+  inside the lock (`nvdsmeta_pool.c:464-495`), so threads may acquire at once.
+- Shared: adding to a parent is not. The function reads the parent's list head
+  before the lock, links the entry inside it, and stores the new head and the
+  count after it (`nvdsmeta.c:183-198`, `nvdsmeta_pool.c:521-535`). Objects
+  are prepended, so every add changes the head, and two threads that add to
+  one frame at once can lose an entry.
+- Shared: removing is not either. The release function runs before the lock is
+  taken, and the head is stored after it is released
+  (`nvdsmeta_pool.c:538-565`).
+- Shared: a deep copy locks while it copies one entry's fields. It walks the
+  source lists, and calls user copy functions, without the lock
+  (`nvdsmeta_copy.c`).
+- Shared: a caller that needs a sequence to be atomic holds the lock across
+  it, as the stitcher does. It is recursive. Every thread that can conflict
+  has to do the same for that to help.
+- Shared: walking a list, reading a payload and replacing one are the
+  caller's, and first-party readers do them without the lock:
+  `FindFrameResult` and `ShareFrameResult` walk `frame_user_meta_list`
+  (`FrameMeta.cpp:148`, `:194`).
+- What keeps the graph correct is therefore order, not the lock. Of the 38
+  add, remove and acquire calls in portable code, 35 hold no lock; they are
+  correct because no other thread touches the same parent at that moment. An
+  element that writes metadata a branch reads sits upstream of that branch's
+  tee, as the application places analytics before play tracking and cropping
   (`deepstream_app.cpp:1787`); or it writes entries that branch does not
   read. The AMD graph keeps the NVIDIA graph's order.
-- The suite tests concurrent adds, removes and copies through the API. It does
-  not test an unlocked walk against a writer, which is safe on neither
-  backend.
+- The suite tests what holds: concurrent acquisition, and concurrent adds by
+  threads that each hold the lock across the call. It does not test bare
+  concurrent adds, removes or copies, which are safe on neither backend.
 
-Object parents:
+Order within a frame, and object parents:
 
+- Shared: frames are appended to a batch and keep the order they were added
+  in. Objects are prepended to a frame, so its object list is in reverse order
+  of adding, and a deep copy reverses it again.
 - Shared: within one buffer, an object's `parent` set by the detector stays
   valid until the object or its parent is removed.
 - Shared: removing an object does not clear the `parent` of objects that point
   to it (`nvds_remove_meta_from_parent`). `TiledInference.cpp` reads the
   parent's rectangle, clears the pointer, and only then removes the parents.
-- Shared: after a deep copy, `parent` points to the copy of the parent in the
-  same batch, or is null when the parent was not copied. It never points into
-  the source batch (`nvdsmeta_copy.c:127-141`).
+- Shared: a deep copy never leaves `parent` pointing into the source batch. It
+  carries a parent only when that parent comes earlier in the same frame's
+  object list, which means it was added later; otherwise `parent` is null
+  (`nvdsmeta_copy.c:120-142`). A parent added before its child, as a detector
+  adds them, is therefore not carried. Code that needs a parent reads it
+  before the buffer can be copied, as the tile merge does.
 
 Pools:
 
@@ -100,13 +116,20 @@ Pools:
   transfers ownership to the batch. An entry that is never attached is
   reclaimed with the batch.
 - Shared: metadata pools grow on demand (`increase_pool_size`). Acquisition
-  does not fail for lack of entries.
+  does not fail for lack of entries, with one exception: a pool created empty
+  never grows, and acquiring from it dereferences null. A copy sizes its pools
+  from the source's `max_frames_in_batch`, which `nvds_create_batch_meta`
+  leaves at zero, so code that creates a batch sets it. `PreviewOverlayMetaTest`
+  already does.
 
-Registry:
+Process-wide state:
 
 - Shared: `nvds_get_user_meta_type(name)` returns one value per name for the
-  whole process, whichever plugin asks first. On AMD this is why the base
-  library is one shared library.
+  whole process, whichever plugin asks first. It is GLib's quark table.
+- Shared: the `GstMeta` that carries batch metadata is registered once, under
+  one type name and one quark, and the helpers register their enum types by
+  name. A second copy of that code in one process gets no type and a zero
+  quark. On AMD this is why the base library is one shared library.
 
 Application payloads:
 
@@ -131,16 +154,17 @@ Input metadata on a batched frame:
   there, and the stitcher checks it against `frame_num` and `source_id`
   (`stitcher.cpp:553-559`). The reader is unchanged.
 - AMD-only: the converter at the decode position carries its input buffer's
-  metadata to its output, so the sequence metadata reaches the mux. The case
+  sequence metadata to its output, so that it reaches the mux. The case
   releases the original input buffers before the stitcher reads.
 
 ## 2. Surfaces and pools
 
 This section is written here on AMD: `NvBufSurfaceCreate`, `Destroy` and
 `Copy`, `NvBufSurfTransform` and its session call, and
-`gst_nvds_buffer_pool_new` with its allocator. Where a shared statement is
-about SDK behaviour, it was checked in DeepStream 9.2's `libnvbufsurface.so`
-and `libnvdsbufferpool.so`.
+`gst_nvds_buffer_pool_new` with its allocator. NVIDIA publishes none of it, so
+a shared statement here rests on the suite alone: the same test runs against
+DeepStream 9.2's own libraries and prints what they do, and the AMD
+implementation is held to that.
 
 Descriptor:
 
@@ -151,33 +175,68 @@ Descriptor:
   descriptor-keyed map depend on it.
 - Shared: a batch is N entries that may differ in width and height.
   Mixed-resolution stereo pairs depend on this.
+- Shared: all planes of an entry lie in one allocation, plane p at `dataPtr`
+  plus `planeParams.offset[p]`. The first plane starts the entry, and `pitch`
+  equals `planeParams.pitch[0]`. Packed-format users take `dataPtr` and
+  `pitch`; the rink map takes the plane fields for the same formats.
 - Shared: a consumer takes pitch, plane offsets and plane sizes from each
   entry, not from its format.
-- Shared: an entry's colour format carries matrix and range where the SDK's
-  enumerators do. The converter sets it and consumers read it there.
-- AMD-only: pitch is a multiple of four bytes, and each entry is its own
-  device allocation.
+- Shared: the layout is the SDK's. The rows of the first plane are padded to
+  512 bytes. Interleaved chroma has the first plane's pitch, and each plane of
+  planar chroma has half of it. Planes follow one another with no gap. The
+  suite checks 60 recorded layouts, six formats at ten sizes.
+- Shared: each entry is its own device allocation, and `isContiguous` is
+  false.
+- Shared: a consumer writes the descriptor it maps, though it maps for
+  reading: `numFilled`, and the stitcher the logical size of its canvas. So a
+  read map returns the memory's own descriptor, and the allocator frees by
+  what it allocated, not by what the descriptor says now. The pool does not
+  reset a descriptor when a buffer returns; `numFilled` comes back as it was
+  left.
+- Shared: the functions work from the public fields of descriptors they did
+  not create: one built on the stack, the mux's, and the demux's, which points
+  into its batch's list.
 
-Memory types on AMD:
+Memory types:
 
-| Type | Meaning |
-| --- | --- |
-| `NVBUF_MEM_DEFAULT`, `NVBUF_MEM_CUDA_DEVICE` | HIP device memory. `dataPtr` is a device pointer |
-| `NVBUF_MEM_CUDA_PINNED` | Page-locked host memory |
-| `NVBUF_MEM_SYSTEM` | Host memory |
-| Every other type | `NvBufSurfaceCreate` fails. Unified memory, surface arrays and handles have no AMD meaning |
+- Shared: a surface asked for as `NVBUF_MEM_DEFAULT` or
+  `NVBUF_MEM_CUDA_DEVICE` is device memory and reports
+  `NVBUF_MEM_CUDA_DEVICE`. Two consumers require exactly that value, and the
+  mux copies it into every batch.
+- AMD-only: every other type is refused, by `NvBufSurfaceCreate` and by the
+  pool's configuration, with a message that names it. No first-party caller
+  asks for one: unified memory is only ever accepted on an incoming surface,
+  and pinned is requested once, by the tagged sink bin, of the SDK's
+  converter. The stitcher and the cropper hand `dataPtr` to a kernel without
+  looking at the type, so a host pointer there would be a fault.
 
-Create, destroy, copy:
+Create, destroy, copy, transform:
 
-- Shared: `NvBufSurfaceCreate` fills the entry fields above for every entry of
-  the batch. The suite records what the SDK leaves in `numFilled`, and AMD
-  matches it.
-- Shared: `NvBufSurfaceCopy` copies pixels entry by entry between two surfaces
-  of equal layout. Its three callers in portable code use it that way.
-- AMD-only: `NvBufSurfaceCopy` and `NvBufSurfTransform` return after the HIP
-  work has completed, or take the stream the session names and leave it to the
-  caller, as the session parameters say. Which, per caller, is recorded with
-  the case.
+- Shared: `NvBufSurfaceCreate` fills the fields above for every entry of the
+  batch and leaves `numFilled` at zero. Consumers set it.
+- Shared: `NvBufSurfaceCopy` copies every entry of the batch, whatever
+  `numFilled` says, and leaves the target's `numFilled` alone. It refuses two
+  surfaces whose entries differ in size.
+- Shared: the pool sets each entry's colour format, from the caps' format and
+  colorimetry together. No converter writes it on pool memory, and plugins
+  test the exact enumerator on pool outputs: the stitcher on its own, the
+  cropper for input equal to output. The suite records the SDK's choice for
+  37 combinations, and AMD makes the same one for each that it takes: among
+  them, packed 10-bit RGB is named 709 whatever the caps say, 8-bit YUV tells
+  709 and full range apart and nothing else, and 10-bit YUV tells 709 from
+  2020 and ignores range.
+- Shared: `NvBufSurfaceCopy` and `NvBufSurfTransform` return after their work
+  is complete. The backend class the in-graph converter is modelled on names a
+  stream, calls the transform, never waits on that stream and pushes the
+  output; NVIDIA's own elements do the same; and deferred completion is a
+  different call. So a stream named in the session is where the work is
+  issued, and the function waits on it before returning.
+- Shared: session parameters belong to the calling thread. `Default` and `GPU`
+  both mean the GPU; `VIC` is refused.
+- Shared: the transform writes nothing outside the destination rectangle.
+- AMD-only: the transform implements what its callers use and refuses the
+  rest by returning `Unsupported`: the milestone that needs a flip, a format
+  change or another filter adds it.
 
 Two kinds of memory carry a descriptor, and they are not interchangeable:
 
@@ -192,17 +251,20 @@ Two kinds of memory carry a descriptor, and they are not interchangeable:
   map, unmap and share only, and the AMD one does the same. AMD counts these
   copies, and steady-state playback must show none.
 - A hazard, not a dependency: copying a borrowed wrapper also copies only the
-  descriptor. No first-party consumer copies one.
+  descriptor. No first-party consumer copies one. The same happens without a
+  copy being asked for: a write map of a read-only wrapper, or of memory two
+  buffers share, makes GStreamer swap in a copy of the descriptor and drop the
+  owner's keep-alive. No first-party code does that today.
 
 Pools. Every pool is a `GstBufferPool` with a maximum, and nothing on the video
 path allocates device memory per frame. Each pool and what bounds it:
 
 | Pool | Bounded by | Today |
 | --- | --- | --- |
-| VA surfaces out of each reader's `vapostproc` | The reader's `appsink` allocation reply, from `VaVideoReaderConfig` | Unbounded: the reply carries `GstVideoMeta` and no pool entry. AMD keys exist at `configs/baseline.yaml:181-182`. The bound must cover source taps and a flush |
-| Converter output | `output-buffers` | Default 4 compiled into the element; moves to the baseline |
-| Converter in front of videoprep | `pre-converter-output-buffers` | From the memory profile |
-| videoprep output | `num-output-buffers` plus `output-pool-extra-buffers` | The first lives in the tagged structural YAML and needs a first-party home; the second is in the baseline |
+| VA surfaces out of each reader's `vapostproc` | The reader's `appsink` allocation reply, from `VaVideoReaderConfig` | Unbounded: the reply carries `GstVideoMeta` and no pool entry. AMD keys exist at `configs/baseline.yaml:181-182`. The bound must cover source taps, a flush, and the frame the converter holds while it waits for an output buffer |
+| Converter output, in the graph | `output-buffers` | Default 4 compiled into the element; moves to the baseline |
+| Converter output, at the decode position | `pre-converter-output-buffers`, as NVIDIA bounds its source-position converter | From the memory profile, where it is 1. The mux takes up to three buffers from a camera before it blocks, so the converter's pool is the bound in front of it, not the mux's queue |
+| videoprep output | `num-output-buffers` plus `output-pool-extra-buffers` | The first lives in the tagged structural YAML and gets a first-party home at milestone 5; the second is in the baseline. The cropper and the play tracker also keep a compiled extra of four |
 | VA output surfaces at sinks | `VaOutputPool`'s configured size | In the baseline under `runtime.amd` |
 
 Sharing and retention:
@@ -234,6 +296,12 @@ Acquisition:
   when shutdown begins. In the last two cases the caller gets a flushing
   result and drops its work. `CustomAlgorithmBase::AcquireOutputBuffer` does
   this today.
+- Shared: a caller that asks not to wait gets `GST_FLOW_EOS` from an exhausted
+  pool. videoprep reads that as "exhausted" (`CustomAlgorithmBase.cpp:672-691`).
+- Shared: the pool's configuration is caps, a minimum that may be below the
+  maximum, and `memtype`, `gpu-id` and `batch-size`. The converter also sets
+  `bl-output`, `contiguous-alloc` and `clear-chroma`, which the AMD pool
+  accepts and ignores.
 
 ## 3. Lifecycles
 
@@ -253,9 +321,12 @@ outputs are committed only after that. Teardown follows.
 
 **Seek** quiesces and keeps. Flush-start drops work in flight and wakes every
 waiter. Work of the old generation completes before its buffers are released.
-Workers stay alive, pools stay allocated, and compiled models and stitch
-allocations are kept. Flush-stop resets what section 5 lists. videoprep already
-behaves this way: it drops stale work by generation and keeps its worker.
+In the elements that stay, which is everything downstream of the mux, workers
+stay alive, pools stay allocated, and compiled models and stitch allocations
+are kept. The chain in front of the mux is replaced, converter included, and
+takes its worker and pool with it. Flush-stop resets what section 5 lists.
+videoprep already behaves this way: it drops stale work by generation and
+keeps its worker.
 
 **Abort** cancels. Waiters are woken, workers are joined, GPU work completes,
 references are dropped and pools deactivate. Deactivation does not wait for a
@@ -375,9 +446,12 @@ successfully:
 How, on both backends: the mux and the elements in front of it are replaced,
 and the application sends flush-stop and the tracker's pad-deleted and
 pad-added events to the downstream peers itself, as the NVIDIA application
-does (`PipelineApp.cpp:10199-10217`). The SDK's mux is never flushed today,
-and this keeps it that way. On AMD the readers inside `VaStereoVideo` seek in
-place; what is replaced is the `appsrc`, converter and mux chain.
+does on its source-only seek path (`PipelineApp.cpp:10084`, `:10199-10217`).
+The SDK's mux is never flushed today, and this keeps it that way. On AMD the
+readers inside `VaStereoVideo` seek in place; what is replaced is the
+`appsrc`, converter and mux chain. NVIDIA also has a fallback that rebuilds
+the whole graph (`PipelineApp.cpp:10257`); AMD's equivalent is to stop with an
+error, as the next paragraph says, until a feature needs more.
 
 A failed seek leaves the graph stopped with an error. It never resumes on old
 sources. `VaVideoReader::Cancel()` is permanent today, so a seek cannot
@@ -409,9 +483,10 @@ What is shared and what is new:
 - The decode-position mode is new element code: pad templates, caps handling
   and pools are NVMM-or-raw today.
 - The in-graph mode calls `NvBufSurfTransform`, which is written here on AMD.
-- The library conversion writes into a surface it is given. It creates no VA
-  display and no pool. Section 8 says who calls it and why it is not an
-  element.
+- The library conversion writes into a surface it is given, and scales as it
+  converts, so the 4K and mobile branches need no intermediate frame. It
+  creates no VA display and no pool. Section 8 says who calls it and why it is
+  not an element.
 
 Both element modes on AMD:
 
@@ -422,7 +497,12 @@ Both element modes on AMD:
   the surface's colour format and the caps values that are right for the
   output format: an RGB output does not inherit a YUV matrix. A conversion
   whose input colorimetry is unknown fails negotiation.
-- Carry the input buffer's metadata to the output.
+- Carry the batch and sequence metadata of the input buffer to the output, and
+  nothing else, as the element's `transform_meta` does today
+  (`gstdsxvideoconvert.cpp:954-957`). The mux copies whatever `GstMeta` its
+  input carries into the frame's metadata, and every later copy copies it
+  again, so a `GstParentBufferMeta` let through here would pin a VA surface
+  for as long as any copy of the batch's metadata lives.
 - Accept, on the sink, every format and size the main graph produces, because
   inactive preview branches still forward caps queries.
 
@@ -446,8 +526,17 @@ Pads and stream:
   not be contiguous. `batch-size` is a property.
 - Shared: its own stream on the source pad: stream-start, caps and segment
   before the first batch, and a plain EOS after every input has ended.
-- Shared: stopping and starting again repeats that sequence, with `frame_num`
-  restarting at zero.
+- Shared: stopping and starting again repeats that sequence. `frame_num`
+  restarts at zero only when `frame-num-reset-on-eos` is set. The tests set
+  it; the application sets it to false and gets a `frame_num` of zero at a
+  seek from a new mux instead.
+- Shared: the first input to negotiate gives the mux its source caps: format,
+  size, frame rate and `batch-size`, without colorimetry. Later inputs are not
+  compared. That frame rate is the step of the mux's own timestamps.
+- Shared: an input buffer is one memory whose read map is the descriptor, with
+  `numFilled` of at least one, no batch metadata of its own, and a valid PTS,
+  which becomes `buf_pts`. The mux raises a fatal error on an input with
+  nothing filled.
 
 Batching:
 
@@ -468,8 +557,16 @@ Output:
 - Shared: the mux's caps do not carry colorimetry. Consumers read it from each
   entry's colour format.
 
-The surface descriptor carries `batchSize`, the configured size, which the
-stitcher requires to be even, and `numFilled`. Per-frame fields, all shared:
+The surface descriptor carries `numFilled` and `batchSize`. `batchSize` is the
+number of inputs that have not ended, whatever `batch-size` says
+(`nvstreammux_batch.cpp:307-328`). The stitcher requires it to be even.
+`max_frames_in_batch` in the metadata is the larger of the two.
+
+The batch buffer's own timestamp is the mux's, not an input's: a counter that
+steps by the frame duration, truncated, from an offset taken when the second
+input's first buffer arrives. It carries no duration. Whatever needs a frame's
+time takes `buf_pts` from the frame's metadata, which the stitcher keeps.
+Per-frame fields, all shared:
 
 | Field | Value |
 | --- | --- |
@@ -477,7 +574,7 @@ stitcher requires to be even, and `numFilled`. Per-frame fields, all shared:
 | `batch_id` | The entry's position in the surface |
 | `frame_num` | Per-pad count from zero |
 | `buf_pts` | The input buffer's PTS |
-| `ntp_timestamp` | System time at batching. The NVIDIA application sets `attach-sys-ts` by default and telemetry stores the value |
+| `ntp_timestamp` | System time when the input buffer reached the mux, not when the batch left it (`gstnvstreammux.cpp:354`). The NVIDIA application sets `attach-sys-ts` by default and telemetry stores the value |
 | `source_frame_width`, `source_frame_height` | The input's size |
 | `num_surfaces_per_frame` | 1. The stitcher rejects anything else |
 
@@ -487,11 +584,11 @@ Events first-party code consumes, and who sends each:
 
 | Event | Sent by | Consumer |
 | --- | --- | --- |
-| Pad-added, when a sink pad is requested | The mux | The stitcher and the videoprep base |
+| Pad-added, after that input's stream-start and before its first buffer | The mux | The stitcher and the videoprep base |
 | Stream-start, when that input's own arrives | The mux | The stitcher |
 | Stream-EOS, when an input ends | The mux | The stitcher and the videoprep base |
 | Pad-deleted, when a pad is released | The mux | The videoprep base |
-| Stream-reset | The mux | The stitcher |
+| Stream-reset | The mux, re-emitting one it receives. The NVIDIA source bin sends it on a reconnect; recorded playback never produces one | The stitcher |
 | Flush-stop, and the tracker's pad-deleted and pad-added at seek | The application, on both backends | The play tracker, which reads `hstream-preserve-playtracker`; the tracker |
 
 Queries: batch size and number of streams.
@@ -506,16 +603,32 @@ Today's AMD sinks are separate pipelines behind an `appsrc`, in
 AAC into MP4, mux EOS, and the GL preview. They are qualified and stay. What
 connects the streaming graph to one is a bridge, and this is its contract.
 
+The end of a branch:
+
+- Each output branch of the graph ends in a first-party sink element that
+  hands one buffer to the bridge and keeps nothing. It is not `appsink`.
+  `appsink` keeps a reference to the last sample it handed out until the next
+  one arrives, and the low-memory profile gives the stitcher and the cropper a
+  pool of exactly one buffer: the cropper would wait for a buffer the sink
+  releases only when the cropper's next frame arrives. Nor does a flush wake a
+  pull on `appsink`.
+- The handoff is one slot. The streaming thread waits in the sink until the
+  bridge has taken the buffer, which is the branch's backpressure. A flush, a
+  state change and the bridge's own wake all end either side's wait.
+- Events arrive in order with buffers. The bridge sees flush-stop there, and
+  that is the boundary between seek generations.
+- The sink does not synchronise to the clock. Pacing is the VA sink's.
+
 Threads and ownership:
 
-- Each output branch of the graph ends in an `appsink` that receives one-entry
-  surfaces on HIP. It keeps no last sample and holds at most one buffer.
 - A bridge owns one `VaProgramSink` and one thread. Every sink operation
   except `Cancel` happens on that thread: `Acquire`, `Push`, `PushAudio`,
-  `SetPaused`, `ResetTimeline`, `Finish` and destruction. The sink requires
-  exactly that (`VaProgramSink.h:41-44`).
-- The bridge pulls from the `appsink` on its own thread. No streaming thread
-  calls the sink.
+  `SetPaused`, `SetAudioMuted`, `SetWindow`, `SetPreviewVisible`,
+  `PreviewReady`, `ResetTimeline`, `Finish` and destruction. The sink
+  requires exactly that (`VaProgramSink.h:41-44`). Those that are not a
+  frame's submission run between submissions, which is the same wait as a
+  seek's below.
+- No streaming thread calls the VA sink.
 
 The VA pool:
 
@@ -525,10 +638,16 @@ The VA pool:
 - That is why HIP to VA is a library call and not an element: an element would
   need the sink's pool and would call it from a streaming thread.
 - The pool's bound therefore covers everything from the conversion onward, as
-  it does today. Upstream of the `appsink` the bound is the graph's HIP pools.
+  it does today. Upstream of the handoff the bound is the graph's HIP pools.
 - The acquired surface is exclusively owned, so `Push` gets the writable
-  buffer it requires. The bridge takes the buffer out of the sample and drops
-  the sample before converting; the HIP input is only read.
+  buffer it requires. The HIP input is only read.
+
+Time:
+
+- A frame's time is its `buf_pts`, from the frame metadata the stitcher keeps,
+  and its duration comes from the pair clock's rate. The batch buffer's own
+  PTS is the mux's counter and has no duration, and `Push` retires the sink on
+  a missing duration or a time that does not increase.
 
 Audio against video:
 
@@ -538,17 +657,41 @@ Audio against video:
   that interleaving and keep their sizes.
 - At a graceful stop it supplies audio up to the end of the last video frame,
   then calls `Finish`.
+- Today one loop reads audio once and pushes it to every output. With a bridge
+  for each sink, either each bridge has its reader or one bridge serves all
+  sinks. Milestone 7 chooses.
 
 Pause, seek and abort:
 
 - A pause is acknowledged only when the bridge is between submissions.
-- At a seek, flush-start puts the `appsink` in flushing, which wakes a pull.
-  The bridge calls `ResetTimeline` on its own thread and resumes after
-  flush-stop. Only preview and discard outputs can seek; seeking is refused
-  while encoding, as today.
-- Each buffer belongs to a seek generation, which the bridge takes from the
-  flush-stop it last saw. It drops a buffer of an older one.
-- `Cancel` is permanent, so it is used for abort only.
+- Only preview and discard outputs can seek; seeking is refused while
+  encoding, as today.
+- At a seek the application interrupts each bridge and waits for its
+  acknowledgement before it lets the new generation in. Today's CLI needs
+  none of this, because it services commands between frame submissions.
+- The interruption has to reach the bridge wherever it is. Waiting for a
+  buffer, it is woken through the handoff. `Acquire` and `PushAudio` wait on
+  the sink's own pool and queues and see no flush in the graph, so the sink
+  gains a wake that is not permanent and makes them return. `Cancel` cannot
+  serve: it is permanent. Without a wake those waits run to their deadline,
+  which retires the sink.
+- Once woken, the bridge drops what it holds, calls `ResetTimeline` on its own
+  thread, which clears the wake, and acknowledges.
+- A buffer's generation is the one that was current when the bridge took it,
+  recorded before any work on it. The bridge checks it again before `Push`
+  and drops the buffer if a seek has begun since. A buffer never acquires a
+  newer generation by waiting.
+- `Cancel` is for abort only.
+
+Graceful stop:
+
+- The graph is PLAYING first. In PAUSED the last frame would be held as
+  preroll with EOS behind it.
+- An output is finished when its bridge returns from `Finish`, not when the
+  bus reports EOS, which a sink can post before the last buffer has been
+  converted.
+- The graph goes to NULL only after every bridge has returned. Outputs are
+  committed after that.
 
 Other statements:
 
@@ -556,10 +699,13 @@ Other statements:
   chapter clock.
 - The streaming application keeps the `HSTREAM_AMD_FRAME` record. Both gate
   tests match it.
-- A graceful stop drains the graph to each `appsink`, then finishes each sink,
-  then commits outputs.
 
-Moving encoders into the graph is not needed for parity and is not planned.
+Cases beyond those above: a producer pool of one buffer, where the second
+frame must arrive; and a seek while the bridge waits, in each of its three
+waits.
+
+An encoder inside the AMD graph is not needed through cutover. The browser
+preview at milestone 11 is the first that is.
 
 ## 9. Inference and tracking elements
 
@@ -624,10 +770,112 @@ A host with both SDKs must not run NVIDIA code in an AMD pipeline unnoticed.
 | Source contract | Section 5 | AMD |
 | Converter conformance | Section 6 | AMD for the decode-position mode and the library conversion; both for surface to surface |
 | Mux and demux | Section 7: the repository's existing tests | Both |
-| Sink bridge | Section 8 | AMD |
+| Sink bridge | Section 8, with a producer pool of one and a seek in each of the bridge's waits | AMD |
 
 Three existing tests need a change to run on AMD.
-`hstream_lossless_nvstreammux_inputs_test` uploads through `nvvideoconvert`;
-it takes the converter's name from the backend instead.
+`hstream_lossless_nvstreammux_inputs_test` uploads raw frames through
+`nvvideoconvert`; on AMD it uses a test-only element that uploads into
+surfaces, because the AMD converter arrives later and takes no raw input.
 `uri_multiple_mux_inputs_test` links the tagged source bin and stays an NVIDIA
 test. `HStreamBatchDemuxTest` checks only P010 caps and runs as it is.
+
+## Carried into the milestones
+
+Points raised in review that no contract above settles. Each is owed by a PR
+of the milestone it stands under.
+
+Milestone 1b:
+
+- The licence check denies a file whose first 4,000 bytes carry the tag, and
+  one that carries the proprietary wording without it. A file the audit holds
+  out is on a list the check reads, since it has no tag to find.
+- The ROCm test set asserts that it is not empty and names what it skipped.
+
+Milestone 2:
+
+- The base library exports the SDK's families of names and nothing else of
+  its own or of upstream's internals, and the symbol test reads every other
+  object's symbols.
+- The allocator counts descriptor copies, so that "steady-state playback
+  shows none" can be asserted.
+
+Milestone 3, when plugins first link the base library:
+
+- A staged plugin loads in a process that does not itself link the library.
+- The AMD application has a registry file of its own, as the NVIDIA CLI has.
+  A plugin the scanner could not load is recorded as blacklisted and not
+  rescanned while its file is unchanged, so after `gst_init` the application
+  fails by name if a plugin it needs is missing or blacklisted.
+- `.bazelrc` gives every binary a run path into the NVIDIA SDK's directory,
+  ROCm ones included. It comes off AMD binaries.
+
+Milestone 3:
+
+- Whether the compile definition for the stream type reaches a kernel that
+  includes the transform header, through `gpu_library`'s HIP compile.
+- The gate for `default` and `algo2` is a CPU reference of the definition the
+  design states, not NPP's output.
+
+Milestone 4:
+
+- The converter fixes its output caps from its input caps and does not ask the
+  mux. The mux answers a caps query from its template before it has caps, and
+  from its current caps, `batch-size` included, afterwards. The case is the
+  second pad to negotiate, in 10-bit, with a size different from the first.
+- The converter's output size is negotiated with caps and its orientation
+  comes with each buffer. A chapter that changes orientation changes the
+  output size; the case is in section 5 and the mechanism is owed here.
+- If the AMD backend shares the NVIDIA backend's surface-to-surface code, it
+  also needs `NvBufSurfaceMemSet`, the seven flip values and the three
+  `compute-hw` values.
+- Both VA pools are full again once pair k's batch is released while Program
+  buffer k is still alive.
+- A bounded reader pool must not hang a flushing seek: the count has to cover
+  what the flush holds.
+- Interrupting a reader for a seek must not retire it or leave half a pair.
+- Moving `hmrinkmap` onto the import facility while the legacy renderer still
+  imports per use leaves two imports of one surface. They move together, or
+  the legacy path is shown not to share surfaces with it.
+- Whether the facility's checking mode is on by default, and what it cannot
+  detect.
+- The manual AMD hardware tests get a make target, so a gate can name them.
+
+Milestone 5:
+
+- The camera branches start in a fixed order. Which camera's caps reach the
+  mux first decides the mux's own caps, and two `appsrc` threads race for it;
+  with a mixed-size pair the stitcher would renegotiate differently from run
+  to run.
+- The harness sets the buffer counts the low-memory profile selects. The AMD
+  CLI does not read `gpu_memory_profile` today.
+- At a seek, the pools of the chain that is retired are freed before the
+  replacement allocates. Peak memory across a seek is a case on the 8 GB card.
+
+Milestone 6:
+
+- `hmtracker` carrying a track through a frame the detector skipped is new
+  behaviour for `NativeTracker` and has its own fixture.
+- `hminfer`, `hmtracker` and the field-mask shell write metadata in
+  passthrough, as `nvinfer` and the NVIDIA shell do. An in-place element that
+  is not passthrough copies a shared input buffer: a deep copy of the batch
+  metadata for every frame, and a parent reference on pooled input.
+
+Milestone 7:
+
+- The order inside one bridge submission: convert, overlays, one wait on the
+  stream, the generation check, then `Push` or drop. `Push` consumes the
+  surface even when it fails, so the wait comes before both, and the HIP input
+  is released after it.
+- The rink map and the watermark draw on the VA surface the conversion just
+  wrote. No graph element can stand there, so the bridge calls them.
+- The interpolation aliases the parser accepts today, `cubic`, `bicubic`,
+  `super`, `lanczos`, `nicest`, their underscore spellings and the numeric
+  forms, are accepted wherever the canonical names are.
+- The archive comparison needs more of the container than `Mp4VideoTrack`
+  exposes today.
+
+Milestone 8:
+
+- Which of the two preview presenters draws Program's boxes.
+- The AMD package's own RUNPATH, and the check that everything it needs
+  resolves.

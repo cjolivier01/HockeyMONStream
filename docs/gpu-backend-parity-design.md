@@ -1,12 +1,12 @@
 # One pipeline for NVIDIA and AMD
 
 **Status: proposed.** Milestone 1 and the output-directory suffix of 1b are
-implemented. Nothing else in this document is. `docs/amd-gpu.md` describes what
-the ROCm build does today.
+implemented in pull requests that are open; nothing in this document is on
+master yet. `docs/amd-gpu.md` describes what the ROCm build does today.
 
-This is revision 5, after four review rounds. It changes the base of the
-design: AMD does not get a new batch layer written here. It compiles the one
-NVIDIA publishes. See [What NVIDIA publishes now](#what-nvidia-publishes-now)
+This is revision 6, after five review rounds. Revision 5 changed the base of
+the design: AMD does not get a new batch layer written here. It compiles the
+one NVIDIA publishes. See [What NVIDIA publishes now](#what-nvidia-publishes-now)
 and the [Review record](#review-record).
 
 Three companions hold the detail:
@@ -71,7 +71,7 @@ What it does not contain:
   directory called `gst-nvbufferpool`; it is a different, older pool.
 - Decoders, encoders and display sinks.
 
-By function, from the inventory: portable code calls 42 SDK functions. 34 are
+By function, from the inventory: portable code calls 41 SDK functions. 33 are
 defined in the published sources. Eight are not: two Jetson EGL mappers, which
 are compiled only on ARM, and six that AMD has to provide:
 
@@ -85,6 +85,13 @@ are compiled only on ARM, and six that AMD has to provide:
 | `NvBufSurfTransformSetSessionParams` | 1 |
 
 The types, macros and enumerators, 87 names, come from the headers.
+
+Three limits on that count. It is a search of text; what proves the list is the
+AMD link, which fails on a missing function. It is for x86-64: on ARM a macro
+in `gst-nvcommon.h` also calls `NvBufSurfaceGetDeviceInfo`, and AMD on ARM is
+not a target. And it is the portable tier's list. The application files that
+route 1 of [Decision 4](#4-the-application-layer-one-application-or-two) would
+add call more of the SDK.
 
 **This was tried before it was written down.** On `rocky`, which has an AMD GPU,
 ROCm 10.2, GCC 15 and no NVIDIA SDK:
@@ -100,6 +107,25 @@ ROCm 10.2, GCC 15 and no NVIDIA SDK:
 - Five first-party sources that use the metadata API compiled unchanged
   against those headers, `PreviewOverlayMeta.cpp` with its 40 uses among them.
 
+Since then milestone 2 exists on a branch:
+
+- The metadata library, glue and helpers build under Bazel from the pinned
+  files, into one shared library. The pinned files equal what DeepStream 9.2
+  installs on ripper, file for file.
+- One behaviour test of what first-party code relies on passes against
+  NVIDIA's own binaries, DeepStream 9.2 on x86 and 9.1.1 on the Jetson, and
+  against the pinned build on both AMD hosts.
+- The mux and the demux build from the pin with the shared patches, and the
+  repository's four mux and demux tests pass on AMD. The NVIDIA CLI is the
+  same file, byte for byte, before and after.
+- The six functions are written on HIP. A second test records what NVIDIA's
+  closed surface library and pool do, on an RTX 3060 Ti, and holds the HIP
+  versions to it on a Radeon 780M and an RX 9060 XT: plane layouts for six
+  formats at ten sizes, the pool's format for 37 combinations of caps and
+  colorimetry, which entries a copy takes, and a scale with source and
+  destination rectangles. For everything a first-party element uses, the two
+  backends print the same.
+
 So on AMD the plugins can keep every SDK name they use. What is written here is
 the six functions above.
 
@@ -111,21 +137,24 @@ measures kinship by runs of ten code tokens, with comments removed, so that
 reformatting does not hide it.
 
 - 62 source files carry the tag, 18,980 lines, and four config files.
-- 13 of the 62 are, token for token, a file DeepStream 9.2 ships. 51 share more
-  than half their code with one. Over all 62, 52% of the code occurs in the
-  9.2 sources.
-- The two largest are the exception by size, not by descent. A quarter of
-  `deepstream_source_bin.cpp` (5,572 lines) is the sample's code, and it holds
-  90% of the sample. `deepstream_sink_bin.cpp` (2,401) is 31% and 80%.
-- Untagged files share code too. `deepstream_app.cpp` has no notice and is 54%
-  the sample's. In the videoprep base, `hmcustomlib_factory.hpp` is 80% the
-  video template's header, `hmcustomlib_base.hpp` 57% and
-  `CustomAlgorithmBase.cpp` 46%.
+- 13 of the 62 have at least 99.5% of their runs in one file DeepStream 9.2
+  ships. 51 share more than half their runs with one. Over all 62, 52% of
+  their distinct runs occur somewhere in the 9.2 sources.
+- The two largest are the exception by size. 23% of the runs of
+  `deepstream_source_bin.cpp` (5,572 lines) are in the sample's file, and that
+  is 90% of the sample's. For `deepstream_sink_bin.cpp` (2,401) it is 28% and
+  80%.
+- Untagged files overlap too. `deepstream_app.cpp` has no notice and shares
+  54% of its runs with the sample. In the videoprep base,
+  `hmcustomlib_factory.hpp` shares 80% with the video template's header,
+  `hmcustomlib_base.hpp` 57% and `CustomAlgorithmBase.cpp` 46%.
 
-Two things the measure cannot say. A high share shows descent; it does not say
-who wrote the rest. And the other 48% of the tagged files is either written
-here or came from an older release: the repository's history begins with the
-files already changed, so only that release's sources can tell them apart.
+What the measure is, and is not. It compares sets of runs with string contents
+emptied, so a full share is not "the same file": two of the 13 differ from
+upstream in the order of their includes. A high share is overlap consistent
+with copying or common ancestry. It says nothing about the rest of a file:
+not who wrote it, and not which release it came from. The repository's history
+begins with the files already changed, so it cannot say either.
 
 The tagged files say "Copyright (c) 2018-2023" and carry NVIDIA's proprietary
 notice, so they were taken from an older release. Every file they are compared
@@ -198,10 +227,10 @@ The DeepStream names that code uses:
 
 | Tier | Files | Distinct SDK names | Uses |
 | --- | ---: | ---: | ---: |
-| Portable: must compile for both backends | 77 | 129 (38 types, 42 functions, 10 macros, 39 enumerators) | 879 |
+| Portable: must compile for both backends | 76 | 128 (38 types, 41 functions, 10 macros, 39 enumerators) | 878 |
 | Includes a tagged header | 10 | 70 | 222 |
 | NVIDIA-tagged | 17 | 50 | 126 |
-| NVIDIA's side of a seam, and SDK-driving directories | 8 | 132 | 290 |
+| NVIDIA's side of a seam, and SDK-driving directories | 9 | 133 | 291 |
 | Unbuilt sources | 7 | 73 | 180 |
 | Tests, fixtures, benchmarks | 48 | 81 | 838 |
 
@@ -242,60 +271,103 @@ in place of the SDK's five. That library is:
 | `gst_nvds_buffer_pool_new` and its allocator | Written here | New |
 
 No source file in the portable tier is edited for this. There is no alias
-layer, no rename of the 879 uses and no migration script. A new SDK call in
+layer, no rename of the 878 uses and no migration script. A new SDK call in
 portable code either resolves in that library or fails the AMD link, which is
-the check wanted.
+the check wanted. Each target is admitted to the AMD build on that evidence:
+it links against the base library with nothing undefined.
 
 What the names mean on AMD, where the name says NVIDIA:
 
 - `NvBufSurface` is the batch descriptor, with `dataPtr` pointing at HIP
   device memory.
 - `NVBUF_MEM_DEFAULT` and `NVBUF_MEM_CUDA_DEVICE` both mean device memory of
-  the process's GPU runtime. `NVBUF_MEM_CUDA_PINNED` and `NVBUF_MEM_SYSTEM` are
-  host memory. Every other memory type is refused by `NvBufSurfaceCreate`.
+  the process's GPU runtime, and a surface created with either reports the
+  second, as the SDK's does. Every other memory type is refused by
+  `NvBufSurfaceCreate` until a caller needs it.
 - `memory:NVMM` stays the caps feature for a buffer whose memory is an
   `NvBufSurface`, and `nvbuf-memory-type` keeps its property values. Shared
   configuration then means the same thing on both backends.
-- A surface's colour format carries matrix and range where NVIDIA's
-  enumerators do, such as `NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_2020`. Consumers
-  already read it there.
+- A surface's colour format is the one the SDK would give it. The pool's
+  choice was recorded from the SDK for each caps format and colorimetry, and
+  the AMD pool makes the same one. That includes its limits: packed 10-bit RGB
+  gets the 709 name whatever the caps say, and the mux drops colorimetry from
+  its caps. So an enumerator does not carry all the colour information on
+  either backend. [Risks](#risks-and-known-limits) says where the rest has to
+  come from.
 - The SDK version macros say 9.2. `ApplicationPayload.h` enables the field-mask
   payload, the camera arena and the telemetry mask checkpoint from that
   version, so on AMD they are enabled without touching the code.
 
-**The pin.** 79 files of tag `v9.2.0` are copied into
-`third_party/deepstream/`, unmodified and under their upstream paths: 25
-sources, which are the 24 the trial compiled and the demux, and 54 headers, 32
-of them the SDK's public ones. That is 23,733 lines, all Apache-2.0. With them
-go NVIDIA's licence file and a manifest: the upstream repository, the commit,
-and a SHA-256 for every file. A script copies the files from a checkout at
-that commit; a test checks the tree against the manifest without one. They are
-copied, not fetched at build time, because the upstream tree at that tag is
-363 MB, 238 MB of it documentation.
+**The pin.** 72 files of tag `v9.2.0` are copied into
+`third_party/deepstream/`, unmodified and under their upstream paths: 24
+sources and 48 headers, 32 of them the SDK's public ones. That is 22,364
+lines, all Apache-2.0. The first PR brings the 43 that the metadata library,
+the glue and the helpers need; the mux and demux bring theirs. With them go
+NVIDIA's licence file and a manifest: the upstream repository, the commit, and
+a SHA-256 for every file. A script copies the files from a checkout at that
+commit; a test checks the tree against the manifest without one, rejects a
+file the manifest does not list, and checks each file's licence line.
 
-Changes to pinned files are patches applied by the build, as the mux patches
-are today. The files in the tree stay as published. The complete list:
+They are copied, not fetched at build time. A cold build of this repository
+already needs the network, so that is not the reason. The reasons are that the
+pin check and the licence scan then run offline on any host, that a re-pin and
+every patch's context are reviewable diffs, and that nothing here breaks if a
+young upstream repository moves. The tree already carries NVIDIA files under
+Apache-2.0 in `gst-dsxvideoconvert`.
 
-- `nvbufsurftransform.h` forward-declares CUDA's stream type. On AMD that line
-  names HIP's, so that `gpu/Runtime.h`'s mapping agrees with it.
-- The mux calls `cudaStreamCreate` once and includes NPP without calling it.
-  The call goes through `gpu/Runtime.h`; the include is removed.
+The files in the tree stay as published. A change the AMD build needs is made
+by the build and named in the manifest. The complete list:
+
+- `nvbufsurftransform.h` forward-declares CUDA's stream type. A compile
+  definition makes that declaration name HIP's type, so that it agrees with
+  `gpu/Runtime.h`'s mapping.
+- The mux's header includes CUDA's runtime header, and one source includes NPP
+  and calls neither. A patch for the pin's copy points the first at
+  `gpu/Runtime.h` and removes the second. It is a second patch list, for AMD
+  only: applied to NVIDIA's copy it would move lines and change its objects.
 - The mux and demux patches this repository already carries, unchanged, with
-  the same symbol renames.
+  the same symbol renames. Every patch applies with no fuzz, or the build
+  fails.
+
+What Apache-2.0 asks of this repository and of the AMD package, and how it is
+met:
+
+- The licence text travels with the files and with the package.
+- Notices are kept: the copies are unmodified, and a patch touches no notice.
+- A changed file says so. The patch files are the statement of change in the
+  tree. The package carries a notice naming the repository, the commit, the
+  files compiled and the patches and definition applied to them. The NVIDIA
+  package ships the same patched mux and gets the same notice.
+- Upstream has no NOTICE file at this tag. A re-pin checks again.
+- `LICENSING.md` gains an entry for the pin, apart from the installed SDK,
+  which stays a separately obtained dependency.
 
 The NVIDIA build keeps taking the mux from the installed SDK's sources, which
-match the installed binaries on that host. Jetson has DeepStream 9.1.
+match the installed binaries on that host. Jetson has DeepStream 9.1.1. The
+headers and the mux sources do not differ between 9.1.1 and 9.2 in any way the
+portable sources can see: 27 of the 28 headers are identical and the 28th
+differs only in its version numbers.
 
-**One shared library, and only one.** The metadata library keeps process-wide
-state: the user-metadata type registry, the `GstMeta` registration, the event
-and query names. Plugins are separate `.so` files that link first-party code
-statically, so a static library would give each plugin its own copy.
-`DecodedFrameSequenceMeta.cpp` already works around exactly that.
+**One shared library, and only one.** The glue registers the `GstMeta` that
+carries batch metadata once, under one type name and one quark, and the
+helpers register their enum types by name. A second copy of that code in one
+process gets no type and a zero quark. Plugins are separate `.so` files that
+link first-party code statically, so a static library would give each plugin
+its own copy. `DecodedFrameSequenceMeta.cpp` already works around exactly
+that.
 
-- Its sources are private to it. A test fails if any plugin defines one of its
-  symbols.
+- Its sources are private to it, and it exports the SDK's families of names
+  and nothing else. A test fails if any other object defines one of its
+  symbols: plugin, application or test, static symbols included, because a
+  stray static copy in an executable would shadow the library for every
+  plugin.
 - It has its own SONAME and never one of the SDK's, so the loader cannot
-  substitute NVIDIA's binary on a host with both SDKs.
+  substitute NVIDIA's binary on a host with both SDKs. The SONAME carries the
+  pinned version, so a plugin built against another pin fails to load instead
+  of running against the wrong structures.
+- The fence runs both ways. The pin and the base library are incompatible with
+  every configuration but ROCm's, and the NVIDIA application fails startup if
+  the base library is mapped into it.
 - The CLI stages plugins as symlinks, which breaks their `$ORIGIN` RUNPATH,
   and `gst-plugin-scanner` blacklists what it cannot load. The library's
   directory goes on `LD_LIBRARY_PATH` before the registry scan, through the
@@ -305,7 +377,8 @@ statically, so a static library would give each plugin its own copy.
 
 What the six functions must do is sections 2 and 3 of the contracts document.
 They are checked against NVIDIA's closed library by one suite run on both
-backends.
+backends. Where the SDK's behaviour could be observed it was recorded first and
+then matched, down to the padding of a row.
 
 ### 2. AMD memory model
 
@@ -344,9 +417,10 @@ a HIP pool.
 
 **Bounds.** Every pool has a maximum that comes from configuration, never from
 a compiled-in default. The contracts document lists each pool with the key
-that bounds it. Two do not meet that today. The VA pool behind each reader's
+that bounds it. Three do not meet that today. The VA pool behind each reader's
 `vapostproc` is unbounded, because its allocation query ends at the reader's
-own `appsink`. The converter's bound of four is compiled into the element.
+own `appsink`. The converter's bound of four is compiled into the element. And
+the cropper and the play tracker add a compiled four to their pools.
 
 **Lifecycles.** Stop, seek and abort are three sequences, not one. Stop drains
 and loses nothing. Seek drops work in flight and keeps workers, pools and
@@ -356,7 +430,9 @@ complete GPU work on a buffer before releasing the last reference to it.
 
 **Memory headroom is thin on the validation card.** ripper's RX 9060 XT has
 8 GB, and today's path peaks at 6.7 GB on the reference run with one archive.
-The low-memory profile is what AMD is qualified on there.
+AMD is qualified there with the buffer counts the low-memory profile selects.
+Today's AMD CLI does not read the profile, so the harness sets those counts
+itself until the application does.
 
 ### 3. AMD elements at the positions NVIDIA's closed elements occupy
 
@@ -372,12 +448,12 @@ demux are not closed, and AMD builds them.
 | Unbatch | `hstreambatchdemux`: the SDK's demux source with our patch; SDK `nvstreamdemux` in one place | The same source and patch, from the pin, where a graph has one |
 | Inference | `nvinfer`, with ROI tiling | `hminfer`: the same inference YAML through `ProgramDetectorSettings`, `HipDetector`, object metadata out; tiles are its batch-two mode |
 | Tracker | `nvtracker` (NvDCF) | `hmtracker`: `tracking/NativeTracker` |
-| Encode and mux | `nvv4l2h264enc`, `nvv4l2h265enc`, in the sink bin | `VaProgramSink` as today, behind an `appsink` and a bridge at the end of each output branch |
+| Encode and mux | `nvv4l2h264enc`, `nvv4l2h265enc`, in the sink bin | `VaProgramSink` as today, behind a first-party handoff sink and a bridge at the end of each output branch |
 | Preview sink | `hmgpupreviewsink` over GLX and CUDA/GL interop | The same element over EGL: HIP renders into a VA surface, NV12 or P010, which becomes an `EGLImage`; a GL fence orders the read before the surface returns to its pool |
 
 So the graph that changes on AMD is the middle: convert, batch, stitch, infer,
 mask, track, policy, crop. Decode and encode keep the first-party owners that
-are already qualified, at both ends, behind `appsrc` and `appsink`.
+are already qualified, at both ends, behind `appsrc` and a bridge.
 
 **The batcher is no longer a new element.** Revision 4 specified a first-party
 AMD aggregator and where it would differ from the SDK's mux. With the mux built
@@ -425,10 +501,14 @@ Everything else in the graph is ours and builds from one source: `hmstitcher`,
 `hmrinkmap` already is. `RuntimePropertyAllowlist.h` and the Pipeline tab key
 on first-party instance names and are unaffected.
 
-The field mask is the exception while its element shell is tagged. NVIDIA
-keeps `dsfieldmask` and its library. AMD keeps a first-party element over
-`ProgramRinkFilter`, which shares the mask geometry and pruning through
-`detection/RinkDetectionMask` and now edits the same object metadata.
+The field mask is the exception while its element shell is tagged. Only the
+shell is: `gstdsfieldmask.cpp`. The library under it, `dsfieldmask_lib`, is
+not, and it does more than prune detections. It attaches the payload from
+which `vpplaytracker` takes its arena and telemetry its geometry, checks the
+mask's generation, and creates the mask. So NVIDIA keeps `dsfieldmask`, and
+AMD gets a first-party shell over the same library. An element over
+`ProgramRinkFilter` alone would leave the play tracker with the whole frame
+for an arena, which today's AMD path does not do.
 
 Each single-source element replaces its AMD twin when it is qualified in the
 streaming graph: `hmstitcher` for `hmamdstitch`, `vpplaytracker` for
@@ -447,12 +527,18 @@ sink bin, the config model and `AppCtx` are tagged files, and 30,780 more
 lines of application code include them.
 
 **Route 1: one application.** The NVIDIA application also builds for AMD.
-Runtime commands, seek, preview routes, WebRTC, telemetry's application half,
-calibration staging and jobs are then the same code on both backends, and a
-feature reaches AMD when its elements do. The application gains a table for
-the places where it names or configures an SDK element: decoder, detector,
-tracker, encoder, display sink. It needs the tagged files, or rebuilt
-replacements, in the AMD build. That is the owner's decision.
+Option parsing, runtime commands, preview routes, telemetry's application
+half, calibration staging and jobs are then the same code on both backends. It
+is not a table of element names. AMD's decode stays inside `VaStereoVideo`
+behind `appsrc`, and its encode inside `VaProgramSink` behind a bridge; neither
+is an element the application could name. The application is written against
+its source bin: `PipelineApp.cpp` makes 29 calls to 13 playlist functions and
+names `multi_src_bin` 36 times. So route 1 cuts seams in it, each with an
+NVIDIA and an AMD side: sources with their playlist barrier, pause accounting
+and seek; audio branches; sinks and encoders; model preparation; preview and
+process initialisation; the detector's and tracker's configuration. A feature
+then reaches AMD when its elements and its seam do. It needs the tagged files,
+or rebuilt replacements, in the AMD build. That is the owner's decision.
 
 **Route 2: two applications.** The AMD application stays separate and grows.
 Feature logic moves out of `PipelineApp.cpp` into first-party libraries both
@@ -462,23 +548,36 @@ can drift.
 **The plan does not need the answer until milestone 7.** Milestones 2 to 6
 build the base library, the portable libraries and plugins, the AMD elements
 and the streaming graph, and test that graph in a harness that is not an
-application. Both routes use all of it. If there is no answer when milestone 7
-starts, the plan takes route 2.
+application. Both routes keep the first-party source and sink owners, so both
+use all of it. What milestones 5 and 6 write to drive the graph, the source
+pump, the seek driver and the configuration of each element, is written as
+libraries, not as harness code, so that the application of either route calls
+it and no third implementation is qualified. If there is no answer when
+milestone 7 starts, the plan takes route 2.
 
 #### Route 1, if chosen
 
-- The 13 tagged files that are token-identical to a 9.2 file are replaced by
-  that file with its Apache-2.0 notice. The gate is identical NVIDIA objects.
+- The 13 tagged files that share at least 99.5% of their runs with a 9.2 file
+  are replaced by that file's content under its Apache-2.0 notice. The measure does not prove they
+  are the same file, so each replacement is checked on its own: the file keeps
+  its name and its language, its content equals the pinned upstream file by
+  hash, and its NVIDIA object is equal by `cmp` when base and head are both
+  compiled with `__LINE__` fixed for that file, because four of the 13 carry
+  macros that print line numbers and upstream's line counts differ. A normal
+  build and the CUDA suite follow.
 - Each other tagged file is rebuilt on its 9.2 counterpart: the Apache-2.0
   file as the base, this repository's changes on top. Code that is in neither
   the 9.2 file nor identifiably written here is what the owner's answer has to
   cover; an older release's sources are needed to find it.
 - The four tagged config files follow the same answer.
-- A backend table supplies the element names that `deepstream_config.h`
-  defines today and that 31 other files spell out in literals.
-- Milestones 7 to 11 then deliver a feature by making its elements available
-  on AMD and removing its refusal, with the NVIDIA budget and session
-  comparison as the gate for every change to shared application code.
+- The application files call more of the SDK than the portable tier does:
+  version printing, smart record, the message broker. Each call is kept from
+  an audited addition to the pin, replaced, or compiled out with the feature
+  that is out of scope. Refusing the feature at run time does not remove a
+  link dependency.
+- Milestones 7 to 11 then deliver a feature by making its elements and its
+  seam available on AMD and removing its refusal, with the NVIDIA budget and
+  session comparison as the gate for every change to shared application code.
 
 #### Route 2, as planned without an answer
 
@@ -497,7 +596,7 @@ What is shared, and what it costs:
   handles and callbacks. `WebPreviewTarget` names SDK elements and is fenced.
 - **Configuration.** `configurator.cpp` knows the layers and the
   canonical-to-native mapping, and its product is a resolved YAML document.
-  Making it the one producer for both backends means cutting seven ties:
+  Making it the one producer for both backends means cutting eight ties:
   - enumerator values such as `NV_DS_SINK_ENCODE_FILE`, on 55 lines, and the
     enum types in its public header. They are numbers our YAML schema defines;
     a first-party header states them and an NVIDIA-only `static_assert` checks
@@ -510,6 +609,8 @@ What is shared, and what it costs:
     silently pick the other one if the defining header went away;
   - a query of CUDA for device memory, whose answer it writes into the
     document;
+  - an include of `ConfigureStitching.h`, from a fenced target, of which it
+    uses nothing that `ConfigureStitchingCore.h` does not declare;
   - its driver: dozens of ordered calls from `PipelineApp.cpp`. The driver
     becomes one shared function, or AMD writes a second one and drifts.
 
@@ -518,8 +619,9 @@ What is shared, and what it costs:
   config. So the guard for that work compares, before and after, from
   identical private game copies: the resolved document byte for byte, the
   game's state tree afterwards, the generated files, the `HSTREAM_*` records,
-  and the outcome for inputs it rejects. It runs under both memory profiles
-  and on Jetson. The AMD application then reads the resolved document with a
+  and the outcome for inputs it rejects. Base against base must compare equal
+  first. It runs under both memory profiles and on Jetson. The AMD application
+  then reads the resolved document with a
   first-party reader. The `Program*Config` resolvers become that reader, and
   the rules they hold today, such as `runtime.amd.output` ranked against
   `video_out`, move into the configurator's mapping where NVIDIA's rules
@@ -534,13 +636,17 @@ What is shared, and what it costs:
   checks that sections both files have agree. Writing the calibration file at
   milestone 7 does not enable calibration there.
 - **Trapped in tagged files.** Sources, playlists and the stereo rendezvous;
-  every sink and encoder setup; signalling. AMD has first-party equivalents
-  for the first two and needs one for signalling at milestone 11.
+  every sink and encoder setup; the mux's property set; signalling. AMD has
+  first-party equivalents for the first two and needs one for signalling at
+  milestone 11.
 - **Welded to tagged types.** Runtime commands, seek and calibration staging
   in `PipelineApp.cpp`, which refers to `AppCtx` about 580 times; graph
-  assembly in `deepstream_app.cpp`; the stitcher bin in
-  `deepstream_dsfieldmask.cpp`. Where a feature needs this logic on AMD, the
-  logic moves into a first-party library that both applications call.
+  assembly in `deepstream_app.cpp`, with the choice of track-colour producer;
+  the stitcher, play-tracker and cropper bins in `deepstream_dsfieldmask.cpp`;
+  the scoreboard camera's timeline, which every seek rebinds. Where a feature
+  needs this logic on AMD, the logic moves into a first-party library that
+  both applications call. Of the NVIDIA seek function, only the part that
+  sends flush-stop and the tracker's events is shareable as it stands.
 
 Moving logic out of `PipelineApp.cpp` is the part of route 2 that can regress
 NVIDIA. Each such move:
@@ -668,13 +774,16 @@ qualified before it replaces the old.
   exactly one; the licence check; and the ROCm build's filter.
 - **The SDK is two targets.** `@deepstream`, the installed SDK, is
   NVIDIA-only. `//third_party/deepstream`, the pin, and the base library are
-  AMD-only. Portable targets depend on one portable name that selects between
-  them. Switching a target to that name is a BUILD-only change on NVIDIA and
-  goes through that gate.
+  AMD-only. Portable targets depend on one portable name, an `alias` over a
+  `select` as `gpu_library` already uses, so that on NVIDIA it adds no node to
+  the graph. Switching a target to that name is a BUILD-only change on NVIDIA
+  and goes through that gate.
 - **One recipe for the mux and the demux.** The copy, patch and rename steps
-  move from `buildfiles/third_party/deepstream.BUILD` into a macro that takes
-  the source root, so the NVIDIA build and the pin cannot apply different
-  patch lists.
+  become a macro that both `buildfiles/third_party/deepstream.BUILD` and the
+  pin instantiate, so the shared patches cannot diverge. It takes the two
+  source directories, the per-backend link options and dependencies, and the
+  AMD-only patch list. On NVIDIA it keeps its rule and output names, because
+  generated paths reach compile lines.
 - **A ROCm build builds no NVIDIA-only target.** They are filtered by tag and
   marked incompatible under `//:use_hip`, the SDK roots likewise.
   `--config=rocm //...` is then the set that needs no NVIDIA SDK, on any host.
@@ -698,14 +807,17 @@ qualified before it replaces the old.
 
   | File | Named as data or an argument in BUILD files | Other consumers |
   | --- | --- | --- |
-  | `configs/ds_hockey_app_config.yaml` | 15 targets: five in `src/libs/program`, five in `src/apps/hstream-cli` with the ROCm CLI itself among them, four in `src/apps/hstream-ui`, one in `src/apps/hstream-job` | The desktop passes it with `-c` and reads it; `WebJobMain.cpp` and workflow setup name it; packaging copies `configs/` whole |
-  | `configs/ds_hockey_configure_stitching.yaml` | Five targets: four in `src/apps/hstream-ui`, one in `src/apps/hstream-cli` | The desktop passes it for Clean; packaging |
+  | `configs/ds_hockey_app_config.yaml` | 15 targets: five in `src/libs/program`, five in `src/apps/hstream-cli` with the ROCm CLI itself among them, four in `src/apps/hstream-ui`, one in `src/apps/hstream-job` | The AMD application's default path (`AmdPipelineApp.cpp:165`); the desktop, which passes it with `-c` and reads it; `run.sh` and the installed launcher that packaging generates; `WebJobMain.cpp` and workflow setup by name; packaging, which copies `configs/` whole |
+  | `configs/ds_hockey_configure_stitching.yaml` | Five targets: four in `src/apps/hstream-ui`, one in `src/apps/hstream-cli` | The desktop, for Clean; `run.sh` and the installed launcher; packaging |
 
   Milestone 1b turns those counts into the exact targets of the configured
   ROCm build, runfiles included. Both exceptions end at milestone 7, before
   the package gate at milestone 8: under route 2 with the first-party
-  structural files, under route 1 with the owner's answer. Nothing is exempt
-  after that.
+  structural files, and the launchers selecting them on AMD while NVIDIA keeps
+  its own; under route 1 with the owner's answer. Nothing is exempt after
+  that, and the exceptions never allow a tagged file into a package: the two
+  tagged sample configs that packaging also copies today leave the AMD package
+  at milestone 8.
 - **Fences come off bottom-up.** A plugin cannot be portable while it sits on
   fenced libraries. Milestone 3 does the libraries first.
 - `gst_cc_plugin` always injects DeepStream and CUDA today. It gains a portable
@@ -745,7 +857,7 @@ hosts:
 | Batching | Same source. The repository's mux and demux tests run on both backends |
 | Stitch, crop, tone, overlays | Same kernel source. 8-bit: at most 2 on at least 99.9% of samples in every channel, no sample over 8. 10-bit: the same at 8 and 32. Extends `ConvertImageTest`, `ProgramGpuTest`, `HighBitStitchCudaTest`, `RinkMapGpuTest` with paired outputs |
 | Colour conversion | Not the same source. The AMD converter is gated against a CPU reference for each matrix, range and siting, within 1 code value. The NVIDIA converter is measured against the same reference and recorded, not gated |
-| Resize, affine | AMD kernels against NPP output for the two functions and the interpolation modes used: at most 1 on at least 99.9% of samples, no sample over 2 |
+| Resize, affine | The two NPP functions: AMD kernels against NPP output, at most 1 on at least 99.9% of samples, no sample over 2. The interpolation names: against a CPU reference of the definition in Decision 5, since on CUDA `default` and `algo2` are the SDK's own filters and not NPP's |
 | Detector | A pinned model and 32 pinned frames. The reference is the boxes `nvinfer` attaches with TensorRT FP16; the AMD side is the boxes `hminfer` attaches with MIGraphX FP16, both after the same parser threshold. Within a class, candidate pairs with IoU of at least 0.5 are sorted by IoU, highest first, ties by reference index then candidate index, and taken greedily. Over all 32 frames pooled, 99% of matched pairs have IoU of at least 0.95 and confidence within 0.02. An unmatched box on either side must be within 0.05 of the threshold, and unmatched boxes may number at most 1% of the reference's. A frame with no reference boxes must have none. `DetectorGpuTest` is synthetic and does not serve for this; the comparison is a new test |
 | Tracker | Not comparable box for box with NvDCF. `NativeTracker` is deterministic on metadata, so AMD is gated on exact equality with its own recorded track ids and boxes for a fixed detection sequence. Nothing gates track quality or the camera trajectory across backends at cutover; that needs labelled sequences and stated metrics, which is separate work |
 | Analytics | Defined in milestone 10's manifest before that work starts: real model execution through padded batches of one to eight, the temporal outputs, and the appearance and team model that replaces NVIDIA's. Today's tests cover preprocessing only |
@@ -799,16 +911,44 @@ claim on a real game.
 ### Per-PR gates
 
 Master is recorded red for `hstream_ui_test` on NVIDIA. Every gate is "no new
-failures against the recorded base", not "all green".
+failures against the recorded base", not "all green". A PR that is of two
+types passes both gates.
+
+"NVIDIA deliverables" is a fixed set: every output of the NVIDIA and Jetson
+configurations that `aquery` lists for the product and manual targets, the
+hardware tests among them, since `//...` skips at least thirty. An output that
+is missing at the head fails the comparison like one that differs.
+Reproducibility is confirmed first, for every hash gate, by building one
+commit in two output bases, nvcc included. The Jetson half runs where a
+Jetson sysroot is installed, which is `meshy`, or natively on `stubby`;
+ripper's sysroot directory is empty.
 
 | PR type | Gate |
 | --- | --- |
-| Text only in files NVIDIA compiles: a restored notice, a comment | Every compile output that `aquery` lists, `.o` and `.pic.o`, equal by `cmp`, base against head, under `--config=opt` and `--config=opt --config=jetson`. Line counts do not change, because `__LINE__` reaches object code. Reproducibility is confirmed first by building one commit in two output bases, nvcc included. No hardware run |
-| BUILD only: fence removal, `gst_cc_plugin` portable mode, the portable SDK name, the mux macro | NVIDIA deliverables hash-equal to base under both configurations above. Where only link order differs, the linked outputs' `nm` and section contents are equal. AMD targets build on `rocky` |
-| The pin and the base library | The manifest check. The library builds on `rocky` with no NVIDIA SDK. The behaviour suite passes on both backends and the mux tests on AMD. NVIDIA deliverables hash-equal to base |
-| AMD-only code | NVIDIA deliverables hash-equal to base. AMD targets build on `rocky` without an NVIDIA SDK. `bazel test --config=rocm //...`, and the element's conformance suite |
+| An edit claimed to leave NVIDIA's objects unchanged: a restored notice, a comment, a CUDA include that becomes `gpu/Runtime.h` | Every compile output equal by `cmp`, base against head, under `--config=opt` and `--config=opt --config=jetson`. Line counts do not change, because `__LINE__` reaches object code. No hardware run |
+| BUILD only: fence removal, `gst_cc_plugin` portable mode, the portable SDK name, the mux macro, target tags | NVIDIA deliverables hash-equal to base under both configurations above. If any differs, link order included, the PR takes the plugin gate instead. AMD targets build on `rocky` |
+| The pin and the base library | The manifest check. The library builds on `rocky` with no NVIDIA SDK. The behaviour suite passes on both backends. The four mux and demux tests pass on NVIDIA, and on AMD with a test-only upload element. NVIDIA deliverables hash-equal to base |
+| AMD-only code | NVIDIA deliverables hash-equal to base. AMD targets build on `rocky` without an NVIDIA SDK. The ROCm test set, and the element's conformance suite |
+| A library both backends compile, other than a kernel | The plugin gate |
+| Tooling and documents: a script, the reference harness, the audit | The script's own test on the three hosts where it has one. NVIDIA deliverables hash-equal to base |
+| Structural configuration and packaging | The package builds for each backend it changes. From the installed package: version, a short run, a managed run that publishes. The scan for tagged files on the AMD package |
 | Portable kernel | Equal device payload from nvcc, base against head: the whole fat binary section, which here is three native images and one PTX. Both kernel suites pass |
-| Plugin or application | CUDA suite, both NVIDIA memory profiles, the NVIDIA budget, the session comparison where orchestration moved, the AMD suites (`bazel test --config=rocm //...`, `make test-amd-kernels`, `-video`, `-inference`, `-tracking`, `-driver-interop`), AMD end-to-end, Jetson cross-build, and a Jetson hardware run where a Jetson path is touched |
+| Plugin or application | CUDA suite, both NVIDIA memory profiles, the NVIDIA budget, the session comparison where orchestration moved, the AMD suites (the ROCm test set, `make test-amd-kernels`, `-video`, `-inference`, `-tracking`, `-driver-interop`), AMD end-to-end, Jetson cross-build, and a Jetson hardware run where a Jetson path is touched or shared code runs there |
+
+"The ROCm test set" is `bazel test --config=rocm //...` on `rocky`, through one
+make target that passes the environment the test lists need. It means
+something only once the target-kind tags have landed: today the installed
+SDK's repository rule fails outright on a host without the SDK, and the build
+stops at the first error. So the tags PR comes first in 1b, each NVIDIA-only
+target carries its own marker, since `rocky` cannot load the SDK's root to
+read one, and a check asserts that the set is not empty and names what it
+skipped. The manual AMD hardware tests, `rink_map_gpu_test` and
+`camera_decoder_test` among them, get a make target of their own for the gates
+that touch them.
+
+The licence check's scan of compiler dependency files cannot see HIP objects
+until milestone 3 gives `gpu_library` a dependency file. Until then the aspect
+covers them through the kernel targets' declared headers.
 
 "AMD end-to-end" is the legacy CLI's `amd_program_lifecycle_test` until
 cutover, on every PR. From milestone 5 the streaming graph adds a test of its
@@ -824,6 +964,14 @@ the matching development runtime.
 CLI already does it, and cutover must keep it. "Refused" means startup rejects
 it by name today.
 
+At 5 and 6 there is no application yet. A row with M of 5 or 6 means the
+streaming graph does it there, in the harness, with a test. The application
+accepts it at 7, and a user gets it at cutover, when the streaming CLI becomes
+the ROCm CLI. The cutover gate at 8 covers every row with M of 8 or less, not
+only the "Have" rows. A row marked with a dagger depends on how long a track
+survives, which differs between NativeTracker and NvDCF; see
+[Risks](#risks-and-known-limits).
+
 | Feature | AMD today | M |
 | --- | --- | --- |
 | Recorded stereo sources: chapters, playlists, trims, mixed rate and resolution | Have | 5 keeps the source owner |
@@ -836,16 +984,17 @@ it by name today.
 | Detector BF16 and INT8, INT8 preparation | Refused | 9, if MIGraphX can |
 | Field mask | Have | 6 |
 | Geometric tracking | Have | 6 |
-| Camera policy | Have | 6 |
-| Rink framing: anticipation, goal framing, adaptive zoom | Refused | 6, with `vpplaytracker` |
-| Telemetry recording (DriveGPT database) | Refused | 6 in the plugin; its application half and publication at 7 |
+| Camera policy † | Have | 6 |
+| Rink framing: anticipation, goal framing, adaptive zoom † | Refused | 6, with `vpplaytracker` |
+| Telemetry recording (DriveGPT database) | Refused | 6: a complete database from the harness that replays within tolerance. Publication at 7 |
 | Telemetry-backed seek history | Refused | 8, after seek |
 | Program crop, tone, scoreboard camera | Have | 6 |
 | Saved scoreboard overlay with bilinear filtering | Have | 6 |
 | Scoreboard overlay with other filtering or sharpening | Refused | 6 |
-| Watermark on Program, stitched preview and stitched archive | Missing | 6 and 7 |
+| Watermark on Program and on the stitched archive | Missing | 6 and 7 |
+| Watermark on the stitched preview | Missing | 8, with the preview sink that draws it |
 | Program, 4K and mobile archives as Main10 HEVC in MP4; managed publication | Have | 7 |
-| Other codecs, containers and profiles | Refused | 7 |
+| Other codecs, containers and profiles | Refused | 7, for what `VaProgramSink` can be taught. It has three kinds today: discard, HEVC in MP4, and preview |
 | Interpolation `algo1`, `algo3`, `algo4` in the archive branches | Refused | 7 |
 | Audio: one source-linked track from one camera, with source start offsets | Have | 7 |
 | Audio: independent file or ALSA input, routing | Refused | 7 |
@@ -853,12 +1002,12 @@ it by name today.
 | Running without rendering | Have | 7 |
 | Running with a mandatory stage off | Refused | 7 |
 | Encoded rink map overlay | Have | 7 |
-| Program preview with player boxes, normal-speed playback, pause, local seek | Have | 8 |
+| Program preview with player boxes, normal-speed playback, pause, local seek † | Have | 8 |
 | Ice-mask review | Have | 8 |
 | Source camera player in the idle camera tabs | Have | 8 keeps it |
 | Game ownership, recovery and forced release | Have | 8 keeps it |
 | Source and Stitched preview channels, Play and Rink diagnostics, preview mini-map | Missing | 8 |
-| Diagnostic drawing: play tracking, player tracking, trajectories, ice mask | Refused | 8 |
+| Diagnostic drawing: play tracking, player tracking, trajectories, ice mask † | Refused | 8 |
 | Runtime property controls, live tone controls, Pipeline tab | Missing | 8 |
 | Terminal progress UI and its options | Missing | 8 |
 | AMD package, installed runtime layout, installed `run.sh` | Missing | 8 |
@@ -868,10 +1017,10 @@ it by name today.
 | Rink map editor's mask assistance | Missing | 9b |
 | Stitching experiments, player frame scan, match editor | Refused | 9c |
 | Interactive scoreboard selection and proposals | Missing | 9d |
-| Player analytics: pose, jersey, action, team, and their overlays | Refused | 10 |
-| Appearance tracking | Refused | 10 |
-| Browser preview and WebRTC | Missing | 11 |
-| Exported jobs, `hstream-web-job`, distributed GPU stages, Stitched-only jobs | Missing or fenced | 11 |
+| Player analytics: pose, jersey, action, team, and their overlays † | Refused | 10. Team affiliation needs a model AMD may use |
+| Appearance tracking | Refused | 10, if there is a model AMD may use |
+| Browser preview and WebRTC | Missing | 11. Its target is an H.264 RTP encoder inside the graph, the first place AMD needs one |
+| Exported jobs, `hstream-job`, `hstream-web-job`, distributed GPU stages, Stitched-only jobs | Missing or fenced | 11 |
 | Cluster setup and node qualification, which require the NVIDIA runtime | NVIDIA only | 11 |
 | Highlights, Camera Experiments | Disabled | 11 |
 | RTMP, RTSP and YouTube outputs; USB and RTSP live inputs | Missing | 11, with the mux's deadline mode, which the lossless patch turns off |
@@ -888,7 +1037,7 @@ separate options.
 | `settings-overlay`, which applies a bounded YAML overlay | 7, with the configurator |
 | `clip-end-time`, which stops at an absolute source time | 7 |
 | `input-uri` | 7 for a single panorama; 11 for a live source |
-| `stitch-rotate-degrees` | 7; the stitcher's rotation is qualified at 5 |
+| `stitch-rotate-degrees` | 7, when it equals the saved rotation; a different value drops the rink mask and the scoreboard polygon and needs 9b and 9d |
 | `show-stitching`, `show-playtracker`, `show-scaled`, `ui-preview-realtime`, `source-render-window-ids` | 8 |
 | `headless-render-video`, which keeps render audio routing without a window | 8 |
 | `progress-ui`, `progress-bar-lines`, `progress-ui-{lines,refresh-ms,start-threshold,graph,no-graph,no-capture}` | 8 |
@@ -933,30 +1082,45 @@ cutover.
      from the configured build, data and runfiles included;
    - the provenance audit of every file that set compiles, and its outcomes.
 2. **The base library on AMD.** The pin with its manifest, sync script and
-   check; the build of the metadata library, glue and helpers; the six
-   first-party functions, with the transform limited to what the existing
-   portable kernels do, same-format scale, crop and flip; the mux and demux
-   from the pin through the shared recipe; the portable SDK name; the
-   behaviour suite on both backends; the mux tests on AMD. No plugin changes.
+   check, and a test on NVIDIA hosts that the pinned files equal the installed
+   SDK's where the versions match; the build of the metadata library, glue and
+   helpers; the six first-party functions, with the transform limited to
+   same-format scale and crop of four-byte formats; the mux and demux from the
+   pin through the shared recipe; the portable SDK name; the behaviour suite
+   on both backends; the mux and demux tests on both, with a test-only element
+   that uploads raw frames into surfaces on AMD, since the converter arrives
+   at milestone 4. No plugin changes.
 3. **Portable foundations.** The libraries plugins sit on lose their fences,
    bottom-up, and their tests run on AMD; `gst_cc_plugin`'s portable mode; the
    four kernels, the conversion kernels and the NPP equivalents; the HIP
    dependency file.
 4. **AMD edge elements,** each with its conformance suite: the import facility
    first, with `hmrinkmap` and the scoreboard camera moved onto it; then the
-   converter's two modes and the HIP to VA conversion. Proven in a small
-   graph: decode, convert, batch, unbatch, bridge, encode. That graph uses a
-   batch of one; batches of two and mixed sizes are exercised without the
-   encoder until the stitcher arrives.
+   converter's two modes, the HIP to VA conversion, the sink bridge, and the
+   interpolation names this milestone owns. Which source of colour
+   information is authoritative is settled here and tested with an input that
+   is not BT.709. Proven in a small graph: decode, convert, batch, unbatch,
+   bridge, encode. That graph uses a batch of one; batches of two and mixed
+   sizes are exercised without the encoder until the stitcher arrives.
 5. **The streaming graph, in a harness.** `VaStereoVideo` into `appsrc`,
    convert, batch, `hmstitcher`, fake sink, driven from a private copy of a
-   saved calibration. The source contract and the three lifecycles are tested
-   here.
-6. **The Program path, one element per PR:** `hminfer`, the rink filter,
-   `hmtracker`, `vpplaytracker` with rink framing and telemetry recording,
-   `playcropper`. The change that stops videoprep carrying
-   `GstParentBufferMeta` onto its output is one of these PRs, under the plugin
-   gate with both NVIDIA memory profiles.
+   saved calibration. The source pump, the seek driver and the stitcher's
+   configuration are libraries; the harness only calls them. The part of the
+   first-party structural file that the stitcher needs is written here. The
+   lifecycles and the parts of the source contract that a stitch-only graph
+   can show are tested here; the camera policy's and telemetry's parts follow
+   at 6.
+6. **The Program path, one element per PR:** `hminfer`, which also attaches
+   the detection snapshot; the field-mask shell; `hmtracker`, with a fixture
+   for the frames the detector skips; `vpplaytracker` with rink framing and
+   telemetry recording, the harness sending the outcome event and
+   finalisation; `playcropper`. The old AMD camera path is the reference for
+   the new one: both wrap the same policy, so the rectangles must match. The
+   change that stops videoprep carrying `GstParentBufferMeta` onto its output
+   is one of these PRs, under the plugin gate with both NVIDIA memory profiles
+   and a Jetson hardware run. The reference run goes through the harness at
+   the end of this milestone, so the frame-rate floor is first checked here
+   and not at cutover.
 7. **The application, and outputs.** The route is decided here. Under route 2:
    the AMD application hosts the graph; the configurator split with its guard,
    the first-party reader and both first-party structural files; then
@@ -965,9 +1129,10 @@ cutover.
    playback, runs with a stage off, and the options this milestone owns. The
    licence check loses its exceptions.
 8. **Preview and control,** then the **cutover gate**:
-   - Every "Have" row passes in the streaming application, including ice-mask
-     review with the lifecycle test's `review_sigint` and `review_sigterm`
-     cases, which its default list omits.
+   - Every row with M of 8 or less passes in the streaming application, the
+     "Have" rows among them, including ice-mask review with the lifecycle
+     test's `review_sigint` and `review_sigterm` cases, which its default list
+     omits.
    - `amd_program_lifecycle_test` and the `HSTREAM_UI_E2E_AMD_*` cases run
      against it. The desktop case expects "GPU preview unavailable" for the
      Stitched channel today; it is parameterised by runner, so the legacy
@@ -976,10 +1141,12 @@ cutover.
    - The package is the list in `scripts/make_deb.sh` with each entry marked
      included, ported or absent on AMD: the CLI, the desktop, the experiment
      task, the runtime plugins, the base library, `hstream-process-guard`,
-     which the desktop needs, `hstream-finalize`, `hstream-job`, the runtime
-     worker; the TensorRT helpers are absent. It builds on a host with no
-     NVIDIA SDK, carries no tagged file, and carries NVIDIA's Apache-2.0
-     licence text for the pin.
+     which the desktop needs, `hstream-finalize`, the runtime worker; the
+     TensorRT helpers are absent, and `hstream-job` waits for milestone 11,
+     because every script it exports asks for an encode job. It builds on a
+     host with no NVIDIA SDK, carries no tagged file, carries NVIDIA's
+     Apache-2.0 licence text and the notice for the pin, and every library it
+     needs resolves inside the package or on a stated list.
    - From the installed package on a clean host: `hstream-cli --version`,
      `run.sh` on a game for a few seconds, and a managed run through
      `hstream-finalize` that publishes and cleans up. Runtime discovery finds
@@ -1015,10 +1182,24 @@ and the shared application code is what runs it.
   in the 9.2 binaries and the 9.2 sources. The behaviour suite keeps checking.
 - **AMD carries NVIDIA's names.** `memory:NVMM` and `NVBUF_MEM_CUDA_DEVICE`
   mean HIP memory there. Decision 1 states each meaning once, and the cost is
-  a line in `docs/amd-gpu.md`, against 879 edits avoided.
-- **The pin is third-party code in the tree.** 79 files, 23,733 lines. They
+  a line in `docs/amd-gpu.md`, against 878 edits avoided.
+- **The pin is third-party code in the tree.** 72 files, 22,364 lines. They
   are never edited in place, the manifest check proves it, and an update is a
   deliberate re-pin with the behaviour suite as its gate.
+- **Colour information does not all travel in the surface.** The mux drops
+  colorimetry and chroma siting from its caps, the pool names packed 10-bit
+  RGB as 709 whatever the caps say, and videoprep writes `bt709` on its
+  high-bit output. An RGBA surface cannot say which primaries and transfer it
+  holds, and today's AMD renderer requires them. NVIDIA gets by because its
+  inputs are all one kind. Milestone 4 names the one source that is
+  authoritative across the graph, caps, metadata or frozen configuration, and
+  tests an input that is not BT.709.
+- **The metadata library is less thread-safe than its lock suggests.** Adding
+  to a frame from two threads at once can lose an entry, and a deep copy does
+  not keep an object's parent in the usual order. Both are DeepStream's own
+  behaviour, on both backends, found by reading its source and confirmed
+  against its binaries. Nothing in the plan depends on the stronger reading,
+  and the contracts now state the real one.
 - **A later DeepStream may move.** NVIDIA hosts follow their installed SDK and
   AMD follows the pin, so the two can differ by a version, as desktop and
   Jetson already do. The portable sources must compile against both, which
@@ -1051,9 +1232,18 @@ and the shared application code is what runs it.
 - **Memory.** 6.7 GB of 8 GB today with one archive. By arithmetic every
   archive and analytics together need 10 to 13 GB. The single-source cropper
   also writes an intermediate Program frame that today's AMD path renders
-  straight into the encoder's surface.
+  straight into the encoder's surface: 126.5 MiB for one buffer at 7678x4320,
+  and 380 to 886 MiB at the structural and compiled defaults of three to
+  seven. The mux adds a wait of its own: a camera can have three buffers in
+  front of it, a gigabyte of 8K at the converter's default of four.
 - **The Radeon 780M** ran the current path at about 2 fps. It is a build host.
-- **Tracker parity is functional.** AMD tracks will not match NvDCF's.
+- **Tracker parity is functional.** AMD tracks will not match NvDCF's. NvDCF
+  is a visual tracker that keeps a lost target for 51 frames in the shipped
+  profile; `NativeTracker` uses metadata only, keeps one for 30, and never
+  reports a predicted position for a lost target. The rows marked with a
+  dagger in the feature table inherit that difference: the camera policy,
+  rink framing, the preview's boxes and trajectories, and the analytics that
+  accumulate over a track.
 - **Jetson is only built** in the gates, while its EGL paths sit in plugins
   being single-sourced. A Jetson hardware run is added for the PRs that touch
   those paths.
@@ -1090,13 +1280,15 @@ and the shared application code is what runs it.
 - **A separate AMD converter element.** No risk to the Jetson path, at the
   cost of a second property surface that must be kept identical by hand.
   Rejected in favour of one element and a Jetson hardware run for its PRs.
-- **Encoders inside the AMD graph.** Nothing needs it, and `VaProgramSink` is
-  qualified.
+- **Encoders inside the AMD graph.** Nothing needs one through cutover, and
+  `VaProgramSink` is qualified. The browser preview at milestone 11 is the
+  first that does.
 
 ## Open questions for the owner
 
 The plan assumes the conservative answer to each and proceeds without one. The
-first is needed before milestone 7; the third before milestone 10.
+second is needed first, before milestone 3 compiles the files it covers; the
+first before milestone 7; the third before milestone 10.
 
 1. **One application or two?** That is: may the tagged files be replaced by,
    or rebuilt on, the Apache-2.0 files DeepStream 9.2 ships, and then compiled
@@ -1111,9 +1303,12 @@ first is needed before milestone 7; the third before milestone 10.
    Either answer leaves work: qualifying that model on MIGraphX, or selecting
    and qualifying another.
 
-One assumption is new in this revision and is the owner's to overrule: that
-NVIDIA's Apache-2.0 sources may be copied into this repository and compiled
-for AMD. If not, the design returns to revision 4's first-party batch layer.
+Revision 5 made one assumption that is the owner's to overrule, and it is two
+permissions. That NVIDIA's Apache-2.0 sources may be compiled for AMD: without
+it the design returns to revision 4's first-party batch layer. And that they
+may be copied into this repository: without that alone, the same files are
+fetched at build time by the manifest, under a megabyte with a hash for each,
+and nothing else changes.
 
 ## Review record
 
@@ -1175,3 +1370,39 @@ During round 4 the facts in [What NVIDIA publishes now](#what-nvidia-publishes-n
 were found and tried. Revision 5 is the result: Decision 1 is new, the AMD
 batcher of revisions 2 to 4 is gone, the rename and its gate are gone, and the
 application question is put to the owner as one application or two.
+
+Round 5: the same seven, on revision 5. None disputed the new base; one
+agreed outright and six agreed with changes to the documents. What changed:
+
+- **Two statements about the metadata library were wrong**, and building the
+  first test against NVIDIA's source showed it at the same time the reviewers
+  did. Adding metadata is not atomic, and a copy keeps an object's parent only
+  when the parent was added after it. The contracts state what the source
+  does, and the suite tests only what holds.
+- **Route 1 was undersold.** It is not a table of element names: AMD's sources
+  and sinks stay first-party owners, so the NVIDIA application would gain
+  seams for sources, audio, sinks, seek and pause, and it calls more of the
+  SDK than the portable tier does.
+- **Rows at milestones 5 and 6** are delivered in the harness and reach users
+  at cutover, and the cutover gate covers every row up to 8. What drives the
+  graph in the harness is written as libraries both routes call.
+- **The field mask on AMD** is a first-party shell over the untagged library,
+  because the play tracker and telemetry need the payload it attaches.
+- **The six-function count is scoped**: the portable tier, on x86-64, proved
+  by the link. A probe of NVIDIA's own preprocessing library was counted as
+  portable and is not.
+- **The provenance wording** speaks of overlapping runs, not identical files or
+  authorship, and quotes each figure from the column it comes from.
+- **The pin**: why it is copied, what Apache-2.0 asks of the tree and the
+  package, the changes the build applies, and a fallback that fetches the same
+  files if copying is refused.
+- **The sink bridge** ends a branch in a first-party handoff sink, not
+  `appsink`, which keeps the last buffer it handed out and so would stall a
+  pool of one, and which a flush does not wake. It says how a seek reaches the
+  bridge in each of its waits, when a buffer's generation is taken, and where
+  a frame's time comes from. **Batching** says what `batchSize`, the batch's
+  timestamp and the system timestamp really are.
+- **Gates**: a fallback that could not be met is gone, "NVIDIA deliverables"
+  is defined, every kind of PR has a row, and the ROCm test set waits for the
+  tags that make it mean something.
+- **Colour information** across the graph is a named risk with a milestone.

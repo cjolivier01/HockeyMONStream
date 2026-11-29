@@ -78,6 +78,9 @@ NVIDIA_SIDE_FILES = (
     # The tile regions and the merge probe exist because nvinfer is closed.
     "src/apps/apps-common/TiledInference.cpp",
     "src/apps/apps-common/TiledInference.h",
+    # Probes the preprocessing kernel inside NVIDIA's libnvds_infer.so.
+    "src/apps/apps-common/DetectorPreprocessingCheck.cpp",
+    "src/apps/apps-common/DetectorPreprocessingCheck.h",
 )
 TIERS = (
     ("portable", "must compile for both backends. On AMD its SDK names come from NVIDIA's published sources or from a first-party implementation."),
@@ -209,7 +212,9 @@ def published_definitions(tree, names):
     """Which of `names` a C or C++ source under `tree` defines, and where. A
     definition starts in the first column, as the SDK's sources write them,
     takes parameters and opens a body; comments and literals are removed first,
-    so a call or a mention does not count."""
+    so a mention does not count. This is a search of text. It does not
+    evaluate preprocessor conditions, and it would miss an indented definition
+    or one in a header."""
     patterns = {
         name: re.compile(r"(?m)^(?:[A-Za-z_][\w \t\*]*[ \t\*])?" + re.escape(name) + r"[ \t]*\([^;{}]*\)\s*\{")
         for name in names
@@ -406,8 +411,10 @@ def main():
             "",
             f"Searched: the C and C++ sources under `{arguments.sdk_sources}`. A function is",
             "found when a source file there defines it: its name in the first column,",
-            "parameters and a body. A function that is not found is implemented only in",
-            "a library the SDK ships as a binary.",
+            "parameters and a body. This is a search of text: it does not evaluate",
+            "preprocessor conditions, and the list is confirmed by linking, not by this",
+            "table. For a function that is not found, no source was found; the SDK ships",
+            "it in a library.",
             "",
             f"{len(functions) - len(missing)} of the {len(functions)} functions are defined in those sources. "
             f"{len(missing)} are not: " + ", ".join(f"`{name}`" for name in sorted(missing)) + ".",

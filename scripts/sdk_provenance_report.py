@@ -15,7 +15,8 @@ a file that was reformatted and renamed still shows where it came from.
 
 What the numbers mean:
 
-- A high share shows descent or copying. It does not say who wrote the rest.
+- A high share is overlap consistent with copying or common ancestry. It does
+  not say who wrote the rest, and it does not prove two files are the same.
 - A low share shows that this measure found little. It is not a clearance.
 - The licence column is what the compared sources state today. A sample that
   NVIDIA publishes under one licence now may have carried another when the
@@ -196,9 +197,11 @@ def main():
         "- **Of theirs** is the share of the SDK file's runs that occur in ours.",
         "- **Any SDK file** is the share of our file's runs that occur anywhere in the SDK sources.",
         "",
-        "A high share shows descent or copying; it does not say who wrote the rest of",
-        "the file. A low share, or absence from this table, shows only that this",
-        "measure found little: it is not a clearance. The last column is what the SDK",
+        "A high share is overlap consistent with copying or common ancestry; it does",
+        "not say who wrote the rest of the file, and it is not proof that two files",
+        "are the same: runs are compared as sets, with string contents emptied. A low",
+        "share, or absence from this table, shows only that this measure found",
+        "little: it is not a clearance. The last column is what the SDK",
         "file states today, which may not be what it stated when code was taken from",
         "it. The run was refused unless it saw kinship for "
         + ", ".join(f"`{pathlib.PurePosixPath(name).name}`" for name in KNOWN_DESCENDANTS)
@@ -221,10 +224,10 @@ def main():
         "",
         f"{len(listed)} files are listed; {len(with_tag)} of them carry `{TAG}` and {len(listed) - len(with_tag)} do not.",
         "",
-        f"Of the {len(tagged_outside_tests)} tagged files outside tests: {len(whole)} have every run in one SDK file,",
-        f"{len(majority)} have more than half, and {tagged_runs_in_sdk / max(tagged_runs, 1):.0%} of all their runs occur somewhere in the",
-        "SDK sources. The rest was written here or came from an older release; this",
-        "measure cannot tell which.",
+        f"Of the {len(tagged_outside_tests)} tagged files outside tests: {len(whole)} have at least 99.5% of their runs in one SDK",
+        f"file, {len(majority)} have more than half, and {tagged_runs_in_sdk / max(tagged_runs, 1):.0%} of all their distinct runs occur somewhere",
+        "in the SDK sources. These are shares of distinct runs, not of lines or of",
+        "tokens, and the measure says nothing about the rest of a file.",
         "",
         "Files under `src/` that carry the tag and are not listed, because they share",
         "too little with any one SDK file:",

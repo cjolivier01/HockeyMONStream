@@ -29,16 +29,16 @@ Tiers, first match wins:
 
 | Tier | Files | Distinct names | Uses |
 | --- | ---: | ---: | ---: |
-| portable | 77 | 129 | 879 |
+| portable | 76 | 128 | 878 |
 | includes-tagged | 10 | 70 | 222 |
 | nvidia-tagged | 17 | 50 | 126 |
-| nvidia-side | 8 | 132 | 290 |
+| nvidia-side | 9 | 133 | 291 |
 | unbuilt | 7 | 73 | 180 |
 | test | 48 | 81 | 838 |
 
 Portable tier by kind:
 
-38 types, 42 functions, 10 macros, 39 enumerators.
+38 types, 41 functions, 10 macros, 39 enumerators.
 
 ## Lines of source by tier
 
@@ -48,7 +48,7 @@ Portable tier by kind:
 | Directory | portable | includes-tagged | nvidia-tagged | nvidia-side | unbuilt | test |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `src/apps/(other)` | 877 |  |  | 1,117 |  | 83 |
-| `src/apps/apps-common` | 9,838 | 3,149 | 17,338 | 225 |  | 13,475 |
+| `src/apps/apps-common` | 9,698 | 3,149 | 17,338 | 365 |  | 13,475 |
 | `src/apps/dual-record` | 1,571 |  |  |  |  |  |
 | `src/apps/hstream-cli` | 7,235 | 27,631 | 1,143 |  |  | 18,203 |
 | `src/apps/hstream-job` | 559 |  |  |  |  |  |
@@ -86,7 +86,7 @@ Portable tier by kind:
 | `src/libs/scoreboard` | 2,431 |  |  |  |  | 1,165 |
 | `src/libs/stitching` | 39,516 |  |  |  |  | 22,694 |
 | `src/libs/tracking` | 1,894 |  |  |  |  | 949 |
-| **Total** | **207,183** | **31,234** | **18,980** | **8,067** | **15,094** | **146,285** |
+| **Total** | **207,043** | **31,234** | **18,980** | **8,207** | **15,094** | **146,285** |
 
 ## Portable tier: types (38)
 
@@ -131,7 +131,7 @@ Portable tier by kind:
 | `NvDsComp_BboxInfo` | 1 | 1 | `src/gst-plugins/gst-playtracker` |
 | `payload_type` | 1 | 1 | `src/gst-plugins/gst-videoprep/algorithm-base` |
 
-## Portable tier: functions (42)
+## Portable tier: functions (41)
 
 | Name | Uses | Files | Directories |
 | --- | ---: | ---: | --- |
@@ -176,7 +176,6 @@ Portable tier by kind:
 | `nvds_remove_display_meta_from_frame` | 1 | 1 | `src/gst-plugins/gst-playtracker` |
 | `nvds_remove_obj_meta_from_frame` | 1 | 1 | `src/gst-plugins/gst-fieldmask` |
 | `nvds_set_output_system_timestamp` | 1 | 1 | `src/gst-plugins/gst-videoprep/algorithm-base` |
-| `nvds_version` | 1 | 1 | `src/apps/apps-common` |
 
 ## Portable tier: macros (10)
 
@@ -241,10 +240,12 @@ Portable tier by kind:
 
 Searched: the C and C++ sources under `/opt/nvidia/deepstream/deepstream/sources`. A function is
 found when a source file there defines it: its name in the first column,
-parameters and a body. A function that is not found is implemented only in
-a library the SDK ships as a binary.
+parameters and a body. This is a search of text: it does not evaluate
+preprocessor conditions, and the list is confirmed by linking, not by this
+table. For a function that is not found, no source was found; the SDK ships
+it in a library.
 
-34 of the 42 functions are defined in those sources. 8 are not: `NvBufSurfTransform`, `NvBufSurfTransformSetSessionParams`, `NvBufSurfaceCopy`, `NvBufSurfaceCreate`, `NvBufSurfaceDestroy`, `NvBufSurfaceMapEglImage`, `NvBufSurfaceUnMapEglImage`, `gst_nvds_buffer_pool_new`.
+33 of the 41 functions are defined in those sources. 8 are not: `NvBufSurfTransform`, `NvBufSurfTransformSetSessionParams`, `NvBufSurfaceCopy`, `NvBufSurfaceCreate`, `NvBufSurfaceDestroy`, `NvBufSurfaceMapEglImage`, `NvBufSurfaceUnMapEglImage`, `gst_nvds_buffer_pool_new`.
 
 | Function | Uses | Defined in |
 | --- | ---: | --- |
@@ -289,7 +290,6 @@ a library the SDK ships as a binary.
 | `nvds_remove_display_meta_from_frame` | 1 | `libs/nvdsmeta/nvdsmeta.c` |
 | `nvds_remove_obj_meta_from_frame` | 1 | `libs/nvdsmeta/nvdsmeta.c` |
 | `nvds_set_output_system_timestamp` | 1 | `libs/gst-nvdsmeta/gstnvdsmeta_latency_measurement.c` |
-| `nvds_version` | 1 | `libs/nvdsutils/nvds_version.cpp` |
 
 ## Portable tier: files by use count
 
@@ -371,7 +371,6 @@ a library the SDK ships as a binary.
 | `src/gst-plugins/gst-videoprep/algorithm-base/preputils.h` | 1 | 1 |
 | `src/apps/apps-common/WebPreviewTarget.cpp` | 1 | 1 |
 | `src/apps/hstream-ui/SourceCameraPlayer.cpp` | 1 | 1 |
-| `src/apps/apps-common/DetectorPreprocessingCheck.cpp` | 1 | 1 |
 
 ## Files tied to a tagged header
 
