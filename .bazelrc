@@ -39,6 +39,9 @@ build:rocm --define=jetson_use_hip=true
 # backend changes, and the NVIDIA CLI, which stages every plugin it finds under
 # its bazel-bin, can pick up a plugin the ROCm build put there last.
 build:rocm --platform_suffix=rocm
+# No file with NVIDIA's proprietary tag in a ROCm build: bazel/licence.bzl reads
+# the files each target names and fails the build on one that carries the tag.
+build:rocm --aspects=//bazel:licence.bzl%licence_check
 
 build:debug -c dbg --strip="never"
 build:debug --copt=-g3

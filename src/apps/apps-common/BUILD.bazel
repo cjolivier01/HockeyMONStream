@@ -278,6 +278,8 @@ cc_test(
 
 cc_library(
     name = "webrtc_signaling",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
     srcs = ["WebRtcSignaling.cpp"],
     hdrs = ["WebRtcSignaling.h"],
     include_prefix = INCLUDE_PREFIX,
