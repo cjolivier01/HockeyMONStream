@@ -668,8 +668,10 @@ is also an executable or a test whose own sources ask for what only NVIDIA's
 build has, even where it would compile: one of NVIDIA's GStreamer elements or
 NVMM memory in a pipeline it builds, or an option or a command that the AMD
 application refuses. `dual-record`, `video-player` and the drivers of the
-NVIDIA application's inspector and calibration are of that kind. A library is
-judged by what it needs to build.
+NVIDIA application's inspector and calibration are of that kind. A target
+with a branch for each backend stays portable, and so does one with a mode
+for NVIDIA that has to be asked for, as `hstream_ui_test` has behind
+`HSTREAM_UI_E2E_GAME_ID`. A library is judged by what it needs to build.
 
 NVIDIA-only consumers still name their C++ dependencies through
 `bazel/cuda_dependencies.bzl`, which keeps that dependency graph on CUDA in

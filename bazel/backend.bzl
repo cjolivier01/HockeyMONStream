@@ -23,8 +23,10 @@ What gets a kind. A target that cannot be built without one backend's SDK is
 that backend's. An executable or a test is NVIDIA-only as well when its own
 sources ask for what only NVIDIA's build has: one of NVIDIA's GStreamer
 elements or NVMM memory in a pipeline it builds, or an option or a command
-that the AMD application refuses. A library is judged by what it needs to
-build, and so is a tool whose output another program consumes.
+that the AMD application refuses. That is a target with nothing to do on
+AMD: one with a branch for each backend, or with a mode for NVIDIA that has
+to be asked for, is portable. A library is judged by what it needs to build,
+and so is a tool whose output another program consumes.
 """
 
 NVIDIA_ONLY_TAG = "nvidia-only"

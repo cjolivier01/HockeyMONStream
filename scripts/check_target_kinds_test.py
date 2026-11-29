@@ -54,6 +54,7 @@ case "$*" in
   *) echo "a question the test did not expect: $*" >&2; exit 64 ;;
 esac
 cat "$ANSWERS/$name"
+[ -f "$ANSWERS/$name.said" ] && cat "$ANSWERS/$name.said" >&2
 [ -f "$ANSWERS/$name.status" ] && exit "$(cat "$ANSWERS/$name.status")"
 exit 0
 """
@@ -103,8 +104,11 @@ def main():
     expect("an AMD rule left out of a ROCm build", problems("rocm", moved(ROCM, "//a:amd", "incompatible")), ["//a:amd is left out of a rocm build and is not tagged nvidia-only"])
     expect("a rule that cannot be configured", problems("rocm", without(ROCM, "//a:portable")), ["//a:portable cannot be configured for rocm"])
     expect("an NVIDIA rule that cannot be configured, where it should be left out", problems("rocm", without(ROCM, "//a:nvidia")), ["//a:nvidia cannot be configured for rocm"])
+    expect("an AMD rule that cannot be configured", problems("rocm", without(ROCM, "//a:amd")), ["//a:amd cannot be configured for rocm"])
+    expect("an AMD rule that cannot be configured, where it should be left out", problems("cuda", without(CUDA, "//a:amd")), ["//a:amd cannot be configured for cuda"])
     expect("a rule tagged for both", problems("rocm", ROCM, tagged(more_amd=["//a:nvidia"])), ["//a:nvidia is tagged for both backends"])
     expect("a tag on something that is not a rule here", problems("cuda", CUDA, tagged(more_nvidia=["//gone:away"])), ["//gone:away is tagged nvidia-only and is not a rule of this workspace"])
+    expect("the other tag on something that is not a rule here", problems("rocm", ROCM, tagged(more_amd=["//gone:away"])), ["//gone:away is tagged amd-only and is not a rule of this workspace"])
     # One rule reported two ways is not settled by which report came last.
     for name, twice in (("left out, then built", [("//a:portable", "incompatible")] + ROCM), ("built, then left out", ROCM + [("//a:portable", "incompatible")])):
         expect(
@@ -190,6 +194,7 @@ def main():
         ("a rule that is left out", Target("@//a:b", {"IncompatiblePlatformProvider": 1}, {"//:cuda_only": False}), "@//a:b incompatible as-asked"),
         ("a rule configured for CUDA", Target("@x//a:b", {"CcInfo": 1}, {"//:cuda_only": True}), "@x//a:b compatible for-cuda"),
         ("a source file, which has no options", Target("@//a:b.cpp", {}, None), "@//a:b.cpp compatible as-asked"),
+        ("a package group, which has no providers", Target("@x//a:allowed", None, None), "@x//a:allowed compatible as-asked"),
     ):
         expect(f"what is printed for {name}", scope["format"](target), wanted)
 
@@ -256,6 +261,10 @@ def main():
             "--output_user_root=/somewhere cquery --config=opt --config=rocm --query_file=FILE --output=starlark --starlark:file=FILE",
             f"deps(config(set({everything}), target))",
         ]
+        everything = " ".join(f'"{label}"' for label in sorted(PORTABLE + AMD + NVIDIA))
+        questions[-1:] = [
+            f"deps(config(set({everything}), target))",
+        ]
         expect("what Bazel is asked", [re.sub(r"--(starlark:file|query_file)=\S+", r"--\1=FILE", line) for line in asked], questions)
         status, printed, _, last = check("cuda")
         expect("a CUDA build that is as tagged", (status, printed, last), (0, [], "7 rules: a cuda build has 5 of them, leaves out 2 as amd-only and 0 by a constraint of their own; 0 problems"))
@@ -270,8 +279,8 @@ def main():
             "what Bazel is asked about a rule left out without a tag",
             asked[6:],
             [
-                "--output_user_root=/somewhere cquery --config=rocm config(set(//a:portable_test), target) --output=jsonproto",
-                "--output_user_root=/somewhere query set(//a:portable_test) --output=streamed_jsonproto --noproto:flatten_selects",
+                '--output_user_root=/somewhere cquery --config=rocm config(set("//a:portable_test"), target) --output=jsonproto',
+                '--output_user_root=/somewhere query set("//a:portable_test") --output=streamed_jsonproto --noproto:flatten_selects',
             ],
         )
         # What the build reaches for CUDA is a problem wherever it is: in this repository or another.
@@ -284,7 +293,7 @@ def main():
         short = shown(without(ROCM, "//a:portable"))
         status, printed, asked, _ = check("rocm", configured=short, reached=short, **{"configured.status": "1"})
         expect("a rule missing from an answer that failed in part", (status, printed), (1, ["//a:portable cannot be configured for rocm"]))
-        expect("what is asked for when a rule could not be configured", asked[5], "deps(config(set(%s), target))" % " ".join(sorted(set(PORTABLE + AMD + NVIDIA) - {"//a:portable"})))
+        expect("what is asked for when a rule could not be configured", asked[5], "deps(config(set(%s), target))" % " ".join(f'"{label}"' for label in sorted(set(PORTABLE + AMD + NVIDIA) - {"//a:portable"})))
         expect("a suite that cannot be configured, with every rule accounted for", check("rocm", **{"configured.status": "1"})[:2], (0, []))
         # When Bazel could not answer, the check was not made: no answer, a question that failed, an answer that
         # was interrupted, an answer in part where a whole one is needed, an answer about what is reached that
@@ -301,6 +310,8 @@ def main():
             ("the rules interrupted", {"configured.status": "8"}),
             ("what is reached interrupted", {"reached.status": "8"}),
             ("what is reached answered in part", {"reached.status": "1"}),
+            ("a target left out of what is reached, by a Bazel that succeeds", {"reached.said": "WARNING: Starlark evaluation error for @dep//:kernel: no such option\n"}),
+            ("a target left out of the rules, by a Bazel that succeeds", {"configured.said": "WARNING: Starlark evaluation error for //a:portable: no such option\n"}),
             ("what is reached cut short, by a Bazel that says nothing of it", {"reached": shown(ROCM[:-1])}),
             ("a rule that was configured and is not in the list of rules", {"kinds": "".join(f"{kind} rule {label}\n" for label, kind in KINDS.items() if label != "//a:portable")}),
             ("what constrains a rule failing", dict(unconstrained, configured=left_out, **{"selected.status": "7"})),
@@ -336,6 +347,8 @@ def main():
         ):
             status, printed, _, last = check("cuda", configured=left_out, selected=selected({"//a:nvidia_test": came_to}), written=written({"//a:nvidia_test": as_written}))
             expect(name, (status, printed, last), wanted)
+        # A name may hold what a query reads as an operator: every label is asked for in quotes.
+        expect("labels as a query takes them", check_target_kinds.quoted(["//a:b", "//a:c+d", "//a:e=f(g)"]), '"//a:b" "//a:c+d" "//a:e=f(g)"')
         # Bazel may print this repository's labels with its sign before them.
         signed = check("cuda", configured=left_out, selected=selected({"@//a:nvidia_test": [f"@platforms//cpu:{other}"]}), written=written({"@//a:nvidia_test": [{DEFAULT: [f"@platforms//cpu:{other}"]}, nvidia_only]}))
         expect("constraints given with the sign before the label", signed[:2], (0, []))

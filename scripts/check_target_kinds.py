@@ -57,9 +57,13 @@ BACKEND = ":use_hip"
 MACHINES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
 # With --keep_going Bazel says 1 when it could not configure everything and has answered for the rest.
 ANSWERED_IN_PART = 1
+# What Bazel says, on a successful command too, when the text below could not be worked out for a target: it
+# leaves that target out of its answer and goes on.
+LEFT_OUT_OF_THE_ANSWER = "Starlark evaluation error"
+# A package group has no providers and a source file no options: neither may make Bazel leave it out.
 FORMAT = """def format(target):
     options = build_options(target)
-    state = "incompatible" if "IncompatiblePlatformProvider" in providers(target) else "compatible"
+    state = "incompatible" if "IncompatiblePlatformProvider" in (providers(target) or {}) else "compatible"
     return "%s %s %s" % (target.label, state, "for-cuda" if options and options.get("//:cuda_only") else "as-asked")
 """
 
@@ -163,6 +167,18 @@ def answer(command, partial=False):
     return [line for line in done.stdout.splitlines() if line], done.stderr
 
 
+def whole(lines, said, what):
+    """`lines` when Bazel left no target out of this answer for want of its text; the check ends otherwise."""
+    if LEFT_OUT_OF_THE_ANSWER in said:
+        unanswered(f"Bazel left targets out of {what}", said)
+    return lines
+
+
+def quoted(labels):
+    """Labels as one argument of a query's set(): each in quotes, since a name may hold what a query reads as an operator."""
+    return " ".join(f'"{label}"' for label in labels)
+
+
 def unanswered(why, said=""):
     sys.stderr.write(said)
     print(why, file=sys.stderr)
@@ -171,7 +187,7 @@ def unanswered(why, said=""):
 
 def constraints_of(bazel, flags, labels):
     """For each of these rules: what `target_compatible_with` came to in the configuration, and how it is written."""
-    listed = " ".join(labels)
+    listed = quoted(labels)
     configured, _ = answer(bazel + ["cquery", *flags, f"config(set({listed}), target)", "--output=jsonproto"])
     selected = {}
     for result in json.loads("\n".join(configured)).get("results", []):
@@ -211,6 +227,7 @@ def main():
         # The rules of //... in the configuration asked for, each once. --keep_going: a rule that cannot be
         # configured is reported below by its absence, with the others.
         rules, said = answer(bazel + ["cquery", *flags, "config(//..., target)", "--keep_going", *shape], partial=True)
+        whole(rules, said, "its answer about the rules")
         asked = [(local(label), state) for label, state, _ in (line.split(" ") for line in rules) if local(label)]
         # Bazel configured these, so its list of rules has them. One that it lacks was cut short.
         unlisted = {label for label, _ in asked} - set(kinds)
@@ -220,9 +237,9 @@ def main():
         # configured on the way. They are asked for by name, in a file since there are many, so that Bazel
         # has nothing it cannot configure and no reason to answer in part: an answer in part cannot be
         # told from a whole one, and this one has to succeed.
-        question.write("deps(config(set(%s), target))" % " ".join(sorted({label for label, _ in asked})))
+        question.write("deps(config(set(%s), target))" % quoted(sorted({label for label, _ in asked})))
         question.flush()
-        closure = [line.split(" ") for line in answer(bazel + ["cquery", *flags, f"--query_file={question.name}", *shape])[0]]
+        closure = [line.split(" ") for line in whole(*answer(bazel + ["cquery", *flags, f"--query_file={question.name}", *shape]), "its answer about what the build reaches")]
     cut_short = {label for label, _ in asked} - {local(label) for label, _, _ in closure}
     if cut_short:
         unanswered(f"what the build reaches lacks {len(cut_short)} of the rules it starts from, {sorted(cut_short)[0]} among them")
