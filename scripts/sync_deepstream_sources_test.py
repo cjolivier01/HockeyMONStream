@@ -115,15 +115,20 @@ def edit(path, old, new):
     path.write_text(text.replace(old, new))
 
 
+# What a run left in the directory it was called from. Nothing may be: each entry fails the test, whatever else the run did.
+STRAY = []
+
+
 def run(directory, *mode):
-    """Run the script from a directory of its own. Whatever it leaves there is reported as its output."""
+    """Run the script from an empty directory of its own."""
     with tempfile.TemporaryDirectory() as called_from:
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "--directory", str(directory.resolve()), *mode], capture_output=True, text=True, cwd=called_from
         )
         left = sorted(os.listdir(called_from))
-    stray = f"\nwrote where it was called from: {left}" if left else ""
-    return (result.returncode or 1) if left else result.returncode, result.stdout + result.stderr + stray
+    if left:
+        STRAY.append(f"{' '.join(mode)}: wrote {left} where it was called from")
+    return result.returncode, result.stdout + result.stderr
 
 
 def apply(directory):
@@ -350,6 +355,16 @@ APPLY_CASES = [
         "has `similarity index`: a patch here changes the text of files that are there",
     ),
     (
+        "a patch that copies one file over another, with its headers indented",
+        lambda d: relocal(d, " diff --git a/second.c b/first.c\n copy from second.c\n copy to first.c\n"),
+        "has `copy from`: a patch here changes the text of files that are there",
+    ),
+    (
+        "a patch for one file that also has a change for another",
+        lambda d: relocal(d, LOCAL + diff(FIRST, FIRST.replace("return 1", "return 11"), "first.c", "first.c")),
+        "does not apply to src/lib/second.c without fuzz",
+    ),
+    (
         "a patch that renames a file",
         lambda d: relocal(d, "diff --git a/second.c b/escaped.c\nrename from second.c\nrename to escaped.c\n"),
         "has `rename from`: a patch here changes the text of files that are there",
@@ -436,6 +451,34 @@ def merged(scratch, failures):
     }
     if code != 0 or {name: (out / "both" / name).read_text() for name in expected} != expected:
         failures.append(f"two directories copied to one place were not applied as the manifest says:\n{output}")
+
+
+def second_net(scratch, failures):
+    """What stops a patch for one file from reaching another when the look for git's headers misses it.
+
+    The script is called as a module with that look switched off, on the patch
+    that copies one file over another. The file is patched in a directory
+    that holds nothing else, and what the patch leaves there gives it away.
+    """
+    import importlib.util
+    import re
+
+    spec = importlib.util.spec_from_file_location("sync_deepstream_sources", SCRIPT)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    script.BEYOND_TEXT = re.compile(rb"a header that is never there")
+    directory = make(scratch / "second-net")
+    relocal(directory, "diff --git a/second.c b/first.c\ncopy from second.c\ncopy to first.c\n")
+    _, entries, changes, _ = script.read_manifest(directory / "MANIFEST")
+    out = directory.parent.parent / "out"
+    try:
+        script.apply_changes(directory, entries, changes, out, {"src/lib": "lib"})
+        failures.append("a patch for one file copied it over another, and was applied")
+    except SystemExit as stop:
+        if "a patch for one file changes that file and nothing else" not in str(stop):
+            failures.append(f"a patch for one file that reaches another was stopped for another reason: {stop}")
+    if out.exists():
+        failures.append("a patch for one file that reaches another left copies behind")
 
 
 def snapshot(root):
@@ -538,6 +581,7 @@ def main():
             failures.append(f"a correct pin was rejected:\n{output}")
         applies(scratch, failures)
         merged(scratch, failures)
+        second_net(scratch, failures)
         refused(scratch, failures)
         for runner, cases, kind in ((lambda d: run(d, "--check"), CHECK_CASES, "check"), (apply, APPLY_CASES, "apply")):
             for index, (name, breakage, message) in enumerate(cases):
@@ -564,6 +608,7 @@ def main():
             for path in out.rglob("*"):
                 if path.is_dir() and not path.is_symlink():
                     path.chmod(0o755)
+    failures += STRAY
     for failure in failures:
         print(failure, file=sys.stderr)
     if failures:

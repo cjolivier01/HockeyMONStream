@@ -302,9 +302,10 @@ def check(directory, fields, entries):
 # Lines by which a patch does more than change the text of a file that is
 # there: git's headers for copying, renaming, creating, deleting and changing
 # the kind of a file, and binary content. GNU patch follows them, and writes
-# where they say.
+# where they say. It also knows them behind leading spaces, tabs and X's, so
+# they are looked for behind those too.
 BEYOND_TEXT = re.compile(
-    rb"^(?:copy from |copy to |rename from |rename to |new file mode |deleted file mode |old mode |new mode |"
+    rb"^[ \tX]*(copy from |copy to |rename from |rename to |new file mode |deleted file mode |old mode |new mode |"
     rb"similarity index |dissimilarity index |GIT binary patch|Binary files )",
     re.M,
 )
@@ -412,7 +413,8 @@ def apply_changes(directory, entries, changes, output, copies):
         if entries_planned.count(entry) > 1:
             sys.exit(f"{entry} would be copied to more than one place; the directories given with --copy overlap")
     with tempfile.TemporaryDirectory() as scratch:
-        staged = pathlib.Path(scratch)
+        staged = pathlib.Path(scratch) / "staged"
+        staged.mkdir()
         originals = {}
         for entry, digest, _ in planned:
             data = (directory / entry).read_bytes()
@@ -427,26 +429,39 @@ def apply_changes(directory, entries, changes, output, copies):
                 sys.exit(f"differs from the manifest: {name}")
             beyond = BEYOND_TEXT.search(file.read_bytes())
             if beyond:
-                line = beyond.group(0).decode().strip()
+                line = beyond.group(1).decode().strip()
                 sys.exit(f"{name} has `{line}`: a patch here changes the text of files that are there and does nothing else")
             # patch is run inside the scratch directory, so the patch is named in full.
             patch = os.path.abspath(file)
-            # A pinned file is patched as that file, from its own directory.
-            # Anything else the manifest names is a directory, patched from
-            # inside it with its a/ and b/ paths stripped.
+            # A pinned file is patched as that file, in a directory that holds
+            # nothing else: whatever the patch says, there is no other file
+            # for it to reach. Anything else the manifest names is a
+            # directory, patched from inside it with its a/ and b/ paths
+            # stripped.
+            alone = None
             if target in pinned:
                 staging = target in originals
-                where, arguments = (staged / target).parent, [pathlib.PurePosixPath(target).name, patch]
+                alone = staged.parent / "alone"
+                where, arguments = alone, [pathlib.PurePosixPath(target).name, patch]
             else:
                 staging = any(entry.startswith(target.rstrip("/") + "/") for entry in originals)
                 where, arguments = staged / target, ["-p1", "-i", patch]
             if not staging:
                 sys.exit(f"{name} applies to {target}, which is not being copied")
+            if alone is not None:
+                alone.mkdir()
+                shutil.move(staged / target, alone / arguments[0])
             result = subprocess.run(
                 ["patch", "--quiet", "--fuzz=0", "--no-backup-if-mismatch", *arguments], capture_output=True, text=True, cwd=where
             )
             if result.returncode != 0:
                 sys.exit(f"{name} does not apply to {target} without fuzz:\n{result.stdout}{result.stderr}")
+            if alone is not None:
+                made = sorted(path.name for path, _ in walk(alone))
+                if made != [arguments[0]] or (alone / arguments[0]).is_symlink() or not (alone / arguments[0]).is_file():
+                    sys.exit(f"{name} applies to {target} and left {made}: a patch for one file changes that file and nothing else")
+                shutil.move(alone / arguments[0], staged / target)
+                alone.rmdir()
         # A patch changes the copies and nothing else: it adds no file and
         # removes none, and a copy stays a file of its own, not a link.
         left = {path.relative_to(staged).as_posix() for path, kind in walk(staged) if kind != "directory"}

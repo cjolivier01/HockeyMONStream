@@ -54,7 +54,8 @@ Nothing uses either yet; the mux and the demux will.
 A patch may change the text of files that are there and nothing else. One
 with git's headers for copying, renaming, creating or deleting a file, or
 with binary content, is refused before it is run, and `patch` runs inside
-the scratch directory.
+the scratch directory. A patch for one file is run in a directory that holds
+only that file, so there is nothing else for it to reach.
 
 `--verify` compares bytes, so a copy may be reached through a link, as each
 is in a test's runfiles. A link to a directory is reported: what lies behind
