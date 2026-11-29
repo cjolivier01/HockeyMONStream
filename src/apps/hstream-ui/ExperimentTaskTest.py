@@ -323,6 +323,10 @@ program_owner = call(
 )
 assert call("program-publication", program_query) == {}
 receipt = game / "_hockeymon" / ("hstream-job-" + program_id + ".yaml")
+receipt.write_text(
+    json.dumps(dict(id=program_id, state="admitted", game_dir=str(game)))
+)
+assert call("program-publication", program_query) == {}
 record = dict(
     id=program_id,
     state="complete",

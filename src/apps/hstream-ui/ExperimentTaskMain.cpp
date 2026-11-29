@@ -1,3 +1,4 @@
+#include <gst/gst.h>
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/gpu/Runtime.h"
@@ -165,18 +166,33 @@ StoredStitchingExperiment find_row(const StitchingExperimentStore& store, const 
       return row;
   throw std::runtime_error("NOT_FOUND: Workflow candidate is absent from the experiment catalog");
 }
-QJsonObject program_publication(const fs::path& game, const std::string& id, const std::string& token) {
+QJsonObject program_publication(
+    const fs::path& game,
+    const std::string& id,
+    const std::string& token,
+    bool recover = false) {
   const auto receipt = hm::publication::ReceiptPath(game, id);
   if (!fs::exists(fs::symlink_status(receipt)))
     return {};
   const auto document = YAML::Load(take(
       hm::stitching::read_bounded_regular_file_no_follow(receipt, 4 * 1024 * 1024, "Program publication receipt")));
   require(
-      document["id"].as<std::string>("") == id && document["game_dir"].as<std::string>("") == game.string() &&
-          document["game_operation_token"].as<std::string>("") == token,
+      document["id"].as<std::string>("") == id && document["game_dir"].as<std::string>("") == game.string(),
       "The Program publication receipt belongs to another run");
-  if (document["state"].as<std::string>("") != "complete")
+  const auto state = document["state"].as<std::string>("");
+  if (state == "admitted")
     return {};
+  require(
+      document["game_operation_token"].as<std::string>("") == token,
+      "The Program publication receipt belongs to another run");
+  if (state != "complete") {
+    if (!recover || (state != "publishing" && state != "published"))
+      return {};
+    // The finalizer has already committed its publication intent. Resume the
+    // exact journal after the controller proves termination of the allocation.
+    admission::RegisterAuthorization(game, token);
+    hm::publication::Finalize(receipt);
+  }
   return {{"publication", path(receipt)}};
 }
 QJsonObject admission_command(const std::string& action, const QJsonObject& request) {
@@ -184,7 +200,7 @@ QJsonObject admission_command(const std::string& action, const QJsonObject& requ
   if (action == "program-publication") {
     const auto id = identity(request, "workflow_id"), token = identity(request, "token");
     verify_owner(game, token, id, "program-job");
-    return program_publication(game, id, token);
+    return program_publication(game, id, token, true);
   }
   if (action == "bind" || action == "adopt" || action == "adopt-selection" || action == "adoption-status") {
     const auto token = identity(request, "token"), workflow = identity(request, "workflow_id");
@@ -539,32 +555,59 @@ QJsonObject execute_task(const QJsonObject& document) {
   } else if (probe) {
     outputs = probe_gpu();
     if (request.payload.value("check_program_watch").toBool()) {
-      QProcess encoder;
-      encoder.setProcessChannelMode(QProcess::ForwardedChannels);
-      encoder.start(
-          "gst-launch-1.0",
-          {"-q",
-           "videotestsrc",
-           "num-buffers=2",
-           "!",
-           "video/x-raw,format=I420,width=320,height=240",
-           "!",
-           "nvvideoconvert",
-           "!",
-           "video/x-raw(memory:NVMM),format=NV12",
-           "!",
-           "nvv4l2h264enc",
-           "!",
-           "h264parse",
-           "!",
-           "fakesink"});
-      const bool encoded =
-          encoder.waitForFinished(5000) && encoder.exitStatus() == QProcess::NormalExit && encoder.exitCode() == 0;
-      if (encoder.state() != QProcess::NotRunning) {
-        encoder.kill();
-        encoder.waitForFinished();
+      const auto encode = [](const QString& encoder, const QString& parser) {
+        QProcess process;
+        process.setProcessChannelMode(QProcess::ForwardedChannels);
+        process.start(
+            "gst-launch-1.0",
+            {"-q",
+             "videotestsrc",
+             "num-buffers=2",
+             "!",
+             "video/x-raw,format=I420,width=320,height=240",
+             "!",
+             "nvvideoconvert",
+             "!",
+             "video/x-raw(memory:NVMM),format=NV12",
+             "!",
+             encoder,
+             "!",
+             parser,
+             "!",
+             "fakesink"});
+        const bool success =
+            process.waitForFinished(5000) && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+        if (process.state() != QProcess::NotRunning) {
+          process.kill();
+          process.waitForFinished();
+        }
+        return success;
+      };
+      const bool archive = encode("nvv4l2h265enc", "h265parse");
+      bool transport = archive && gst_init_check(nullptr, nullptr, nullptr);
+      if (transport) {
+        for (const char* factory :
+             {"webrtcbin",
+              "nicesrc",
+              "nicesink",
+              "dtlssrtpenc",
+              "dtlssrtpdec",
+              "rtph264pay",
+              "rtpopuspay",
+              "opusenc",
+              "avdec_aac",
+              "aacparse"}) {
+          auto* element = gst_element_factory_find(factory);
+          if (!element) {
+            std::cerr << "Program preview needs GStreamer element " << factory << std::endl;
+            transport = false;
+            break;
+          }
+          gst_object_unref(element);
+        }
       }
-      outputs.insert("program_watch", encoded);
+      outputs.insert("program_archive", archive);
+      outputs.insert("program_watch", transport && encode("nvv4l2h264enc", "h264parse"));
     }
   } else if (request.operation == "experiment-create" && request.payload.contains("workspace")) {
     candidate = take(SnapshotStitchingExperimentWorkspace(read_workspace("workspace"), root / "work/candidate"));

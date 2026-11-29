@@ -1713,7 +1713,7 @@ cc_binary(
         "//src/libs/common:game_operation_owner", "//src/libs/common:game_storage",
         "//src/libs/gpu:runtime",
         "//src/libs/stitching:hugin_project", "//src/libs/stitching:transaction_state",
-        "@qt//:qt_core", "@yaml-cpp"],
+        "@gstreamer", "@qt//:qt_core", "@yaml-cpp"],
 )
 
 cc_binary(

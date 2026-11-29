@@ -766,32 +766,35 @@ class Controller:
         )
         return result
 
+    def _program_publication(self, directory, workflow, owner):
+        # The finalizer may commit its receipt just before a late cancellation
+        # or a lost worker reply. Once shutdown is proven it cannot change.
+        outputs = self._native(
+            directory,
+            "program-publication",
+            {
+                "game": owner["game"],
+                "token": owner["token"],
+                "workflow_id": workflow,
+            },
+        )
+        if outputs:
+            require(
+                isinstance(outputs.get("publication"), str),
+                "Invalid Program publication status",
+            )
+            return {
+                "verified": True,
+                "outputs": outputs,
+                "stopped": True,
+                "cleanup_complete": True,
+                "reason": "Program archive published",
+            }
+        return None
+
     def _committed_adoption(self, directory, root, request, completion, owner):
         if request["operation"] == "program-render":
-            # The finalizer may commit its receipt just before a late cancellation
-            # or a lost worker reply. Once shutdown is proven it cannot change.
-            outputs = self._native(
-                directory,
-                "program-publication",
-                {
-                    "game": owner["game"],
-                    "token": owner["token"],
-                    "workflow_id": request["workflow_id"],
-                },
-            )
-            if outputs:
-                require(
-                    isinstance(outputs.get("publication"), str),
-                    "Invalid Program publication status",
-                )
-                return {
-                    "verified": True,
-                    "outputs": outputs,
-                    "stopped": True,
-                    "cleanup_complete": True,
-                    "reason": "Program archive published",
-                }
-            return None
+            return self._program_publication(directory, request["workflow_id"], owner)
         path = root / "adoption-intent.json"
         if not path.exists():
             return None
@@ -836,6 +839,23 @@ class Controller:
                 type(response.get("adopted")) is bool, "Invalid native adoption status"
             )
             return copy.deepcopy(details) if response["adopted"] else None
+
+    @staticmethod
+    def _restore_committed(plan, state, stage, attempt, committed):
+        cancelled = state["cancel_requested"]
+        before_cancel = copy.deepcopy(state)
+        before_cancel["cancel_requested"] = False
+        state = graph.update_attempt(
+            plan,
+            before_cancel,
+            stage["id"],
+            attempt["id"],
+            "succeeded",
+            committed,
+        )
+        if cancelled:
+            state = graph.cancel(plan, state)
+        return state
 
     def _reconcile_attempt(self, directory, plan, state, stage, owner):
         node = state["nodes"][stage["id"]]
@@ -917,19 +937,9 @@ class Controller:
                     # Native adoption precedes any later Cancel even when its
                     # response was lost. Restore that order before cancelling the
                     # remaining graph; this never re-adopts or reads output files.
-                    cancelled = state["cancel_requested"]
-                    before_cancel = copy.deepcopy(state)
-                    before_cancel["cancel_requested"] = False
-                    state = graph.update_attempt(
-                        plan,
-                        before_cancel,
-                        stage["id"],
-                        attempt["id"],
-                        "succeeded",
-                        committed,
+                    state = self._restore_committed(
+                        plan, state, stage, attempt, committed
                     )
-                    if cancelled:
-                        state = graph.cancel(plan, state)
                     self._save(directory, plan, state)
                     self.registry.release(
                         plan["workflow_id"],
@@ -1081,10 +1091,16 @@ class Controller:
                 )
                 return state
             if attempt["backend"] == "slurm" and observation["terminal"]:
+                committed = (
+                    self._program_publication(directory, plan["workflow_id"], owner)
+                    if stage["kind"] == "program-render"
+                    else None
+                )
                 if (
                     observation["state"] == "COMPLETED"
                     and observation.get("exit_code") == "0:0"
                     and not state["cancel_requested"]
+                    and committed is None
                 ):
                     # Accounting can become visible before NFS invalidates a
                     # negative completion-file lookup on the controller host.
@@ -1120,9 +1136,14 @@ class Controller:
                     "Slurm stopped without a successful supervised native receipt: "
                     + observation["state"]
                 )
-                state = graph.update_attempt(
-                    plan, state, stage["id"], attempt["id"], "failed", details
-                )
+                if committed:
+                    state = self._restore_committed(
+                        plan, state, stage, attempt, committed
+                    )
+                else:
+                    state = graph.update_attempt(
+                        plan, state, stage["id"], attempt["id"], "failed", details
+                    )
                 self._save(directory, plan, state)
                 self.registry.release(
                     plan["workflow_id"],

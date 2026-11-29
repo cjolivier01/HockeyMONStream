@@ -629,6 +629,9 @@ def handle_request(request):
             result["draft"]["registry"] if result.get("draft") else request["registry"]
         )
         result["progress"] = progress(absolute(location, "Settings folder"))
+        if request.get("program") is True and result["progress"]["applied"]:
+            config = read_json(absolute(location, "Settings folder") / "config.json")
+            result["progress"]["applied"] = has_program_pool(config)
     return result
 
 

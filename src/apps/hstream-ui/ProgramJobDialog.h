@@ -40,7 +40,7 @@ class ProgramJobDialog : public QDialog {
   Action action_;
   QString game_, launcher_, registry_, suggested_, workflow_;
   YAML::Node settings_;
-  bool game_registry_;
+  bool game_registry_, requested_preview_;
   QString gpu_memory_profile_;
   std::function<QString()> save_recipe_;
   QLabel* message_;

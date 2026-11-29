@@ -52,6 +52,7 @@ ProgramJobDialog::ProgramJobDialog(
       launcher_(launcher),
       settings_(YAML::Clone(settings)),
       game_registry_(game_registry),
+      requested_preview_(preview),
       gpu_memory_profile_(std::move(gpu_memory_profile)),
       save_recipe_(std::move(save_recipe)) {
   const auto flow = settings_["workflow"];
@@ -75,6 +76,7 @@ ProgramJobDialog::ProgramJobDialog(
   layout->addWidget(computers_);
   preview_ = new QCheckBox("Allow a live Program preview", this);
   preview_->setChecked(preview);
+  connect(preview_, &QCheckBox::clicked, this, [this](bool checked) { requested_preview_ = checked; });
   layout->addWidget(preview_);
   const auto button = [&](ActionIcon icon, const QString& label, const char* name) {
     auto* item = new QPushButton(action_icon(icon), label, this);
@@ -118,6 +120,7 @@ ProgramJobDialog::ProgramJobDialog(
   connect(computers_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
     const bool enabled = computers_->currentData(Qt::UserRole + 1).toBool();
     preview_->setEnabled(enabled);
+    preview_->setChecked(enabled && requested_preview_);
     preview_->setToolTip(enabled ? QString() : QString("These computers support file-only jobs."));
   });
   submit_->setEnabled(false);
@@ -292,9 +295,14 @@ void ProgramJobDialog::loadOptions(bool recover, bool resume) {
     if (index >= 0)
       computers_->setCurrentIndex(index);
     preview_->setEnabled(computers_->currentData(Qt::UserRole + 1).toBool());
+    preview_->setChecked(preview_->isEnabled() && requested_preview_);
     submit_->setEnabled(true);
-    message_->setText("Choose the computers for this game.");
-    if (resume && (index >= 0 || computers_->count() == 1))
+    const bool file_only = requested_preview_ && !preview_->isEnabled();
+    message_->setText(
+        file_only
+            ? "These computers can create an archive without a live preview. Submit to continue or choose other computers."
+            : "Choose the computers for this game.");
+    if (resume && !file_only && (index >= 0 || computers_->count() == 1))
       submit();
   });
 }

@@ -564,6 +564,8 @@ struct WorkflowSetupDialog::Impl {
     }
   }
   void call(QJsonObject request, std::function<void(QJsonObject)> done) {
+    if (program_setup)
+      request.insert("program", true);
     if (process)
       return;
     accepted_registry.clear();
@@ -786,6 +788,7 @@ struct WorkflowSetupDialog::Impl {
   }
   void operation(const QString& action, QJsonObject extra = {}, std::function<void(QJsonObject)> done = {}) {
     extra.insert("action", action);
+
     extra.insert("registry", registry->text().trimmed());
     extra.insert("timeout_seconds", timeout);
     extra.insert("draft", draft());
@@ -1369,8 +1372,9 @@ WorkflowSetupDialog::WorkflowSetupDialog(
           s.report(value);
           if (s.program_setup && value.value("ready").toBool() && !value.value("program_available").toBool()) {
             s.accepted_registry.clear();
-            s.showStep(2);
-            s.showProblem("Prepare a GPU computer with the updated HStream installation to run Program jobs.");
+            s.showStep(s.progress.value("program_available").toBool() ? 3 : 2);
+            s.showProblem(
+                "Program needs a tested GPU with a working archive encoder. Test a previously busy computer or choose a different GPU.");
           } else if (value.value("ready").toBool()) {
             s.accepted_registry = folder;
             s.use->setEnabled(true);

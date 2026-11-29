@@ -574,6 +574,17 @@ def test_plan(configuration, profile_id, node, game, snapshot, scan_seconds):
     return validate_plan(plan)
 
 
+def program_probe(status):
+    return next(
+        (
+            (stage.get("result") or {})
+            for stage in status.get("nodes", [])
+            if stage["id"] == "probe"
+        ),
+        {},
+    )
+
+
 def start_test(root, request):
     from .profiles import validate_game
 
@@ -596,6 +607,7 @@ def start_test(root, request):
             key = representative
             break
     game = validate_game(config, request["game"])
+    program = request.get("program", False) is True
     parallel = request.get("all_computers", False)
     require(type(parallel) is bool, "Choose whether to check all computers")
     with locked(directory / "build.lock"):
@@ -608,8 +620,18 @@ def start_test(root, request):
             if rejection is None:
                 if not status["owner_released"]:
                     active[identity] = test
-                elif status["state"] == "succeeded" or (
-                    saved.get("gpu_supported") and is_deferred(test, status)
+                elif (
+                    status["state"] == "succeeded"
+                    and (
+                        not program
+                        or "program-render"
+                        not in config["profiles"][test["profile"]]["capabilities"]
+                        or program_probe(status).get("program_archive") is True
+                    )
+                ) or (
+                    saved.get("gpu_supported")
+                    and is_deferred(test, status)
+                    and not program
                 ):
                     complete.add(identity)
         require(
@@ -677,13 +699,14 @@ def start_test(root, request):
                 "profile": key,
                 "node": node,
                 "sample": str(game),
+                "program": program,
             }
             saved["tests"][identity] = test
             # Seal each resumable intent before admission or a lost response.
             write_json(directory / "build.json", saved)
             restore_test(test)
             active[identity] = test
-    return qualification_status(root, tick=False)
+    return qualification_status(root, tick=False, program=program)
 
 
 def restore_test(test):
@@ -721,7 +744,7 @@ def restore_test(test):
     return controller, status, None
 
 
-def qualification_status(root, *, tick):
+def qualification_status(root, *, tick, program=False):
     from .setup_runtime import has_current_preparation
 
     directory, saved = generation(root)
@@ -776,7 +799,9 @@ def qualification_status(root, *, tick):
                     controller,
                     test,
                     status,
-                    enabled=current_programs and saved.get("gpu_supported") is True,
+                    enabled=current_programs
+                    and saved.get("gpu_supported") is True
+                    and not test.get("program"),
                 )
                 controller.tick(test["workflow"])
                 status = controller.status(test["workflow"])
@@ -786,6 +811,18 @@ def qualification_status(root, *, tick):
                 finished=status["owner_released"],
                 status=status,
             )
+            if (
+                program
+                and row["passed"]
+                and "program-render" in profile["capabilities"]
+                and program_probe(status).get("program_archive") is not True
+            ):
+                row.update(
+                    passed=False,
+                    ready=False,
+                    state="failed",
+                    next="This computer has no verified HEVC archive encoder. Test it again or choose a different GPU.",
+                )
             # The controller owns bounded live and failed-stage log reads.
             if status["state"] in {"failed", "recovery", "running"}:
                 # A later running/cleanup stage must not hide the failed
@@ -829,9 +866,13 @@ def qualification_status(root, *, tick):
             if saved.get("gpu_supported") is True and is_deferred(test, status):
                 row.update(
                     state="deferred",
-                    ready=True,
+                    ready=not program,
                     finished=True,
-                    next="Slurm resources are busy. Connection, storage and installed HStream are ready; the GPU check is deferred. Workflows will wait for a free GPU.",
+                    next=(
+                        "This GPU was busy. Click Test my computers to qualify it for Program."
+                        if program
+                        else "Slurm resources are busy. Connection, storage and installed HStream are ready; the GPU check is deferred. Workflows will wait for a free GPU."
+                    ),
                 )
         row["ready"] = row.get("ready", row["passed"])
         return row
@@ -936,15 +977,16 @@ def activate_stopped(root):
             if "program-render" not in profile["capabilities"]:
                 continue
             checks = [row for row in status["tests"] if key in row["profiles"]]
-            checked = {row["node"] for row in checks if row["passed"]}
+            checked = {
+                row["node"]
+                for row in checks
+                if row["passed"]
+                and program_probe(row["status"]).get("program_archive") is True
+            }
             if checked != set(profile["resources"]["nodes"]):
                 profile["capabilities"].remove("program-render")
             elif all(
-                any(
-                    (stage.get("result") or {}).get("program_watch") is True
-                    for stage in row["status"]["nodes"]
-                    if stage["id"] == "probe"
-                )
+                program_probe(row["status"]).get("program_watch") is True
                 for row in checks
             ):
                 profile["capabilities"].append("program-watch")
@@ -1149,7 +1191,9 @@ def execute_locked(root, request):
         check_scheduler(request["timeout_seconds"])
         result = start_test(root, request)
     elif action == "test-status":
-        result = qualification_status(root, tick=request.get("tick", True))
+        result = qualification_status(
+            root, tick=request.get("tick", True), program=request.get("program") is True
+        )
     elif action == "cancel-test":
         _, saved = generation(root)
         for test in saved["tests"].values():
