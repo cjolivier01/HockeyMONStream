@@ -372,14 +372,18 @@ exports_files([
     "nvstreammux_p010_caps.patch",
 ])
 
+# The SDK's demux source with this repository's patch: from the installed SDK
+# on NVIDIA, from the pinned copy on AMD.
 cc_library(
     name = "hstream_batch_demux",
     hdrs = ["HStreamBatchDemux.h"],
     include_prefix = INCLUDE_PREFIX,
     linkstatic = True,
     visibility = ["//visibility:public"],
-    deps = [
-        "@deepstream//:hstream_batch_demux_impl",
+    deps = select({
+        "//:use_hip": ["//third_party/deepstream:hstream_batch_demux_impl"],
+        "//conditions:default": ["@deepstream//:hstream_batch_demux_impl"],
+    }) + [
         "@gstreamer",
     ],
 )
@@ -387,12 +391,14 @@ cc_library(
 cc_test(
     name = "hstream_batch_demux_test",
     srcs = ["HStreamBatchDemuxTest.cpp"],
-    deps = [
-        ":hstream_batch_demux",
-        "@deepstream//:deepstream_includes",
-        "@deepstream//:deepstream_lib",
-        "@gstreamer",
-    ],
+    # On NVIDIA these are the dependencies it had, in the order it had them.
+    deps = [":hstream_batch_demux"] + select({
+        "//:use_hip": ["//src/libs/dsbase:deepstream"],
+        "//conditions:default": [
+            "@deepstream//:deepstream_includes",
+            "@deepstream//:deepstream_lib",
+        ],
+    }) + ["@gstreamer"],
 )
 
 cc_library(
@@ -465,16 +471,41 @@ cc_test(
     ],
 )
 
+# The SDK's mux source with this repository's patches: from the installed SDK
+# on NVIDIA, from the pinned copy on AMD.
 cc_library(
     name = "hstream_lossless_nvstreammux",
     hdrs = ["HStreamLosslessMux.h"],
     include_prefix = INCLUDE_PREFIX,
     linkstatic = True,
     visibility = ["//visibility:public"],
-    deps = [
-        "@deepstream//:hstream_lossless_nvstreammux_impl",
+    deps = select({
+        "//:use_hip": ["//third_party/deepstream:hstream_lossless_nvstreammux_impl"],
+        "//conditions:default": ["@deepstream//:hstream_lossless_nvstreammux_impl"],
+    }) + [
         "@gstreamer",
     ],
+)
+
+# Raw frames into surfaces, for tests: the SDK's converter on NVIDIA, a
+# test-only element on AMD.
+cc_library(
+    name = "test_surface_upload",
+    testonly = True,
+    srcs = select({
+        "//:use_hip": ["TestSurfaceUploadHip.cpp"],
+        "//conditions:default": ["TestSurfaceUploadNv.cpp"],
+    }),
+    hdrs = ["TestSurfaceUpload.h"],
+    include_prefix = INCLUDE_PREFIX,
+    deps = select({
+        "//:use_hip": [
+            "//src/libs/dsbase:deepstream",
+            "//src/libs/gpu:runtime",
+            "@gstreamer",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 cc_test(
@@ -482,7 +513,12 @@ cc_test(
     srcs = ["HStreamLosslessMuxInputsTest.cpp"],
     size = "medium",
     tags = ["manual", "requires-deepstream-hw"],
-    deps = [":hstream_lossless_nvstreammux", "@deepstream//:deepstream_lib", "@gstreamer"],
+    deps = [
+        ":hstream_lossless_nvstreammux",
+        ":test_surface_upload",
+        "//src/libs/dsbase:deepstream",
+        "@gstreamer",
+    ],
 )
 
 cc_test(
@@ -498,6 +534,31 @@ cc_test(
     name = "hstream_lossless_nvstreammux_rejected_caps_test",
     srcs = ["HStreamLosslessMuxRejectedCapsTest.cpp"],
     deps = [":hstream_lossless_nvstreammux", "@gstreamer"],
+)
+
+# On AMD the mux and demux link the base library and must not carry a copy of
+# anything in it.
+py_test(
+    name = "mux_base_library_symbols_test",
+    size = "small",
+    srcs = ["//src/libs/dsbase:symbols_test.py"],
+    args = [
+        "$(location //src/libs/dsbase:shared_library)",
+        "$(location //src/libs/dsbase:exports.lds)",
+        "$(location :hstream_batch_demux_test)",
+        "$(location :hstream_lossless_nvstreammux_caps_test)",
+    ],
+    data = [
+        ":hstream_batch_demux_test",
+        ":hstream_lossless_nvstreammux_caps_test",
+        "//src/libs/dsbase:exports.lds",
+        "//src/libs/dsbase:shared_library",
+    ],
+    main = "symbols_test.py",
+    target_compatible_with = select({
+        "//:use_hip": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 # CPU metadata preparation shared by native desktop and encoded previews.

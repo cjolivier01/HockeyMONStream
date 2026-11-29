@@ -502,8 +502,9 @@ still needs to incorporate this qualified runtime.
 
 Plugins are written against DeepStream's batched surface, `NvBufSurface`, and
 its batch metadata, `NvDsBatchMeta`. The ROCm build provides both under the
-same names, so the same plugin source can build for either backend. Nothing
-builds on it yet: the batcher and the unbatcher come next, then the plugins.
+same names, so the same plugin source can build for either backend. The
+batcher and the unbatcher, `hstreamlosslessmux` and `hstreambatchdemux`, build
+on it already; no plugin does yet.
 
 Where each part comes from:
 
@@ -514,8 +515,13 @@ Where each part comes from:
 | `NvBufSurfaceCreate`, `Destroy`, `Copy` | `src/libs/dsbase/SurfaceHip.cpp` |
 | `NvBufSurfTransform` and its session calls | `src/libs/dsbase/SurfaceTransformHip.cpp` and `SurfaceTransform.cu` |
 | `gst_nvds_buffer_pool_new` | `src/libs/dsbase/BufferPoolHip.cpp` |
+| `hstreamlosslessmux`, `hstreambatchdemux` | NVIDIA's mux and demux sources, pinned, with the patches under `src/apps/apps-common/*.patch` that the NVIDIA build applies to the installed SDK's copy, and one more for AMD that removes two CUDA includes the mux does not use |
 
-NVIDIA publishes the first two rows under Apache-2.0, and not the other three.
+NVIDIA publishes the first two rows and the last under Apache-2.0, and not the
+three in between. The mux's patches are applied by the build from the list in
+the pin's `MANIFEST`, with no fuzz, and a patched copy says so in its first
+line. `deepstream_mux_copies_test` compares the copies the build made with what
+the manifest's patches make of the pinned files.
 The pinned files are copies of `github.com/NVIDIA/DeepStream` at the tag
 `third_party/deepstream/MANIFEST` names, never edited here; see that
 directory's `README.md` for how the copy is checked and moved.
@@ -544,7 +550,7 @@ What the names mean on AMD:
 - Session parameters belong to the calling thread, and a GPU that does not
   exist is refused, as the SDK refuses it.
 
-It is one shared library, `libhstream_dsbase_9_2_0.so`.
+All but the mux and demux is one shared library, `libhstream_dsbase_9_2_0.so`.
 The glue registers the `GstMeta` that carries batch metadata once per process,
 by name, so a second copy of it in a plugin would get no type. The library's
 name carries the pinned SDK version and is never one of the SDK's names: on a
@@ -588,14 +594,24 @@ Tests:
 
 ```bash
 # On any ROCm host, no GPU needed: the pin and its script, the metadata, the
-# layout rules and the library's exports.
+# layout rules, the library's exports, and the mux's and demux's caps.
 bazelisk test --config=opt --config=rocm --test_env=HOME="$HOME" \
   //scripts:deepstream_pin_test //scripts:sync_deepstream_sources_test \
-  //src/libs/dsbase:all
+  //scripts:deepstream_mux_copies_test //src/libs/dsbase:all \
+  //src/apps/apps-common:hstream_lossless_nvstreammux_caps_test \
+  //src/apps/apps-common:hstream_lossless_nvstreammux_rejected_caps_test \
+  //src/apps/apps-common:hstream_batch_demux_test \
+  //src/apps/apps-common:mux_base_library_symbols_test
 
-# With an AMD GPU: surfaces, the pool and the transform.
+# With an AMD GPU: surfaces, the pool and the transform, then batching.
 bazelisk run --config=opt --config=rocm //src/libs/dsbase:surface_behaviour_test
+bazelisk run --config=opt --config=rocm \
+  //src/apps/apps-common:hstream_lossless_nvstreammux_inputs_test
 ```
+
+The batching test feeds raw frames through a test-only element,
+`TestSurfaceUploadHip.cpp`, where the NVIDIA run uses `nvvideoconvert`: AMD has
+no converter that takes raw input.
 
 `batch_metadata_test` and `surface_behaviour_test` are also built for CUDA,
 where they run against the SDK's own libraries. They state what first-party
