@@ -1,31 +1,38 @@
 # HockeyMONStream licensing
 
-HockeyMONStream is a source-available repository with mixed file-level
-licensing. Do not assume that the root `LICENSE.md` applies to every file.
+The default license for original HockeyMONStream code and documentation is the
+GNU General Public License as published by the Free Software Foundation,
+either version 3 or (at your option) any later version
+(`GPL-3.0-or-later`). [Full GPLv3 text](LICENSE.md).
 
-- Files covered by the root `LICENSE.md` are available under the MIT license.
-- Some components are marked `SPDX-License-Identifier: Apache-2.0` and retain
-  that license.
-- NVIDIA-derived source files are marked
-  `SPDX-License-Identifier: LicenseRef-NvidiaProprietary` and retain the NVIDIA
-  copyright and proprietary-use notice in those files. An express NVIDIA
-  license may be required for their use, reproduction, modification,
-  disclosure, or distribution.
-- Third-party libraries, tools, model files, and runtime dependencies retain
-  their own licenses. In particular, the installed NVIDIA DeepStream SDK is a
-  separately obtained dependency and is not licensed by this repository's MIT
-  file.
-- `third_party/deepstream/` holds source files of the DeepStream SDK that
-  NVIDIA publishes under Apache-2.0. They are unmodified copies and keep their
-  notices; `third_party/deepstream/LICENSE` is their licence file and
-  `MANIFEST` names the repository, the commit and each file. Only the ROCm
-  build compiles them. They are not the `LicenseRef-NvidiaProprietary` files
-  above, and their presence says nothing about those.
-- Jetson release packages redistribute Hugin components under GNU General
-  Public License terms; the corresponding Hugin source archive and build
-  script accompany each application release that contains the Jetson package.
-- Notices for optional native model assets are recorded under
-  `third_party/native_model_licenses/`.
+Chris Olivier also grants this license for the contributions he owns in
+earlier HockeyMONStream revisions, back to their first appearance, wherever
+the project default applied. Recipients of earlier copies may continue to
+use those copies under the terms they received.
 
-The most specific license or notice associated with a file or dependency
-controls. This summary is informational and is not legal advice.
+## Component licenses
+
+- Material imported under DeepStream-Yolo's MIT license retains its
+  [original notice](third_party/DeepStream-Yolo-LICENSE.txt), including the
+  copyright notices for Marcos Luciano Piropo Santos and NVIDIA.
+- Files and components with their own terms keep those terms. Examples include
+  the Apache-2.0 `dsxvideoconvert` plugin, the MIT-licensed `kmeans` library
+  and the CC0 camera lens catalog.
+- `third_party/deepstream/` contains unmodified copies of the Apache-2.0
+  sources NVIDIA publishes for DeepStream. The ROCm build uses these files.
+  Each imported file retains its upstream notice.
+  `third_party/deepstream/LICENSE` contains their license, and
+  `third_party/deepstream/MANIFEST` records the upstream repository, commit
+  and SHA-256 of each imported file. NVIDIA builds use the separately
+  installed DeepStream SDK.
+- NVIDIA-derived files marked `LicenseRef-NvidiaProprietary` carry NVIDIA's
+  proprietary-use notice. Use and redistribution of that material require the
+  applicable NVIDIA permissions. NVIDIA DeepStream and other SDKs have their
+  own license terms. The NVIDIA build also compiles proprietary source into
+  the CLI. Redistributing a combined binary requires permission for the
+  combination under all applicable licenses.
+- Third-party tools and model assets carry their own terms. In the source
+  tree, model notices are under `third_party/native_model_licenses/` and
+  `configs/player-models/licenses/`. Current Debian and Jetson packages
+  depend on the distribution's Hugin tools. Consult the notices accompanying
+  older releases that bundled Hugin.
