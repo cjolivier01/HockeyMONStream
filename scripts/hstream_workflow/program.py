@@ -187,8 +187,20 @@ def _runtime_log(root, game, workflow, only_attempt):
         record = root / "worker/tasks" / root.name.replace("-", "") / "log.json"
         cursor = read_json(record, 1024)
         result = log_window(root / "task.log", root.name, 64 * 1024, cursor=cursor)
+        current = read_json(record, 1024)
         require(
-            read_json(record, 1024)["generation"] == cursor["generation"],
+            all(
+                current.get(key) == cursor.get(key)
+                for key in (
+                    "generation",
+                    "stream",
+                    "inode",
+                    "previous_inode",
+                    "segment_bytes",
+                )
+            )
+            and type(current["end"]) is int
+            and current["end"] >= cursor["end"],
             "Task log rotated while reading",
         )
         return result

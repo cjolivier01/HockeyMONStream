@@ -77,10 +77,10 @@ void streamWindows() {
       "UTF-8 offsets or a split CRLF changed the displayed log");
   update(window("after a gap", offset + utf8.size() + 11));
   require(log.toPlainText().endsWith("[6 log bytes skipped]\nafter a gap"), "A disjoint window joined unrelated bytes");
-  update(window("rotated", 0, "file-two"));
-  require(log.toPlainText() == "rotated", "Log rotation retained the previous file");
+  update(window("replacement", 0, "file-two"));
+  require(log.toPlainText() == "replacement", "Replacing the log source retained the previous file");
   update({}, "");
-  require(log.toPlainText() == "rotated", "Incomplete terminal status erased the current attempt");
+  require(log.toPlainText() == "replacement", "Incomplete terminal status erased the current attempt");
   update({}, "two");
   require(log.toPlainText().isEmpty() && log.placeholderText() == "Waiting", "New attempt retained old output");
   update(window("new", 0, "file-two"), "two");

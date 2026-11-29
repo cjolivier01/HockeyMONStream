@@ -138,6 +138,54 @@ class FilesTest(unittest.TestCase):
             log_window(self.path, "attempt", 9)["source"], first["source"]
         )
 
+    def test_managed_log_follows_one_utf8_stream_across_two_retained_segments(self):
+        capacity, limit = 8 * 1024 * 1024, 64 * 1024
+        error = b"\nFinal pipeline diagnostic: "
+        first_bytes = b"x" * (capacity - len(error) - 2) + error + b"\xe2\x9c"
+        self.path.write_bytes(first_bytes)
+        cursor = {
+            "stream": "a" * 32,
+            "generation": 0,
+            "segment_bytes": capacity,
+            "inode": str(self.path.stat().st_ino),
+            "previous_inode": "",
+            "end": capacity,
+        }
+        before = log_window(self.path, "attempt", limit, cursor=cursor)
+        self.assertEqual(int(before["end"]), capacity - 2)
+        previous = self.path.with_name(self.path.name + ".1")
+        self.path.rename(previous)
+        self.path.touch()
+        cursor.update(
+            generation=1,
+            previous_inode=cursor["inode"],
+            inode=str(self.path.stat().st_ino),
+            end=0,
+        )
+        self.assertEqual(log_window(self.path, "attempt", limit, cursor=cursor), before)
+        self.path.write_bytes(b"\x85 complete\n")
+        cursor["end"] = self.path.stat().st_size
+        after = log_window(self.path, "attempt", limit, cursor=cursor)
+        self.assertEqual(after["source"], before["source"])
+        self.assertEqual(int(after["end"]), capacity + cursor["end"])
+        self.assertEqual(int(after["end"]) - int(after["start"]), limit)
+        self.assertTrue(after["text"].endswith(error.decode() + "✅ complete\n"))
+        new_bytes = after["text"].encode()[int(before["end"]) - int(after["start"]) :]
+        self.assertEqual(new_bytes.decode(), "✅ complete\n")
+
+        # A different inode or truncated predecessor cannot contribute bytes,
+        # even when it has replaced the expected .1 path during reconnection.
+        previous.rename(self.directory / "retired")
+        previous.write_bytes(b"unrelated".ljust(capacity, b"!"))
+        current = log_window(self.path, "attempt", limit, cursor=cursor)
+        self.assertEqual(current["text"], " complete\n")
+        self.assertEqual(int(current["start"]), capacity + 1)
+        cursor["previous_inode"] = str(previous.stat().st_ino)
+        previous.write_text("wrong size")
+        self.assertEqual(
+            log_window(self.path, "attempt", limit, cursor=cursor), current
+        )
+
     def test_stopped_log_replacement_is_rejected(self):
         original = os.read
 

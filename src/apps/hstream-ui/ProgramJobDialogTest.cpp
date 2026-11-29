@@ -90,6 +90,9 @@ elif cmd == 'program-status' and (root/'window-fixture').exists():
         start=max(0,len(data)-65536)
         value['runtime_log']={'source':'attempt-one:file-generation','start':str(start),'end':str(len(data)),
                               'text':data[start:].decode()}
+    if (root/'legacy-acquired').exists():
+        value.pop('owner_acquired')
+        value['nodes'][0]['state']='queued'
     if watching and not cancelled and not (root/'omit-preview').exists():
         value['preview']={'host':'fixture-compute','port':8412,'path':'/'+submission['id']+'/'}
     print(json.dumps(value))
@@ -291,12 +294,20 @@ else:
         "Explicitly release the prior fixture");
   }
   waitFor([&] { return !stop->isEnabled() && toolbar->text() == "Submit to Slurm…"; });
+  write(temp.filePath("legacy-acquired"), "");
   window.openGame("other", false);
   window.openGame("game", false);
-  waitFor([&] { return !window.findChildren<QProcess*>().isEmpty(); });
+  waitFor([&] {
+    for (auto* dialog : window.findChildren<QDialog*>("programJobDialog"))
+      for (auto* label : dialog->findChildren<QLabel*>())
+        if (label->text().startsWith("queued · Slurm job 2481"))
+          return true;
+    return false;
+  });
   check(
       !stop->isEnabled() && window.findChild<QPushButton*>("startPipelineButton")->isEnabled(),
       "A saved registry binding blocked Play after force release");
+  QFile::remove(temp.filePath("legacy-acquired"));
   auto replacement = request;
   const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
   replacement["id"] = id;

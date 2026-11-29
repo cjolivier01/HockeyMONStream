@@ -164,6 +164,7 @@ def read_tail(path, maximum, *, allow_append=False, parent_identity=None):
 
 def log_window(path, source, maximum, *, cursor=None, parent_identity=None):
     """Return exact source byte offsets for a UTF-8-safe window of a growing log."""
+    path = Path(path)
     with _pinned_file(path, allow_append=True, parent_identity=parent_identity) as (
         fd,
         info,
@@ -178,12 +179,60 @@ def log_window(path, source, maximum, *, cursor=None, parent_identity=None):
                 and 0 <= cursor["end"] <= end,
                 "Task log cursor no longer identifies this segment",
             )
-            source += ":" + str(cursor["generation"])
             end = cursor["end"]
         start = max(0, end - maximum)
         data = os.pread(fd, end - start, start)
         require(len(data) == end - start, "Task log was truncated while reading")
-        source += f":{info.st_dev:x}:{info.st_ino:x}"
+        if cursor is not None and "stream" in cursor:
+            stream = cursor["stream"]
+            capacity = cursor["segment_bytes"]
+            previous = cursor["previous_inode"]
+            require(
+                isinstance(stream, str)
+                and len(stream) == 32
+                and all(c in "0123456789abcdef" for c in stream)
+                and type(capacity) is int
+                and capacity > 0
+                and end <= capacity
+                and isinstance(previous, str)
+                and (
+                    not previous or (cursor["generation"] > 0 and previous.isdecimal())
+                ),
+                "Invalid rotating task log cursor",
+            )
+            origin = cursor["generation"] * capacity
+            source += ":" + stream
+            if previous and len(data) < maximum:
+                count = min(capacity, maximum - len(data))
+                # Keep the active file pinned while opening its predecessor.
+                # Never borrow bytes from an unverified replacement of .1.
+                try:
+                    with _pinned_file(path.with_name(path.name + ".1")) as (
+                        prior,
+                        prior_info,
+                    ):
+                        require(
+                            prior_info.st_dev == info.st_dev
+                            and str(prior_info.st_ino) == previous
+                            and prior_info.st_size == capacity,
+                            "Previous task log segment changed",
+                        )
+                        prefix = os.pread(prior, count, capacity - count)
+                        require(
+                            len(prefix) == count,
+                            "Previous task log was truncated while reading",
+                        )
+                except (OSError, WorkflowError):
+                    prefix = b""
+                data = prefix + data
+                start -= len(prefix)
+            start += origin
+            end += origin
+        else:
+            # Earlier workers certify a single file and its segment-local offsets.
+            if cursor is not None:
+                source += ":" + str(cursor["generation"])
+            source += f":{info.st_dev:x}:{info.st_ino:x}"
     if start:
         # A retained tail may start inside a codepoint.
         skip = 0

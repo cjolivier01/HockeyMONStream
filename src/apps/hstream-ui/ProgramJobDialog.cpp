@@ -547,7 +547,7 @@ void ProgramJobDialog::showState(const QJsonObject& value) {
   cancel_->setVisible(!released && !cancelling);
   const auto state = node.value("state").toString();
   const auto attempt = attempts.isEmpty() ? QString() : attempts.last().toObject().value("id").toString();
-  requires_game_claim_ |= value.value("owner_acquired").toBool(state == "running");
+  requires_game_claim_ |= value.value("owner_acquired").toBool(!attempts.isEmpty() || state == "running");
   const auto endpoint = value.value("preview").toObject();
   const bool viewing = !released && !cancelling && state == "running";
   if (!viewing || preview_attempt_ != attempt || (!endpoint.isEmpty() && endpoint_ != endpoint)) {

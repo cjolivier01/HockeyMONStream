@@ -262,6 +262,7 @@ struct Task {
   bool rotate_log = false;
   bool report_log_cursor = false;
   int64_t log_generation = 0, reported_log_size = -1;
+  std::string log_stream, previous_log_inode;
   pid_t pid = 0;
   std::optional<int> code;
   bool stopped = false;
@@ -657,7 +658,10 @@ class Worker {
     if (::fstat(task.log.value, &info) != 0 || ::fdatasync(task.log.value) != 0)
       return;
     Json cursor;
+    cursor.Set("stream", task.log_stream);
     cursor.Set("generation", task.log_generation);
+    cursor.Set("segment_bytes", max_log_);
+    cursor.Set("previous_inode", task.previous_log_inode);
     cursor.Set("inode", std::to_string(info.st_ino));
     cursor.Set("end", task.log_size);
     try {
@@ -687,6 +691,15 @@ class Worker {
       int64_t offset = 0;
       while (offset < count) {
         if (task.log_size == max_log_) {
+          if (task.report_log_cursor) {
+            // Readers on another mount need the exact closed segment and
+            // its final bytes, including a character split by this rotation.
+            struct stat previous {};
+            task.previous_log_inode.clear();
+            if (::fstat(task.log.value, &previous) == 0 && previous.st_size == max_log_ &&
+                ::fdatasync(task.log.value) == 0)
+              task.previous_log_inode = std::to_string(previous.st_ino);
+          }
           task.log.Close();
           Require(
               ::rename(task.output.c_str(), (task.output.string() + ".1").c_str()) == 0, "Cannot rotate native log");
@@ -832,6 +845,8 @@ class Worker {
     Require(!task.rotate_log || output == errors, "Rotating capture needs a combined native log");
     task.report_log_cursor = spec.Has("report_log_cursor") && spec.Boolean("report_log_cursor");
     Require(!task.report_log_cursor || task.rotate_log, "A live log cursor requires rotating capture");
+    if (task.report_log_cursor)
+      task.log_stream = Nonce();
     task.deadline = Clock::now() + std::chrono::milliseconds(spec.Integer("timeout_ms", 1, timeout_ms_));
     const auto directory = root_ / "tasks" / task.id;
     Require(::mkdir(directory.c_str(), 0700) == 0, "Task identity already exists");

@@ -149,23 +149,37 @@ class WorkerTest(unittest.TestCase):
         limit = 1024 * 1024
         self.request["limits"]["max_log_bytes"] = limit
         task = self.batch(
-            f"import os; os.write(1, b'x' * {3 * limit}); os.write(1, b'actual stdout\\n'); os.write(2, b'actual stderr\\n')"
+            "from pathlib import Path; import os,time\n"
+            "while not Path('resume').exists(): time.sleep(.01)\n"
+            f"os.write(1, b'x' * {3 * limit - 5}); os.write(2, b'error'); "
+            "os.write(1, b'actual stdout\\n'); os.write(2, b'actual stderr\\n')"
         )
         self.request["batch"]["spec"]["report_log_cursor"] = True
         self.start()
+        cursor_path = self.root / "tasks" / task / "log.json"
+        self.until(cursor_path.is_file)
+        first = json.loads(cursor_path.read_text())
+        self.assertEqual(
+            (first["generation"], first["previous_inode"], first["end"]), (0, "", 0)
+        )
+        self.assertRegex(first["stream"], r"^[0-9a-f]{32}$")
+        (self.workspace / "resume").touch()
         self.assertTrue(self.batch_result()["ok"])
         log = self.workspace / "task.log"
         previous = self.workspace / "task.log.1"
         self.assertEqual(log.read_bytes(), b"actual stdout\nactual stderr\n")
         self.assertEqual(previous.stat().st_size, limit)
+        self.assertTrue(previous.read_bytes().endswith(b"error"))
         self.assertEqual(set(self.workspace.glob("task.log*")), {log, previous})
-        cursor = json.loads((self.root / "tasks" / task / "log.json").read_text())
         self.assertEqual(
-            cursor,
+            json.loads(cursor_path.read_text()),
             {
+                "stream": first["stream"],
+                "segment_bytes": limit,
                 "generation": 3,
                 "inode": str(log.stat().st_ino),
                 "end": log.stat().st_size,
+                "previous_inode": str(previous.stat().st_ino),
             },
         )
 

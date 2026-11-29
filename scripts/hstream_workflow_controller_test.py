@@ -528,6 +528,33 @@ class ControllerTest(unittest.TestCase):
                     },
                 )
 
+                previous = root / "task.log.1"
+                failure = b"Pipeline failed to open the archive sink\n"
+                previous.write_bytes(failure.rjust(128, b"."))
+                capture.write_bytes(b"Stop complete\n")
+                write_json(
+                    cursor,
+                    {
+                        "stream": "a" * 32,
+                        "generation": 1,
+                        "segment_bytes": 128,
+                        "inode": str(capture.stat().st_ino),
+                        "previous_inode": str(previous.stat().st_ino),
+                        "end": capture.stat().st_size,
+                    },
+                )
+                reopened = program.status(
+                    Controller(self.registry), game, None, include_log=True
+                )["runtime_log"]
+                self.assertEqual(
+                    reopened["text"].encode(),
+                    previous.read_bytes() + capture.read_bytes(),
+                )
+                self.assertEqual(
+                    (reopened["start"], reopened["end"]),
+                    ("0", str(128 + capture.stat().st_size)),
+                )
+
     def test_unavailable_history_is_retained_and_cannot_run_after_restore(self):
         from hstream_workflow import setup_execution
 
