@@ -77,7 +77,35 @@ struct StitchingExperimentCatalog {
 // Call these outside artifact/config transactions. Only the catalog lock is
 // acquired; config validation reads bounded atomically published snapshots.
 // All experiment data stays inside the selected game until explicit discard.
+// Strict: a history saved for another directory, or one that does not validate,
+// is an error. Workflow tasks use this while they own the game.
 absl::StatusOr<StitchingExperimentStore> OpenStitchingExperimentStore(const std::filesystem::path& game_directory);
+
+struct StitchingExperimentStoreOpening {
+  StitchingExperimentStore store;
+  // Empty when the saved history opened as it was. Otherwise this call kept it
+  // aside and started an empty one: why, and where it was kept, worded for the
+  // operator.
+  std::string notice;
+  // Where this call kept that history; empty with an empty notice.
+  std::filesystem::path kept;
+  // Every history kept because it could not be used, including one kept by
+  // this call. Nothing deletes them: a kept copy may hold rows whose runners
+  // were never confirmed stopped.
+  std::vector<std::filesystem::path> unusable;
+};
+
+// The dialog's entry point, so that it always has a working store. A history
+// whose saved data cannot be used from here is renamed aside, unread and
+// unmodified, and an empty one is published in its place: one saved for
+// another directory (the game was renamed, moved or copied), a catalog that
+// does not validate, a missing workspace, or a store or sessions path that is
+// not a directory. Rows name their game directory in workflow paths, media
+// links, frame selections and match bundles, so a history cannot yet follow
+// its game. Nothing happens while any operation owns the game, and filesystem
+// failures are returned unchanged.
+absl::StatusOr<StitchingExperimentStoreOpening> OpenOrRecoverStitchingExperimentStore(
+    const std::filesystem::path& game_directory);
 // Advisory reads use a nonblocking shared lock and inspect only the committed
 // index. Workspace directories are validated on the normal action path.
 absl::StatusOr<StitchingExperimentCatalog> LoadStitchingExperimentStore(

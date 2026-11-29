@@ -123,4 +123,7 @@ chmod +x "$work/result/run"
   sha256sum "${patches[@]/#/$repo/buildfiles/patches/}"
 } > "$work/result/build-info.txt"
 mv -T -- "$work/result" "$prefix"
-printf 'Private VA runtime ready. Launch with: %q/run COMMAND [ARGUMENTS...]\n' "$prefix"
+printf 'Private VA runtime ready: %q\n' "$prefix"
+# Startup finds only gstva-<release>-r<N> in the user cache by itself.
+printf 'hstream-cli selects it when it is gstva-<release>-r<N> in the user cache, as `make private-amd-gstreamer` names it.\n'
+printf 'Anywhere else: HSTREAM_AMD_VA_RUNTIME=%q, or %q/run COMMAND [ARGUMENTS...]\n' "$prefix" "$prefix"

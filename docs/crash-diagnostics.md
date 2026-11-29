@@ -25,7 +25,26 @@ Each `run-<timestamp>-<component>-<random>` directory contains:
 
 The root is shared by UI and CLI. On startup, retention keeps the 24 most recent
 inactive owned sessions plus the current session and all active sessions. It
-never prunes an active session or a directory without the owned format marker.
+never prunes an active session, or a `run-` directory without the owned format
+marker. One start takes at most 64 older sessions out, oldest first, so a
+backlog is cleared over several starts. A session is renamed to
+`.pruning-<name>.<16 hex digits>` before it is removed. A rename would replace
+an empty directory at the new name, which need not be retention's. The digits
+are 64 random bits, so a directory already there is as unlikely as guessing
+them, and where the filesystem can refuse to replace, the rename asks it to.
+If the removal cannot finish, for
+example because one of its files is open on a network home, later starts retry
+it: at most 64 such directories per start, those attempted longest ago first.
+A start records an attempt by setting the directory's modification time, to a
+time later than every other unfinished removal's, so each one's turn comes
+whatever the clock does: a fixed set of N is covered in N/64 starts, rounded
+up. It reads the time back. A directory whose time did not end up later, because
+it cannot be set or because the filesystem has no later time to store, is
+retried at every start and does not count against the 64. The `.pruning-` prefix is retention's own: a
+directory of this user with that prefix is removed without a marker check,
+because a removal that stopped part-way may already have deleted the marker. A
+start still lists every session directory, and probes each one it has to pass
+to find the 24 it keeps.
 Session directories are mode 0700 and report files 0600. Logs can include local
 paths, media URIs and values already present in application output; inspect
 reports before sharing them. The collector does not dump the environment or
@@ -202,6 +221,15 @@ blocked log-writer I/O, contended retention, unwritable storage, rotation and
 active-session retention. It verifies bounded producers/shutdown and emergency
 breadcrumbs when the writer is stalled. `//src/apps/hstream-ui:ui_diagnostics_test`
 checks button/window breadcrumbs and Qt warnings without logging typed input.
+
+The test writes under `/tmp` unless `HSTREAM_DIAGNOSTICS_TEST_ROOT` names another
+directory. Run it once with that on the home filesystem when retention changes:
+NFS locks and unlinks differently from a local disk. It emulates `flock` with
+byte-range locks, so an exclusive lock needs a descriptor opened for writing;
+retention reads the marker through a read-only one and therefore asks for a
+shared lock. And it renames a file that is unlinked while open instead of
+deleting it, so the directory cannot be removed until that descriptor is
+closed.
 
 Scoreboard corner selection is deferred when one-pass calibration requires replacing the graph. It opens in the
 replacement playback graph after the canvas is final. Unrestricted single-context calibration at time zero keeps

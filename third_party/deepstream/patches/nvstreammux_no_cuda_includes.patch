@@ -1,0 +1,24 @@
+The pinned mux includes CUDA's runtime header and NPP and uses neither: its one
+CUDA call is under USE_NPPSTREAM, which no build here defines. The AMD build has
+neither header. Applied to the AMD copy only, after the shared patches.
+
+--- a/gstnvstreammux.h
++++ b/gstnvstreammux.h
+@@ -21,7 +21,6 @@
+ #include <gst/gst.h>
+ #include <gst/video/video.h>
+ #include <time.h>
+-#include "cuda_runtime_api.h"
+ #include "nvstreammux_debug.h"
+ #include "nvstreammux.h"
+ #include "GstNvStreamMuxCtx.h"
+--- a/gstnvstreammux.cpp
++++ b/gstnvstreammux.cpp
+@@ -26,7 +26,6 @@
+ #include "gst-nvevent.h"
+ #include <stdio.h>
+ #include <string.h>
+-#include <npp.h>
+ #include <sys/time.h>
+ #include <condition_variable>
+ #include <memory>

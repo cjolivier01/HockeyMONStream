@@ -207,6 +207,25 @@ in the build inputs. Deployments must supply the compatible ROCm runtime and
 its loader configuration. Cross-compiling AMD targets with the Jetson toolchain
 is not supported.
 
+`--config=rocm` adds a `rocm` suffix to the Bazel output directory:
+`bazel-out/k8-opt-rocm` with `--config=opt` on x86_64, `k8-dbg-rocm` with
+`--config=debug`. A CUDA build in the same checkout keeps `bazel-out/k8-opt`.
+Once each has been built, going from one backend to the other no longer
+recompiles what the other left behind, and the NVIDIA CLI, which stages every
+plugin under its own `bazel-bin`, cannot pick up one the ROCm build produced.
+
+The `bazel-bin` symlink points at whichever configuration was built last. The
+`bazel-bin/...` commands in this document therefore assume that the last build
+was a ROCm one. On a host that also builds CUDA, rebuild the ROCm target first
+or name the tree explicitly:
+
+```bash
+"$(bazelisk info --config=opt --config=rocm bazel-bin)/src/apps/hstream-cli/hstream-cli" --help
+```
+
+The desktop and the CLI do not depend on the symlink. Each finds its output
+tree, and the desktop its CLI, from its own executable's path.
+
 ## VA-API video interoperability
 
 `src/libs/gpu/vaapi/VaHipFrame.*` imports linear VA surfaces into HIP without
@@ -258,6 +277,60 @@ scripts/build_amd_gstreamer.sh /tmp/hstream-private-gstva 8
 /tmp/hstream-private-gstva/run /tmp/hstream-private-migraphx/run \
   make test-amd-video
 ```
+
+`hstream-cli` selects this runtime itself; it needs no launcher.
+`gpu/AmdRuntime` takes the first of these:
+
+1. the prefix named in `HSTREAM_AMD_VA_RUNTIME`;
+2. a usable private runtime that is already in effect, because the program was
+   started through its `run` or its paths were exported. A private runtime is
+   recognised by the `build-info.txt` its recipe wrote; a prefix without one
+   is treated like any other directory;
+3. the highest `gstva-<release>-r<N>` under
+   `${XDG_CACHE_HOME:-$HOME/.cache}/hstream` that was built for the running
+   GStreamer core. That is where `make private-amd-gstreamer` puts it.
+
+A prefix anywhere else, such as the `/tmp/hstream-private-gstva` above, is not
+discovered: name it in `HSTREAM_AMD_VA_RUNTIME` or launch through its `run`.
+
+The CLI moves the runtime to the front of `LD_LIBRARY_PATH` and of the plugin
+path GStreamer reads, and re-executes once, because the dynamic loader reads
+its search path before `main()` runs and never again. The plugin path, which
+GStreamer reads when it initialises, is set in the same step. Whether the runtime is already
+in use is decided by the library the loader actually mapped, not by a directory
+being listed: an earlier directory with its own copy wins otherwise. Files and
+directories are compared by identity, so a symlinked prefix or a path with dot
+components is the same runtime. The plugin
+directory must lead, since plugins of one name are taken in path order.
+GStreamer reads `GST_PLUGIN_PATH_1_0` when it is set, even to nothing, and
+`GST_PLUGIN_PATH` only otherwise; the CLI follows the same rule and carries a
+legacy value into the versioned variable. A runtime that is already in effect
+is kept as it is, wherever its prefix is: starting through `run` is a choice,
+and a newer runtime in the cache does not replace it. After the re-execution
+the CLI checks the result and stops with exit code 78 if the runtime still
+lost. The private MIGraphX core described under MIGraphX and Mesa library
+isolation is selected in the same pass.
+
+An explicit prefix that is unusable fails startup with exit code 78; it never
+falls back to the cache or the system. A cached runtime built for another
+GStreamer core, for example after a distribution upgrade, is skipped. When
+nothing usable remains, the CLI names the newest one it rejected and why in an
+`AMD runtime:` line and goes on with whatever VA plugin the system provides. On
+Ubuntu 26.04 the installed plugin offers only tiled DMA-BUF layouts, so the
+readers then fail with `Cannot link VA video reader`.
+
+A recipe-built runtime that is in effect but unusable, for example one built
+before a distribution upgrade whose paths are still exported, gives way to a
+usable one from the cache. With none, startup fails with exit code 78 and names
+the mismatch. Its library is the one the process maps, so going on would not
+fall back to the installed plugin.
+
+`hstream-ui` makes the same selection at startup. Its camera tabs decode
+through VA in the desktop's own process, and the CLI it starts inherits its
+environment, so the CLI then finds the VA runtime already in use and only has
+its MIGraphX core left to select. The `run` scripts remain for programs that
+cannot re-execute themselves: the Bazel hardware tests still take both runtimes
+through `--test_env`.
 
 The reader hardware test checks exact timestamps, EOS, seeking after EOS,
 queued-frame flushing, chapter changes, cancellation, failed-transition
@@ -377,6 +450,44 @@ scripts/build_amd_migraphx.sh /opt/rocm "$HOME/.cache/hstream/migraphx-6.4.1-loc
 "$HOME/.cache/hstream/migraphx-6.4.1-local/run" make test-amd-driver-interop
 ```
 
+`make private-amd-migraphx`, a prerequisite of `make perf-rocm`, calls the same
+recipe with `--ensure` and writes `migraphx-core-r<N>` in the user cache. With
+`--ensure` an existing core is reused when its recorded SDK, SDK library hash
+and patch still match; a release the recipe does not cover is reported and left
+alone; an SDK with no MIGraphX at all has nothing to prepare. A MIGraphX whose
+version cannot be read is an error in both modes. `ROCM_ROOT` is the HIP
+prefix; the recipe finds MIGraphX in an `extras-<major>` sibling the way
+`bazel/rocm_repository.bzl` does.
+
+`hstream-cli` selects that core at startup, in the same pass as the VA runtime.
+It takes `HSTREAM_AMD_MIGRAPHX_RUNTIME` when set, then a usable core the process
+already loaded through that core's `run`, then the highest `migraphx-core-r<N>`
+in the cache. A prefix with any other name, such as the `migraphx-6.4.1-local`
+above, needs the variable or its `run`. A core is usable only when all of these
+hold:
+
+- it contains the core library this process loads;
+- it was built against the SDK whose own API library the process loaded. The
+  recorded SDK root may be another spelling of it, such as `/opt/rocm` for
+  `/opt/rocm-6.4.1`: the library is compared as a file, not as a path;
+- the core the SDK provides now, found beside its API library, has the SHA-256
+  recorded when the private core was built. A path and a file name survive an
+  SDK being replaced in place by another build of the same version; the
+  contents do not. The loaded core is not taken for the SDK's: a private core,
+  or any other copy put ahead of it, would then be hashed in its place.
+
+A cached core that fails any of them is skipped, and named only when no usable
+one remains; an explicit one fails startup. So does a recipe-built core that
+was loaded through its launcher and fails them, unless a usable one replaces
+it: that core is mapped, and going on would not fall back to the SDK's. The core and then the
+SDK's own library directories go first on `LD_LIBRARY_PATH`, in the order the
+`run` launcher uses. A usable core already loaded through its launcher is kept,
+in the cache or not. A program that does not load MIGraphX never gets a core.
+
+Not every SDK needs one. MIGraphX 2.19 built from source for ROCm 10.2 without
+its MLIR compiler embeds no LLVM, and the interop tests below pass on it with
+the installed core.
+
 The generated `run` launcher selects the private core before process startup.
 Bazel tests need `--test_env=LD_LIBRARY_PATH` to retain that selection and
 `--test_env=GST_PLUGIN_PATH_1_0` for the private VA plugin; the Make
@@ -385,7 +496,131 @@ in opposite orders and render a synthetic OpenGL framebuffer on the selected
 HIP device. Their only pixel readback is four test bytes. The real 120-frame
 video fixture and the multi-input FP32/FP16 session tests also pass with this
 private core. System libva, Mesa and ROCm libraries are never modified. Packaging
-and CLI/UI runtime discovery still need to incorporate this qualified runtime.
+still needs to incorporate this qualified runtime.
+
+## DeepStream's batch types on AMD
+
+Plugins are written against DeepStream's batched surface, `NvBufSurface`, and
+its batch metadata, `NvDsBatchMeta`. The ROCm build provides both under the
+same names, so the same plugin source can build for either backend. The
+batcher and the unbatcher, `hstreamlosslessmux` and `hstreambatchdemux`, build
+on it already; no plugin does yet.
+
+Where each part comes from:
+
+| Part | Source |
+| --- | --- |
+| Headers | NVIDIA's, pinned under `third_party/deepstream/includes` |
+| Batch metadata, its `GstMeta`, stream events, batch queries | NVIDIA's sources, pinned under `third_party/deepstream/src`, compiled as published |
+| `NvBufSurfaceCreate`, `Destroy`, `Copy` | `src/libs/dsbase/SurfaceHip.cpp` |
+| `NvBufSurfTransform` and its session calls | `src/libs/dsbase/SurfaceTransformHip.cpp` and `SurfaceTransform.cu` |
+| `gst_nvds_buffer_pool_new` | `src/libs/dsbase/BufferPoolHip.cpp` |
+| `hstreamlosslessmux`, `hstreambatchdemux` | NVIDIA's mux and demux sources, pinned, with the patches under `src/apps/apps-common/*.patch` that the NVIDIA build applies to the installed SDK's copy, and one more for AMD that removes two CUDA includes the mux does not use |
+
+NVIDIA publishes the first two rows and the last under Apache-2.0, and not the
+three in between. The mux's patches are applied by the build from the list in
+the pin's `MANIFEST`, with no fuzz, and a patched copy says so in its first
+line. `deepstream_mux_copies_test` compares the copies the build made with what
+the manifest's patches make of the pinned files.
+The pinned files are copies of `github.com/NVIDIA/DeepStream` at the tag
+`third_party/deepstream/MANIFEST` names, never edited here; see that
+directory's `README.md` for how the copy is checked and moved.
+
+What the names mean on AMD:
+
+- A surface's `dataPtr` is HIP device memory. `NVBUF_MEM_DEFAULT` and
+  `NVBUF_MEM_CUDA_DEVICE` both ask for it, and the surface reports the second.
+  Every other memory type is refused.
+- `memory:NVMM` remains the caps feature of a buffer whose memory is a
+  surface descriptor.
+- The plane layout is the SDK's on x86-64: the first plane's rows are padded
+  to 512 bytes, interleaved chroma has the same pitch and planar chroma half
+  of it. The pool gives a surface the colour format the SDK's pool gives it
+  for the same caps and colorimetry.
+- The transform scales one four-byte-per-pixel surface into another of the
+  same format, 8-bit or packed 10-bit, nearest or bilinear, with source and
+  destination rectangles. A flip, a format change or another filter returns
+  `Unsupported` until an element needs it.
+- The copy and the transform have completed when they return. The transform
+  runs on the stream its session names, behind the work queued there, and
+  waits for that stream. The copy does not read the session. It uses the
+  runtime's device-to-device copy, which returns before it has run, and waits
+  on the default stream; work queued on a non-blocking stream is not ordered
+  before it.
+- Session parameters belong to the calling thread, and a GPU that does not
+  exist is refused, as the SDK refuses it.
+
+All but the mux and demux is one shared library, `libhstream_dsbase_9_2_0.so`.
+The glue registers the `GstMeta` that carries batch metadata once per process,
+by name, so a second copy of it in a plugin would get no type. The library's
+name carries the pinned SDK version and is never one of the SDK's names: on a
+host with both SDKs the loader cannot hand an AMD process NVIDIA's binary, and
+a plugin built against another pin does not load. It exports the SDK's
+families of names and `hm_dsbase_*`, as `src/libs/dsbase/exports.lds` lists
+them, and `symbols_test` checks that no consumer carries a copy of any.
+`//src/libs/dsbase:deepstream` is the name portable targets depend on: this
+library on AMD, the installed SDK on NVIDIA.
+
+What the AMD side adds where nothing relies on the SDK:
+
+- `NvBufSurfaceDestroy` frees what `NvBufSurfaceCreate` allocated for that
+  descriptor, from its own record, because consumers write the descriptor they
+  are handed. It refuses a descriptor it did not create.
+- `NvBufSurfaceCreate` refuses a `size` given outright, which asks the SDK for
+  that many bytes whatever the geometry, and a surface whose rows or planes do
+  not fit the descriptor's 32-bit fields.
+- `NvBufSurfTransform` refuses surfaces on another GPU than its session's, a
+  pitch that cannot hold a row, and a flag it does not implement. It runs on
+  the stream its session names.
+- A pool that fails to start, because one of its first buffers could not be
+  allocated, frees the ones it did allocate. GStreamer's pool leaves them.
+- Only the whole of a pooled memory can be shared.
+- `src/libs/dsbase/PoolCounters.h` declares `hm_dsbase_live_surfaces()`, the
+  number of surfaces created and not yet destroyed, and
+  `hm_dsbase_refuse_surface(n)`, with which a test has the nth surface refused
+  to see what a failed allocation does without running memory out. The count
+  is the process's, and the call returns what the request it replaces still
+  had to wait for, so the test can tell that the refusal happened.
+- Two more counts there, for a graph to assert that neither moves while it
+  plays. `hm_dsbase_descriptor_copies()`:
+  copying a pooled buffer's memory copies its descriptor, not its pixels, and
+  the copy does not keep the device memory alive, as with the SDK.
+  `hm_dsbase_pool_discards()`: a pooled buffer whose memory a second buffer
+  still holds when it comes back is freed, not kept, and the next acquisition
+  allocates device memory again. A `GstParentBufferMeta` on the second buffer
+  prevents that.
+
+Tests:
+
+```bash
+# On any ROCm host, no GPU needed: the pin and its script, the metadata, the
+# layout rules, the library's exports, and the mux's and demux's caps.
+bazelisk test --config=opt --config=rocm --test_env=HOME="$HOME" \
+  //scripts:deepstream_pin_test //scripts:sync_deepstream_sources_test \
+  //scripts:deepstream_mux_copies_test //src/libs/dsbase:all \
+  //src/apps/apps-common:hstream_lossless_nvstreammux_caps_test \
+  //src/apps/apps-common:hstream_lossless_nvstreammux_rejected_caps_test \
+  //src/apps/apps-common:hstream_batch_demux_test \
+  //src/apps/apps-common:mux_base_library_symbols_test
+
+# With an AMD GPU: surfaces, the pool and the transform, then batching.
+bazelisk run --config=opt --config=rocm //src/libs/dsbase:surface_behaviour_test
+bazelisk run --config=opt --config=rocm \
+  //src/apps/apps-common:hstream_lossless_nvstreammux_inputs_test
+```
+
+The batching test feeds raw frames through a test-only element,
+`TestSurfaceUploadHip.cpp`, where the NVIDIA run uses `nvvideoconvert`: AMD has
+no converter that takes raw input.
+
+`batch_metadata_test` and `surface_behaviour_test` are also built for CUDA,
+where they run against the SDK's own libraries. They state what first-party
+code relies on, so the two backends are held to one behaviour. On NVIDIA
+`surface_behaviour_test` is run by hand like the other hardware tests. It
+asserts what a caller depends on and prints the rest: the plane layouts and
+the pool's format for each caps and colorimetry, which are the same on both
+backends for everything an element uses. `surface_layout_test` holds the AMD
+rules to the values recorded from DeepStream 9.2 on an RTX 3060 Ti.
 
 ## Application work still required
 
@@ -835,8 +1070,11 @@ Use `RENDER` for a GL preview, optionally with `--render-window-id=XID` and
 `--options=video_out.output_video_path=/path/to/new.mp4` selects an explicit
 Program filename. Sink names may be comma-separated. Rendering needs an available
 display; a headless host
-can still run FAKE/ENCODE_FILE. Private runtime launchers remain required on the
-qualified host; package discovery and installation are pending.
+can still run FAKE/ENCODE_FILE. The launchers in this example are needed
+because its prefixes are under `/tmp`. With the runtimes where
+`make perf-rocm` puts them, or named in `HSTREAM_AMD_VA_RUNTIME` and
+`HSTREAM_AMD_MIGRAPHX_RUNTIME`, the CLI selects both itself and the same
+command runs without them. Package discovery and installation are pending.
 
 `ProgramFileOutput` holds an unnamed file on the destination filesystem. Only
 after every sink reports EOS does it flush the file and create the final name
@@ -1129,7 +1367,8 @@ threshold. CUDA builds retain their existing query and optional dialogs.
 Camera Experiments and Highlights still own NVIDIA-only video pipelines. Their
 buttons are disabled with an explanation in the ROCm build; no placeholder video
 backend is substituted. The AMD desktop launcher requires the matching CLI and
-preserves the caller's private VA/MIGraphX runtime paths. It does not stage
+preserves the caller's VA/MIGraphX search paths; the CLI then selects the private
+VA runtime and MIGraphX core itself. It does not stage
 DeepStream plugins/libraries and uses a separate GStreamer registry. Installed
 runtime packaging remains pending.
 

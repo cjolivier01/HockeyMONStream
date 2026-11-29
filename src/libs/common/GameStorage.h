@@ -28,6 +28,21 @@ absl::StatusOr<std::filesystem::path> ConfineWorkDirectory(
 // journals and publication receipts remain authoritative. Refresh at operation
 // boundaries, never on the playback/frame path. Symlink targets are not visited.
 absl::Status RefreshManifest(const std::filesystem::path& game, const std::string& producer);
+// Whether RefreshManifest would accept the game as it is on disk now: the same
+// scan and the same limits, with nothing published. For a caller that changes
+// private state provisionally and must be able to put it back without the
+// inventory ever having described the provisional layout.
+//
+// With renamed_from and renamed_to, the entry of the first name directly under
+// private state is inventoried under the second, with everything below it and
+// with whatever the inventory already records for those paths: exactly what a
+// refresh will find once the caller has made that rename. Both names existing
+// is an error, and so is the first not existing.
+absl::Status CheckManifest(
+    const std::filesystem::path& game,
+    const std::string& producer,
+    const std::string& renamed_from = {},
+    const std::string& renamed_to = {});
 absl::Status RegisterPublished(
     const std::filesystem::path& game,
     const std::filesystem::path& path,

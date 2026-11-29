@@ -18,6 +18,7 @@
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDebug>
 #include <QtCore/QDir>
+#include <QtCore/QDirIterator>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -68,6 +69,7 @@
 #include <cstddef>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -1372,6 +1374,245 @@ void exercise_player_queue(const QString& game, const QString& root) {
       "Removing a failed baseline must delete dependent rows and all private files");
   dialog.reject();
   require(wait_until([&] { return !dialog.isVisible(); }, 1000), "Player queue dialog did not close");
+}
+
+// A renamed game must still open Stitching Experiments. Its saved rows name
+// the old directory, so that history is kept aside and a new one starts.
+void exercise_moved_history(const QString& game, const QString& root) {
+  const auto environment = QProcessEnvironment::systemEnvironment();
+  const auto open = [&](const QString& directory) {
+    auto dialog = std::make_unique<StitchingExperimentDialog>(
+        directory, "/bin/false", root, root + "/_hockeymon/config.yaml", environment, 100, 2, "00:00:00");
+    dialog->show();
+    return dialog;
+  };
+  const auto close = [](StitchingExperimentDialog& dialog) {
+    dialog.reject();
+    require(wait_until([&] { return !dialog.isVisible(); }, 1000), "Experiment history did not close");
+  };
+  const auto queue_one = [](StitchingExperimentDialog& dialog, const QString& points) {
+    widget<QLineEdit>(dialog, "stitchExperimentControlPoints")->setText(points);
+    widget<QCheckBox>(dialog, "stitchExperimentPreferPlayerFrames")->setChecked(false);
+    add_options(dialog);
+  };
+  const auto kept = [](const QString& directory) {
+    return QDir(directory + "/_hockeymon")
+        .entryList({".stitching-experiments-unusable-*"}, QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+  };
+  {
+    auto queued = open(game);
+    queue_one(*queued, "100,150");
+    require(
+        widget<QTableWidget>(*queued, "stitchExperimentCandidates")->rowCount() == 2,
+        "Moved-history fixture must queue two rows");
+    close(*queued);
+  }
+  // A name that shares nothing with the old one, so a message naming only one is caught.
+  const QString renamed = root + "/relocated-game";
+  require(QDir().rename(game, renamed), "Cannot rename the fixture game");
+  QString kept_path;
+  {
+    auto reopened = open(renamed);
+    auto* table = widget<QTableWidget>(*reopened, "stitchExperimentCandidates");
+    const auto status = widget<QLabel>(*reopened, "stitchExperimentStatus")->text();
+    const auto copies = kept(renamed);
+    if (copies.size() != 1)
+      std::cerr << status.toStdString() << '\n';
+    require(copies.size() == 1, "A history saved for another directory must be kept under its own name");
+    kept_path = renamed + "/_hockeymon/" + copies.front();
+    require(
+        table->rowCount() == 0 && status.contains("could not be used") && status.contains(game) &&
+            status.contains("but this game is " + renamed) && status.contains(kept_path) &&
+            QFileInfo::exists(kept_path + "/index.yaml") &&
+            QDir(kept_path + "/sessions").entryList(QDir::Dirs | QDir::NoDotAndDotDot).size() == 1,
+        "A renamed game must open with an empty history and say where the saved one was kept");
+    require(
+        widget<QLabel>(*reopened, "stitchExperimentCacheLocation")->text().contains(status),
+        "The explanation must also stay beside the cache location, where no later message replaces it");
+    require(
+        widget<QPushButton>(*reopened, "addStitchExperimentsToBatchButton")->isEnabled() &&
+            !widget<QPushButton>(*reopened, "clearStitchExperimentBatchButton")->isEnabled(),
+        "The new history must be editable, and Discard must not reach the kept copy");
+    const QString screenshot_dir = qEnvironmentVariable("HSTREAM_TEST_SCREENSHOT_DIR");
+    if (!screenshot_dir.isEmpty())
+      require(
+          reopened->grab().save(screenshot_dir + "/qt-renamed-game-history-kept.png"),
+          "Cannot capture the renamed game");
+    queue_one(*reopened, "100");
+    require(table->rowCount() == 1, "The new history must accept rows");
+    close(*reopened);
+  }
+  {
+    auto reminded = open(renamed);
+    auto* table = widget<QTableWidget>(*reminded, "stitchExperimentCandidates");
+    auto* location = widget<QLabel>(*reminded, "stitchExperimentCacheLocation");
+    require(
+        table->rowCount() == 1 && table->item(0, 5)->text() == "Queued" &&
+            !widget<QLabel>(*reminded, "stitchExperimentStatus")->text().contains("could not be used") &&
+            location->text().contains("An earlier history that could not be used is kept in " + kept_path),
+        "The new history must reopen with its row and keep listing the kept copy without repeating why");
+    discard_experiments(*reminded);
+    require(
+        table->rowCount() == 0 && QFileInfo::exists(kept_path + "/index.yaml") && location->text().contains(kept_path),
+        "Discarding the new history must leave the kept copy alone and keep listing it");
+    close(*reminded);
+  }
+  // A second history that cannot be used gets a copy of its own. The first
+  // copy stays listed beside the explanation for the second.
+  QString second_path;
+  {
+    // The store Discard left behind it, with its owner marker: what is damaged
+    // is a catalog in a store that is otherwise this game's own.
+    const QString store_directory = renamed + "/_hockeymon/stitching-experiments";
+    QFile catalog(store_directory + "/index.yaml");
+    require(
+        QFileInfo::exists(store_directory + "/owner.yaml") &&
+            catalog.open(QIODevice::WriteOnly | QIODevice::Truncate) && catalog.write("experiments: [unterminated") > 0,
+        "Cannot damage the fixture catalog");
+    catalog.close();
+    auto again = open(renamed);
+    const auto copies = kept(renamed);
+    require(copies.size() == 2, "A second unusable history must be kept under a name of its own");
+    second_path =
+        renamed + "/_hockeymon/" + (renamed + "/_hockeymon/" + copies[0] == kept_path ? copies[1] : copies[0]);
+    const auto location = widget<QLabel>(*again, "stitchExperimentCacheLocation")->text();
+    require(
+        location.contains("could not be used: they do not validate") &&
+            location.contains("They were kept in " + second_path + ",") &&
+            location.contains("An earlier history that could not be used is kept in " + kept_path + ";") &&
+            widget<QPushButton>(*again, "addStitchExperimentsToBatchButton")->isEnabled(),
+        "A second kept history must be explained while the first one stays listed");
+    close(*again);
+  }
+  require(
+      QDir(kept_path).removeRecursively() && QDir(second_path).removeRecursively(),
+      "Cannot delete the kept copies by hand");
+  {
+    auto cleared = open(renamed);
+    const auto location = widget<QLabel>(*cleared, "stitchExperimentCacheLocation")->text();
+    require(
+        location.contains(renamed + "/_hockeymon/stitching-experiments") && !location.contains("could not be used") &&
+            widget<QPushButton>(*cleared, "addStitchExperimentsToBatchButton")->isEnabled(),
+        "A kept copy that was deleted by hand must no longer be listed beside the working store");
+    close(*cleared);
+  }
+}
+
+hm::stitching::PlayerFrameSelectionPlan selected_plan_fixture(const QString& game, YAML::Node& config);
+void answer_close_guard(StitchingExperimentDialog& dialog, const char* choice, bool expect_use_enabled);
+
+// The same with a completed main calibration and its saved frame bundle. Its
+// row comes back in the new, empty history, which makes Discard available.
+// Discard must leave the main calibration, its bundle and the kept history
+// alone.
+void exercise_moved_history_with_main(const QString& game, const QString& root) {
+  using namespace hm::stitching;
+  YAML::Node config = YAML::Load(read(game + "/_hockeymon/config.yaml").toStdString());
+  auto plan = selected_plan_fixture(game, config);
+  config["stitching"]["calibration_frame_selection"] = PlayerFrameSelectionPlanYaml(plan);
+  std::vector<std::array<std::filesystem::path, 2>> inputs;
+  for (size_t index = 0; index < plan.selected.size(); ++index) {
+    std::array<std::filesystem::path, 2> pair;
+    for (size_t camera = 0; camera < 2; ++camera) {
+      pair[camera] = (game + QString("/input-%1-%2.png").arg(index).arg(camera)).toStdString();
+      require(
+          cv::imwrite(pair[camera].string(), cv::Mat(12, 16, CV_8UC3, cv::Scalar(index + 10, camera + 20, 30))),
+          "Cannot create the main calibration's frame fixture");
+    }
+    inputs.push_back(pair);
+  }
+  require(
+      PublishPlayerFrameInputs(game.toStdString(), plan, inputs).ok(),
+      "Cannot publish the main calibration's frame bundle");
+  config["stitching"]["calibration_frame_inputs_fingerprint"] = plan.fingerprint;
+  // The promoted calibration itself: project, maps, seam and panorama.
+  for (const char* name : {"hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_file.png", "panorama.tif"})
+    write(game + "/_hockeymon/" + name, QByteArray("promoted ") + name);
+  // Everything the main calibration owns in private state, by path below the
+  // game: the saved frame bundle and the promoted artifacts.
+  const auto frame_bundle = [](const QString& directory) {
+    QMap<QString, QByteArray> files;
+    QDirIterator walk(
+        directory + "/_hockeymon/player-frame-inputs", QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (walk.hasNext()) {
+      const QString path = walk.next();
+      files.insert(QDir(directory).relativeFilePath(path), read(path));
+    }
+    for (const char* name : {"hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_file.png", "panorama.tif"})
+      files.insert(QString("_hockeymon/") + name, read(directory + "/_hockeymon/" + name));
+    return files;
+  };
+  config["hstream_ui"]["stitching_calibration"]["invalidation_id"] = "fixture-main-calibration";
+  config["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+  config["hstream_ui"]["stitching_calibration"]["control_points"] = 100;
+  config["hstream_ui"]["stitching_calibration"]["frame_count"] = 2;
+  write(game + "/_hockeymon/config.yaml", QByteArray::fromStdString(YAML::Dump(config)));
+  const auto environment = QProcessEnvironment::systemEnvironment();
+  const auto open = [&](const QString& directory) {
+    auto dialog = std::make_unique<StitchingExperimentDialog>(
+        directory, "/bin/false", root, root + "/_hockeymon/config.yaml", environment, 100, 2, "00:00:00");
+    dialog->show();
+    return dialog;
+  };
+  const auto close = [](StitchingExperimentDialog& dialog) {
+    dialog.reject();
+    require(wait_until([&] { return !dialog.isVisible(); }, 1000), "Main-calibration history did not close");
+  };
+  {
+    auto queued = open(game);
+    auto* table = widget<QTableWidget>(*queued, "stitchExperimentCandidates");
+    require(
+        table->rowCount() == 1 && table->item(0, 0)->text() == "Main calibration",
+        "The fixture must list its main calibration");
+    widget<QLineEdit>(*queued, "stitchExperimentControlPoints")->setText("100,150");
+    add_options(*queued);
+    require(table->rowCount() > 1, "The fixture must queue rows beside its main calibration");
+    // Rows with selected frames are guarded on close.
+    answer_close_guard(*queued, "stitchExperimentCloseDiscard", false);
+  }
+  // The main calibration's saved frames, outside the store: neither recovery
+  // nor Discard may touch them.
+  const auto saved_frames = frame_bundle(game);
+  require(saved_frames.size() > 6, "The fixture must have a saved frame bundle and promoted artifacts");
+  const QString renamed = root + "/relocated-main";
+  require(QDir().rename(game, renamed), "Cannot rename the main-calibration fixture game");
+  // The main game's configuration, which records the saved selection and its
+  // fingerprint. Neither recovery nor Discard has any business in it.
+  const QByteArray main_config = read(renamed + "/_hockeymon/config.yaml");
+  auto reopened = open(renamed);
+  auto* table = widget<QTableWidget>(*reopened, "stitchExperimentCandidates");
+  const auto copies =
+      QDir(renamed + "/_hockeymon")
+          .entryList({".stitching-experiments-unusable-*"}, QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+  require(copies.size() == 1, "A renamed game with a main calibration must keep its saved history aside");
+  const QString kept_path = renamed + "/_hockeymon/" + copies.front();
+  require(
+      table->rowCount() == 1 && table->item(0, 0)->text() == "Main calibration" &&
+          widget<QLabel>(*reopened, "stitchExperimentStatus")->text().contains("could not be used") &&
+          widget<QPushButton>(*reopened, "clearStitchExperimentBatchButton")->isEnabled() &&
+          frame_bundle(renamed) == saved_frames && read(renamed + "/_hockeymon/config.yaml") == main_config,
+      "The main calibration must be listed in the new history, where Discard is available, with its frames intact");
+  // Something only a real discard removes: it deletes the store and starts another.
+  const QString sentinel = renamed + "/_hockeymon/stitching-experiments/discarded-with-the-store";
+  write(sentinel, "sentinel");
+  bool told = false;
+  QTimer::singleShot(0, reopened.get(), [&]() {
+    if (auto* prompt = reopened->findChild<QMessageBox*>("stitchExperimentDiscardGuard"))
+      told = prompt->informativeText().contains("kept beside the cache location is not deleted either");
+  });
+  discard_experiments(*reopened);
+  require(told, "The Discard prompt must say that the kept history is not part of what it deletes");
+  require(
+      widget<QLabel>(*reopened, "stitchExperimentStatus")->text().contains("and so are the kept histories"),
+      "The message after Discard must say that the kept history is still there");
+  require(
+      !QFileInfo::exists(sentinel) && QFileInfo::exists(renamed + "/_hockeymon/stitching-experiments/owner.yaml") &&
+          frame_bundle(renamed) == saved_frames && read(renamed + "/_hockeymon/config.yaml") == main_config &&
+          table->rowCount() == 1 && table->item(0, 0)->text() == "Main calibration" &&
+          QFileInfo::exists(kept_path + "/index.yaml") &&
+          widget<QLabel>(*reopened, "stitchExperimentCacheLocation")->text().contains(kept_path),
+      "Discard beside a main calibration must delete the store and leave the calibration and the kept history alone");
+  close(*reopened);
 }
 
 void answer_close_guard(StitchingExperimentDialog& dialog, const char* choice, bool expect_use_enabled) {
@@ -4776,6 +5017,12 @@ int main(int argc, char** argv) {
         std::cout << "Stitching experiment source-change checks passed\n";
         return 0;
       }
+      if (qEnvironmentVariableIntValue("HSTREAM_TEST_MOVED_HISTORY_ONLY") != 0) {
+        exercise_moved_history(make_game("moved-history"), fixture.path());
+        exercise_moved_history_with_main(make_game("moved-main-history"), fixture.path());
+        std::cout << "Stitching renamed-game history checks passed\n";
+        return 0;
+      }
       exercise_match_selection_queue(make_game("match-selection"), fixture.path());
       if (qEnvironmentVariableIntValue("HSTREAM_TEST_MATCH_SELECTION_ONLY") != 0)
         return 0;
@@ -4788,6 +5035,8 @@ int main(int argc, char** argv) {
       exercise_generated_matcher(make_game("generated-matcher"), fixture.path());
       exercise_player_queue(make_game("queue"), fixture.path());
       exercise_queued_reopen(make_game("queued-reopen"), fixture.path());
+      exercise_moved_history(make_game("moved-history"), fixture.path());
+      exercise_moved_history_with_main(make_game("moved-main-history"), fixture.path());
       exercise_restart_remaining_failures(make_game("restart-failures"), fixture.path());
       exercise_baseline_retry(make_game("baseline-reference-retry"), fixture.path(), "reference");
       exercise_baseline_retry(make_game("baseline-source-retry"), fixture.path(), "source");

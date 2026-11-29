@@ -12,8 +12,15 @@ licensing. Do not assume that the root `LICENSE.md` applies to every file.
   license may be required for their use, reproduction, modification,
   disclosure, or distribution.
 - Third-party libraries, tools, model files, and runtime dependencies retain
-  their own licenses. In particular, NVIDIA DeepStream is a separately
-  obtained dependency and is not licensed by this repository's MIT file.
+  their own licenses. In particular, the installed NVIDIA DeepStream SDK is a
+  separately obtained dependency and is not licensed by this repository's MIT
+  file.
+- `third_party/deepstream/` holds source files of the DeepStream SDK that
+  NVIDIA publishes under Apache-2.0. They are unmodified copies and keep their
+  notices; `third_party/deepstream/LICENSE` is their licence file and
+  `MANIFEST` names the repository, the commit and each file. Only the ROCm
+  build compiles them. They are not the `LicenseRef-NvidiaProprietary` files
+  above, and their presence says nothing about those.
 - Jetson release packages redistribute Hugin components under GNU General
   Public License terms; the corresponding Hugin source archive and build
   script accompany each application release that contains the Jetson package.

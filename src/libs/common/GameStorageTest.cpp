@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 
 #include "yaml-cpp/yaml.h"
@@ -108,6 +109,55 @@ void Run(const fs::path& root) {
   inventory = Inventory(game);
   Check(Find(inventory, "published.mp4")["run_id"].as<std::string>() == "run-1", "retain publication producer");
   Check(Find(inventory, "_hockeymon/config.yaml")["producer"].as<std::string>() == "calibration", "retain provenance");
+  // A check applies the same scan and limits, and publishes nothing.
+  const auto contents = [](const fs::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+  };
+  const std::string published_inventory = contents(StatePath(game, "manifest.json"));
+  std::ofstream(StatePath(game, "not-yet-inventoried")) << "new";
+  Check(
+      CheckManifest(game, "probe").ok() && contents(StatePath(game, "manifest.json")) == published_inventory,
+      "a check must leave the published inventory as it was");
+  fs::remove(StatePath(game, "not-yet-inventoried"));
+  // A check can list one entry under the name it is about to be given. Two
+  // entries under one name is not something a refresh could ever find.
+  fs::create_directory(StatePath(game, "staged"));
+  std::ofstream(StatePath(game, "staged/file")) << "staged";
+  Check(
+      CheckManifest(game, "probe", "staged", "published").ok() &&
+          contents(StatePath(game, "manifest.json")) == published_inventory,
+      "check a rename that has not been made yet");
+  Check(!CheckManifest(game, "probe", "staged", "").ok(), "a rename needs both names");
+  Check(
+      absl::IsNotFound(CheckManifest(game, "probe", "not-there", "published")),
+      "a rename of something that is not there cannot be checked");
+  Check(!CheckManifest(game, "probe", "staged", "below/published").ok(), "a rename stays directly under private state");
+  Check(!CheckManifest(game, "probe", "staged", "manifest.json").ok(), "the manifest's own name is not an entry");
+  Check(!CheckManifest(game, "probe", ".manifest.lock", "retired.lock").ok(), "nor is the inventory's lock");
+  fs::create_directory(StatePath(game, "published"));
+  Check(!CheckManifest(game, "probe", "staged", "published").ok(), "a rename onto an existing entry cannot be checked");
+  fs::remove_all(StatePath(game, "staged"));
+  fs::remove_all(StatePath(game, "published"));
+  // The point of naming the rename: everything below the entry is sized under
+  // the name it is about to have. A game whose inventory fits with a short
+  // name and does not with a long one has to be told so before the rename,
+  // and the check has to agree with one made after it.
+  const auto sized = root / "sized";
+  fs::create_directories(StateDirectory(sized) / "s");
+  const std::string padding(200, 'p');
+  for (int file = 0; file < 80000; ++file)
+    std::ofstream(StateDirectory(sized) / "s" / (padding + std::to_string(file)));
+  const std::string longer(250, 'l');
+  Check(CheckManifest(sized, "probe").ok(), "the inventory fits under the short name");
+  Check(
+      CheckManifest(sized, "probe", "s", longer).code() == absl::StatusCode::kResourceExhausted,
+      "the same entries do not fit under the name they are about to be given");
+  fs::rename(StateDirectory(sized) / "s", StateDirectory(sized) / longer);
+  Check(
+      CheckManifest(sized, "probe").code() == absl::StatusCode::kResourceExhausted,
+      "and a check after the rename agrees");
+  fs::remove_all(sized);
   fs::remove(StatePath(game, "calibration-matches/inputs/frame.png"));
   Check(RefreshManifest(game, "cleanup").ok(), "refresh after cleanup");
   Check(!Find(Inventory(game), "_hockeymon/calibration-matches/inputs/frame.png"), "retire deleted entries");
@@ -150,6 +200,7 @@ void Run(const fs::path& root) {
       "a nested state root is a bad argument, not a missing one");
   Check(!EnsureStateDirectory(nested.string() + "/").ok(), "reject a trailing separator");
   Check(!RefreshManifest(nested, "test").ok(), "inventory must reject nested state root");
+  Check(!CheckManifest(nested, "test").ok(), "an inventory check must reject it as well");
   Check(!ConfineWorkDirectory(nested, nested / "work").ok(), "work must reject nested state root");
   // An external request returns before the work root is ever created, so this
   // one only fails if ConfineWorkDirectory checks the game itself.
@@ -171,6 +222,7 @@ void Run(const fs::path& root) {
   fs::remove(StatePath(game, "manifest.json"));
   fs::create_symlink(root / "outside/secret", StatePath(game, "manifest.json"));
   Check(!RefreshManifest(game, "test").ok(), "reject linked manifest");
+  Check(!CheckManifest(game, "test").ok(), "an inventory check must reject a linked manifest too");
 }
 } // namespace
 

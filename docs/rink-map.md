@@ -415,6 +415,7 @@ To exercise regeneration, remove or invalidate only the mask in an isolated
 copied game and run:
 
 ```sh
+bazelisk build --config=opt --cpu=k8 //src/apps/hstream-cli:hstream-cli
 QT_QPA_PLATFORM=offscreen bazel-bin/src/apps/hstream-ui/rink_map_dialog_test \
   --prepare-mask /path/to/copied-game "$PWD/bazel-bin/src/apps/hstream-cli/hstream-cli" \
   "$PWD/configs/ds_hockey_app_config.yaml" /tmp/rink-mask-prepared.png
