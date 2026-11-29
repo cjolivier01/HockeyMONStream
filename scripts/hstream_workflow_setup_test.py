@@ -935,6 +935,25 @@ print('{"ready":true}')
         owner["released"] = True
         write_json(directory / "owner.json", owner)
         execution.idle(self.registry)
+        # A partial copy can contain both a released journal and a live claim.
+        from hstream_workflow.controller import Controller
+
+        claim = recording / "_hockeymon/game-operation.yaml"
+        claim.touch()
+        with (
+            patch.object(Controller, "__init__", return_value=None),
+            patch.object(
+                Controller, "_native", return_value={"owner": {"id": workflow}}
+            ) as inspect,
+        ):
+            with self.assertRaisesRegex(WorkflowError, "corrected-name still has"):
+                execution.idle(self.registry)
+            inspect.assert_called_once_with(
+                self.registry, "inspect", {"game": str(recording)}
+            )
+            inspect.return_value = {"owner": {"id": str(uuid4())}}
+            execution.idle(self.registry)
+        claim.unlink()
         state["nodes"]["render"]["state"] = "failed"
         write_json(directory / "state.json", state)
         with self.assertRaisesRegex(WorkflowError, workflow):

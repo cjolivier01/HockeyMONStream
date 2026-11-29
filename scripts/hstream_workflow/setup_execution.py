@@ -932,7 +932,7 @@ def sibling_workflows(parent, roots, workflows):
     return result
 
 
-def moved_workflow_released(game, workflow, entry, candidates):
+def moved_workflow_released(game, workflow, entry, candidates, check_claim):
     from .graph import SUCCESS
 
     verified = False
@@ -960,6 +960,7 @@ def moved_workflow_released(game, workflow, entry, candidates):
                 return False
         except (OSError, WorkflowError, KeyError, TypeError, AttributeError):
             return False
+        check_claim(directory.parents[2], workflow, directory)
         verified = True
     return verified
 
@@ -978,6 +979,26 @@ def idle(root):
     siblings = {}
     roots = None
     controller = None
+
+    def check_claim(game, workflow, directory):
+        nonlocal controller
+        if game not in claims:
+            try:
+                (game / "_hockeymon/game-operation.yaml").lstat()
+            except FileNotFoundError:
+                claims[game] = None
+            else:
+                if controller is None:
+                    controller = Controller(root)
+                claims[game] = controller._native(root, "inspect", {"game": str(game)})[
+                    "owner"
+                ]
+        require(
+            claims[game] is None or claims[game]["id"] != workflow,
+            f"{game.name} still has a recording claim for workflow {workflow}. "
+            f"Use Review ownership for that recording, or restore {directory} to resume its controller.",
+        )
+
     for workflow, entry in ledger["workflows"].items():
         game = Path(entry["game"])
         directory = Path(entry["directory"])
@@ -1014,7 +1035,11 @@ def idle(root):
                     game.parent, roots, ledger["workflows"]
                 )
             released = moved_workflow_released(
-                game, workflow, entry, siblings[game.parent].get(workflow, [])
+                game,
+                workflow,
+                entry,
+                siblings[game.parent].get(workflow, []),
+                check_claim,
             )
         # Old registries kept ownership only inside the recording. Consult any
         # surviving work and the actual claim without changing either.
@@ -1030,22 +1055,7 @@ def idle(root):
                 and all(node["state"] in TERMINAL for node in state["nodes"].values()),
                 recover,
             )
-        if game not in claims:
-            try:
-                (game / "_hockeymon/game-operation.yaml").lstat()
-            except FileNotFoundError:
-                claims[game] = None
-            else:
-                if controller is None:
-                    controller = Controller(root)
-                claims[game] = controller._native(root, "inspect", {"game": str(game)})[
-                    "owner"
-                ]
-        require(
-            claims[game] is None or claims[game]["id"] != workflow,
-            f"{game.name} still has a recording claim for workflow {workflow}. "
-            f"Use Review ownership for that recording, or restore {directory} to resume its controller.",
-        )
+        check_claim(game, workflow, directory)
         require(released, recover)
 
 
