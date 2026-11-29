@@ -32,8 +32,10 @@ def main():
         problems.append(f"{library} does not export the SDK's names")
     for consumer in consumers:
         defined = symbols(consumer, "--defined-only")
-        # A stripped binary would pass for the wrong reason.
-        if "main" not in defined:
+        # A stripped binary has nothing to compare, and would pass for the
+        # wrong reason. A plugin has no entry point, so this asks only that
+        # the table is there.
+        if not defined:
             problems.append(f"{consumer} has no symbol table to check")
         copies = sorted(exported & defined)
         problems += [f"{consumer} defines {name}, which belongs to the base library" for name in copies]

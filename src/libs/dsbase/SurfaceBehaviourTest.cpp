@@ -7,6 +7,7 @@
 #include <gst/gst.h>
 #include <gst/video/video.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -164,6 +165,16 @@ std::vector<uint8_t> download(const NvBufSurfaceParams& entry) {
   require(cudaMemcpy(bytes.data(), entry.dataPtr, bytes.size(), cudaMemcpyDeviceToHost) == cudaSuccess, "download failed");
   return bytes;
 }
+
+#if defined(HSTREAM_USE_HIP)
+// Whether the runtime holds a device allocation at this address. For an
+// address it does not know, the query fails on some releases and reports
+// unregistered memory on others.
+bool allocated(void* memory) {
+  hipPointerAttribute_t attributes{};
+  return hipPointerGetAttributes(&attributes, memory) == hipSuccess && attributes.type == hipMemoryTypeDevice;
+}
+#endif
 
 // What is in device memory now. The read goes through a stream of the test's
 // own that synchronises with no other, so it waits for nothing: work still
@@ -538,6 +549,9 @@ void pool_sharing() {
     NvBufSurface* const surface = descriptor(pooled);
     require(surface->numFilled == 0, "a new pooled surface has entries marked filled");
     surface->numFilled = 1;
+    void* const device = surface->surfaceList[0].dataPtr;
+    require(cudaMemset(device, 0x5c, surface->surfaceList[0].dataSize) == cudaSuccess && cudaDeviceSynchronize() == cudaSuccess,
+        "fill failed");
 #if defined(HSTREAM_USE_HIP)
     const unsigned long discards_before = hm_dsbase_pool_discards();
 #endif
@@ -553,7 +567,15 @@ void pool_sharing() {
         gst_buffer_unref(pooled);
       } else {
         gst_buffer_unref(pooled);
-        require(descriptor(header) == surface, "the shared memory changed under its second holder");
+        // The second holder still has the descriptor and the device memory
+        // behind it, whatever the pool did with its buffer.
+        require(descriptor(header) == surface && surface->surfaceList[0].dataPtr == device,
+            "the shared memory changed under its second holder");
+#if defined(HSTREAM_USE_HIP)
+        require(allocated(device), "the pool freed device memory a second buffer still holds");
+#endif
+        const std::vector<uint8_t> held = read_now(device, 4096);
+        require(held.front() == 0x5c && held.back() == 0x5c, "the device memory a second buffer holds lost its contents");
         gst_buffer_unref(header);
       }
     }
@@ -624,6 +646,39 @@ unsigned unfinished_reads(unsigned rounds) {
   require(cudaStreamSynchronize(stream) == cudaSuccess && cudaStreamDestroy(stream) == cudaSuccess, "stream teardown failed");
   require(NvBufSurfaceDestroy(source) == 0 && NvBufSurfaceDestroy(target) == 0, "destroy failed");
   return unfinished;
+}
+
+// How often a transform ran ahead of work queued before it on the stream its
+// session names. The source is filled on that stream and not waited for; a
+// transform issued on the same stream reads it filled, one issued anywhere
+// else reads it while the fill is still running.
+unsigned transforms_ahead_of_their_stream(unsigned rounds) {
+  cudaStream_t stream = nullptr;
+  require(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking) == cudaSuccess, "no stream");
+  const Format& rgba = kFormats[0];
+  NvBufSurface* source = create(rgba, 1, NVBUF_MEM_CUDA_DEVICE, 7680, 4320);
+  NvBufSurface* target = create(rgba, 1, NVBUF_MEM_CUDA_DEVICE, 1920, 1080);
+  source->numFilled = target->numFilled = 1;
+  const NvBufSurfaceParams& in = source->surfaceList[0];
+  NvBufSurfTransformConfigParams session{};
+  session.compute_mode = NvBufSurfTransformCompute_GPU;
+  session.gpu_id = 0;
+  session.cuda_stream = stream;
+  require(NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success, "session parameters rejected");
+  NvBufSurfTransformParams whole = bilinear();
+  unsigned ahead = 0;
+  for (unsigned round = 0; round < rounds; ++round) {
+    require(cudaMemset(in.dataPtr, 0, in.dataSize) == cudaSuccess && cudaDeviceSynchronize() == cudaSuccess, "clear failed");
+    require(cudaMemsetAsync(in.dataPtr, 0x7f, in.dataSize, stream) == cudaSuccess, "fill failed");
+    require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Success, "transform on a named stream failed");
+    require(cudaDeviceSynchronize() == cudaSuccess, "device wait failed");
+    ahead += filled_now(target->surfaceList[0], 0x7f) ? 0 : 1;
+  }
+  session.cuda_stream = nullptr;
+  require(NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success, "session parameters rejected");
+  require(cudaStreamDestroy(stream) == cudaSuccess, "stream teardown failed");
+  require(NvBufSurfaceDestroy(source) == 0 && NvBufSurfaceDestroy(target) == 0, "destroy failed");
+  return ahead;
 }
 
 // Session parameters belong to the calling thread. Two threads transform at
@@ -718,14 +773,6 @@ void transform_threads() {
 }
 
 #if defined(HSTREAM_USE_HIP)
-// Whether the runtime holds a device allocation at this address. For an
-// address it does not know, the query fails on some releases and reports
-// unregistered memory on others.
-bool allocated(void* memory) {
-  hipPointerAttribute_t attributes{};
-  return hipPointerGetAttributes(&attributes, memory) == hipSuccess && attributes.type == hipMemoryTypeDevice;
-}
-
 // What the AMD implementation guarantees where nothing relies on the SDK's
 // behaviour, so that a mistake fails here and not as a fault on the device.
 void amd_only() {
@@ -740,6 +787,55 @@ void amd_only() {
   require(!allocated(memory[0]) && !allocated(memory[1]), "destroy left device memory allocated");
   NvBufSurface foreign{};
   require(NvBufSurfaceDestroy(&foreign) == -1, "destroy accepted a descriptor it did not create");
+
+  // A size given outright asks for that many bytes whatever the geometry. It
+  // is refused, not answered with a surface of another size.
+  {
+    NvBufSurfaceCreateParams params{};
+    params.width = 1;
+    params.height = 1;
+    params.size = 4096;
+    params.colorFormat = NVBUF_COLOR_FORMAT_RGBA;
+    params.layout = NVBUF_LAYOUT_PITCH;
+    params.memType = NVBUF_MEM_CUDA_DEVICE;
+    NvBufSurface* sized = nullptr;
+    require(NvBufSurfaceCreate(&sized, 1, &params) != 0 && !sized, "a surface was created smaller than the size asked for");
+  }
+
+  // A pool whose second buffer cannot be allocated fails to start, and gives
+  // back what its first one took. Each buffer here is more than half of the
+  // device's free memory, in entries that fit the descriptor's 32-bit sizes.
+  {
+    size_t free_before = 0, total = 0;
+    require(hipMemGetInfo(&free_before, &total) == hipSuccess, "no memory information");
+    const uint64_t entry = std::min<uint64_t>(free_before * 3 / 10, 3500ull << 20);
+    const guint batch = static_cast<guint>((free_before * 6 / 10 + entry - 1) / entry);
+    const gint height = static_cast<gint>(entry / 65536);
+    GstBufferPool* pool = gst_nvds_buffer_pool_new();
+    GstCaps* caps = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "RGBA", "width", G_TYPE_INT, 16384, "height",
+        G_TYPE_INT, height, "framerate", GST_TYPE_FRACTION, 30, 1, nullptr);
+    gst_caps_set_features(caps, 0, gst_caps_features_new("memory:NVMM", nullptr));
+    GstStructure* config = gst_buffer_pool_get_config(pool);
+    gst_buffer_pool_config_set_params(config, caps, sizeof(NvBufSurface), 2, 2);
+    gst_structure_set(config, "memtype", G_TYPE_UINT, guint(NVBUF_MEM_CUDA_DEVICE), "gpu-id", G_TYPE_UINT, 0u, "batch-size",
+        G_TYPE_UINT, batch, nullptr);
+    gst_caps_unref(caps);
+    require(gst_buffer_pool_set_config(pool, config), "the pool rejected its configuration");
+    const unsigned long discards_before = hm_dsbase_pool_discards();
+    if (gst_buffer_pool_set_active(pool, TRUE)) {
+      // The runtime gave more than it reported free; nothing to observe.
+      std::cout << "pool activation past the free memory did not fail; the failed-activation case was not run\n";
+      gst_buffer_pool_set_active(pool, FALSE);
+    } else {
+      size_t free_after = 0;
+      require(hipMemGetInfo(&free_after, &total) == hipSuccess, "no memory information");
+      std::cout << "pool activation that failed on its second buffer: " << (free_before >> 20) << " MB free before, "
+                << (free_after >> 20) << " MB after\n";
+      require(free_after + (256u << 20) >= free_before, "a pool that failed to start kept device memory");
+      require(hm_dsbase_pool_discards() == discards_before, "a failed start counted its buffers as discarded");
+    }
+    gst_object_unref(pool);
+  }
 
   // The transform refuses a descriptor that names another GPU than the
   // session's, and one whose pitch cannot hold its rows.
@@ -794,6 +890,13 @@ int main(int argc, char** argv) {
     const unsigned unfinished = unfinished_reads(20);
     std::cout << "transform on a named stream: " << unfinished << " of 20 returns came before the work was done\n";
     require(unfinished == 0, "the transform returned before its work on a named stream was complete");
+    // Recorded on NVIDIA, where no first-party caller depends on it; asserted
+    // for the AMD implementation, which issues its work on that stream.
+    const unsigned ahead = transforms_ahead_of_their_stream(20);
+    std::cout << "transform on a named stream: " << ahead << " of 20 ran ahead of work queued on that stream before it\n";
+#if defined(HSTREAM_USE_HIP)
+    require(ahead == 0, "the transform did not run on the stream its session names");
+#endif
     const unsigned copies = unfinished_copies(20);
     std::cout << "copy: " << copies << " of 20 returns came before the copy was done\n";
     require(copies == 0, "the copy returned before it was complete");

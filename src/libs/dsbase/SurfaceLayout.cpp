@@ -6,8 +6,8 @@ namespace {
 // on x86, and derives the chroma planes' pitch from the result.
 constexpr uint32_t kRowAlignment = 512;
 
-uint32_t Row(uint64_t bytes) {
-  return static_cast<uint32_t>((bytes + kRowAlignment - 1) / kRowAlignment * kRowAlignment);
+uint64_t Row(uint64_t bytes) {
+  return (bytes + kRowAlignment - 1) / kRowAlignment * kRowAlignment;
 }
 
 enum class Family { kNone, kPacked4, kPacked3, kGray, kSemiPlanar8, kSemiPlanar16, kPlanar8 };
@@ -62,17 +62,28 @@ bool LayoutOf(NvBufSurfaceColorFormat format, uint32_t width, uint32_t height, S
     return false;
   *layout = {};
   uint64_t total = 0;
+  // The descriptor's pitch, offsets and sizes are 32-bit. Everything is
+  // worked out in 64 bits and checked before it is narrowed: a padded row
+  // that wrapped would describe a billion pixels in a few hundred bytes.
+  bool fits = true;
   // `pitch` zero: the first plane, whose rows are padded. Otherwise the pitch
   // a chroma plane takes from the first one.
   const auto add = [&](uint32_t plane_width, uint32_t plane_height, uint32_t bytes_per_pixel, uint64_t pitch = 0) {
+    uint64_t row = pitch ? pitch : Row(static_cast<uint64_t>(plane_width) * bytes_per_pixel);
+    if (row > UINT32_MAX) {
+      fits = false;
+      row = 0;
+    }
+    const uint64_t bytes = row * plane_height;
+    fits = fits && bytes <= UINT32_MAX && total + bytes <= UINT32_MAX;
     PlaneLayout& plane = layout->plane[layout->planes++];
     plane.width = plane_width;
     plane.height = plane_height;
     plane.bytes_per_pixel = bytes_per_pixel;
-    plane.pitch = pitch ? static_cast<uint32_t>(pitch) : Row(static_cast<uint64_t>(plane_width) * bytes_per_pixel);
+    plane.pitch = static_cast<uint32_t>(row);
     plane.offset = static_cast<uint32_t>(total);
-    plane.size = static_cast<uint32_t>(static_cast<uint64_t>(plane.pitch) * plane_height);
-    total += static_cast<uint64_t>(plane.pitch) * plane_height;
+    plane.size = static_cast<uint32_t>(bytes);
+    total += bytes;
   };
   const uint32_t half_width = (width + 1) / 2;
   const uint32_t half_height = (height + 1) / 2;
@@ -104,8 +115,7 @@ bool LayoutOf(NvBufSurfaceColorFormat format, uint32_t width, uint32_t height, S
     case Family::kNone:
       return false;
   }
-  // dataSize and the plane fields are 32-bit.
-  if (total > UINT32_MAX)
+  if (!fits)
     return false;
   layout->size = static_cast<uint32_t>(total);
   return true;

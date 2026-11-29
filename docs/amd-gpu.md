@@ -446,8 +446,13 @@ What the AMD side adds where nothing relies on the SDK:
 - `NvBufSurfaceDestroy` frees what `NvBufSurfaceCreate` allocated for that
   descriptor, from its own record, because consumers write the descriptor they
   are handed. It refuses a descriptor it did not create.
+- `NvBufSurfaceCreate` refuses a `size` given outright, which asks the SDK for
+  that many bytes whatever the geometry, and a surface whose rows or planes do
+  not fit the descriptor's 32-bit fields.
 - `NvBufSurfTransform` refuses surfaces on another GPU than its session's and
-  a pitch that cannot hold a row.
+  a pitch that cannot hold a row. It runs on the stream its session names.
+- A pool that fails to start, because one of its first buffers could not be
+  allocated, frees the ones it did allocate. GStreamer's pool leaves them.
 - Only the whole of a pooled memory can be shared.
 - Two counts, declared in `src/libs/dsbase/PoolCounters.h`, for a graph to
   assert that neither moves while it plays. `hm_dsbase_descriptor_copies()`:

@@ -205,6 +205,17 @@ static gboolean pool_stop(GstBufferPool* pool) {
   return stopped;
 }
 
+// GstBufferPool's start allocates the minimum number of buffers. When one of
+// those allocations fails it returns with the earlier ones still queued, and
+// nothing frees them afterwards: stop only runs for a pool that started.
+// Drain them here, or a failed activation would keep its device memory.
+static gboolean pool_start(GstBufferPool* pool) {
+  if (GST_BUFFER_POOL_CLASS(gst_nvds_buffer_pool_parent_class)->start(pool))
+    return TRUE;
+  (void)pool_stop(pool);
+  return FALSE;
+}
+
 static void pool_finalize(GObject* object) {
   GstNvDsBufferPoolPrivate* priv = GST_NVDS_BUFFER_POOL_CAST(object)->priv;
   gst_clear_object(&priv->allocator);
@@ -218,6 +229,7 @@ static void gst_nvds_buffer_pool_class_init(GstNvDsBufferPoolClass* klass) {
   pool_class->set_config = pool_set_config;
   pool_class->alloc_buffer = pool_alloc_buffer;
   pool_class->free_buffer = pool_free_buffer;
+  pool_class->start = pool_start;
   pool_class->stop = pool_stop;
 }
 

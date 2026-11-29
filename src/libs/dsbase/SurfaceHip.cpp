@@ -77,6 +77,11 @@ extern "C" int NvBufSurfaceCreate(NvBufSurface** surf, uint32_t batchSize, NvBuf
     return -1;
   if (params->memType != NVBUF_MEM_DEFAULT && params->memType != NVBUF_MEM_CUDA_DEVICE)
     return -1;
+  // A nonzero size asks the SDK for that many bytes and makes it ignore the
+  // geometry. No first-party caller sets it. Refused, so that nobody is
+  // handed fewer bytes than they asked for.
+  if (params->size != 0)
+    return -1;
   hm::dsbase::SurfaceLayout layout{};
   if (!hm::dsbase::LayoutOf(params->colorFormat, params->width, params->height, &layout))
     return -1;
@@ -87,10 +92,19 @@ extern "C" int NvBufSurfaceCreate(NvBufSurface** surf, uint32_t batchSize, NvBuf
   Allocation allocation;
   allocation.device = params->gpuId;
   allocation.entries = static_cast<NvBufSurfaceParams*>(std::calloc(batchSize, sizeof(NvBufSurfaceParams)));
-  if (!surface || !allocation.entries) {
+  // Whatever fails from here on, what was allocated so far is released, and
+  // nothing is thrown through this C function.
+  const auto fail = [&] {
+    (void)Release(allocation);
     std::free(surface);
-    std::free(allocation.entries);
     return -1;
+  };
+  if (!surface || !allocation.entries)
+    return fail();
+  try {
+    allocation.memory.reserve(batchSize);
+  } catch (...) {
+    return fail();
   }
   surface->gpuId = params->gpuId;
   surface->batchSize = batchSize;
@@ -118,16 +132,18 @@ extern "C" int NvBufSurfaceCreate(NvBufSurface** surf, uint32_t batchSize, NvBuf
     }
     if (cudaMalloc(&entry.dataPtr, layout.size) != cudaSuccess) {
       entry.dataPtr = nullptr;
-      (void)Release(allocation);
-      std::free(surface);
-      return -1;
+      return fail();
     }
+    // Reserved above, so this does not allocate.
     allocation.memory.push_back(entry.dataPtr);
   }
-  {
+  try {
     Registry& known = registry();
     const std::lock_guard<std::mutex> lock(known.mutex);
-    known.surfaces.emplace(surface, std::move(allocation));
+    // The record is copied in, so that a failure here leaves it to release.
+    known.surfaces.emplace(surface, allocation);
+  } catch (...) {
+    return fail();
   }
   *surf = surface;
   return 0;

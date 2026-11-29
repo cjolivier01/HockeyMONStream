@@ -99,6 +99,10 @@ cudaError_t ResamplePacked4(
     return cudaErrorInvalidValue;
   const dim3 block(16, 16);
   const dim3 grid((to.width + block.x - 1) / block.x, (to.height + block.y - 1) / block.y);
+  // A launch reports through the thread's last error, which still holds
+  // whatever failed before this call, an allocation for example. Clear it, or
+  // that failure would be reported as this launch's.
+  (void)cudaGetLastError();
   resample<<<grid, block, 0, stream>>>(
       static_cast<const unsigned char*>(source.data),
       source.pitch,
