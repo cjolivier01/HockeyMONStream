@@ -308,6 +308,10 @@ struct UnfinishedRemoval {
   timespec attempted;
 };
 
+bool later(const timespec& a, const timespec& b) {
+  return a.tv_sec != b.tv_sec ? a.tv_sec > b.tv_sec : a.tv_nsec > b.tv_nsec;
+}
+
 void retain_recent(const fs::path& root) {
   std::vector<fs::path> sessions;
   std::vector<UnfinishedRemoval> unfinished;
@@ -324,25 +328,34 @@ void retain_recent(const fs::path& root) {
         unfinished.push_back({entry.path(), attributes.st_mtim});
     }
   }
-  // The date this pass puts on a removal it cannot finish. It is later than
-  // the date on every unfinished removal, whatever the clock says and by more
-  // than the coarsest timestamp a filesystem keeps, so what this pass attempts
-  // sorts behind everything it did not reach.
+  // The date this pass puts on a removal it cannot finish: the clock's, or
+  // two seconds past the newest date on any unfinished removal if the clock
+  // is not beyond that. Two seconds is more than the coarsest timestamp a
+  // filesystem keeps. What this pass attempts then sorts behind everything it
+  // did not reach, whatever the clock says.
+  timespec newest{};
+  for (const UnfinishedRemoval& removal : unfinished)
+    if (later(removal.attempted, newest))
+      newest = removal.attempted;
   timespec now{};
   ::clock_gettime(CLOCK_REALTIME, &now);
-  for (const UnfinishedRemoval& removal : unfinished)
-    if (removal.attempted.tv_sec < std::numeric_limits<time_t>::max() - 2 && now.tv_sec < removal.attempted.tv_sec + 2)
-      now = {removal.attempted.tv_sec + 2, 0};
+  if (newest.tv_sec <= std::numeric_limits<time_t>::max() - 2 && now.tv_sec < newest.tv_sec + 2)
+    now = {newest.tv_sec + 2, 0};
   // True when the attempt took its turn: the directory is gone, or it stays
-  // and carries this pass's date. One that cannot be dated keeps its place at
-  // the front of the next pass, so it does not count against the others.
-  const auto remove = [&now](const fs::path& directory) {
+  // and the date it now carries is later than every date found above. That is
+  // read back, because a filesystem stores a date past its range as the last
+  // one it has, and reports success. A leftover that could not be dated later
+  // would stay at the front of the next pass, so it does not count: counted,
+  // 64 of them would hold every turn.
+  const auto remove = [&now, &newest](const fs::path& directory) {
     std::error_code error;
     fs::remove_all(directory, error);
     if (!error)
       return true;
     const timespec times[2] = {{0, UTIME_OMIT}, now};
-    return ::utimensat(AT_FDCWD, directory.c_str(), times, AT_SYMLINK_NOFOLLOW) == 0;
+    struct stat stored{};
+    return ::utimensat(AT_FDCWD, directory.c_str(), times, AT_SYMLINK_NOFOLLOW) == 0 &&
+        ::lstat(directory.c_str(), &stored) == 0 && later(stored.st_mtim, newest);
   };
   // Unfinished removals first: a bounded number per start, those attempted
   // longest ago first. Every one's turn comes, however many cannot be removed.

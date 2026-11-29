@@ -34,8 +34,9 @@ it: at most 64 such directories per start, those attempted longest ago first.
 A start records an attempt by setting the directory's modification time, to a
 time later than every other unfinished removal's, so each one's turn comes
 whatever the clock does: a fixed set of N is covered in N/64 starts, rounded
-up. A directory whose time cannot be set is retried at every start and does
-not count against the 64. The `.pruning-` prefix is retention's own: a
+up. It reads the time back. A directory whose time did not end up later, because
+it cannot be set or because the filesystem has no later time to store, is
+retried at every start and does not count against the 64. The `.pruning-` prefix is retention's own: a
 directory of this user with that prefix is removed without a marker check,
 because a removal that stopped part-way may already have deleted the marker. A
 start still lists every session directory, and probes each one it has to pass
