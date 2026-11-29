@@ -12,7 +12,6 @@ import platform
 import re
 import shlex
 import socket
-import stat
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -903,39 +902,49 @@ def current_revision(root):
     )
 
 
-def moved_workflow_released(game, workflow, entry, roots):
-    """Return None when no sibling contains this run, or its verified release."""
-    from .graph import SUCCESS
-    from .schema import uuid_value
+def sibling_workflows(parent, roots, workflows):
+    """Index only registered IDs, one recording level below an approved parent."""
 
-    uuid_value(workflow, "workflow ID")
-    parent = game.parent
+    result = {}
     if parent != parent.resolve() or not any(
         parent.is_relative_to(Path(root)) for root in roots
     ):
-        return None
+        return result
+    inaccessible = (FileNotFoundError, NotADirectoryError, PermissionError)
     try:
         siblings = os.scandir(parent)
-    except FileNotFoundError:
-        return None
-    verified = None
+    except inaccessible:
+        return result
     with siblings:
         for sibling in siblings:
-            if sibling.path == str(game) or not sibling.is_dir(follow_symlinks=False):
-                continue
-            directory = Path(sibling.path) / "_hockeymon/workflows" / workflow
             try:
-                directory.lstat()
-            except FileNotFoundError:
+                if not sibling.is_dir(follow_symlinks=False):
+                    continue
+                runs = Path(sibling.path) / "_hockeymon/workflows"
+                if runs.parent.is_symlink() or runs.is_symlink():
+                    continue
+                with os.scandir(runs) as entries:
+                    for item in entries:
+                        if item.name in workflows:
+                            result.setdefault(item.name, []).append(Path(item.path))
+            except inaccessible:
                 continue
-            # A copied failure could predate a retry. Successful stages cannot
-            # be retried, so only a released all-success run proves retirement.
-            try:
-                owner = read_json(directory / "owner.json")
-                state = read_json(directory / "state.json")
-                plan = read_json(directory / "plan.json")
-            except (OSError, WorkflowError):
-                return False
+    return result
+
+
+def moved_workflow_released(game, workflow, entry, candidates):
+    from .graph import SUCCESS
+
+    verified = False
+    for directory in candidates:
+        if directory == Path(entry["directory"]):
+            continue
+        # A copied failure could predate a retry. Successful stages cannot be
+        # retried, so only an entirely successful, released run proves retirement.
+        try:
+            owner = read_json(directory / "owner.json")
+            state = read_json(directory / "state.json")
+            plan = read_json(directory / "plan.json")
             if not (
                 owner.get("workflow_id")
                 == state.get("workflow_id")
@@ -949,7 +958,9 @@ def moved_workflow_released(game, workflow, entry, roots):
                 and all(node["state"] in SUCCESS for node in state["nodes"].values())
             ):
                 return False
-            verified = True
+        except (OSError, WorkflowError, KeyError, TypeError, AttributeError):
+            return False
+        verified = True
     return verified
 
 
@@ -964,6 +975,7 @@ def idle(root):
         "Wait for running experiments and cleanup before applying cluster changes",
     )
     claims = {}
+    siblings = {}
     roots = None
     controller = None
     for workflow, entry in ledger["workflows"].items():
@@ -988,8 +1000,8 @@ def idle(root):
             outstanding is None or type(outstanding) is bool,
             "Invalid indexed workflow ownership",
         )
-        moved = None
-        if outstanding is not False:
+        released = outstanding is False
+        if not released:
             if roots is None:
                 config = root / "config.json"
                 roots = (
@@ -997,15 +1009,13 @@ def idle(root):
                     if config.exists()
                     else (SetupStore(root).read()["draft"] or {}).get("game_roots", [])
                 )
-            moved = moved_workflow_released(game, workflow, entry, roots)
-            require(moved is not False, recover)
-        try:
-            game_info = game.lstat()
-        except FileNotFoundError:
-            require(outstanding is False or moved is True, recover)
-            continue
-        require(stat.S_ISDIR(game_info.st_mode) and game == game.resolve(), recover)
-        require(outstanding is not True or moved is True, recover)
+            if game.parent not in siblings:
+                siblings[game.parent] = sibling_workflows(
+                    game.parent, roots, ledger["workflows"]
+                )
+            released = moved_workflow_released(
+                game, workflow, entry, siblings[game.parent].get(workflow, [])
+            )
         # Old registries kept ownership only inside the recording. Consult any
         # surviving work and the actual claim without changing either.
         try:
@@ -1036,6 +1046,7 @@ def idle(root):
             f"{game.name} still has a recording claim for workflow {workflow}. "
             f"Use Review ownership for that recording, or restore {directory} to resume its controller.",
         )
+        require(released, recover)
 
 
 def require_current_setup(saved):

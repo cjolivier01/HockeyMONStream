@@ -95,8 +95,8 @@ cleanup, and the destination still needs its own successful tests and activation
 
 Cluster setup uses the selected recording for its sample. The cluster-wide activity
 check also covers work admitted for other recordings. Setup continues automatically
-past missing historical files when the registry has no outstanding ownership or
-reservation and the recording has no matching live claim or unfinished stages.
+past missing historical files when it can verify release, there are no
+reservations, and no surviving stage or recording claim indicates ongoing work.
 For older registries, the controller records the ownership state the next time it
 sees the run. If an old recording has been renamed, setup can match a successful,
 released run in a sibling recording by its workflow ID and original plan digest.

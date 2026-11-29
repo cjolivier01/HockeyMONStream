@@ -94,7 +94,10 @@ class ControllerTest(unittest.TestCase):
             workspace
             / "bazel-bin/src/apps/hstream-runtime-worker/hstream-runtime-worker"
         )
-        packaged = workspace / "src/apps/hstream-runtime-worker/hstream-runtime-worker"
+        runfiles = Path(os.environ.get("TEST_SRCDIR", workspace)) / os.environ.get(
+            "TEST_WORKSPACE", ""
+        )
+        packaged = runfiles / "src/apps/hstream-runtime-worker/hstream-runtime-worker"
         worker = str(
             Path(
                 os.environ.get(

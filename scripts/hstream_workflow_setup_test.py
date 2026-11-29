@@ -838,7 +838,8 @@ print('{"ready":true}')
         del entry["ownership_pending"]
         write_json(path, ledger)
         game.mkdir(parents=True)
-        execution.idle(self.registry)
+        with self.assertRaisesRegex(WorkflowError, workflow):
+            execution.idle(self.registry)
         self.assertEqual(read_json(path), ledger)
         self.assertFalse(directory.exists())
         # An old release may still have a native claim even with no reservation.
@@ -854,6 +855,10 @@ print('{"ready":true}')
             with self.assertRaisesRegex(WorkflowError, "old-game"):
                 execution.idle(self.registry)
             inspect.return_value = {"owner": {"id": str(uuid4())}}
+            with self.assertRaisesRegex(WorkflowError, "different shared settings folder"):
+                execution.idle(self.registry)
+            entry["ownership_pending"] = False
+            write_json(path, ledger)
             execution.idle(self.registry)
         claim.unlink()
         directory.mkdir(parents=True, mode=0o700)
@@ -913,7 +918,20 @@ print('{"ready":true}')
         original.mkdir()
         with self.assertRaisesRegex(WorkflowError, workflow):
             execution.idle(self.registry)
+        archive = self.root / "recordings/archive"
+        archive.mkdir()
+        recording = directory.parents[2]
+        recording.rename(archive / "renamed")
+        with self.assertRaisesRegex(WorkflowError, "different shared settings folder"):
+            execution.idle(self.registry)
+        (archive / "renamed").rename(recording)
         original.rmdir()
+        unrelated = self.root / "recordings/unrelated"
+        unrelated.mkdir()
+        (unrelated / "_hockeymon").touch()
+        hidden = self.root / "recordings/private"
+        hidden.mkdir(mode=0)
+        self.addCleanup(hidden.chmod, 0o700)
         owner["released"] = True
         write_json(directory / "owner.json", owner)
         execution.idle(self.registry)
