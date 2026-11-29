@@ -903,6 +903,8 @@ def current_revision(root):
 
 
 def idle(root):
+    from .controller import Controller
+    from .graph import TERMINAL
     from .state import Registry
 
     ledger = Registry(root).read()
@@ -910,22 +912,40 @@ def idle(root):
         not ledger["reservations"],
         "Wait for running experiments and cleanup before applying cluster changes",
     )
-    for entry in ledger["workflows"].values():
-        owner_path = Path(entry["directory"]) / "owner.json"
+    for workflow, entry in ledger["workflows"].items():
+        game = Path(entry["game"])
+        directory = Path(entry["directory"])
+        busy = f"A workflow still owns or is waiting for {game.name}. Finish or stop it before applying cluster changes."
         try:
-            owner = read_json(owner_path)
-        except FileNotFoundError as error:
-            raise WorkflowError(
-                "An older experiment's history is missing for "
-                + Path(entry["game"]).name
-                + ". Setup cannot verify that it finished. Recover the existing shared setup, "
-                "or restore this experiment's history before replacing its registry. Missing file: "
-                + str(owner_path)
-            ) from error
-        require(
-            owner["released"],
-            "An experiment still owns a recording. Finish or stop it before applying cluster changes.",
-        )
+            owner = read_json(directory / "owner.json")
+        except FileNotFoundError:
+            # Older registries kept the only ownership journal inside the
+            # recording. Setup changes settings; it never retires these runs.
+            require(entry.get("ownership_pending", False) is False, busy)
+            try:
+                state = read_json(directory / "state.json")
+            except FileNotFoundError:
+                pass
+            else:
+                require(
+                    state["workflow_id"] == workflow
+                    and state["plan_digest"] == entry["plan_digest"]
+                    and state["nodes"]
+                    and all(
+                        node["state"] in TERMINAL for node in state["nodes"].values()
+                    ),
+                    busy,
+                )
+            try:
+                (game / "_hockeymon/game-operation.yaml").lstat()
+            except FileNotFoundError:
+                continue
+            claim = Controller(root)._native(root, "inspect", {"game": str(game)})[
+                "owner"
+            ]
+            require(claim is None or claim["id"] != workflow, busy)
+        else:
+            require(owner["released"] is True, busy)
 
 
 def require_current_setup(saved):

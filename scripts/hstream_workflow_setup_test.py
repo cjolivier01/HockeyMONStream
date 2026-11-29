@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from uuid import uuid4
 from unittest.mock import Mock, patch
 
 from hstream_workflow import (
@@ -810,28 +811,67 @@ print('{"ready":true}')
         self.assertEqual(read_json(self.registry / "registry.json"), ledger)
         self.assertEqual(read_json(target / "retained-history.json"), {"keep": True})
 
-    def test_missing_experiment_history_explains_the_recording_and_full_path(self):
+    def test_setup_continues_past_missing_recording_history(self):
+        from hstream_workflow.controller import Controller
+
         self.save()
-        directory = self.root / "missing-old-guid"
-        write_json(
-            self.registry / "registry.json",
-            {
-                "schema": 1,
-                "reservations": {},
-                "workflows": {
-                    "old-run": {
-                        "game": "/recordings/old-game",
-                        "directory": str(directory),
-                    }
-                },
-            },
-        )
-        with self.assertRaisesRegex(
-            WorkflowError, "history is missing for old-game"
-        ) as raised:
-            execution.idle(self.registry)
-        self.assertIn(str(directory / "owner.json"), str(raised.exception))
+        game = self.root / "recordings/old-game"
+        workflow = str(uuid4())
+        directory = game / "_hockeymon/workflows" / workflow
+        entry = {
+            "game": str(game),
+            "directory": str(directory),
+            "plan_digest": "a" * 64,
+        }
+        ledger = {"schema": 1, "reservations": {}, "workflows": {workflow: entry}}
+        path = self.registry / "registry.json"
+        write_json(path, ledger)
+        # Removed recording, and removed run on a recording that still exists.
+        execution.idle(self.registry)
+        game.mkdir(parents=True)
+        execution.idle(self.registry)
+        self.assertEqual(read_json(path), ledger)
         self.assertFalse(directory.exists())
+        # An old release may still have a native claim even with no reservation.
+        claim = game / "_hockeymon/game-operation.yaml"
+        claim.parent.mkdir()
+        claim.touch()
+        with (
+            patch.object(Controller, "__init__", return_value=None),
+            patch.object(
+                Controller, "_native", return_value={"owner": {"id": workflow}}
+            ) as inspect,
+        ):
+            with self.assertRaisesRegex(WorkflowError, "old-game"):
+                execution.idle(self.registry)
+            inspect.return_value = {"owner": {"id": str(uuid4())}}
+            execution.idle(self.registry)
+        claim.unlink()
+        directory.mkdir(parents=True, mode=0o700)
+        state = {
+            "workflow_id": workflow,
+            "plan_digest": entry["plan_digest"],
+            "nodes": {"render": {"state": "ready"}},
+        }
+        write_json(directory / "state.json", state)
+        with self.assertRaisesRegex(WorkflowError, "old-game"):
+            execution.idle(self.registry)
+        state["nodes"]["render"]["state"] = "succeeded"
+        write_json(directory / "state.json", state)
+        execution.idle(self.registry)
+        (directory / "state.json").unlink()
+        entry["ownership_pending"] = True
+        write_json(path, ledger)
+        with self.assertRaisesRegex(WorkflowError, "old-game"):
+            execution.idle(self.registry)
+        entry["ownership_pending"] = False
+        write_json(path, ledger)
+        execution.idle(self.registry)
+        ledger["reservations"]["in-use"] = {"workflow_id": workflow}
+        write_json(path, ledger)
+        with self.assertRaisesRegex(WorkflowError, "running experiments"):
+            execution.idle(self.registry)
+        self.assertEqual(read_json(path), ledger)
 
     def test_shared_recovery_rechecks_relocation_under_destination_lock(self):
         from hstream_workflow import setup_storage as storage

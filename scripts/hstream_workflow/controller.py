@@ -265,6 +265,7 @@ class Controller:
                     "game": str(game),
                     "plan_digest": digest(plan),
                     "user": os.getuid(),
+                    "ownership_pending": True,
                     **(
                         {"kind": "program-render", "submitted_ns": time.time_ns()}
                         if plan["kind"] == "program-render"
@@ -279,6 +280,21 @@ class Controller:
             with locked(directory / "controller.lock"):
                 self._ensure_owner(directory, plan)
         return self.status(workflow_id)
+
+    def _write_owner_transition(self, directory, owner):
+        # Keep admission intent in the registry if a recording is later moved
+        # or deleted. Publish pending intent first and proven release last.
+        with self.registry.lock():
+            ledger = self.registry.read()
+            entry = ledger["workflows"][owner["workflow_id"]]
+            pending = not owner["released"]
+            if pending:
+                entry["ownership_pending"] = True
+                self.registry.write(ledger)
+            write_json(directory / "owner.json", owner)
+            if not pending:
+                entry["ownership_pending"] = False
+                self.registry.write(ledger)
 
     def _ensure_owner(self, directory, plan, control_descriptor=None):
         if control_descriptor is None:
@@ -309,7 +325,7 @@ class Controller:
             if current is None or current.get("token") != owner["token"]:
                 self._save(directory, plan, graph.cancel(plan, state))
                 owner["released"] = True
-                write_json(directory / "owner.json", owner)
+                self._write_owner_transition(directory, owner)
                 return owner
             owner.update(acquired=True, record=current)
             write_json(directory / "owner.json", owner)
@@ -325,7 +341,7 @@ class Controller:
                     state = graph.cancel(plan, read_json(directory / "state.json"))
                     self._save(directory, plan, state)
                     owner.update(released=True, rejection=str(exc))
-                    write_json(directory / "owner.json", owner)
+                    self._write_owner_transition(directory, owner)
                 raise
             require(
                 isinstance(response.get("owner"), dict)
@@ -544,7 +560,7 @@ class Controller:
                 acquired=False, released=False, bound=False, token=str(uuid4())
             )
             owner.pop("rejection", None)
-            write_json(directory / "owner.json", owner)
+            self._write_owner_transition(directory, owner)
             self._save(directory, plan, state)
             self._ensure_owner(directory, plan, descriptor)
         return self.status(workflow_id)
@@ -1244,7 +1260,7 @@ class Controller:
                 )
 
     def tick(self, workflow_id):
-        directory, _ = self.registry.lookup(workflow_id)
+        directory, entry = self.registry.lookup(workflow_id)
         try:
             with locked(directory / "controller.lock", blocking=False):
                 plan = validate_plan(read_json(directory / "plan.json"))
@@ -1253,6 +1269,9 @@ class Controller:
                 owner = self._ensure_owner(directory, plan)
                 state = graph.refresh(plan, read_json(directory / "state.json"))
                 if owner["released"]:
+                    if entry.get("ownership_pending") is True:
+                        # Recover an interrupted registry update from the journal.
+                        self._write_owner_transition(directory, owner)
                     (directory / "controller-error.json").unlink(missing_ok=True)
                     self._save(directory, plan, state)
                     return graph.snapshot(plan, state)
@@ -1295,7 +1314,7 @@ class Controller:
                                 control_descriptor=descriptor,
                             )
                         owner["released"] = True
-                        write_json(directory / "owner.json", owner)
+                        self._write_owner_transition(directory, owner)
                 (directory / "controller-error.json").unlink(missing_ok=True)
                 return graph.snapshot(plan, state)
         except BlockingIOError:

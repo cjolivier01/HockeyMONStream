@@ -306,7 +306,8 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(status["workflow_id"], self.plan["workflow_id"])
         self.assertFalse(status["owner_released"])
         self.assertTrue(all(not node["attempts"] for node in status["nodes"]))
-        directory, _ = self.controller.registry.lookup(self.plan["workflow_id"])
+        directory, entry = self.controller.registry.lookup(self.plan["workflow_id"])
+        self.assertIs(entry["ownership_pending"], True)
         self.assertEqual(read_json(directory / "plan.json"), self.plan)
         self.assertFalse(read_json(directory / "owner.json")["acquired"])
         self.assertFalse((self.game / "acquire-ready").exists())
@@ -324,6 +325,12 @@ class ControllerTest(unittest.TestCase):
         (self.game / "release-acquire").touch()
         self.controller = Controller(self.registry)
         self.assertEqual(self.wait()["state"], "succeeded")
+        self.assertIs(
+            self.controller.registry.lookup(self.plan["workflow_id"])[1][
+                "ownership_pending"
+            ],
+            False,
+        )
         self.assertFalse((self.game / "_hockeymon/test-owner.json").exists())
 
     def test_deferred_submission_cancelled_before_admission_never_claims_game(self):
@@ -706,8 +713,13 @@ finally:
             "Task log (tail):\nfixture solver failed", result["nodes"][0]["reason"]
         )
         retained = result["nodes"][1]["result"]
-        self.controller.retry(self.plan["workflow_id"], ["a"])
+        registry = self.controller.registry
+        workflow = self.plan["workflow_id"]
+        self.assertIs(registry.lookup(workflow)[1]["ownership_pending"], False)
+        self.controller.retry(workflow, ["a"])
+        self.assertIs(registry.lookup(workflow)[1]["ownership_pending"], True)
         result = self.wait()
+        self.assertIs(registry.lookup(workflow)[1]["ownership_pending"], False)
         self.assertEqual(result["nodes"][1]["result"], retained)
         self.assertEqual(len(result["nodes"][0]["attempts"]), 2)
         events = self.controller.events(self.plan["workflow_id"], "a")["events"]

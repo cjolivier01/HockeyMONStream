@@ -92,6 +92,13 @@ If the shared location already has the same saved choices, Prepare resumes that
 independent setup instead of migrating the old registry. Missing old experiment
 history cannot prevent this recovery. Unfinished qualification tests still need
 cleanup, and the destination still needs its own successful tests and activation.
+
+Cluster setup uses the selected recording for its sample. The cluster-wide activity
+check also covers work admitted for other recordings. Setup continues automatically
+past missing historical files when the registry has no outstanding ownership or
+reservation and the recording has no matching live claim or unfinished stages.
+The history index and recording ownership are preserved.
+
 `make deploy` installs the native programs (the desktop package uses
 `/opt/hstream/bin`). After deployment, **Prepare computers** repairs stale
 preview-release paths automatically. Programs, libraries and configuration run

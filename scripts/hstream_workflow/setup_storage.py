@@ -161,6 +161,7 @@ print(json.dumps({'retired': saved.get('host') == host_identity()['host'] and no
 def prepare(request):
     """Move only editable choices; never move active registries or test history."""
     from .setup_execution import generation, idle, remote
+    from .state import Registry
 
     root = private_directory(absolute(request["registry"], "Settings folder"))
     saved = SetupStore(root).read()
@@ -237,7 +238,7 @@ def prepare(request):
                 }, "Recovered your existing shared setup in " + str(target) + "."
         try:
             service_lock = locked(root / "controller-service.lock", blocking=False)
-            with service_lock:
+            with service_lock, Registry(root).lock():
                 idle(root)
                 require_retired_controller(root, saved["draft"]["server"], timeout)
 
