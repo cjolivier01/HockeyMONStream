@@ -261,16 +261,21 @@ Create, destroy, copy, transform:
   return that came too early.
 - AMD-only: the runtime's own device-to-device copy returns before it has
   run, so `NvBufSurfaceCopy` waits for it, after a failure too.
-- Shared: the transform runs on the stream its session names. The case holds
-  that stream with a callback and queues the source's fill behind it. A
-  transform issued there cannot return while the stream is held, and reads
-  the source filled once it is let go; one issued anywhere else returns at
-  once. DeepStream 9.2 and 9.1.1 and the AMD build all wait; an AMD build
-  that issues and waits on the default stream returns while the stream is
-  held. A right transform cannot return early, however busy the GPU is. To
-  catch a wrong one, the case relies on the calling thread reaching the
-  transform within two seconds of saying it is about to; its waits are
-  bounded.
+- Shared: the transform is ordered behind the work queued on the stream its
+  session names, and waits for it. The case holds that stream with a callback
+  and queues the source's fill behind it. A transform that waits cannot
+  return while the stream is held, and reads the source filled once it is let
+  go; one that does not returns at once. DeepStream 9.2 and 9.1.1 and the AMD
+  build all wait; an AMD build that issues and waits on the default stream
+  returns while the stream is held. The case observes order and completion,
+  not which stream the kernel ran on: a transform that waited for the
+  session's stream and then ran elsewhere would pass, and would serve a
+  caller the same. The AMD transform does launch on that stream. A transform
+  that waits cannot return early, however busy the GPU is. One that does not
+  wait is caught when it gets through its work within the two seconds the
+  stream stays held after the calling thread says it is about to call; held
+  up longer, on the way in, inside the call or on the device, it would find
+  the source filled. The case's own waits are bounded.
 - AMD-only: a kernel launch reports through the thread's last error, which
   still holds whatever failed before, so that error is cleared first. Without
   that a transform after a failed allocation reported failure.

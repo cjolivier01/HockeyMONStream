@@ -20,13 +20,15 @@ each one is: this repository also declares many `NvDs*` names of its own. With
 """
 
 import argparse
+import ast
 import collections
 import pathlib
 import re
 import sys
 
-SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cu", ".h", ".hpp"}
-HEADER_SUFFIXES = {".h", ".hpp"}
+# C, C++ and CUDA sources, headers and the fragments they include.
+SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cu", ".cuh", ".h", ".hpp", ".inc"}
+HEADER_SUFFIXES = {".cuh", ".h", ".hpp", ".inc"}
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.M)
 ANY_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)[>"]', re.M)
@@ -88,7 +90,7 @@ TIERS = (
     ("nvidia-tagged", "the file carries `LicenseRef-NvidiaProprietary` and stays NVIDIA-only."),
     ("nvidia-side", "the directory exists to drive NVIDIA's SDK, or the file is NVIDIA's side of an existing backend seam."),
     ("unbuilt", "no `BUILD.bazel` names the file. Nothing compiles it."),
-    ("test", "tests, fixtures and benchmarks."),
+    ("test", "tests, fixtures and benchmarks: a file whose path says so, or one that only test rules name in the BUILD files. A test rule is one whose kind ends in `_test`, or one with `testonly = True`."),
 )
 KINDS = ("type", "function", "macro", "enumerator")
 
@@ -106,6 +108,21 @@ NOISE = re.compile(
 # Comments alone, for text whose literals have to stay: #include lines, and
 # #define lines that the headers' own comments must not supply.
 COMMENTS = re.compile(r"/\*.*?\*/|//(?:\\\n|[^\n])*", re.S)
+
+
+# How far into a file a comment may begin and still speak for the file's licence.
+HEAD = 4000
+
+
+def head_comments(text):
+    """The comments that begin in a file's head, each whole, however long.
+
+    A licence is read from these and from nothing else, so that a string or a
+    line of code that mentions one is not taken for the file's own.
+    """
+    return "\n".join(
+        match.group(0) for match in NOISE.finditer(text) if match.start() < HEAD and match.group(0)[0] == "/"
+    )
 
 
 def strip_noise(text):
@@ -222,6 +239,96 @@ def built_files(root, repository):
     return built
 
 
+def in_package(path, package):
+    """Whether `path` belongs to the package in `package`: a glob stops at a directory that has a BUILD file of its own."""
+    return not any(
+        (directory / name).is_file()
+        for directory in path.parents
+        if directory != package and package in directory.parents
+        for name in ("BUILD.bazel", "BUILD")
+    )
+
+
+def named_files(value, build, repository, skip=frozenset()):
+    """The source files the syntax under `value` names: by path, by label, or through a glob less its exclusions.
+
+    Nodes whose identity is in `skip` are passed over, with what is under them.
+    """
+
+    def named(literal):
+        if "*" in literal:
+            return {
+                path
+                for path in build.parent.glob(literal)
+                if path.suffix in SOURCE_SUFFIXES and in_package(path, build.parent)
+            }
+        if pathlib.PurePosixPath(literal).suffix not in SOURCE_SUFFIXES or literal.startswith("@"):
+            return set()
+        if literal.startswith("//"):
+            package, _, name = literal[2:].partition(":")
+            return {repository / package / name}
+        return {build.parent / literal.lstrip(":")}
+
+    def strings(node):
+        return [item.value for item in ast.walk(node) if isinstance(item, ast.Constant) and isinstance(item.value, str)]
+
+    files, pending = set(), [value]
+    while pending:
+        node = pending.pop()
+        if id(node) in skip:
+            continue
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "glob":
+            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+            include = node.args[0] if node.args else keywords.get("include")
+            found = set().union(*(named(item) for item in strings(include))) if include is not None else set()
+            if "exclude" in keywords:
+                found -= set().union(*(named(item) for item in strings(keywords["exclude"])))
+            files |= found
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            files |= named(node.value)
+        else:
+            pending.extend(ast.iter_child_nodes(node))
+    return {path.relative_to(repository).as_posix() for path in files if path.is_file()}
+
+
+def test_only_files(root, repository):
+    """Source files that only test rules name.
+
+    A test rule is one whose kind ends in `_test`, or one with
+    `testonly = True`. Each BUILD.bazel under `root` is read as syntax. A file
+    counts when the `srcs`, `hdrs` or `textual_hdrs` of test rules name it and
+    nothing else in any BUILD.bazel does: a file that also appears in a list a
+    variable holds, or in any other attribute, is left to its name, because
+    what uses that list is not followed.
+    """
+    in_tests, elsewhere = set(), set()
+    for build in root.rglob("BUILD.bazel"):
+        try:
+            tree = ast.parse(build.read_text(errors="replace"))
+        except SyntaxError:
+            continue
+        theirs = []
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+                continue
+            keywords = {keyword.arg: keyword.value for keyword in node.keywords if keyword.arg}
+            if "name" not in keywords:
+                continue
+            marked = keywords.get("testonly")
+            if node.func.id.endswith("_test") or (isinstance(marked, ast.Constant) and marked.value is True):
+                theirs += [keywords[attribute] for attribute in ("srcs", "hdrs", "textual_hdrs") if attribute in keywords]
+        for value in theirs:
+            in_tests |= named_files(value, build, repository)
+        elsewhere |= named_files(tree, build, repository, skip=frozenset(id(value) for value in theirs))
+    return in_tests - elsewhere
+
+
+def test_files(root, repository, names):
+    """Which of `names` are tests: by their path, or because only test rules list them."""
+    only = test_only_files(root, repository)
+    return {name for name in names if name in only or any(marker in name for marker in TEST_MARKERS)}
+
+
 def opens_body(text, index):
     """Whether the parenthesis at `index` is a parameter list that a function
     body follows: its matching parenthesis, and then a brace. Counting the
@@ -291,7 +398,7 @@ def main():
     for relative in sources:
         by_basename[pathlib.PurePosixPath(relative).name].append(relative)
 
-    tagged = {relative for relative, raw in sources.items() if LICENCE in raw[:4000]}
+    tagged = {relative for relative, raw in sources.items() if LICENCE in head_comments(raw)}
     includes = {
         relative: {
             target
@@ -313,9 +420,10 @@ def main():
                 tied.add(relative)
                 changed = True
     built = built_files(root / "src", root)
+    tests = test_files(root / "src", root, sources)
 
     def tier(relative):
-        if any(marker in relative for marker in TEST_MARKERS):
+        if relative in tests:
             return "test"
         if relative not in built:
             return "unbuilt"
@@ -394,7 +502,7 @@ def main():
         "",
         "## Lines of source by tier",
         "",
-        "`wc -l` over C, C++ and CUDA sources and headers. Directories with fewer than",
+        "`wc -l` over C, C++ and CUDA sources, headers and included fragments (" + ", ".join(f"`{suffix}`" for suffix in sorted(SOURCE_SUFFIXES)) + "). Directories with fewer than",
         "500 lines outside tests are folded into their parent row.",
         "",
         "| Directory | " + " | ".join(tier_names) + " |",

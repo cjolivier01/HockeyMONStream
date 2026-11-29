@@ -20,7 +20,7 @@ preprocessor conditions are not evaluated.
 
 Tiers, first match wins:
 
-- **test**: tests, fixtures and benchmarks.
+- **test**: tests, fixtures and benchmarks: a file whose path says so, or one that only test rules name in the BUILD files. A test rule is one whose kind ends in `_test`, or one with `testonly = True`.
 - **unbuilt**: no `BUILD.bazel` names the file. Nothing compiles it.
 - **nvidia-tagged**: the file carries `LicenseRef-NvidiaProprietary` and stays NVIDIA-only.
 - **nvidia-side**: the directory exists to drive NVIDIA's SDK, or the file is NVIDIA's side of an existing backend seam.
@@ -45,17 +45,17 @@ Portable tier by kind:
 
 ## Lines of source by tier
 
-`wc -l` over C, C++ and CUDA sources and headers. Directories with fewer than
+`wc -l` over C, C++ and CUDA sources, headers and included fragments (`.c`, `.cc`, `.cpp`, `.cu`, `.cuh`, `.h`, `.hpp`, `.inc`). Directories with fewer than
 500 lines outside tests are folded into their parent row.
 
 | Directory | portable | includes-tagged | nvidia-tagged | nvidia-side | unbuilt | test |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `src/apps/(other)` | 877 |  |  | 1,117 |  | 83 |
-| `src/apps/apps-common` | 9,698 | 3,149 | 17,338 | 365 |  | 13,475 |
+| `src/apps/apps-common` | 9,713 | 2,722 | 17,338 | 365 |  | 13,902 |
 | `src/apps/dual-record` | 1,571 |  |  |  |  |  |
-| `src/apps/hstream-cli` | 7,235 | 27,631 | 1,143 |  |  | 18,203 |
+| `src/apps/hstream-cli` | 7,336 | 27,631 | 1,143 |  |  | 18,203 |
 | `src/apps/hstream-job` | 559 |  |  |  |  |  |
-| `src/apps/hstream-ui` | 74,650 | 454 |  |  |  | 56,355 |
+| `src/apps/hstream-ui` | 72,572 | 454 |  |  |  | 58,433 |
 | `src/apps/int8-calib-builder` |  |  |  | 903 |  | 53 |
 | `src/apps/pstudio` | 2,661 |  |  |  |  | 185 |
 | `src/apps/simple-pipeline` |  |  |  |  | 1,696 |  |
@@ -74,22 +74,22 @@ Portable tier by kind:
 | `src/libs/common` | 10,207 |  |  |  | 454 | 4,790 |
 | `src/libs/detection` | 916 |  |  |  |  | 775 |
 | `src/libs/draw_display` | 9,373 |  |  |  |  | 3,237 |
-| `src/libs/gpu` | 2,229 |  |  |  |  | 1,503 |
-| `src/libs/k-means` |  |  |  |  | 10,574 |  |
+| `src/libs/gpu` | 2,296 |  |  |  |  | 1,503 |
+| `src/libs/k-means` |  |  |  |  | 10,766 |  |
 | `src/libs/kmeans` | 1,682 |  |  |  | 1,175 |  |
-| `src/libs/media` | 1,456 |  |  |  |  | 503 |
+| `src/libs/media` | 1,371 |  |  |  |  | 588 |
 | `src/libs/nvdsinfer_custom_impl_Yolo` |  |  |  | 4,232 |  | 26 |
 | `src/libs/onnx` | 837 |  |  |  |  | 385 |
 | `src/libs/pipeline_controller` | 1,083 |  |  |  |  | 583 |
-| `src/libs/player_analytics` | 4,253 |  |  |  |  | 2,886 |
+| `src/libs/player_analytics` | 4,842 |  |  |  |  | 2,886 |
 | `src/libs/playtracker_replay` | 1,964 |  |  |  |  | 811 |
 | `src/libs/program` | 5,118 |  |  |  |  | 4,424 |
 | `src/libs/publication` | 1,466 |  |  |  |  | 1,032 |
 | `src/libs/runtime_worker` | 1,307 |  |  |  |  |  |
 | `src/libs/scoreboard` | 2,431 |  |  |  |  | 1,165 |
-| `src/libs/stitching` | 39,516 |  |  |  |  | 22,694 |
+| `src/libs/stitching` | 39,516 |  |  |  |  | 22,952 |
 | `src/libs/tracking` | 1,894 |  |  |  |  | 949 |
-| **Total** | **207,043** | **31,234** | **18,980** | **8,207** | **15,094** | **146,285** |
+| **Total** | **205,652** | **30,807** | **18,980** | **8,207** | **15,286** | **149,133** |
 
 ## Portable tier: types (38)
 
@@ -382,7 +382,6 @@ through another first-party header.
 
 | File | Lines | SDK name uses |
 | --- | ---: | ---: |
-| `src/apps/apps-common/WebRtcPreviewTestServer.cpp` | 427 | 0 |
 | `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | 184 | 5 |
 | `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 42 | 0 |
 | `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | 352 | 0 |
@@ -408,10 +407,10 @@ through another first-party header.
 | --- | ---: |
 | `memory:NVMM` in string literals, tests included | 93 |
 | of those, inside a longer literal such as a caps string | 51 |
-| of those, outside tests | 53 |
+| of those, outside tests | 52 |
 | Casts to `NvBufSurface*` outside tests | 20 |
-| Files outside tests, other than `deepstream_config.h`, with a literal equal to one of its 26 NVIDIA factory names | 15 |
-| of all such files, those with one of those names anywhere inside a literal, such as a launch string | 31 |
+| Files outside tests, other than `deepstream_config.h`, with a literal equal to one of its 26 NVIDIA factory names | 14 |
+| of all such files, those with one of those names anywhere inside a literal, such as a launch string | 30 |
 | NPP functions called | 2: `nppiResize_8u_C4R_Ctx`, `nppiWarpAffineBack_8u_C4R_Ctx` |
 | Files outside the nvinfer parser that use TensorRT | 5: `src/apps/hstream-model-infer/main.cpp`, `src/apps/int8-calib-builder/Bf16Engine.cpp`, `src/apps/int8-calib-builder/int8_calib_builder.cpp`, `src/apps/player-model-builder/player_model_builder.cpp`, `src/libs/player_analytics/runtime/NativeEngine.cpp` |
 | `gpu_library` targets under `src/` | 9 |

@@ -247,11 +247,11 @@ what the build itself will enforce.
 Other measured facts the design depends on:
 
 - 20 casts to `NvBufSurface*` outside tests. `memory:NVMM` is in 93 string
-  literals, 53 of them outside tests.
+  literals, 52 of them outside tests.
 - NPP: two functions (`nppiResize_8u_C4R_Ctx`, `nppiWarpAffineBack_8u_C4R_Ctx`).
   TensorRT outside the nvinfer parser: five files.
-- 31 files outside `deepstream_config.h` name an NVIDIA element inside a string
-  literal, 15 of them as the whole literal and the rest inside a longer one
+- 30 files outside `deepstream_config.h` name an NVIDIA element inside a string
+  literal, 14 of them as the whole literal and the rest inside a longer one
   such as a launch string. Highlights, Camera Experiments and
   `WebPreviewTarget` are among them.
 
@@ -331,8 +331,8 @@ and a list changed or used otherwise, a definition flag or forced include
 written out, a patch named inside a command, or a loaded macro fails it. That
 check catches drift between the lists and the manifest; it does not read what
 a rule's command does, which is what the comparison of the copies is for. A
-further test breaks a small pin 32 ways for the check, six for the apply step
-and four for the comparison, and expects each to be named.
+further test breaks a small pin in each way the check, the apply step and the
+comparison must refuse, and expects each to be named.
 
 They are copied, not fetched at build time. A cold build of this repository
 already needs the network, so that is not the reason. The reasons are that the

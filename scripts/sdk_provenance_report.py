@@ -34,7 +34,11 @@ import pathlib
 import re
 import sys
 
-SUFFIXES = {".c", ".cc", ".cpp", ".cu", ".h", ".hpp"}
+# What a source is and what a test is are the inventory's to say, so that the
+# two reports count the same files.
+from batch_contract_inventory import HEAD, head_comments, test_files
+from batch_contract_inventory import SOURCE_SUFFIXES as SUFFIXES
+
 LICENCE = re.compile(r"SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)")
 TAG = "LicenseRef-NvidiaProprietary"
 # Notices written out in place of an identifier, by words each one opens with.
@@ -47,11 +51,8 @@ NOTICES = (
     ("MPL notice", "Mozilla Public License"),
 )
 STATED = re.compile(r"(?im)^[\s*/]*licen[cs]e\s*:\s*(\S.*?)[\s*/]*$")
-# How much of a file is read for its licence.
-HEAD = 4000
 # None of those. The file may still say something this script cannot read.
 UNRECOGNISED = "none recognised"
-TEST_MARKERS = ("Test.", "TestLibrary", "/tests/", "/test/", "/benchmarks/", "Fixture", "/testutils/")
 RUN = 10
 # A file is listed when it shares this many runs with one SDK file, and those
 # runs are this share of our file or this share of the SDK file. Shorter or
@@ -97,24 +98,19 @@ def runs_of(text):
 
 
 def licence_of(text):
-    """What a file's head says about its licence: an identifier, the tag, or a notice written out."""
-    head = text[:HEAD]
-    match = LICENCE.search(head)
+    """What the comments in a file's head say about its licence: an identifier, the tag, or notices written out."""
+    comments = head_comments(text)
+    match = LICENCE.search(comments)
     if match:
         return match.group(1)
-    if TAG in head:
+    if TAG in comments:
         return TAG
-    # A notice is looked for in comments only, so that code or a string that
-    # mentions a licence is not read as the file's own. A comment counts when
-    # it begins in the head, however long it is.
-    comments = "\n".join(
-        match.group(0) for match in NOISE.finditer(text) if match.start() < HEAD and match.group(0)[0] == "/"
-    )
     # A notice is wrapped over comment lines, so the comment marks go first.
     flat = " ".join(re.sub(r"[*/]+", " ", comments).split())
-    for name, opening in NOTICES:
-        if opening in flat:
-            return name
+    # Every notice found, in the order they stand: a file under two says both.
+    found = sorted((flat.index(opening), name) for name, opening in NOTICES if opening in flat)
+    if found:
+        return ", ".join(name for _, name in found)
     # A comment line of its own that names one: "License: ...".
     match = STATED.search(comments)
     return "stated as " + match.group(1)[:60] if match else UNRECOGNISED
@@ -151,17 +147,20 @@ def main():
             if line.startswith("Version:"):
                 version = line.split(":", 1)[1].strip()
 
+    ours_by_name = {
+        path.relative_to(arguments.root).as_posix(): path
+        for path in sorted((arguments.root / "src").rglob("*"))
+        if path.suffix in SUFFIXES and path.is_file()
+    }
+    tests = test_files(arguments.root / "src", arguments.root, ours_by_name)
     rows = {}
     tagged = []
     tagged_runs = tagged_runs_in_sdk = 0
-    for path in sorted((arguments.root / "src").rglob("*")):
-        if path.suffix not in SUFFIXES or not path.is_file():
-            continue
-        relative = path.relative_to(arguments.root).as_posix()
+    for relative, path in ours_by_name.items():
         text = path.read_text(errors="replace")
         licence = licence_of(text)
         ours = runs_of(text)
-        test = any(marker in relative for marker in TEST_MARKERS)
+        test = relative in tests
         if licence == TAG:
             tagged.append(relative)
             if not test:
@@ -229,10 +228,12 @@ def main():
     lines += [f"- `{licence}`: {count} files" for licence, count in licences.most_common()]
     lines += [
         "",
-        f"A licence is read from the first {HEAD:,} characters of a file. It is an SPDX identifier, this",
-        f"repository's `{TAG}` tag, a notice written out in a comment and known by the words it opens",
-        "with (" + ", ".join(name.removesuffix(" notice") for name, _ in NOTICES) + "), or a comment line `License: ...`.",
-        f"`{UNRECOGNISED}` means none of those was found there. Such a file may still state a licence in other words.",
+        f"A licence is read from the comments that begin in the first {HEAD:,} characters of a file, each to its",
+        f"end, and from nothing else. It is an SPDX identifier, this repository's `{TAG}` tag,",
+        "notices written out and known by the words they open with (" + ", ".join(name.removesuffix(" notice") for name, _ in NOTICES) + "),",
+        "or a comment line `License: ...`. Where more than one notice is found, all are named, in the order",
+        f"they stand. `{UNRECOGNISED}` means none of those was found there. Such a file may still state a",
+        "licence in other words.",
         "",
         f"Each file is reduced to its code tokens and to every run of {RUN} consecutive tokens;",
         "comments are removed and string contents emptied first. Operators are split into",
@@ -264,7 +265,7 @@ def main():
             f"{row['of_sample']:.0%} | {row['anywhere']:.0%} | {row['sample_licence']} |"
         )
     with_tag = [name for name in listed if rows[name]["licence"] == TAG]
-    tagged_outside_tests = [name for name in tagged if not any(marker in name for marker in TEST_MARKERS)]
+    tagged_outside_tests = [name for name in tagged if name not in tests]
     whole = [name for name in with_tag if rows[name]["of_ours"] >= 0.995]
     majority = [name for name in with_tag if rows[name]["of_ours"] > 0.5]
     lines += [
@@ -280,7 +281,7 @@ def main():
         "too little with any one SDK file:",
         "",
     ]
-    quiet = [name for name in tagged if name not in listed and not any(marker in name for marker in TEST_MARKERS)]
+    quiet = [name for name in tagged if name not in listed and name not in tests]
     lines += [f"- `{name}`" for name in quiet] or ["- none"]
 
     text = "\n".join(lines) + "\n"
