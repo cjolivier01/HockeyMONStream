@@ -15,6 +15,7 @@
 #include "src/apps/hstream-ui/SupervisedProcess.h"
 
 #include "hstream/src/libs/common/GameOperationOwner.h"
+#include "src/apps/hstream-ui/ClusterPreferences.h"
 #include "src/apps/hstream-ui/ExperimentTaskRuntime.h"
 #include "src/apps/hstream-ui/StitchingExperimentBackend.h"
 #include "src/apps/hstream-ui/StitchingExperimentStore.h"
@@ -4769,6 +4770,7 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   if (!workflow_user.ok())
     throw std::runtime_error(workflow_user.status().ToString());
   hm::experiment::merge_settings(workflow_settings, *workflow_user);
+  ApplyClusterPreference(workflow_settings);
   const auto workflow_game = hm::stitching::load_game_config_file(
       std::filesystem::path(game_directory.toStdString()) / "_hockeymon/config.yaml", /*advisory_read=*/true);
   if (!workflow_game.ok()) {

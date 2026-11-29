@@ -1,5 +1,8 @@
 # AMD GPU port
 
+Program batch submission currently uses compute installations that advertise the NVIDIA native Program archive task. An AMD desktop can submit to those pools. ROCm Program has no qualified batch worker or hardware WebRTC archive branch yet.
+
+
 Optional [two-tile detection](tiled-inference.md) uses the shared native
 `pipeline.primary-gie.tiled-inference` settings. HIP preprocesses both crops into
 one batch-two tensor and submits MIGraphX once; shared cross-tile suppression

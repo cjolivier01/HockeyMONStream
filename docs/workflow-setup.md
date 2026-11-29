@@ -1,5 +1,16 @@
 # Set up an existing Slurm cluster
 
+## Run Program on the cluster
+
+In the desktop Program view, choose **Submit to Slurm…** beside Play. Choose a computer pool and whether to allow a live preview, then submit. The pool supplies the partition, GPU request, memory and time limit. Its time limit includes model preparation and publication. File outputs follow the saved archive choices and the export fallback. The job uses the saved scoreboard. If no corners have been selected, it processes without a scoreboard inset.
+
+Program and Stitching Experiments share the computer setup. The first submission opens the existing setup assistant when a usable pool is missing. Use **Run → Cluster settings…** to change computers later. The desktop remembers the selected registry for your account and honors an explicit recording override. An older installation must be updated on the main server and compute nodes, then prepared and enabled in the assistant to advertise Program support.
+
+**Run → Program job status…** reopens the recording's job. You can close the monitor or the application while Slurm queues, processes and publishes the recording. **Cancel job** asks the controller to stop the allocation. **Watch Program** opens a browser viewer when the optional hardware WebRTC output becomes ready. Closing the desktop monitor closes its SSH tunnel. Reopen status to reconnect. The desktop needs SSH access to the selected compute node, and WebRTC media needs a working ICE route between viewer and node. An unwatched export submitted with preview off uses the usual file-only graph.
+
+In the web workspace the same actions use the site's installed pool registry, scheduler and authenticated preview gateway. Site administrators can change the cluster setup. A signed-in viewer can monitor a job for their own recording across page reloads.
+
+
 Open **Stitching Experiments → Workflow → Set up my cluster**. Setup shows one
 screen at a time with Back and one main action. The desktop uses the recording
 already open in the experiment dialog. Advanced settings stay collapsed.

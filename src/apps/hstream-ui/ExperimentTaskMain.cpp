@@ -1,12 +1,14 @@
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/gpu/Runtime.h"
+#include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "src/apps/hstream-ui/ExperimentTaskRuntime.h"
 #include "src/apps/hstream-ui/StitchingExperimentStore.h"
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QProcess>
 #include <QtCore/QProcessEnvironment>
@@ -79,7 +81,7 @@ uint64_t revision(const QJsonObject& request) {
 }
 admission::Owner new_owner(const QJsonObject& request, const fs::path& game) {
   auto result = admission::LocalOwner(identity(request, "kind"), identity(request, "id"), identity(request, "token"));
-  require(result.kind == "workflow", "Workflow admission requires a workflow owner");
+  require(result.kind == "workflow" || result.kind == "program-job", "Workflow admission requires a workflow owner");
   result.workflow_directory = absolute_directory(request, "workflow_directory").string();
   require(
       fs::path(result.workflow_directory) == game / "_hockeymon/workflows" / result.id,
@@ -144,11 +146,15 @@ StitchingExperimentWorkspace workspace(const QJsonObject& object, const fs::path
     value.settings.manual_control_points = manual.toStdString();
   return value;
 }
-void verify_owner(const fs::path& game, const std::string& token, const std::string& workflow = {}) {
+void verify_owner(
+    const fs::path& game,
+    const std::string& token,
+    const std::string& workflow,
+    const std::string& kind = "workflow") {
   auto lock = take(admission::Lock::Acquire(game));
   auto owner = take(lock->Read());
   require(
-      owner && owner->token == token && owner->kind == "workflow" && (workflow.empty() || owner->id == workflow),
+      owner && owner->token == token && owner->kind == kind && owner->id == workflow,
       "ABORTED: Workflow game ownership changed");
   check(lock->Authorize(token));
 }
@@ -165,8 +171,15 @@ QJsonObject admission_command(const std::string& action, const QJsonObject& requ
     const auto token = identity(request, "token"), workflow = identity(request, "workflow_id");
     const auto directory = absolute_directory(request, "workflow_directory");
     require(directory == game / "_hockeymon/workflows" / workflow, "Invalid workflow directory");
-    verify_owner(game, token, workflow);
+    verify_owner(
+        game,
+        token,
+        workflow,
+        action == "bind" ? request.value("kind").toString("workflow").toStdString() : "workflow");
     admission::RegisterAuthorization(game, token);
+    if (action == "bind" && request.value("catalog_keys").isArray() &&
+        request.value("catalog_keys").toArray().isEmpty())
+      return {{"bound", true}};
     const auto store = action == "adoption-status"
         ? StitchingExperimentStore{game / "_hockeymon/stitching-experiments", game}
         : take(OpenStitchingExperimentStore(game));
@@ -286,7 +299,7 @@ QJsonObject admission_command(const std::string& action, const QJsonObject& requ
       return {{"owner", QJsonValue(QJsonValue::Null)}};
     require(current->token == token && current->revision == revision(request), "ABORTED: Game admission changed");
     admission::RegisterAuthorization(game, token);
-    if (fs::exists(game / "_hockeymon/stitching-experiments")) {
+    if (current->kind == "workflow" && fs::exists(game / "_hockeymon/stitching-experiments")) {
       const auto store = take(OpenStitchingExperimentStore(game));
       const auto catalog = take(LoadStitchingExperimentStore(store));
       for (auto row : catalog.experiments) {
@@ -374,6 +387,63 @@ QJsonObject probe_gpu() {
   std::cerr << "GPU check passed: " << device.name << ". Writing the shared-storage result…" << std::endl;
   return {{"gpu", QString::fromUtf8(device.name)}, {"readiness", "cluster-readiness-v1"}};
 }
+QJsonObject render_program(const Request& request, const std::string& owner_token) {
+  const auto& payload = request.payload;
+  require(payload.size() == 2 && payload.value("watch").isBool(), "Invalid Program render request");
+  const auto config = take(
+      hm::stitching::read_bounded_regular_file_no_follow(
+          request.game / "_hockeymon/config.yaml", 4 * 1024 * 1024, "Program settings"));
+  const auto digest = QCryptographicHash::hash(QByteArray::fromStdString(config), QCryptographicHash::Sha256).toHex();
+  require(
+      digest == RequiredString(payload, "settings_sha256", 64).toLatin1(),
+      "Game settings changed after submission. Submit the updated settings.");
+  const auto installation = absolute_directory(request.runtime, "root");
+  const fs::path exporter = RequiredString(request.runtime, "exporter", 4096).toStdString();
+  const fs::path cli = RequiredString(request.runtime, "cli", 4096).toStdString();
+  const fs::path app_config = RequiredString(request.runtime, "config", 4096).toStdString();
+  const auto finalizer = exporter.parent_path() / "hstream-finalize";
+  for (const auto& item : {exporter, cli, finalizer, app_config}) {
+    require(item.is_absolute() && fs::is_regular_file(item), "Missing installed Program runtime: " + item.string());
+  }
+  const auto id = RequiredString(request.workflow, "workflow_id", 64);
+  const auto script = request.root / "program.sh";
+  auto env = QProcessEnvironment::systemEnvironment();
+  env.insert("HSTREAM_GAME_OPERATION_GAME", path(request.game));
+  env.insert("HSTREAM_GAME_OPERATION_TOKEN", text(owner_token));
+  env.insert("HSTREAM_PROGRAM_BATCH", "1");
+  env.remove("DISPLAY");
+  env.remove("HSTREAM_BATCH_PREVIEW_DIR");
+  env.remove("HM_OUTPUT_WORK_DIR"); // Resolve the frozen user's output root on compute.
+  QStringList arguments{
+      "--game-dir",
+      path(request.game),
+      "--output",
+      path(script),
+      "--run-id",
+      id,
+      "--working-directory",
+      path(installation),
+      "--config",
+      path(app_config),
+      "--runner",
+      path(cli),
+      "--finalizer",
+      path(finalizer)};
+  if (payload.value("watch").toBool())
+    arguments << "--watch-program";
+  run_process(path(exporter), arguments, path(request.root), env);
+  run_process(path(script), {}, path(request.root), env);
+  const auto receipt = hm::publication::ReceiptPath(request.game, id.toStdString());
+  const auto published = YAML::Load(take(
+      hm::stitching::read_bounded_regular_file_no_follow(receipt, 4 * 1024 * 1024, "Program publication receipt")));
+  require(
+      published["state"].as<std::string>("") == "complete" && published["id"].as<std::string>("") == id.toStdString() &&
+          published["game_dir"].as<std::string>("") == request.game.string() &&
+          published["game_operation_token"].as<std::string>("") == owner_token,
+      "The Program archive did not return its completed publication receipt");
+  return {{"publication", path(receipt)}};
+}
+
 QJsonObject execute_task(const QJsonObject& document) {
   require(document.value("schema").toInt() == 1, "Unsupported experiment task schema");
   const auto game = absolute_directory(document, "game");
@@ -386,7 +456,11 @@ QJsonObject execute_task(const QJsonObject& document) {
   require(std::regex_match(digest, std::regex("[a-f0-9]{64}")), "Invalid plan digest");
   const auto owner = document.value("owner").toObject();
   require(absolute_directory(owner, "game") == game, "Task owner belongs to another game");
-  verify_owner(game, identity(owner, "token"), workflow);
+  verify_owner(
+      game,
+      identity(owner, "token"),
+      workflow,
+      document.value("operation") == "program-render" ? "program-job" : "workflow");
   admission::RegisterAuthorization(game, identity(owner, "token"));
   Request request;
   request.root = root;
@@ -406,6 +480,7 @@ QJsonObject execute_task(const QJsonObject& document) {
       {"plan_digest", text(digest)},
       {"storage_namespace", text(namespace_id)}};
   const std::set<std::string> operations{
+      "program-render",
       "experiment-probe",
       "experiment-create",
       "experiment-baseline",
@@ -416,8 +491,10 @@ QJsonObject execute_task(const QJsonObject& document) {
       "experiment-complete"};
   require(operations.count(request.operation), "Unsupported experiment task kind");
   const bool probe = request.operation == "experiment-probe";
-  const bool gpu = probe || request.operation == "experiment-baseline" || request.operation == "experiment-scan" ||
-      request.operation == "experiment-materialize" || request.operation == "experiment-run";
+  const bool program = request.operation == "program-render";
+  const bool gpu = program || probe || request.operation == "experiment-baseline" ||
+      request.operation == "experiment-scan" || request.operation == "experiment-materialize" ||
+      request.operation == "experiment-run";
   if (gpu) {
 #ifdef HSTREAM_USE_HIP
     throw std::runtime_error(
@@ -434,7 +511,9 @@ QJsonObject execute_task(const QJsonObject& document) {
   bool available = true;
   std::string diagnostic;
   QJsonObject outputs;
-  if (probe) {
+  if (program) {
+    outputs = render_program(request, identity(owner, "token"));
+  } else if (probe) {
     outputs = probe_gpu();
   } else if (request.operation == "experiment-create" && request.payload.contains("workspace")) {
     candidate = take(SnapshotStitchingExperimentWorkspace(read_workspace("workspace"), root / "work/candidate"));
@@ -481,8 +560,12 @@ QJsonObject execute_task(const QJsonObject& document) {
     }
   }
   require(!interrupted, "Task cancelled before publication");
-  verify_owner(game, identity(owner, "token"), workflow);
-  if (!probe) {
+  verify_owner(
+      game,
+      identity(owner, "token"),
+      workflow,
+      document.value("operation") == "program-render" ? "program-job" : "workflow");
+  if (!probe && !program) {
     const auto selection =
         take(ReusableStitchingExperimentSelectionFingerprint(candidate.game_directory, candidate.settings));
     outputs = QJsonObject{
@@ -502,7 +585,7 @@ QJsonObject execute_task(const QJsonObject& document) {
   WriteObject(metadata, outputs);
   QJsonArray artifacts{Artifact(request, metadata, "metadata")};
   size_t count = 0;
-  if (!probe)
+  if (!probe && !program)
     for (const auto& entry : fs::recursive_directory_iterator(candidate.game_directory / "_hockeymon")) {
       require(++count <= 20000, "Task output exceeds file bound");
       const auto name = entry.path().filename().string();
@@ -543,10 +626,12 @@ int main(int argc, char** argv) {
                "experiment-materialization-v1",
                "workflow-portable-artifacts-v2",
                "game-operation-admission-v1",
+               "program-job-owner-v1",
                "cluster-readiness-v1",
                "experiment-control-point-selection-v1"}},
           {"operations",
            QJsonArray{
+               "program-render",
                "experiment-probe",
                "experiment-create",
                "experiment-baseline",

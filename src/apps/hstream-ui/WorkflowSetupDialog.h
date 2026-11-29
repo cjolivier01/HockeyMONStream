@@ -13,7 +13,8 @@ class WorkflowSetupDialog : public QDialog {
       const QString& game,
       const QProcessEnvironment& environment,
       const YAML::Node& settings,
-      QWidget* parent);
+      QWidget* parent,
+      const QString& finish_action = {});
   ~WorkflowSetupDialog() override;
   QString selectedRegistry() const;
 

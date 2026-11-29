@@ -335,13 +335,20 @@ def compile_configuration(
         except WorkflowError as error:
             raise WorkflowError(source["label"] + ": " + str(error)) from error
         runtime["storage_namespace"] = namespace
+        capabilities = CPU + GPU
+        if (
+            variant
+            and variant.get("program_render")
+            and prepared["metadata"].get("program_owner")
+        ):
+            capabilities = [*capabilities, "program-render"]
         profiles[key] = {
             "label": source["label"],
             "executor": "slurm",
             "pool": key,
             "task_command": [task],
             "runtime": runtime,
-            "capabilities": CPU + GPU,
+            "capabilities": capabilities,
             "resources": {
                 **{
                     field: copy.deepcopy(source[field])
@@ -366,7 +373,7 @@ def compile_configuration(
             "qualified_nodes": {
                 node: {
                     "runtime_identity": copy.deepcopy(runtime),
-                    "capabilities": CPU + GPU,
+                    "capabilities": capabilities,
                 }
                 for node in source["nodes"]
             },

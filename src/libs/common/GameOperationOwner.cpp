@@ -135,7 +135,7 @@ RecoveryInfo recovery_info(const Owner& owner) {
   } else if (result.verified_reboot) {
     result.explanation =
         "This host has rebooted since this local operation. Its old processes cannot still be running.";
-  } else if (owner.kind == "workflow") {
+  } else if (owner.kind == "workflow" || owner.kind == "program-job") {
     result.explanation = "The workflow may own remote tasks. Use its workflow monitor to cancel and verify cleanup.";
   } else {
     const auto start = process_start(owner.process_id, &result.process_state);
@@ -158,8 +158,8 @@ RecoveryInfo recovery_info(const Owner& owner) {
 }
 
 absl::Status validate(const Owner& owner) {
-  if ((owner.kind != "workflow" && owner.kind != "pipeline" && owner.kind != "int8" && owner.kind != "mutation" &&
-       owner.kind != "experiment") ||
+  if ((owner.kind != "workflow" && owner.kind != "program-job" && owner.kind != "pipeline" && owner.kind != "int8" &&
+       owner.kind != "mutation" && owner.kind != "experiment") ||
       !identity(owner.id) || !identity(owner.token) || !identity(owner.host, 255) || !identity(owner.boot_id) ||
       owner.process_id < 0 || owner.revision == 0 || owner.started_unix_ms < 0 ||
       owner.workflow_directory.size() > 4096 || owner.workflow_directory.find('\0') != std::string::npos ||

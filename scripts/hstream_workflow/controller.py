@@ -141,6 +141,25 @@ class Controller:
 
     def _register(self, plan, game, *, defer_admission=False):
         plan = validate_plan(plan)
+        programs = [
+            stage for stage in plan["stages"] if stage["kind"] == "program-render"
+        ]
+        if programs or plan["kind"] == "program-render":
+            require(
+                len(programs) == len(plan["stages"]) == 1
+                and plan["kind"] == "program-render",
+                "Program jobs require a single Program stage",
+            )
+            stage = programs[0]
+            profile = plan["profiles"][stage["profile_id"]]
+            require(
+                profile["executor"] == "slurm"
+                and "program-render" in profile["capabilities"]
+                and set(stage["inputs"]) == {"watch", "settings_sha256"}
+                and type(stage["inputs"]["watch"]) is bool
+                and stage["inputs"]["settings_sha256"] == plan["configuration_digest"],
+                "Invalid Program job profile or settings",
+            )
         if (self.registry.root / "setup-test-only.json").exists():
             require(
                 plan["kind"] == "cluster-qualification"
@@ -150,7 +169,10 @@ class Controller:
                 ),
                 "An unfinished setup registry can only run private qualification tests",
             )
-        if any(stage["kind"].startswith("experiment-") for stage in plan["stages"]):
+        if any(
+            stage["kind"].startswith("experiment-") or stage["kind"] == "program-render"
+            for stage in plan["stages"]
+        ):
             self._user_config_snapshot(plan)
         game = validate_game(self.config, game)
         for key, profile in plan["profiles"].items():
@@ -174,6 +196,24 @@ class Controller:
                     "Workflow UUID was already used for another plan",
                 )
             else:
+                if plan["kind"] == "program-render":
+                    previous = max(
+                        (
+                            row
+                            for row in ledger["workflows"].values()
+                            if row.get("kind") == "program-render"
+                            and row["game"] == str(game)
+                        ),
+                        key=lambda row: row["submitted_ns"],
+                        default=None,
+                    )
+                    if previous:
+                        require(
+                            read_json(Path(previous["directory"]) / "owner.json")[
+                                "released"
+                            ],
+                            "A Program job already owns this game. Open its job status.",
+                        )
                 require(
                     digest(load_config(self.registry.root)) == digest(self.config),
                     "Cluster settings changed before admission. Reload the profiles and try again.",
@@ -219,6 +259,11 @@ class Controller:
                     "game": str(game),
                     "plan_digest": digest(plan),
                     "user": os.getuid(),
+                    **(
+                        {"kind": "program-render", "submitted_ns": time.time_ns()}
+                        if plan["kind"] == "program-render"
+                        else {}
+                    ),
                 }
                 self.registry.write(ledger)
         # The durable entry lets the service acquire and bind ownership before
@@ -238,7 +283,7 @@ class Controller:
             return owner
         payload = {
             "game": owner["game"],
-            "kind": "workflow",
+            "kind": "program-job" if plan["kind"] == "program-render" else "workflow",
             "id": owner["workflow_id"],
             "token": owner["token"],
             "workflow_directory": str(directory),
@@ -551,7 +596,7 @@ class Controller:
             return self._save(directory, plan, state)
         profile = plan["profiles"][stage["profile_id"]]
         runtime = copy.deepcopy(profile["runtime"])
-        if stage["kind"].startswith("experiment-"):
+        if stage["kind"].startswith("experiment-") or stage["kind"] == "program-render":
             runtime["user_config_snapshot"] = self._user_config_snapshot(plan)
         # A permanently invalid legacy plan or missing prerequisite must not
         # allocate an empty attempt directory on every controller poll.

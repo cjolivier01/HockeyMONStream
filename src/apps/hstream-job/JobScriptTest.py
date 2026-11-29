@@ -78,6 +78,26 @@ class JobScriptTest(unittest.TestCase):
             check=False,
         )
 
+    def test_only_an_explicit_managed_job_can_publish_a_private_preview_endpoint(self):
+        self.assertNotEqual(self.generate("--watch-program").returncode, 0)
+        self.assertNotEqual(
+            self.generate(
+                "--interactive", "--watch-program", "--run-id", "program-123"
+            ).returncode,
+            0,
+        )
+        result = self.generate("--watch-program", "--run-id", "program-123")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        script = (self.game / "hstream-job.sh").read_text()
+        self.assertIn("export HSTREAM_BATCH_PREVIEW_DIR=", script)
+        self.assertIn("unset HSTREAM_UI_PARENT_PID", script)
+        result = self.generate("--force", "--run-id", "program-124")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(
+            "export HSTREAM_BATCH_PREVIEW_DIR=",
+            (self.game / "hstream-job.sh").read_text(),
+        )
+
     def test_all_exported_modes_keep_the_managed_marker_through_native_exec(self):
         finalizer_output = self.root / "finalizer-environment.json"
         finalizer = self.root / "recording-finalizer"

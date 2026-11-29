@@ -485,9 +485,17 @@ def discover(server, timeout):
     }
 
 
+def has_program_pool(config):
+    return any(
+        profile["executor"] == "slurm" and "program-render" in profile["capabilities"]
+        for profile in config.get("profiles", {}).values()
+    )
+
+
 def inspect_registry(registry, timeout, draft=None):
     from .dispatch import installed_launcher
 
+    config = {}
     checks = []
     try:
         config = load_config(registry)
@@ -564,6 +572,7 @@ def inspect_registry(registry, timeout, draft=None):
     return {
         "ready": bool(checks) and all(item["ok"] for item in checks),
         "checks": checks,
+        "program_available": has_program_pool(config),
     }
 
 
@@ -587,6 +596,7 @@ def progress(root):
         built_revision = None
         if state["has_build"]:
             _, built = generation(root)
+            state["program_available"] = has_program_pool(built["configuration"])
             state["build_current"] = (
                 bool(saved["draft"])
                 and built["revision"] == saved["revision"]

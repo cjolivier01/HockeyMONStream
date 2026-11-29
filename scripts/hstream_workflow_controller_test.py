@@ -205,6 +205,65 @@ class ControllerTest(unittest.TestCase):
             time.sleep(0.02)
         self.fail(json.dumps(value))
 
+    def test_program_submission_reconnects_and_respects_the_game_owner(self):
+        from hstream_workflow import program
+
+        profile = copy.deepcopy(self.profile)
+        profile.update(
+            executor="slurm",
+            pool="gpu",
+            label="Test computers",
+            capabilities=["program-render"],
+        )
+        profile["resources"].update(
+            partition="test", gres="gpu:1", nodes=["test-node"], gpus=1
+        )
+        profile["qualified_nodes"] = {
+            "test-node": {
+                "runtime_identity": profile["runtime"],
+                "capabilities": profile["capabilities"],
+            }
+        }
+        config = read_json(self.registry / "config.json")
+        config["profiles"]["gpu"] = profile
+        write_json(self.registry / "config.json", config)
+        self.controller = Controller(self.registry)
+        state = self.game / "_hockeymon"
+        state.mkdir(mode=0o700)
+        (state / "config.yaml").write_text("game: {}\n")
+        request = {
+            "id": str(uuid4()),
+            "watch": False,
+            "profile": "gpu",
+            "user_config_snapshot": {"schema": 1, "source_path": "", "values": {}},
+            "settings_sha256": hashlib.sha256(b"game: {}\n").hexdigest(),
+        }
+        with patch.object(
+            program,
+            "inspect_registry",
+            return_value={"ready": True, "checks": [{"message": "Ready"}]},
+        ):
+            result = program.submit(self.controller, self.game, request)
+            self.assertEqual(result["workflow_id"], request["id"])
+            self.assertEqual(
+                program.status(Controller(self.registry), self.game, None), result
+            )
+            self.assertEqual(
+                program.options(self.controller, self.game)["active"], result
+            )
+            with self.assertRaisesRegex(ValueError, "already owns"):
+                program.submit(
+                    self.controller, self.game, {**request, "id": str(uuid4())}
+                )
+            self.assertTrue(
+                program.status(self.controller, self.game, str(uuid4()))["absent"]
+            )
+            (state / "config.yaml").write_text("game: changed\n")
+            with self.assertRaisesRegex(ValueError, "settings changed"):
+                program.submit(self.controller, self.game, request)
+        self.controller.cancel(request["id"])
+        self.assertTrue(self.wait(request["id"])["owner_released"])
+
     def test_parallel_children_finish_after_controller_recreation(self):
         for stage in self.plan["stages"]:
             stage["inputs"]["delay"] = 0.3

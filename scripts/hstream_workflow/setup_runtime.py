@@ -70,7 +70,14 @@ def require_current_task(prepared, timeout, deployment_nodes, *, gpu=False):
             "This installed HStream does not support automatic stitching on this computer's GPU. "
             "Choose a computer with the NVIDIA stitching runtime before preparing again.",
         )
-    return {**prepared, "features": REQUIRED_FEATURES, "gpu_supported": gpu}
+    return {
+        **prepared,
+        "features": REQUIRED_FEATURES,
+        "gpu_supported": gpu,
+        "program_owner": "program-job-owner-v1" in capabilities["features"],
+        "program_render": gpu
+        and "program-render" in capabilities.get("operations", []),
+    }
 
 
 def installed_root(preferred, *, cpu):
@@ -221,7 +228,8 @@ def prepare(registry, draft, timeout, parallel):
         inventory = run_readonly(
             ["sinfo", "--noheader", "--Node", "--format=%N|%P|%G"], timeout
         )
-    gpu_choices, messages = resolve_profiles(draft["profiles"], inventory)
+    mixed = set()
+    gpu_choices, messages = resolve_profiles(draft["profiles"], inventory, mixed=mixed)
     for message in messages:
         emit(message)
     deployment_nodes = sorted(
@@ -279,13 +287,21 @@ def prepare(registry, draft, timeout, parallel):
         for node in profile["nodes"]:
             result = results[(node, profile["runtime_root"])]
             sources.add(result["source"])
+            program = result.get("program_render", False) and (key, node) not in mixed
             group = versions.setdefault(
-                digest({"runtime": result["runtime"], "gres": gpu_choices[key][node]}),
+                digest(
+                    {
+                        "runtime": result["runtime"],
+                        "gres": gpu_choices[key][node],
+                        "program": program,
+                    }
+                ),
                 {
                     "nodes": [],
                     "task": result["task"],
                     "runtime": result["runtime"],
                     "gres": gpu_choices[key][node],
+                    "program_render": program,
                 },
             )
             group["nodes"].append(node)

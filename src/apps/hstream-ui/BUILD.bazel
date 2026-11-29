@@ -120,6 +120,10 @@ filegroup(
         "StitchingExperimentDialog.cpp",
         "StitchingExperimentDialog.h",
         "StitchingWorkflow.cpp",
+        "ClusterPreferences.cpp",
+        "ClusterPreferences.h",
+        "ProgramJobDialog.cpp",
+        "ProgramJobDialog.h",
         "WorkflowSetupDialog.cpp",
         "WorkflowSetupDialog.h",
         "StitchingWorkflow.h",        "TelemetryCsvPublisher.cpp",
@@ -698,8 +702,8 @@ cc_test(
 
 cc_library(
     name = "stitching_experiment_dialog",
-    srcs = ["CalibrationFrameView.cpp", "StitchingExperimentDialog.cpp", "StitchingWorkflow.cpp", "WorkflowSetupDialog.cpp"],
-    hdrs = ["CalibrationFrameView.h", "StitchingExperimentDialog.h", "StitchingExperimentDefaults.h", "StitchingWorkflow.h", "WorkflowSetupDialog.h"],
+    srcs = ["ClusterPreferences.cpp", "CalibrationFrameView.cpp", "StitchingExperimentDialog.cpp", "StitchingWorkflow.cpp", "WorkflowSetupDialog.cpp"],
+    hdrs = ["ClusterPreferences.h", "CalibrationFrameView.h", "StitchingExperimentDialog.h", "StitchingExperimentDefaults.h", "StitchingWorkflow.h", "WorkflowSetupDialog.h"],
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
     visibility = ["//visibility:public"],
@@ -1030,13 +1034,14 @@ cc_test(
 
 cc_library(
     name = "hstream_window",
-    srcs = ["HStreamWindow.cpp", "Int8PreparationDialog.cpp", "RinkFramingControls.cpp"],
-    hdrs = ["HStreamWindow.h", "Int8PreparationDialog.h", "RinkFramingControls.h", "CameraControlSpecs.h"],
+    srcs = ["ProgramJobDialog.cpp", "HStreamWindow.cpp", "Int8PreparationDialog.cpp", "RinkFramingControls.cpp"],
+    hdrs = ["ProgramJobDialog.h", "HStreamWindow.h", "Int8PreparationDialog.h", "RinkFramingControls.h", "CameraControlSpecs.h"],
     copts = COMMON_COPTS,
     linkopts = ["-lxcb"],
     target_compatible_with = QT_UI_COMPATIBILITY,
     visibility = ["//visibility:public"],
     deps = [
+        "@qt//:qt_network",
         ":game_ownership_dialog",
         "//src/libs/common:config_path",
         "//src/libs/common:runtime_control_config",
@@ -1098,6 +1103,15 @@ cc_library(
         "//:use_hip": [],
         "//conditions:default": [":camera_experiment_dialog", ":highlights_dialog"],
     }),
+)
+
+cc_test(
+    name = "program_job_dialog_test",
+    srcs = ["ProgramJobDialogTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [":hstream_window", "@qt//:qt_widgets"],
 )
 
 cc_test(
@@ -1695,7 +1709,7 @@ cc_binary(
     copts = COMMON_COPTS,
     local_defines = select({"//:use_hip": ["HSTREAM_USE_HIP"], "//conditions:default": []}),
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":experiment_task_runtime", ":stitching_experiment_store", ":web_job_spec",
+    deps = [":experiment_task_runtime", ":stitching_experiment_store", ":web_job_spec", "//src/libs/publication:publication",
         "//src/libs/common:game_operation_owner", "//src/libs/common:game_storage",
         "//src/libs/gpu:runtime",
         "//src/libs/stitching:hugin_project", "//src/libs/stitching:transaction_state",

@@ -4,6 +4,7 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/AnsiLogFormat.h"
+#include "src/apps/hstream-ui/ClusterPreferences.h"
 #include "src/apps/hstream-ui/ExperimentTaskRuntime.h"
 #include "src/apps/hstream-ui/LogTextEdit.h"
 #include "src/apps/hstream-ui/WorkflowSetupDialog.h"
@@ -51,27 +52,6 @@ constexpr int kMaxWorkflowDocumentBytes = 8 * 1024 * 1024;
 
 QString text(const std::string& value) {
   return QString::fromStdString(value);
-}
-QJsonValue jsonValue(const YAML::Node& value, int depth = 0) {
-  if (depth > 64)
-    throw std::runtime_error("User configuration exceeds the workflow nesting limit");
-  if (!value || value.IsNull())
-    return QJsonValue(QJsonValue::Null);
-  if (value.IsMap()) {
-    QJsonObject result;
-    for (const auto& child : value)
-      result.insert(text(child.first.as<std::string>()), jsonValue(child.second, depth + 1));
-    return result;
-  }
-  if (value.IsSequence()) {
-    QJsonArray result;
-    for (const auto& child : value)
-      result.append(jsonValue(child, depth + 1));
-    return result;
-  }
-  // Preserve exact scalar spelling. Native YAML readers perform the same typed
-  // conversions as for the original overlay; quoted paths remain untouched.
-  return text(value.as<std::string>());
 }
 QJsonObject descriptor(const StitchingExperimentWorkspace& workspace) {
   return {
@@ -612,13 +592,8 @@ absl::StatusOr<QJsonObject> BuildStitchingWorkflowPlan(
       throw std::runtime_error("No prepared candidates are queued");
     if (stages.size() > 256)
       throw std::runtime_error("This batch exceeds the 256-stage workflow limit");
-    const auto user = hm::user_config::load_snapshot();
-    if (!user.ok())
-      return user.status();
     auto runtime_identity = gpu.value("runtime").toObject();
-    runtime_identity.insert(
-        "user_config_snapshot",
-        QJsonObject{{"schema", 1}, {"source_path", text(user->path.string())}, {"values", jsonValue(user->values)}});
+    runtime_identity.insert("user_config_snapshot", WorkflowUserSnapshot());
     const QJsonObject plan{
         {"schema", 1},
         {"workflow_id", workflow_id},
@@ -792,6 +767,11 @@ struct StitchingWorkflow::Impl {
       notify("Could not save workflow registry: " + reason, true);
       availability->setText("Could not save workflow registry: " + reason);
       return;
+    }
+    try {
+      RememberCluster(canonical);
+    } catch (const std::exception& error) {
+      notify(QString::fromUtf8(error.what()), true);
     }
     registry = canonical;
     notify("Workflow registry saved for this game.");

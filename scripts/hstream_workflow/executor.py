@@ -172,6 +172,12 @@ def prepare(root, request, profile, settings, intent):
             ],
         },
     }
+    if request.get("operation") == "program-render":
+        finalizer = str(Path(runtime["exporter"]).with_name("hstream-finalize"))
+        require(
+            runtime.get("installation") == "deployed" or finalizer in files,
+            "The selected installation has no qualified Program finalizer",
+        )
     if profile["executor"] == "slurm":
         value["nodes"] = profile["resources"]["nodes"]
     if runtime.get("installation") == "deployed":
@@ -180,6 +186,7 @@ def prepare(root, request, profile, settings, intent):
         value["resolve_files"] = sorted(
             {
                 worker,
+                *([finalizer] if request.get("operation") == "program-render" else []),
                 profile["task_command"][0],
                 *[
                     runtime[key]

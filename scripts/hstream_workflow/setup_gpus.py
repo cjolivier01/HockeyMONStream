@@ -15,7 +15,7 @@ def needs_inventory(profiles):
     )
 
 
-def resolve_profiles(profiles, inventory):
+def resolve_profiles(profiles, inventory, *, mixed=None):
     machines = {}
     for line in inventory.splitlines():
         fields = [field.strip() for field in line.split("|")]
@@ -66,6 +66,8 @@ def resolve_profiles(profiles, inventory):
                         available[gpu] = max(available.get(gpu, 0), capacity)
             prefix = profile["label"] + " · " + node + ": "
             if untyped:
+                if mixed is not None and len(available) > 1:
+                    mixed.add((key, node))
                 # An untyped request deliberately lets Slurm choose the GPU.
                 # Do not turn the user's Any GPU choice into typed host profiles.
                 continue
