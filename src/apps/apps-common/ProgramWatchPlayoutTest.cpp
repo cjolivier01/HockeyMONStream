@@ -69,6 +69,8 @@ bool exercise(bool slow) {
   };
   auto* v = add("appsrc");
   auto* a = add("appsrc");
+  auto* audio_ingress = add("queue");
+  hm::preview::ConfigureProgramWatchAudioIngress(audio_ingress, 1000);
   auto* video_out = add("fakesink");
   auto* audio_out = add("rtpopuspay");
   auto* audio_sink = add("fakesink");
@@ -82,7 +84,8 @@ bool exercise(bool slow) {
   configure(v, "video/x-h264,stream-format=byte-stream,alignment=au");
   configure(a, "audio/x-opus,rate=48000,channels=2,channel-mapping-family=0");
   if (!hm::preview::LinkProgramWatchVideo(pipeline, video_out, v, video_out, 50, 1, 15, 1000) ||
-      !hm::preview::LinkProgramWatchAudio(pipeline, video_out, a, audio_out) ||
+      !gst_element_link(a, audio_ingress) ||
+      !hm::preview::LinkProgramWatchAudio(pipeline, video_out, audio_ingress, audio_out) ||
       !gst_element_link(audio_out, audio_sink))
     return false;
   observe(video_out, &video);
@@ -95,7 +98,7 @@ bool exercise(bool slow) {
     ok &= push(v, i, i % 5 == 0, frames);
     // Audio demux can run ahead of the video pipeline. A decoded AAC burst
     // must not evict Opus packets belonging to the pictures being shown.
-    const guint burst = slow ? 1 : 30;
+    const guint burst = slow ? 1 : 64;
     if (i % burst == 0)
       for (guint j = i; j < std::min(frames, i + burst); ++j)
         ok &= push(a, j, true, frames);

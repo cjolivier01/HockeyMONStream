@@ -224,6 +224,13 @@ bool link_track(
 }
 } // namespace
 
+void ConfigureProgramWatchAudioIngress(GstElement* queue, guint max_age_ms) {
+  // File audio arrives ahead of decoded video. Allow one source-time window
+  // for input skew and one for playout. Keep the queue's byte ceiling and
+  // shed old monitor samples if transport stalls. The archive has its own tee.
+  g_object_set(queue, "leaky", 2, "max-size-buffers", 0u, "max-size-time", 2 * GST_MSECOND * max_age_ms, nullptr);
+}
+
 bool LinkProgramWatchVideo(
     GstElement* bin,
     GstElement* endpoint,

@@ -4,6 +4,9 @@
 
 namespace hm::preview {
 
+// Configure a fresh queue on the audio tee before decoding or admission.
+void ConfigureProgramWatchAudioIngress(GstElement* queue, guint max_age_ms);
+
 // Install after the private encoders, before RTP payloading. Both tracks share
 // the video source-time intervals admitted on this endpoint.
 bool LinkProgramWatchVideo(

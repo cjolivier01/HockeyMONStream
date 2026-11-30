@@ -338,7 +338,10 @@ bool create_audio_branch_queue(NvDsHmAudioBin* bin, const NvDsSinkSubBinConfig* 
   if (!make_audio_bin_element(bin, queue, NVDS_ELEM_QUEUE, branch_element_name("branch", sink_config, "queue"))) {
     return false;
   }
-  if (!is_archive_file_sink(sink_config->type)) {
+  if (sink_config->type == NV_DS_SINK_WEBRTC && sink_config->encoder_config.watch_max_age_ms &&
+      (g_getenv("HSTREAM_BATCH_PREVIEW_DIR") || g_strcmp0(g_getenv("HSTREAM_PROGRAM_WATCH"), "1") == 0)) {
+    hm::preview::ConfigureProgramWatchAudioIngress(*queue, sink_config->encoder_config.watch_max_age_ms);
+  } else if (!is_archive_file_sink(sink_config->type)) {
     g_object_set(G_OBJECT(*queue), "leaky", 2, "max-size-buffers", 30, "max-size-time", 0, "max-size-bytes", 0, NULL);
   }
   return link_to_tee(bin->tee, *queue);
