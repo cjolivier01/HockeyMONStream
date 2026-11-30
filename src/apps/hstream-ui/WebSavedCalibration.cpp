@@ -271,13 +271,14 @@ QJsonObject reset_view(const Request& request, const std::function<bool()>& canc
     if (reframe)
       take(rink::ValidateStitchingReframeIntentLocked(request.game, desired));
   }
-  if (pending || output_changed) {
+  const bool invalidate_output = (pending || output_changed) && !(reframe && framing.auto_crop);
+  if (invalidate_output) {
     rink::invalidate_rotation_dependent_artifacts(desired);
     calibration["rink_mask_status"] = "pending";
   }
   require(!cancelled || !cancelled(), "Saved Reset cancelled");
   if (changed) {
-    if (pending || output_changed)
+    if (invalidate_output)
       take(rink::publish_game_config_without_rink_masks(request.game, YAML::Dump(desired), true));
     else
       check(rink::publish_game_config(request.game, YAML::Dump(desired)));
@@ -356,19 +357,11 @@ QJsonObject render(
   artifacts.append(Artifact(request, path, "image"));
   QJsonObject result{{"preview", text(Relative(request, path))}, {"blend", blend}};
   if (kind == "crop") {
-    try {
-      tool("pano_modify", {"--crop=AUTO", "--output=auto.pto", "preview.pto"}, work, cancelled);
-      const auto automatic = text(take(rink::HuginProject::ReadProject(work / "auto.pto")));
-      const auto found = QRegularExpression("(?m)^p .*?\\bS(\\d+),(\\d+),(\\d+),(\\d+)").match(automatic);
-      if (found.hasMatch()) {
-        QJsonArray crop;
-        for (int index = 0; index < 4; ++index)
-          crop.append(found.captured(index + 1).toDouble() / (index < 2 ? width : height));
-        result.insert("auto_crop", crop);
-      }
-    } catch (const std::exception&) {
-      require(!cancelled || !cancelled(), "Crop preview cancelled");
-    }
+    const auto automatic =
+        rink::EstimatePanoramaCrop(request.game, work / "framed.pto", work / "preview.png", cancelled);
+    require(!absl::IsCancelled(automatic.status()), "Crop preview cancelled");
+    if (automatic.ok())
+      result.insert("auto_crop", values(*automatic));
   }
   return result;
 }

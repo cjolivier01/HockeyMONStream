@@ -537,13 +537,7 @@ absl::Status mark_rink_transaction_rolled_back(const fs::path& transaction) {
 }
 
 bool is_rink_artifact_name(const std::string& name) {
-  static const std::regex mask_pattern(R"(^rink_mask_(0|[1-9][0-9]*)[.]png$)");
-  return name == "config.yaml" || name == "s.png" || std::regex_match(name, mask_pattern);
-}
-
-bool is_rink_mask_name(const std::string& name) {
-  static const std::regex mask_pattern(R"(^rink_mask_(0|[1-9][0-9]*)[.]png$)");
-  return std::regex_match(name, mask_pattern);
+  return name == "config.yaml" || name == "s.png" || is_rink_mask_artifact_name(name);
 }
 
 absl::StatusOr<std::unique_ptr<ScopedRinkLock>> lock_rink_transactions(const fs::path& root, bool wait) {
@@ -2397,7 +2391,7 @@ absl::StatusOr<size_t> publish_game_config_without_rink_masks(
     return game_entries.status();
   for (const auto& entry : *game_entries) {
     const std::string name = entry.path().filename().string();
-    if (is_rink_mask_name(name) || (remove_stitched_snapshot && name == "s.png")) {
+    if (is_rink_mask_artifact_name(name) || (remove_stitched_snapshot && name == "s.png")) {
       if (!entry.is_regular_file(error) || error)
         return absl::FailedPreconditionError("Rink artifact is not a regular file: " + entry.path().string());
       invalidated_artifacts.push_back(entry.path());

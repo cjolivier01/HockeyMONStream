@@ -108,6 +108,8 @@ class AssetManager {
       const AssetSpec& spec,
       const Limits& limits = {},
       const std::function<bool()>& cancelled = {});
+  // Verifies a cached file with the same canonical target rules, without fetching it.
+  static absl::StatusOr<AssetSpec> VerifyCacheAsset(const AssetSpec& spec, const std::function<bool()>& cancelled = {});
   static absl::Status Verify(const std::vector<std::filesystem::path>& configs, const Limits& limits = {});
   static absl::Status VerifyPackageAssets(const std::vector<std::filesystem::path>& configs, const Limits& limits = {});
   static absl::StatusOr<std::string> Sha256(

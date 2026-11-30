@@ -23,11 +23,13 @@
 #include <QtWidgets/QVBoxLayout>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <stdexcept>
 
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/RinkLeveling.h"
 #include "src/apps/hstream-ui/PreviewDialogWindow.h"
@@ -248,7 +250,7 @@ ProjectionCropDialog::ProjectionCropDialog(
   layout->addWidget(instructions);
   mode_ = new QComboBox();
   mode_->setObjectName("projectionCropMode");
-  mode_->addItem("Auto — crop valid pixels", "auto");
+  mode_->addItem("Auto — keep ice and scoreboard", "auto");
   mode_->addItem("Full canvas — no cropping", "full");
   mode_->addItem("Manual", "manual");
   mode_->setCurrentIndex(initial_.auto_crop ? 0 : initial_.crop == kFullCrop ? 1 : 2);
@@ -355,6 +357,8 @@ ProjectionCropDialog::ProjectionCropDialog(
 
 ProjectionCropDialog::~ProjectionCropDialog() {
   qApp->removeEventFilter(this);
+  if (crop_preview_cancelled_)
+    crop_preview_cancelled_->store(true);
   stopTool();
 }
 
@@ -663,33 +667,35 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop) {
           finish();
           return;
         }
-        runTool(
-            "pano_modify",
-            {"--crop=AUTO", "-o", "auto.pto", "full.pto"},
-            [this, finish]() {
-              const auto crop =
-                  QRegularExpression("(?m)^p .*?\\bS(\\d+),(\\d+),(\\d+),(\\d+)")
-                      .match(QString::fromUtf8(readFile(QDir(temporary_.path() + "/_hockeymon").filePath("auto.pto"))));
-              if (!crop.hasMatch()) {
-                blend_preview_->setEnabled(true);
-                accept_->setEnabled(true);
-                status_->setText("Full preview ready; Auto crop will be calculated during calibration.");
-                return;
-              }
-              for (int index = 0; index < 4; ++index)
-                auto_crop_[index] =
-                    crop.captured(index + 1).toDouble() / (index < 2 ? preview_size_.width() : preview_size_.height());
-              auto_ready_ = auto_crop_[0] >= 0 && auto_crop_[1] <= 1 && auto_crop_[2] >= 0 && auto_crop_[3] <= 1 &&
-                  auto_crop_[0] < auto_crop_[1] && auto_crop_[2] < auto_crop_[3];
-              seedManualFromAuto();
-              syncControls();
-              finish();
-            },
-            [this](const QString& message) {
-              blend_preview_->setEnabled(true);
-              accept_->setEnabled(true);
-              status_->setText("Full preview ready; Auto crop could not be previewed. " + message);
-            });
+        status_->setText("Finding ice and scoreboard for Auto Crop…");
+        const auto directory = std::filesystem::path(temporary_.path().toStdString()) / "_hockeymon";
+        const auto game =
+            in_progress_calibration_ ? std::filesystem::path() : std::filesystem::path(game_directory_.toStdString());
+        auto cancelled = crop_preview_cancelled_ = std::make_shared<std::atomic<bool>>(false);
+        crop_preview_ = std::async(std::launch::async, [game, directory, cancelled]() {
+          return hm::stitching::EstimatePanoramaCrop(
+              game, directory / "autooptimiser_out.pto", directory / "full.png", [cancelled]() {
+                return cancelled->load();
+              });
+        });
+        auto* timer = new QTimer(this);
+        connect(timer, &QTimer::timeout, this, [this, timer, finish]() {
+          if (crop_preview_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+          timer->stop();
+          timer->deleteLater();
+          const auto result = crop_preview_.get();
+          if (result.ok()) {
+            auto_crop_ = *result;
+            auto_ready_ = true;
+            seedManualFromAuto();
+            syncControls();
+          }
+          finish();
+          if (!result.ok())
+            status_->setText("Full preview ready. Auto Crop will be calculated during calibration.");
+        });
+        timer->start(40);
       },
       render_failed);
 }
@@ -828,6 +834,8 @@ void ProjectionCropDialog::acceptCrop() {
 }
 
 void ProjectionCropDialog::reject() {
+  if (crop_preview_cancelled_)
+    crop_preview_cancelled_->store(true);
   stopTool();
   QDialog::reject();
 }

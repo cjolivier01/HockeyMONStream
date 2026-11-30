@@ -21,7 +21,7 @@ game/
     highlights.json
     highlight-assets/
     hm_project.pto, autooptimiser_out.pto
-    mapping_*.tif, panorama.tif, seam_file.png, s.png, rink_mask_*.png
+    mapping_*.tif, panorama.tif, seam_file.png, s.png, rink_mask_*.png, panorama_crop_mask.png
     stitching_generation_id, stitching_canvas_provenance
     calibration-matches/, player-frame-inputs/, rink-mask-input/
     calibration-frame-inspection/, player-frame-inspection/

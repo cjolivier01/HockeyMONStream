@@ -1100,10 +1100,8 @@ absl::Status AssetManager::EnsureAsset(
   return ensure_one(spec, limits, &total, cancelled, true);
 }
 
-absl::StatusOr<AssetSpec> AssetManager::EnsureCacheAsset(
-    const AssetSpec& spec,
-    const Limits& limits,
-    const std::function<bool()>& cancelled) {
+namespace {
+absl::StatusOr<AssetSpec> resolve_cache_asset(const AssetSpec& spec, const std::function<bool()>& cancelled) {
   if (cancelled && cancelled())
     return absl::CancelledError("Asset preparation cancelled");
   const fs::path filename = spec.target.filename();
@@ -1120,9 +1118,37 @@ absl::StatusOr<AssetSpec> AssetManager::EnsureCacheAsset(
   auto status = validate_target(verified);
   if (!status.ok())
     return status;
-  status = EnsureAsset(verified, limits, cancelled);
+  return verified;
+}
+} // namespace
+
+absl::StatusOr<AssetSpec> AssetManager::EnsureCacheAsset(
+    const AssetSpec& spec,
+    const Limits& limits,
+    const std::function<bool()>& cancelled) {
+  auto verified = resolve_cache_asset(spec, cancelled);
+  if (!verified.ok())
+    return verified.status();
+  auto status = EnsureAsset(*verified, limits, cancelled);
   if (!status.ok())
     return status;
+  return verified;
+}
+
+absl::StatusOr<AssetSpec> AssetManager::VerifyCacheAsset(
+    const AssetSpec& spec,
+    const std::function<bool()>& cancelled) {
+  auto verified = resolve_cache_asset(spec, cancelled);
+  if (!verified.ok())
+    return verified.status();
+  std::error_code error;
+  if (!fs::is_regular_file(verified->target, error) || error)
+    return absl::NotFoundError("Cached pretrained asset is unavailable: " + verified->target.string());
+  const auto hash = Sha256(verified->target, cancelled);
+  if (!hash.ok())
+    return hash.status();
+  if (*hash != verified->sha256)
+    return absl::DataLossError("Cached asset checksum mismatch: " + verified->target.string());
   return verified;
 }
 

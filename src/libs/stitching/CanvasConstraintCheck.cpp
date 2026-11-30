@@ -130,6 +130,8 @@ uint64_t maximum_stitch_artifact_bytes(std::string_view name) {
     return kMaximumTiffArtifactBytes;
   if (name == "left.png" || name == "right.png")
     return std::numeric_limits<off_t>::max();
+  if (name == kPanoramaCropMaskArtifact)
+    return 4ULL * 1024 * 1024;
   if (ends_with(".png"))
     return kMaximumPngArtifactBytes;
   if (name == kStitchCanvasProvenanceArtifact)
@@ -259,12 +261,14 @@ const std::vector<std::string> kArtifacts = [] {
   names.emplace_back("seam_file.png");
   names.emplace_back("panorama.tif");
   names.emplace_back(kStitchGenerationArtifact);
+  names.emplace_back(kPanoramaCropMaskArtifact);
   return names;
 }();
 
 const std::set<std::string> kArtifactsWithoutGeneration = [] {
   std::set<std::string> names(kArtifacts.begin(), kArtifacts.end());
   names.erase(kStitchGenerationArtifact);
+  names.erase(kPanoramaCropMaskArtifact);
   return names;
 }();
 
@@ -273,6 +277,7 @@ struct TiffPlacement {
   float y_px{0.0f};
   size_t width{0};
   size_t height{0};
+  bool empty_crop{false};
 };
 
 struct CanvasSize {
@@ -437,6 +442,9 @@ absl::StatusOr<TiffPlacement> read_tiff_placement(const fs::path& path) {
       TIFFGetField(tiff, TIFFTAG_XRESOLUTION, &x_resolution) && TIFFGetField(tiff, TIFFTAG_YRESOLUTION, &y_resolution);
   const bool have_position =
       TIFFGetField(tiff, TIFFTAG_XPOSITION, &x_position) && TIFFGetField(tiff, TIFFTAG_YPOSITION, &y_position);
+  char* description = nullptr;
+  const bool empty_crop = width == 1 && height == 1 && TIFFGetField(tiff, TIFFTAG_IMAGEDESCRIPTION, &description) &&
+      description && std::strcmp(description, kEmptyCropRemap) == 0;
   TIFFClose(tiff);
   const float x_px = x_position * x_resolution;
   const float y_px = y_position * y_resolution;
@@ -449,7 +457,7 @@ absl::StatusOr<TiffPlacement> read_tiff_placement(const fs::path& path) {
       static_cast<uint64_t>(width) * height > kHardMaximumArtifactPixels) {
     return absl::ResourceExhaustedError("Mapping TIFF placement dimensions exceed safety limits: " + path.string());
   }
-  return TiffPlacement{.x_px = x_px, .y_px = y_px, .width = width, .height = height};
+  return TiffPlacement{.x_px = x_px, .y_px = y_px, .width = width, .height = height, .empty_crop = empty_crop};
 }
 
 absl::StatusOr<MappingCanvasPlacement> mapping_canvas_placement(const fs::path& game_dir) {
@@ -610,7 +618,10 @@ absl::StatusOr<PngLayout> read_png_layout(const fs::path& path) {
   return layout;
 }
 
-absl::Status validate_nonuniform_png(const fs::path& path, const PngLayout& expected_layout) {
+absl::Status validate_seam_png(
+    const fs::path& path,
+    const PngLayout& expected_layout,
+    const std::optional<unsigned>& single_camera_weight) {
   FILE* input = std::fopen(path.c_str(), "rb");
   if (input == nullptr)
     return absl::NotFoundError("Could not open PNG seam: " + path.string());
@@ -673,7 +684,9 @@ absl::Status validate_nonuniform_png(const fs::path& path, const PngLayout& expe
   std::free(row);
   png_destroy_read_struct(&png, &info, nullptr);
   std::fclose(input);
-  if (maximum <= minimum)
+  if (maximum == minimum &&
+      (!single_camera_weight || minimum != *single_camera_weight || bit_depth != 8 ||
+       color_type != PNG_COLOR_TYPE_GRAY))
     return absl::FailedPreconditionError("PNG seam is uniform: " + path.string());
   return absl::OkStatus();
 }
@@ -729,7 +742,10 @@ absl::Status validate_canvas_artifact_contract(
       right_edge > static_cast<int64_t>(canvas.width) || bottom_edge > static_cast<int64_t>(canvas.height)) {
     return absl::FailedPreconditionError("PNG seam layout does not match the stitched mapping canvas");
   }
-  return validate_seam_payload ? validate_nonuniform_png(seam_path, *layout) : absl::OkStatus();
+  std::optional<unsigned> single_camera_weight;
+  if (full_canvas && left->empty_crop != right->empty_crop)
+    single_camera_weight = left->empty_crop ? 255 : 0;
+  return validate_seam_payload ? validate_seam_png(seam_path, *layout, single_camera_weight) : absl::OkStatus();
 }
 
 absl::StatusOr<size_t> parse_provenance_value(const std::string& line, const char* key) {
@@ -1088,6 +1104,9 @@ absl::StatusOr<std::string> stitch_artifact_stat_id(const fs::path& game_dir, St
   auto status = append(kStitchCanvasProvenanceArtifact, false);
   if (!status.ok())
     return status;
+  status = append(kPanoramaCropMaskArtifact, false);
+  if (!status.ok())
+    return status;
   return generation.str();
 }
 
@@ -1433,6 +1452,15 @@ absl::StatusOr<StitchArtifactFingerprint> stitch_artifact_fingerprint_impl(
   auto status = append(kStitchCanvasProvenanceArtifact, false);
   if (!status.ok())
     return status;
+  // An absent crop mask keeps the legacy generation fingerprint.
+  struct stat crop_mask{};
+  if (fresh_stitch_lstat((game_dir / kPanoramaCropMaskArtifact).c_str(), &crop_mask) == 0) {
+    status = append(kPanoramaCropMaskArtifact, true);
+    if (!status.ok())
+      return status;
+  } else if (errno != ENOENT) {
+    return absl::FailedPreconditionError("Unable to inspect the reviewed panorama crop mask");
+  }
   std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
   unsigned length = 0;
   if (EVP_DigestFinal_ex(context, digest.data(), &length) != 1 || length != 32)
@@ -1629,7 +1657,10 @@ absl::Status validate_stitch_generation_artifact_bounds_at_directory(const fs::p
     if (!status.ok())
       return status;
   }
-  return validate_stitch_artifact_bounds(game_dir, kStitchCanvasProvenanceArtifact, /*required=*/false);
+  auto status = validate_stitch_artifact_bounds(game_dir, kStitchCanvasProvenanceArtifact, /*required=*/false);
+  if (!status.ok())
+    return status;
+  return validate_stitch_artifact_bounds(game_dir, kPanoramaCropMaskArtifact, /*required=*/false);
 }
 
 absl::Status validate_stitch_generation_artifact_bounds_locked(const fs::path& game) {
@@ -2128,9 +2159,11 @@ absl::Status recover_stitch_transactions_locked(const fs::path& game_dir) {
           return absl::InvalidArgumentError("Invalid stitch transaction filename: " + name);
       }
       const std::set<std::string> current(kArtifacts.begin(), kArtifacts.end());
+      auto previous_current = current;
+      previous_current.erase(kPanoramaCropMaskArtifact);
       if (!manifest.eof() ||
-          (manifested != current && manifested != kArtifactsWithoutGeneration && manifested != kPreviousArtifacts &&
-           manifested != kLegacyArtifacts)) {
+          (manifested != current && manifested != previous_current && manifested != kArtifactsWithoutGeneration &&
+           manifested != kPreviousArtifacts && manifested != kLegacyArtifacts)) {
         return absl::FailedPreconditionError("Prepared stitch transaction has an incomplete artifact manifest");
       }
 

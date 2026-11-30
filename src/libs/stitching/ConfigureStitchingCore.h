@@ -36,6 +36,14 @@ absl::Status reframe_stitching(
 
 struct RinkProfile;
 
+// Advisory desktop/browser preview reads reuse the exact saved generation and
+// output geometry when available.
+absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
+    const std::filesystem::path& game,
+    const std::filesystem::path& project,
+    const std::filesystem::path& preview,
+    const std::function<bool()>& cancelled = {});
+
 struct Synchronization {
   // Actual frame number
   double video1_frame_offset{0};

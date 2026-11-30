@@ -17,6 +17,9 @@
 
 namespace hm::stitching {
 
+inline constexpr char kPanoramaCropMaskArtifact[] = "panorama_crop_mask.png";
+inline constexpr char kEmptyCropRemap[] = "hstream-panorama-empty-remap-v1";
+
 class GameConfigTransactionLock;
 
 class CanvasConstraintArtifactLock {

@@ -913,7 +913,7 @@ int main(int argc, char** argv) {
     const QByteArray preview_arguments = read(bin.filePath("rink-preview-arguments"));
     ok &= expect(
         preview_arguments.contains("--projection=0\n") && preview_arguments.contains("--fov=AUTO\n") &&
-            preview_arguments.contains("--canvas=AUTO\n") && preview_arguments.contains("--crop=AUTO\n") &&
+            preview_arguments.contains("--canvas=AUTO\n") && preview_arguments.contains("--crop=0,100,0,100%\n") &&
             preview_arguments.contains("--rotate=-11,") &&
             preview_arguments.contains(".autooptimiser_out.aligned.pto\n") && preview_arguments.contains("LC_ALL=C\n"),
         "in-progress preview shares final projection framing, executable overrides, and C locale before downscaling");

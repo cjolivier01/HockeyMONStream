@@ -526,7 +526,8 @@ native generation/revision fences. Point estimates share `RinkEditor`; saved
 landmark estimates share `UpdateRinkMap` and `RinkLandmarkLeveling`, including
 readonly reference marks. Previewing uses the published rotation delta and
 original stills. Crop previews show the full canvas and advisory automatic
-bounds; they do not change the saved crop.
+bounds from the same ice and scoreboard estimator as Qt. Preview bounds are
+advisory until calibration completes and includes any requested paint edits.
 
 Leveling Save requires a completed preview for the exact snapshot and angles.
 The server freezes that receipt and checks it again at dispatch. Native Save

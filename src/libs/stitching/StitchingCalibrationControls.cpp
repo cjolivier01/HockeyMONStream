@@ -435,7 +435,7 @@ absl::StatusOr<StitchingCalibrationPlan> PrepareStitchingCalibrationControlsLock
               game, before_effective, effective, owner, staged, nullptr, review_requested));
     }
     plan.review_required = review_requested && plan.alignment_reused;
-    if (c.geometry()) {
+    if (c.geometry() && !(plan.alignment_reused && desired.framing.auto_crop)) {
       staged["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node(YAML::NodeType::Null);
       staged["pipeline"]["hmplaycropper"].remove("scoreboard-perspective-polygon");
     }

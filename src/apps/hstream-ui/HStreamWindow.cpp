@@ -6174,7 +6174,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
       projection_auto_canvas_check_,
       "Ask Hugin to calculate an optimal pixel canvas for the selected projection and field of view. When off, keep "
       "the panorama optimizer's canvas dimensions before applying safety/output-width limits.");
-  projection_auto_crop_check_ = new QCheckBox("Auto crop valid pixels");
+  projection_auto_crop_check_ = new QCheckBox("Auto crop to ice and scoreboard");
   projection_auto_crop_check_->setObjectName("projectionAutoCropCheck");
   projection_auto_crop_check_->setChecked(default_projection_framing_.auto_crop);
   set_control_help(
@@ -10732,9 +10732,6 @@ bool HStreamWindow::prepareStitchingCalibrationRun(
     hm::stitching::write_stitch_projection_framing(config, active_projection_framing_);
     if (!writeRinkLevelingSelection(config))
       return false;
-    if (stitched_output_geometry_changed && invalidate_scoreboard_geometry(config)) {
-      appendLog("stitching output geometry changed; scoreboard perspective must be configured again");
-    }
     config["stitching"]["calibration_frame_count"] = active_calibration_frame_count_;
     write_stitch_max_output_width_override(config, active_stitch_max_output_width_, default_stitch_max_output_width_);
     active_calibration_invalidation_id_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -10820,6 +10817,10 @@ bool HStreamWindow::prepareStitchingCalibrationRun(
       clean_all = plan->cleanup == hm::stitching::StitchingCalibrationCleanup::kAll;
       clean_from_control_points = plan->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints;
       active_calibration_start_stage_ = QString::fromStdString(plan->start_stage);
+    }
+    if (stitched_output_geometry_changed && !(active_stitching_reframe_ && active_projection_framing_.auto_crop) &&
+        invalidate_scoreboard_geometry(config)) {
+      appendLog("stitching output geometry changed; scoreboard perspective must be configured again");
     }
     if (!calibration_plan.required) {
       active_calibration_start_stage_.clear();
@@ -20497,12 +20498,12 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
   const int previous_max_output_width = saved_max_output_width();
 
   bool invalidate_rink_masks = false;
-  int invalidated_config_artifacts = 0;
+  bool invalidate_scoreboard = false;
   QString published_playtracker_sidecar;
   if (!applySavedControlConfig(
           config,
           &invalidate_rink_masks,
-          &invalidated_config_artifacts,
+          &invalidate_scoreboard,
           &published_playtracker_sidecar,
           selected_max_output_width,
           width_constraint_check.has_value()
@@ -20513,6 +20514,7 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
     }
     return false;
   }
+  bool retain_crop_evidence = false;
   if (width_constraint_check.has_value()) {
     const bool explicit_count_change = saved_stitching_calibration_frame_count_ != 0 &&
         saved_stitching_calibration_frame_count_ != stitchingCalibrationFrameCount();
@@ -20542,6 +20544,7 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
         return false;
       }
       if (*reframe) {
+        retain_crop_evidence = stitchProjectionFraming().auto_crop;
         YAML::Node calibration = config["hstream_ui"]["stitching_calibration"];
         calibration["status"] = "pending";
         calibration["rink_mask_status"] = "pending";
@@ -20551,6 +20554,15 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
         appendLog("Saved view changes will reuse the existing stitching alignment");
       }
     }
+  }
+  if (invalidate_scoreboard && !retain_crop_evidence && invalidate_scoreboard_geometry(config)) {
+    appendLog("stitching output geometry changed; scoreboard perspective must be configured again");
+  }
+  invalidate_rink_masks &= !retain_crop_evidence;
+  int invalidated_config_artifacts = 0;
+  if (invalidate_rink_masks) {
+    invalidated_config_artifacts = invalidate_rotation_dependent_artifacts(config).invalidated;
+    config["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "pending";
   }
   // Export must validate the settings it is about to publish: pending view or
   // input edits can invalidate a map that was usable when the dialog opened.
@@ -22224,15 +22236,15 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
 bool HStreamWindow::applySavedControlConfig(
     YAML::Node& config,
     bool* invalidate_rink_masks,
-    int* invalidated_config_artifacts,
+    bool* invalidate_scoreboard,
     QString* published_playtracker_sidecar,
     int selected_max_output_width,
     const std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>& max_width_decision) {
   if (invalidate_rink_masks) {
     *invalidate_rink_masks = false;
   }
-  if (invalidated_config_artifacts) {
-    *invalidated_config_artifacts = 0;
+  if (invalidate_scoreboard) {
+    *invalidate_scoreboard = false;
   }
   if (published_playtracker_sidecar) {
     published_playtracker_sidecar->clear();
@@ -22626,9 +22638,8 @@ bool HStreamWindow::applySavedControlConfig(
   hm::stitching::write_stitch_projection_framing(config, selected_projection_framing);
   if (!writeRinkLevelingSelection(config))
     return false;
-  if (!editing_defaults_ && stitched_output_geometry_changed && invalidate_scoreboard_geometry(config)) {
-    appendLog("stitching output geometry changed; scoreboard perspective must be configured again");
-  }
+  if (invalidate_scoreboard)
+    *invalidate_scoreboard = !editing_defaults_ && stitched_output_geometry_changed;
   write_stitch_max_output_width_override(config, selected_max_output_width, default_stitch_max_output_width_);
   if (stitch_frame_time_changed || sync_method_changed || control_points_changed || frame_count_changed ||
       control_point_matcher_changed || camera_changed) {
@@ -22766,16 +22777,8 @@ bool HStreamWindow::applySavedControlConfig(
   const auto current_mask_time = hm::stitching::read_rink_mask_frame_time(merge_yaml_maps(baseline_config_, config));
   const bool mask_time_changed =
       !previous_mask_time.ok() || !current_mask_time.ok() || *previous_mask_time != *current_mask_time;
-  if (!editing_defaults_ && (rotation_changed_for_artifacts || mask_time_changed)) {
-    const ArtifactInvalidationResult invalidation = invalidate_rotation_dependent_artifacts(config);
-    config["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "pending";
-    if (invalidate_rink_masks) {
-      *invalidate_rink_masks = true;
-    }
-    if (invalidated_config_artifacts) {
-      *invalidated_config_artifacts = invalidation.invalidated;
-    }
-  }
+  if (invalidate_rink_masks)
+    *invalidate_rink_masks = !editing_defaults_ && (rotation_changed_for_artifacts || mask_time_changed);
   if (has_control(controls, "Stop_Direction_Change_Delay_Frames")) {
     config["rink"]["camera"]["stop_on_dir_change_delay"] = slider_value("Stop_Direction_Change_Delay_Frames");
     mark_runtime_key("rink.camera.stop_on_dir_change_delay");

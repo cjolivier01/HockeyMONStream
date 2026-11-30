@@ -161,25 +161,13 @@ absl::StatusOr<int> open_recovery_root(const fs::path& root) {
   return descriptor;
 }
 
-bool is_rink_mask_rollback_name(const std::string& name) {
-  constexpr std::string_view prefix = "rink_mask_";
-  constexpr std::string_view suffix = ".png";
-  if (name.size() <= prefix.size() + suffix.size() || name.compare(0, prefix.size(), prefix) != 0 ||
-      name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) {
-    return false;
-  }
-  const std::string_view index(name.data() + prefix.size(), name.size() - prefix.size() - suffix.size());
-  return (index.size() == 1 || index.front() != '0') &&
-      std::all_of(index.begin(), index.end(), [](unsigned char value) { return std::isdigit(value); });
-}
-
 size_t maximum_rink_rollback_bytes(const fs::path& source) {
   const std::string name = source.filename().string();
   if (name == "config.yaml")
     return kMaximumRinkConfigRollbackBytes;
   if (name == "s.png")
     return kMaximumStitchedSnapshotRollbackBytes;
-  if (is_rink_mask_rollback_name(name))
+  if (is_rink_mask_artifact_name(name))
     return kMaximumRinkMaskRollbackBytes;
   return 0;
 }
@@ -439,6 +427,20 @@ absl::Status remove_directory_contents_no_follow(int directory_descriptor, std::
 }
 
 } // namespace
+
+bool is_rink_mask_artifact_name(std::string_view name) {
+  if (name == kRinkMaskPaintArtifact)
+    return true;
+  constexpr std::string_view prefix = "rink_mask_";
+  constexpr std::string_view suffix = ".png";
+  if (name.size() <= prefix.size() + suffix.size() || name.compare(0, prefix.size(), prefix) != 0 ||
+      name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) {
+    return false;
+  }
+  const auto index = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+  return (index.size() == 1 || index.front() != '0') &&
+      std::all_of(index.begin(), index.end(), [](unsigned char value) { return std::isdigit(value); });
+}
 
 PinnedDirectory::~PinnedDirectory() {
   if (descriptor_ >= 0)

@@ -939,7 +939,14 @@ absl::StatusOr<std::pair<int, int>> read_png_dimensions(const fs::path& path) {
   return std::make_pair(layout->width, layout->height);
 }
 
-absl::StatusOr<cv::Mat> decode_nonuniform_seam(const fs::path& path, const PngLayout& layout) {
+bool is_empty_crop_remap(const fs::path& path) {
+  auto image = open_bounded_tiff(path, kMaximumParserPlacementTiffBytes);
+  char* description = nullptr;
+  return image.ok() && TIFFGetField((*image)->tiff, TIFFTAG_IMAGEDESCRIPTION, &description) && description &&
+      std::strcmp(description, kEmptyCropRemap) == 0;
+}
+
+absl::StatusOr<cv::Mat> decode_seam_image(const fs::path& path, const PngLayout& layout, bool allow_uniform = false) {
   cv::Mat seam;
   HM_ASSIGN_OR_RETURN(seam, decode_bounded_image(path, cv::IMREAD_GRAYSCALE, kMaximumParserPngBytes));
   if (seam.empty() || seam.type() != CV_8UC1 || seam.cols != layout.width || seam.rows != layout.height)
@@ -947,8 +954,13 @@ absl::StatusOr<cv::Mat> decode_nonuniform_seam(const fs::path& path, const PngLa
   double minimum = 0.0;
   double maximum = 0.0;
   cv::minMaxLoc(seam, &minimum, &maximum);
-  if (maximum <= minimum)
-    return absl::FailedPreconditionError("PNG seam is uniform: " + path.string());
+  if (maximum <= minimum && !allow_uniform) {
+    const auto directory = path.parent_path();
+    const bool left_empty = is_empty_crop_remap(directory / "mapping_0000.tif");
+    const bool right_empty = is_empty_crop_remap(directory / "mapping_0001.tif");
+    if ((left_empty == right_empty) || minimum != (left_empty ? 255.0 : 0.0))
+      return absl::FailedPreconditionError("PNG seam is uniform: " + path.string());
+  }
   return seam;
 }
 
@@ -957,7 +969,8 @@ absl::Status publish_normalized_seam(
     const cv::Mat& seam,
     int canvas_width,
     int canvas_height,
-    const fs::path& source_mode_path = {}) {
+    const fs::path& source_mode_path = {},
+    bool allow_uniform = false) {
   std::vector<unsigned char> encoded;
   if (!cv::imencode(".png", seam, encoded) || encoded.empty())
     return absl::InternalError("Unable to encode normalized seam: " + path.string());
@@ -1016,7 +1029,7 @@ absl::Status publish_normalized_seam(
       temporary_layout->height != canvas_height) {
     return absl::FailedPreconditionError("Encoded normalized seam has an invalid layout: " + temporary.string());
   }
-  auto decoded = decode_nonuniform_seam(temporary, *temporary_layout);
+  auto decoded = decode_seam_image(temporary, *temporary_layout, allow_uniform);
   if (!decoded.ok())
     return decoded.status();
 
@@ -1036,7 +1049,8 @@ absl::Status normalize_enblend_mask(
     const fs::path& mask_path,
     const fs::path& seam_path,
     int canvas_width,
-    int canvas_height) {
+    int canvas_height,
+    bool allow_uniform = false) {
   HM_RETURN_IF_ERROR(validate_decoded_dimensions(canvas_width, canvas_height, std::nullopt, "Enblend seam canvas"));
   auto placement = read_tiff_placement(mask_path, std::nullopt);
   if (!placement.ok())
@@ -1084,7 +1098,7 @@ absl::Status normalize_enblend_mask(
         left,
         canvas_width - left - retained.cols,
         cv::BORDER_REPLICATE);
-    return publish_normalized_seam(seam_path, normalized, canvas_width, canvas_height, mask_path);
+    return publish_normalized_seam(seam_path, normalized, canvas_width, canvas_height, mask_path, allow_uniform);
   } catch (const cv::Exception& exception) {
     return absl::ResourceExhaustedError("Unable to normalize enblend TIFF mask: " + std::string(exception.what()));
   } catch (const std::bad_alloc&) {
@@ -1117,7 +1131,7 @@ absl::Status validate_and_normalize_seam(const fs::path& path, int canvas_width,
     }
   }
 
-  auto seam = decode_nonuniform_seam(path, *layout);
+  auto seam = decode_seam_image(path, *layout);
   if (!seam.ok())
     return seam.status();
 
@@ -1190,7 +1204,7 @@ absl::Status validate_seam_for_configured_artifacts(
       path, native_canvas_width, native_canvas_height, effective_canvas_width, effective_canvas_height);
   if (!layout.ok())
     return layout.status();
-  auto seam = decode_nonuniform_seam(path, *layout);
+  auto seam = decode_seam_image(path, *layout);
   return seam.ok() ? absl::OkStatus() : seam.status();
 }
 
@@ -1222,7 +1236,7 @@ absl::Status validate_and_normalize_seam(
   const bool matches_effective_canvas = layout->offset_x == 0 && layout->offset_y == 0 &&
       layout->width == effective_canvas_width && layout->height == effective_canvas_height;
   if (matches_effective_canvas) {
-    auto seam = decode_nonuniform_seam(path, *layout);
+    auto seam = decode_seam_image(path, *layout);
     return seam.ok() ? absl::OkStatus() : seam.status();
   }
   if (!layout->has_offset && !matches_native_canvas &&
@@ -1242,7 +1256,7 @@ absl::Status validate_and_normalize_seam(
         std::to_string(native_canvas_height));
   }
 
-  auto seam = decode_nonuniform_seam(path, *layout);
+  auto seam = decode_seam_image(path, *layout);
   if (!seam.ok())
     return seam.status();
 
@@ -1286,7 +1300,8 @@ absl::Status validate_remaps(
     int index,
     const TiffPlacement& placement,
     const std::pair<int, int>& source_size,
-    const std::optional<size_t>& maximum_dimension) {
+    const std::optional<size_t>& maximum_dimension,
+    bool content_crop) {
   const std::string prefix = "mapping_" + std::string(index == 0 ? "0000" : "0001");
   const fs::path x_path = directory / (prefix + "_x.tif");
   const fs::path y_path = directory / (prefix + "_y.tif");
@@ -1348,6 +1363,12 @@ absl::Status validate_remaps(
   }
   HM_RETURN_IF_ERROR(verify_opened_tiff(**x, x_path));
   HM_RETURN_IF_ERROR(verify_opened_tiff(**y, y_path));
+  if (valid_count == 0 && is_empty_crop_remap(directory / (prefix + ".tif")))
+    return absl::OkStatus();
+  // A crop can retain only the camera's edge. All pairs still have to be
+  // mapped consistently and within the source, even for a narrow strip.
+  if (content_crop && valid_count > 0 && (maximum_x > minimum_x || maximum_y > minimum_y || valid_count == 1))
+    return absl::OkStatus();
   const size_t pixel_count = static_cast<size_t>(placement.width) * static_cast<size_t>(placement.height);
   const size_t minimum_valid = std::max<size_t>(16, pixel_count / 1000);
   const uint16_t minimum_x_span = static_cast<uint16_t>(std::min(16, std::max(0, source_size.first - 1)));
@@ -1378,12 +1399,7 @@ absl::StatusOr<std::pair<int, int>> normalize_and_measure(TiffPlacement* first, 
   return std::make_pair(static_cast<int>(width), static_cast<int>(height));
 }
 
-absl::Status create_hard_seam(
-    const fs::path& path,
-    const TiffPlacement& first,
-    const TiffPlacement& second,
-    int canvas_width,
-    int canvas_height) {
+cv::Mat hard_seam_image(const TiffPlacement& first, const TiffPlacement& second, int canvas_width, int canvas_height) {
   const int x0 = static_cast<int>(first.x);
   const int y0 = static_cast<int>(first.y);
   const int x1 = static_cast<int>(second.x);
@@ -1418,7 +1434,16 @@ absl::Status create_hard_seam(
           static_cast<uint8_t>(255));
     }
   }
-  if (!cv::imwrite(path.string(), seam))
+  return seam;
+}
+
+absl::Status create_hard_seam(
+    const fs::path& path,
+    const TiffPlacement& first,
+    const TiffPlacement& second,
+    int canvas_width,
+    int canvas_height) {
+  if (!cv::imwrite(path.string(), hard_seam_image(first, second, canvas_width, canvas_height)))
     return absl::InternalError("Unable to write validated fallback Hugin seam: " + path.string());
   return absl::OkStatus();
 }
@@ -1437,10 +1462,14 @@ absl::StatusOr<std::pair<int, int>> measure_staged_remap_canvas(
   return normalize_and_measure(&first, &second);
 }
 
+absl::Status write_crop_seam(const fs::path& path, bool keep_enblend_weights, const std::function<bool()>& cancelled);
+
 absl::Status validate_staged_artifacts(
     const fs::path& directory,
     const std::optional<size_t>& maximum_dimension,
-    const std::optional<size_t>& max_output_width) {
+    const std::optional<size_t>& max_output_width,
+    bool content_crop,
+    const std::function<bool()>& cancelled = {}) {
   for (const std::string& artifact : required_stitch_artifact_names()) {
     auto status = validate_nonempty_file(directory / artifact);
     if (!status.ok())
@@ -1481,10 +1510,10 @@ absl::Status validate_staged_artifacts(
     return first_source_size.status();
   if (!second_source_size.ok())
     return second_source_size.status();
-  status = validate_remaps(directory, 0, first, *first_source_size, maximum_dimension);
+  status = validate_remaps(directory, 0, first, *first_source_size, maximum_dimension, content_crop);
   if (!status.ok())
     return status;
-  status = validate_remaps(directory, 1, second, *second_source_size, maximum_dimension);
+  status = validate_remaps(directory, 1, second, *second_source_size, maximum_dimension, content_crop);
   if (!status.ok())
     return status;
   // Nona emits cropped remaps, so their decoded ControlMasks canvas is not
@@ -1502,7 +1531,8 @@ absl::Status validate_staged_artifacts(
           ". Fix enblend seam generation or set HM_ALLOW_HARD_SEAM_FALLBACK=1 to explicitly allow the fallback");
     }
     try {
-      status = create_hard_seam(seam_path, first, second, canvas->first, canvas->second);
+      status = content_crop ? write_crop_seam(seam_path, false, cancelled)
+                            : create_hard_seam(seam_path, first, second, canvas->first, canvas->second);
     } catch (const cv::Exception& exception) {
       return absl::ResourceExhaustedError("Unable to safely generate Hugin seam: " + std::string(exception.what()));
     } catch (const std::bad_alloc&) {
@@ -1724,8 +1754,13 @@ absl::Status scale_optimized_canvas(
   return absl::OkStatus();
 }
 
-absl::Status normalize_nona_coordinate_maps(const fs::path& directory, const std::function<bool()>& is_cancelled = {}) {
+absl::Status normalize_nona_coordinate_maps(
+    const fs::path& directory,
+    const std::array<bool, 2>& have_map,
+    const std::function<bool()>& is_cancelled) {
   for (int camera = 0; camera < 2; ++camera) {
+    if (!have_map[camera])
+      continue;
     const std::string prefix = "mapping_000" + std::to_string(camera);
     TiffPlacement rgba;
     HM_ASSIGN_OR_RETURN(rgba, read_tiff_placement(directory / (prefix + ".tif"), std::nullopt));
@@ -1820,23 +1855,316 @@ absl::Status normalize_nona_coordinate_maps(const fs::path& directory, const std
   return fsync_stitch_path(directory, true);
 }
 
+absl::StatusOr<cv::Rect> read_content_crop(const fs::path& directory) {
+  std::string project;
+  HM_ASSIGN_OR_RETURN(project, HuginProject::ReadProject(directory / "autooptimiser_out.pto"));
+  static const std::regex pattern(R"((?:^|[[:space:]])S([0-9]+),([0-9]+),([0-9]+),([0-9]+)(?:[[:space:]]|$))");
+  std::istringstream lines(project);
+  std::string line;
+  while (std::getline(lines, line) && line.rfind("p ", 0) != 0) {
+  }
+  std::pair<size_t, size_t> canvas;
+  HM_ASSIGN_OR_RETURN(canvas, HuginProject::ParseCanvasSize(project));
+  HM_RETURN_IF_ERROR(validate_decoded_dimensions(canvas.first, canvas.second, {}, "Content-crop panorama"));
+  std::smatch match;
+  // pano_modify omits S for a full-canvas choice. Keep the whole PTO canvas
+  // even where neither remapped camera has pixels at its edges.
+  if (!std::regex_search(line, match, pattern))
+    return cv::Rect(0, 0, canvas.first, canvas.second);
+  try {
+    const int left = std::stoi(match[1]), right = std::stoi(match[2]);
+    const int top = std::stoi(match[3]), bottom = std::stoi(match[4]);
+    if (left < right && top < bottom && size_t(right) <= canvas.first && size_t(bottom) <= canvas.second)
+      return cv::Rect(left, top, right - left, bottom - top);
+  } catch (const std::exception&) {
+    // The same error covers numeric overflow and an invalid rectangle.
+  }
+  return absl::FailedPreconditionError("Invalid panorama content crop rectangle");
+}
+
+// NONA writes only the contributing camera rectangle. Fill uncovered crop
+// margins with transparent pixels and the ordinary uint16 unmapped sentinel.
+// Read and write scanlines to keep memory independent of panorama area.
+absl::Status write_crop_remap(
+    const fs::path& path,
+    const cv::Rect& crop,
+    const cv::Rect& input_rect,
+    bool coordinates,
+    const std::function<bool()>& cancelled) {
+  const fs::path temporary = path.string() + ".crop.tif";
+  const auto close = [](TIFF* tiff) {
+    if (tiff)
+      TIFFClose(tiff);
+  };
+  std::unique_ptr<TIFF, decltype(close)> output(TIFFOpen(temporary.c_str(), "w8"), close);
+  if (!output)
+    return absl::InternalError("Unable to create cropped remap " + path.string());
+  std::unique_ptr<OpenedTiff> input;
+  uint16_t bits = coordinates ? 16 : 8;
+  const uint16_t samples = coordinates ? 1 : 4;
+  uint16_t sample_format = SAMPLEFORMAT_UINT;
+  uint16_t alpha = EXTRASAMPLE_UNASSALPHA;
+  if (!input_rect.empty()) {
+    HM_ASSIGN_OR_RETURN(input, open_bounded_tiff(path, kMaximumParserRemapTiffBytes));
+    uint16_t actual_samples = 0, planar = 0;
+    TIFFGetFieldDefaulted(input->tiff, TIFFTAG_BITSPERSAMPLE, &bits);
+    TIFFGetFieldDefaulted(input->tiff, TIFFTAG_SAMPLEFORMAT, &sample_format);
+    TIFFGetFieldDefaulted(input->tiff, TIFFTAG_SAMPLESPERPIXEL, &actual_samples);
+    TIFFGetFieldDefaulted(input->tiff, TIFFTAG_PLANARCONFIG, &planar);
+    uint16_t count = 0;
+    uint16_t* extras = nullptr;
+    if (!coordinates && TIFFGetField(input->tiff, TIFFTAG_EXTRASAMPLES, &count, &extras) && count == 1)
+      alpha = extras[0];
+    if (actual_samples != samples || planar != PLANARCONFIG_CONTIG ||
+        (coordinates ? bits != 16 : bits != 8 && bits != 16))
+      return absl::FailedPreconditionError("Unsupported NONA remap scanline layout");
+  }
+  TIFF* tiff = output.get();
+  TIFFSetField(tiff, TIFFTAG_IMAGEWIDTH, static_cast<uint32_t>(crop.width));
+  TIFFSetField(tiff, TIFFTAG_IMAGELENGTH, static_cast<uint32_t>(crop.height));
+  TIFFSetField(tiff, TIFFTAG_BITSPERSAMPLE, bits);
+  TIFFSetField(tiff, TIFFTAG_SAMPLESPERPIXEL, samples);
+  TIFFSetField(tiff, TIFFTAG_SAMPLEFORMAT, sample_format);
+  TIFFSetField(tiff, TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT);
+  TIFFSetField(tiff, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
+  TIFFSetField(tiff, TIFFTAG_PHOTOMETRIC, coordinates ? PHOTOMETRIC_MINISBLACK : PHOTOMETRIC_RGB);
+  TIFFSetField(tiff, TIFFTAG_ROWSPERSTRIP, std::min(crop.height, 64));
+  TIFFSetField(tiff, TIFFTAG_XRESOLUTION, 1.0);
+  TIFFSetField(tiff, TIFFTAG_YRESOLUTION, 1.0);
+  TIFFSetField(tiff, TIFFTAG_XPOSITION, double(crop.x));
+  TIFFSetField(tiff, TIFFTAG_YPOSITION, double(crop.y));
+  if (!coordinates) {
+    TIFFSetField(tiff, TIFFTAG_EXTRASAMPLES, 1, &alpha);
+    if (!input)
+      TIFFSetField(tiff, TIFFTAG_IMAGEDESCRIPTION, kEmptyCropRemap);
+  }
+  const size_t pixel_bytes = samples * bits / 8;
+  const unsigned char blank = coordinates ? 255 : 0;
+  std::vector<unsigned char> row(crop.width * pixel_bytes, blank);
+  std::vector<unsigned char> source(input_rect.width * pixel_bytes);
+  if (input && TIFFScanlineSize(input->tiff) != static_cast<tmsize_t>(source.size()))
+    return absl::FailedPreconditionError("Invalid NONA remap scanline size");
+  const auto retained = input_rect & crop;
+  for (int y = crop.y; y < crop.br().y; ++y) {
+    if (cancelled && cancelled())
+      return absl::CancelledError("Panorama remap crop cancelled");
+    if (y >= retained.y && y < retained.br().y) {
+      if (TIFFReadScanline(input->tiff, source.data(), y - input_rect.y) < 0)
+        return absl::DataLossError("Cannot read NONA remap when adding crop margins");
+      std::copy_n(
+          source.begin() + (retained.x - input_rect.x) * pixel_bytes,
+          retained.width * pixel_bytes,
+          row.begin() + (retained.x - crop.x) * pixel_bytes);
+    } else {
+      std::fill(row.begin(), row.end(), blank);
+    }
+    if (TIFFWriteScanline(tiff, row.data(), y - crop.y) < 0)
+      return absl::InternalError("Cannot write cropped NONA remap");
+  }
+  if (TIFFFlush(tiff) != 1)
+    return absl::InternalError("Cannot flush cropped NONA remap");
+  output.reset();
+  input.reset();
+  HM_RETURN_IF_ERROR(fsync_stitch_path(temporary));
+  std::error_code error;
+  fs::rename(temporary, path, error);
+  if (error)
+    return absl::InternalError("Cannot install cropped NONA remap: " + error.message());
+  return absl::OkStatus();
+}
+
+absl::Status write_crop_remap_set(
+    const fs::path& directory,
+    const std::string& prefix,
+    const cv::Rect& crop,
+    const cv::Rect& input_rect,
+    const std::function<bool()>& cancelled) {
+  for (const char* suffix : {".tif", "_x.tif", "_y.tif"}) {
+    HM_RETURN_IF_ERROR(write_crop_remap(directory / (prefix + suffix), crop, input_rect, suffix[0] == '_', cancelled));
+  }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<bool> crop_has_mapped_pixels(
+    const fs::path& directory,
+    const std::string& prefix,
+    const cv::Rect& placement,
+    const cv::Rect& retained,
+    const std::function<bool()>& cancelled) {
+  if (retained.empty())
+    return false;
+  const auto region = retained - placement.tl();
+  std::vector<uint16_t> scanline(placement.width);
+  for (const char* suffix : {"_x.tif", "_y.tif"}) {
+    const auto path = directory / (prefix + suffix);
+    std::unique_ptr<OpenedTiff> input;
+    HM_ASSIGN_OR_RETURN(input, open_bounded_tiff(path, kMaximumParserRemapTiffBytes));
+    if (TIFFScanlineSize(input->tiff) != static_cast<tmsize_t>(scanline.size() * sizeof(uint16_t)))
+      return absl::FailedPreconditionError("Invalid NONA cropped coordinate scanline size");
+    for (int row = region.y; row < region.br().y; ++row) {
+      if (cancelled && cancelled())
+        return absl::CancelledError("Panorama remap crop cancelled");
+      if (TIFFReadScanline(input->tiff, scanline.data(), row) < 0)
+        return absl::DataLossError("Cannot read cropped NONA coordinates");
+      if (std::any_of(scanline.begin() + region.x, scanline.begin() + region.br().x, [](uint16_t value) {
+            return value != std::numeric_limits<uint16_t>::max();
+          })) {
+        HM_RETURN_IF_ERROR(verify_opened_tiff(*input, path));
+        return true;
+      }
+    }
+    HM_RETURN_IF_ERROR(verify_opened_tiff(*input, path));
+  }
+  return false;
+}
+
+absl::Status write_crop_seam(const fs::path& path, bool keep_enblend_weights, const std::function<bool()>& cancelled) {
+  const auto directory = path.parent_path();
+  const bool left_empty = is_empty_crop_remap(directory / "mapping_0000.tif");
+  const bool right_empty = is_empty_crop_remap(directory / "mapping_0001.tif");
+  if (left_empty != right_empty) {
+    std::pair<int, int> canvas;
+    HM_ASSIGN_OR_RETURN(canvas, measure_staged_remap_canvas(directory, std::nullopt));
+    const cv::Mat weights(canvas.second, canvas.first, CV_8UC1, cv::Scalar(left_empty ? 255 : 0));
+    if (!cv::imwrite(path.string(), weights))
+      return absl::InternalError("Cannot save the single-camera panorama seam");
+    return absl::OkStatus();
+  }
+  const std::array<std::string, 2> prefixes{"mapping_0000", "mapping_0001"};
+  std::array<TiffPlacement, 2> placement;
+  std::array<fs::path, 2> paths;
+  std::array<std::unique_ptr<OpenedTiff>, 2> coordinates;
+  std::array<std::vector<uint16_t>, 2> rows;
+  for (size_t i = 0; i < prefixes.size(); ++i) {
+    HM_ASSIGN_OR_RETURN(placement[i], read_tiff_placement(directory / (prefixes[i] + ".tif"), std::nullopt));
+    paths[i] = directory / (prefixes[i] + "_x.tif");
+    HM_ASSIGN_OR_RETURN(coordinates[i], open_bounded_tiff(paths[i], kMaximumParserRemapTiffBytes));
+    rows[i].resize(placement[i].width);
+    if (TIFFScanlineSize(coordinates[i]->tiff) != static_cast<tmsize_t>(rows[i].size() * sizeof(uint16_t)))
+      return absl::FailedPreconditionError("Invalid NONA seam coordinate scanline size");
+  }
+  std::pair<int, int> canvas;
+  HM_ASSIGN_OR_RETURN(canvas, normalize_and_measure(&placement[0], &placement[1]));
+  cv::Mat seam;
+  if (keep_enblend_weights) {
+    HM_ASSIGN_OR_RETURN(seam, decode_bounded_image(path, cv::IMREAD_GRAYSCALE, kMaximumParserPngBytes));
+    if (seam.size() != cv::Size(canvas.first, canvas.second))
+      return absl::FailedPreconditionError("Normalized Enblend seam does not cover the cropped canvas");
+  } else {
+    seam = hard_seam_image(placement[0], placement[1], canvas.first, canvas.second);
+  }
+  cv::Point overlap(-1, -1), uncovered(-1, -1);
+  constexpr uint16_t unmapped = std::numeric_limits<uint16_t>::max();
+  for (int y = 0; y < seam.rows; ++y) {
+    if (cancelled && cancelled())
+      return absl::CancelledError("Panorama seam generation cancelled");
+    std::array<bool, 2> active{};
+    for (size_t i = 0; i < placement.size(); ++i) {
+      const int row = y - static_cast<int>(placement[i].y);
+      active[i] = row >= 0 && row < placement[i].height;
+      if (active[i] && TIFFReadScanline(coordinates[i]->tiff, rows[i].data(), row) < 0)
+        return absl::DataLossError("Cannot read NONA coordinates for the panorama seam");
+    }
+    const auto valid = [&](size_t i, int x) {
+      const int column = x - static_cast<int>(placement[i].x);
+      return active[i] && column >= 0 && column < placement[i].width && rows[i][column] != unmapped;
+    };
+    auto* weights = seam.ptr<uint8_t>(y);
+    for (int x = 0; x < seam.cols; ++x) {
+      const bool first = valid(0, x), second = valid(1, x);
+      if (first != second)
+        weights[x] = first ? 0 : 255;
+      else if (first && overlap.x < 0)
+        overlap = {x, y};
+      else if (!first && uncovered.x < 0)
+        uncovered = {x, y};
+    }
+  }
+  for (size_t i = 0; i < paths.size(); ++i)
+    HM_RETURN_IF_ERROR(verify_opened_tiff(*coordinates[i], paths[i]));
+  double minimum, maximum;
+  cv::minMaxLoc(seam, &minimum, &maximum);
+  if (minimum == maximum) {
+    // Both maps contain camera pixels. Keep both labels for the runtime at
+    // a pixel where either label renders correctly.
+    const auto other_weight = uncovered.x >= 0 ? uncovered : overlap;
+    if (other_weight.x < 0 || seam.total() == 1)
+      return absl::FailedPreconditionError("Cannot label both NONA inputs in the cropped seam");
+    seam.at<uint8_t>(other_weight) = 255 - static_cast<uint8_t>(minimum);
+  }
+  if (!cv::imwrite(path.string(), seam))
+    return absl::InternalError("Cannot save the cropped panorama seam");
+  return absl::OkStatus();
+}
+
 absl::Status run_nona(
     const std::string& nona,
     const fs::path& directory,
-    const std::function<bool()>& is_cancelled = {}) {
+    const std::optional<cv::Rect>& crop,
+    std::optional<int>& sole_camera,
+    const std::function<bool()>& is_cancelled) {
   remove_mapping_outputs(directory);
   HM_RETURN_IF_ERROR(run_checked(
       {nona, "-m", "TIFF_m", "-z", "NONE", "--bigtiff", "-c", "-o", "mapping_", "autooptimiser_out.pto"},
       directory,
       nullptr,
       is_cancelled));
+  const std::array<std::string, 2> prefixes{"mapping_0000", "mapping_0001"};
+  std::array<bool, 2> have_map{};
+  for (size_t i = 0; i < prefixes.size(); ++i) {
+    struct stat info{};
+    const auto path = directory / (prefixes[i] + ".tif");
+    if (fresh_stitch_lstat(path.c_str(), &info) == 0) {
+      if (!S_ISREG(info.st_mode))
+        return absl::FailedPreconditionError("NONA remap is not a regular TIFF");
+      have_map[i] = true;
+    } else if (errno != ENOENT) {
+      return absl::InternalError("Unable to inspect NONA remap " + path.string());
+    }
+  }
+  sole_camera.reset();
   // Nona's close does not finish NFS writeback. Inspection must see settled
   // timestamps as well as complete pixels, before normalization or hashing.
-  for (const char* prefix : {"mapping_0000", "mapping_0001"}) {
+  for (size_t i = 0; i < prefixes.size(); ++i) {
+    if (crop && !have_map[i])
+      continue;
     for (const char* suffix : {".tif", "_x.tif", "_y.tif"})
-      HM_RETURN_IF_ERROR(fsync_stitch_path(directory / (std::string(prefix) + suffix)));
+      HM_RETURN_IF_ERROR(fsync_stitch_path(directory / (prefixes[i] + suffix)));
   }
-  return normalize_nona_coordinate_maps(directory, is_cancelled);
+  HM_RETURN_IF_ERROR(normalize_nona_coordinate_maps(directory, have_map, is_cancelled));
+  if (crop) {
+    std::array<cv::Rect, 2> placements, retained;
+    std::array<bool, 2> fractional_position{};
+    for (size_t i = 0; i < prefixes.size(); ++i) {
+      if (!have_map[i])
+        continue;
+      TiffPlacement p;
+      HM_ASSIGN_OR_RETURN(p, read_tiff_placement(directory / (prefixes[i] + ".tif"), std::nullopt));
+      placements[i] = cv::Rect(cvRound(p.x), cvRound(p.y), p.width, p.height);
+      fractional_position[i] = p.x != placements[i].x || p.y != placements[i].y;
+      retained[i] = placements[i] & *crop;
+      HM_ASSIGN_OR_RETURN(
+          have_map[i], crop_has_mapped_pixels(directory, prefixes[i], placements[i], retained[i], is_cancelled));
+      if (!have_map[i])
+        retained[i] = {};
+    }
+    if (!have_map[0] && !have_map[1])
+      return absl::FailedPreconditionError("No NONA camera covers the requested panorama crop");
+    if (have_map[0] != have_map[1]) {
+      sole_camera = have_map[0] ? 0 : 1;
+      const cv::Rect unmapped(crop->x, crop->y, 1, 1);
+      HM_RETURN_IF_ERROR(write_crop_remap_set(directory, prefixes[1 - *sole_camera], unmapped, {}, is_cancelled));
+    }
+    // Set the explicit origin and canvas through a contributing image so
+    // the stitched still and live map union include the same black margins.
+    if ((retained[0] | retained[1]) != *crop)
+      retained[sole_camera.value_or(0)] = *crop;
+    for (size_t i = 0; i < prefixes.size(); ++i) {
+      if (have_map[i] && (retained[i] != placements[i] || fractional_position[i]))
+        HM_RETURN_IF_ERROR(write_crop_remap_set(directory, prefixes[i], retained[i], placements[i], is_cancelled));
+    }
+  }
+  return absl::OkStatus();
 }
 
 absl::Status render_staged_project(
@@ -1954,7 +2282,13 @@ absl::Status publish_artifacts(
   }
   for (const std::string& name : names) {
     if (!fs::exists(staging / name, error)) {
-      error.clear();
+      if (error)
+        return rollback_error("Unable to inspect staged artifact " + name + ": " + error.message());
+      if (name == kPanoramaCropMaskArtifact || name == "panorama.tif") {
+        fs::remove(hm::game_storage::StateDirectory(game_dir) / name, error);
+        if (error)
+          return rollback_error("Unable to retire previous stitch artifact " + name + ": " + error.message());
+      }
       continue;
     }
     status = validate_prepared_stitch_generation_artifact(prepared_publication, staging, name);
@@ -2184,7 +2518,7 @@ absl::Status HuginProject::Recover(const fs::path& game_dir) {
 }
 
 absl::Status HuginProject::NormalizeNonaCoordinateMaps(const fs::path& directory) {
-  return normalize_nona_coordinate_maps(directory);
+  return normalize_nona_coordinate_maps(directory, {true, true}, {});
 }
 
 absl::Status HuginProject::NormalizeEnblendMask(
@@ -2242,6 +2576,54 @@ absl::Status HuginProject::ValidateSeamForConfiguredArtifacts(
       seam_path, native_canvas_width, native_canvas_height, effective_canvas_width, effective_canvas_height);
 }
 
+absl::Status HuginProject::RepairCroppedSeam(
+    const fs::path& seam_path,
+    int effective_canvas_width,
+    int effective_canvas_height,
+    double scale) {
+  const auto directory = seam_path.parent_path();
+  struct stat metadata{};
+  if (fresh_stitch_lstat(seam_path.c_str(), &metadata) != 0) {
+    if (errno != ENOENT || fresh_stitch_lstat((directory / "mapping_0000.tif").c_str(), &metadata) != 0)
+      return absl::InternalError("Unable to read permissions for the cropped seam repair");
+  }
+  if (!S_ISREG(metadata.st_mode))
+    return absl::FailedPreconditionError("The cropped seam repair requires regular mapping and seam files");
+  std::string pattern = (directory / ".seam_file.repair-XXXXXX.png").string();
+  const int descriptor = ::mkstemps(pattern.data(), 4);
+  if (descriptor < 0)
+    return absl::InternalError("Unable to create cropped seam repair file");
+  const fs::path temporary(pattern);
+  struct RemoveTemporary {
+    const fs::path& path;
+    ~RemoveTemporary() {
+      std::error_code ignored;
+      fs::remove(path, ignored);
+    }
+  } cleanup{temporary};
+  if (::close(descriptor) != 0)
+    return absl::InternalError("Unable to close the cropped seam repair file");
+  try {
+    std::pair<int, int> canvas;
+    HM_ASSIGN_OR_RETURN(canvas, measure_staged_remap_canvas(directory, std::nullopt));
+    HM_RETURN_IF_ERROR(write_crop_seam(temporary, false, {}));
+    HM_RETURN_IF_ERROR(validate_and_normalize_seam(
+        temporary, canvas.first, canvas.second, effective_canvas_width, effective_canvas_height, scale));
+  } catch (const cv::Exception& error) {
+    return absl::ResourceExhaustedError("Unable to repair cropped seam: " + std::string(error.what()));
+  } catch (const std::bad_alloc&) {
+    return absl::ResourceExhaustedError("Unable to allocate the cropped seam repair");
+  }
+  if (::chmod(temporary.c_str(), metadata.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO)) != 0)
+    return absl::InternalError("Unable to set permissions on the cropped seam repair file");
+  HM_RETURN_IF_ERROR(fsync_stitch_path(temporary));
+  std::error_code error;
+  fs::rename(temporary, seam_path, error);
+  if (error)
+    return absl::InternalError("Cannot publish repaired cropped seam: " + error.message());
+  return fsync_stitch_path(directory, true);
+}
+
 absl::StatusOr<std::string> HuginProject::GenerationId(const fs::path& game_dir, const ArtifactLock&) {
   return stitch_artifact_generation_id_locked(game_dir);
 }
@@ -2260,12 +2642,14 @@ absl::StatusOr<std::optional<HuginProject::CanvasProvenance>> HuginProject::Read
 absl::StatusOr<std::optional<HuginProject::CanvasProvenance>> HuginProject::ReadCanvasProvenanceAtDirectory(
     const fs::path& directory) {
   const fs::path path = directory / kStitchCanvasProvenanceArtifact;
-  std::error_code error;
-  if (!fs::exists(path, error)) {
-    if (error)
-      return absl::InternalError("Unable to inspect stitching canvas provenance: " + error.message());
-    return std::nullopt;
+  struct stat metadata{};
+  if (fresh_stitch_lstat(path.c_str(), &metadata) != 0) {
+    if (errno == ENOENT)
+      return std::nullopt;
+    return absl::InternalError("Unable to inspect stitching canvas provenance: " + std::string(std::strerror(errno)));
   }
+  if (!S_ISREG(metadata.st_mode))
+    return absl::FailedPreconditionError("Stitching canvas provenance must be a regular file: " + path.string());
   auto contents = read_bounded_hugin_file(path, 64 * 1024);
   if (!contents.ok())
     return contents.status();
@@ -2457,16 +2841,12 @@ absl::StatusOr<std::vector<std::string>> HuginProject::ProjectionPanoModifyArgum
   }
   if (projection_framing.auto_canvas)
     arguments.emplace_back("--canvas=AUTO");
-  if (projection_framing.auto_crop) {
-    arguments.emplace_back("--crop=AUTO");
-  } else {
-    std::ostringstream crop;
-    crop.imbue(std::locale::classic());
-    crop << std::setprecision(std::numeric_limits<double>::max_digits10);
-    for (size_t index = 0; index < projection_framing.crop.size(); ++index)
-      crop << (index == 0 ? "" : ",") << 100.0 * projection_framing.crop[index];
-    arguments.emplace_back("--crop=" + crop.str() + "%");
-  }
+  std::ostringstream crop;
+  crop.imbue(std::locale::classic());
+  crop << std::setprecision(std::numeric_limits<double>::max_digits10);
+  for (size_t index = 0; index < projection_framing.crop.size(); ++index)
+    crop << (index == 0 ? "" : ",") << 100.0 * projection_framing.crop[index];
+  arguments.emplace_back("--crop=" + crop.str() + "%");
   arguments.emplace_back("--output=" + output_path);
   arguments.emplace_back(input_path);
   return arguments;
@@ -3069,6 +3449,95 @@ absl::Status HuginProject::Configure(
 
 namespace {
 
+absl::Status apply_panorama_content_crop(const fs::path& staging, const HuginProject::Options& options) {
+  const auto& cancelled = options.is_cancelled;
+  const auto project = HuginProject::ReadProject(staging / "autooptimiser_out.pto");
+  if (!project.ok())
+    return project.status();
+  const auto size = HuginProject::ParseCanvasSize(*project);
+  if (!size.ok())
+    return size.status();
+  HM_RETURN_IF_ERROR(validate_decoded_dimensions(size->first, size->second, {}, "Uncropped panorama"));
+
+  std::string modifier, nona;
+  HM_ASSIGN_OR_RETURN(modifier, executable("HM_PANO_MODIFY", "pano_modify"));
+  HM_ASSIGN_OR_RETURN(nona, executable("HM_NONA", "nona"));
+  const cv::Size canvas(size->first, size->second);
+  const double scale = std::min(1.0, 1600.0 / std::max(canvas.width, canvas.height));
+  const std::string preview_size = std::to_string(std::max(1, cvRound(canvas.width * scale))) + "x" +
+      std::to_string(std::max(1, cvRound(canvas.height * scale)));
+  auto render = run_checked(
+      {modifier, "--canvas=" + preview_size, "--crop=0,100,0,100%", "-o", ".crop-preview.pto", "autooptimiser_out.pto"},
+      staging,
+      nullptr,
+      cancelled);
+  if (render.ok()) {
+    render = run_checked(
+        {nona,
+         "-m",
+         "PNG",
+         "-p",
+         "UINT8",
+         "--ignore-exposure",
+         "--seam=hard",
+         "-o",
+         ".crop-preview.png",
+         ".crop-preview.pto"},
+        staging,
+        nullptr,
+        cancelled);
+  }
+  if (absl::IsCancelled(render))
+    return render;
+  cv::Mat preview;
+  if (render.ok())
+    preview = cv::imread((staging / ".crop-preview.png").string(), cv::IMREAD_COLOR);
+  if (preview.empty()) {
+    std::clog << "Panorama crop preview unavailable; keeping the full canvas. " << render << '\n';
+    return absl::OkStatus();
+  }
+  PanoramaCropContent content;
+  if (options.analyze_crop) {
+    HM_ASSIGN_OR_RETURN(content, options.analyze_crop(staging, preview));
+  } else {
+    HM_ASSIGN_OR_RETURN(content, DetectPanoramaCropContent(preview, {}, cancelled));
+  }
+  if (content.reviewed_ice && !content.ice.empty()) {
+    const auto path = staging / kPanoramaCropMaskArtifact;
+    cv::Mat encoded = content.ice;
+    if (!content.brush_edits.empty()) {
+      const cv::Mat unused = cv::Mat::zeros(content.ice.size(), CV_8U);
+      cv::merge(std::vector<cv::Mat>{content.ice, content.brush_edits, unused}, encoded);
+    }
+    if (!cv::imwrite(path.string(), encoded))
+      return absl::InternalError("Cannot retain the reviewed panorama ice mask");
+    HM_RETURN_IF_ERROR(fsync_stitch_path(path));
+  }
+  const auto bounds = PanoramaCropBounds(content, preview.size(), canvas);
+  if (bounds == std::array<int, 4>{0, canvas.width, 0, canvas.height})
+    return absl::OkStatus();
+  const std::string crop = std::to_string(bounds[0]) + "," + std::to_string(bounds[1]) + "," +
+      std::to_string(bounds[2]) + "," + std::to_string(bounds[3]);
+  HM_RETURN_IF_ERROR(run_checked(
+      {modifier, "--crop=" + crop, "-o", ".content-cropped.pto", "autooptimiser_out.pto"},
+      staging,
+      nullptr,
+      cancelled));
+  const auto cropped = HuginProject::ReadProject(staging / ".content-cropped.pto");
+  if (!cropped.ok())
+    return cropped.status();
+  if (bounds != std::array<int, 4>{0, canvas.width, 0, canvas.height}) {
+    const std::regex expected("^p .*\\sS" + crop + "(\\s|$)");
+    std::istringstream lines(*cropped);
+    std::string line;
+    while (std::getline(lines, line) && line.rfind("p ", 0) != 0) {
+    }
+    if (!std::regex_search(line, expected))
+      return absl::FailedPreconditionError("Hugin did not retain the content crop");
+  }
+  return write_file(staging / "autooptimiser_out.pto", *cropped);
+}
+
 absl::Status render_staged_project(
     const fs::path& staging,
     const std::vector<FeatureMatch>& matches,
@@ -3152,12 +3621,19 @@ absl::Status render_staged_project(
     }
   }
 
+  std::optional<int> sole_camera;
+  std::optional<cv::Rect> crop;
+  const bool content_crop = options.mapping_backend == MappingBackend::kNona && effective_projection_framing.auto_crop;
   if (options.mapping_backend == MappingBackend::kNona) {
+    if (content_crop)
+      HM_RETURN_IF_ERROR(apply_panorama_content_crop(staging, options));
     auto nona = executable("HM_NONA", "nona");
     if (!nona.ok())
       return nona.status();
     for (int attempt = 0; attempt < 3; ++attempt) {
-      status = run_nona(*nona, staging, options.is_cancelled);
+      if (content_crop)
+        HM_ASSIGN_OR_RETURN(crop, read_content_crop(staging));
+      status = run_nona(*nona, staging, crop, sole_camera, options.is_cancelled);
       if (!status.ok())
         return status;
       bool mappings_valid = true;
@@ -3247,14 +3723,31 @@ absl::Status render_staged_project(
   // OpenCV maps. The complete decoded artifact validator may create a hard-seam
   // fallback only when explicitly enabled for diagnostics.
   auto enblend = executable("HM_ENBLEND", "enblend");
+  std::vector<std::string> blend_command;
   if (enblend.ok()) {
-    status = run_checked(
-        {*enblend, "--save-masks=seam_file.tif", "-o", "panorama.tif", "mapping_0000.tif", "mapping_0001.tif"},
-        staging,
-        nullptr,
-        options.is_cancelled);
-    if (status.ok())
-      status = fsync_stitch_path(staging / "seam_file.tif");
+    blend_command = {*enblend, "-o", "panorama.tif"};
+    if (crop) {
+      blend_command.insert(
+          blend_command.end(),
+          {"-f",
+           std::to_string(crop->width) + "x" + std::to_string(crop->height) + "+" + std::to_string(crop->x) + "+" +
+               std::to_string(crop->y)});
+    }
+  }
+  if (enblend.ok() && sole_camera) {
+    blend_command.push_back(*sole_camera == 0 ? "mapping_0000.tif" : "mapping_0001.tif");
+    status = run_checked(blend_command, staging, nullptr, options.is_cancelled);
+    if (!status.ok()) {
+      if (absl::IsCancelled(status) || !hard_seam_fallback_enabled())
+        return status;
+      fs::remove(staging / "panorama.tif", error);
+      if (error)
+        return absl::InternalError("Cannot retire incomplete panorama preview: " + error.message());
+    }
+    HM_RETURN_IF_ERROR(write_crop_seam(staging / "seam_file.png", false, options.is_cancelled));
+  } else if (enblend.ok()) {
+    blend_command.insert(blend_command.end(), {"--save-masks=seam_file.tif", "mapping_0000.tif", "mapping_0001.tif"});
+    status = run_checked(blend_command, staging, nullptr, options.is_cancelled);
     if (status.ok()) {
       // Enblend can crop its mask more tightly than the output panorama. PNG
       // drops the explicit zero origin, making that crop indistinguishable from
@@ -3262,8 +3755,23 @@ absl::Status render_staged_project(
       const auto canvas = measure_staged_remap_canvas(staging, std::nullopt);
       if (!canvas.ok())
         return canvas.status();
-      status =
-          normalize_enblend_mask(staging / "seam_file.tif", staging / "seam_file.png", canvas->first, canvas->second);
+      const auto mask = staging / "seam_file.tif";
+      const bool missing_mask = crop && !fs::exists(mask, error) && !error;
+      if (!missing_mask) {
+        status = fsync_stitch_path(mask);
+        if (status.ok())
+          status = normalize_enblend_mask(mask, staging / "seam_file.png", canvas->first, canvas->second, content_crop);
+      }
+      if (crop && status.ok()) {
+        // Enblend skips mask generation when an image is redundant or the
+        // cropped inputs do not overlap. Published weights must also respect
+        // the curved coverage of each remap inside its TIFF rectangle.
+        TiffPlacement panorama;
+        HM_ASSIGN_OR_RETURN(panorama, read_tiff_placement(staging / "panorama.tif", std::nullopt));
+        if (panorama.width != crop->width || panorama.height != crop->height)
+          return absl::FailedPreconditionError("Enblend panorama does not cover the requested content crop");
+        status = write_crop_seam(staging / "seam_file.png", !missing_mask, options.is_cancelled);
+      }
     }
     if (!status.ok()) {
       if (absl::IsCancelled(status))
@@ -3394,7 +3902,8 @@ absl::Status render_staged_project(
   if (!status.ok())
     return status;
 
-  status = validate_staged_artifacts(staging, options.max_canvas_dimension, options.max_output_width);
+  status = validate_staged_artifacts(
+      staging, options.max_canvas_dimension, options.max_output_width, content_crop, options.is_cancelled);
   if (!status.ok())
     return status;
   if (options.is_cancelled && options.is_cancelled())
@@ -3497,6 +4006,7 @@ absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOption
   options.max_canvas_dimension = request.max_canvas_dimension;
   options.max_output_width = request.max_output_width;
   options.progress = request.progress;
+  options.analyze_crop = request.analyze_crop;
   options.is_cancelled = request.is_cancelled;
   if (request.progress)
     request.progress("projection", "started", "Reusing saved camera alignment to generate the edited view");
@@ -3684,6 +4194,8 @@ absl::Status HuginProject::PromoteArtifactsAndConfig(
   const std::optional<size_t> maximum_width = provenance->has_value() && (**provenance).max_output_width > 0
       ? std::optional<size_t>((**provenance).max_output_width)
       : std::nullopt;
+  const bool content_crop = provenance->has_value() && (**provenance).mapping_backend == MappingBackend::kNona &&
+      (**provenance).projection_framing && (**provenance).projection_framing->auto_crop;
   // Do not wait while retaining the source locks: another selection can have
   // the two directories in the opposite order.
   auto destination_lock = RecoverAndLock(game_dir, /*wait=*/false);
@@ -3715,7 +4227,7 @@ absl::Status HuginProject::PromoteArtifactsAndConfig(
     HM_RETURN_IF_ERROR(fsync_stitch_path(staging / name));
   }
   HM_RETURN_IF_ERROR(fsync_stitch_path(staging, true));
-  HM_RETURN_IF_ERROR(validate_staged_artifacts(staging, maximum_dimension, maximum_width));
+  HM_RETURN_IF_ERROR(validate_staged_artifacts(staging, maximum_dimension, maximum_width, content_crop));
 
   auto config_transaction = GameConfigTransactionLock::Acquire(game_dir);
   if (!config_transaction.ok())

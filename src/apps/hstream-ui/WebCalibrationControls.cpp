@@ -721,14 +721,18 @@ QJsonObject RunCalibrationControlsStage(const Request& request, const std::funct
             desired_stitching.value("post_stitch_rotate_degrees") ||
         YAML::Dump(original_rotation) != YAML::Dump(desired_rotation) ||
         take(st::read_rink_mask_frame_time(before_effective)) != take(st::read_rink_mask_frame_time(effective));
-    if (plan.required || output_changed) {
+    // The pending reframe owns the still-published output until its maps commit.
+    // Auto Crop can read the generation-bound mask and scoreboard in that view.
+    const bool invalidate_output =
+        (plan.required || output_changed) && !(plan.alignment_reused && desired.framing.auto_crop);
+    if (invalidate_output) {
       st::invalidate_rotation_dependent_artifacts(prepared);
       prepared["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "pending";
     }
     const auto serialized = YAML::Dump(prepared) + "\n";
     require(serialized.size() <= 4 * 1024 * 1024, "Staged calibration config exceeds its bound");
     stop();
-    if (plan.required || output_changed)
+    if (invalidate_output)
       take(st::publish_game_config_without_rink_masks(request.game, serialized, true));
     else
       check(st::publish_game_config(request.game, serialized));

@@ -27,7 +27,8 @@ bool valid_size(cv::Size size) {
 absl::StatusOr<std::optional<ScoreboardProposal>> SuggestScoreboard(
     const cv::Mat& bgr,
     cv::Size original,
-    const std::function<bool()>& cancelled) {
+    const std::function<bool()>& cancelled,
+    bool preview_only) {
   if (cancelled && cancelled())
     return absl::CancelledError("Scoreboard detection stopped");
   std::filesystem::path path;
@@ -45,7 +46,8 @@ absl::StatusOr<std::optional<ScoreboardProposal>> SuggestScoreboard(
     spec.sha256 = kDigest;
     spec.target = path;
     spec.on_demand = true;
-    const auto verified = hm::assets::AssetManager::EnsureCacheAsset(spec, {}, cancelled);
+    const auto verified = preview_only ? hm::assets::AssetManager::VerifyCacheAsset(spec, cancelled)
+                                       : hm::assets::AssetManager::EnsureCacheAsset(spec, {}, cancelled);
     if (!verified.ok())
       return verified.status();
     path = verified->target;
@@ -56,7 +58,7 @@ absl::StatusOr<std::optional<ScoreboardProposal>> SuggestScoreboard(
   const bool has_cuda = false;
 #else
   int devices = 0;
-  const auto availability = cudaGetDeviceCount(&devices);
+  const auto availability = preview_only ? cudaErrorNoDevice : cudaGetDeviceCount(&devices);
   const auto providers = Ort::GetAvailableProviders();
   const bool has_cuda = availability == cudaSuccess && devices > 0 &&
       std::find(providers.begin(), providers.end(), "CUDAExecutionProvider") != providers.end();

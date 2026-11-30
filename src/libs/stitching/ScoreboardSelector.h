@@ -9,6 +9,10 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 
+namespace YAML {
+class Node;
+}
+
 namespace hm::stitching {
 
 struct ScoreboardPoint {
@@ -43,6 +47,8 @@ class ScoreboardSelector {
   static absl::StatusOr<bool> SameSingleSource(
       const std::filesystem::path& game_dir,
       const std::filesystem::path& reference_dir);
+
+  static std::optional<Polygon> ReadConfiguredSelection(const YAML::Node& config);
 
   static bool IsDisabled(const Polygon& polygon);
   static absl::StatusOr<Polygon> ValidateAndOrder(Polygon polygon, int image_width, int image_height);

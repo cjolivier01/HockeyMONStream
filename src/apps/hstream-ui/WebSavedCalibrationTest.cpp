@@ -1,8 +1,8 @@
 #include <opencv2/imgcodecs.hpp>
 #include <sys/stat.h>
 #include <QtCore/QCryptographicHash>
-#include <QtCore/QProcess>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QProcess>
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QGuiApplication>
 #include <fstream>
@@ -10,6 +10,7 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/StitchingReframe.h"
@@ -627,6 +628,32 @@ void fresh_controls_staging(const QString& binary) {
   }
 }
 
+std::string write_crop_evidence(const fs::path& game) {
+  auto config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+  const auto generation = value(stitch_artifact_generation_id_locked(game));
+  const auto output = value(stitched_output_generation_id(generation, 0.0, 64, 32));
+  auto rink = config["rink"];
+  rink["stitched_output_generation"] = output;
+  rink["mask_frame"]["manually_reviewed"] = true;
+  rink["ice_contours_mask_count"] = 1;
+  rink["scoreboard"]["perspective_polygon"] = YAML::Load("[[3, 3], [25, 3], [25, 18], [3, 18]]");
+  write(game / "_hockeymon/config.yaml", YAML::Dump(config));
+  expect(
+      cv::imwrite((game / "_hockeymon/rink_mask_0.png").string(), cv::Mat(32, 64, CV_8UC1, cv::Scalar(255))),
+      "Write the reviewed mask for the completed source generation");
+  return output;
+}
+
+void expect_crop_evidence(const fs::path& game, const YAML::Node& config, const std::string& output) {
+  const auto rink = config["rink"];
+  expect(
+      rink["stitched_output_generation"].as<std::string>("") == output &&
+          rink["mask_frame"]["manually_reviewed"].as<bool>(false) &&
+          rink["scoreboard"]["perspective_polygon"].size() == 4 &&
+          cv::countNonZero(cv::imread((game / "_hockeymon/rink_mask_0.png").string(), cv::IMREAD_GRAYSCALE)) == 64 * 32,
+      "Auto reframe staging must retain the previous generation's reviewed ice and scoreboard");
+}
+
 void controls_staging(const QString& binary, const fs::path& source) {
   const auto original = read(source / "_hockeymon/config.yaml");
   for (const char* kind :
@@ -635,6 +662,7 @@ void controls_staging(const QString& binary, const fs::path& source) {
         "budget",
         "camera",
         "view",
+        "auto-view",
         "time",
         "count",
         "hash",
@@ -665,9 +693,12 @@ void controls_staging(const QString& binary, const fs::path& source) {
       stitching["control_point_limit"] = 1600;
     if (name == "camera")
       stitching["camera_fov"] = QJsonObject{{"horizontal_fov", 105}, {"vertical_fov", 64}};
-    if (name == "view") {
+    if (name == "view" || name == "auto-view") {
       auto framing = stitching.value("projection_framing").toObject();
-      framing["crop"] = QJsonArray{0.1, 0.9, 0.1, 0.9};
+      if (name == "auto-view")
+        framing["auto_crop"] = true;
+      else
+        framing["crop"] = QJsonArray{0.1, 0.9, 0.1, 0.9};
       stitching["projection_framing"] = framing;
     }
     if (name == "time")
@@ -675,6 +706,7 @@ void controls_staging(const QString& binary, const fs::path& source) {
     if (name == "count")
       stitching["calibration_frame_count"] = 3;
     desired["stitching"] = stitching;
+    const std::string retained_output = name == "auto-view" ? write_crop_evidence(game) : std::string();
     if (name == "width-alias") {
       auto config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
       config["stitching"].remove("max_output_width");
@@ -785,7 +817,8 @@ void controls_staging(const QString& binary, const fs::path& source) {
     expect(
         value(read_stitch_projection_framing(stored)).rotation_degrees == std::array<double, 3>{0, -15, 3},
         "Ordinary controls staging must preserve accepted hidden leveling");
-    const bool unchanged = name == "unchanged" || name == "width-alias", reframe = name == "view";
+    const bool unchanged = name == "unchanged" || name == "width-alias";
+    const bool reframe = name == "view" || name == "auto-view";
     expect(
         result.value("pending").toBool() != unchanged && result.value("alignment_reused").toBool() == reframe,
         "Native controls staging confused unchanged, reframe and fresh solve");
@@ -803,8 +836,12 @@ void controls_staging(const QString& binary, const fs::path& source) {
         "Native cleanup lost or retained the wrong original frames");
     if (reframe) {
       auto launch = YAML::Clone(stored);
-      launch["hstream_ui"]["stitching_calibration"]["reframe"]["desired_view"]["projection_framing"]["crop"] =
-          YAML::Load("[0.1, 0.9, 0.1, 0.9]");
+      if (name == "auto-view") {
+        expect_crop_evidence(game, stored, retained_output);
+      } else {
+        launch["hstream_ui"]["stitching_calibration"]["reframe"]["desired_view"]["projection_framing"]["crop"] =
+            YAML::Load("[0.1, 0.9, 0.1, 0.9]");
+      }
       write(game / "_hockeymon/config.yaml", YAML::Dump(launch));
       auto artifact_lock = value(lock_canvas_constraint_artifacts(game));
       auto config_lock = value(GameConfigTransactionLock::Acquire(game));
@@ -1521,6 +1558,26 @@ int main(int argc, char** argv) {
       expect(reset.value("config_sha256").toString().size() == 64, "Reset receipt must bind the exact staged config");
       restart_pending_reset(argv[1], reset_root / "game", reset);
       invoke(argv[1], reset_root, "calibration-view-read", {{"kind", "leveling"}}, false);
+    }
+    {
+      QTemporaryDir reset_temporary;
+      const fs::path reset_root(reset_temporary.path().toStdString()), reset_game = reset_root / "game";
+      fs::copy(game, reset_game, fs::copy_options::recursive);
+      const auto output = write_crop_evidence(reset_game);
+      const QJsonObject defaults{
+          {"rink_config", "sharks-ice"},
+          {"projection_framing", QJsonObject{{"auto_crop", true}, {"rotation_degrees", QJsonArray{0, -15, 3}}}}};
+      const auto reset = invoke(
+          argv[1],
+          reset_root,
+          "calibration-view-reset",
+          {{"config", QJsonObject{{"stitching", optics}}},
+           {"defaults", QJsonObject{{"stitching", defaults}}},
+           {"source_changed", false},
+           {"settings_changed", true},
+           {"output_changed", false}});
+      expect(reset.value("alignment_reused").toBool() && reset.value("automatic").toBool(), "Reset stages Auto Crop");
+      expect_crop_evidence(reset_game, YAML::LoadFile((reset_game / "_hockeymon/config.yaml").string()), output);
     }
     {
       QTemporaryDir reset_temporary;

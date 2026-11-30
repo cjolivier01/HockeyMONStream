@@ -603,7 +603,7 @@ class HStreamWindow : public QMainWindow {
   bool applySavedControlConfig(
       YAML::Node& config,
       bool* invalidate_rink_masks,
-      int* invalidated_config_artifacts,
+      bool* invalidate_scoreboard,
       QString* published_playtracker_sidecar,
       int selected_max_output_width,
       const std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>& max_width_decision = std::nullopt);

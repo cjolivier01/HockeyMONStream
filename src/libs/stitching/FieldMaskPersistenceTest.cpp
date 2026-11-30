@@ -1484,6 +1484,11 @@ int main() {
     const std::string after{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
     ok &= expect(after == config_bytes, "invalid rink profiles must preserve the committed config generation");
   }
+  auto empty_primary = one_mask;
+  empty_primary.masks.insert(empty_primary.masks.begin(), cv::Mat::zeros(one_mask.masks.front().size(), CV_8UC1));
+  ok &= expect(
+      !hm::stitching::save_rink_profile(root.string(), empty_primary).ok(),
+      "A secondary detection cannot authorize an empty primary playback mask");
   hm::stitching::RinkProfile maximum_profile = one_mask;
   maximum_profile.masks.assign(hm::stitching::kMaximumRinkTransactionArtifacts - 1, one_mask.masks.front());
   status = hm::stitching::save_rink_profile(root.string(), maximum_profile);
@@ -1531,6 +1536,15 @@ int main() {
     std::ofstream(saved_state(timed) / "config.yaml") << config;
     std::ofstream(timed / "left.mp4") << "left";
     std::ofstream(timed / "right.mp4") << "right";
+    // The uncropped calibration review used a visibly different reference.
+    // Only its explicit brush overrides should follow a timed sample.
+    cv::Mat crop_review(24, 32, CV_8UC3, cv::Scalar(0, 0, 0));
+    crop_review.at<cv::Vec3b>(1, 1)[0] = 255;
+    crop_review.at<cv::Vec3b>(12, 16)[0] = 255;
+    crop_review.at<cv::Vec3b>(19, 27)[1] = 1;
+    ok &= expect(
+        cv::imwrite((saved_state(timed) / "panorama_crop_mask.png").string(), crop_review),
+        "write the retained crop review and recorded brush edit");
     auto lock = HuginProject::RecoverAndLock(timed);
     auto generation =
         lock.ok() ? HuginProject::GenerationId(timed, **lock) : absl::StatusOr<std::string>(lock.status());
@@ -1564,6 +1578,14 @@ int main() {
       if (!published.ok())
         std::cerr << published << '\n';
       ok &= expect(published.ok(), "timed mask publication adopts the retained input");
+      const auto sampled_mask = cv::imread((saved_state(timed) / "rink_mask_0.png").string(), cv::IMREAD_GRAYSCALE);
+      const auto sampled_frame = YAML::LoadFile((saved_state(timed) / "config.yaml").string())["rink"]["mask_frame"];
+      ok &= expect(
+          !sampled_mask.empty() && sampled_mask.at<uint8_t>(1, 1) == 0 && sampled_mask.at<uint8_t>(12, 16) == 255 &&
+              sampled_mask.at<uint8_t>(19, 27) == 0 &&
+              sampled_frame["recording_time_ns"].as<uint64_t>() == *description.frame.recording_time_ns &&
+              !sampled_frame["manually_reviewed"].as<bool>(false),
+          "timed inference must use the selected frame, replay brush edits, and keep its provenance");
       ::setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
       auto review = [&](std::string reply, bool saved, cv::Mat* preview = nullptr) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
@@ -1598,6 +1620,11 @@ int main() {
       ok &= expect(
           review("1 0 0\n5 26 23 31 23\n", true) && corners() == std::make_pair<uint8_t, uint8_t>(255, 255),
           "saved Program review adds a dot and a wide stroke to the original mask");
+      const auto brush_path = saved_state(timed) / kRinkMaskPaintArtifact;
+      const auto saved_strokes = cv::imread(brush_path.string(), cv::IMREAD_GRAYSCALE);
+      ok &= expect(
+          !saved_strokes.empty() && saved_strokes.at<uint8_t>(0, 0) == 2 && saved_strokes.at<uint8_t>(12, 12) == 0,
+          "The saved playback review must retain its exact stroke overrides independently of detected ice");
       ok &= expect(
           is_field_mask_configured_for_stitching_config(timed.string(), 0, 0.0) &&
               review_saved_field_mask(timed.string(), {}, [] { return true; }).ok(),
@@ -1630,6 +1657,8 @@ int main() {
       ok &= expect(
           review("keep\n", false) && corners() == std::make_pair<uint8_t, uint8_t>(0, 0),
           "keeping a new detection publishes only the detected ice");
+      ok &=
+          expect(!fs::exists(brush_path), "Publishing a fresh profile without strokes retires its old brush artifact");
       const auto config_path = saved_state(timed) / "config.yaml";
       const auto original = YAML::LoadFile(config_path.string());
       const auto centroid = original["rink"]["ice_contours_mask_centroid"].as<std::vector<double>>();
@@ -1853,6 +1882,15 @@ int main() {
       ok &= expect(
           !LoadRinkMaskInputForConfig(timed, adopted, *generation, description.hugin_fingerprint, 32, 24).ok(),
           "changed frame selection cannot reuse selected-frame evidence");
+      adopted["stitching"]["rink_mask_frame_time"] = "auto";
+      std::ofstream(config_path) << adopted;
+      auto automatic = create_field_mask(timed.string(), writer, *output);
+      const auto automatic_mask = cv::imread((saved_state(timed) / "rink_mask_0.png").string(), cv::IMREAD_GRAYSCALE);
+      ok &= expect(
+          automatic.ok() && !automatic_mask.empty() && automatic_mask.at<uint8_t>(1, 1) == 0 &&
+              automatic_mask.at<uint8_t>(12, 16) == 255 && automatic_mask.at<uint8_t>(12, 17) == 255 &&
+              automatic_mask.at<uint8_t>(19, 27) == 0,
+          "automatic playback inference preserves the primary mask instead of using crop-only ice");
       ::unsetenv("HM_TEST_RINK_FORCE_PROFILE");
     }
   }
