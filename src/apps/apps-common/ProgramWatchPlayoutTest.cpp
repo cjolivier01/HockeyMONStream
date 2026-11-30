@@ -2,6 +2,7 @@
 
 #include <gst/app/gstappsrc.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -92,7 +93,12 @@ bool exercise(bool slow) {
   const guint frames = slow ? 40 : 245;
   for (guint i = 0; i < frames; ++i) {
     ok &= push(v, i, i % 5 == 0, frames);
-    ok &= push(a, i, true, frames);
+    // Audio demux can run ahead of the video pipeline. A decoded AAC burst
+    // must not evict Opus packets belonging to the pictures being shown.
+    const guint burst = slow ? 1 : 30;
+    if (i % burst == 0)
+      for (guint j = i; j < std::min(frames, i + burst); ++j)
+        ok &= push(a, j, true, frames);
     // Exercise a fast export, a genuine processing stall and slow processing.
     if (i == 200)
       std::this_thread::sleep_for(std::chrono::milliseconds(350));
@@ -129,7 +135,8 @@ bool exercise(bool slow) {
   if (slow)
     return ok && shared >= 30 && !video.order.empty() && video.order.back() >= frames - 3 &&
         video.by_source.at(video.order.back()) > kFrame * frames;
-  return ok && shared >= 50 && jumps > 0 && video.order.size() >= 80 && video.order.back() >= 240;
+  return ok && shared * 100 >= video.order.size() * 90 && jumps > 0 && video.order.size() >= 80 &&
+      video.order.back() >= 240;
 }
 } // namespace
 

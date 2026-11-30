@@ -26,6 +26,10 @@ struct Playout {
 
   GstClockTime Video(GstClockTime source, GstClockTime duration, GstClockTime now, bool key, bool* discontinuity) {
     std::lock_guard lock(mutex);
+    // Audio can retire skipped source time as soon as video passes it.
+    // Waiting for the next admitted keyframe would fill the audio ingress.
+    observed_end = std::max(observed_end, source + duration);
+    changed.notify_all();
     while (pieces.size() > 1 &&
            pieces.front().presentation + (pieces.front().end - pieces.front().begin) + window < now)
       pieces.pop_front();
@@ -41,7 +45,6 @@ struct Playout {
           skipping = true;
         } else if (due + lead >= now) {
           pieces.back().end = std::max(last.end, source + duration);
-          changed.notify_all();
           return due;
         }
       }
@@ -61,15 +64,12 @@ struct Playout {
       pieces.pop_front();
     *discontinuity = skipping || pieces.size() == 1;
     skipping = false;
-    changed.notify_all();
     return due;
   }
 
   GstClockTime Audio(GstClockTime source, GstClockTime duration, const std::atomic<bool>& interrupted) {
     std::unique_lock lock(mutex);
-    const auto known = [&] {
-      return ended || interrupted.load() || flushing || (!pieces.empty() && source + duration <= pieces.back().end);
-    };
+    const auto known = [&] { return ended || interrupted.load() || flushing || source + duration <= observed_end; };
     if (!changed.wait_for(lock, std::chrono::nanoseconds(window), known) || interrupted.load() || flushing)
       return GST_CLOCK_TIME_NONE;
     for (auto i = pieces.rbegin(); i != pieces.rend(); ++i) {
@@ -83,6 +83,7 @@ struct Playout {
   }
 
   GstClockTime frame, window;
+  GstClockTime observed_end = 0;
   guint capacity;
   std::mutex mutex;
   std::condition_variable changed;
@@ -129,6 +130,7 @@ GstPadProbeReturn map_buffer(GstPad*, GstPadProbeInfo* info, gpointer data) {
         plan.flushing = track.interrupted.load();
         if (type != GST_EVENT_EOS) {
           plan.pieces.clear();
+          plan.observed_end = 0;
           plan.skipping = true;
         }
       }
@@ -189,24 +191,14 @@ bool link_track(
   if (!clock)
     return false;
   gst_bin_add(GST_BIN(bin), clock);
-  // Source PTS may advance at several times wall rate. The private queues
-  // absorb the admitted lead. Keep every accepted H.264 reference picture.
-  // Backpressure from this queue ends at the leaky raw preview ingress, so
-  // any frames shed under transport pressure are dropped before encoding.
-  g_object_set(
-      queue,
-      "leaky",
-      video ? 0 : 2,
-      "max-size-time",
-      2 * plan->window,
-      "max-size-buffers",
-      0u,
-      "flush-on-eos",
-      TRUE,
-      nullptr);
+  // Queue only admitted media, already in viewer time. A queue of unfiltered
+  // Opus packets can discard audio for admitted pictures while clocksync
+  // waits for their playout. Each branch has its own leaky upstream ingress
+  // to isolate the archive from transport backpressure.
+  g_object_set(queue, "max-size-time", 2 * plan->window, "max-size-buffers", 0u, "flush-on-eos", TRUE, nullptr);
   auto* track = new Track{plan, queue, video, {}};
   gst_segment_init(&track->segment, GST_FORMAT_UNDEFINED);
-  auto* pad = gst_element_get_static_pad(queue, video ? "sink" : "src");
+  auto* pad = gst_element_get_static_pad(queue, "sink");
   gst_pad_add_probe(
       pad,
       static_cast<GstPadProbeType>(
