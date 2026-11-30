@@ -11,6 +11,16 @@ cc_library(
     }),
 )
 
+# CUDA's vector types for host code on either backend. A library of its own, so that a header
+# which needs them does not make every kernel that includes Runtime.h compile again.
+cc_library(
+    name = "vector_types",
+    hdrs = ["VectorTypes.h"],
+    include_prefix = "hstream/src/libs/gpu",
+    visibility = ["//visibility:public"],
+    deps = [":runtime"],
+)
+
 # Startup selection of the private VA and MIGraphX builds. CPU-only, and built
 # for every backend so the launch contract is tested wherever GStreamer is.
 cc_library(
@@ -66,6 +76,7 @@ test_suite(
         "//src/libs/draw_display:analytics_overlay_test",
         "//src/libs/draw_display:alpha_mask_overlay_test",
         "//src/libs/highlights:texture_blend_test",
+        "//src/libs/scoreboard:scoreboard_alpha_kernel_test",
         "//src/libs/player_analytics/runtime:pose_gpu_test",
         "//src/libs/player_analytics/runtime:team_gpu_test",
         "@hm-cupano//src/cuda:cudaBlend_test",

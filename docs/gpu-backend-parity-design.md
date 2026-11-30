@@ -778,10 +778,14 @@ qualified before it replaces the old.
 ### 5. Kernels
 
 - Move four CUDA-only kernels to `gpu_library`: `cudaHighBitStitch`,
-  `cudaPlayCropper`, `ScoreboardCuda`, `cudaDrawText`. `gpu_library` gains the
-  `copts` and `hdrs` they set. An earlier draft also gave its HIP objects a
-  dependency file, to hold a kernel to the files its target declares. The
-  kernels are compiled in the sandbox for that instead; [Per-PR
+  `cudaPlayCropper`, `ScoreboardCuda`, `cudaDrawText`. `ScoreboardCuda` is
+  moved, and needed nothing new of `gpu_library`: its header became a header
+  library among its dependencies, as the other shared kernels have, and the
+  one option it set, position-independent code from the host compiler,
+  changed nothing in what nvcc made. `gpu_library` gains `copts` and `hdrs`
+  only if one of the other three needs them. An earlier draft also gave its
+  HIP objects a dependency file, to hold a kernel to the files its target
+  declares. The kernels are compiled in the sandbox for that instead; [Per-PR
   gates](#per-pr-gates) says why.
 - `PreviewTexture.cu` stays NVIDIA-only. Its input is a surface object from
   `cudaGraphicsGLRegisterImage`, which the AMD stack rejects. AMD preview does
@@ -1031,7 +1035,7 @@ ripper's sysroot directory is empty.
 | Tooling and documents: a script, the reference harness, the audit | The script's own test on the three hosts where it has one. NVIDIA deliverables hash-equal to base |
 | Structural configuration | The harness or application that reads the file loads it and runs its test, on each backend that reads it. A file NVIDIA reads is byte-equal to the base's, or the PR takes the plugin gate. Once a package exists for the backend, which for AMD is milestone 8, the packaging gate as well |
 | Packaging | The package builds for each backend it changes, and the staged tree of a backend that is not meant to change equals the base's. From the installed package: version, a short run, a managed run that publishes. The scan for tagged files on the AMD package |
-| Portable kernel | Equal device payload from nvcc, base against head: the whole fat binary section, which here is three native images and one PTX. Both kernel suites pass |
+| Portable kernel | Equal object from nvcc, base against head, with nvcc keeping its intermediate files in both builds, and with the object its device payload: the whole fat binary section, which is three native images and one PTX on x86 and one PTX on the Jetson. Both kernel suites pass |
 | Plugin or application | CUDA suite, both NVIDIA memory profiles, the NVIDIA budget, the session comparison where orchestration moved, the AMD suites (the ROCm test set, `make test-amd-kernels`, `-video`, `-inference`, `-tracking`, `-driver-interop`), AMD end-to-end, Jetson cross-build, and a Jetson hardware run where a Jetson path is touched or shared code runs there |
 
 "The ROCm test set" is `make test-rocm`, which is `bazel test --config=rocm
@@ -1057,6 +1061,25 @@ dependency file to check against what the kernel targets declare. A HIP
 compilation is a pass for the device and a pass for the host, and the file it
 leaves is the host pass's, so a header included for the device alone would
 have passed.
+
+The gate for a portable kernel has nvcc keep its intermediate files because
+nvcc, as these rules run it, does not make the same object twice. It names the
+temporary file of its host pass after its own process, and the name stays in
+the object's symbols and in whatever is linked from it, whose build ID then
+differs too. Told to keep its intermediate files, nvcc names them after the
+source instead, and the same kernel then compiles to the same object. Two
+rules ask for that, with `-keep`: the play cropper's and the one for drawn
+text. No other does yet. So the comparison gives the option to both builds,
+with `--@rules_cuda//cuda:copts=-keep`, and is then of whole files by SHA-256
+like any other. The first kernel moved showed both. Without the option its
+object differs from one compilation to the next; it holds the same fat binary
+section each time, and the same as with the option, and after `strip
+--strip-unneeded` it is the same file each time, and the same as with the
+option. With the option the kernel came out the same two objects under its
+new rule, and the plugin that links them the same file. The comparison is of
+the optimised build on both hosts, which is how the Jetson's package is built
+too. An unoptimised kernel carries line information, and with it the path its
+source had in Bazel's sandbox, which is numbered anew for every action.
 
 "AMD end-to-end" is the legacy CLI's `amd_program_lifecycle_test` until
 cutover, on every PR. From milestone 5 the streaming graph adds a test of its
@@ -1207,8 +1230,9 @@ cutover.
    patched sources, which now carry the manifest's notice.
 3. **Portable foundations.** The libraries plugins sit on lose their fences,
    bottom-up, and their tests run on AMD; `gst_cc_plugin`'s portable mode; the
-   four kernels, the conversion kernels and the NPP equivalents; the HIP
-   kernel compilations in the sandbox, which is done.
+   four kernels, of which the scoreboard's is moved; the conversion kernels
+   and the NPP equivalents; the HIP kernel compilations in the sandbox, which
+   is done.
 4. **AMD edge elements,** each with its conformance suite: the import facility
    first, with `hmrinkmap` and the scoreboard camera moved onto it; then the
    converter's two modes, the HIP to VA conversion, the sink bridge, and the
