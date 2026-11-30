@@ -179,21 +179,24 @@ cc_library(
 
 cc_library(
   name = "status",
-  tags = ["nvidia-only"],
-  target_compatible_with = NVIDIA_ONLY,
   srcs = [],
   hdrs = ["Status.h",],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
-  deps = cuda_dependencies("status", [
+  # On NVIDIA the GPU runtime's names come with the libraries below, as they
+  # did. A ROCm build takes its own, with the define the header asks for.
+  deps = [
     ":status_macros",
-    "@deepstream//:deepstream_lib",
+    "//src/libs/dsbase:deepstream",
     "@hm//hockeymon/csrc/play_tracker",
     "@hm-cupano//src/cuda:cuda_status",
     "@jetson-utils//image:image_format",
     "@com_google_absl//absl/status:status",
     "@com_google_absl//absl/status:statusor",
-  ])
+  ] + select({
+    "//:use_hip": ["//src/libs/gpu:runtime"],
+    "//conditions:default": [],
+  }),
 )
 
 cc_test(
@@ -477,20 +480,31 @@ cc_library(
 
 cc_library(
     name = "surface",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["Surface.cpp"],
     hdrs = ["Surface.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = cuda_dependencies("surface", [
+    deps = [
         ":status",
-        "@deepstream//:deepstream_lib",
+        "//src/libs/dsbase:deepstream",
         "@glib",
         "@hm//hockeymon/csrc/play_tracker",
         "@hm-cupano//src/cuda:cuda_status",
         "@jetson-utils//image:image_format",
-    ]),
+    ],
+)
+
+# The surface's view and the list, on either backend. It needs a GPU for the
+# memory a list owns.
+cc_test(
+    name = "surface_test",
+    srcs = ["SurfaceTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [
+        ":surface",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu:runtime",
+    ],
 )
 
 cc_test(

@@ -1,6 +1,14 @@
 #pragma once
 
 /* clang-format off */
+// NVIDIA's build takes CUDA's EGL interop and the GL and X11 headers here, in
+// this order, and then takes back the name X11 gives to `Status`. A ROCm
+// build has none of them to order. It takes the runtime header of
+// jetson-utils first instead, before any other library's. That header gives
+// CUDA's names for memory as functions, which do not compile once another
+// runtime header has made the same names macros; and it takes back the host
+// definitions of HIP that GLib's headers do not compile after.
+#if !defined(HSTREAM_USE_HIP)
 #include <cuda_egl_interop.h>
 #include <GL/glew.h>
 #include <GL/glx.h>
@@ -8,6 +16,9 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #undef Status
+#else
+#include "cudaUtility.h"
+#endif
 
 /* clang-format on */
 

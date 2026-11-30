@@ -1248,9 +1248,10 @@ cutover.
    stayed hash-equal through it, except for the first line of the five
    patched sources, which now carry the manifest's notice.
 3. **Portable foundations.** The libraries plugins sit on lose their fences,
-   bottom-up, and their tests run on AMD; `gst_cc_plugin`'s portable mode; the
-   four kernels, of which three are moved; the conversion kernels and the
-   NPP equivalents, which are written; the HIP kernel compilations in the
+   bottom-up, and their tests run on AMD: `common:status` and
+   `common:surface` have lost theirs; `gst_cc_plugin`'s portable mode; the
+   four kernels, of which three are moved; the conversion kernels and the NPP
+   equivalents, which are written; the HIP kernel compilations in the
    sandbox, which is done.
 4. **AMD edge elements,** each with its conformance suite: the import facility
    first, with `hmrinkmap` and the scoreboard camera moved onto it; then the

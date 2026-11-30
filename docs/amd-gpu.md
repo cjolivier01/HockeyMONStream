@@ -92,9 +92,11 @@ that host; local execution aliases VA headers to `/usr/include` and breaks GCC's
 `include_next` resolution.
 
 The shared reframe Auto-playlist regression passes with ROCm on `ripper`,
-including deferred discovery and legacy recovery. Full CLI/orientation builds
-in this checkout hit the existing CUDA/HIP header conflict in
-`src/libs/common/Surface.cpp`; this check does not qualify an AMD reframe run.
+including deferred discovery and legacy recovery. When it was run, full
+CLI/orientation builds hit a CUDA/HIP header conflict in
+`src/libs/common/Surface.cpp`. That source builds for ROCm now, and the
+reframe run has not been tried again: this check does not qualify an AMD
+reframe run.
 
 ## Implemented paths
 
@@ -166,12 +168,25 @@ has, places the samples of a resize otherwise, and there the test compares
 the back-warp alone. Nothing calls it yet: NVIDIA keeps NPP, and the plugins
 that call NPP are not built for AMD.
 
-A host source cannot include both `Runtime.h` and the CUDA headers of
-`jetson-utils` in a ROCm build. The compatibility header of `jetson-utils`
-defines `cudaMalloc`, `cudaFree` and their like as functions, and `Runtime.h`
-defines the same names as macros. That is why the portable test does without
-`jetson-utils`, and it stands in the way of compiling `scoreboard` and
-`draw_display` for AMD, which use both.
+Under ROCm three headers give CUDA's names to a host source: `Runtime.h`, the
+runtime header of `hm-cupano` and the compatibility header of `jetson-utils`.
+The first two define `cudaMalloc`, `cudaFree` and their like as macros. The
+third defines them as functions, which does not compile once a macro of the
+same name exists. So a host source that takes the CUDA headers of
+`jetson-utils` takes them before the other two. The header of `jetson-utils`
+also takes back the host definitions of HIP that GLib's headers do not
+compile after, which the header of `hm-cupano` leaves. Changing the header of
+`jetson-utils` so that the order did not matter would make NVIDIA's build
+compile hm-cupano's kernels again, since they list that header among their
+inputs, and nvcc does not make six of them the same twice.
+
+`//src/libs/common:status` and `//src/libs/common:surface` build for both
+backends that way. Under ROCm `Status.h` takes the header of `jetson-utils`
+first, and leaves out the GL, EGL and X11 headers that NVIDIA's build orders
+there. `surface_test` runs on either backend. `scoreboard` and `draw_display`
+are still NVIDIA's alone: the first depends on `common:utils`, the second on
+the text kernel, which has not moved, and `Scoreboard.h` takes a header of
+`hm-cupano` before `Surface.h`, which is the order that does not compile.
 
 The configuration also enables the existing HIP implementations in the pinned
 `hm-cupano` and `jetson-utils` dependencies. Both use the discovered ROCm SDK.
