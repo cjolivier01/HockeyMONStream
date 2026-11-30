@@ -145,6 +145,14 @@ AMD Program path converts with `gpu/ConvertImage` and renders with
 `play_cropper_kernel_test` run the sources of NVIDIA's two tests on either
 backend.
 
+`src/libs/gpu/ColorConvert.*` converts between 4:2:0 and packed RGB on both
+backends: NV12 and P010 to RGBA and RGB10A2, and back. The matrix and range
+come in the descriptors the other kernels take; the chroma siting is given
+for each direction. Nothing calls it yet. It is for the converter the design
+places at the decode position and for the conversion at sinks, and it does
+not resize. `color_convert_test` holds both directions to a reference within
+one code, on either backend.
+
 A host source cannot include both `Runtime.h` and the CUDA headers of
 `jetson-utils` in a ROCm build. The compatibility header of `jetson-utils`
 defines `cudaMalloc`, `cudaFree` and their like as functions, and `Runtime.h`

@@ -784,7 +784,18 @@ qualified before it replaces the old.
   `cudaGraphicsGLRegisterImage`, which the AMD stack rejects. AMD preview does
   not use it.
 - New conversion kernels: NV12 and P010 to RGBA and RGB10A2 and back, with
-  matrix, range and chroma siting from caps.
+  matrix, range and chroma siting from caps. They are written, in
+  `gpu/ColorConvert`, for both backends. The matrix and range come in the
+  descriptors the other kernels take, and the siting says for each direction
+  whether a chroma sample sits on the first of its two luma samples or
+  half-way between them. To RGB, a pixel takes chroma from the two samples
+  around its place in each direction, by its distance from each. To 4:2:0, a
+  chroma sample takes the pixels around its place: two alike where it sits
+  between them, and three weighted 1, 2, 1 where it sits on one. They do not
+  resize: the conversion at sinks that scales as it converts is milestone 4's.
+  `color_convert_test` holds them to a reference worked from the standards'
+  definitions, within one code, for three matrices, both ranges, the four
+  sitings and every pair of formats, and to results worked out by hand.
 - NPP has no AMD equivalent. NVIDIA keeps NPP. AMD gets resize and affine
   back-warp with the same sampling rules; the back-warp already exists portably
   in `cudaHighBitStitch.cu`.
@@ -1221,8 +1232,8 @@ cutover.
    patched sources, which now carry the manifest's notice.
 3. **Portable foundations.** The libraries plugins sit on lose their fences,
    bottom-up, and their tests run on AMD; `gst_cc_plugin`'s portable mode; the
-   four kernels, of which three are moved; the conversion kernels
-   and the NPP equivalents; the HIP kernel compilations in the sandbox, which
+   four kernels, of which three are moved; the conversion kernels, which are
+   written, and the NPP equivalents; the HIP kernel compilations in the sandbox, which
    is done.
 4. **AMD edge elements,** each with its conformance suite: the import facility
    first, with `hmrinkmap` and the scoreboard camera moved onto it; then the
