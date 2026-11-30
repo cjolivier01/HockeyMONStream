@@ -301,22 +301,18 @@ cc_test(
 
 cc_library(
     name = "decoded_frame_sequence_meta",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["DecodedFrameSequenceMeta.cpp"],
     hdrs = ["DecodedFrameSequenceMeta.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
-        "@deepstream//:deepstream_lib",
+        "//src/libs/dsbase:deepstream",
         "@gstreamer",
     ],
 )
 
 cc_library(
     name = "stitching_frame_pair_meta",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["StitchingFramePairMeta.cpp"],
     hdrs = ["StitchingFramePairMeta.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -326,8 +322,6 @@ cc_library(
 
 cc_test(
     name = "stitching_frame_pair_meta_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["StitchingFramePairMetaTest.cpp"],
     data = [
         ":stitching_frame_pair_meta_dso_a.so",
@@ -339,8 +333,6 @@ cc_test(
 
 cc_binary(
     name = "stitching_frame_pair_meta_dso_a.so",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["StitchingFramePairMetaDsoTestLibrary.cpp"],
     linkshared = True,
     deps = [":stitching_frame_pair_meta"],
@@ -348,8 +340,6 @@ cc_binary(
 
 cc_binary(
     name = "stitching_frame_pair_meta_dso_b.so",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["StitchingFramePairMetaDsoTestLibrary.cpp"],
     linkshared = True,
     deps = [":stitching_frame_pair_meta"],
@@ -357,52 +347,40 @@ cc_binary(
 
 cc_library(
     name = "detection_snapshot_meta",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["DetectionSnapshotMeta.cpp"],
     hdrs = ["DetectionSnapshotMeta.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
-        "@deepstream//:deepstream_lib",
+        "//src/libs/dsbase:deepstream",
         "@glib",
     ],
 )
 
 cc_test(
     name = "detection_snapshot_meta_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["DetectionSnapshotMetaTest.cpp"],
     deps = [
         ":detection_snapshot_meta",
-        "@deepstream//:deepstream_lib",
+        "//src/libs/dsbase:deepstream",
     ],
 )
 
 cc_library(
     name = "preview_overlay_meta",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewOverlayMeta.cpp"],
     hdrs = ["PreviewOverlayMeta.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
         "//src/libs/common:person_roles",
-        # The header includes <nvdsmeta.h>, and deepstream_lib carries only
-        # linker inputs. Without this, consumers only compile when some other
-        # dependency happens to supply the include path.
-        "@deepstream//:deepstream_includes",
-        "@deepstream//:deepstream_lib",
+        "//src/libs/dsbase:deepstream",
         "@glib",
     ],
 )
 
 cc_test(
     name = "preview_overlay_meta_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewOverlayMetaTest.cpp"],
     deps = [
         ":preview_overlay_meta",
@@ -439,8 +417,6 @@ cc_test(
 
 cc_test(
     name = "decoded_frame_sequence_meta_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["DecodedFrameSequenceMetaTest.cpp"],
     deps = [
         ":decoded_frame_sequence_meta",
@@ -450,8 +426,6 @@ cc_test(
 
 cc_test(
     name = "decoded_frame_sequence_meta_validation_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["DecodedFrameSequenceMetaValidationTest.cpp"],
     deps = [
         ":decoded_frame_sequence_meta",
@@ -461,8 +435,6 @@ cc_test(
 
 cc_binary(
     name = "decoded_frame_sequence_meta_dso_a.so",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["DecodedFrameSequenceMetaDsoTestLibrary.cpp"],
     linkshared = True,
     deps = [
@@ -473,8 +445,6 @@ cc_binary(
 
 cc_binary(
     name = "decoded_frame_sequence_meta_dso_b.so",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["DecodedFrameSequenceMetaDsoTestLibrary.cpp"],
     linkshared = True,
     deps = [
@@ -485,8 +455,6 @@ cc_binary(
 
 cc_test(
     name = "decoded_frame_sequence_meta_dso_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["DecodedFrameSequenceMetaDsoTest.cpp"],
     data = [
         ":decoded_frame_sequence_meta_dso_a.so",
@@ -614,8 +582,6 @@ cc_test(
 
 cc_library(
     name = "track_color_meta",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["TrackColorMeta.cpp"],
     hdrs = ["TrackColorMeta.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -626,15 +592,13 @@ cc_library(
         "//src/libs/player_analytics:track_colors",
         "//src/libs/player_analytics:frame_meta",
         "//src/libs/stitching:stitched_output_generation_meta",
-        "@deepstream//:deepstream_lib",
+        "//src/libs/dsbase:deepstream",
         "@gstreamer",
     ],
 )
 
 cc_test(
     name = "track_color_meta_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["TrackColorMetaTest.cpp"],
     deps = [":track_color_meta"],
 )

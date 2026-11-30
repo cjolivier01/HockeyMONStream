@@ -586,8 +586,6 @@ py_test(
 # CPU metadata preparation shared by native desktop and encoded previews.
 cc_library(
     name = "preview_overlay_scene_data",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewOverlaySceneData.cpp"],
     hdrs = ["PreviewOverlayScene.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -688,8 +686,6 @@ cc_test(
 
 cc_library(
     name = "preview_capture_receipt",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewCaptureReceipt.cpp"],
     hdrs = ["PreviewCaptureReceipt.h"],
     copts = ["-std=c++17"],
@@ -698,7 +694,7 @@ cc_library(
     deps = [
         "//src/libs/common:preview_overlay_meta",
         "//src/libs/common:stitching_frame_pair_meta",
-        "@deepstream//:deepstream_lib",
+        "//src/libs/dsbase:deepstream",
         "@gstreamer",
         "@json_glib",
     ],
@@ -706,8 +702,6 @@ cc_library(
 
 cc_test(
     name = "preview_capture_receipt_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewCaptureReceiptTest.cpp"],
     copts = ["-std=c++17"],
     deps = [

@@ -96,19 +96,15 @@ cc_binary(
 
 cc_library(
     name = "frame_meta",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["FrameMeta.cpp"],
     hdrs = ["FrameMeta.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = [":types", ":track_colors", "@deepstream//:deepstream_lib", "@glib"],
+    deps = [":types", ":track_colors", "//src/libs/dsbase:deepstream", "@glib"],
 )
 
 cc_binary(
     name = "frame_meta_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["FrameMetaTest.cpp"],
     deps = [":frame_meta"],
 )
