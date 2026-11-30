@@ -1054,23 +1054,35 @@ absl::Status normalize_enblend_mask(
       sample_format != SAMPLEFORMAT_UINT)
     return absl::FailedPreconditionError("Enblend mask must be an unsigned 8-bit grayscale TIFF");
   const double x = std::round(placement->x), y = std::round(placement->y);
+  // The runtime truncates the floating-point union of the mapping rectangles.
+  // Nona's TIFF rationals can put an integer position just below that integer
+  // (9801/150 inches at 150 dpi becomes 9800.9990234375 pixels). Enblend rounds
+  // the position, so its mask can extend one pixel beyond the runtime canvas.
+  // Clip only that right/bottom edge; never resize or shift the retained seam.
   if (x < 0 || y < 0 || std::abs(x - placement->x) > 0.0625 || std::abs(y - placement->y) > 0.0625 ||
-      x + placement->width > canvas_width || y + placement->height > canvas_height)
-    return absl::FailedPreconditionError("Enblend TIFF mask crop lies outside its mapping canvas");
+      x >= canvas_width || y >= canvas_height || x + placement->width > canvas_width + 1 ||
+      y + placement->height > canvas_height + 1)
+    return absl::FailedPreconditionError(
+        "Enblend TIFF mask crop lies outside its mapping canvas: crop=" + std::to_string(placement->width) + "x" +
+        std::to_string(placement->height) + "+" + std::to_string(placement->x) + "+" + std::to_string(placement->y) +
+        " canvas=" + std::to_string(canvas_width) + "x" + std::to_string(canvas_height));
   cv::Mat mask;
   HM_ASSIGN_OR_RETURN(mask, decode_bounded_image(mask_path, cv::IMREAD_UNCHANGED, kMaximumParserPngBytes));
   HM_RETURN_IF_ERROR(verify_opened_tiff(**opened, mask_path));
   if (mask.empty() || mask.type() != CV_8UC1 || mask.cols != placement->width || mask.rows != placement->height)
     return absl::FailedPreconditionError("Enblend TIFF mask pixels do not match its bounded header");
   try {
+    const int left = static_cast<int>(x), top = static_cast<int>(y);
+    const cv::Mat retained =
+        mask(cv::Rect(0, 0, std::min(mask.cols, canvas_width - left), std::min(mask.rows, canvas_height - top)));
     cv::Mat normalized;
     cv::copyMakeBorder(
-        mask,
+        retained,
         normalized,
-        static_cast<int>(y),
-        canvas_height - static_cast<int>(y) - mask.rows,
-        static_cast<int>(x),
-        canvas_width - static_cast<int>(x) - mask.cols,
+        top,
+        canvas_height - top - retained.rows,
+        left,
+        canvas_width - left - retained.cols,
         cv::BORDER_REPLICATE);
     return publish_normalized_seam(seam_path, normalized, canvas_width, canvas_height, mask_path);
   } catch (const cv::Exception& exception) {

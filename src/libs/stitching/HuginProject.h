@@ -211,7 +211,8 @@ class HuginProject {
   static absl::Status NormalizeNonaCoordinateMaps(const std::filesystem::path& staging_directory);
 
   // Convert enblend's explicitly positioned grayscale TIFF mask into the
-  // canonical PNG canvas, preserving mask pixels and extending only its border.
+  // canonical PNG canvas. Preserve retained pixels, extend cropped borders,
+  // and clip at most one excess right/bottom pixel from TIFF placement rounding.
   static absl::Status NormalizeEnblendMask(
       const std::filesystem::path& mask_path,
       const std::filesystem::path& seam_path,
