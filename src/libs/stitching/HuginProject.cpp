@@ -1300,7 +1300,8 @@ absl::Status validate_remaps(
     int index,
     const TiffPlacement& placement,
     const std::pair<int, int>& source_size,
-    const std::optional<size_t>& maximum_dimension) {
+    const std::optional<size_t>& maximum_dimension,
+    bool content_crop) {
   const std::string prefix = "mapping_" + std::string(index == 0 ? "0000" : "0001");
   const fs::path x_path = directory / (prefix + "_x.tif");
   const fs::path y_path = directory / (prefix + "_y.tif");
@@ -1363,6 +1364,10 @@ absl::Status validate_remaps(
   HM_RETURN_IF_ERROR(verify_opened_tiff(**x, x_path));
   HM_RETURN_IF_ERROR(verify_opened_tiff(**y, y_path));
   if (valid_count == 0 && is_empty_crop_remap(directory / (prefix + ".tif")))
+    return absl::OkStatus();
+  // A crop can retain only the camera's edge. All pairs still have to be
+  // mapped consistently and within the source, even for a narrow strip.
+  if (content_crop && valid_count > 0 && (maximum_x > minimum_x || maximum_y > minimum_y || valid_count == 1))
     return absl::OkStatus();
   const size_t pixel_count = static_cast<size_t>(placement.width) * static_cast<size_t>(placement.height);
   const size_t minimum_valid = std::max<size_t>(16, pixel_count / 1000);
@@ -1456,7 +1461,8 @@ absl::StatusOr<std::pair<int, int>> measure_staged_remap_canvas(
 absl::Status validate_staged_artifacts(
     const fs::path& directory,
     const std::optional<size_t>& maximum_dimension,
-    const std::optional<size_t>& max_output_width) {
+    const std::optional<size_t>& max_output_width,
+    bool content_crop) {
   for (const std::string& artifact : required_stitch_artifact_names()) {
     auto status = validate_nonempty_file(directory / artifact);
     if (!status.ok())
@@ -1497,10 +1503,10 @@ absl::Status validate_staged_artifacts(
     return first_source_size.status();
   if (!second_source_size.ok())
     return second_source_size.status();
-  status = validate_remaps(directory, 0, first, *first_source_size, maximum_dimension);
+  status = validate_remaps(directory, 0, first, *first_source_size, maximum_dimension, content_crop);
   if (!status.ok())
     return status;
-  status = validate_remaps(directory, 1, second, *second_source_size, maximum_dimension);
+  status = validate_remaps(directory, 1, second, *second_source_size, maximum_dimension, content_crop);
   if (!status.ok())
     return status;
   // Nona emits cropped remaps, so their decoded ControlMasks canvas is not
@@ -3433,15 +3439,16 @@ absl::Status render_staged_project(
   }
 
   std::optional<int> sole_camera;
+  std::optional<cv::Rect> crop;
+  const bool content_crop = options.mapping_backend == MappingBackend::kNona && effective_projection_framing.auto_crop;
   if (options.mapping_backend == MappingBackend::kNona) {
-    if (effective_projection_framing.auto_crop)
+    if (content_crop)
       HM_RETURN_IF_ERROR(apply_panorama_content_crop(staging, options));
     auto nona = executable("HM_NONA", "nona");
     if (!nona.ok())
       return nona.status();
     for (int attempt = 0; attempt < 3; ++attempt) {
-      std::optional<cv::Rect> crop;
-      if (effective_projection_framing.auto_crop)
+      if (content_crop)
         HM_ASSIGN_OR_RETURN(crop, read_content_crop(staging));
       status = run_nona(*nona, staging, crop, sole_camera, options.is_cancelled);
       if (!status.ok())
@@ -3533,9 +3540,20 @@ absl::Status render_staged_project(
   // OpenCV maps. The complete decoded artifact validator may create a hard-seam
   // fallback only when explicitly enabled for diagnostics.
   auto enblend = executable("HM_ENBLEND", "enblend");
+  std::vector<std::string> blend_command;
+  if (enblend.ok()) {
+    blend_command = {*enblend, "-o", "panorama.tif"};
+    if (crop) {
+      blend_command.insert(
+          blend_command.end(),
+          {"-f",
+           std::to_string(crop->width) + "x" + std::to_string(crop->height) + "+" + std::to_string(crop->x) + "+" +
+               std::to_string(crop->y)});
+    }
+  }
   if (enblend.ok() && sole_camera) {
-    const std::string image = *sole_camera == 0 ? "mapping_0000.tif" : "mapping_0001.tif";
-    HM_RETURN_IF_ERROR(run_checked({*enblend, "-o", "panorama.tif", image}, staging, nullptr, options.is_cancelled));
+    blend_command.push_back(*sole_camera == 0 ? "mapping_0000.tif" : "mapping_0001.tif");
+    HM_RETURN_IF_ERROR(run_checked(blend_command, staging, nullptr, options.is_cancelled));
     const auto canvas = measure_staged_remap_canvas(staging, std::nullopt);
     if (!canvas.ok())
       return canvas.status();
@@ -3543,13 +3561,8 @@ absl::Status render_staged_project(
     if (!cv::imwrite((staging / "seam_file.png").string(), seam))
       return absl::InternalError("Cannot save the single-camera panorama seam");
   } else if (enblend.ok()) {
-    status = run_checked(
-        {*enblend, "--save-masks=seam_file.tif", "-o", "panorama.tif", "mapping_0000.tif", "mapping_0001.tif"},
-        staging,
-        nullptr,
-        options.is_cancelled);
-    if (status.ok())
-      status = fsync_stitch_path(staging / "seam_file.tif");
+    blend_command.insert(blend_command.end(), {"--save-masks=seam_file.tif", "mapping_0000.tif", "mapping_0001.tif"});
+    status = run_checked(blend_command, staging, nullptr, options.is_cancelled);
     if (status.ok()) {
       // Enblend can crop its mask more tightly than the output panorama. PNG
       // drops the explicit zero origin, making that crop indistinguishable from
@@ -3557,8 +3570,23 @@ absl::Status render_staged_project(
       const auto canvas = measure_staged_remap_canvas(staging, std::nullopt);
       if (!canvas.ok())
         return canvas.status();
-      status =
-          normalize_enblend_mask(staging / "seam_file.tif", staging / "seam_file.png", canvas->first, canvas->second);
+      const auto mask = staging / "seam_file.tif";
+      if (crop && !fs::exists(mask, error) && !error) {
+        // Enblend skips mask generation when an image is redundant or the
+        // cropped inputs do not overlap. The GPU graph still needs weights.
+        TiffPlacement first, second, panorama;
+        HM_ASSIGN_OR_RETURN(first, read_tiff_placement(staging / "mapping_0000.tif", std::nullopt));
+        HM_ASSIGN_OR_RETURN(second, read_tiff_placement(staging / "mapping_0001.tif", std::nullopt));
+        HM_ASSIGN_OR_RETURN(panorama, read_tiff_placement(staging / "panorama.tif", std::nullopt));
+        if (panorama.width != crop->width || panorama.height != crop->height)
+          return absl::FailedPreconditionError("Enblend panorama does not cover the requested content crop");
+        HM_RETURN_IF_ERROR(normalize_and_measure(&first, &second).status());
+        status = create_hard_seam(staging / "seam_file.png", first, second, canvas->first, canvas->second);
+      } else {
+        status = fsync_stitch_path(mask);
+        if (status.ok())
+          status = normalize_enblend_mask(mask, staging / "seam_file.png", canvas->first, canvas->second);
+      }
     }
     if (!status.ok()) {
       if (absl::IsCancelled(status))
@@ -3689,7 +3717,7 @@ absl::Status render_staged_project(
   if (!status.ok())
     return status;
 
-  status = validate_staged_artifacts(staging, options.max_canvas_dimension, options.max_output_width);
+  status = validate_staged_artifacts(staging, options.max_canvas_dimension, options.max_output_width, content_crop);
   if (!status.ok())
     return status;
   if (options.is_cancelled && options.is_cancelled())
@@ -3980,6 +4008,8 @@ absl::Status HuginProject::PromoteArtifactsAndConfig(
   const std::optional<size_t> maximum_width = provenance->has_value() && (**provenance).max_output_width > 0
       ? std::optional<size_t>((**provenance).max_output_width)
       : std::nullopt;
+  const bool content_crop = provenance->has_value() && (**provenance).mapping_backend == MappingBackend::kNona &&
+      (**provenance).projection_framing && (**provenance).projection_framing->auto_crop;
   // Do not wait while retaining the source locks: another selection can have
   // the two directories in the opposite order.
   auto destination_lock = RecoverAndLock(game_dir, /*wait=*/false);
@@ -4011,7 +4041,7 @@ absl::Status HuginProject::PromoteArtifactsAndConfig(
     HM_RETURN_IF_ERROR(fsync_stitch_path(staging / name));
   }
   HM_RETURN_IF_ERROR(fsync_stitch_path(staging, true));
-  HM_RETURN_IF_ERROR(validate_staged_artifacts(staging, maximum_dimension, maximum_width));
+  HM_RETURN_IF_ERROR(validate_staged_artifacts(staging, maximum_dimension, maximum_width, content_crop));
 
   auto config_transaction = GameConfigTransactionLock::Acquire(game_dir);
   if (!config_transaction.ok())

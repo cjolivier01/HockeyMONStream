@@ -11,6 +11,7 @@
 #include "hstream/src/libs/stitching/FeatureMatcher.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/MappingCanvasPlacement.h"
 #include "hstream/src/libs/stitching/Orientation.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
@@ -5750,10 +5751,10 @@ PanoramaCropContent read_panorama_crop_review(const fs::path& state) {
   return reviewed;
 }
 
-PanoramaCropContent reviewed_panorama_crop_output(const fs::path& root, cv::Size size, double rotation) {
+cv::Mat panorama_crop_brush_output(const fs::path& root, cv::Size size, double rotation) {
   const auto state = hm::game_storage::StateDirectory(root);
   const auto review = read_panorama_crop_review(state);
-  if (review.ice.empty())
+  if (review.brush_edits.empty())
     return {};
   const auto pto = HuginProject::ReadProject(state / "autooptimiser_out.pto");
   if (!pto.ok())
@@ -5763,13 +5764,10 @@ PanoramaCropContent reviewed_panorama_crop_output(const fs::path& root, cv::Size
   if (!canvas.ok() || canvas->first > 65536 || canvas->second > 65536 || !placement.ok() ||
       placement->width != size_t(size.width) || placement->height != size_t(size.height))
     return {};
-  const auto to_preview =
-      crop_preview_from_output(*placement, cv::Size(canvas->first, canvas->second), review.ice.size(), rotation);
-  PanoramaCropContent output;
-  const int interpolation = cv::INTER_NEAREST | cv::WARP_INVERSE_MAP;
-  cv::warpAffine(review.ice, output.ice, to_preview, size, interpolation);
-  if (!review.brush_edits.empty())
-    cv::warpAffine(review.brush_edits, output.brush_edits, to_preview, size, interpolation);
+  const auto to_preview = crop_preview_from_output(
+      *placement, cv::Size(canvas->first, canvas->second), review.brush_edits.size(), rotation);
+  cv::Mat output;
+  cv::warpAffine(review.brush_edits, output, to_preview, size, cv::INTER_NEAREST | cv::WARP_INVERSE_MAP);
   return output;
 }
 
@@ -6186,17 +6184,10 @@ absl::Status create_field_mask(
     HM_RETURN_IF_ERROR(validate_output_generation_hugin(expected_output_generation, *hugin_generation, &rotation));
   else
     HM_ASSIGN_OR_RETURN(rotation, configured_post_stitch_rotation(*frame_config));
-  const auto reviewed_crop = reviewed_panorama_crop_output(root, stitched.size(), rotation);
-  // Timed samples always infer the selected frame. The uncropped crop review
-  // can supply spatial paint, but cannot certify another frame's ice pixels.
-  const bool reuse_automatic_mask =
-      frame.selection == "auto" && !reviewed_crop.ice.empty() && cv::countNonZero(reviewed_crop.ice) > 0;
+  // The pre-crop review combines every ice layer to find the bounds. Keep the
+  // selected playback frame's individual masks and apply only the brush edits.
   RinkProfile profile;
-  if (reuse_automatic_mask) {
-    profile.masks.push_back(reviewed_crop.ice);
-    profile.scores.push_back(1.0f);
-    refresh_rink_mask_geometry(profile);
-  } else if (forced_test_rink_profile_enabled()) {
+  if (forced_test_rink_profile_enabled()) {
     profile = make_forced_test_rink_profile(stitched);
   } else {
     fs::path model_path;
@@ -6209,10 +6200,9 @@ absl::Status create_field_mask(
         }));
     HM_ASSIGN_OR_RETURN(profile, model->Infer(stitched, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled));
   }
-  if (!reuse_automatic_mask)
-    apply_panorama_crop_brush(reviewed_crop.brush_edits, profile);
+  apply_panorama_crop_brush(panorama_crop_brush_output(root, stitched.size(), rotation), profile);
   const bool review = rink_mask_review_requested();
-  if (review && !reuse_automatic_mask)
+  if (review)
     HM_RETURN_IF_ERROR(
         review_detected_rink_mask(root, input_dir, stitched, profile, *hugin_lock, *hugin_generation, is_cancelled));
   return save_rink_profile_locked(
@@ -6226,7 +6216,7 @@ absl::Status create_field_mask(
       &stitched,
       frame,
       is_cancelled,
-      review || reuse_automatic_mask);
+      review);
 }
 
 absl::Status configure_orientation(
@@ -6377,6 +6367,7 @@ absl::Status reframe_stitching(
       write_stitch_projection_framing(current, framing);
       write_projection_crop_review(current, geometry);
       remove_control_point_dependent_cache_keys(current);
+      invalidate_rotation_dependent_artifacts(current);
       YAML::Node calibration = current["hstream_ui"]["stitching_calibration"];
       calibration["status"] = "complete";
       calibration["rink_mask_status"] = "pending";

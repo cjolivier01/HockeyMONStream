@@ -69,7 +69,7 @@ PTO
       matches.push_back({{float(x), float(y)}, {float(x - 100), float(y)}, 1.0f});
 
   bool ok = true;
-  for (int camera : {0, 1}) {
+  for (int camera : {0, 1, 2}) {
     const auto game = root / ("crop-" + std::to_string(camera));
     fs::create_directory(game);
     rink::HuginProject::Options options;
@@ -81,7 +81,9 @@ PTO
     options.projection_framing.auto_crop = true;
     options.analyze_crop = [camera](const fs::path&, const cv::Mat& preview) {
       rink::PanoramaCropContent content;
-      content.scoreboard = cv::Rect2d(camera == 0 ? 210 : 1340, camera == 0 ? 140 : 330, 20, 20);
+      const std::array<cv::Rect2d, 3> detections{
+          cv::Rect2d(210, 140, 20, 20), cv::Rect2d(1340, 330, 20, 20), cv::Rect2d(665, 390, 20, 20)};
+      content.scoreboard = detections[camera];
       if (camera == 0) {
         content.ice = cv::Mat::zeros(preview.size(), CV_8U);
         content.ice(cv::Rect(220, 150, 10, 10)).setTo(255);
@@ -97,12 +99,11 @@ PTO
     const auto placement = rink::read_mapping_canvas_placement_locked(game);
     ok &= expect(
         placement.ok() && placement->width == 220 && placement->height == 220,
-        "The runtime canvas must include the exact padding around a single-camera detection");
+        "The runtime canvas must include the exact padding around a detection");
     const auto state = hm::game_storage::StateDirectory(game);
     const auto panorama = cv::imread((state / "panorama.tif").string(), cv::IMREAD_UNCHANGED);
     ok &= expect(
-        panorama.size() == cv::Size(220, 220),
-        "The single-camera saved panorama must cover the same crop and padding as playback");
+        panorama.size() == cv::Size(220, 220), "The saved panorama must cover the same crop and padding as playback");
     if (camera == 0) {
       ok &= expect(
           panorama.size() == cv::Size(220, 220) && panorama.type() == CV_8UC4 &&
@@ -110,9 +111,17 @@ PTO
           "The edge crop must retain the black margin and camera pixel position");
     }
     const auto seam = cv::imread((state / "seam_file.png").string(), cv::IMREAD_GRAYSCALE);
-    ok &= expect(
-        !seam.empty() && seam.at<unsigned char>(0, 0) == (camera == 0 ? 0 : 255),
-        "A single-camera panorama must select the contributing camera");
+    if (camera < 2) {
+      ok &= expect(
+          !seam.empty() && seam.at<unsigned char>(0, 0) == (camera == 0 ? 0 : 255),
+          "A single-camera panorama must select the contributing camera");
+    } else {
+      const auto right_edge = cv::imread((state / "mapping_0001_x.tif").string(), cv::IMREAD_UNCHANGED);
+      ok &= expect(
+          right_edge.type() == CV_16UC1 && right_edge.cols > 1 && right_edge.cols < 32 &&
+              cv::countNonZero(right_edge != 65535) > 0 && !seam.empty(),
+          "A narrow redundant camera contribution must survive materialization with a usable seam");
+    }
     ok &= expect(
         fs::exists(state / rink::kPanoramaCropMaskArtifact) == (camera == 0),
         "Reviewed ice must be committed with its exact maps");
@@ -167,5 +176,19 @@ int main() {
   ok &= expect(
       rink::PanoramaCropBounds(content, preview, canvas) == std::array<int, 4>{700, 3704, 700, 1700},
       "Ice only must determine the complete crop with margin");
+  const cv::Size small(320, 240);
+  rink::PanoramaCropEvidence evidence;
+  evidence.ice = cv::Mat::zeros(small, CV_8UC1);
+  evidence.coverage = evidence.ice.clone();
+  evidence.brush_edits = evidence.ice.clone();
+  evidence.scoreboard = cv::Rect2d(70, 70, 20, 20);
+  evidence.coverage(cv::Rect(50, 50, 120, 120)).setTo(255);
+  evidence.ice.at<uint8_t>(70, 80) = 255;
+  evidence.brush_edits.at<uint8_t>(70, 80) = 1;
+  evidence.brush_edits.at<uint8_t>(60, 290) = 2;
+  const auto reviewed = rink::DetectPanoramaCropContent(cv::Mat::zeros(small, CV_8UC3), evidence, {}, true);
+  ok &= expect(
+      reviewed.ok() && reviewed->ice.at<uint8_t>(70, 80) == 255 && reviewed->ice.at<uint8_t>(60, 290) == 255,
+      "Older brush edits apply outside the latest reviewed coverage and yield to newer paint inside it");
   return ok && check_materialized_panorama() ? 0 : 1;
 }

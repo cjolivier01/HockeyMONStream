@@ -79,6 +79,10 @@ absl::StatusOr<PanoramaCropContent> DetectPanoramaCropContent(
     else
       std::clog << "Panorama crop ice detection unavailable: " << ice.status() << '\n';
   }
+  if (content.brush_edits.size() == preview.size() && content.brush_edits.type() == CV_8UC1) {
+    content.ice.setTo(0, content.brush_edits == 1);
+    content.ice.setTo(255, content.brush_edits == 2);
+  }
   if (has_review) {
     evidence.ice.copyTo(content.ice, evidence.coverage);
     content.reviewed_ice = true;

@@ -1535,6 +1535,7 @@ int main() {
     // Only its explicit brush overrides should follow a timed sample.
     cv::Mat crop_review(24, 32, CV_8UC3, cv::Scalar(0, 0, 0));
     crop_review.at<cv::Vec3b>(1, 1)[0] = 255;
+    crop_review.at<cv::Vec3b>(12, 16)[0] = 255;
     crop_review.at<cv::Vec3b>(19, 27)[1] = 1;
     ok &= expect(
         cv::imwrite((saved_state(timed) / "panorama_crop_mask.png").string(), crop_review),
@@ -1869,6 +1870,15 @@ int main() {
       ok &= expect(
           !LoadRinkMaskInputForConfig(timed, adopted, *generation, description.hugin_fingerprint, 32, 24).ok(),
           "changed frame selection cannot reuse selected-frame evidence");
+      adopted["stitching"]["rink_mask_frame_time"] = "auto";
+      std::ofstream(config_path) << adopted;
+      auto automatic = create_field_mask(timed.string(), writer, *output);
+      const auto automatic_mask = cv::imread((saved_state(timed) / "rink_mask_0.png").string(), cv::IMREAD_GRAYSCALE);
+      ok &= expect(
+          automatic.ok() && !automatic_mask.empty() && automatic_mask.at<uint8_t>(1, 1) == 0 &&
+              automatic_mask.at<uint8_t>(12, 16) == 255 && automatic_mask.at<uint8_t>(12, 17) == 255 &&
+              automatic_mask.at<uint8_t>(19, 27) == 0,
+          "automatic playback inference preserves the primary mask instead of using crop-only ice");
       ::unsetenv("HM_TEST_RINK_FORCE_PROFILE");
     }
   }

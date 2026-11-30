@@ -271,13 +271,14 @@ QJsonObject reset_view(const Request& request, const std::function<bool()>& canc
     if (reframe)
       take(rink::ValidateStitchingReframeIntentLocked(request.game, desired));
   }
-  if (pending || output_changed) {
+  const bool invalidate_output = (pending || output_changed) && !(reframe && framing.auto_crop);
+  if (invalidate_output) {
     rink::invalidate_rotation_dependent_artifacts(desired);
     calibration["rink_mask_status"] = "pending";
   }
   require(!cancelled || !cancelled(), "Saved Reset cancelled");
   if (changed) {
-    if (pending || output_changed)
+    if (invalidate_output)
       take(rink::publish_game_config_without_rink_masks(request.game, YAML::Dump(desired), true));
     else
       check(rink::publish_game_config(request.game, YAML::Dump(desired)));
