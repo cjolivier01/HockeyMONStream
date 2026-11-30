@@ -16,10 +16,10 @@ It is as complete as what a build's actions may read. A C++ compilation runs
 in a sandbox that holds the files its target and what it depends on declare,
 so a header of this repository that nothing declares is not there to include;
 only an include path written as an absolute path into the checkout could reach
-one, and none is. The HIP kernels are compiled outside the sandbox and write
-no dependency file, so a header one of them reaches without its target
-listing it is not seen;
-docs/gpu-backend-parity-design.md gives them a dependency file. Bazel 6.5 does
+one, and none is. A HIP kernel is compiled in the sandbox too, and its
+compilation fails anywhere else: bazel/gpu_library.bzl has each one check.
+Two genrules of jetson-utils run outside it; they compile that repository's
+own kernels. Bazel 6.5 does
 not carry an aspect into the toolchains a target resolves, so a toolchain's
 own files are read when it is built, as part of `//...`, and not through what
 uses it. For the same reason a `cc_toolchain_suite` of this repository is
