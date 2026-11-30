@@ -29,6 +29,7 @@
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/gpu/AmdRuntime.h"
+#include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 #include "hstream/src/libs/media/AudioPlaylist.h"
 #include "hstream/src/libs/program/AmdProgramAdmission.h"
@@ -288,6 +289,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   char pci[32]{};
   const auto device = hipDeviceGetPCIBusId(pci, sizeof(pci), launch.amd.gpu_id);
   Require(device == hipSuccess, std::string("Cannot select AMD GPU: ") + hipGetErrorString(device));
+  // Before any reader, renderer or overlay imports a VA surface.
+  Status(hm::gpu::SetVaImportMode(launch.amd.va_import));
   const auto render_node = std::filesystem::path(std::string("/dev/dri/by-path/pci-") + pci + "-render");
   auto scoreboard_camera_config = Take(
       hm::scoreboard::ResolveCameraConfig(

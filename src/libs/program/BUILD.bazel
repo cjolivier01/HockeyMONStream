@@ -121,6 +121,7 @@ cc_test(
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
     deps = [":va_program_sink", ":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_element", "//src/libs/media:mp4_video_track",
+            "//src/libs/gpu/vaapi:va_import_test_modes",
             "//src/libs/media:test_mp4", "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
 )
 
@@ -129,7 +130,8 @@ cc_library(
     srcs = ["AmdProgramSettings.cpp"],
     hdrs = ["AmdProgramSettings.h"],
     include_prefix = "hstream/src/libs/program",
-    deps = ["//src/libs/common:config_path", "//src/libs/tracking:native_tracker", "//src/libs/gpu/migraphx:cache_config", "@yaml-cpp"],
+    deps = ["//src/libs/common:config_path", "//src/libs/tracking:native_tracker", "//src/libs/gpu/migraphx:cache_config",
+            "//src/libs/gpu/vaapi:va_import_mode", "@yaml-cpp"],
 )
 
 cc_test(
@@ -186,7 +188,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":gpu", ":va_program_output", ":encoded_colorimetry", "//src/libs/gpu/vaapi:va_output_pool"],
+    deps = [":gpu", ":va_program_output", ":encoded_colorimetry", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes"],
     linkopts = ["-lgstcodecparsers-1.0"],
 )
 
@@ -206,7 +208,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":gpu", ":va_program_output", ":encoded_colorimetry", "//src/libs/gpu/vaapi:va_output_pool"],
+    deps = [":gpu", ":va_program_output", ":encoded_colorimetry", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes"],
     linkopts = ["-lgstcodecparsers-1.0"],
 )
 
@@ -216,7 +218,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool",
+    deps = [":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes",
             "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
 )
 
@@ -227,7 +229,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool",
+    deps = [":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes",
             "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
 )
 

@@ -462,14 +462,14 @@ steady-state playback must leave at zero:
   pins the buffer with `GstParentBufferMeta`, or GStreamer's pool discards it.
 - Copying a buffer does not copy device memory by accident. The first-party
   allocator copies a descriptor, as the SDK's does.
-- VA imports are cached. `VaHipFrame` imports a surface for one use and frees
-  the import afterwards; `AmdVideoStages`, `RinkMapHip` and `CameraImages` do
-  that today. Every importer in the streaming graph uses one library facility
-  that keeps one import per pooled VA surface, stored on the surface's
-  `GstMemory` and destroyed with it. This is a new object; no existing test
-  shows that an import survives reuse of its surface, and qualifying that
-  gates milestone 4. The contracts document has its rules, its cases, how a
-  stale mapping is detected and the fallback.
+- VA imports are kept. Every importer uses one library facility that keeps one
+  import per pooled VA surface, stored on the surface's `GstMemory` and
+  destroyed with it. `AmdVideoStages`, `RinkMapHip` and `CameraImages` are on
+  it, and its cases pass on two drivers. `runtime.amd.va_import` names how a
+  process imports; `per-use`, an import for each use, freed after it, is what
+  they did before and what a driver that fails the cases falls back to. The
+  contracts document has its rules, its cases, how a stale mapping is detected
+  and the fallback.
 
 **The converter imports, not the batcher.** The VA frame is imported inside the
 element that consumes it. That element is the converter at the decode
@@ -1081,9 +1081,10 @@ them the installed SDK's repository rule failed outright on a host without the
 SDK. `make check-target-kinds-rocm` asserts that the set is not empty and
 fails if a build left out a target that is not NVIDIA-only. Two tests in the
 set are recorded red there: `hstream_ui_test` times out and
-`debian_packaging_policy_test` fails, as it does at master. The manual AMD hardware tests, `rink_map_gpu_test` and
-`camera_decoder_test` among them, get a make target of their own for the gates
-that touch them.
+`debian_packaging_policy_test` fails, as it does at master.
+`make test-amd-import` names the manual AMD hardware tests that import and are
+in no other target, `rink_map_gpu_test` and `camera_decoder_test`, with the
+import suite, for the gates that touch them.
 
 The HIP kernel compilations of a ROCm build ran outside the sandbox, where a
 kernel could include a file of the checkout that its target does not declare,
@@ -1271,13 +1272,14 @@ cutover.
    equivalents, which are written; the HIP kernel compilations in the
    sandbox, which is done.
 4. **AMD edge elements,** each with its conformance suite: the import facility
-   first, with `hmrinkmap` and the scoreboard camera moved onto it; then the
-   converter's two modes, the HIP to VA conversion, the sink bridge, and the
-   interpolation names this milestone owns. Which source of colour
-   information is authoritative is settled here and tested with an input that
-   is not BT.709. Proven in a small graph: decode, convert, batch, unbatch,
-   bridge, encode. That graph uses a batch of one; batches of two and mixed
-   sizes are exercised without the encoder until the stitcher arrives.
+   first, with `hmrinkmap`, the scoreboard camera and the legacy renderer
+   moved onto it, which is done; then the converter's two modes, the HIP to VA
+   conversion, the sink bridge, and the interpolation names this milestone
+   owns. Which source of colour information is authoritative is settled here
+   and tested with an input that is not BT.709. Proven in a small graph:
+   decode, convert, batch, unbatch, bridge, encode. That graph uses a batch of
+   one; batches of two and mixed sizes are exercised without the encoder until
+   the stitcher arrives.
 5. **The streaming graph, in a harness.** `VaStereoVideo` into `appsrc`,
    convert, batch, `hmstitcher`, fake sink, driven from a private copy of a
    saved calibration. The source pump, the seek driver and the stitcher's
@@ -1413,8 +1415,9 @@ refusal is removed, and the shared application code is what runs it.
   built without MLIR exports no LLVM symbols and passes the interop tests
   unpatched. The interop test only creates the target; it should compile a
   model.
-- **The import facility is unproven.** If a driver cannot keep an import
-  across uses, that driver pays a device-wide wait per frame.
+- **The import facility is qualified on two drivers.** A driver that cannot
+  keep an import across uses runs `per-use` and pays a device-wide wait per
+  frame. A driver not yet seen runs the import suite before it is trusted.
 - **Memory.** 6,308 MiB of 8 GB today with one archive. By arithmetic every
   archive and analytics together need 10 to 13 GB. The single-source cropper
   also writes an intermediate Program frame that today's AMD path renders

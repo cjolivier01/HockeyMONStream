@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "hstream/src/libs/gpu/migraphx/MigraphxCacheConfig.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportMode.h"
 #include "hstream/src/libs/tracking/NativeTracker.h"
 #include "yaml-cpp/yaml.h"
 
@@ -18,6 +19,7 @@ struct AmdProgramSettings {
   size_t maximum_inference_io_bytes, maximum_encoded_packet_bytes;
   size_t maximum_runtime_command_bytes;
   bool compact_stitch_workspace;
+  gpu::VaImportMode va_import;
   std::optional<gpu::MigraphxCacheConfig> model_cache;
   tracking::TrackerConfig tracker;
 };

@@ -53,7 +53,7 @@ WINDOWS_SIGNING_TIMESTAMP_URL ?= http://timestamp.digicert.com
 
 all: print_targets
 
-.PHONY: amd-kernels test-amd-kernels test-amd-video test-amd-inference test-amd-tracking test-amd-driver-interop
+.PHONY: amd-kernels test-amd-kernels test-amd-video test-amd-import test-amd-inference test-amd-tracking test-amd-driver-interop
 
 amd-kernels:
 	$(BAZEL) build --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) //src/libs/gpu:portable_gpu_tests //src/libs/player_analytics/runtime:semantic_gpu_test
@@ -95,7 +95,17 @@ private-amd-migraphx:
 	scripts/build_amd_migraphx.sh --ensure "$(or $(MIGRAPHX_PATH),$(ROCM_PATH))" "$(AMD_MIGRAPHX_PREFIX)" "$(AMD_GSTREAMER_BUILD_JOBS)"
 
 test-amd-video: private-amd-gstreamer
-	"$(AMD_GSTREAMER_PREFIX)/run" $(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_env=GST_PLUGIN_PATH_1_0 --test_output=errors //src/libs/gpu/vaapi:va_hip_frame_test //src/libs/gpu/vaapi:va_video_reader_test //src/libs/gpu/vaapi:va_video_playlist_test //src/libs/gpu/vaapi:va_stereo_video_test //src/libs/media:stereo_frame_plan_test //src/libs/media:mp4_video_track_test //src/libs/gpu/vaapi:va_probe_descriptors_test //src/libs/detection:va_detector_image_test //src/libs/program:va_program_sink_test //src/libs/program:va_program_output_test //src/libs/program:va_program_p010_output_test //src/libs/program:va_program_preview_test //src/libs/program:va_program_p010_preview_test //src/libs/program:encoded_colorimetry_test
+	"$(AMD_GSTREAMER_PREFIX)/run" $(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_env=GST_PLUGIN_PATH_1_0 --test_output=errors //src/libs/gpu/vaapi:va_hip_frame_test //src/libs/gpu/vaapi:va_import_test //src/libs/gpu/vaapi:va_video_reader_test //src/libs/gpu/vaapi:va_video_playlist_test //src/libs/gpu/vaapi:va_stereo_video_test //src/libs/media:stereo_frame_plan_test //src/libs/media:mp4_video_track_test //src/libs/gpu/vaapi:va_probe_descriptors_test //src/libs/detection:va_detector_image_test //src/libs/program:va_program_sink_test //src/libs/program:va_program_output_test //src/libs/program:va_program_p010_output_test //src/libs/program:va_program_preview_test //src/libs/program:va_program_p010_preview_test //src/libs/program:encoded_colorimetry_test
+
+# The manual AMD hardware tests that import VA surfaces and are in no other
+# target: the rink map, which draws on its output frame, and the scoreboard
+# camera, which takes the VA device of the HIP GPU as an argument.
+AMD_RENDER_NODE ?= $(shell for node in /sys/class/drm/renderD*; do if [ "$$(basename "$$(readlink "$$node/device/driver")")" = amdgpu ]; then printf '/dev/dri/%s' "$$(basename "$$node")"; break; fi; done)
+
+test-amd-import: private-amd-gstreamer
+	@if [ -z "$(strip $(AMD_RENDER_NODE))" ]; then echo "No AMD render node found; set AMD_RENDER_NODE=/dev/dri/renderDN." >&2; exit 2; fi
+	"$(AMD_GSTREAMER_PREFIX)/run" $(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_env=GST_PLUGIN_PATH_1_0 --test_output=errors //src/libs/gpu/vaapi:va_import_test //src/gst-plugins/gst-rink-map:rink_map_gpu_test
+	"$(AMD_GSTREAMER_PREFIX)/run" $(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_env=GST_PLUGIN_PATH_1_0 --test_output=errors --test_arg=--va --test_arg=$(AMD_RENDER_NODE) //src/libs/scoreboard:camera_decoder_test
 
 test-amd-inference:
 	$(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_output=errors //src/libs/gpu/migraphx:session_test //src/libs/detection:gpu_test //src/libs/detection:postprocess_test //src/libs/detection:hip_detector_failure_test
@@ -378,6 +388,7 @@ print_targets:
 		'test           Run Bazel tests with --config=opt.' \
 		'test-amd-kernels Run the shared pixel and preprocessing tests on AMD.' \
 		'test-amd-video Run VA/HIP hardware decode, processing and encode tests on AMD.' \
+		'test-amd-import Run the VA import suite, the rink map and the scoreboard camera on AMD.' \
 		'test-amd-inference Run native MIGraphX and detector preprocessing tests on AMD.' \
 		'test-amd-tracking Test the shared rink filter, native tracking and Program camera policy.' \
 		'test-amd-driver-interop Test MIGraphX, VA and EGL together (requires isolated SDK loader).' \

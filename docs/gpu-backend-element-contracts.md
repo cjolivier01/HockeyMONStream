@@ -412,20 +412,39 @@ frame; a graceful stop while paused, which must lose no admitted frame.
 
 ## 4. VA imports
 
-`VaHipFrame` imports a VA surface for one use and frees the import afterwards.
-Freeing an import is a `hipFree`, which waits for the whole device. Per frame
-that serialises the GPU.
+`VaHipFrame` is one use of a VA surface from HIP. Until milestone 4 it imported
+the surface for that use and freed the import afterwards. Freeing an import is
+a `hipFree`, which waits for the whole device. Per frame that serialises the
+GPU: in the measurements below at 3840x2160, with HIP busy beside it, one such
+free took 19 ms on the RX 9060 XT and 100 ms on the Radeon 780M on average,
+against a quarter of a millisecond on an idle GPU.
 
 The streaming graph imports through one library facility instead, and nothing
-on the video path imports any other way. `AmdVideoStages`, `RinkMapHip` and
-`CameraImages` import with `VaHipFrame` today and move to it. The converter,
-the HIP to VA conversion, the archive watermark and the preview sink are new
-importers and start on it.
+on the video path imports any other way. The facility is `VaHipFrame::Import`
+itself. `AmdVideoStages`, `RinkMapHip` and `CameraImages` call it as they did;
+what changed is who owns the import behind a use. The converter, the HIP to VA
+conversion, the archive watermark and the preview sink are new importers and
+start on it.
+
+`runtime.amd.va_import` names how a process imports. The process sets it before
+its first import: there is no mode until then, and an import without one is
+refused. A process has one mode, so that no surface has imports of two kinds,
+and another mode is refused while any use or any kept import is alive.
+
+- `kept`, which the baseline ships: the rules below.
+- `kept-checked`: the same, and every use after the one that imports asks the
+  driver again what the surface is. See below.
+- `per-use`: an import for each use, freed after it. That is the path every
+  test ran before the facility, and the fallback.
+
+The rules of a kept import:
 
 - One import per pooled VA surface, stored on the surface's `GstMemory` as
   qdata, created on first use and destroyed with the memory. gst-va exports a
   surface once at allocation and recycles its memory until the pool stops, so
-  the memory is a stable identity.
+  the memory is a stable identity. GStreamer stops a pool when the last buffer
+  out of it has come back, so a frame held past a stop keeps the pool's
+  surfaces, and with them their imports, until it is released.
 - Creation is serialised. One surface has several users, possibly on
   different threads: a tap's converter and the stitch converter read the same
   surface, and the watermark and the rink map write one the conversion just
@@ -434,34 +453,121 @@ importers and start on it.
   cycle with the memory it hangs on. It is destroyed on the VA pool's
   schedule, on any thread, possibly after the element that created it is
   gone.
-- It keeps what `VaHipFrame` does today: destruction on the device it was
+- It keeps what `VaHipFrame` did before: destruction on the device it was
   created on, export descriptors it owns, validation of every object and
-  plane, and completion on every failure path.
-- Every use waits for the producer before reading, and keeps the surface until
-  its own GPU work has completed. A write requires an exclusively owned
-  buffer, as today, and completes the HIP stream before the buffer leaves the
-  element.
+  plane, and completion on every failure path. What depends on the export
+  alone is validated once, before anything is imported into HIP. What depends
+  on a buffer's metadata is validated at every use, by the same arithmetic. A
+  use on another HIP device than the import's is refused.
+- It is exported once, for reading and writing, whatever its first use is. A
+  surface has readers and writers and one import, and gst-va itself exports a
+  surface for both at allocation.
+- Every use waits for the producer before reading, with `vaSyncSurface`, and
+  keeps the surface until its own GPU work has completed. A write requires an
+  exclusively owned buffer, as before, and completes the HIP stream before the
+  buffer leaves the element.
 
-This is a new object. Whether a HIP import stays valid while the same surface
-is reused is not shown by any existing test, because every one frees the
-import first. Its cases:
+Whether a HIP import stays valid while its surface is reused had been shown by
+no test, because every one freed the import first. It was measured before the
+facility was written, on a Radeon 780M with ROCm 10.2.0, Mesa 26.0.8, kernel
+7.0 and gst-va 1.28.2, and on an RX 9060 XT with ROCm 6.4.1, Mesa 25.0, kernel
+6.8 and gst-va 1.24.2. One stream in which every block of luma changes with
+every frame was decoded as the readers decode. Each frame was read through HIP
+in the decoder's own thread, the moment the postprocessor handed it over, and
+again after every wait there is. The same on both, at 640x352 and 3840x2160,
+idle and with HIP and VA work beside it:
 
-- Many frames through a pool of K surfaces: K imports, no free in steady
-  state, and correct content for every frame.
-- Two readers that both use a surface first, at once.
-- A pool stop and restart, which every chapter change causes.
-- A frame held past the stop and released on another thread, after its creator
-  is gone.
-- The write direction, through an encoder.
-- With the rink map, the watermark and a tap enabled.
-- On a busy GPU. Caching removes the export and import calls that sit between
-  the VA write and the HIP read today and leaves `vaSyncSurface` as the only
-  producer wait.
+- Through a mapping kept across reuse of its surface, after `vaSyncSurface`:
+  no frame read early.
+- Through the same mapping with no wait: every frame read early on an idle
+  GPU. The wait is not optional.
+- A poll of the surface's DMA-BUF waits as `vaSyncSurface` does, and after
+  `vaSyncSurface` it never had anything left to wait for. The facility does
+  not poll. amdgpu records the fence of every submission that names a buffer
+  as a writer of it, so a VA or GL reader of the same surface would make a
+  poll wait too.
+- The import of one use waits a second time, in the kernel, when HIP maps the
+  buffer. A kept import does not, which leaves `vaSyncSurface` as the only
+  producer wait. A driver whose `vaSyncSurface` did not wait could read early.
+  The first case below reads each frame as early as a use can and compares it
+  exactly, which is how every read without a wait was found on an idle GPU. A
+  pass says the frames were whole when they were read under those conditions,
+  not that a wait took place: with the GPU busy, reads without a wait were not
+  always early.
 
-A stale mapping raises no error, so a checking mode re-exports the surface on
-each use and compares every exported object and layout field with the cached
-ones. A driver that fails these cases falls back to one import per use, which
-is today's tested path, and the cost is recorded for it.
+The measurements exported each surface for reading. The facility exports for
+reading and writing, and the suite is what runs that.
+
+The cases are in `//src/libs/gpu/vaapi:va_import_test` unless another test is
+named. Each runs under all three modes, and every other hardware test that
+imports runs its whole body under each too.
+
+- Many frames through a pool of K surfaces: K imports, none freed while the
+  pool runs, and every frame equal to the decoder's own download of it into
+  host memory, which no import has a part in. `per-use` makes and frees one
+  import a frame instead, and the same counts say so.
+- Two readers that both use a surface first, at once: one import, the same for
+  both. The two are held where each has found no import and neither has made
+  one, through a hook the facility has for this test.
+- A pool stop and restart, which every chapter change causes: every import is
+  freed at the stop, and the stream is read again through new ones. The
+  reader, playlist and stereo tests change chapters and seek under each mode.
+- A frame held past the stop, read again on another thread after the stream
+  that imported it and the pipeline that made it are gone, and released on a
+  thread that never used HIP.
+- The write direction: frames written through HIP into pooled output surfaces,
+  each surface written several times, and read back exactly through a CPU
+  mapping of its DMA-BUF. Each write is queued behind work its stream has yet
+  to do, so a use that ended without waiting would leave nothing written; a
+  surface whose first use reads is written by its second. Through an encoder
+  it is `va_hip_frame_test`, `va_program_output_test` and
+  `va_program_sink_test`.
+- Several users of one surface, on three threads and three streams: a writer,
+  a second writer over part of it, and a reader. With the rink map it is
+  `rink_map_gpu_test`, whose overlay draws on the frame its fixture wrote
+  before a reader and an encoder take it. The watermark and a tap are not AMD
+  importers yet, and the case with all three enabled is owed when they are.
+- On a busy GPU: the first case again with HIP and VA work beside it, both
+  seen to run throughout.
+- What is refused: a decoder's own surface where the driver exports it tiled,
+  as the 780M's does, by the modifier its export gives, while the RX 9060 XT's
+  exports it linear and it is taken; and each thing an export or a buffer can
+  say that the facility cannot use, by an export altered on its way in. The
+  suite asks the driver itself what each surface exports and holds the
+  facility's record to it.
+
+A stale mapping raises no error, so `kept-checked` exports the surface again
+at each use after the first and compares every field of the export with the
+kept one: the format, the size, the numbers of objects, layers and planes, the
+layer's format, each object's identity, size and modifier, and each plane's
+object, offset and pitch. An object's identity is the device and inode of its
+descriptor: one DMA-BUF has one inode, and two surfaces have two. A difference
+refuses the use and names the field. The suite alters each field of an export
+in turn and sees each refused.
+
+The baseline does not ship that mode. Cost is not the reason: in the
+measurements an export, with a look at its descriptors, took 3 to 21
+microseconds on average and 40 at most. The reason is what it cannot detect,
+which is what it would be relied on for:
+
+- A use that read before its producer had finished. The comparison is of
+  storage, not of content.
+- A driver that brings exported storage up to date only when it is asked to
+  export. The mode's own export would hide exactly that, so the content cases
+  have to pass without it, and do.
+- Anything that changes between the check and the end of the use.
+
+And gst-va cannot give a memory another surface, and neither driver ever
+exported a surface differently. The mode is for qualifying a driver and for
+looking into wrong video.
+
+`VaImportCountsNow()` counts the imports made, the imports freed and the uses
+checked, with the uses and the kept imports alive. Playback through kept
+imports makes one for each surface of a pool and frees none until the pool
+stops.
+
+A driver that fails these cases runs `per-use`, which is the path tested before
+the facility, and what that costs it is recorded when it is found.
 
 ## 5. The AMD source side
 
@@ -929,7 +1035,12 @@ Milestone 3:
 - The gate for `default` and `algo2` is a CPU reference of the definition the
   design states, not NPP's output.
 
-Milestone 4:
+Milestone 4, done with the import facility: `hmrinkmap`, the scoreboard camera
+and the legacy renderer moved together, since a process imports one way; the
+checking mode's default and what it cannot detect, in section 4; and
+`make test-amd-import` for the manual AMD hardware tests that import.
+
+Milestone 4, still owed:
 
 - Which source of colour information is authoritative. Section 6 takes it from
   input caps, and section 7 sends consumers to the surface's enumerator after
@@ -963,12 +1074,6 @@ Milestone 4:
 - A bounded reader pool must not hang a flushing seek: the count has to cover
   what the flush holds.
 - Interrupting a reader for a seek must not retire it or leave half a pair.
-- Moving `hmrinkmap` onto the import facility while the legacy renderer still
-  imports per use leaves two imports of one surface. They move together, or
-  the legacy path is shown not to share surfaces with it.
-- Whether the facility's checking mode is on by default, and what it cannot
-  detect.
-- The manual AMD hardware tests get a make target, so a gate can name them.
 
 Milestone 5:
 

@@ -49,6 +49,10 @@ absl::StatusOr<AmdProgramSettings> ResolveAmdProgramSettings(const YAML::Node& c
     result.maximum_encoded_packet_bytes = Integer<int>(config, "maximum_encoded_packet_bytes");
     result.maximum_runtime_command_bytes = Integer<size_t>(config, "maximum_runtime_command_bytes");
     result.compact_stitch_workspace = Required(config, "compact_stitch_workspace").as<bool>();
+    const auto va_import = gpu::ParseVaImportMode(Required(config, "va_import").as<std::string>());
+    if (!va_import)
+      return absl::InvalidArgumentError("runtime.amd.va_import must be kept, kept-checked or per-use");
+    result.va_import = *va_import;
     const bool cache_enabled = Required(config, "model_cache.enable").as<bool>();
     auto cache_directory = Required(config, "model_cache.directory").as<std::string>();
     const auto cache_bytes = Integer<size_t>(config, "model_cache.maximum_entry_bytes");

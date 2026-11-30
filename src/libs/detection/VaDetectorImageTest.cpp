@@ -2,6 +2,7 @@
 #include "hstream/src/libs/gpu/Runtime.h"
 
 #include "hstream/src/libs/detection/VaDetectorImage.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 
 #include <gst/app/gstappsink.h>
 #include <gst/video/video-info-dma.h>
@@ -104,10 +105,14 @@ void Test(bool ten_bit) {
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   try {
-    Test(false);
-    Test(true);
-    std::cout << "VA detector colorimetry and caps checks passed\n";
-    return 0;
+    const int result = hm::gpu::va_import_testing::UnderEachMode([] {
+      Test(false);
+      Test(true);
+      return 0;
+    });
+    if (!result)
+      std::cout << "VA detector colorimetry and caps checks passed\n";
+    return result;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

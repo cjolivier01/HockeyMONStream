@@ -6,6 +6,9 @@
 #include "hstream/src/libs/scoreboard/CameraClock.h"
 #include "hstream/src/libs/scoreboard/CameraImages.h"
 #include "hstream/src/libs/scoreboard/CameraSession.h"
+#if defined(HSTREAM_USE_HIP)
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
+#endif
 
 #include <gst/rtsp-server/rtsp-server.h>
 #include <iostream>
@@ -387,7 +390,13 @@ void CheckLive(CameraDecoderConfig config, const std::filesystem::path& recordin
   cleanup();
 }
 } // namespace
+#if defined(HSTREAM_USE_HIP)
+// The AMD images import VA frames, so the AMD test runs under each way of
+// importing them. NVIDIA's is the function below, as it was.
+static int Exercise(int argc, char** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
   try {
     gst_init(&argc, &argv);
     std::filesystem::path large;
@@ -509,3 +518,12 @@ int main(int argc, char** argv) {
     return 1;
   }
 }
+#if defined(HSTREAM_USE_HIP)
+int main(int argc, char** argv) {
+  // GStreamer takes its own options out of the arguments once, here, so that
+  // every pass reads the same ones. The child started for the pause fixture
+  // inherits the mode its parent runs.
+  gst_init(&argc, &argv);
+  return hm::gpu::va_import_testing::UnderEachMode([&] { return Exercise(argc, argv); });
+}
+#endif
