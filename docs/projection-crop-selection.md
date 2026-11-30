@@ -12,8 +12,9 @@ The UI uses the runner's version-aware metadata parser, so reusable legacy calib
 Use **Stitched → Projection → Adjust crop…** to control how much of the projected rink is retained. Stop
 playback before editing. This control is available with the Nona mapping backend.
 
-- **Auto — crop valid pixels** lets Hugin choose its valid-image rectangle during calibration. The editor shows
-  an estimate of that rectangle when a saved calibration is available.
+- **Auto — keep ice and scoreboard** encloses the complete ice mask and a confident scoreboard detection, with
+  about 100 panorama pixels of padding on each side. It also uses compatible painted masks and saved scoreboard
+  selections. If one region is missing, Auto uses the other. If both are missing, Auto keeps the full canvas.
 - **Full canvas — no cropping** removes all cropping, including any saved manual trim.
 - **Manual** lets you drag the rectangle's edges or corners, move it by dragging inside, or enter the percentage
   trimmed from each side. When selected, Manual starts with the rectangle currently shown by Auto or Full canvas.
@@ -24,7 +25,7 @@ If Auto cuts off too much horizontally, switch to Manual and select Keep full wi
 to taste. Manual starts from the estimated Auto rectangle currently on screen, including when Auto was selected only
 after opening the dialog. If the estimate is still being calculated, it replaces the untouched initial rectangle when
 ready.
-Black corners can remain when keeping more coverage; the rectangle shows exactly which area will be retained.
+Black corners can remain when retaining the full ice and scoreboard. The rectangle shows the retained area.
 
 ![Manual crop retaining the full rink width](images/projection-crop/manual.jpg)
 
@@ -50,8 +51,12 @@ The still preview is rendered from saved camera images and calibration at no mor
 axis. It defaults to NONA's faster hard seam. Select **Blend preview seams (slower)** to rerender the full preview
 with blended composition. NONA's verbose stages appear in the dialog; rendering remains cancellable and has a
 20-minute safety limit, while other Hugin helpers retain their 60-second limit. It does not read back live GPU video
-frames. The crop overlay changes immediately; Auto's final bounds are recomputed at the actual output resolution
-during calibration. If calibration is missing, busy, or does not match the current camera/projection settings, the
+frames. Auto's advisory estimate uses CPU inference with installed models. Calibration renders a bounded
+uncropped still of the leveled projection, runs the same detectors, and pads the rectangle at the output scale.
+When **Paint ice mask** is enabled, review that uncropped still before Auto sets the final bounds. The resulting
+mask stays with its map generation and is mapped into the stitched output, including the paint edits.
+A saved mask or scoreboard selection is reused when its projection and generation match. An existing
+Auto crop is recalculated when its panorama maps are regenerated. If calibration is missing, busy, or does not match the current camera/projection settings, the
 editor explains why its preview is unavailable. Mode selection and numeric trims remain available; save and calibrate
 the current geometry to enable the preview.
 An incomplete or failed calibration is reported directly in the empty preview area, with instructions to finish

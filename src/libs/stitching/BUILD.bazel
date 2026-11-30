@@ -245,7 +245,6 @@ cc_library(
 cc_library(
   name = "stitching_core",
   srcs = [
-    "CalibrationModels.cpp",
     "CalibrationReferenceFrames.cpp",
     "ConfigureStitching.cpp",
     "Orientation.cpp",
@@ -255,7 +254,6 @@ cc_library(
   ],
   hdrs = [
     "CalibrationCompletion.h",
-    "CalibrationModels.h",
     "CalibrationReferenceFrames.h",
     "ConfigureStitchingCore.h",
     "FieldMaskArtifact.h",
@@ -285,6 +283,8 @@ cc_library(
   ],
   deps = [
     ":scoreboard_proposal",
+    ":calibration_models",
+    ":panorama_crop",
     ":stitching_reframe",
     ":video_discovery",
     ":calibration_match_images",
@@ -349,6 +349,43 @@ cc_library(
     "@yaml-cpp",
     "@com_google_absl//absl/status:status",
     "@com_google_absl//absl/status:statusor",
+  ],
+)
+
+cc_library(
+  name = "calibration_models",
+  visibility = ["//visibility:public"],
+  srcs = ["CalibrationModels.cpp"],
+  hdrs = ["CalibrationModels.h"],
+  include_prefix = INCLUDE_PREFIX,
+  deps = [":game_config", "//src/libs/onnx:session", "@com_google_absl//absl/status:statusor"],
+)
+
+cc_library(
+  name = "panorama_crop",
+  srcs = ["PanoramaCrop.cpp"],
+  hdrs = ["PanoramaCrop.h"],
+  local_defines = select({"//:use_hip": ["HSTREAM_PANORAMA_CROP_CPU_ONLY=1"], "//conditions:default": []}),
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//visibility:public"],
+  deps = [
+    ":calibration_models",
+    ":rink_segmentation",
+    ":scoreboard_proposal",
+    "@opencv_linux//:opencv",
+    "@com_google_absl//absl/status:statusor",
+  ],
+)
+
+cc_test(
+  name = "panorama_crop_test",
+  srcs = ["PanoramaCropTest.cpp"],
+  deps = [
+    ":canvas_constraint_check",
+    ":hugin_project",
+    ":panorama_crop",
+    "//src/libs/common:game_storage",
+    "@opencv_linux//:opencv",
   ],
 )
 
@@ -570,6 +607,7 @@ cc_library(
     ":feature_matcher",
     ":game_config",
     ":homography_maps",
+    ":panorama_crop",
     ":video_lens_metadata",
     ":rink_leveling",
     ":transaction_state",
@@ -629,7 +667,7 @@ cc_test(
   tags = ["nvidia-only"],
   target_compatible_with = NVIDIA_ONLY,
   srcs = ["CalibrationModelsTest.cpp"],
-  deps = cuda_dependencies("calibration_models_test", [":stitching"], testonly = True),
+  deps = [":calibration_models"],
 )
 
 cc_test(

@@ -6174,7 +6174,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
       projection_auto_canvas_check_,
       "Ask Hugin to calculate an optimal pixel canvas for the selected projection and field of view. When off, keep "
       "the panorama optimizer's canvas dimensions before applying safety/output-width limits.");
-  projection_auto_crop_check_ = new QCheckBox("Auto crop valid pixels");
+  projection_auto_crop_check_ = new QCheckBox("Auto crop to ice and scoreboard");
   projection_auto_crop_check_->setObjectName("projectionAutoCropCheck");
   projection_auto_crop_check_->setChecked(default_projection_framing_.auto_crop);
   set_control_help(

@@ -11,6 +11,7 @@
 #include "hstream/src/libs/stitching/FeatureMatcher.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/MappingCanvasPlacement.h"
 #include "hstream/src/libs/stitching/Orientation.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/RinkMaskBrush.h"
@@ -413,6 +414,12 @@ absl::StatusOr<std::optional<std::array<double, 3>>> wait_for_rink_leveling_sele
     return std::optional<std::array<double, 3>>(rotation);
   }
 }
+
+absl::StatusOr<PanoramaCropContent> analyze_calibration_panorama_crop(
+    const fs::path& root,
+    const fs::path& staging,
+    const cv::Mat& still,
+    const std::function<bool()>& cancelled);
 
 bool rink_mask_review_requested() {
   const char* flow = std::getenv("HSTREAM_RINK_MASK_PAINT_FLOW");
@@ -1971,6 +1978,7 @@ absl::Status clean_stitching_artifacts_impl(
   HM_RETURN_IF_ERROR(clean_pattern("stitching_canvas_provenance"));
   HM_RETURN_IF_ERROR(clean_pattern(kStitchGenerationArtifact));
   HM_RETURN_IF_ERROR(clean_pattern("panorama.tif"));
+  HM_RETURN_IF_ERROR(clean_pattern(kPanoramaCropMaskArtifact));
   HM_RETURN_IF_ERROR(clean_pattern("seam_file.png"));
   HM_RETURN_IF_ERROR(clean_pattern("matches.png"));
   HM_RETURN_IF_ERROR(clean_pattern("keypoints.png"));
@@ -3740,6 +3748,9 @@ absl::Status create_control_points(
   options.expected_backend_choices = backend_choices;
   options.akaze_calibration = std::move(akaze_calibration);
   options.progress = report_calibration_progress;
+  options.analyze_crop = [game_dir, is_cancelled](const fs::path& staging, const cv::Mat& still) {
+    return analyze_calibration_panorama_crop(game_dir, staging, still, is_cancelled);
+  };
   options.is_cancelled = is_cancelled;
   absl::Status last_candidate_status =
       absl::FailedPreconditionError("No stitching calibration frame pair had enough usable matches");
@@ -4189,7 +4200,8 @@ absl::StatusOr<std::string> configured_output_generation(
 
 absl::Status validate_output_generation_hugin(
     const std::string& output_generation,
-    const std::string& expected_hugin_generation) {
+    const std::string& expected_hugin_generation,
+    double* parsed_rotation = nullptr) {
   constexpr std::string_view prefix = "hstream-stitched-output-v1\nhugin-bytes:";
   constexpr std::string_view rotation_prefix = "post-stitch-rotate-degrees:";
   if (output_generation.compare(0, prefix.size(), prefix) != 0)
@@ -4247,6 +4259,8 @@ absl::Status validate_output_generation_hugin(
     HM_RETURN_IF_ERROR(parse_exact_size_t(dimensions.substr(0, separator), "width").status());
     HM_RETURN_IF_ERROR(parse_exact_size_t(dimensions.substr(separator + 1), "height").status());
   }
+  if (parsed_rotation)
+    *parsed_rotation = rotation;
   return absl::OkStatus();
 }
 
@@ -4438,7 +4452,8 @@ struct FieldMaskPng {
 
 absl::StatusOr<FieldMaskPng> read_field_mask_png(
     const std::string& path,
-    const std::optional<CanvasSize>& expected_canvas_size) {
+    const std::optional<CanvasSize>& expected_canvas_size,
+    size_t max_bytes = std::numeric_limits<size_t>::max()) {
   const int descriptor = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
   if (descriptor < 0)
     return absl::FailedPreconditionError("Unable to open field-mask PNG: " + path + ": " + std::strerror(errno));
@@ -4449,7 +4464,8 @@ absl::StatusOr<FieldMaskPng> read_field_mask_png(
     }
   } cleanup{descriptor};
   struct stat metadata{};
-  if (fresh_stitch_fstat(descriptor, &metadata) != 0 || !S_ISREG(metadata.st_mode) || metadata.st_size < 29)
+  if (fresh_stitch_fstat(descriptor, &metadata) != 0 || !S_ISREG(metadata.st_mode) || metadata.st_size < 29 ||
+      static_cast<uint64_t>(metadata.st_size) > max_bytes)
     return absl::FailedPreconditionError("Invalid field-mask PNG: " + path);
 
   std::array<unsigned char, 29> header_bytes{};
@@ -5674,6 +5690,205 @@ absl::Status paint_detected_rink_mask(
   }
 }
 
+// Convert output pixel centers into the still's uncropped projection. Saved
+// masks and polygons are in the decoded remap union, after any live rotation.
+cv::Matx23d crop_preview_from_output(
+    const MappingCanvasPlacement& output,
+    cv::Size canvas,
+    cv::Size preview,
+    double rotation) {
+  const double sx = double(preview.width) / canvas.width;
+  const double sy = double(preview.height) / canvas.height;
+  const cv::Matx33d to_preview(sx, 0, (output.left + .5) * sx - .5, 0, sy, (output.top + .5) * sy - .5, 0, 0, 1);
+  const cv::Point2f center((output.width - 1) * .5, (output.height - 1) * .5);
+  const auto back = cv::getRotationMatrix2D(center, -rotation, 1.0);
+  const cv::Matx33d to_unrotated(
+      back.at<double>(0, 0),
+      back.at<double>(0, 1),
+      back.at<double>(0, 2),
+      back.at<double>(1, 0),
+      back.at<double>(1, 1),
+      back.at<double>(1, 2),
+      0,
+      0,
+      1);
+  const auto transform = to_preview * to_unrotated;
+  return transform.get_minor<2, 3>(0, 0);
+}
+
+cv::Mat read_panorama_crop_mask(const fs::path& path, const std::optional<CanvasSize>& size) {
+  const auto maximum = size ? maximum_stitch_artifact_bytes("rink_mask_0.png")
+                            : maximum_stitch_artifact_bytes(kPanoramaCropMaskArtifact);
+  auto source = read_field_mask_png(path.string(), size, maximum);
+  if (!source.ok() || (!size && std::max(source->canvas_size.width, source->canvas_size.height) > 1600))
+    return {};
+  return cv::imdecode(cv::Mat(1, source->encoded.size(), CV_8UC1, source->encoded.data()), cv::IMREAD_GRAYSCALE);
+}
+
+std::optional<RinkProfile> reviewed_panorama_crop_profile(const fs::path& root, cv::Size size, double rotation) {
+  const auto state = hm::game_storage::StateDirectory(root);
+  const auto mask = read_panorama_crop_mask(state / kPanoramaCropMaskArtifact, {});
+  if (mask.empty())
+    return std::nullopt;
+  const auto pto = HuginProject::ReadProject(state / "autooptimiser_out.pto");
+  if (!pto.ok())
+    return std::nullopt;
+  const auto canvas = HuginProject::ParseCanvasSize(*pto);
+  const auto placement = read_mapping_canvas_placement_locked(root);
+  if (!canvas.ok() || canvas->first > 65536 || canvas->second > 65536 || !placement.ok() ||
+      placement->width != size_t(size.width) || placement->height != size_t(size.height))
+    return std::nullopt;
+  const auto to_preview =
+      crop_preview_from_output(*placement, cv::Size(canvas->first, canvas->second), mask.size(), rotation);
+  RinkProfile profile;
+  cv::warpAffine(mask, profile.combined_mask, to_preview, size, cv::INTER_NEAREST | cv::WARP_INVERSE_MAP);
+  profile.combined_bbox = cv::boundingRect(profile.combined_mask);
+  if (profile.combined_bbox.empty())
+    return std::nullopt;
+  profile.masks.push_back(profile.combined_mask);
+  profile.scores.push_back(1.0f);
+  profile.centroid = rink_contour_centroid(profile.masks);
+  return profile;
+}
+
+// A reduced preview samples mask interiors. Project contour vertices as
+// well so a thin brush mark or an isolated painted pixel still sets bounds.
+void project_reviewed_mask(const cv::Mat& saved, const cv::Matx23d& transform, cv::Size preview, cv::Mat& projected) {
+  cv::warpAffine(saved, projected, transform, preview, cv::INTER_NEAREST);
+  std::vector<std::vector<cv::Point>> contours;
+  cv::findContours(saved, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+  const cv::Rect bounds(cv::Point(), preview);
+  for (const auto& contour : contours) {
+    for (const auto& point : contour) {
+      const auto mapped = transform * cv::Vec3d(point.x, point.y, 1);
+      const cv::Point target(cvRound(mapped[0]), cvRound(mapped[1]));
+      if (bounds.contains(target))
+        projected.at<uint8_t>(target) = 255;
+    }
+  }
+}
+
+PanoramaCropEvidence read_panorama_crop_evidence_locked(
+    const fs::path& root,
+    const std::string& project,
+    cv::Size preview) {
+  PanoramaCropEvidence evidence;
+  const auto state = hm::game_storage::StateDirectory(root);
+  const auto source = HuginProject::ReadProject(state / "autooptimiser_out.pto");
+  if (!source.ok())
+    return evidence;
+  // The PTO identity ignores crop and scale, but includes projection, FOV,
+  // cameras, lens coefficients and pose. Never project edits into a new view.
+  const auto geometry = projection_crop_geometry(project, {});
+  const auto original_geometry = projection_crop_geometry(*source, {});
+  if (geometry.empty() || original_geometry.empty())
+    return evidence;
+  if (geometry != original_geometry) {
+    // Reapplying the same rotation can round camera poses differently in the
+    // PTO. Compare the projection fields and use Hugin's pose tolerance.
+    const auto panorama_line = [](const std::string& value) {
+      const auto start = value.find("\np ");
+      return value.substr(start + 1, value.find('\n', start + 1) - start - 1);
+    };
+    if (panorama_line(geometry) != panorama_line(original_geometry) ||
+        !HuginProject::ValidateReframeAlignment(*source, project, {}, {}).ok())
+      return evidence;
+  }
+  const auto canvas = HuginProject::ParseCanvasSize(*source);
+  const auto config_bytes =
+      read_bounded_regular_file_no_follow(state / "config.yaml", 16 * 1024 * 1024, "stored panorama crop settings");
+  if (!canvas.ok() || canvas->first > 65536 || canvas->second > 65536 || !config_bytes.ok())
+    return evidence;
+  const auto config = YAML::Load(*config_bytes);
+  if (!config.IsMap())
+    return evidence;
+
+  const YAML::Node rink = config["rink"];
+  const auto output = read_mapping_canvas_placement_locked(root);
+  const auto generation = stitch_artifact_snapshot_generation_id_locked(root);
+  if (rink && rink.IsMap() && output.ok() && generation.ok()) {
+    double rotation = 0;
+    const auto saved_id = rink["stitched_output_generation"].as<std::string>("");
+    if (validate_output_generation_hugin(saved_id, *generation, &rotation).ok() &&
+        (saved_id == *stitched_output_generation_id(*generation, rotation, output->width, output->height) ||
+         saved_id == *stitched_output_generation_id(*generation, rotation))) {
+      const auto transform =
+          crop_preview_from_output(*output, cv::Size(canvas->first, canvas->second), preview, rotation);
+      const auto selected = ScoreboardSelector::ReadConfiguredSelection(config);
+      if (selected && !ScoreboardSelector::IsDisabled(*selected) &&
+          ScoreboardSelector::ValidateAndOrder(*selected, output->width, output->height).ok()) {
+        std::vector<cv::Point2f> points;
+        for (const auto& point : *selected) {
+          const auto mapped = transform * cv::Vec3d(point.x, point.y, 1);
+          points.emplace_back(mapped[0], mapped[1]);
+        }
+        evidence.scoreboard = cv::boundingRect(points);
+      }
+      const auto mask_frame = rink["mask_frame"];
+      if (mask_frame && mask_frame.IsMap() && mask_frame["manually_reviewed"].as<bool>(false)) {
+        const CanvasSize size{output->width, output->height};
+        auto saved = read_panorama_crop_mask(state / "rink_mask_0.png", size);
+        if (!saved.empty()) {
+          const auto count =
+              std::min(rink["ice_contours_mask_count"].as<size_t>(1), kMaximumRinkTransactionArtifacts - 2);
+          for (size_t i = 1; i < count; ++i) {
+            const auto secondary = read_panorama_crop_mask(state / ("rink_mask_" + std::to_string(i) + ".png"), size);
+            if (!secondary.empty())
+              cv::bitwise_or(saved, secondary, saved);
+          }
+          project_reviewed_mask(saved, transform, preview, evidence.ice);
+          const cv::Mat coverage(saved.size(), CV_8U, cv::Scalar(255));
+          cv::warpAffine(coverage, evidence.coverage, transform, preview, cv::INTER_NEAREST);
+        }
+      }
+    }
+  }
+  if (generation.ok() && evidence.ice.empty()) {
+    const auto saved = read_panorama_crop_mask(state / kPanoramaCropMaskArtifact, {});
+    if (!saved.empty()) {
+      cv::resize(saved, evidence.ice, preview, 0, 0, cv::INTER_NEAREST);
+      evidence.coverage = cv::Mat(preview, CV_8U, cv::Scalar(255));
+    }
+  }
+  return evidence;
+}
+
+absl::StatusOr<PanoramaCropContent> analyze_calibration_panorama_crop(
+    const fs::path& root,
+    const fs::path& staging,
+    const cv::Mat& still,
+    const std::function<bool()>& cancelled) {
+  std::string project;
+  HM_ASSIGN_OR_RETURN(project, HuginProject::ReadProject(staging / "autooptimiser_out.pto"));
+  PanoramaCropEvidence evidence;
+  {
+    const auto lock = GameConfigTransactionLock::Acquire(root);
+    if (!lock.ok())
+      return lock.status();
+    try {
+      evidence = read_panorama_crop_evidence_locked(root, project, still.size());
+    } catch (const std::exception& error) {
+      std::clog << "Saved panorama crop evidence unavailable: " << error.what() << '\n';
+    }
+  }
+  PanoramaCropContent content;
+  HM_ASSIGN_OR_RETURN(content, DetectPanoramaCropContent(still, evidence, cancelled));
+  if (rink_mask_review_requested()) {
+    fs::path scratch;
+    HM_ASSIGN_OR_RETURN(scratch, create_mask_scratch(root));
+    // The parent stitch transaction owns this input until the response. Its
+    // artifact lock keeps another solve from replacing the reviewed projection.
+    RemoveInputDirectory cleanup{scratch, root};
+    RinkProfile profile;
+    profile.masks.push_back(content.ice);
+    HM_RETURN_IF_ERROR(paint_detected_rink_mask(scratch, still, profile, cancelled));
+    content.ice = profile.masks.front();
+    content.reviewed_ice = cv::countNonZero(content.ice) > 0;
+    hm::WriteRuntimeConsole("HSTREAM_RINK_MASK_PAINT status=selected");
+  }
+  return content;
+}
+
 // Only mask producers change this link, under the Hugin artifact lock. A new
 // detection retires the previous editor even if its canvas and pixels match.
 absl::Status retire_mask_review(const fs::path& game) {
@@ -5720,6 +5935,48 @@ absl::Status review_detected_rink_mask(
 }
 
 } // namespace
+
+static PanoramaCropEvidence read_saved_panorama_crop_evidence(
+    const fs::path& game,
+    const std::string& project,
+    cv::Size preview) {
+  const auto snapshot = try_lock_canvas_constraint_snapshot(game);
+  if (!snapshot.ok() || !*snapshot)
+    return {};
+  try {
+    return read_panorama_crop_evidence_locked(game, project, preview);
+  } catch (const std::exception& error) {
+    std::clog << "Saved panorama crop evidence unavailable: " << error.what() << '\n';
+    return {};
+  }
+}
+
+absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
+    const fs::path& game,
+    const fs::path& project,
+    const fs::path& preview,
+    const std::function<bool()>& cancelled) {
+  std::string pto;
+  HM_ASSIGN_OR_RETURN(pto, HuginProject::ReadProject(project));
+  std::pair<size_t, size_t> size;
+  HM_ASSIGN_OR_RETURN(size, HuginProject::ParseCanvasSize(pto));
+  if (size.first > 65536 || size.second > 65536)
+    return absl::InvalidArgumentError("Panorama crop canvas exceeds the supported dimensions");
+  try {
+    // The preview has already been rendered under the producer's still limits.
+    const auto image = cv::imread(preview.string(), cv::IMREAD_COLOR);
+    if (image.empty() || std::max(image.cols, image.rows) > 1600)
+      return absl::InvalidArgumentError("Panorama crop preview is unavailable");
+    const auto evidence =
+        game.empty() ? PanoramaCropEvidence{} : read_saved_panorama_crop_evidence(game, pto, image.size());
+    PanoramaCropContent content;
+    HM_ASSIGN_OR_RETURN(content, DetectPanoramaCropContent(image, evidence, cancelled, true));
+    const cv::Size canvas(size.first, size.second);
+    return NormalizedPanoramaCrop(PanoramaCropBounds(content, image.size(), canvas), canvas);
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(std::string("Could not estimate panorama crop: ") + error.what());
+  }
+}
 
 // Saved-only Program backends can review the detected mask and exact stitched still
 // published by calibration. Ordinary playback never opens or decodes that still.
@@ -5890,8 +6147,16 @@ absl::Status create_field_mask(
     return absl::FailedPreconditionError("Unable to reload stitched frame for rink inference");
   if (is_cancelled && is_cancelled())
     return absl::CancelledError("Rink-mask calibration cancelled before inference");
+  double rotation = 0;
+  if (!expected_output_generation.empty())
+    HM_RETURN_IF_ERROR(validate_output_generation_hugin(expected_output_generation, *hugin_generation, &rotation));
+  else
+    HM_ASSIGN_OR_RETURN(rotation, configured_post_stitch_rotation(*frame_config));
+  auto reviewed_profile = reviewed_panorama_crop_profile(root, stitched.size(), rotation);
   RinkProfile profile;
-  if (forced_test_rink_profile_enabled()) {
+  if (reviewed_profile) {
+    profile = std::move(*reviewed_profile);
+  } else if (forced_test_rink_profile_enabled()) {
     profile = make_forced_test_rink_profile(stitched);
   } else {
     fs::path model_path;
@@ -5905,7 +6170,7 @@ absl::Status create_field_mask(
     HM_ASSIGN_OR_RETURN(profile, model->Infer(stitched, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled));
   }
   const bool review = rink_mask_review_requested();
-  if (review)
+  if (review && !reviewed_profile)
     HM_RETURN_IF_ERROR(
         review_detected_rink_mask(root, input_dir, stitched, profile, *hugin_lock, *hugin_generation, is_cancelled));
   return save_rink_profile_locked(
@@ -5919,7 +6184,7 @@ absl::Status create_field_mask(
       &stitched,
       frame,
       is_cancelled,
-      review);
+      review || reviewed_profile.has_value());
 }
 
 absl::Status configure_orientation(
@@ -6022,6 +6287,9 @@ absl::Status reframe_stitching(
   if (intent.runtime_max_canvas_dimension)
     options.max_canvas_dimension = intent.runtime_max_canvas_dimension;
   options.progress = report_calibration_progress;
+  options.analyze_crop = [game_dir, is_cancelled](const fs::path& staging, const cv::Mat& still) {
+    return analyze_calibration_panorama_crop(game_dir, staging, still, is_cancelled);
+  };
   options.is_cancelled = is_cancelled;
   // Review choices stay private until the reframe transaction commits. The
   // immutable request remains authoritative through cancellation and retries.

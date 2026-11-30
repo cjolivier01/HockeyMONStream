@@ -20,7 +20,8 @@ struct ScoreboardProposal {
 absl::StatusOr<std::optional<ScoreboardProposal>> SuggestScoreboard(
     const cv::Mat& bgr,
     cv::Size original,
-    const std::function<bool()>& cancelled = {});
+    const std::function<bool()>& cancelled = {},
+    bool preview_only = false);
 
 absl::StatusOr<std::optional<ScoreboardProposal>> InferScoreboard(
     const std::string& model_path,

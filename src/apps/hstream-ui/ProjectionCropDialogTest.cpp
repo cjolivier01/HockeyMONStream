@@ -8,6 +8,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QProcess>
 #include <QtCore/QTemporaryDir>
+#include <QtGui/QPainter>
 #include <QtGui/QWheelEvent>
 #include <QtTest/QTest>
 #include <QtWidgets/QApplication>
@@ -221,10 +222,26 @@ int main(int argc, char** argv) {
   QImage source(100, 100, QImage::Format_RGB32);
   source.fill(Qt::gray);
   ok &= source.save(game.filePath("_hockeymon/left.png")) && source.save(game.filePath("_hockeymon/right.png"));
-  ok &= write(
-      bin.filePath("pano_modify"),
-      "#!/bin/sh\ncase \"$*\" in\n*--crop=AUTO*) cp autooptimiser_out.pto auto.pto;;\n*) cp autooptimiser_out.pto full.pto;;\nesac\n",
-      true);
+  ok &= write(bin.filePath("pano_modify"), "#!/bin/sh\ncp autooptimiser_out.pto full.pto\n", true);
+  QImage painted(800, 400, QImage::Format_Grayscale8);
+  painted.fill(0);
+  {
+    QPainter brush(&painted);
+    brush.fillRect(QRect(200, 120, 400, 100), Qt::white);
+  }
+  ok &= painted.save(game.filePath("_hockeymon/panorama_crop_mask.png"));
+  for (const QString name :
+       {"hm_project.pto",
+        "mapping_0000.tif",
+        "mapping_0000_x.tif",
+        "mapping_0000_y.tif",
+        "mapping_0001.tif",
+        "mapping_0001_x.tif",
+        "mapping_0001_y.tif",
+        "seam_file.png"})
+    ok &= write(game.filePath("_hockeymon/" + name), "fixture");
+  qputenv("HM_SCOREBOARD_ONNX_MODEL", bin.filePath("missing-model.onnx").toUtf8());
+  qputenv("HM_RINK_ONNX_MODEL", bin.filePath("missing-model.onnx").toUtf8());
   // Generate the bounded preview fixture with real dimensions; the tool only copies it.
   QImage preview(800, 400, QImage::Format_RGB32);
   preview.fill(QColor(120, 160, 180));
@@ -305,17 +322,12 @@ int main(int argc, char** argv) {
     // Loading is asynchronous: changing mode early must still seed Auto's bounds,
     // but a late preview must never overwrite a selection the user already edited.
     ok &= expect(waitUntil([&]() { return !dialog.sourceRevision().isEmpty(); }), "full preview must become available");
-    const auto auto_ready = [&]() {
-      for (auto* process : dialog.findChildren<QProcess*>()) {
-        if (process->state() != QProcess::NotRunning)
-          return false;
-      }
-      return true;
-    };
+    const auto auto_ready = [&]() { return dialog.findChild<QPushButton*>("acceptProjectionCropButton")->isEnabled(); };
     ok &= expect(waitUntil(auto_ready), "automatic bounds must become available");
     ok &= expect(
         dialog.framing().crop ==
-            (edit_before_preview ? std::array<double, 4>{0, 1, 0.3, 1} : std::array<double, 4>{0.1, 0.9, 0.2, 0.9}),
+            (edit_before_preview ? std::array<double, 4>{0, 1, 0.3, 1}
+                                 : std::array<double, 4>{0.125, 0.875, 0.05, 0.8}),
         "late Auto bounds must seed only an untouched manual selection");
     dialog.close();
   }
@@ -332,7 +344,7 @@ int main(int argc, char** argv) {
         "Full canvas must open with crop constraints and blended preview disabled");
     mode->setCurrentIndex(mode->findData("auto"));
     ok &= expect(
-        waitUntil([&]() { return dialog.findChild<QLabel*>("projectionCropCoverage")->text().contains("80.0%"); }),
+        waitUntil([&]() { return dialog.findChild<QLabel*>("projectionCropCoverage")->text().contains("75.0%"); }),
         "Auto selected after opening must show its calculated rectangle");
     const QByteArray hard_arguments = readContents(bin.filePath("crop-nona-arguments"));
     ok &= expect(
@@ -354,7 +366,7 @@ int main(int argc, char** argv) {
     ok &= write(bin.filePath("nona"), nona_script, true);
     mode->setCurrentIndex(mode->findData("manual"));
     ok &= expect(
-        dialog.framing().crop == std::array<double, 4>{0.1, 0.9, 0.2, 0.9} && !keep->isChecked(),
+        dialog.framing().crop == std::array<double, 4>{0.125, 0.875, 0.05, 0.8} && !keep->isChecked(),
         "Manual must start from the Auto rectangle currently on screen");
     dialog.close();
   }
@@ -384,15 +396,15 @@ int main(int argc, char** argv) {
     dialog.show();
     auto* coverage = dialog.findChild<QLabel*>("projectionCropCoverage");
     ok &= expect(
-        waitUntil([&]() { return coverage->text().contains("80.0%"); }),
-        "Auto preview must expose the saved Hugin crop bounds");
+        waitUntil([&]() { return coverage->text().contains("75.0%"); }),
+        "Auto preview must include the saved painted mask and native pixel margin");
     if (dialog.sourceRevision().isEmpty())
       std::cerr << dialog.findChild<QLabel*>("projectionCropStatus")->text().toStdString() << '\n';
     auto* mode = dialog.findChild<QComboBox*>("projectionCropMode");
     auto* keep = dialog.findChild<QCheckBox*>("projectionCropKeepWidth");
     mode->setCurrentIndex(mode->findData("manual"));
     ok &= expect(
-        dialog.framing().crop == std::array<double, 4>{0.1, 0.9, 0.2, 0.9} && !keep->isChecked(),
+        dialog.framing().crop == std::array<double, 4>{0.125, 0.875, 0.05, 0.8} && !keep->isChecked(),
         "Manual can start from the Auto rectangle with Keep full width unchecked");
     write(game.filePath("_hockeymon/config.yaml"), "changed: true\n");
     dialog.findChild<QPushButton*>("acceptProjectionCropButton")->click();

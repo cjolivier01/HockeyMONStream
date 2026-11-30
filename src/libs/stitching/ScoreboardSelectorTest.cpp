@@ -49,7 +49,8 @@ namespace hm::stitching {
 absl::StatusOr<std::optional<ScoreboardProposal>> SuggestScoreboard(
     const cv::Mat&,
     cv::Size,
-    const std::function<bool()>&) {
+    const std::function<bool()>&,
+    bool) {
   ++proposal_calls;
   if (reject_proposal) {
     // Convex tilted corners can share extrema in the selector's ordering.

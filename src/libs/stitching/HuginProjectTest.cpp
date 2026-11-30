@@ -1782,7 +1782,7 @@ int main(int argc, char** argv) {
     const std::string pano_modify_invocations = read_text_file(pano_modify_args);
     ok &= expect(
         pano_modify_invocations.find("--projection=19 --projection-parameter=100 0 0") != std::string::npos &&
-            pano_modify_invocations.find("--fov=AUTO --canvas=AUTO --crop=AUTO") != std::string::npos &&
+            pano_modify_invocations.find("--fov=AUTO --canvas=AUTO --crop=0,100,0,100%") != std::string::npos &&
             pano_modify_invocations.find("--canvas=63x32 -o .autooptimiser_out.resize.pto autooptimiser_out.pto") !=
                 std::string::npos,
         "General Panini conversion must preserve automatic geometry until the explicit max-dimension cap runs");
@@ -2217,13 +2217,13 @@ int main(int argc, char** argv) {
         : hm::stitching::HuginProject::ApplyProjection(
               framing_dir, hm::stitching::StitchProjection::kGeneralPanini, {100.0, 0.0, 0.0}, framing);
     const std::string expected_arguments = std::string("--projection=19 --projection-parameter=100 0 0 --fov=") +
-        (framing.auto_fov ? "AUTO" : "185") + (framing.auto_canvas ? " --canvas=AUTO" : "") +
-        (framing.auto_crop ? " --crop=AUTO" : " --crop=0,100,0,100%") + " --output=.autooptimiser_out.projection.pto";
+        (framing.auto_fov ? "AUTO" : "185") + (framing.auto_canvas ? " --canvas=AUTO" : "") + " --crop=0,100,0,100%" +
+        " --output=.autooptimiser_out.projection.pto";
     const std::string framed_project = read_text_file(framing_dir / "autooptimiser_out.pto");
     ok &= expect(
         framed.ok() && read_text_file(pano_modify_args).find(expected_arguments) != std::string::npos &&
-            (framed_project.find(" S") != std::string::npos) == framing.auto_crop,
-        "all Auto FOV/Canvas/Crop permutations must produce exact arguments and an explicit full canvas when crop is off");
+            framed_project.find(" S") == std::string::npos,
+        "Projection starts with a full canvas before the separate content crop step");
   }
 
   const fs::path rounded_fixed_fov = root / "rounded-fixed-fov";
@@ -2282,7 +2282,7 @@ int main(int argc, char** argv) {
   ok &= expect(
       extreme_stereographic_canvas.ok() && extreme_stereographic_canvas->first == 100000 &&
           extreme_stereographic_canvas->second == 50000 &&
-          read_text_file(pano_modify_args).find("--projection=4 --fov=AUTO --canvas=AUTO --crop=AUTO") !=
+          read_text_file(pano_modify_args).find("--projection=4 --fov=AUTO --canvas=AUTO --crop=0,100,0,100%") !=
               std::string::npos,
       "Stereographic conversion must keep Hugin's automatic canvas");
 

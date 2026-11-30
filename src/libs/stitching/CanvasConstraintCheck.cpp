@@ -130,6 +130,8 @@ uint64_t maximum_stitch_artifact_bytes(std::string_view name) {
     return kMaximumTiffArtifactBytes;
   if (name == "left.png" || name == "right.png")
     return std::numeric_limits<off_t>::max();
+  if (name == kPanoramaCropMaskArtifact)
+    return 4ULL * 1024 * 1024;
   if (ends_with(".png"))
     return kMaximumPngArtifactBytes;
   if (name == kStitchCanvasProvenanceArtifact)
@@ -259,12 +261,14 @@ const std::vector<std::string> kArtifacts = [] {
   names.emplace_back("seam_file.png");
   names.emplace_back("panorama.tif");
   names.emplace_back(kStitchGenerationArtifact);
+  names.emplace_back(kPanoramaCropMaskArtifact);
   return names;
 }();
 
 const std::set<std::string> kArtifactsWithoutGeneration = [] {
   std::set<std::string> names(kArtifacts.begin(), kArtifacts.end());
   names.erase(kStitchGenerationArtifact);
+  names.erase(kPanoramaCropMaskArtifact);
   return names;
 }();
 
@@ -1088,6 +1092,9 @@ absl::StatusOr<std::string> stitch_artifact_stat_id(const fs::path& game_dir, St
   auto status = append(kStitchCanvasProvenanceArtifact, false);
   if (!status.ok())
     return status;
+  status = append(kPanoramaCropMaskArtifact, false);
+  if (!status.ok())
+    return status;
   return generation.str();
 }
 
@@ -1433,6 +1440,15 @@ absl::StatusOr<StitchArtifactFingerprint> stitch_artifact_fingerprint_impl(
   auto status = append(kStitchCanvasProvenanceArtifact, false);
   if (!status.ok())
     return status;
+  // An absent crop mask keeps the legacy generation fingerprint.
+  struct stat crop_mask{};
+  if (fresh_stitch_lstat((game_dir / kPanoramaCropMaskArtifact).c_str(), &crop_mask) == 0) {
+    status = append(kPanoramaCropMaskArtifact, true);
+    if (!status.ok())
+      return status;
+  } else if (errno != ENOENT) {
+    return absl::FailedPreconditionError("Unable to inspect the reviewed panorama crop mask");
+  }
   std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
   unsigned length = 0;
   if (EVP_DigestFinal_ex(context, digest.data(), &length) != 1 || length != 32)
@@ -1629,7 +1645,10 @@ absl::Status validate_stitch_generation_artifact_bounds_at_directory(const fs::p
     if (!status.ok())
       return status;
   }
-  return validate_stitch_artifact_bounds(game_dir, kStitchCanvasProvenanceArtifact, /*required=*/false);
+  auto status = validate_stitch_artifact_bounds(game_dir, kStitchCanvasProvenanceArtifact, /*required=*/false);
+  if (!status.ok())
+    return status;
+  return validate_stitch_artifact_bounds(game_dir, kPanoramaCropMaskArtifact, /*required=*/false);
 }
 
 absl::Status validate_stitch_generation_artifact_bounds_locked(const fs::path& game) {
@@ -2128,9 +2147,11 @@ absl::Status recover_stitch_transactions_locked(const fs::path& game_dir) {
           return absl::InvalidArgumentError("Invalid stitch transaction filename: " + name);
       }
       const std::set<std::string> current(kArtifacts.begin(), kArtifacts.end());
+      auto previous_current = current;
+      previous_current.erase(kPanoramaCropMaskArtifact);
       if (!manifest.eof() ||
-          (manifested != current && manifested != kArtifactsWithoutGeneration && manifested != kPreviousArtifacts &&
-           manifested != kLegacyArtifacts)) {
+          (manifested != current && manifested != previous_current && manifested != kArtifactsWithoutGeneration &&
+           manifested != kPreviousArtifacts && manifested != kLegacyArtifacts)) {
         return absl::FailedPreconditionError("Prepared stitch transaction has an incomplete artifact manifest");
       }
 

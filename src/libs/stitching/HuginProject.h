@@ -15,6 +15,7 @@
 #include "hstream/src/libs/stitching/FeatureMatcher.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HomographyMaps.h"
+#include "hstream/src/libs/stitching/PanoramaCrop.h"
 
 namespace hm::stitching {
 
@@ -131,6 +132,9 @@ class HuginProject {
     // Runs after leveling, before maps, against the final projected geometry.
     std::function<absl::StatusOr<StitchProjectionFraming>(const std::filesystem::path&, const StitchProjectionFraming&)>
         select_crop;
+    // The caller can reuse saved geometry and apply operator paint before the
+    // crop is installed. Called with the stitch artifact lock already held.
+    std::function<absl::StatusOr<PanoramaCropContent>(const std::filesystem::path&, const cv::Mat&)> analyze_crop;
     std::function<bool()> is_cancelled;
   };
 
@@ -145,6 +149,7 @@ class HuginProject {
     Options::ProgressCallback progress;
     Options::LevelingSelectionCallback select_leveling;
     decltype(Options::select_crop) select_crop;
+    decltype(Options::analyze_crop) analyze_crop;
     std::function<bool()> is_cancelled;
     // Both callbacks run with artifact -> config locks already held. They
     // must not reacquire either lock. Source validation runs before staging
@@ -179,8 +184,8 @@ class HuginProject {
       const std::string& executable_name);
 
   // Builds the exact pano_modify argument list used to apply projection and
-  // framing. The desktop leveling preview shares this with final calibration
-  // so automatic FOV/canvas/crop decisions cannot diverge.
+  // framing, shared with the desktop leveling preview. Auto crop starts with a full canvas here. The content crop is
+  // applied after leveling, before generating the maps.
   static absl::StatusOr<std::vector<std::string>> ProjectionPanoModifyArguments(
       StitchProjection projection,
       const std::vector<double>& projection_parameters,

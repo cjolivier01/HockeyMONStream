@@ -517,22 +517,14 @@ async function post(path,body='{}'){const r=await fetch(path+'?token='+encodeURI
   return html.str();
 }
 
-std::optional<ScoreboardSelector::Polygon> load_existing(const fs::path& game_dir) {
+std::optional<ScoreboardSelector::Polygon> read_configured_selection(const YAML::Node& config) {
   try {
-    auto loaded_config = load_game_config_file(hm::game_storage::StateDirectory(game_dir) / "config.yaml");
-    if (!loaded_config.ok()) {
-      std::cerr << "Unable to read saved scoreboard selection: " << loaded_config.status() << '\n';
-      return std::nullopt;
-    }
-    if (!loaded_config->has_value())
-      return std::nullopt;
     const auto child = [](const YAML::Node& parent, const char* key) {
       if (!parent.IsMap())
         return YAML::Node();
       const YAML::Node value = parent[key];
       return value.IsDefined() ? value : YAML::Node();
     };
-    const YAML::Node config = **loaded_config;
     const YAML::Node polygon = child(child(child(config, "rink"), "scoreboard"), "perspective_polygon");
     if (polygon.IsSequence() && polygon.size() == 4) {
       ScoreboardSelector::Polygon result;
@@ -605,6 +597,10 @@ bool valid_public_host(const std::string& host) {
 }
 
 } // namespace
+
+std::optional<ScoreboardSelector::Polygon> ScoreboardSelector::ReadConfiguredSelection(const YAML::Node& config) {
+  return read_configured_selection(config);
+}
 
 bool ScoreboardSelector::IsDisabled(const Polygon& polygon) {
   return std::all_of(
@@ -939,7 +935,12 @@ absl::Status ScoreboardSelector::Run(
   HM_RETURN_IF_ERROR(cancellation());
   // Saved selections (including the disabled sentinel) bypass model lookup,
   // download and inference. A generated polygon remains session-local until Save.
-  auto initial = load_existing(game_dir);
+  std::optional<Polygon> initial;
+  const auto saved_config = load_game_config_file(hm::game_storage::StateDirectory(game_dir) / "config.yaml");
+  if (saved_config.ok() && saved_config->has_value())
+    initial = ReadConfiguredSelection(**saved_config);
+  else if (!saved_config.ok())
+    std::cerr << "Unable to read saved scoreboard selection: " << saved_config.status() << '\n';
   std::string proposal_message = "Review the corners, then save the selection.";
   if (!initial.has_value()) {
     std::clog << "Finding scoreboard corners for operator review\n";

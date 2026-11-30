@@ -8,7 +8,10 @@
 #include <QtWidgets/QDialog>
 
 #include <array>
+#include <atomic>
 #include <functional>
+#include <future>
+#include <memory>
 
 #include "hstream/src/libs/stitching/GameConfig.h"
 
@@ -113,6 +116,8 @@ class ProjectionCropDialog : public QDialog {
   QTemporaryDir temporary_;
   QByteArray source_revision_;
   QSize preview_size_;
+  std::shared_ptr<std::atomic<bool>> crop_preview_cancelled_;
+  std::future<absl::StatusOr<std::array<double, 4>>> crop_preview_;
   std::array<double, 4> manual_crop_;
   std::array<double, 4> auto_crop_{0, 1, 0, 1};
   std::array<double, 2> saved_horizontal_{};
