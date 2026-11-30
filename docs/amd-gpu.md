@@ -133,6 +133,18 @@ holds each kernel to exact pixels on either backend, and to leaving alone the
 bytes that follow each row. `scoreboard_cuda_alpha_test` stays NVIDIA-only: it
 runs the kernels with the `jetson-utils` overlay that follows them there.
 
+The stitcher's high-bit kernels, `cudaHighBitStitch.cu`, and the play
+cropper's surface adapter, `cudaPlayCropper.cu`, compile for both backends as
+well. The kernels unpack packed RGB10A2 to the half-float canvas and turn the
+canvas into 8-bit and 10-bit output, with rotation, shadow lift and exposure.
+The adapter has no kernel of its own: it hands a packed surface of the batch
+layer to the Program kernel. NVIDIA's `hmstitcher` and `playcropper` are their
+only callers. On AMD they are built and tested and nothing calls them yet: the
+AMD Program path converts with `gpu/ConvertImage` and renders with
+`ProgramGpu` itself. `high_bit_stitch_kernel_test` and
+`play_cropper_kernel_test` run the sources of NVIDIA's two tests on either
+backend.
+
 A host source cannot include both `Runtime.h` and the CUDA headers of
 `jetson-utils` in a ROCm build. The compatibility header of `jetson-utils`
 defines `cudaMalloc`, `cudaFree` and their like as functions, and `Runtime.h`

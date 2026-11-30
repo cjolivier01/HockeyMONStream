@@ -1,8 +1,7 @@
 #pragma once
 
-#include <cuda_runtime.h>
-
 #include "cupano/cuda/cudaTypes.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "nvbufsurface.h"
 
 namespace hm::stitcher {

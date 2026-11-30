@@ -4,8 +4,6 @@
 #include "cupano/cuda/cudaRemap.h"
 #include "cupano/pano/cudaMat.h"
 
-#include <cuda_fp16.h>
-#include <cuda_runtime.h>
 #include <cstring>
 
 #include <algorithm>
