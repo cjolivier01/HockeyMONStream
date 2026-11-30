@@ -444,7 +444,12 @@ The rules of a kept import:
   surface once at allocation and recycles its memory until the pool stops, so
   the memory is a stable identity. GStreamer stops a pool when the last buffer
   out of it has come back, so a frame held past a stop keeps the pool's
-  surfaces, and with them their imports, until it is released.
+  surfaces, and with them their imports, until it is released. A stream can
+  also change its pool as it runs. With gst-va 1.24.2 the import suite's
+  ten-bit stream, stopped and started again, comes from a new pool from its
+  second keyframe on; its eight-bit stream keeps its pool, and with gst-va
+  1.28.2 both do. The pool it leaves loses its imports as its surfaces come
+  back, and the new pool's are made as they are first used.
 - Creation is serialised. One surface has several users, possibly on
   different threads: a tap's converter and the stitch converter read the same
   surface, and the watermark and the rink map write one the conversion just
