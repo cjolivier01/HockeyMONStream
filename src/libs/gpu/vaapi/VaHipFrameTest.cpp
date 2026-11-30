@@ -1,4 +1,5 @@
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 
 #include "hstream/src/libs/draw_display/AnalyticsOverlay.h"
 
@@ -197,6 +198,9 @@ int main(int argc, char** argv) {
   Check(
       !hm::gpu::VaHipFrame::Import(nullptr, nullptr, hm::gpu::VaHipFrame::Access::kRead).ok(),
       "Invalid import accepted");
-  VideoRoundTrip(false);
-  VideoRoundTrip(true);
+  return hm::gpu::va_import_testing::UnderEachMode([] {
+    VideoRoundTrip(false);
+    VideoRoundTrip(true);
+    return 0;
+  });
 }

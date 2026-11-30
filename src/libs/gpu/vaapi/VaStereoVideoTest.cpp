@@ -4,6 +4,7 @@
 #include <fstream>
 
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/media/TestMp4.h"
 
 namespace {
@@ -33,8 +34,7 @@ void Pixel(const hm::gpu::VaVideoFrame& frame, bool white) {
   Check(hipStreamDestroy(stream) == hipSuccess, "Cannot destroy test stream");
 }
 } // namespace
-int main(int argc, char** argv) {
-  gst_init(&argc, &argv);
+static int Exercise() {
   try {
     hm::media::test::Directory root;
     const auto black = root.path / "black.mp4", white = root.path / "white.mp4", shifted = root.path / "shifted.mp4";
@@ -184,4 +184,9 @@ int main(int argc, char** argv) {
     std::cerr << error.what() << '\n';
     return 1;
   }
+}
+
+int main(int argc, char** argv) {
+  gst_init(&argc, &argv);
+  return hm::gpu::va_import_testing::UnderEachMode([&] { return Exercise(); });
 }

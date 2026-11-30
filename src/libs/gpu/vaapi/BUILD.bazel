@@ -26,7 +26,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_stereo_video", ":va_hip_frame", "//src/libs/media:test_mp4"],
+    deps = [":va_stereo_video", ":va_hip_frame", ":va_import_test_modes", "//src/libs/media:test_mp4"],
 )
 
 cc_library(
@@ -45,7 +45,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_video_reader", ":va_hip_frame"],
+    deps = [":va_video_reader", ":va_hip_frame", ":va_import_test_modes"],
 )
 
 cc_test(
@@ -67,6 +67,14 @@ cc_library(
     deps = [":va_hip_frame"],
 )
 
+# The names of `runtime.amd.va_import`, without VA or HIP, for the settings that
+# resolve it on either backend.
+cc_library(
+    name = "va_import_mode",
+    hdrs = ["VaImportMode.h"],
+    include_prefix = "hstream/src/libs/gpu/vaapi",
+)
+
 cc_library(
     name = "va_hip_frame",
     tags = ["amd-only"],
@@ -77,12 +85,24 @@ cc_library(
     target_compatible_with = AMD_ONLY,
     linkopts = ["-lgstva-1.0"],
     deps = [
+        ":va_import_mode",
         "//src/libs/gpu:runtime",
         "@com_google_absl//absl/status:statusor",
         "@gstreamer",
         "@hstream_rocm//:runtime",
         "@vaapi",
     ],
+)
+
+# A hardware test's body, once under each way of importing.
+cc_library(
+    name = "va_import_test_modes",
+    testonly = True,
+    tags = ["amd-only"],
+    hdrs = ["VaImportTestModes.h"],
+    include_prefix = "hstream/src/libs/gpu/vaapi",
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_hip_frame"],
 )
 
 cc_test(
@@ -93,7 +113,22 @@ cc_test(
     target_compatible_with = AMD_ONLY,
     deps = [
         ":va_hip_frame",
+        ":va_import_test_modes",
         "//src/libs/draw_display:analytics_overlay",
+    ],
+)
+
+# The import facility's cases: docs/gpu-backend-element-contracts.md, "VA imports".
+cc_test(
+    name = "va_import_test",
+    srcs = ["VaImportTest.cpp"],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":va_hip_frame",
+        ":va_import_test_modes",
+        ":va_output_pool",
     ],
 )
 
@@ -113,5 +148,5 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_video_playlist", ":va_hip_frame", "//src/libs/media:test_mp4", "//src/libs/media:stereo_frame_plan"],
+    deps = [":va_video_playlist", ":va_hip_frame", ":va_import_test_modes", "//src/libs/media:test_mp4", "//src/libs/media:stereo_frame_plan"],
 )

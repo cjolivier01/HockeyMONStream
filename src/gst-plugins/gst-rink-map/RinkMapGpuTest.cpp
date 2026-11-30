@@ -8,6 +8,7 @@
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #if defined(HSTREAM_USE_HIP)
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #else
 #include <nvbufsurface.h>
@@ -242,8 +243,17 @@ void Run(unsigned width, unsigned height) {
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   try {
+#if defined(HSTREAM_USE_HIP)
+    // The AMD overlay imports the VA frame it draws on.
+    return hm::gpu::va_import_testing::UnderEachMode([] {
+      Run(1280, 720);
+      Run(3840, 2160);
+      return 0;
+    });
+#else
     Run(1280, 720);
     Run(3840, 2160);
+#endif
   } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

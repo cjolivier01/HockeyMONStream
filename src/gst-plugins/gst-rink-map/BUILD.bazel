@@ -26,7 +26,7 @@ cc_test(
     srcs = ["RinkMapGpuTest.cpp"],
     tags = ["manual", "gpu", "local"],
     deps = [":overlay", "//src/libs/stitching:stitching_core"] + select({
-        "//:use_hip": ["//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_hip_frame"],
+        "//:use_hip": ["//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_hip_frame", "//src/libs/gpu/vaapi:va_import_test_modes"],
         "//conditions:default": ["@deepstream//:deepstream_lib"],
     }),
 )

@@ -48,13 +48,15 @@ struct Sample {
 };
 } // namespace
 int main(int argc, char** argv) {
-  if (argc != 10) {
-    std::cerr
-        << "Usage: hip_video_tracking_fixture MODEL VIDEO INFER_YAML WIDTH HEIGHT IO_BYTES START_SECONDS FRAMES OUTPUT_CSV\n";
+  const auto va_import = argc == 11 ? hm::gpu::ParseVaImportMode(argv[10]) : std::nullopt;
+  if (!va_import) {
+    std::cerr << "Usage: hip_video_tracking_fixture MODEL VIDEO INFER_YAML WIDTH HEIGHT IO_BYTES START_SECONDS FRAMES "
+                 "OUTPUT_CSV VA_IMPORT\nVA_IMPORT is kept, kept-checked or per-use.\n";
     return 2;
   }
   gst_init(&argc, &argv);
   try {
+    Check(hm::gpu::SetVaImportMode(*va_import).ok(), "Cannot set the VA import mode");
     const auto yaml = YAML::LoadFile(argv[3]);
     const auto property = yaml["property"], attrs = yaml["class-attrs-all"];
     Check(property["model-color-format"].as<int>() == 0, "Fixture requires RGB model");

@@ -129,5 +129,5 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_detector_image"],
+    deps = [":va_detector_image", "//src/libs/gpu/vaapi:va_import_test_modes"],
 )

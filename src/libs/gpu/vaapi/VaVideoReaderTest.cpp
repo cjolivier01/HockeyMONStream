@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 
 namespace {
 void Check(bool value, const std::string& message) {
@@ -198,8 +199,11 @@ int main(int argc, char** argv) {
     char pci[32]{};
     Check(hipDeviceGetPCIBusId(pci, sizeof(pci), 0) == hipSuccess, "Missing HIP device");
     const std::string render = std::string("/dev/dri/by-path/pci-") + pci + "-render";
-    Exercise(directory, false, render);
-    Exercise(directory, true, render);
+    result = hm::gpu::va_import_testing::UnderEachMode([&] {
+      Exercise(directory, false, render);
+      Exercise(directory, true, render);
+      return 0;
+    });
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     result = 1;

@@ -31,6 +31,18 @@ int main(int argc, char** argv) {
             settings->compact_stitch_workspace && settings->tracker.maximum_tracks == 512 &&
             settings->maximum_runtime_command_bytes == 8192,
         "Shipped resource bounds changed");
+    Check(settings->va_import == hm::gpu::VaImportMode::kKept, "The shipped VA import mode changed");
+    for (const auto mode : hm::gpu::kVaImportModes) {
+      auto named = YAML::Clone(baseline->values);
+      named["runtime"]["amd"]["va_import"] = std::string(hm::gpu::VaImportModeName(mode));
+      const auto resolved = hm::program::ResolveAmdProgramSettings(named);
+      Check(resolved.ok() && resolved->va_import == mode, "A VA import mode was not resolved by its name");
+    }
+    for (const auto* name : {"", "Kept", "kept ", "cached", "true"}) {
+      auto named = YAML::Clone(baseline->values);
+      named["runtime"]["amd"]["va_import"] = name;
+      Check(!hm::program::ResolveAmdProgramSettings(named).ok(), "An unknown VA import mode was accepted");
+    }
     auto override = YAML::Clone(baseline->values);
     override["runtime"]["amd"]["gpu_id"] = 1;
     override["runtime"]["amd"]["reader_queue_frames"] = 3;

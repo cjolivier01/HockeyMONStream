@@ -177,7 +177,10 @@ cc_test(
         ":camera_session",
         "//src/libs/media:mp4_video_track",
         "//src/libs/media:test_mp4",
-    ],
+    ] + select({
+        "//:use_hip": ["//src/libs/gpu/vaapi:va_import_test_modes"],
+        "//conditions:default": [],
+    }),
 )
 
 cc_test(

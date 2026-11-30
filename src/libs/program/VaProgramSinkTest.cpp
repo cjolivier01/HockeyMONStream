@@ -1,4 +1,5 @@
 #include "hstream/src/libs/program/VaProgramSink.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -94,22 +95,7 @@ struct Tile {
   }
 };
 } // namespace
-int main(int argc, char** argv) {
-  hm::media::test::Directory audio_environment;
-  const auto alsa = audio_environment.path / "asound.conf";
-  {
-    std::ofstream config(alsa);
-    // The unrestricted ALSA null device advertises DSD rates through UINT_MAX;
-    // GStreamer 1.24's DSD probing overflows and loops forever. A PCM-only
-    // conversion wrapper exercises ALSA without that unrelated driver probe.
-    config << "</usr/share/alsa/alsa.conf>\npcm.hstream_null { type linear slave { pcm null format S16_LE } }\n";
-    Check(bool(config), "Cannot prepare bounded ALSA test device");
-  }
-  g_setenv("ALSA_CONFIG_PATH", alsa.c_str(), TRUE);
-  g_setenv("GST_GL_WINDOW", "surfaceless", TRUE);
-  g_setenv("GST_GL_PLATFORM", "egl", TRUE);
-  g_setenv("GST_GL_API", "gles2", TRUE);
-  gst_init(&argc, &argv);
+static int Exercise() {
   try {
     Hip(hipSetDevice(0));
     Tile tile;
@@ -443,4 +429,23 @@ int main(int argc, char** argv) {
     std::cerr << error.what() << '\n';
     return 1;
   }
+}
+
+int main(int argc, char** argv) {
+  hm::media::test::Directory audio_environment;
+  const auto alsa = audio_environment.path / "asound.conf";
+  {
+    std::ofstream config(alsa);
+    // The unrestricted ALSA null device advertises DSD rates through UINT_MAX;
+    // GStreamer 1.24's DSD probing overflows and loops forever. A PCM-only
+    // conversion wrapper exercises ALSA without that unrelated driver probe.
+    config << "</usr/share/alsa/alsa.conf>\npcm.hstream_null { type linear slave { pcm null format S16_LE } }\n";
+    Check(bool(config), "Cannot prepare bounded ALSA test device");
+  }
+  g_setenv("ALSA_CONFIG_PATH", alsa.c_str(), TRUE);
+  g_setenv("GST_GL_WINDOW", "surfaceless", TRUE);
+  g_setenv("GST_GL_PLATFORM", "egl", TRUE);
+  g_setenv("GST_GL_API", "gles2", TRUE);
+  gst_init(&argc, &argv);
+  return hm::gpu::va_import_testing::UnderEachMode([&] { return Exercise(); });
 }

@@ -3,6 +3,7 @@
 #include <gst/codecparsers/gsth264parser.h>
 #include <gst/codecparsers/gsth265parser.h>
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #include "hstream/src/libs/program/EncodedColorimetry.h"
 #include "hstream/src/libs/program/ProgramGpu.h"
@@ -153,9 +154,7 @@ GstFlowReturn Read(GstAppSink* sink, gpointer data) {
   return GST_FLOW_OK;
 }
 } // namespace
-int main(int argc, char** argv) {
-  const bool ten_bit = argc == 2 && std::string(argv[1]) == "--p010";
-  gst_init(&argc, &argv);
+static int Exercise(bool ten_bit) {
   Hip(hipSetDevice(0));
   GstVideoInfo info{};
   Check(
@@ -302,4 +301,11 @@ int main(int argc, char** argv) {
   gst_buffer_unref(*last);
   Hip(hipStreamDestroy(stream));
   std::cout << codec << ": 32 Program crops, bounded pool, encoded YUV pixels, timestamps and EOS passed\n";
+  return 0;
+}
+
+int main(int argc, char** argv) {
+  const bool ten_bit = argc == 2 && std::string(argv[1]) == "--p010";
+  gst_init(&argc, &argv);
+  return hm::gpu::va_import_testing::UnderEachMode([&] { return Exercise(ten_bit); });
 }

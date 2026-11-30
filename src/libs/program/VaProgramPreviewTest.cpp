@@ -1,4 +1,5 @@
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/program/VaProgramOutput.h"
 
 #include <EGL/egl.h>
@@ -45,13 +46,7 @@ void Inspect(GstGLContext* context, gpointer data) {
   gl->Finish();
 }
 } // namespace
-int main(int argc, char** argv) {
-  const bool ten_bit = argc == 2 && std::string(argv[1]) == "--p010";
-  // The qualifier is headless. Production desktop selects its own window.
-  g_setenv("GST_GL_WINDOW", "surfaceless", TRUE);
-  g_setenv("GST_GL_PLATFORM", "egl", TRUE);
-  g_setenv("GST_GL_API", "gles2", TRUE);
-  gst_init(&argc, &argv);
+static int Exercise(bool ten_bit) {
   Hip(hipSetDevice(0));
   char pci[32]{};
   Hip(hipDeviceGetPCIBusId(pci, sizeof(pci), 0));
@@ -139,4 +134,15 @@ int main(int argc, char** argv) {
   eglTerminate(egl);
   gbm_device_destroy(gbm);
   close(fd);
+  return 0;
+}
+
+int main(int argc, char** argv) {
+  const bool ten_bit = argc == 2 && std::string(argv[1]) == "--p010";
+  // The qualifier is headless. Production desktop selects its own window.
+  g_setenv("GST_GL_WINDOW", "surfaceless", TRUE);
+  g_setenv("GST_GL_PLATFORM", "egl", TRUE);
+  g_setenv("GST_GL_API", "gles2", TRUE);
+  gst_init(&argc, &argv);
+  return hm::gpu::va_import_testing::UnderEachMode([&] { return Exercise(ten_bit); });
 }

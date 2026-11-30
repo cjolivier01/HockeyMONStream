@@ -297,15 +297,38 @@ tree, and the desktop its CLI, from its own executable's path.
 
 ## VA-API video interoperability
 
-`src/libs/gpu/vaapi/VaHipFrame.*` imports linear VA surfaces into HIP without
-mapping or copying their pixels to the host. It retains the GStreamer buffer,
-validates exported object and plane extents, rejects tiled layouts and shared
-writable inputs, and releases all imported mappings and descriptors. Import
-waits for the VA producer. The caller submits work on its explicit HIP stream
-and calls `Complete()` before passing the frame to another VA element; destruction
-also drains unfinished work. The stream must outlive the import. These CPU-side
-fence waits do not transfer video; asynchronous external-fence integration and
-import caching remain performance work.
+`src/libs/gpu/vaapi/VaHipFrame.*` is one use of a linear VA surface from HIP,
+without mapping or copying its pixels to the host. It retains the GStreamer
+buffer, validates exported object and plane extents, and rejects tiled layouts
+and shared writable inputs. Import waits for the VA producer. The caller
+submits work on its explicit HIP stream and calls `Complete()` before passing
+the frame to another VA element; destruction also drains unfinished work. The
+stream must outlive the use. These CPU-side fence waits do not transfer video;
+asynchronous external-fence integration remains performance work.
+
+The HIP import behind a use is kept. `runtime.amd.va_import` names how the
+process imports, and the CLI sets it before its first import:
+
+- `kept`, which the baseline ships, imports each pooled surface once, at its
+  first use, keeps the import on the surface's `GstMemory`, and frees it with
+  that memory, which is when the surface's pool stops. A use waits for the
+  producer and imports nothing.
+- `kept-checked` also exports the surface again at every later use and
+  compares what the driver says of it with what was imported. A difference
+  refuses the use. It is for qualifying a driver.
+- `per-use` imports for each use and frees afterwards, as every use did
+  before. Freeing an import waits for the whole GPU: measured on frames of
+  3840x2160, a quarter of a millisecond on an idle one, and with HIP busy
+  19 ms on the RX 9060 XT and 100 ms on the Radeon 780M on average.
+
+An import without a mode is refused, and so is another mode while anything is
+imported. `docs/gpu-backend-element-contracts.md` has the rules, what was
+measured on the two drivers before the import was kept, and what the checking
+mode cannot detect. `//src/libs/gpu/vaapi:va_import_test` holds the cases, and
+every hardware test that imports runs its whole body under each mode.
+`make test-amd-video` runs the suite, and `make test-amd-import` runs it with
+the two manual tests no other target names, `rink_map_gpu_test` and
+`camera_decoder_test`.
 
 The optional `make test-amd-video` target additionally requires GStreamer 1.24
 with the VA plugin and development library, libva development headers, and Mesa
@@ -480,7 +503,8 @@ configuration, upper/lower rink rules and camera arena do not diverge.
 mask pruning and frame-by-frame parity with the existing native camera engine.
 
 `//src/libs/tracking:hip_video_tracking_fixture` accepts
-`MODEL VIDEO INFER_YAML WIDTH HEIGHT IO_BYTES START_SECONDS FRAMES OUTPUT_CSV`.
+`MODEL VIDEO INFER_YAML WIDTH HEIGHT IO_BYTES START_SECONDS FRAMES OUTPUT_CSV VA_IMPORT`,
+the last being `kept`, `kept-checked` or `per-use`.
 It hardware-decodes an already-stitched HEVC archive to VA P010, imports linear
 DMA-BUF planes, runs HIP/MIGraphX detection and writes native track metadata.
 The appsink advertises video layout metadata during allocation; without that

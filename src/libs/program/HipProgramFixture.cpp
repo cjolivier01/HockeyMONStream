@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 #include "hstream/src/libs/gpu/vaapi/VaVideoPlaylist.h"
@@ -188,6 +189,8 @@ int main(int argc, char** argv) {
           settings.maximum_inference_io_bytes,
           settings.model_cache};
     }
+    // The settings are the configured ones by now, if the fixture was given any. Nothing has imported yet.
+    Status(hm::gpu::SetVaImportMode(settings.va_import));
     Check(!std::filesystem::exists(output_file), "Output already exists");
     Check(frames > 0 && out_width > 0 && out_height > 0, "Invalid fixture dimensions or frame count");
     const hm::program::AmdProgramProcessorConfig processor_config{
