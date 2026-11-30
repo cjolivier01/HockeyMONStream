@@ -21,6 +21,9 @@ enum class TransactionJournalKind {
 
 inline constexpr size_t kMaximumRinkTransactionArtifacts = 64;
 inline constexpr uint64_t kMaximumRinkTransactionRollbackBytes = 1024ULL * 1024ULL * 1024ULL;
+inline constexpr char kRinkMaskPaintArtifact[] = "rink_mask_paint.png";
+
+bool is_rink_mask_artifact_name(std::string_view name);
 
 class PinnedDirectory {
  public:

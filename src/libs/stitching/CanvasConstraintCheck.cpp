@@ -277,6 +277,7 @@ struct TiffPlacement {
   float y_px{0.0f};
   size_t width{0};
   size_t height{0};
+  bool empty_crop{false};
 };
 
 struct CanvasSize {
@@ -441,6 +442,9 @@ absl::StatusOr<TiffPlacement> read_tiff_placement(const fs::path& path) {
       TIFFGetField(tiff, TIFFTAG_XRESOLUTION, &x_resolution) && TIFFGetField(tiff, TIFFTAG_YRESOLUTION, &y_resolution);
   const bool have_position =
       TIFFGetField(tiff, TIFFTAG_XPOSITION, &x_position) && TIFFGetField(tiff, TIFFTAG_YPOSITION, &y_position);
+  char* description = nullptr;
+  const bool empty_crop = width == 1 && height == 1 && TIFFGetField(tiff, TIFFTAG_IMAGEDESCRIPTION, &description) &&
+      description && std::strcmp(description, kEmptyCropRemap) == 0;
   TIFFClose(tiff);
   const float x_px = x_position * x_resolution;
   const float y_px = y_position * y_resolution;
@@ -453,7 +457,7 @@ absl::StatusOr<TiffPlacement> read_tiff_placement(const fs::path& path) {
       static_cast<uint64_t>(width) * height > kHardMaximumArtifactPixels) {
     return absl::ResourceExhaustedError("Mapping TIFF placement dimensions exceed safety limits: " + path.string());
   }
-  return TiffPlacement{.x_px = x_px, .y_px = y_px, .width = width, .height = height};
+  return TiffPlacement{.x_px = x_px, .y_px = y_px, .width = width, .height = height, .empty_crop = empty_crop};
 }
 
 absl::StatusOr<MappingCanvasPlacement> mapping_canvas_placement(const fs::path& game_dir) {
@@ -614,7 +618,10 @@ absl::StatusOr<PngLayout> read_png_layout(const fs::path& path) {
   return layout;
 }
 
-absl::Status validate_nonuniform_png(const fs::path& path, const PngLayout& expected_layout) {
+absl::Status validate_seam_png(
+    const fs::path& path,
+    const PngLayout& expected_layout,
+    const std::optional<unsigned>& single_camera_weight) {
   FILE* input = std::fopen(path.c_str(), "rb");
   if (input == nullptr)
     return absl::NotFoundError("Could not open PNG seam: " + path.string());
@@ -677,7 +684,9 @@ absl::Status validate_nonuniform_png(const fs::path& path, const PngLayout& expe
   std::free(row);
   png_destroy_read_struct(&png, &info, nullptr);
   std::fclose(input);
-  if (maximum <= minimum)
+  if (maximum == minimum &&
+      (!single_camera_weight || minimum != *single_camera_weight || bit_depth != 8 ||
+       color_type != PNG_COLOR_TYPE_GRAY))
     return absl::FailedPreconditionError("PNG seam is uniform: " + path.string());
   return absl::OkStatus();
 }
@@ -733,7 +742,10 @@ absl::Status validate_canvas_artifact_contract(
       right_edge > static_cast<int64_t>(canvas.width) || bottom_edge > static_cast<int64_t>(canvas.height)) {
     return absl::FailedPreconditionError("PNG seam layout does not match the stitched mapping canvas");
   }
-  return validate_seam_payload ? validate_nonuniform_png(seam_path, *layout) : absl::OkStatus();
+  std::optional<unsigned> single_camera_weight;
+  if (full_canvas && left->empty_crop != right->empty_crop)
+    single_camera_weight = left->empty_crop ? 255 : 0;
+  return validate_seam_payload ? validate_seam_png(seam_path, *layout, single_camera_weight) : absl::OkStatus();
 }
 
 absl::StatusOr<size_t> parse_provenance_value(const std::string& line, const char* key) {

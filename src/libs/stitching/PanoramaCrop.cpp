@@ -95,6 +95,17 @@ absl::StatusOr<PanoramaCropContent> DetectPanoramaCropContent(
     }
     content.reviewed_ice = true;
   }
+  if (evidence.playback_brush_edits.size() == preview.size() && evidence.playback_brush_edits.type() == CV_8UC1) {
+    if (!has_brush)
+      content.brush_edits = cv::Mat::zeros(preview.size(), CV_8UC1);
+    const cv::Mat erased = evidence.playback_brush_edits == 1;
+    const cv::Mat painted = evidence.playback_brush_edits == 2;
+    content.brush_edits.setTo(1, erased);
+    content.brush_edits.setTo(2, painted);
+    content.ice.setTo(0, erased);
+    content.ice.setTo(255, painted);
+    content.reviewed_ice = true;
+  }
   if (check_cancelled())
     return absl::CancelledError("Panorama crop cancelled");
   if (!content.scoreboard) {

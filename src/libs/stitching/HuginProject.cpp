@@ -939,8 +939,6 @@ absl::StatusOr<std::pair<int, int>> read_png_dimensions(const fs::path& path) {
   return std::make_pair(layout->width, layout->height);
 }
 
-constexpr const char* kEmptyCropRemap = "hstream-panorama-empty-remap-v1";
-
 bool is_empty_crop_remap(const fs::path& path) {
   auto image = open_bounded_tiff(path, kMaximumParserPlacementTiffBytes);
   char* description = nullptr;
@@ -1462,11 +1460,17 @@ absl::StatusOr<std::pair<int, int>> measure_staged_remap_canvas(
   return normalize_and_measure(&first, &second);
 }
 
+absl::Status write_crop_seam(
+    const fs::path& directory,
+    bool keep_enblend_weights,
+    const std::function<bool()>& cancelled);
+
 absl::Status validate_staged_artifacts(
     const fs::path& directory,
     const std::optional<size_t>& maximum_dimension,
     const std::optional<size_t>& max_output_width,
-    bool content_crop) {
+    bool content_crop,
+    const std::function<bool()>& cancelled = {}) {
   for (const std::string& artifact : required_stitch_artifact_names()) {
     auto status = validate_nonempty_file(directory / artifact);
     if (!status.ok())
@@ -1528,7 +1532,8 @@ absl::Status validate_staged_artifacts(
           ". Fix enblend seam generation or set HM_ALLOW_HARD_SEAM_FALLBACK=1 to explicitly allow the fallback");
     }
     try {
-      status = create_hard_seam(seam_path, first, second, canvas->first, canvas->second);
+      status = content_crop ? write_crop_seam(directory, false, cancelled)
+                            : create_hard_seam(seam_path, first, second, canvas->first, canvas->second);
     } catch (const cv::Exception& exception) {
       return absl::ResourceExhaustedError("Unable to safely generate Hugin seam: " + std::string(exception.what()));
     } catch (const std::bad_alloc&) {
@@ -2018,6 +2023,17 @@ absl::Status write_crop_seam(
     const fs::path& directory,
     bool keep_enblend_weights,
     const std::function<bool()>& cancelled) {
+  const auto path = directory / "seam_file.png";
+  const bool left_empty = is_empty_crop_remap(directory / "mapping_0000.tif");
+  const bool right_empty = is_empty_crop_remap(directory / "mapping_0001.tif");
+  if (left_empty != right_empty) {
+    std::pair<int, int> canvas;
+    HM_ASSIGN_OR_RETURN(canvas, measure_staged_remap_canvas(directory, std::nullopt));
+    const cv::Mat weights(canvas.second, canvas.first, CV_8UC1, cv::Scalar(left_empty ? 255 : 0));
+    if (!cv::imwrite(path.string(), weights))
+      return absl::InternalError("Cannot save the single-camera panorama seam");
+    return absl::OkStatus();
+  }
   const std::array<std::string, 2> prefixes{"mapping_0000", "mapping_0001"};
   std::array<TiffPlacement, 2> placement;
   std::array<fs::path, 2> paths;
@@ -2033,7 +2049,6 @@ absl::Status write_crop_seam(
   }
   std::pair<int, int> canvas;
   HM_ASSIGN_OR_RETURN(canvas, normalize_and_measure(&placement[0], &placement[1]));
-  const auto path = directory / "seam_file.png";
   cv::Mat seam;
   if (keep_enblend_weights) {
     HM_ASSIGN_OR_RETURN(seam, decode_bounded_image(path, cv::IMREAD_GRAYSCALE, kMaximumParserPngBytes));
@@ -3675,13 +3690,15 @@ absl::Status render_staged_project(
   }
   if (enblend.ok() && sole_camera) {
     blend_command.push_back(*sole_camera == 0 ? "mapping_0000.tif" : "mapping_0001.tif");
-    HM_RETURN_IF_ERROR(run_checked(blend_command, staging, nullptr, options.is_cancelled));
-    const auto canvas = measure_staged_remap_canvas(staging, std::nullopt);
-    if (!canvas.ok())
-      return canvas.status();
-    const cv::Mat seam(canvas->second, canvas->first, CV_8U, cv::Scalar(*sole_camera == 0 ? 0 : 255));
-    if (!cv::imwrite((staging / "seam_file.png").string(), seam))
-      return absl::InternalError("Cannot save the single-camera panorama seam");
+    status = run_checked(blend_command, staging, nullptr, options.is_cancelled);
+    if (!status.ok()) {
+      if (absl::IsCancelled(status) || !hard_seam_fallback_enabled())
+        return status;
+      fs::remove(staging / "panorama.tif", error);
+      if (error)
+        return absl::InternalError("Cannot retire incomplete panorama preview: " + error.message());
+    }
+    HM_RETURN_IF_ERROR(write_crop_seam(staging, false, options.is_cancelled));
   } else if (enblend.ok()) {
     blend_command.insert(blend_command.end(), {"--save-masks=seam_file.tif", "mapping_0000.tif", "mapping_0001.tif"});
     status = run_checked(blend_command, staging, nullptr, options.is_cancelled);
@@ -3839,7 +3856,8 @@ absl::Status render_staged_project(
   if (!status.ok())
     return status;
 
-  status = validate_staged_artifacts(staging, options.max_canvas_dimension, options.max_output_width, content_crop);
+  status = validate_staged_artifacts(
+      staging, options.max_canvas_dimension, options.max_output_width, content_crop, options.is_cancelled);
   if (!status.ok())
     return status;
   if (options.is_cancelled && options.is_cancelled())

@@ -104,13 +104,17 @@ PTO
       matches.push_back({{float(x), float(y)}, {float(x - 100), float(y)}, 1.0f});
 
   bool ok = true;
-  const std::array<cv::Rect2d, 6> detections{
+  const std::array<cv::Rect2d, 7> detections{
       cv::Rect2d(210, 140, 20, 20), // Left camera with black padding and painted ice.
       cv::Rect2d(1340, 330, 20, 20), // Right camera with all ice erased.
       cv::Rect2d(665, 390, 20, 20), // Both maps exist, with only a narrow strip on the right.
       cv::Rect2d(690, 640, 5, 5), // NONA writes an entirely unmapped right TIFF.
       cv::Rect2d(680, 220, 20, 20), // The right TIFF rectangle overlaps left-only pixels.
-      cv::Rect2d(740, 400, 25, 5)}; // TIFF placement rationals round in opposite directions.
+      cv::Rect2d(740, 400, 25, 5), // TIFF placement rationals round in opposite directions.
+      cv::Rect2d(680, 220, 20, 20)}; // Diagnostic fallback when Enblend fails.
+  const auto failed_enblend = root / "failed_enblend";
+  std::ofstream(failed_enblend) << "#!/bin/sh\nexit 1\n";
+  fs::permissions(failed_enblend, fs::perms::owner_exec, fs::perm_options::add);
   for (size_t scenario = 0; scenario < detections.size(); ++scenario) {
     const auto game = root / ("crop-" + std::to_string(scenario));
     fs::create_directory(game);
@@ -138,8 +142,16 @@ PTO
     };
     if (scenario == 3)
       setenv("HM_TEST_PANORAMA_RIGHT_ROLL", "20", 1);
+    if (scenario == 6) {
+      setenv("HM_ENBLEND", failed_enblend.c_str(), 1);
+      setenv("HM_ALLOW_HARD_SEAM_FALLBACK", "1", 1);
+    }
     const auto result = rink::HuginProject::Configure(game, root / "left.png", root / "right.png", matches, options);
     unsetenv("HM_TEST_PANORAMA_RIGHT_ROLL");
+    if (scenario == 6) {
+      unsetenv("HM_ENBLEND");
+      unsetenv("HM_ALLOW_HARD_SEAM_FALLBACK");
+    }
     if (!result.ok()) {
       std::cerr << result << '\n';
       return false;
@@ -150,9 +162,11 @@ PTO
         placement.ok() && cv::Size(placement->width, placement->height) == expected_size,
         "The runtime canvas must include the exact padding around a detection");
     const auto state = hm::game_storage::StateDirectory(game);
-    const auto panorama = cv::imread((state / "panorama.tif").string(), cv::IMREAD_UNCHANGED);
-    ok &=
-        expect(panorama.size() == expected_size, "The saved panorama must cover the same crop and padding as playback");
+    const auto panorama =
+        scenario == 6 ? cv::Mat() : cv::imread((state / "panorama.tif").string(), cv::IMREAD_UNCHANGED);
+    ok &= expect(
+        scenario == 6 ? !fs::exists(state / "panorama.tif") : panorama.size() == expected_size,
+        "The saved panorama must match playback when Enblend succeeds");
     if (scenario == 0) {
       ok &= expect(
           panorama.size() == cv::Size(220, 220) && panorama.type() == CV_8UC4 &&
@@ -164,6 +178,10 @@ PTO
       ok &= expect(
           seam.size() == expected_size && cv::countNonZero(seam != (scenario == 1 ? 255 : 0)) == 0,
           "A single-camera panorama must select the contributing camera");
+      const auto reusable = rink::check_canvas_constraint_locked(game, 0);
+      ok &= expect(
+          reusable.ok() && reusable->artifacts_compatible && !reusable->requires_regeneration,
+          "The full compatibility check must accept a saved single-camera crop");
     }
     if (scenario == 2) {
       const auto right_edge = cv::imread((state / "mapping_0001_x.tif").string(), cv::IMREAD_UNCHANGED);
@@ -178,7 +196,7 @@ PTO
           empty.size() == cv::Size(1, 1) && empty.type() == CV_16UC1 && empty.at<uint16_t>(0, 0) == 65535,
           "An emitted all-unmapped camera must become a single empty map sample");
     }
-    if (scenario == 4 || scenario == 5) {
+    if (scenario >= 4) {
       ok &= expect(
           placement.ok() && seam_preserves_exclusive_pixels(state, *placement, seam),
           "The cropped seam must select the only mapped camera at every exclusive pixel");
@@ -248,19 +266,22 @@ int main() {
   evidence.ice = cv::Mat::zeros(small, CV_8UC1);
   evidence.coverage = evidence.ice.clone();
   evidence.brush_edits = evidence.ice.clone();
+  evidence.playback_brush_edits = evidence.ice.clone();
   evidence.scoreboard = cv::Rect2d(70, 70, 20, 20);
   evidence.coverage(cv::Rect(50, 50, 120, 120)).setTo(255);
   evidence.ice.at<uint8_t>(70, 80) = 255;
   evidence.brush_edits.at<uint8_t>(70, 80) = 1;
   evidence.brush_edits.at<uint8_t>(70, 90) = 2;
   evidence.brush_edits.at<uint8_t>(60, 290) = 2;
+  evidence.playback_brush_edits.at<uint8_t>(70, 100) = 2;
   const auto reviewed = rink::DetectPanoramaCropContent(cv::Mat::zeros(small, CV_8UC3), evidence, {}, true);
   ok &= expect(
       reviewed.ok() && reviewed->ice.at<uint8_t>(70, 80) == 255 && reviewed->ice.at<uint8_t>(60, 290) == 255,
       "Older brush edits apply outside the latest reviewed coverage and yield to newer paint inside it");
   ok &= expect(
       reviewed.ok() && reviewed->brush_edits.at<uint8_t>(70, 80) == 2 &&
-          reviewed->brush_edits.at<uint8_t>(70, 90) == 1 && reviewed->brush_edits.at<uint8_t>(60, 290) == 2,
+          reviewed->brush_edits.at<uint8_t>(70, 90) == 1 && reviewed->brush_edits.at<uint8_t>(60, 290) == 2 &&
+          reviewed->brush_edits.at<uint8_t>(70, 100) == 2 && reviewed->ice.at<uint8_t>(70, 100) == 255,
       "The brush artifact must retain the same review precedence for the next playback inference");
   return ok && check_materialized_panorama() ? 0 : 1;
 }

@@ -56,7 +56,8 @@ uncropped still of the leveled projection, runs the same detectors, and pads the
 When **Paint ice mask** is enabled, review that uncropped still before Auto sets the final bounds. The resulting
 mask stays with its map generation. Playback masks still come from the selected recording frame and keep their
 individual detection layers. Crop brush edits carry forward into that result, and the paint editor can review
-the selected frame. When Auto regenerates the maps, it includes compatible saved paint and scoreboard selections.
+the selected frame. That editor saves its strokes with the playback mask so compatible edits survive the next
+Auto reframe. The reframe also uses compatible saved scoreboard selections.
 Pending reframes retain that evidence until the replacement maps commit. If calibration is missing, busy, or does not match the current camera/projection settings, the
 editor explains why its preview is unavailable. Mode selection and numeric trims remain available; save and calibrate
 the current geometry to enable the preview.

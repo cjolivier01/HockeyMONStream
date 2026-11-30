@@ -17,6 +17,7 @@ struct PanoramaCropEvidence {
   cv::Mat coverage;
   std::optional<cv::Rect2d> scoreboard;
   cv::Mat brush_edits;
+  cv::Mat playback_brush_edits;
 };
 
 struct PanoramaCropContent {

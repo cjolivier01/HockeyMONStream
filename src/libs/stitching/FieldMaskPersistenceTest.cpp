@@ -1484,6 +1484,11 @@ int main() {
     const std::string after{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
     ok &= expect(after == config_bytes, "invalid rink profiles must preserve the committed config generation");
   }
+  auto empty_primary = one_mask;
+  empty_primary.masks.insert(empty_primary.masks.begin(), cv::Mat::zeros(one_mask.masks.front().size(), CV_8UC1));
+  ok &= expect(
+      !hm::stitching::save_rink_profile(root.string(), empty_primary).ok(),
+      "A secondary detection cannot authorize an empty primary playback mask");
   hm::stitching::RinkProfile maximum_profile = one_mask;
   maximum_profile.masks.assign(hm::stitching::kMaximumRinkTransactionArtifacts - 1, one_mask.masks.front());
   status = hm::stitching::save_rink_profile(root.string(), maximum_profile);
@@ -1615,6 +1620,11 @@ int main() {
       ok &= expect(
           review("1 0 0\n5 26 23 31 23\n", true) && corners() == std::make_pair<uint8_t, uint8_t>(255, 255),
           "saved Program review adds a dot and a wide stroke to the original mask");
+      const auto brush_path = saved_state(timed) / kRinkMaskPaintArtifact;
+      const auto saved_strokes = cv::imread(brush_path.string(), cv::IMREAD_GRAYSCALE);
+      ok &= expect(
+          !saved_strokes.empty() && saved_strokes.at<uint8_t>(0, 0) == 2 && saved_strokes.at<uint8_t>(12, 12) == 0,
+          "The saved playback review must retain its exact stroke overrides independently of detected ice");
       ok &= expect(
           is_field_mask_configured_for_stitching_config(timed.string(), 0, 0.0) &&
               review_saved_field_mask(timed.string(), {}, [] { return true; }).ok(),
@@ -1647,6 +1657,8 @@ int main() {
       ok &= expect(
           review("keep\n", false) && corners() == std::make_pair<uint8_t, uint8_t>(0, 0),
           "keeping a new detection publishes only the detected ice");
+      ok &=
+          expect(!fs::exists(brush_path), "Publishing a fresh profile without strokes retires its old brush artifact");
       const auto config_path = saved_state(timed) / "config.yaml";
       const auto original = YAML::LoadFile(config_path.string());
       const auto centroid = original["rink"]["ice_contours_mask_centroid"].as<std::vector<double>>();
