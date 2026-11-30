@@ -1485,6 +1485,47 @@ int main(int argc, char** argv) {
           prior_positioned == read_binary_file(positioned_png),
       "invalid TIFF placement must never replace the accepted seam PNG");
 
+  // Nona's 9801/150-inch TIFF position reads back as 9800.9990234375
+  // pixels. The runtime truncates the union while enblend rounds it, leaving
+  // one extra mask column (15356 versus 15355 for caha-kings).
+  cv::Mat rounding_mask(33, 49, CV_8UC1);
+  for (int row = 0; row < rounding_mask.rows; ++row)
+    for (int column = 0; column < rounding_mask.cols; ++column)
+      rounding_mask.at<uint8_t>(row, column) = static_cast<uint8_t>((row * 7 + column * 3) % 256);
+  for (const cv::Point origin : {cv::Point(0, 0), cv::Point(2, 3)}) {
+    for (const cv::Size excess : {cv::Size(1, 0), cv::Size(0, 1), cv::Size(1, 1)}) {
+      const cv::Mat input = rounding_mask(cv::Rect(0, 0, 48 - origin.x + excess.width, 32 - origin.y + excess.height));
+      ok &= expect(
+          write_positioned_tiff(positioned_mask, input, origin.x, origin.y),
+          "one-pixel enblend rounding fixture must exist");
+      const auto normalized =
+          hm::stitching::HuginProject::NormalizeEnblendMask(positioned_mask, positioned_png, 48, 32);
+      cv::Mat expected;
+      cv::copyMakeBorder(
+          input(cv::Rect(0, 0, 48 - origin.x, 32 - origin.y)),
+          expected,
+          origin.y,
+          0,
+          origin.x,
+          0,
+          cv::BORDER_REPLICATE);
+      const cv::Mat actual = cv::imread(positioned_png.string(), cv::IMREAD_GRAYSCALE);
+      ok &= expect(
+          normalized.ok() && actual.size() == expected.size() && cv::norm(actual, expected, cv::NORM_INF) == 0,
+          "one-pixel right/bottom excess must clip to the runtime canvas without shifting or scaling seam pixels");
+    }
+  }
+  const auto accepted_rounding_seam = read_binary_file(positioned_png);
+  for (const cv::Point2f origin : {cv::Point2f(1, 0), cv::Point2f(0, 1), cv::Point2f(48, 0), cv::Point2f(0.5f, 0)}) {
+    ok &= expect(
+        write_positioned_tiff(positioned_mask, rounding_mask, origin.x, origin.y),
+        "invalid enblend rounding fixture must exist");
+    ok &= expect(
+        !hm::stitching::HuginProject::NormalizeEnblendMask(positioned_mask, positioned_png, 48, 32).ok() &&
+            read_binary_file(positioned_png) == accepted_rounding_seam,
+        "larger excess, outside-canvas and fractional offsets must fail without replacing the seam");
+  }
+
   ok &= expect(
       cv::imwrite((fixtures / "panorama.tif").string(), cv::Mat(32, 42, CV_8UC3, cv::Scalar(1, 2, 3))),
       "fake panorama must exist");

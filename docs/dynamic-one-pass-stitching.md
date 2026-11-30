@@ -33,6 +33,12 @@ create or consume an intermediate stitched video frame. The normal downstream ri
 projected stitch; calibration no longer creates an ordinary panorama for a separate first rink detection or performs a
 second projection/remap/stitch stage.
 
+Enblend's TIFF seam is normalized to the runtime mapping canvas before publication. TIFF position rationals can
+read back just below an integer pixel, so the runtime's truncated canvas can be one pixel smaller than enblend's
+rounded canvas. Normalization clips at most one excess right/bottom mask pixel and preserves every retained pixel;
+larger excesses and invalid offsets still fail. This is separate from an enblend execution failure and does not need
+a multiblend or hard-seam fallback. The same normalization serves NVIDIA, AMD, desktop and native web calibration.
+
 Stitching image validation permits up to 65,536 pixels per dimension and 268,435,456 total pixels. These bounds are
 shared by calibration, artifact reload, and the patched `hm-cupano` control-mask loaders. Explicit output-width
 settings still apply, and Jetson retains its separate 8,192-pixel live-canvas default.
