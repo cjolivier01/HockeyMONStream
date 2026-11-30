@@ -1,4 +1,5 @@
 #include "SelectedPreviewStream.h"
+#include "PreviewRunningTime.h"
 
 #include <memory>
 #include <mutex>
@@ -133,28 +134,6 @@ bool allowed_caps(StreamState* state, GstCaps* caps) {
       gst_caps_features_contains(gst_caps_get_features(caps, 0), state->memory_feature.c_str());
 }
 
-GstClockTime running_time(GstElement* element) {
-  // A non-live source can deliver preroll after GstPipeline assigns the clock
-  // but before it distributes the playback base time. Sampling then seeds
-  // last_pts with absolute uptime; subsequent frames advance by 1 ns and stay
-  // in one GPU sampling slot. Paused clocks likewise are not running time.
-  // Take this snapshot outside the flow lock, which state changes may drain.
-  GST_OBJECT_LOCK(element);
-  GstClock* clock = GST_STATE(element) == GST_STATE_PLAYING && GST_STATE_TARGET(element) == GST_STATE_PLAYING
-      ? GST_ELEMENT_CLOCK(element)
-      : nullptr;
-  const GstClockTime base = element->base_time;
-  if (clock)
-    gst_object_ref(clock);
-  GST_OBJECT_UNLOCK(element);
-  if (!clock)
-    return GST_CLOCK_TIME_NONE;
-  const auto now = gst_clock_get_time(clock);
-  gst_object_unref(clock);
-  return GST_CLOCK_TIME_IS_VALID(now) && GST_CLOCK_TIME_IS_VALID(base) && now >= base ? now - base
-                                                                                      : GST_CLOCK_TIME_NONE;
-}
-
 bool send_headers(GstHmSelectedPreview* self, GstCaps* caps) {
   auto* state = self->state;
   if (!state->started) {
@@ -185,7 +164,7 @@ GstFlowReturn route_chain(GstPad* pad, GstObject* parent, GstBuffer* original) n
     auto* route = get_route(pad);
     // Query the pipeline clock outside the flow lock: state transitions can
     // hold the element object lock while waiting for a stream callback.
-    const GstClockTime clock_pts = running_time(GST_ELEMENT(self));
+    const GstClockTime clock_pts = hm::preview::PlayingRunningTime(GST_ELEMENT(self));
     if (!state || !route) {
       gst_buffer_unref(original);
       return GST_FLOW_ERROR;

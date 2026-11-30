@@ -41,6 +41,7 @@
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
 #include "hstream/src/apps/apps-common/PreviewRouteGraph.h"
+#include "hstream/src/apps/apps-common/ProgramWatchPlayout.h"
 #include "hstream/src/apps/apps-common/WebPreviewObserver.h"
 #include "hstream/src/apps/apps-common/WebRtcEndpoint.h"
 #include "hstream/src/apps/apps-common/WebRtcSignaling.h"
@@ -1829,6 +1830,7 @@ done:
 static gboolean create_webrtc_sink_bin(NvDsSinkEncoderConfig* config, NvDsSinkBinSubBin* bin) {
   const bool batch_watch =
       g_getenv("HSTREAM_BATCH_PREVIEW_DIR") || g_strcmp0(g_getenv("HSTREAM_PROGRAM_WATCH"), "1") == 0;
+  GstElement* rate = nullptr;
   GstCaps* raw_caps = NULL;
   GstCaps* rtp_caps = NULL;
   GstPad* rtp_src_pad = NULL;
@@ -1871,6 +1873,16 @@ static gboolean create_webrtc_sink_bin(NvDsSinkEncoderConfig* config, NvDsSinkBi
     goto done;
   }
 
+  if (batch_watch && config->watch_rate_numerator && config->watch_rate_denominator) {
+    rate = gst_element_factory_make("videorate", nullptr);
+    if (!rate || !gst_bin_add(GST_BIN(bin->bin), rate)) {
+      NVGSTDS_ERR_MSG_V("Could not create Program preview frame-rate limiter");
+      goto done;
+    }
+    // Select frames before GPU scaling and encoding. Keep source A/V time and
+    // retain lower source rates without duplicating frames or pacing the archive.
+    g_object_set(rate, "drop-only", TRUE, "skip-to-first", TRUE, NULL);
+  }
   if (batch_watch) {
     // A slow encoder/viewer can discard old preview frames without backing up the archive tee.
     g_object_set(
@@ -1968,6 +1980,9 @@ static gboolean create_webrtc_sink_bin(NvDsSinkEncoderConfig* config, NvDsSinkBi
   if (resize_output) {
     caps_string += ", width=(int)" + std::to_string(config->width) + ", height=(int)" + std::to_string(config->height);
   }
+  if (rate)
+    caps_string += ", framerate=(fraction)[0/1," + std::to_string(config->watch_rate_numerator) + "/" +
+        std::to_string(config->watch_rate_denominator) + "]";
   raw_caps = gst_caps_from_string(caps_string.c_str());
   g_object_set(G_OBJECT(bin->cap_filter), "caps", raw_caps, NULL);
 
@@ -2015,11 +2030,29 @@ static gboolean create_webrtc_sink_bin(NvDsSinkEncoderConfig* config, NvDsSinkBi
       bin->sink,
       NULL);
 
-  NVGSTDS_LINK_ELEMENT(bin->queue, bin->transform);
+  if (rate) {
+    NVGSTDS_LINK_ELEMENT(bin->queue, rate);
+    NVGSTDS_LINK_ELEMENT(rate, bin->transform);
+  } else {
+    NVGSTDS_LINK_ELEMENT(bin->queue, bin->transform);
+  }
   NVGSTDS_LINK_ELEMENT(bin->transform, bin->cap_filter);
   NVGSTDS_LINK_ELEMENT(bin->cap_filter, bin->encoder);
   NVGSTDS_LINK_ELEMENT(bin->encoder, bin->codecparse);
-  NVGSTDS_LINK_ELEMENT(bin->codecparse, bin->rtppay_or_flvmux);
+  if (rate) {
+    if (!hm::preview::LinkProgramWatchVideo(
+            bin->bin,
+            bin->sink,
+            bin->codecparse,
+            bin->rtppay_or_flvmux,
+            config->watch_rate_numerator,
+            config->watch_rate_denominator,
+            config->watch_pending_frames,
+            config->watch_max_age_ms))
+      goto done;
+  } else {
+    NVGSTDS_LINK_ELEMENT(bin->codecparse, bin->rtppay_or_flvmux);
+  }
   NVGSTDS_LINK_ELEMENT(bin->rtppay_or_flvmux, bin->enc_caps_filter);
 
   rtp_src_pad = gst_element_get_static_pad(bin->enc_caps_filter, "src");

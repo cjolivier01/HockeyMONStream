@@ -24,7 +24,8 @@
 #include <vector>
 
 namespace {
-const char kWebRtcClientHtml[] = R"html(<!doctype html>
+std::string webrtc_client_html(bool muted) {
+  return std::string(R"html(<!doctype html>
 <html>
 <head>
   <meta charset="utf-8">
@@ -55,7 +56,7 @@ const char kWebRtcClientHtml[] = R"html(<!doctype html>
   </style>
 </head>
 <body>
-  <video id="video" autoplay playsinline controls></video>
+  <video id="video" autoplay )html") + (muted ? "muted " : "") + R"html(playsinline controls></video>
   <div id="status">Connecting...</div>
   <script>
     const video = document.getElementById('video');
@@ -68,13 +69,24 @@ const char kWebRtcClientHtml[] = R"html(<!doctype html>
     video.srcObject = inboundStream;
 
     const pendingCandidates = [];
+    let playback = 'Waiting for video…';
+    const showState = () => {
+      status.textContent = pc.connectionState === 'connected' ? playback : `WebRTC ${pc.connectionState}`;
+    };
+    video.addEventListener('playing', () => { playback = 'Playing'; showState(); });
+    video.addEventListener('pause', () => { playback = 'Paused'; showState(); });
+    video.addEventListener('waiting', () => { playback = 'Waiting for video…'; showState(); });
     pc.ontrack = (event) => {
       inboundStream.addTrack(event.track);
-      status.textContent = 'Connected';
+      if (event.track.kind === 'video') {
+        video.play().catch(error => {
+          if (error.name === 'AbortError') return;
+          playback = error.name === 'NotAllowedError' ? 'Press Play to start the preview.' : 'Video playback failed.';
+          showState();
+        });
+      }
     };
-    pc.onconnectionstatechange = () => {
-      status.textContent = `WebRTC ${pc.connectionState}`;
-    };
+    pc.onconnectionstatechange = showState;
     pc.onicecandidate = (event) => {
       if (!event.candidate || ws.readyState !== WebSocket.OPEN) return;
       ws.send(JSON.stringify({
@@ -112,6 +124,7 @@ const char kWebRtcClientHtml[] = R"html(<!doctype html>
 </body>
 </html>
 )html";
+}
 
 struct WebRtcSignalServer : std::enable_shared_from_this<WebRtcSignalServer> {
   std::recursive_mutex mutex;
@@ -612,13 +625,16 @@ void on_webrtc_http_request(
 #endif
     return;
   }
+  static const std::string private_viewer = webrtc_client_html(true);
+  static const std::string public_viewer = webrtc_client_html(false);
+  const auto& html = state->page_path == "/" ? public_viewer : private_viewer;
 #if SOUP_MAJOR_VERSION >= 3
   soup_server_message_set_response(
-      msg, "text/html; charset=utf-8", SOUP_MEMORY_STATIC, kWebRtcClientHtml, strlen(kWebRtcClientHtml));
+      msg, "text/html; charset=utf-8", SOUP_MEMORY_STATIC, html.c_str(), html.size());
   soup_server_message_set_status(msg, SOUP_STATUS_OK, nullptr);
 #else
   soup_message_set_response(
-      msg, "text/html; charset=utf-8", SOUP_MEMORY_STATIC, kWebRtcClientHtml, strlen(kWebRtcClientHtml));
+      msg, "text/html; charset=utf-8", SOUP_MEMORY_STATIC, html.c_str(), html.size());
   soup_message_set_status(msg, SOUP_STATUS_OK);
 #endif
 }

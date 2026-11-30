@@ -602,6 +602,8 @@ QJsonObject execute_task(const QJsonObject& document) {
       if (transport) {
         for (const char* factory :
              {"webrtcbin",
+              "videorate",
+              "clocksync",
               "nicesrc",
               "nicesink",
               "dtlssrtpenc",

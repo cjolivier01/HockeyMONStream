@@ -53,6 +53,7 @@
 #include <vector>
 
 #include "StitcherOnePassConfig.h"
+#include "WebPreviewOptions.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/status/status.h"
 #include "absl/strings/match.h"
@@ -63,12 +64,12 @@
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigYaml.h"
+#include "hstream/src/libs/common/KeyframeInterval.h"
 #include "hstream/src/libs/common/PlayTrackerConfigRoles.h"
 #include "hstream/src/libs/common/Process.h"
 #include "hstream/src/libs/common/Status.h"
 #include "hstream/src/libs/common/TensorRtGpuIdentity.h"
 #include "hstream/src/libs/common/UserConfig.h"
-#include "hstream/src/libs/common/KeyframeInterval.h"
 #include "hstream/src/libs/common/VideoBitrate.h"
 #include "hstream/src/libs/common/filesystem.h"
 #include "hstream/src/libs/common/pipeline_utils.h"
@@ -7589,6 +7590,41 @@ absl::Status Configurator::configure_source_bit_depth(
   return absl::OkStatus();
 }
 
+absl::Status Configurator::configure_program_watch(YAML::Node& pipeline) {
+  for (auto entry : pipeline) {
+    const auto section = entry.first.as<std::string>();
+    auto sink = entry.second;
+    if (!absl::StartsWith(section, "sink") || !is_enabled(sink) ||
+        get_node_value<int>(sink, "type", 0) != NV_DS_SINK_WEBRTC)
+      continue;
+    auto video = YAML::Clone(config_["web_preview"]);
+    const auto overlay = [&](const char* field, const char* canonical) {
+      const int rank = explicit_value_rank("pipeline." + section + "." + field);
+      if (rank >= 1 && rank >= explicit_value_rank(std::string("web_preview.") + canonical) && sink[field] &&
+          !sink[field].IsNull())
+        video[canonical] = sink[field];
+    };
+    overlay("width", "width");
+    overlay("height", "height");
+    overlay("bitrate", "bitrate");
+    overlay("iframeinterval", "idr_interval");
+    overlay("profile", "h264_profile");
+    auto options = hm::preview::ReadWebPreviewVideoOptions(video);
+    if (!options.ok())
+      return options.status();
+    sink["width"] = options->width;
+    sink["height"] = options->height;
+    sink["bitrate"] = options->bitrate;
+    sink["iframeinterval"] = options->idr_interval;
+    sink["profile"] = options->h264_profile;
+    sink["watch-rate-numerator"] = options->rate_numerator;
+    sink["watch-rate-denominator"] = options->rate_denominator;
+    sink["watch-pending-frames"] = options->pending_frames;
+    sink["watch-max-age-ms"] = options->browser_max_age_ms;
+  }
+  return absl::OkStatus();
+}
+
 absl::Status Configurator::configure_encode_job(YAML::Node& pipeline, bool stitching_calibration_only) {
   const bool watch = std::getenv("HSTREAM_BATCH_PREVIEW_DIR") != nullptr;
   bool have_preview = false;
@@ -9662,6 +9698,8 @@ absl::Status Configurator::complete_configuration(
     } else if (!hm::publication::EnvironmentManifest().empty()) {
       HM_RETURN_IF_ERROR(configure_job_telemetry(pipeline, stitching_calibration_only));
     }
+    if (g_getenv("HSTREAM_BATCH_PREVIEW_DIR") || g_strcmp0(g_getenv("HSTREAM_PROGRAM_WATCH"), "1") == 0)
+      HM_RETURN_IF_ERROR(configure_program_watch(pipeline));
     HM_RETURN_IF_ERROR(apply_gpu_memory_profile(pipeline));
     const auto tiling_node = pipeline["primary-gie"]["tiled-inference"];
     const auto tiling = hm::detection::ReadTileInferenceSettings(tiling_node);

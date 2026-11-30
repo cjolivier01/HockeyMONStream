@@ -1,6 +1,7 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
+#include "hstream/src/apps/apps-common/ProgramWatchPlayout.h"
 #include "hstream/src/apps/apps-common/deepstream_common.h"
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
@@ -536,7 +537,8 @@ bool create_webrtc_audio_branch(NvDsHmAudioBin* bin, const HmAudioSinkTarget& ta
       return false;
     input = decoder;
   }
-  if (!link_audio_elements({input, audioconvert, audioresample, raw_capsfilter, opusenc, rtppay})) {
+  if (!link_audio_elements({input, audioconvert, audioresample, raw_capsfilter, opusenc}) ||
+      !hm::preview::LinkProgramWatchAudio(bin->bin, target.sub_bin->sink, opusenc, rtppay)) {
     return false;
   }
 
