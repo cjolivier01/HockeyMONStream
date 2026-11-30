@@ -1176,6 +1176,162 @@ for ffmpeg_dev in libavcodec-dev libavformat-dev libavutil-dev libswscale-dev; d
     || fail "the Jetson package build does not install ${ffmpeg_dev}"
 done
 
+# DeepStream is installed when the desktop builder image is built: BuildKit
+# keys that step on the artifact's content and redoes it only for a different
+# one.  The entrypoint runs in a new container for every package build, so
+# whatever it installed would be paid for every time.  It installs nothing.
+builder_entrypoint="${SCRIPT_DIR}/../env/debian-package/build-hstream-deb.sh"
+if [[ ! -f "${builder_entrypoint}" ]]; then
+  fail "the desktop package builder entrypoint is not readable from the test"
+fi
+entrypoint_package_commands="$(grep -nE '^[^#]*(^|[^[:alnum:]_-])(apt-get|apt|aptitude|dpkg)[[:space:]]' \
+  "${builder_entrypoint}" | tr '\n' ' ' || true)"
+if [[ -n "${entrypoint_package_commands}" ]]; then
+  fail "the desktop package builder entrypoint runs a package manager: ${entrypoint_package_commands}"
+fi
+
+# make_deb_docker.sh hands the artifact it resolved to the image build, and no
+# longer to the container.  Run it in a repository of its own against a
+# stand-in docker that records what it is asked, for each target and kind of
+# artifact, and hold the Dockerfile to the names it was given.
+if ! command -v dpkg-deb >/dev/null || ! command -v git >/dev/null; then
+  echo "deploy_test: SKIPPING desktop builder image checks (dpkg-deb or git unavailable)" >&2
+else
+  fixture_root="$(mktemp -d)"
+  trap 'rm -rf "${fixture_root}"' EXIT
+  runner_repo="${fixture_root}/repo"
+  mkdir -p "${runner_repo}/scripts" "${runner_repo}/configs" "${runner_repo}/env/debian-package" \
+    "${fixture_root}/bin" "${fixture_root}/home"
+  cp "${SCRIPT_DIR}/make_deb_docker.sh" "${SCRIPT_DIR}/deepstream_artifact.sh" \
+    "${SCRIPT_DIR}/remove_deb_dependencies.py" "${runner_repo}/scripts/"
+  cat > "${runner_repo}/scripts/setup_pretrained_assets.py" <<'PYTHON'
+#!/usr/bin/env python3
+import os
+import shutil
+
+replacement = os.environ.get("DEEPSTREAM_TEST_REPLACE")
+if replacement:
+  target, source = replacement.split(":", 1)
+  shutil.copyfile(source, target)
+PYTHON
+  chmod +x "${runner_repo}/scripts/setup_pretrained_assets.py"
+  : > "${runner_repo}/configs/ds_hockey_app_config.yaml"
+  : > "${runner_repo}/env/debian-package/Dockerfile"
+  git -C "${runner_repo}" init -q
+  git -C "${runner_repo}" add -A
+  git -C "${runner_repo}" -c user.name=test -c user.email=test@example.invalid commit -q -m fixture
+  # A build writes the image ID it was asked to; a run leaves the package and
+  # installer the caller looks for afterwards.
+  cat > "${fixture_root}/bin/docker" <<'DOCKER'
+#!/usr/bin/env bash
+set -euo pipefail
+subcommand="$1"
+shift
+case "${subcommand}" in
+  build)
+    printf '%s\n' "$@" > "${DOCKER_TEST_RECORD}/build"
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == --build-context ]]; then
+        case "$2" in
+          deepstream-artifact=*)
+            context="${2#deepstream-artifact=}"
+            test -f "${context}/deepstream.deb"
+            test "$(find "${context}" -maxdepth 1 -type f | wc -l)" -eq 1
+            sha256sum "${context}/deepstream.deb" > "${DOCKER_TEST_RECORD}/artifact-sha256"
+            ;;
+          hstream-scripts=*)
+            context="${2#hstream-scripts=}"
+            sha256sum "${context}/remove_deb_dependencies.py" > "${DOCKER_TEST_RECORD}/helper-sha256"
+            ;;
+        esac
+      fi
+      if [[ "$1" == --iidfile ]]; then printf 'sha256:image-of-this-build' > "$2"; fi
+      shift
+    done
+    ;;
+  volume) ;;
+  run)
+    printf '%s\n' "$@" > "${DOCKER_TEST_RECORD}/run"
+    for argument in "$@"; do
+      case "${argument}" in
+        *:/output) output="${argument%:/output}" ;;
+        PACKAGE_VERSION=*) version="${argument#PACKAGE_VERSION=}" ;;
+      esac
+    done
+    : > "${output}/hstream_${version}_amd64.deb"
+    printf '#!/bin/sh\n' > "${output}/install-hstream-deb"
+    chmod +x "${output}/install-hstream-deb"
+    ;;
+  *) exit 1 ;;
+esac
+DOCKER
+  chmod +x "${fixture_root}/bin/docker"
+  make_deepstream_fixture "${fixture_root}/artifacts/deepstream-9.2_9.2.0-1_amd64.deb" \
+    deepstream-9.2 9.2.0-1 amd64
+  make_deepstream_fixture "${fixture_root}/artifacts/deepstream-9.2_9.2.0-1_ubuntu26.04_amd64.deb" \
+    deepstream-9.2 9.2.0-1 amd64 runtime ubuntu26.04
+  printf 'replacement package bytes\n' > "${fixture_root}/replacement.deb"
+  artifact_dir="$(readlink -f "${fixture_root}/artifacts")"
+  printf '*.deb\n' > "${artifact_dir}/.dockerignore"
+  builder_dockerfile="${SCRIPT_DIR}/../env/debian-package/Dockerfile"
+  while read -r target artifact relax; do
+    rm -rf "${fixture_root}/record"
+    mkdir -p "${fixture_root}/record"
+    cp "${artifact_dir}/${artifact}" "${fixture_root}/original.deb"
+    expected_artifact_sha256="$(sha256sum "${artifact_dir}/${artifact}" | awk '{ print $1 }')"
+    if ! PATH="${fixture_root}/bin:${PATH}" HOME="${fixture_root}/home" SSH_AUTH_SOCK='' \
+         HSTREAM_MODEL_CACHE_DIR="${fixture_root}/home/models" DOCKER_TEST_RECORD="${fixture_root}/record" \
+         DEEPSTREAM_TEST_REPLACE="${artifact_dir}/${artifact}:${fixture_root}/replacement.deb" \
+         bash "${runner_repo}/scripts/make_deb_docker.sh" --target-ubuntu="${target}" \
+           --deepstream-deb="${artifact_dir}/${artifact}" --version=1.2.3 \
+           --output-dir="${fixture_root}/out" > "${fixture_root}/runner.log" 2>&1; then
+      cp "${fixture_root}/original.deb" "${artifact_dir}/${artifact}"
+      fail "make_deb_docker.sh failed for Ubuntu ${target} with ${artifact}: $(tail -n 3 "${fixture_root}/runner.log" | tr '\n' ' ')"
+    fi
+    cp "${fixture_root}/original.deb" "${artifact_dir}/${artifact}"
+    for expected in "DEEPSTREAM_DEB_NAME=deepstream.deb" "DEEPSTREAM_RELAX=${relax}"; do
+      grep -qxF -- "${expected}" "${fixture_root}/record/build" \
+        || fail "for Ubuntu ${target} and ${artifact} the builder image is not built with ${expected}"
+    done
+    actual_artifact_sha256="$(awk '{ print $1 }' "${fixture_root}/record/artifact-sha256")"
+    expect_equal "${actual_artifact_sha256}" "${expected_artifact_sha256}" \
+      "the image build receives the exact DeepStream artifact for Ubuntu ${target}"
+    expected_helper_sha256="$(sha256sum "${runner_repo}/scripts/remove_deb_dependencies.py" | awk '{ print $1 }')"
+    actual_helper_sha256="$(awk '{ print $1 }' "${fixture_root}/record/helper-sha256")"
+    expect_equal "${actual_helper_sha256}" "${expected_helper_sha256}" \
+      "the image build receives the frozen dependency helper for Ubuntu ${target}"
+    source_mount="$(grep -E ':/source:ro$' "${fixture_root}/record/run" | tail -n 1)"
+    source_snapshot="${source_mount%:/source:ro}"
+    [[ -n "${source_snapshot}" && "${source_snapshot}" != "${source_mount}" ]] \
+      || fail "the Ubuntu ${target} container has no immutable source mount"
+    grep -qxF -- "hstream-scripts=${source_snapshot}/scripts" "${fixture_root}/record/build" \
+      || fail "the Ubuntu ${target} image does not read its dependency helper from the immutable source snapshot"
+    expect_equal "$(tail -n 1 "${fixture_root}/record/build")" "${source_snapshot}/env/debian-package" \
+      "the Ubuntu ${target} image build context"
+    if grep -qF -e "${artifact_dir}" -e /inputs/ "${fixture_root}/record/run"; then
+      fail "for Ubuntu ${target} the container is still handed the DeepStream artifact"
+    fi
+    expect_equal "$(tail -n 1 "${fixture_root}/record/run")" sha256:image-of-this-build \
+      "the image the Ubuntu ${target} container runs"
+    grep -qE "^[[:space:]]*${relax}\)" "${builder_dockerfile}" \
+      || fail "the builder Dockerfile has no case for DEEPSTREAM_RELAX=${relax}"
+  done <<'CASES'
+24.04 deepstream-9.2_9.2.0-1_amd64.deb none
+26.04 deepstream-9.2_9.2.0-1_amd64.deb ubuntu24-and-cuda-minor
+26.04 deepstream-9.2_9.2.0-1_ubuntu26.04_amd64.deb cuda-minor
+CASES
+  # The last build's names, read back from what docker was asked.
+  while read -r context; do
+    grep -qF -- "from=${context%%=*}," "${builder_dockerfile}" \
+      || fail "the builder Dockerfile mounts nothing from the ${context%%=*} build context"
+  done < <(grep -A1 -xF -- --build-context "${fixture_root}/record/build" | grep -vxF -e --build-context -e --)
+  while read -r build_arg; do
+    grep -qE "^ARG ${build_arg%%=*}(=|\$)" "${builder_dockerfile}" \
+      || fail "the builder Dockerfile declares no ARG ${build_arg%%=*}"
+  done < <(grep -A1 -xF -- --build-arg "${fixture_root}/record/build" | grep -vxF -e --build-arg -e --)
+  rm -rf "${fixture_root}"
+fi
+
 for script in deploy.sh make_deb.sh make_deb_jetson.sh; do
   if output="$(JETSON_QT=invalid NODES=stubby bash "${SCRIPT_DIR}/${script}" 2>&1)"; then
     fail "${script} accepted an invalid JETSON_QT option"

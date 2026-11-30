@@ -278,12 +278,15 @@ sh_test(
         "deepstream_artifact.sh",
         "deploy.sh",
         "make_deb.sh",
+        "make_deb_docker.sh",
         "make_deb_jetson.sh",
+        "remove_deb_dependencies.py",
         # Read directly: the test pins install_deb.sh's codename table to
         # deploy.sh's, and the two package builds' ffmpeg headers to what
         # //src/libs/media:video_still links.
         "install_deb.sh",
         "//env/debian-package:Dockerfile",
+        "//env/debian-package:build-hstream-deb.sh",
     ],
 )
 

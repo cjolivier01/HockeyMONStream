@@ -5,7 +5,6 @@ SOURCE_DIR=/source
 BUILD_DIR=/home/colivier/src/hstream
 OUTPUT_DIR=/output
 CONTAINER_OUTPUT_DIR=/tmp/hstream-deb-output
-DEEPSTREAM_DEB=/inputs/deepstream.deb
 
 : "${PACKAGE_VERSION:?PACKAGE_VERSION is required}"
 : "${HOST_UID:?HOST_UID is required}"
@@ -28,21 +27,21 @@ case "${TARGET_UBUNTU}" in
   *) echo "ERROR: unsupported target Ubuntu release: ${TARGET_UBUNTU}" >&2; exit 1 ;;
 esac
 
-apt-get update
-apt-get install -y --no-install-recommends "${DEEPSTREAM_DEB}"
-
 # The pinned Bazel repositories are public, so container builds should not
 # depend on a developer's SSH agent having a GitHub identity loaded.
 git config --global url.https://github.com/.insteadOf ssh://git@github.com/
 
-# Which release the input package was is not this script's business -- it is
-# whatever the host resolved as newest -- but it has to have installed one, and
-# it has to have put DeepStream where the build looks for it.  A compatibility
-# metapackage would register the name and leave the tree absent.
+# DeepStream is installed when this image is built, from the artifact the host
+# resolved for the build; see the Dockerfile.  Nothing is installed here, so a
+# package build that changes nothing does not pay for it again.  Which release
+# it was is not this script's business -- it is whatever the host resolved as
+# newest -- but the image has to carry one, and it has to have put DeepStream
+# where the build looks for it.  A compatibility metapackage would register the
+# name and leave the tree absent.
 installed_deepstream="$(dpkg-query -W -f='${Package} ${db:Status-Status}\n' 'deepstream-*' 2>/dev/null \
   | awk '$2 == "installed" && $1 ~ /^deepstream-[0-9]+(\.[0-9]+)*$/ { print $1; exit }')"
 if [[ -z "${installed_deepstream}" ]]; then
-  echo "ERROR: the input package did not install a DeepStream release." >&2
+  echo "ERROR: this builder image carries no DeepStream release." >&2
   exit 1
 fi
 if [[ ! -d /opt/nvidia/deepstream/deepstream ]]; then

@@ -49,7 +49,6 @@ deepstream_artifact_resolve make_deb_docker "${DEEPSTREAM_DEB}" \
   "${OUTPUT_DIR:-${TOPDIR}/dist}" || exit 1
 USER_DEEPSTREAM_DEB="${DEEPSTREAM_ARTIFACT}"
 DEEPSTREAM_DEB="${DEEPSTREAM_ARTIFACT}"
-DEEPSTREAM_PACKAGE="${DEEPSTREAM_ARTIFACT_PACKAGE}"
 DEEPSTREAM_DISTRIBUTION="${DEEPSTREAM_ARTIFACT_DISTRIBUTION}"
 
 if ! git -C "${TOPDIR}" diff --quiet HEAD --; then
@@ -89,35 +88,43 @@ OUTPUT_DIR="$(readlink -f "${OUTPUT_DIR}")"
 # Freeze the complete build input before the slow image build. The container
 # never sees the mutable checkout, ignored artifacts, or untracked files.
 SOURCE_SNAPSHOT="$(mktemp -d "${TMPDIR:-/tmp}/hstream-deb-source.XXXXXX")"
-RELAXED_DEEPSTREAM_DIR=""
+DEEPSTREAM_CONTEXT="$(mktemp -d "${TMPDIR:-/tmp}/hstream-deepstream-context.XXXXXX")"
+IMAGE_ID_FILE="$(mktemp "${TMPDIR:-/tmp}/hstream-deb-image.XXXXXX")"
 cleanup_snapshot() {
   rm -rf -- "${SOURCE_SNAPSHOT}"
-  if [[ -n "${RELAXED_DEEPSTREAM_DIR}" ]]; then
-    rm -rf -- "${RELAXED_DEEPSTREAM_DIR}"
-  fi
+  rm -rf -- "${DEEPSTREAM_CONTEXT}"
+  rm -f -- "${IMAGE_ID_FILE}"
 }
 trap cleanup_snapshot EXIT
 git -C "${TOPDIR}" archive --format=tar "${SOURCE_REVISION}" | tar -xf - -C "${SOURCE_SNAPSHOT}"
 source_epoch="$(git -C "${TOPDIR}" show -s --format=%ct "${SOURCE_REVISION}")"
 printf '%s %s\n' "${SOURCE_REVISION}" "${source_epoch}" > "${SOURCE_SNAPSHOT}/.hstream-package-source"
 
-# A package built for this release has no 24.04 tag to drop, so its own
-# version pins are left exactly as DeepStream declared them.  The CUDA minor
-# pins are not an Ubuntu matter -- NVIDIA rotates which minor toolkits a
-# repository publishes -- so those are rewritten either way.
-DOCKER_DEEPSTREAM_DEB="${DEEPSTREAM_DEB}"
+# A named local context observes its directory's .dockerignore. Stage the
+# explicitly resolved artifact under a fixed name in a private one-file
+# context, so an ignore rule beside the user's package cannot hide it from
+# BuildKit. Copy instead of hard-linking: a concurrent producer can replace a
+# package by rewriting its inode after resolution, while this build must retain
+# the exact bytes it selected.
+cp --reflink=auto -- "${DEEPSTREAM_DEB}" "${DEEPSTREAM_CONTEXT}/deepstream.deb"
+
+# DeepStream is installed when the builder image is built, not in each
+# container; see env/debian-package/Dockerfile.  What is decided here, for
+# every build, is which of the artifact's own dependency pins have to be
+# rewritten before it installs on the target.  A package built for this release
+# has no 24.04 tag to drop, so its own version pins are left exactly as
+# DeepStream declared them.  The CUDA minor pins are not an Ubuntu matter --
+# NVIDIA rotates which minor toolkits a repository publishes -- so those are
+# rewritten either way.
+deepstream_relax=none
 if [[ "${TARGET_UBUNTU}" == "26.04" ]]; then
-  RELAXED_DEEPSTREAM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hstream-deepstream-deb.XXXXXX")"
-  relaxed_deepstream_deb="${RELAXED_DEEPSTREAM_DIR}/${DEEPSTREAM_PACKAGE}_ubuntu26-relaxed.deb"
-  relax_args=(--force --output "${relaxed_deepstream_deb}")
   if [[ "${DEEPSTREAM_DISTRIBUTION}" == "ubuntu${TARGET_UBUNTU}" ]]; then
-    relax_args+=(--keep-distribution-pins)
-    echo "[make_deb_docker] DeepStream is built for Ubuntu ${TARGET_UBUNTU}; relaxing CUDA minor-toolkit pins only..."
+    deepstream_relax=cuda-minor
+    echo "[make_deb_docker] DeepStream is built for Ubuntu ${TARGET_UBUNTU}; the builder image relaxes its CUDA minor-toolkit pins only."
   else
-    echo "[make_deb_docker] Relaxing Ubuntu 24.04 and CUDA minor-toolkit DeepStream dependency pins for Ubuntu 26.04..."
+    deepstream_relax=ubuntu24-and-cuda-minor
+    echo "[make_deb_docker] The builder image relaxes DeepStream's Ubuntu 24.04 and CUDA minor-toolkit dependency pins for Ubuntu 26.04."
   fi
-  "${TOPDIR}/scripts/remove_deb_dependencies.py" "${relax_args[@]}" "${DEEPSTREAM_DEB}"
-  DOCKER_DEEPSTREAM_DEB="${relaxed_deepstream_deb}"
 fi
 
 # Native calibration models live in a content-addressed per-user cache that is
@@ -145,18 +152,29 @@ volume_suffix="${TARGET_UBUNTU//./}"
 cache_volume="hstream-deb-bazel-ubuntu${volume_suffix}"
 cuda_repository="ubuntu${TARGET_UBUNTU//./}"
 
+# The artifact reaches the image build through its own private one-file
+# directory, so a .dockerignore beside the selected package cannot hide it.
+# The source helper and Dockerfile come from the immutable source snapshot too.
+# The image is then run by the ID this build wrote. The tag is shared by every
+# checkout on this host, and the image now carries the DeepStream resolved
+# above.
 echo "[make_deb_docker] Building ${image_tag}..."
 docker build \
   --build-arg "TARGET_UBUNTU=${TARGET_UBUNTU}" \
   --build-arg "CUDA_REPOSITORY=${cuda_repository}" \
+  --build-context "deepstream-artifact=${DEEPSTREAM_CONTEXT}" \
+  --build-arg "DEEPSTREAM_DEB_NAME=deepstream.deb" \
+  --build-arg "DEEPSTREAM_RELAX=${deepstream_relax}" \
+  --build-context "hstream-scripts=${SOURCE_SNAPSHOT}/scripts" \
+  --iidfile "${IMAGE_ID_FILE}" \
   --tag "${image_tag}" \
-  "${TOPDIR}/env/debian-package"
+  "${SOURCE_SNAPSHOT}/env/debian-package"
+image_id="$(cat "${IMAGE_ID_FILE}")"
 docker volume create "${cache_volume}" >/dev/null
 
 docker_args=(
   --rm
   --volume "${SOURCE_SNAPSHOT}:/source:ro"
-  --volume "${DOCKER_DEEPSTREAM_DEB}:/inputs/deepstream.deb:ro"
   --volume "${OUTPUT_DIR}:/output"
   --volume "${cache_volume}:/root/.cache/bazel"
   --env "PACKAGE_VERSION=${PACKAGE_VERSION}"
@@ -188,7 +206,7 @@ if [[ -f "${HOME}/.ssh/known_hosts" ]]; then
 fi
 
 echo "[make_deb_docker] Building Ubuntu ${TARGET_UBUNTU} package..."
-docker run "${docker_args[@]}" "${image_tag}"
+docker run "${docker_args[@]}" "${image_id}"
 
 package_filename_version="${PACKAGE_VERSION#v}"
 package_filename_version="$(printf '%s' "${package_filename_version}" | sed -E 's/[^A-Za-z0-9.+:~-]+/./g; s/[.]+/./g; s/^[.]+//; s/[.]+$//')"
