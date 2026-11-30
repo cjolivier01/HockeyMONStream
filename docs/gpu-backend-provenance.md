@@ -84,9 +84,9 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/apps/apps-common/deepstream-yaml/deepstream_preprocess_yaml.cpp` | LicenseRef-NvidiaProprietary | 51 | `apps/common/src/deepstream-yaml/deepstream_preprocess_yaml.cpp` | 71% | 70% | 78% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_perf.h` | LicenseRef-NvidiaProprietary | 96 | `apps/common/includes/deepstream_perf.h` | 71% | 74% | 71% | Apache-2.0 |
 | `src/apps/apps-common/deepstream-yaml/deepstream_gie_yaml.cpp` | LicenseRef-NvidiaProprietary | 233 | `apps/common/src/deepstream-yaml/deepstream_gie_yaml.cpp` | 70% | 70% | 76% | Apache-2.0 |
-| `src/apps/apps-common/deepstream-yaml/deepstream_sink_yaml.cpp` | LicenseRef-NvidiaProprietary | 193 | `apps/common/src/deepstream-yaml/deepstream_sink_yaml.cpp` | 67% | 85% | 71% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_dsexample.h` | LicenseRef-NvidiaProprietary | 48 | `apps/common/includes/deepstream_dsexample.h` | 66% | 66% | 72% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_config.h` | LicenseRef-NvidiaProprietary | 116 | `apps/common/includes/deepstream_config.h` | 66% | 88% | 67% | Apache-2.0 |
+| `src/apps/apps-common/deepstream-yaml/deepstream_sink_yaml.cpp` | LicenseRef-NvidiaProprietary | 201 | `apps/common/src/deepstream-yaml/deepstream_sink_yaml.cpp` | 65% | 85% | 69% | Apache-2.0 |
 | `src/apps/apps-common/deepstream-yaml/deepstream_tracker_yaml.cpp` | LicenseRef-NvidiaProprietary | 130 | `apps/common/src/deepstream-yaml/deepstream_tracker_yaml.cpp` | 63% | 74% | 69% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_perf.cpp` | LicenseRef-NvidiaProprietary | 295 | `apps/common/src/deepstream_perf.c` | 58% | 71% | 60% | Apache-2.0 |
 | `src/apps/apps-common/deepstream-yaml/deepstream_dsexample_yaml.cpp` | LicenseRef-NvidiaProprietary | 61 | `apps/common/src/deepstream-yaml/deepstream_dsexample_yaml.cpp` | 58% | 71% | 70% | Apache-2.0 |
@@ -98,7 +98,7 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/libs/nvdstracker_bytetrack/Tracker.h` | none recognised | 59 | `libs/nvmultiobjecttracker/include/modules/NvMultiObjectTracker/context.hpp` | 45% | 43% | 50% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_tracker_bin.cpp` | LicenseRef-NvidiaProprietary | 115 | `apps/common/src/deepstream_tracker_bin.c` | 42% | 79% | 45% | Apache-2.0 |
 | `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | none recognised | 352 | `apps/common/src/deepstream-yaml/deepstream_source_yaml.cpp` | 40% | 87% | 43% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_sinks.h` | LicenseRef-NvidiaProprietary | 259 | `apps/common/includes/deepstream_sinks.h` | 40% | 68% | 42% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_sinks.h` | LicenseRef-NvidiaProprietary | 260 | `apps/common/includes/deepstream_sinks.h` | 39% | 68% | 41% | Apache-2.0 |
 | `src/libs/common/ApplicationPayload.cpp` | none recognised | 64 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 36% | 3% | 36% | Apache-2.0 |
 | `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | none recognised | 65 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_interface.hpp` | 34% | 56% | 39% | Apache-2.0 |
 | `src/libs/nvdstracker_bytetrack/Tracker.cpp` | none recognised | 82 | `libs/nvmultiobjecttracker/src/modules/NvMultiObjectTracker/nvtracker2.cpp` | 33% | 19% | 37% | Apache-2.0 |
@@ -108,8 +108,8 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/apps/apps-common/deepstream_sources.h` | none recognised | 425 | `apps/common/includes/deepstream_sources.h` | 29% | 58% | 30% | Apache-2.0 |
 | `src/gst-plugins/gst-fieldmask/gstdsfieldmask.h` | none recognised | 81 | `gst-plugins/gst-dsexample-cuda/gstdsexample_cuda.h` | 28% | 25% | 35% | Apache-2.0 |
 | `src/gst-plugins/gst-playtracker/gstplaytracker.h` | none recognised | 130 | `gst-plugins/gst-dsexample/gstdsexample_optimized.h` | 28% | 21% | 35% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_sink_bin.cpp` | LicenseRef-NvidiaProprietary | 2,401 | `apps/common/src/deepstream_sink_bin.c` | 28% | 80% | 31% | Apache-2.0 |
 | `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.h` | none recognised | 179 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 27% | 5% | 33% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_sink_bin.cpp` | LicenseRef-NvidiaProprietary | 2,446 | `apps/common/src/deepstream_sink_bin.c` | 27% | 80% | 30% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_source_bin.cpp` | LicenseRef-NvidiaProprietary | 5,572 | `apps/common/src/deepstream_source_bin.c` | 23% | 90% | 25% | Apache-2.0 |
 | `src/apps/hstream-cli/deepstream_app.h` | LicenseRef-NvidiaProprietary | 433 | `apps/sample_apps/deepstream-app/deepstream_app.h` | 19% | 42% | 20% | Apache-2.0 |
 | `src/gst-plugins/gst-videoprep/gstvideoprep.cpp` | none recognised | 2,189 | `gst-plugins/gst-nvdewarper/gstnvdewarper.cpp` | 19% | 29% | 21% | Apache-2.0 |
@@ -128,21 +128,201 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/apps/dual-record/gopro_remote_bridge.cpp` | none recognised | 262 | `gst-plugins/gst-nvdsvideotemplate/ds-sparse4d/utils/tensor.h` | 6% | 1% | 12% | Apache-2.0 |
 | `src/apps/dual-record/dual_record.cpp` | none recognised | 381 | `apps/sample_apps/deepstream-appsrc-cuda-test/deepstream_appsrc_cuda_test_app.c` | 5% | 3% | 9% | Apache-2.0 |
 | `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_v2.cu` | none recognised | 105 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 5% | 1% | 7% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_dsfieldmask.cpp` | none recognised | 1,655 | `apps/common/src/deepstream_dewarper_bin.c` | 4% | 59% | 11% | Apache-2.0 |
-| `src/apps/hstream-cli/PipelineApp.cpp` | none recognised | 10,555 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | 28% | 4% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_dsfieldmask.cpp` | none recognised | 1,671 | `apps/common/src/deepstream_dewarper_bin.c` | 4% | 59% | 11% | Apache-2.0 |
+| `src/apps/hstream-cli/PipelineApp.cpp` | none recognised | 10,559 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | 28% | 4% | Apache-2.0 |
 | `src/libs/common/pipeline_utils.cpp` | none recognised | 589 | `libs/gstnvdshelper/gst-nvmessage.c` | 2% | 35% | 9% | Apache-2.0 |
 
 94 files are listed; 58 of them carry `LicenseRef-NvidiaProprietary` and 36 do not.
 
 Of the 62 tagged files outside tests: 13 have at least 99.5% of their runs in one SDK
-file, 51 have more than half, and 53% of all their distinct runs occur somewhere
+file, 52 have more than half, and 52% of all their distinct runs occur somewhere
 in the SDK sources. These are shares of distinct runs, not of lines or of
 tokens, and the measure says nothing about the rest of a file.
 
-Files under `src/` that carry the tag and are not listed, because they share
-too little with any one SDK file:
+Files under `src/` that carry the tag and are not listed, because what they
+share with any one SDK file does not make a row:
 
 - `src/apps/apps-common/WebRtcSignaling.cpp`
 - `src/apps/apps-common/deepstream_app_version.h`
 - `src/apps/apps-common/deepstream_audio_classifier.h`
 - `src/apps/apps-common/deepstream_dsfieldmask.h`
+
+## Through earlier releases
+
+The same measure against the sources of earlier releases, each by itself. What a release's
+sources state is read from that release's own files.
+
+| Licence stated | DeepStream 7.1.0 | DeepStream 8.0.0 | DeepStream 9.1.1 | DeepStream 9.2.0 |
+| --- | ---: | ---: | ---: | ---: |
+| `Apache-2.0` | 0 | 0 | 671 | 984 |
+| `LicenseRef-NvidiaProprietary` | 507 | 553 | 0 | 0 |
+| `MIT` | 58 | 59 | 0 | 0 |
+| `none recognised` | 8 | 13 | 22 | 22 |
+| `stated as Apache 2.0. See LICENSE file in root directory.` | 0 | 0 | 0 | 29 |
+| `IJG` | 0 | 0 | 0 | 6 |
+| `BSD notice` | 2 | 2 | 0 | 0 |
+| `BSD-3-Clause` | 2 | 2 | 0 | 0 |
+| `MIT notice` | 2 | 2 | 0 | 0 |
+| Source files | 579 | 631 | 693 | 1,041 |
+
+A file is followed here when it is under `src/`, outside tests, does not carry `LicenseRef-NvidiaProprietary`, and
+some release has a file that would make it a row of the table above. Here a file carries the tag
+when the comments in its head name it, whatever else they state beside it. In each release:
+
+- **Closest file** is chosen as for the table above, among that release's files alone.
+- **Not under the tag** is the closest of that release's files that do not carry `LicenseRef-NvidiaProprietary`,
+  chosen the same way. `the same` means the closest file is such a file. `none` means no such
+  file shares enough with ours to make a row.
+- `not listed` means no file of that release shares enough with ours to make a row.
+
+A path a release does not have is not a file that did not exist: the samples moved between
+releases, and each release is searched whole.
+
+| File | Release | Closest file | Of ours | Its licence then | Not under the tag | Of ours | Its licence then |
+| --- | --- | --- | ---: | --- | --- | ---: | --- |
+| `src/gst-plugins/gst-videoprep/customlib_impl/customlib_impl.cpp` | 7.1.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 95% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/customlib_impl/customlib_impl.cpp` | 8.0.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 94% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/customlib_impl/customlib_impl.cpp` | 9.1.1 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 93% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/customlib_impl/customlib_impl.cpp` | 9.2.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 93% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 90% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 32% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 90% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 32% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 90% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_dsanalytics_yaml.cpp` | 90% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_factory.hpp` | 7.1.0 | `gst-plugins/gst-nvdsA2Vtemplate/includes/nvdscustomlib_factory.hpp` | 82% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdsaudiotemplate/common/nvdscustomlib_factory.hpp` | 82% | MIT |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_factory.hpp` | 8.0.0 | `gst-plugins/gst-nvdsA2Vtemplate/includes/nvdscustomlib_factory.hpp` | 82% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdsaudiotemplate/common/nvdscustomlib_factory.hpp` | 82% | MIT |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_factory.hpp` | 9.1.1 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_factory.hpp` | 80% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_factory.hpp` | 9.2.0 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_factory.hpp` | 80% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | 7.1.0 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_base.hpp` | 57% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | 8.0.0 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_base.hpp` | 57% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | 9.1.1 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_base.hpp` | 57% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | 9.2.0 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_base.hpp` | 57% | Apache-2.0 | the same | | |
+| `src/apps/hstream-cli/deepstream_app.cpp` | 7.1.0 | `apps/sample_apps/deepstream-app/deepstream_app.c` | 55% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/hstream-cli/deepstream_app.cpp` | 8.0.0 | `apps/sample_apps/deepstream-app/deepstream_app.c` | 55% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/hstream-cli/deepstream_app.cpp` | 9.1.1 | `apps/sample_apps/deepstream-app/deepstream_app.c` | 54% | Apache-2.0 | the same | | |
+| `src/apps/hstream-cli/deepstream_app.cpp` | 9.2.0 | `apps/sample_apps/deepstream-app/deepstream_app.c` | 54% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_config_yaml.cpp` | 47% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 25% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_config_yaml.cpp` | 47% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/postprocesslib_impl.cpp` | 25% | MIT |
+| `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_config_yaml.cpp` | 47% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_config_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_config_yaml.cpp` | 47% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.cpp` | 7.1.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 47% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.cpp` | 8.0.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 46% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.cpp` | 9.1.1 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 46% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.cpp` | 9.2.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 46% | Apache-2.0 | the same | | |
+| `src/libs/nvdstracker_bytetrack/Tracker.h` | 7.1.0 | not listed | | | | | |
+| `src/libs/nvdstracker_bytetrack/Tracker.h` | 8.0.0 | not listed | | | | | |
+| `src/libs/nvdstracker_bytetrack/Tracker.h` | 9.1.1 | not listed | | | | | |
+| `src/libs/nvdstracker_bytetrack/Tracker.h` | 9.2.0 | `libs/nvmultiobjecttracker/include/modules/NvMultiObjectTracker/context.hpp` | 45% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | 7.1.0 | `apps/apps-common/src/deepstream-yaml/deepstream_source_yaml.cpp` | 41% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_source_yaml.cpp` | 41% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_source_yaml.cpp` | 40% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_source_yaml.cpp` | 40% | Apache-2.0 | the same | | |
+| `src/libs/common/ApplicationPayload.cpp` | 7.1.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 36% | MIT | the same | | |
+| `src/libs/common/ApplicationPayload.cpp` | 8.0.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 36% | MIT | the same | | |
+| `src/libs/common/ApplicationPayload.cpp` | 9.1.1 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 36% | Apache-2.0 | the same | | |
+| `src/libs/common/ApplicationPayload.cpp` | 9.2.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 36% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | 7.1.0 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_interface.hpp` | 33% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | 8.0.0 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_interface.hpp` | 33% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | 9.1.1 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_interface.hpp` | 34% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | 9.2.0 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_interface.hpp` | 34% | Apache-2.0 | the same | | |
+| `src/libs/nvdstracker_bytetrack/Tracker.cpp` | 7.1.0 | not listed | | | | | |
+| `src/libs/nvdstracker_bytetrack/Tracker.cpp` | 8.0.0 | not listed | | | | | |
+| `src/libs/nvdstracker_bytetrack/Tracker.cpp` | 9.1.1 | not listed | | | | | |
+| `src/libs/nvdstracker_bytetrack/Tracker.cpp` | 9.2.0 | `libs/nvmultiobjecttracker/src/modules/NvMultiObjectTracker/nvtracker2.cpp` | 33% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_sources.h` | 7.1.0 | `apps/apps-common/includes/deepstream_sources.h` | 32% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_sources.h` | 8.0.0 | `apps/apps-common/includes/deepstream_sources.h` | 29% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_sources.h` | 9.1.1 | `apps/common/includes/deepstream_sources.h` | 29% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_sources.h` | 9.2.0 | `apps/common/includes/deepstream_sources.h` | 29% | Apache-2.0 | the same | | |
+| `src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp` | 7.1.0 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp` | 30% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp` | 8.0.0 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp` | 30% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp` | 9.1.1 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp` | 30% | Apache-2.0 | the same | | |
+| `src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp` | 9.2.0 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp` | 29% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-fieldmask/gstdsfieldmask.h` | 7.1.0 | `gst-plugins/gst-dsexample/gstdsexample.h` | 28% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/gstnvdspostprocess.h` | 17% | MIT |
+| `src/gst-plugins/gst-fieldmask/gstdsfieldmask.h` | 8.0.0 | `gst-plugins/gst-dsexample-cuda/gstdsexample_cuda.h` | 28% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/gstnvdspostprocess.h` | 17% | MIT |
+| `src/gst-plugins/gst-fieldmask/gstdsfieldmask.h` | 9.1.1 | `gst-plugins/gst-dsexample-cuda/gstdsexample_cuda.h` | 28% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-fieldmask/gstdsfieldmask.h` | 9.2.0 | `gst-plugins/gst-dsexample-cuda/gstdsexample_cuda.h` | 28% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-playtracker/gstplaytracker.h` | 7.1.0 | `gst-plugins/gst-dsexample/gstdsexample_optimized.h` | 28% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/gstnvdspostprocess.h` | 17% | MIT |
+| `src/gst-plugins/gst-playtracker/gstplaytracker.h` | 8.0.0 | `gst-plugins/gst-dsexample/gstdsexample_optimized.h` | 28% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/gstnvdspostprocess.h` | 17% | MIT |
+| `src/gst-plugins/gst-playtracker/gstplaytracker.h` | 9.1.1 | `gst-plugins/gst-dsexample/gstdsexample_optimized.h` | 28% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-playtracker/gstplaytracker.h` | 9.2.0 | `gst-plugins/gst-dsexample/gstdsexample_optimized.h` | 28% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.h` | 7.1.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 27% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.h` | 8.0.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 27% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.h` | 9.1.1 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 27% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.h` | 9.2.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 27% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/gstvideoprep.cpp` | 7.1.0 | `gst-plugins/gst-nvdewarper/gstnvdewarper.cpp` | 19% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/gstvideoprep.cpp` | 8.0.0 | `gst-plugins/gst-nvdewarper/gstnvdewarper.cpp` | 19% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/gstvideoprep.cpp` | 9.1.1 | `gst-plugins/gst-nvdewarper/gstnvdewarper.cpp` | 19% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/gstvideoprep.cpp` | 9.2.0 | `gst-plugins/gst-nvdewarper/gstnvdewarper.cpp` | 19% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-playtracker/gstplaytracker.cpp` | 7.1.0 | `gst-plugins/gst-dsexample/gstdsexample_optimized.cpp` | 19% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/gstnvdspostprocess.cpp` | 13% | MIT |
+| `src/gst-plugins/gst-playtracker/gstplaytracker.cpp` | 8.0.0 | `gst-plugins/gst-dsexample/gstdsexample_optimized.cpp` | 19% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/gstnvdspostprocess.cpp` | 13% | MIT |
+| `src/gst-plugins/gst-playtracker/gstplaytracker.cpp` | 9.1.1 | `gst-plugins/gst-dsexample/gstdsexample_optimized.cpp` | 19% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-playtracker/gstplaytracker.cpp` | 9.2.0 | `gst-plugins/gst-dsexample/gstdsexample_optimized.cpp` | 19% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/gstvideoprep.h` | 7.1.0 | `gst-plugins/gst-nvdewarper/gstnvdewarper.h` | 18% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/gstvideoprep.h` | 8.0.0 | `gst-plugins/gst-nvdewarper/gstnvdewarper.h` | 18% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/gstvideoprep.h` | 9.1.1 | `gst-plugins/gst-nvdewarper/gstnvdewarper.h` | 18% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/gstvideoprep.h` | 9.2.0 | `gst-plugins/gst-nvdewarper/gstnvdewarper.h` | 18% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/preputils.h` | 7.1.0 | `gst-plugins/gst-nvdewarper/nvdewarper.h` | 15% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/preputils.h` | 8.0.0 | `gst-plugins/gst-nvdewarper/nvdewarper.h` | 15% | MIT | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/preputils.h` | 9.1.1 | `gst-plugins/gst-nvofvisual/gstnvofvisual.cpp` | 17% | Apache-2.0 | the same | | |
+| `src/gst-plugins/gst-videoprep/algorithm-base/preputils.h` | 9.2.0 | `gst-plugins/gst-nvofvisual/gstnvofvisual.cpp` | 17% | Apache-2.0 | the same | | |
+| `src/libs/draw_display/cudaDrawText.cu` | 7.1.0 | not listed | | | | | |
+| `src/libs/draw_display/cudaDrawText.cu` | 8.0.0 | not listed | | | | | |
+| `src/libs/draw_display/cudaDrawText.cu` | 9.1.1 | not listed | | | | | |
+| `src/libs/draw_display/cudaDrawText.cu` | 9.2.0 | `gst-plugins/gst-nvdsvisionencoder-c/preprocess.cu` | 15% | Apache-2.0 | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/nvdsparsebbox_Yolo.cpp` | 7.1.0 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 11% | MIT | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/nvdsparsebbox_Yolo.cpp` | 8.0.0 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 11% | MIT | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/nvdsparsebbox_Yolo.cpp` | 9.1.1 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 11% | Apache-2.0 | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/nvdsparsebbox_Yolo.cpp` | 9.2.0 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 11% | Apache-2.0 | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloPlugins.h` | 7.1.0 | `libs/ds3d/inference_custom_lib/ds3d_v2x_infer_custom_preprocess/pillars-scatter.h` | 11% | LicenseRef-NvidiaProprietary | none | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloPlugins.h` | 8.0.0 | `libs/ds3d/inference_custom_lib/ds3d_v2x_infer_custom_preprocess/pillars-scatter.h` | 11% | LicenseRef-NvidiaProprietary | none | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloPlugins.h` | 9.1.1 | `libs/ds3d/inference_custom_lib/ds3d_v2x_infer_custom_preprocess/pillars-scatter.h` | 11% | Apache-2.0 | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloPlugins.h` | 9.2.0 | `libs/ds3d/inference_custom_lib/ds3d_v2x_infer_custom_preprocess/pillars-scatter.h` | 11% | Apache-2.0 | the same | | |
+| `src/apps/simple-pipeline/simple-rtsp.cpp` | 7.1.0 | `apps/sample_apps/deepstream-testsr/deepstream_test_sr_app.c` | 10% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/simple-pipeline/simple-rtsp.cpp` | 8.0.0 | `apps/sample_apps/deepstream-testsr/deepstream_test_sr_app.c` | 10% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/simple-pipeline/simple-rtsp.cpp` | 9.1.1 | `apps/sample_apps/deepstream-testsr/deepstream_test_sr_app.c` | 10% | Apache-2.0 | the same | | |
+| `src/apps/simple-pipeline/simple-rtsp.cpp` | 9.2.0 | `apps/sample_apps/deepstream-testsr/deepstream_test_sr_app.c` | 10% | Apache-2.0 | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward.cu` | 7.1.0 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 7% | MIT | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward.cu` | 8.0.0 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 7% | MIT | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward.cu` | 9.1.1 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 7% | Apache-2.0 | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward.cu` | 9.2.0 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 7% | Apache-2.0 | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_nc.cu` | 7.1.0 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 7% | MIT | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_nc.cu` | 8.0.0 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 7% | MIT | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_nc.cu` | 9.1.1 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 7% | Apache-2.0 | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_nc.cu` | 9.2.0 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 7% | Apache-2.0 | the same | | |
+| `src/libs/gopro/GoProBle.cpp` | 7.1.0 | `libs/nvds_rest_server/nvds_rest_server.cpp` | 5% | LicenseRef-NvidiaProprietary | none | | |
+| `src/libs/gopro/GoProBle.cpp` | 8.0.0 | `libs/nvds_rest_server/nvds_rest_server.cpp` | 5% | LicenseRef-NvidiaProprietary | none | | |
+| `src/libs/gopro/GoProBle.cpp` | 9.1.1 | `libs/nvds_rest_server/nvds_rest_server.cpp` | 6% | Apache-2.0 | the same | | |
+| `src/libs/gopro/GoProBle.cpp` | 9.2.0 | `gst-plugins/gst-nvdsvideotemplate/ds-sparse4d/utils/tensor.h` | 7% | Apache-2.0 | the same | | |
+| `src/apps/simple-pipeline/simple-rtmp.cpp` | 7.1.0 | `apps/sample_apps/deepstream-testsr/deepstream_test_sr_app.c` | 7% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/simple-pipeline/simple-rtmp.cpp` | 8.0.0 | `apps/sample_apps/deepstream-testsr/deepstream_test_sr_app.c` | 7% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/simple-pipeline/simple-rtmp.cpp` | 9.1.1 | `apps/sample_apps/deepstream-test1/deepstream_test1_app.c` | 7% | Apache-2.0 | the same | | |
+| `src/apps/simple-pipeline/simple-rtmp.cpp` | 9.2.0 | `apps/sample_apps/deepstream-test1/deepstream_test1_app.c` | 7% | Apache-2.0 | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/utils.cpp` | 7.1.0 | `apps/sample_apps/deepstream-3d-action-recognition/custom_sequence_preprocess/sequence_image_process.cpp` | 6% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 6% | MIT |
+| `src/libs/nvdsinfer_custom_impl_Yolo/utils.cpp` | 8.0.0 | `apps/sample_apps/deepstream-3d-action-recognition/custom_sequence_preprocess/sequence_image_process.cpp` | 6% | LicenseRef-NvidiaProprietary | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 6% | MIT |
+| `src/libs/nvdsinfer_custom_impl_Yolo/utils.cpp` | 9.1.1 | `apps/sample_apps/deepstream-3d-action-recognition/custom_sequence_preprocess/sequence_image_process.cpp` | 6% | Apache-2.0 | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/utils.cpp` | 9.2.0 | `apps/sample_apps/deepstream-3d-action-recognition/custom_sequence_preprocess/sequence_image_process.cpp` | 6% | Apache-2.0 | the same | | |
+| `src/apps/dual-record/gopro_remote_bridge.cpp` | 7.1.0 | not listed | | | | | |
+| `src/apps/dual-record/gopro_remote_bridge.cpp` | 8.0.0 | not listed | | | | | |
+| `src/apps/dual-record/gopro_remote_bridge.cpp` | 9.1.1 | not listed | | | | | |
+| `src/apps/dual-record/gopro_remote_bridge.cpp` | 9.2.0 | `gst-plugins/gst-nvdsvideotemplate/ds-sparse4d/utils/tensor.h` | 6% | Apache-2.0 | the same | | |
+| `src/apps/dual-record/dual_record.cpp` | 7.1.0 | `apps/sample_apps/deepstream-appsrc-cuda-test/deepstream_appsrc_cuda_test_app.c` | 5% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/dual-record/dual_record.cpp` | 8.0.0 | `apps/sample_apps/deepstream-appsrc-cuda-test/deepstream_appsrc_cuda_test_app.c` | 5% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/dual-record/dual_record.cpp` | 9.1.1 | `apps/sample_apps/deepstream-appsrc-test/deepstream_appsrc_test_app.c` | 5% | Apache-2.0 | the same | | |
+| `src/apps/dual-record/dual_record.cpp` | 9.2.0 | `apps/sample_apps/deepstream-appsrc-cuda-test/deepstream_appsrc_cuda_test_app.c` | 5% | Apache-2.0 | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_v2.cu` | 7.1.0 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 5% | MIT | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_v2.cu` | 8.0.0 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 5% | MIT | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_v2.cu` | 9.1.1 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 5% | Apache-2.0 | the same | | |
+| `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_v2.cu` | 9.2.0 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 5% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_dsfieldmask.cpp` | 7.1.0 | `apps/apps-common/src/deepstream_dewarper_bin.c` | 4% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_dsfieldmask.cpp` | 8.0.0 | `apps/apps-common/src/deepstream_dewarper_bin.c` | 4% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_dsfieldmask.cpp` | 9.1.1 | `apps/common/src/deepstream_dewarper_bin.c` | 4% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_dsfieldmask.cpp` | 9.2.0 | `apps/common/src/deepstream_dewarper_bin.c` | 4% | Apache-2.0 | the same | | |
+| `src/apps/hstream-cli/PipelineApp.cpp` | 7.1.0 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/hstream-cli/PipelineApp.cpp` | 8.0.0 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/hstream-cli/PipelineApp.cpp` | 9.1.1 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | Apache-2.0 | the same | | |
+| `src/apps/hstream-cli/PipelineApp.cpp` | 9.2.0 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 2% | Apache-2.0 | the same | | |
+| `src/libs/common/pipeline_utils.cpp` | 7.1.0 | not listed | | | | | |
+| `src/libs/common/pipeline_utils.cpp` | 8.0.0 | not listed | | | | | |
+| `src/libs/common/pipeline_utils.cpp` | 9.1.1 | not listed | | | | | |
+| `src/libs/common/pipeline_utils.cpp` | 9.2.0 | `libs/gstnvdshelper/gst-nvmessage.c` | 2% | Apache-2.0 | the same | | |
+
+36 files are followed through 4 releases.
