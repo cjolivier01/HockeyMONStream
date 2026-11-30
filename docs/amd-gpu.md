@@ -153,6 +153,19 @@ places at the decode position and for the conversion at sinks, and it does
 not resize. `color_convert_test` holds both directions to a reference within
 one code, on either backend.
 
+`src/libs/gpu/Resample.*` does what NPP's bilinear resize and affine back-warp
+of four 8-bit channels do, for the build that has no NPP: they are the two
+NPP functions the videoprep plugins call. It follows NPP's arithmetic, in
+single precision with the same multiplies and adds made one operation, so its
+output is the same bytes on both backends. Its rule asks the HIP compiler to
+keep floats under the least normal one, through `hip_copts`; by default that
+depends on the GPU compiled for. `resample_test` holds it to that
+arithmetic done on the host and to results worked out by hand, and on NVIDIA
+to NPP itself. The resize is NPP 13.2's. NPP before that, which the Jetson
+has, places the samples of a resize otherwise, and there the test compares
+the back-warp alone. Nothing calls it yet: NVIDIA keeps NPP, and the plugins
+that call NPP are not built for AMD.
+
 A host source cannot include both `Runtime.h` and the CUDA headers of
 `jetson-utils` in a ROCm build. The compatibility header of `jetson-utils`
 defines `cudaMalloc`, `cudaFree` and their like as functions, and `Runtime.h`
