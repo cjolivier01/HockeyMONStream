@@ -1,7 +1,5 @@
 #include "hstream/src/libs/common/Surface.h"
 
-#include <npp.h>
-
 #include <cassert>
 #include <iostream>
 
@@ -42,7 +40,7 @@ void SurfaceList::clear() {
   for (size_t i = 0, n = nv_surface_list_.size(); i < n; ++i) {
     if (owns_.at(i)) {
       if (nv_surface_list_[i].dataPtr) {
-        cudaFree(nv_surface_list_[i].dataPtr);
+        (void)cudaFree(nv_surface_list_[i].dataPtr);
       }
     }
   }
@@ -61,17 +59,17 @@ void SurfaceList::add_surface(
   owns_.emplace_back(owns);
   memset(&params, 0, sizeof(params));
 
-  NppiSize inSrcSize = {(gint)width, (gint)height};
+  const gint surface_width = (gint)width, surface_height = (gint)height;
 
   params.pitch = pitch;
   params.colorFormat = NVBUF_COLOR_FORMAT_RGBA;
-  params.width = inSrcSize.width;
-  params.height = inSrcSize.height;
+  params.width = surface_width;
+  params.height = surface_height;
   params.planeParams.num_planes = 1;
-  params.planeParams.width[0] = inSrcSize.width;
-  params.planeParams.height[0] = inSrcSize.height;
+  params.planeParams.width[0] = surface_width;
+  params.planeParams.height[0] = surface_height;
   params.planeParams.pitch[0] = params.pitch;
-  params.planeParams.psize[0] = inSrcSize.height * params.pitch;
+  params.planeParams.psize[0] = surface_height * params.pitch;
   params.planeParams.bytesPerPix[0] = bytes_per_pixel;
 
   params.dataSize = params.planeParams.psize[0];

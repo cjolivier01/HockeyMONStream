@@ -16,7 +16,10 @@
 #include "imageFormat.h"
 #include "nvdsmeta.h"
 
+// CUDA's names, which a ROCm build has from Status.h's runtime header.
+#if !defined(HSTREAM_USE_HIP)
 #include <cuda_runtime.h>
+#endif
 
 #include <vector>
 
