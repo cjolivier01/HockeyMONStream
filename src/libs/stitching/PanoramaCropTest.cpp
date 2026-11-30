@@ -190,6 +190,12 @@ PTO
           panorama.size() == cv::Size(220, 220) && panorama.type() == CV_8UC4 &&
               panorama.at<cv::Vec4b>(0, 100)[3] == 0 && panorama.at<cv::Vec4b>(110, 110)[2] > 0,
           "The edge crop must retain the black margin and camera pixel position");
+      setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+      const auto loaded = rink::lock_stitching_artifacts_for_load(game.string());
+      unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+      ok &= expect(
+          loaded.ok() && loaded->artifact_lock,
+          "A reviewed crop must validate and load through the stable filesystem snapshot");
     }
     const auto seam = cv::imread((state / "seam_file.png").string(), cv::IMREAD_GRAYSCALE);
     if (scenario < 2 || scenario == 3) {
@@ -221,6 +227,20 @@ PTO
       ok &= expect(
           repaired.ok() && weights.size() == expected_size && cv::countNonZero(weights) == 0,
           "Runtime seam repair must choose the only camera with pixels across the entire crop");
+      const auto seam_path = state / "seam_file.png";
+      std::ofstream(seam_path) << "invalid PNG";
+      const auto seam_mode = fs::perms::owner_read | fs::perms::group_read;
+      fs::permissions(seam_path, seam_mode);
+      setenv("HM_ALLOW_HARD_SEAM_FALLBACK", "1", 1);
+      const auto group_repair = rink::maybe_create_default_seam_file(game.string(), 0);
+      ok &= expect(
+          group_repair.ok() && fs::status(seam_path).permissions() == seam_mode,
+          "Runtime seam repair must preserve the saved seam permissions");
+      fs::remove(seam_path);
+      std::ofstream(state / rink::kStitchCanvasProvenanceArtifact) << "invalid provenance";
+      const auto stale = rink::maybe_create_default_seam_file(game.string(), 0);
+      unsetenv("HM_ALLOW_HARD_SEAM_FALLBACK");
+      ok &= expect(!stale.ok() && !fs::exists(seam_path), "Seam repair must reject unreadable crop provenance");
     }
     if (scenario >= 4) {
       ok &= expect(

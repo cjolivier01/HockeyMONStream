@@ -2582,11 +2582,17 @@ absl::Status HuginProject::RepairCroppedSeam(
     int effective_canvas_height,
     double scale) {
   const auto directory = seam_path.parent_path();
+  struct stat metadata{};
+  if (fresh_stitch_lstat(seam_path.c_str(), &metadata) != 0) {
+    if (errno != ENOENT || fresh_stitch_lstat((directory / "mapping_0000.tif").c_str(), &metadata) != 0)
+      return absl::InternalError("Unable to read permissions for the cropped seam repair");
+  }
+  if (!S_ISREG(metadata.st_mode))
+    return absl::FailedPreconditionError("The cropped seam repair requires regular mapping and seam files");
   std::string pattern = (directory / ".seam_file.repair-XXXXXX.png").string();
   const int descriptor = ::mkstemps(pattern.data(), 4);
   if (descriptor < 0)
     return absl::InternalError("Unable to create cropped seam repair file");
-  ::close(descriptor);
   const fs::path temporary(pattern);
   struct RemoveTemporary {
     const fs::path& path;
@@ -2595,11 +2601,21 @@ absl::Status HuginProject::RepairCroppedSeam(
       fs::remove(path, ignored);
     }
   } cleanup{temporary};
-  std::pair<int, int> canvas;
-  HM_ASSIGN_OR_RETURN(canvas, measure_staged_remap_canvas(directory, std::nullopt));
-  HM_RETURN_IF_ERROR(write_crop_seam(temporary, false, {}));
-  HM_RETURN_IF_ERROR(validate_and_normalize_seam(
-      temporary, canvas.first, canvas.second, effective_canvas_width, effective_canvas_height, scale));
+  if (::close(descriptor) != 0)
+    return absl::InternalError("Unable to close the cropped seam repair file");
+  try {
+    std::pair<int, int> canvas;
+    HM_ASSIGN_OR_RETURN(canvas, measure_staged_remap_canvas(directory, std::nullopt));
+    HM_RETURN_IF_ERROR(write_crop_seam(temporary, false, {}));
+    HM_RETURN_IF_ERROR(validate_and_normalize_seam(
+        temporary, canvas.first, canvas.second, effective_canvas_width, effective_canvas_height, scale));
+  } catch (const cv::Exception& error) {
+    return absl::ResourceExhaustedError("Unable to repair cropped seam: " + std::string(error.what()));
+  } catch (const std::bad_alloc&) {
+    return absl::ResourceExhaustedError("Unable to allocate the cropped seam repair");
+  }
+  if (::chmod(temporary.c_str(), metadata.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO)) != 0)
+    return absl::InternalError("Unable to set permissions on the cropped seam repair file");
   HM_RETURN_IF_ERROR(fsync_stitch_path(temporary));
   std::error_code error;
   fs::rename(temporary, seam_path, error);

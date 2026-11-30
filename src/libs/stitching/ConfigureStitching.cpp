@@ -280,7 +280,7 @@ struct StitchSnapshotArtifactSpec {
   bool required;
 };
 
-constexpr std::array<StitchSnapshotArtifactSpec, 13> kStitchValidationSnapshotArtifacts = {{
+constexpr std::array<StitchSnapshotArtifactSpec, 14> kStitchValidationSnapshotArtifacts = {{
     {"left.png", true},
     {"right.png", true},
     {"hm_project.pto", true},
@@ -293,6 +293,7 @@ constexpr std::array<StitchSnapshotArtifactSpec, 13> kStitchValidationSnapshotAr
     {"mapping_0001_y.tif", true},
     {"seam_file.png", true},
     {kStitchCanvasProvenanceArtifact, false},
+    {kPanoramaCropMaskArtifact, false},
     {kStitchGenerationArtifact, false},
 }};
 
@@ -883,7 +884,7 @@ absl::StatusOr<PinnedLoadArtifact> pin_stitch_snapshot_artifact(const fs::path& 
   }
 
   uint64_t maximum_bytes = 0;
-  if (name == "left.png" || name == "right.png" || name == "seam_file.png") {
+  if (name == "left.png" || name == "right.png" || name == "seam_file.png" || name == kPanoramaCropMaskArtifact) {
     maximum_bytes = maximum_stitch_artifact_bytes(name);
   } else if (path.extension() == ".pto") {
     maximum_bytes = 64ULL * 1024ULL * 1024ULL;
@@ -2814,9 +2815,10 @@ absl::Status maybe_create_default_seam_file(const std::string& game_dir, size_t 
   std::cerr << "Existing seam mask is unusable; HM_ALLOW_HARD_SEAM_FALLBACK=1 permits regeneration: " << seam_status
             << std::endl;
 
-  const auto provenance = HuginProject::ReadCanvasProvenanceLocked(root);
-  if (provenance.ok() && *provenance && (**provenance).mapping_backend == MappingBackend::kNona &&
-      (**provenance).projection_framing && (**provenance).projection_framing->auto_crop)
+  std::optional<HuginProject::CanvasProvenance> provenance;
+  HM_ASSIGN_OR_RETURN(provenance, HuginProject::ReadCanvasProvenanceLocked(root));
+  if (provenance && provenance->mapping_backend == MappingBackend::kNona && provenance->projection_framing &&
+      provenance->projection_framing->auto_crop)
     return HuginProject::RepairCroppedSeam(seam_path, canvas_width, canvas_height, selected_scale);
 
   const int x0 = static_cast<int>(std::floor(p0.x_px * selected_scale));
