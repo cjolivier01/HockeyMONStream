@@ -1,5 +1,6 @@
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/publication/Cleanup.h"
+#include "hstream/src/libs/publication/RunBrowseLink.h"
 
 #include <fcntl.h>
 #include <signal.h>
@@ -423,6 +424,7 @@ void cleanup(YAML::Node& run, const Progress& progress, Fd& work_lock, std::vect
       remove(item["path"].as<std::string>(), item["identity"], true);
     remove(work, run["work_identity"]);
   }
+  UpdateRunBrowseLink(work, true);
   fault("after-cleanup");
   // A complete receipt is the controller's public outcome after a lost worker
   // reply. Keep the published journal resumable until registration succeeds.
@@ -526,6 +528,7 @@ static fs::path create_run(const fs::path& game, const fs::path& output_root, co
   run["outputs"] = YAML::Node(YAML::NodeType::Sequence);
   save(manifest, run);
   bind_admission(run);
+  UpdateRunBrowseLink(work, false);
   return manifest;
 }
 fs::path CreateRun(const fs::path& game, const fs::path& output_root, const std::string& id) {
@@ -1071,8 +1074,21 @@ int RunJob(
     ::setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
     ::setenv("HSTREAM_ARCHIVE_RUN_ID", id.c_str(), 1);
     ::setenv("HSTREAM_RUNTIME_CACHE_DIR", (work / "runtime").c_str(), 1);
-    message(progress, "Encoding job; log: " + (work / "pipeline.log").string());
-    const int code = execute(command, work / "pipeline.log");
+    const auto local_log = work / "pipeline.log";
+    fs::path log = local_log;
+    if (const char* attempt = ::getenv("HSTREAM_PROGRAM_LOG_ATTEMPT"); attempt && *attempt) {
+      ValidateRunId(attempt);
+      const auto root = game_storage::StatePath(fs::canonical(game), "workflows") / id / "attempts" / attempt;
+      if (fs::canonical(root) != root)
+        fail("Program log attempt directory was replaced");
+      // Only the managed task sets this after its worker has opened rotating capture.
+      // A permanent attempt marker distinguishes real CLI output from legacy launcher logs.
+      fs::create_symlink("task.log", root / "program-runtime.log");
+      fs::create_symlink(root / "task.log", local_log);
+      log.clear(); // The task's stdout and stderr already lead to the bounded capture pipe.
+    }
+    message(progress, "Encoding job; log: " + local_log.string());
+    const int code = execute(command, log);
     run = load(manifest);
     fault("after-runner-exit");
     const int outcome = interrupted ? 128 + interrupted : code;

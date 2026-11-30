@@ -10,6 +10,14 @@
 
 namespace hm::preview {
 namespace {
+unsigned PreviewUnsigned(const YAML::Node& node, const char* key, unsigned low, unsigned high) {
+  if (!node[key] || !node[key].IsScalar())
+    throw std::runtime_error(std::string("Missing web_preview.") + key);
+  const auto value = node[key].as<uint64_t>();
+  if (value < low || value > high)
+    throw std::runtime_error(std::string("Out-of-range web_preview.") + key);
+  return static_cast<unsigned>(value);
+}
 bool Token(const std::string& value) {
   return !value.empty() && value.size() <= 64 && std::all_of(value.begin(), value.end(), [](unsigned char c) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_' ||
@@ -139,12 +147,39 @@ absl::StatusOr<PreviewReferenceGeometry> ReadPreviewReferenceGeometry(const YAML
   }
 }
 
+absl::StatusOr<WebPreviewVideoOptions> ReadWebPreviewVideoOptions(const YAML::Node& node) {
+  if (!node || !node.IsMap())
+    return absl::InvalidArgumentError("Missing resolved web_preview configuration");
+  try {
+    WebPreviewVideoOptions video{};
+    video.width = PreviewUnsigned(node, "width", 2, 3840);
+    video.height = PreviewUnsigned(node, "height", 2, 2160);
+    video.rate_numerator = PreviewUnsigned(node, "rate_numerator", 1, 60000);
+    video.rate_denominator = PreviewUnsigned(node, "rate_denominator", 1, 1001);
+    video.bitrate = PreviewUnsigned(node, "bitrate", 1, 100000000);
+    video.idr_interval = PreviewUnsigned(node, "idr_interval", 1, 600);
+    video.pending_frames = PreviewUnsigned(node, "pending_frames", 1, 512);
+    video.browser_max_age_ms = PreviewUnsigned(node, "browser_max_age_ms", 100, 30000);
+    video.h264_profile = PreviewUnsigned(node, "h264_profile", 0, 4);
+    if (video.width % 2 || video.height % 2 || video.rate_numerator > 60 * video.rate_denominator ||
+        video.h264_profile == 3)
+      return absl::InvalidArgumentError("Incompatible web_preview video settings");
+    return video;
+  } catch (const std::exception& exception) {
+    return absl::InvalidArgumentError(std::string("Invalid web preview video settings: ") + exception.what());
+  }
+}
+
 absl::StatusOr<WebPreviewOptions> ReadWebPreviewOptions(const YAML::Node& resolved) {
   try {
     const auto node = resolved["web_preview"];
     if (!node || !node.IsMap())
       return absl::InvalidArgumentError("Missing resolved web_preview configuration");
+    auto video = ReadWebPreviewVideoOptions(node);
+    if (!video.ok())
+      return video.status();
     WebPreviewOptions options{};
+    static_cast<WebPreviewVideoOptions&>(options) = *video;
     const auto reference = ReadPreviewReferenceGeometry(resolved);
     if (!reference.ok())
       return reference.status();
@@ -152,37 +187,20 @@ absl::StatusOr<WebPreviewOptions> ReadWebPreviewOptions(const YAML::Node& resolv
     options.program_reference_height = reference->program_height;
     options.source_reference_width = reference->source_width;
     options.source_reference_height = reference->source_height;
-    const auto read = [&](const char* key, unsigned low, unsigned high, unsigned* output) {
-      if (!node[key] || !node[key].IsScalar())
-        throw std::runtime_error(std::string("Missing web_preview.") + key);
-      const auto value = node[key].as<uint64_t>();
-      if (value < low || value > high)
-        throw std::runtime_error(std::string("Out-of-range web_preview.") + key);
-      *output = static_cast<unsigned>(value);
-    };
-#define READ(key, low, high) read(#key, low, high, &options.key)
-    READ(width, 2, 3840);
-    READ(height, 2, 2160);
-    READ(rate_numerator, 1, 60000);
-    READ(rate_denominator, 1, 1001);
+#define READ(key, low, high) options.key = PreviewUnsigned(node, #key, low, high)
     READ(surface_pool_frames, 1, 8);
     // The hardware encoder retains input surfaces while filling its own
     // pipeline. Fewer conversion buffers can stall before the first output.
     READ(conversion_pool_frames, 8, 8);
-    READ(bitrate, 1, 100000000);
     READ(audio_bitrate, 4000, 650000);
-    READ(idr_interval, 1, 600);
-    READ(h264_profile, 0, 4);
     READ(encoder_tuning, 2, 3);
     READ(rtp_payload, 96, 127);
-    READ(pending_frames, 1, 512);
     READ(pending_events, 1, 4096);
     READ(presentation_history, 1, 4096);
     READ(poll_interval_ms, 1, 1000);
     READ(events_per_batch, 1, 256);
     READ(queue_frames, 1, 8);
     READ(browser_max_frames, 1, 4096);
-    READ(browser_max_age_ms, 100, 30000);
     READ(authored_connect_timeout_ms, 1000, 300000);
     READ(authored_disconnect_timeout_ms, 1000, 300000);
 #undef READ
@@ -190,9 +208,8 @@ absl::StatusOr<WebPreviewOptions> ReadWebPreviewOptions(const YAML::Node& resolv
     options.stun_server = node["stun_server"].as<std::string>();
     if (options.stun_server.size() > 2048 || options.stun_server.find('\0') != std::string::npos)
       return absl::InvalidArgumentError("Invalid web_preview.stun_server");
-    if (!Channel(options.initial_channel) || options.width % 2 || options.height % 2 ||
-        options.rate_numerator > 60 * options.rate_denominator || options.h264_profile == 3 ||
-        options.rtp_payload == 97 || options.events_per_batch > options.pending_events ||
+    if (!Channel(options.initial_channel) || options.rtp_payload == 97 ||
+        options.events_per_batch > options.pending_events ||
         options.browser_max_frames > options.presentation_history ||
         options.browser_max_age_ms < options.poll_interval_ms ||
         uint64_t(options.width) * options.height * 4 * (options.surface_pool_frames + options.conversion_pool_frames) >

@@ -1,5 +1,6 @@
 """Bounded, pinned filesystem operations for private workflow state."""
 
+import codecs
 import contextlib
 import fcntl
 import hashlib
@@ -36,7 +37,7 @@ def private_directory(path, create=False):
 
 
 @contextlib.contextmanager
-def _pinned_file(path):
+def _pinned_file(path, *, allow_append=False, parent_identity=None):
     """Traverse with openat and retain every ancestor through validation."""
     path = Path(path).absolute()
     require(".." not in path.parts, "Parent traversal is forbidden")
@@ -53,6 +54,12 @@ def _pinned_file(path):
             )
             directories.append((child, parent, part))
             parent = child
+        if parent_identity is not None:
+            info = os.fstat(parent)
+            require(
+                (info.st_dev, info.st_ino) == parent_identity,
+                "Workflow log directory changed",
+            )
         descriptor = os.open(
             path.name,
             os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
@@ -61,15 +68,23 @@ def _pinned_file(path):
         before = os.fstat(descriptor)
         require(stat.S_ISREG(before.st_mode), "Expected a regular workflow file")
         yield descriptor, before
-        require(
-            identity(before) == identity(os.fstat(descriptor)),
-            "Workflow file changed while reading",
-        )
-        require(
-            identity(before)
-            == identity(os.stat(path.name, dir_fd=parent, follow_symlinks=False)),
-            "Workflow file was replaced while reading",
-        )
+        if allow_append:
+            named = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            require(
+                (before.st_dev, before.st_ino) == (named.st_dev, named.st_ino)
+                and named.st_size >= before.st_size,
+                "Workflow log was replaced or truncated while reading",
+            )
+        else:
+            require(
+                identity(before) == identity(os.fstat(descriptor)),
+                "Workflow file changed while reading",
+            )
+            require(
+                identity(before)
+                == identity(os.stat(path.name, dir_fd=parent, follow_symlinks=False)),
+                "Workflow file was replaced while reading",
+            )
         for child, ancestor, name in directories[1:]:
             opened = os.fstat(child)
             current = os.stat(name, dir_fd=ancestor, follow_symlinks=False)
@@ -130,10 +145,13 @@ def read_json(path, maximum=MAX_PLAN_BYTES):
     return value
 
 
-def read_tail(path, maximum):
-    """Read a bounded tail of a stopped task's log with stable file identity."""
-    with _pinned_file(path) as (descriptor, before):
+def read_tail(path, maximum, *, allow_append=False, parent_identity=None):
+    """Read a bounded tail, optionally allowing a live producer to append."""
+    with _pinned_file(
+        path, allow_append=allow_append, parent_identity=parent_identity
+    ) as (descriptor, before):
         os.lseek(descriptor, max(0, before.st_size - maximum), os.SEEK_SET)
+        maximum = min(maximum, before.st_size)
         chunks, size = [], 0
         while size < maximum:
             chunk = os.read(descriptor, maximum - size)
@@ -142,6 +160,101 @@ def read_tail(path, maximum):
             chunks.append(chunk)
             size += len(chunk)
         return b"".join(chunks)
+
+
+def log_window(path, source, maximum, *, cursor=None, parent_identity=None):
+    """Return exact source byte offsets for a UTF-8-safe window of a growing log."""
+    path = Path(path)
+    pending_prefix = False
+    with _pinned_file(path, allow_append=True, parent_identity=parent_identity) as (
+        fd,
+        info,
+    ):
+        end = info.st_size
+        if cursor is not None:
+            require(
+                type(cursor["generation"]) is int
+                and cursor["generation"] >= 0
+                and cursor["inode"] == str(info.st_ino)
+                and type(cursor["end"]) is int
+                and 0 <= cursor["end"] <= end,
+                "Task log cursor no longer identifies this segment",
+            )
+            end = cursor["end"]
+        start = max(0, end - maximum)
+        data = os.pread(fd, end - start, start)
+        require(len(data) == end - start, "Task log was truncated while reading")
+        if cursor is not None and "stream" in cursor:
+            stream = cursor["stream"]
+            capacity = cursor["segment_bytes"]
+            previous = cursor["previous_inode"]
+            require(
+                isinstance(stream, str)
+                and len(stream) == 32
+                and all(c in "0123456789abcdef" for c in stream)
+                and type(capacity) is int
+                and capacity > 0
+                and end <= capacity
+                and isinstance(previous, str)
+                and (
+                    not previous or (cursor["generation"] > 0 and previous.isdecimal())
+                ),
+                "Invalid rotating task log cursor",
+            )
+            origin = cursor["generation"] * capacity
+            source += ":" + stream
+            if previous and len(data) < maximum:
+                count = min(capacity, maximum - len(data))
+                # Keep the active file pinned while opening its predecessor.
+                # Never borrow bytes from an unverified replacement of .1.
+                try:
+                    with _pinned_file(path.with_name(path.name + ".1")) as (
+                        prior,
+                        prior_info,
+                    ):
+                        require(
+                            prior_info.st_dev == info.st_dev
+                            and str(prior_info.st_ino) == previous
+                            and prior_info.st_size == capacity,
+                            "Previous task log segment changed",
+                        )
+                        prefix = os.pread(prior, count, capacity - count)
+                        require(
+                            len(prefix) == count,
+                            "Previous task log was truncated while reading",
+                        )
+                except (OSError, WorkflowError):
+                    prefix = b""
+                    pending_prefix = True
+                data = prefix + data
+                start -= len(prefix)
+            start += origin
+            end += origin
+        else:
+            # Earlier workers certify a single file and its segment-local offsets.
+            if cursor is not None:
+                source += ":" + str(cursor["generation"])
+            source += f":{info.st_dev:x}:{info.st_ino:x}"
+    if start:
+        # A retained tail may start inside a codepoint.
+        skip = 0
+        while skip < min(3, len(data)) and 0x80 <= data[skip] <= 0xBF:
+            skip += 1
+        start += skip
+        data = data[skip:]
+    decoder = codecs.getincrementaldecoder("utf-8")("surrogateescape")
+    text = decoder.decode(data)
+    pending, _ = decoder.getstate()
+    # Preserve one output byte per malformed input byte, so offsets still apply
+    # to the displayed UTF-8 text. A split final codepoint waits for its suffix.
+    text = text.encode("utf-8", errors="replace").decode("utf-8")
+    return {
+        "source": source,
+        "start": str(start),
+        "end": str(end - len(pending)),
+        "text": text,
+        **({"pending_prefix": True} if pending_prefix else {}),
+    }
 
 
 def sync_directory(path):

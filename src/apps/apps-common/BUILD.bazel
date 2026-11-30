@@ -148,12 +148,18 @@ cc_test(
 )
 
 cc_library(
+    name = "preview_running_time",
+    hdrs = ["PreviewRunningTime.h"],
+    deps = ["@gstreamer"],
+)
+
+cc_library(
     name = "selected_preview_stream",
     srcs = ["SelectedPreviewStream.cpp"],
     hdrs = ["SelectedPreviewStream.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = ["@gstreamer"],
+    deps = [":preview_running_time", "@gstreamer"],
 )
 
 cc_test(
@@ -895,6 +901,7 @@ cc_library(
         ":tiled_inference",
         "//src/libs/detection:tile_inference_config",
         ":preview_route_graph",
+        ":program_watch_playout",
         ":webrtc_signaling",
         ":archive_watermark",
         ":webrtc_endpoint",
@@ -1092,6 +1099,20 @@ cc_binary(
         "@deepstream//:deepstream_lib",
         "@gstreamer",
     ]),
+)
+
+cc_library(
+    name = "program_watch_playout",
+    include_prefix = INCLUDE_PREFIX,
+    srcs = ["ProgramWatchPlayout.cpp"],
+    hdrs = ["ProgramWatchPlayout.h"],
+    deps = [":preview_running_time", "@gstreamer"],
+)
+
+cc_test(
+    name = "program_watch_playout_test",
+    srcs = ["ProgramWatchPlayoutTest.cpp"],
+    deps = [":program_watch_playout", "@gstreamer"],
 )
 
 cc_library(

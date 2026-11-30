@@ -81,6 +81,7 @@ typedef struct {
   guint rtsp_port;
   guint udp_port;
   guint webrtc_port;
+  guint watch_rate_numerator, watch_rate_denominator, watch_pending_frames, watch_max_age_ms;
   gchar* webrtc_stun_server;
   // Runtime-only borrowed target, supplied before graph/audio construction.
   // When present this replaces the static WEBRTC video branch entirely.

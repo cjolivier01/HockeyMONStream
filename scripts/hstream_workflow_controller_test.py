@@ -208,15 +208,15 @@ class ControllerTest(unittest.TestCase):
             time.sleep(0.02)
         self.fail(json.dumps(value))
 
-    def test_program_submission_reconnects_and_respects_the_game_owner(self):
-        from hstream_workflow import program
-
+    def configure_program_profile(self, *, preview=False):
         profile = copy.deepcopy(self.profile)
         profile.update(
             executor="slurm",
             pool="gpu",
             label="Test computers",
-            capabilities=["program-render"],
+            capabilities=(
+                ["program-render", "program-watch"] if preview else ["program-render"]
+            ),
         )
         profile["resources"].update(
             partition="test", gres="gpu:1", nodes=["test-node"], gpus=1
@@ -231,6 +231,11 @@ class ControllerTest(unittest.TestCase):
         config["profiles"]["gpu"] = profile
         write_json(self.registry / "config.json", config)
         self.controller = Controller(self.registry)
+
+    def test_program_submission_reconnects_and_respects_the_game_owner(self):
+        from hstream_workflow import program
+
+        self.configure_program_profile()
         state = self.game / "_hockeymon"
         state.mkdir(mode=0o700)
         (state / "config.yaml").write_text("game: {}\n")
@@ -326,6 +331,229 @@ class ControllerTest(unittest.TestCase):
                 program.submit(self.controller, self.game, request)
         self.controller.cancel(request["id"])
         self.assertTrue(self.wait(request["id"])["owner_released"])
+
+    def test_program_status_reads_only_its_attempts_pipeline_log(self):
+        from hstream_workflow import graph, program
+
+        self.configure_program_profile(preview=True)
+        for watch in (True, False):
+            with self.subTest(watch=watch):
+                game = self.root / ("watched" if watch else "file-only")
+                state_dir = game / "_hockeymon"
+                state_dir.mkdir(mode=0o700, parents=True)
+                (state_dir / "config.yaml").write_bytes(b"{}")
+                workflow, attempt = str(uuid4()), str(uuid4())
+                request = {
+                    "id": workflow,
+                    "watch": watch,
+                    "profile": "gpu",
+                    "settings_sha256": hashlib.sha256(b"{}").hexdigest(),
+                    "user_config_snapshot": {
+                        "schema": 1,
+                        "source_path": "",
+                        "values": {},
+                    },
+                }
+                with patch.object(
+                    program,
+                    "inspect_registry",
+                    return_value={"ready": True, "checks": [{"message": "Ready"}]},
+                ):
+                    queued = program.submit(self.controller, game, request)
+                self.assertIs(queued["watch"], watch)
+                self.assertNotIn(
+                    "runtime_log",
+                    program.status(self.controller, game, None, include_log=True),
+                )
+                directory, _ = self.controller.registry.lookup(workflow)
+                plan, state = (
+                    read_json(directory / name) for name in ("plan.json", "state.json")
+                )
+                state = graph.begin_attempt(
+                    plan, state, "render", attempt, "a" * 64, "slurm"
+                )
+                state = graph.update_attempt(plan, state, "render", attempt, "running")
+                write_json(directory / "state.json", state)
+                root = directory / "attempts" / attempt
+                root.mkdir(parents=True, mode=0o700)
+                (root / "task.log").write_text("Launcher output only\n")
+                self.assertNotIn(
+                    "runtime_log",
+                    program.status(self.controller, game, workflow, include_log=True),
+                )
+                log = root / "pipeline.log"
+                log.write_bytes(b"old-start" + b"x" * 70000 + b"\n**PERF: 30 FPS\n")
+                expected = {
+                    "source": f"{attempt}:{log.stat().st_dev:x}:{log.stat().st_ino:x}",
+                    "start": str(log.stat().st_size - 65536),
+                    "end": str(log.stat().st_size),
+                    "text": log.read_bytes()[-65536:].decode(),
+                }
+                for lookup in (None, workflow):
+                    current = program.status(
+                        self.controller, game, lookup, include_log=True
+                    )
+                    self.assertIs(current["watch"], watch)
+                    self.assertEqual(current["runtime_log"], expected)
+                    self.assertNotIn(
+                        "runtime_log", program.status(self.controller, game, lookup)
+                    )
+                log.unlink()
+                (root / "task.log").write_text(
+                    "Encoding job; log: " + str(root / "task.log") + "\n"
+                )
+                self.assertNotIn(
+                    "runtime_log",
+                    program.status(self.controller, game, workflow, include_log=True),
+                )
+                old = (
+                    self.root
+                    / "scratch"
+                    / game.name
+                    / "runs"
+                    / workflow
+                    / "pipeline.log"
+                )
+                old.parent.mkdir(parents=True, mode=0o700)
+                old.write_text("Existing compute log\n")
+                (root / "task.log").write_text("Encoding job; log: " + str(old) + "\n")
+                self.assertNotIn(
+                    "runtime_log",
+                    program.status(self.controller, game, workflow, include_log=True),
+                )
+                info = old.parent.stat()
+                binding = {
+                    "schema": 1,
+                    "id": workflow,
+                    "game_id": game.name,
+                    "game_dir": str(game),
+                    "work": str(old.parent),
+                    "state": "admitted",
+                    "work_identity": {
+                        "device": info.st_dev,
+                        "inode": info.st_ino,
+                        "directory": True,
+                    },
+                }
+                receipt = state_dir / ("hstream-job-" + workflow + ".yaml")
+                write_json(receipt, binding)
+                (root / "task.log").write_text("Launcher marker has rotated away\n")
+                self.assertEqual(
+                    program.status(self.controller, game, workflow, include_log=True)[
+                        "runtime_log"
+                    ],
+                    {
+                        "source": f"{attempt}:{old.stat().st_dev:x}:{old.stat().st_ino:x}",
+                        "start": "0",
+                        "end": str(old.stat().st_size),
+                        "text": old.read_text(),
+                    },
+                )
+                binding["work_identity"]["device"] += 1
+                write_json(receipt, binding)
+                self.assertNotIn(
+                    "runtime_log",
+                    program.status(self.controller, game, workflow, include_log=True),
+                )
+                write_json(old.parent / "run.yaml", dict(binding, state="running"))
+                self.assertEqual(
+                    program.status(self.controller, game, workflow, include_log=True)[
+                        "runtime_log"
+                    ]["text"],
+                    old.read_text(),
+                )
+                write_json(
+                    old.parent / "run.yaml",
+                    dict(binding, id=str(uuid4()), state="running"),
+                )
+                self.assertNotIn(
+                    "runtime_log",
+                    program.status(self.controller, game, workflow, include_log=True),
+                )
+                log.symlink_to(old)
+                self.assertNotIn(
+                    "runtime_log",
+                    program.status(self.controller, game, workflow, include_log=True),
+                )
+                log.unlink()
+                capture = root / "task.log"
+                capture.write_text("Last GPU line\n")
+                (root / "program-runtime.log").symlink_to("task.log")
+                cursor = root / "worker/tasks" / attempt.replace("-", "") / "log.json"
+                cursor.parent.mkdir(parents=True, mode=0o700)
+                write_json(
+                    cursor,
+                    {"generation": 3, "inode": str(capture.stat().st_ino), "end": 4},
+                )
+                first = program.status(
+                    self.controller, game, workflow, include_log=True
+                )["runtime_log"]
+                self.assertEqual(
+                    (first["start"], first["end"], first["text"]), ("0", "4", "Last")
+                )
+                write_json(
+                    cursor,
+                    {
+                        "generation": 3,
+                        "inode": str(capture.stat().st_ino),
+                        "end": capture.stat().st_size,
+                    },
+                )
+                state = graph.update_attempt(
+                    plan,
+                    state,
+                    "render",
+                    attempt,
+                    "succeeded",
+                    {
+                        "stopped": True,
+                        "cleanup_complete": True,
+                        "verified": True,
+                        "outputs": {},
+                    },
+                )
+                write_json(directory / "state.json", state)
+                terminal = program.status(
+                    self.controller, game, workflow, include_log=True
+                )
+                self.assertEqual(terminal["state"], "succeeded")
+                self.assertIs(terminal["watch"], watch)
+                self.assertEqual(
+                    terminal["runtime_log"],
+                    {
+                        "source": first["source"],
+                        "start": "0",
+                        "end": str(capture.stat().st_size),
+                        "text": "Last GPU line\n",
+                    },
+                )
+
+                previous = root / "task.log.1"
+                failure = b"Pipeline failed to open the archive sink\n"
+                previous.write_bytes(failure.rjust(128, b"."))
+                capture.write_bytes(b"Stop complete\n")
+                write_json(
+                    cursor,
+                    {
+                        "stream": "a" * 32,
+                        "generation": 1,
+                        "segment_bytes": 128,
+                        "inode": str(capture.stat().st_ino),
+                        "previous_inode": str(previous.stat().st_ino),
+                        "end": capture.stat().st_size,
+                    },
+                )
+                reopened = program.status(
+                    Controller(self.registry), game, None, include_log=True
+                )["runtime_log"]
+                self.assertEqual(
+                    reopened["text"].encode(),
+                    previous.read_bytes() + capture.read_bytes(),
+                )
+                self.assertEqual(
+                    (reopened["start"], reopened["end"]),
+                    ("0", str(128 + capture.stat().st_size)),
+                )
 
     def test_unavailable_history_is_retained_and_cannot_run_after_restore(self):
         from hstream_workflow import setup_execution

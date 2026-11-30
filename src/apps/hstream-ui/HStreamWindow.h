@@ -50,6 +50,7 @@
 #include <vector>
 
 class StitchingStillPreview;
+class LogWindowTextEdit;
 class QProcessEnvironment;
 class QCloseEvent;
 class QDialog;
@@ -419,6 +420,10 @@ class HStreamWindow : public QMainWindow {
   void resetDefaultsToBaseline();
   void saveJobScript();
   void openProgramJob(ProgramJobDialog::Action action);
+  ProgramJobDialog* createProgramDialog(ProgramJobDialog::Action action, const QString& game);
+  void updateProgramMonitor(const QString& game, const QString& owner);
+  void detachProgramMonitor();
+  void bindProgramMonitor(ProgramJobDialog* dialog, const QString& workflow);
   void resetCameraControls();
   void cleanStitchingCalibration();
   void updateStitchFrameTimeAvailability();
@@ -672,6 +677,7 @@ class HStreamWindow : public QMainWindow {
   QPushButton* playback_seek_forward_button_{nullptr};
   QLabel* playback_seek_position_{nullptr};
   QLabel* preview_status_{nullptr};
+  QLabel* program_preview_status_{nullptr};
   QLabel* stitched_status_{nullptr};
   QLabel* preview_external_notice_{nullptr};
   QLabel* stitched_external_notice_{nullptr};
@@ -788,6 +794,11 @@ class HStreamWindow : public QMainWindow {
   QRadioButton* role_center_{nullptr};
   QRadioButton* role_right_{nullptr};
   QTextEdit* log_{nullptr};
+  LogWindowTextEdit* program_log_{nullptr};
+  ProgramJobDialog* program_monitor_{nullptr};
+  bool program_current_{false};
+  QString program_monitor_game_, program_owner_, program_state_;
+  bool show_program_log_{false};
   // Tail following is a remembered state, not a per-append guess: any viewport
   // height change (window resize, splitter drag, horizontal scrollbar) moves
   // the scrollbar maximum away from its value without the user scrolling.
@@ -864,6 +875,7 @@ class HStreamWindow : public QMainWindow {
   QProcess* pipeline_process_{nullptr};
   QPushButton* start_button_{nullptr};
   QPushButton* submit_program_button_{nullptr};
+  QPushButton* restart_stage_button_{nullptr};
   QPushButton* pause_button_{nullptr};
   QPushButton* save_preset_button_{nullptr};
   QPushButton* stitching_experiments_button_{nullptr};

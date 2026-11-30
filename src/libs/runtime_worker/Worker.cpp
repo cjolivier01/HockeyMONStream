@@ -260,6 +260,9 @@ struct Task {
   Fd proof, pipe, capture, log;
   int64_t log_size = 0;
   bool rotate_log = false;
+  bool report_log_cursor = false;
+  int64_t log_generation = 0, reported_log_size = -1;
+  std::string log_stream, previous_log_inode;
   pid_t pid = 0;
   std::optional<int> code;
   bool stopped = false;
@@ -609,8 +612,10 @@ class Worker {
     value.Set("started_ms", started_ms_);
     value.Set("sequence", next_ - 1);
     Json tasks;
-    for (const auto& entry : tasks_)
+    for (auto& entry : tasks_) {
+      ReportLog(entry.second);
       tasks.Set(entry.first.c_str(), TaskState(entry.second));
+    }
     value.Set("tasks", tasks);
     value.Set("tools", tools_);
     value.Set("files", runtime_);
@@ -644,6 +649,29 @@ class Worker {
     // immediately so logging cannot throttle processing at that interval.
     ::poll(output.data(), output.size(), static_cast<int>(poll_ms_));
   }
+  void ReportLog(Task& task) {
+    if (!task.report_log_cursor || task.log.value < 0 || task.log_size == task.reported_log_size)
+      return;
+    // A remote reader must not advance past NFS writes that are still dirty on
+    // compute. Publish once per heartbeat, at rotation, and before final close.
+    struct stat info {};
+    if (::fstat(task.log.value, &info) != 0 || ::fdatasync(task.log.value) != 0)
+      return;
+    Json cursor;
+    cursor.Set("stream", task.log_stream);
+    cursor.Set("generation", task.log_generation);
+    cursor.Set("segment_bytes", max_log_);
+    cursor.Set("previous_inode", task.previous_log_inode);
+    cursor.Set("inode", std::to_string(info.st_ino));
+    cursor.Set("end", task.log_size);
+    try {
+      Atomic(task.receipt.parent_path() / "log.json", cursor);
+      task.reported_log_size = task.log_size;
+    } catch (const std::exception&) {
+      // Viewing is advisory. Retry at the next heartbeat while capture,
+      // retirement and the actual task result keep their regular semantics.
+    }
+  }
   void DrainLog(Task& task) {
     if (task.capture.value < 0)
       return;
@@ -656,17 +684,30 @@ class Worker {
       Require(count >= 0, "Cannot drain native output");
       if (!count) {
         task.capture.Close();
+        ReportLog(task);
         task.log.Close();
         return;
       }
       int64_t offset = 0;
       while (offset < count) {
         if (task.log_size == max_log_) {
+          if (task.report_log_cursor) {
+            // Readers on another mount need the exact closed segment and
+            // its final bytes, including a character split by this rotation.
+            struct stat previous {};
+            task.previous_log_inode.clear();
+            if (::fstat(task.log.value, &previous) == 0 && previous.st_size == max_log_ &&
+                ::fdatasync(task.log.value) == 0)
+              task.previous_log_inode = std::to_string(previous.st_ino);
+          }
           task.log.Close();
           Require(
               ::rename(task.output.c_str(), (task.output.string() + ".1").c_str()) == 0, "Cannot rotate native log");
           task.log = Fd(::open(task.output.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
           task.log_size = 0;
+          ++task.log_generation;
+          task.reported_log_size = -1;
+          ReportLog(task);
         }
         const auto size = std::min<int64_t>(count - offset, max_log_ - task.log_size);
         WriteAll(task.log.value, std::string(buffer.data() + offset, size));
@@ -802,6 +843,10 @@ class Worker {
     }
     task.rotate_log = spec.Has("rotate_log") && spec.Boolean("rotate_log");
     Require(!task.rotate_log || output == errors, "Rotating capture needs a combined native log");
+    task.report_log_cursor = spec.Has("report_log_cursor") && spec.Boolean("report_log_cursor");
+    Require(!task.report_log_cursor || task.rotate_log, "A live log cursor requires rotating capture");
+    if (task.report_log_cursor)
+      task.log_stream = Nonce();
     task.deadline = Clock::now() + std::chrono::milliseconds(spec.Integer("timeout_ms", 1, timeout_ms_));
     const auto directory = root_ / "tasks" / task.id;
     Require(::mkdir(directory.c_str(), 0700) == 0, "Task identity already exists");
@@ -833,6 +878,7 @@ class Worker {
           ::fstat(out.value, &info) == 0 && info.st_size == 0 && !fs::exists(output.string() + ".1"),
           "Rotating log must be new");
       task.log = std::move(out);
+      ReportLog(task);
       int capture_pipe[2];
       Require(::pipe2(capture_pipe, O_CLOEXEC) == 0, "Cannot create native output pipe");
       task.capture = Fd(capture_pipe[0]);

@@ -123,6 +123,14 @@ gboolean parse_sink_yaml(
       config->encoder_config.rtsp_port = itr->second.as<guint>();
     } else if (paramKey == "udp-port") {
       config->encoder_config.udp_port = itr->second.as<guint>();
+    } else if (paramKey == "watch-rate-numerator") {
+      config->encoder_config.watch_rate_numerator = itr->second.as<guint>();
+    } else if (paramKey == "watch-rate-denominator") {
+      config->encoder_config.watch_rate_denominator = itr->second.as<guint>();
+    } else if (paramKey == "watch-pending-frames") {
+      config->encoder_config.watch_pending_frames = itr->second.as<guint>();
+    } else if (paramKey == "watch-max-age-ms") {
+      config->encoder_config.watch_max_age_ms = itr->second.as<guint>();
     } else if (paramKey == "webrtc-port") {
       config->encoder_config.webrtc_port = itr->second.as<guint>();
     } else if (paramKey == "webrtc-stun-server") {

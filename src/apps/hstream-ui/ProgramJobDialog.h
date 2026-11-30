@@ -1,6 +1,7 @@
 #pragma once
 
 #include <yaml-cpp/yaml.h>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonObject>
 #include <QtCore/QProcess>
 #include <QtCore/QTimer>
@@ -27,6 +28,29 @@ class ProgramJobDialog : public QDialog {
       QString gpu_memory_profile = {});
   ~ProgramJobDialog() override;
 
+  static QString savedWorkflow(const QString& game);
+  void monitor(const QString& workflow, std::function<void(const QJsonObject&)> changed);
+  void detach();
+  const QString& workflow() const {
+    return workflow_;
+  }
+  bool canCancel() const;
+  bool canWatch() const {
+    return active_ && !endpoint_.isEmpty();
+  }
+  bool active() const {
+    return active_;
+  }
+  void retryDiscovery();
+  bool requiresGameClaim() const {
+    return requires_game_claim_;
+  }
+  bool supportsRuntimeLog() const {
+    return include_log_;
+  }
+  void cancelJob();
+  void watch();
+
  private:
   using Reply = std::function<void(QJsonObject, QString)>;
   void call(QStringList arguments, Reply reply);
@@ -34,9 +58,9 @@ class ProgramJobDialog : public QDialog {
   bool configure(const QString& finish);
   void submit();
   void refresh();
-  void watch();
   void stopWatching();
-  void showState(const QJsonObject& value);
+  void showState(QJsonObject value);
+  bool waitingForLogPrefix() const;
   Action action_;
   QString game_, launcher_, registry_, suggested_, workflow_;
   YAML::Node settings_;
@@ -51,5 +75,16 @@ class ProgramJobDialog : public QDialog {
   QProcess* command_{nullptr};
   QProcess* tunnel_{nullptr};
   QJsonObject endpoint_;
+  QJsonObject incomplete_log_status_;
+  QElapsedTimer prefix_wait_;
   int epoch_{0};
+  bool active_{false};
+  bool include_log_{false};
+  bool detached_{false};
+  bool retry_discovery_{false};
+  bool mutating_{false};
+  bool confirming_cancel_{false};
+  bool requires_game_claim_{false};
+  QString preview_attempt_;
+  std::function<void(const QJsonObject&)> changed_;
 };

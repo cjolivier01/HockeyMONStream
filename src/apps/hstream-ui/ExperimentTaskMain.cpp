@@ -371,16 +371,20 @@ QJsonObject admission_command(const std::string& action, const QJsonObject& requ
     throw std::runtime_error("Invalid admission action");
   return {{"owner", owner_json(take(lock->Read()))}};
 }
-void run_process(
+void run_task_process(
     const QString& program,
     const QStringList& arguments,
     const QString& directory,
-    const QProcessEnvironment& environment) {
+    const QProcessEnvironment& environment,
+    bool forward_channels) {
   require(!interrupted, "Task cancelled");
   QProcess child;
   child.setWorkingDirectory(directory);
   child.setProcessEnvironment(environment);
-  hm::experiment::forward_job_output(child);
+  if (forward_channels)
+    child.setProcessChannelMode(QProcess::ForwardedChannels);
+  else
+    hm::experiment::forward_job_output(child);
   child.start(program, arguments);
   require(child.waitForStarted(5000), "Cannot start native experiment process");
   // The allocation supervisor contains the task and all descendants. Cancellation
@@ -393,6 +397,13 @@ void run_process(
   require(
       !interrupted && child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0,
       "Native experiment failed or was cancelled; inspect attempt log");
+}
+void run_process(
+    const QString& program,
+    const QStringList& arguments,
+    const QString& directory,
+    const QProcessEnvironment& environment) {
+  run_task_process(program, arguments, directory, environment, false);
 }
 QJsonObject probe_gpu() {
   const auto cuda = [](cudaError_t result) {
@@ -474,7 +485,13 @@ QJsonObject render_program(const Request& request, const std::string& owner_toke
   if (payload.value("watch").toBool())
     arguments << "--watch-program";
   run_process(path(exporter), arguments, path(request.root), env);
-  run_process(path(script), {}, path(request.root), env);
+  // An older worker can still execute this task using its ordinary scratch log.
+  const auto task = text(request.run_id).remove('-').toStdString();
+  env.remove("HSTREAM_PROGRAM_LOG_ATTEMPT");
+  const bool captured = fs::is_regular_file(fs::symlink_status(request.root / "worker/tasks" / task / "log.json"));
+  if (captured)
+    env.insert("HSTREAM_PROGRAM_LOG_ATTEMPT", text(request.run_id));
+  run_task_process(path(script), {}, path(request.root), env, captured);
   const auto result = program_publication(request.game, id.toStdString(), owner_token);
   require(!result.isEmpty(), "The Program archive did not return its completed publication receipt");
   return result;
@@ -585,6 +602,8 @@ QJsonObject execute_task(const QJsonObject& document) {
       if (transport) {
         for (const char* factory :
              {"webrtcbin",
+              "videorate",
+              "clocksync",
               "nicesrc",
               "nicesink",
               "dtlssrtpenc",

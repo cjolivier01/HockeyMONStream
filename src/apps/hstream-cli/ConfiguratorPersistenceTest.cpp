@@ -40,6 +40,10 @@ struct ConfiguratorTestAccess {
     YAML::Node pipeline = configurator->config_["pipeline"];
     return configurator->configure_encode_job(pipeline, stitching_calibration_only);
   }
+  static absl::Status configure_program_watch(Configurator* configurator) {
+    auto pipeline = configurator->config_["pipeline"];
+    return configurator->configure_program_watch(pipeline);
+  }
   static absl::Status configure_encode_file_outputs(Configurator* configurator) {
     YAML::Node pipeline = configurator->config_["pipeline"];
     return configurator->configure_encode_file_outputs(pipeline, {});
@@ -337,6 +341,33 @@ int main() {
         ::unsetenv(name.c_str());
     }
     fs::remove_all(directory);
+  }
+  {
+    auto baseline = hm::baseline_config::load();
+    if (!expect(baseline.ok(), "Watch test needs the canonical baseline"))
+      return 1;
+    hm::Configurator watch("program-watch", "configs", -1);
+    auto config = YAML::Clone(baseline->values);
+    config["pipeline"]["sink4"] = YAML::Load("{type: 7, enable: 1, width: 1280, height: 720, bitrate: 4000000}");
+    config["pipeline"]["sink6"] = YAML::Load("{type: 9, enable: 1, bitrate: 24000000}");
+    config["web_preview"].remove("pending_events"); // Used only by the selectable preview.
+    hm::ConfiguratorTestAccess::set_config(&watch, config);
+    hm::ConfiguratorTestAccess::set_explicit_rank(&watch, "pipeline.sink4.bitrate", 2);
+    auto check_watch = [&](unsigned bitrate) {
+      if (!hm::ConfiguratorTestAccess::configure_program_watch(&watch).ok())
+        return false;
+      auto sink = watch.config()["pipeline"]["sink4"];
+      return sink["width"].as<unsigned>() == config["web_preview"]["width"].as<unsigned>() &&
+          sink["bitrate"].as<unsigned>() == bitrate &&
+          sink["watch-rate-numerator"].as<unsigned>() == config["web_preview"]["rate_numerator"].as<unsigned>() &&
+          sink["iframeinterval"].as<unsigned>() == config["web_preview"]["idr_interval"].as<unsigned>() &&
+          watch.config()["pipeline"]["sink6"]["bitrate"].as<unsigned>() == 24000000;
+    };
+    ok &= expect(check_watch(4000000), "Program Watch must preserve an explicit sink bitrate and the archive");
+    hm::ConfiguratorTestAccess::set_explicit_rank(&watch, "web_preview.bitrate", 3);
+    ok &= expect(
+        check_watch(config["web_preview"]["bitrate"].as<unsigned>()),
+        "Program Watch must honor higher-precedence canonical preview settings");
   }
   {
     const auto directory = fs::temp_directory_path() / ("hstream-encode-job-" + std::to_string(getpid()));

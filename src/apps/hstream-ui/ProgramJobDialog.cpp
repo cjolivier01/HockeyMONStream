@@ -25,6 +25,7 @@
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QVBoxLayout>
+#include <utility>
 
 namespace {
 QString preferences() {
@@ -96,27 +97,7 @@ ProgramJobDialog::ProgramJobDialog(
     if (configure({}) && workflow_.isEmpty())
       loadOptions(false);
   });
-  connect(cancel_, &QPushButton::clicked, this, [this] {
-    if (command_)
-      return;
-    poll_.stop();
-    if (QMessageBox::question(
-            this,
-            "Cancel Program job",
-            "Stop processing this game?",
-            QMessageBox::Yes | QMessageBox::No,
-            QMessageBox::No) != QMessageBox::Yes) {
-      refresh();
-      return;
-    }
-    call({"cancel", "--workflow", workflow_, "--epoch", QString::number(epoch_)}, [this](QJsonObject, QString error) {
-      if (!error.isEmpty()) {
-        message_->setText(error);
-        poll_.start();
-      } else
-        refresh();
-    });
-  });
+  connect(cancel_, &QPushButton::clicked, this, &ProgramJobDialog::cancelJob);
   connect(computers_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
     const bool enabled = computers_->currentData(Qt::UserRole + 1).toBool();
     preview_->setEnabled(enabled);
@@ -132,6 +113,8 @@ ProgramJobDialog::ProgramJobDialog(
       refresh();
   });
   QTimer::singleShot(0, this, [this] {
+    if (detached_)
+      return;
     if (action_ == Action::Settings) {
       configure({});
       accept();
@@ -139,7 +122,7 @@ ProgramJobDialog::ProgramJobDialog(
     }
     if (action_ == Action::Status) {
       const auto saved = QSettings(preferences(), QSettings::IniFormat).value(binding(game_)).toMap();
-      if (!saved.isEmpty()) {
+      if (!saved.isEmpty() && (workflow_.isEmpty() || saved.value("workflow").toString() == workflow_)) {
         registry_ = saved.value("registry").toString();
       }
       computers_->hide();
@@ -152,13 +135,87 @@ ProgramJobDialog::ProgramJobDialog(
   });
 }
 
-ProgramJobDialog::~ProgramJobDialog() {
-  if (command_) {
-    command_->disconnect(this);
-    command_->kill();
-    command_->waitForFinished();
-  }
+QString ProgramJobDialog::savedWorkflow(const QString& game) {
+  return QSettings(preferences(), QSettings::IniFormat).value(binding(game)).toMap().value("workflow").toString();
+}
+
+void ProgramJobDialog::monitor(const QString& workflow, std::function<void(const QJsonObject&)> changed) {
+  workflow_ = workflow;
+  include_log_ = true;
+  changed_ = std::move(changed);
+}
+
+void ProgramJobDialog::retryDiscovery() {
+  retry_discovery_ = true;
+  requires_game_claim_ = true;
+  if (!active_ && !poll_.isActive())
+    poll_.start();
+}
+
+void ProgramJobDialog::detach() {
+  detached_ = true;
+  changed_ = {};
+  poll_.stop();
+  hide();
   stopWatching();
+  // A confirmed submit or cancel can finish even if the user switches games.
+  if (!mutating_)
+    deleteLater();
+}
+
+bool ProgramJobDialog::canCancel() const {
+  return active_ && !cancel_->isHidden() && !confirming_cancel_ && !mutating_;
+}
+
+void ProgramJobDialog::cancelJob() {
+  if (!canCancel() || detached_)
+    return;
+  const QString id = workflow_;
+  const int epoch = epoch_;
+  confirming_cancel_ = true;
+  auto* question = new QMessageBox(
+      QMessageBox::Question,
+      "Cancel Program job",
+      "Stop processing " + QFileInfo(game_).fileName() + " on Slurm?",
+      QMessageBox::Yes | QMessageBox::No,
+      isVisible() ? static_cast<QWidget*>(this) : parentWidget());
+  question->setDefaultButton(QMessageBox::No);
+  question->setAttribute(Qt::WA_DeleteOnClose);
+  connect(this, &QObject::destroyed, question, &QWidget::close);
+  connect(question, &QMessageBox::finished, this, [this, id, epoch](int answer) {
+    confirming_cancel_ = false;
+    if (answer != QMessageBox::Yes || detached_)
+      return;
+    if (!canCancel() || workflow_ != id || epoch_ != epoch)
+      return;
+    // Only a status read can be in flight here. Dispatch the confirmed write
+    // now so that a subsequent game switch cannot discard it with that read.
+    if (auto* read = std::exchange(command_, nullptr)) {
+      read->disconnect(this);
+      connect(read, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), read, &QObject::deleteLater);
+      read->kill();
+    }
+    call({"cancel", "--workflow", id, "--epoch", QString::number(epoch)}, [this](QJsonObject, QString error) {
+      if (!error.isEmpty()) {
+        show();
+        message_->setText(error);
+        poll_.start();
+      } else
+        refresh();
+    });
+  });
+  question->open();
+}
+
+ProgramJobDialog::~ProgramJobDialog() {
+  stopWatching();
+  for (auto* process : findChildren<QProcess*>(QString(), Qt::FindDirectChildrenOnly)) {
+    process->disconnect(this);
+    if (process->state() != QProcess::NotRunning) {
+      process->kill();
+      process->waitForFinished();
+    }
+  }
 }
 
 void ProgramJobDialog::call(QStringList arguments, Reply reply) {
@@ -166,11 +223,17 @@ void ProgramJobDialog::call(QStringList arguments, Reply reply) {
     return;
   auto* process = new QProcess(this);
   command_ = process;
+  mutating_ = arguments.first() == "cancel" || arguments.first() == "program-submit";
   arguments << "--registry" << registry_;
   const auto finish = [this, process, reply](QString failure) {
     if (command_ != process)
       return;
     command_ = nullptr;
+    mutating_ = false;
+    if (detached_) {
+      deleteLater();
+      return;
+    }
     auto result = QJsonDocument::fromJson(process->readAllStandardOutput());
     const auto diagnostics = process->readAllStandardError();
     if (failure.isEmpty() &&
@@ -354,6 +417,9 @@ void ProgramJobDialog::submit() {
     if (saved.status() != QSettings::NoError)
       throw std::runtime_error("Could not remember the job for reconnection");
     workflow_ = id;
+    active_ = true;
+    if (changed_)
+      changed_({});
     submit_->setEnabled(false);
     settings_button_->setEnabled(false);
     computers_->hide();
@@ -369,6 +435,9 @@ void ProgramJobDialog::submit() {
             if (saved.value(binding(game_)).toMap().value("workflow").toString() == workflow_)
               saved.remove(binding(game_));
             workflow_.clear();
+            active_ = false;
+            if (changed_)
+              changed_({});
             computers_->show();
             preview_->show();
             preview_->setEnabled(computers_->currentData(Qt::UserRole + 1).toBool());
@@ -389,18 +458,45 @@ void ProgramJobDialog::refresh() {
   QStringList args{"program-status", "--game-dir", game_};
   if (!workflow_.isEmpty())
     args << "--workflow" << workflow_;
+  if (include_log_)
+    args << "--include-log";
   call(args, [this](QJsonObject value, QString error) {
+    // A running workflow can be pinned to a controller installed before log tails.
+    if (include_log_ && error.contains("unrecognized arguments: --include-log")) {
+      include_log_ = false;
+      refresh();
+      return;
+    }
     if (!error.isEmpty()) {
       message_->setText(error);
+      if (!incomplete_log_status_.isEmpty() && !waitingForLogPrefix()) {
+        const auto fallback = std::exchange(incomplete_log_status_, {});
+        if (changed_)
+          changed_(fallback);
+        if (!active_) {
+          poll_.stop();
+          return;
+        }
+      }
+      if (active_ || (action_ == Action::Submit && !workflow_.isEmpty()) || retry_discovery_ || waitingForLogPrefix())
+        poll_.start();
       return;
+    }
+    if (value.isEmpty() || value.value("archived").toBool() || value.value("absent").toBool()) {
+      active_ = false;
+      incomplete_log_status_ = {};
+      endpoint_ = {};
+      requires_game_claim_ = false;
+      stopWatching();
+      watch_->hide();
+      cancel_->hide();
+      if (changed_)
+        changed_({});
     }
     if (value.value("archived").toBool()) {
       poll_.stop();
-      stopWatching();
-      endpoint_ = {};
-      workflow_.clear();
-      watch_->hide();
-      cancel_->hide();
+      if (action_ == Action::Submit)
+        workflow_.clear();
       settings_button_->setEnabled(true);
       message_->setText("This job was archived because its recording history was unavailable.");
       if (action_ == Action::Submit) {
@@ -413,7 +509,8 @@ void ProgramJobDialog::refresh() {
     }
     if (value.value("absent").toBool()) {
       poll_.stop();
-      workflow_.clear();
+      if (action_ == Action::Submit)
+        workflow_.clear();
       settings_button_->setEnabled(true);
       if (action_ == Action::Submit) {
         computers_->show();
@@ -423,10 +520,11 @@ void ProgramJobDialog::refresh() {
         submit_->setEnabled(true);
         message_->setText("The cluster has no record of this submission. You can submit again.");
       } else
-        refresh();
+        message_->setText("This Program job is no longer registered.");
       return;
     }
     if (value.isEmpty()) {
+      poll_.stop();
       message_->setText("No Program jobs have been submitted for this game.");
       return;
     }
@@ -434,12 +532,20 @@ void ProgramJobDialog::refresh() {
   });
 }
 
-void ProgramJobDialog::showState(const QJsonObject& value) {
-  workflow_ = value.value("workflow_id").toString();
-  epoch_ = value.value("epoch").toInt();
+bool ProgramJobDialog::waitingForLogPrefix() const {
+  return !incomplete_log_status_.isEmpty() &&
+      !prefix_wait_.hasExpired(settings_["workflow"]["command_timeout_seconds"].as<int>() * 1000LL);
+}
+
+void ProgramJobDialog::showState(QJsonObject value) {
+  const auto id_from_status = value.value("workflow_id").toString();
+  if (id_from_status.isEmpty() || (!workflow_.isEmpty() && workflow_ != id_from_status))
+    return;
   const auto nodes = value.value("nodes").toArray();
   if (nodes.isEmpty())
     return;
+  workflow_ = id_from_status;
+  epoch_ = value.value("epoch").toInt();
   const auto node = nodes.first().toObject();
   const auto attempts = node.value("attempts").toArray();
   const auto details = attempts.isEmpty() ? QJsonObject{} : attempts.last().toObject().value("details").toObject();
@@ -451,18 +557,57 @@ void ProgramJobDialog::showState(const QJsonObject& value) {
       value.value("controller_error").toObject().value("error").toString(node.value("reason").toString());
   message_->setText(status + "\n" + reason);
   const bool released = value.value("owner_released").toBool();
-  cancel_->setVisible(!released && !value.value("cancellation_pending").toBool());
-  endpoint_ = value.value("preview").toObject();
-  watch_->setVisible(!released && !endpoint_.isEmpty());
+  active_ = !released;
+  const bool cancelling = value.value("cancellation_pending").toBool() || value.value("cancel_requested").toBool();
+  cancel_->setVisible(!released && !cancelling);
+  const auto state = node.value("state").toString();
+  const auto attempt = attempts.isEmpty() ? QString() : attempts.last().toObject().value("id").toString();
+  requires_game_claim_ |= value.value("owner_acquired").toBool(!attempts.isEmpty() || state == "running");
+  const auto endpoint = value.value("preview").toObject();
+  const bool viewing = !released && !cancelling && state == "running";
+  if (!viewing || preview_attempt_ != attempt || (!endpoint.isEmpty() && endpoint_ != endpoint)) {
+    stopWatching();
+    endpoint_ = {};
+  }
+  const auto log = value.value("runtime_log").toObject();
+  const bool incomplete = log.value("pending_prefix").toBool();
+  if (preview_attempt_ != attempt || (!log.isEmpty() && !incomplete))
+    incomplete_log_status_ = {};
+  if (incomplete) {
+    const auto previous = incomplete_log_status_.value("runtime_log").toObject();
+    if (previous.isEmpty() || previous.value("source") != log.value("source"))
+      prefix_wait_.start();
+    incomplete_log_status_ = value;
+  } else if (log.isEmpty() && !incomplete_log_status_.isEmpty()) {
+    const auto last = incomplete_log_status_.value("runtime_log");
+    incomplete_log_status_ = value;
+    incomplete_log_status_["runtime_log"] = last;
+  }
+  // Keep the reader's cursor until NFS exposes the previous segment. A terminal
+  // job gets the same bounded retry and can still show its verified final bytes.
+  const bool waiting = waitingForLogPrefix();
+  if (waiting)
+    value.remove("runtime_log");
+  else if (log.isEmpty() && !incomplete_log_status_.isEmpty())
+    value["runtime_log"] = incomplete_log_status_.value("runtime_log");
+  preview_attempt_ = attempt;
+  // An atomic worker-state update can hide the endpoint for this poll.
+  // Keep an established tunnel until the attempt changes or stops.
+  if (viewing && (!endpoint.isEmpty() || !tunnel_))
+    endpoint_ = endpoint;
+  watch_->setVisible(canWatch());
   settings_button_->setEnabled(released);
   computers_->hide();
   preview_->hide();
   submit_->hide();
-  if (released) {
-    poll_.stop();
+  if (released)
     stopWatching();
-  } else if (!poll_.isActive())
+  if (released && !waiting)
+    poll_.stop();
+  else if (!poll_.isActive())
     poll_.start();
+  if (changed_)
+    changed_(value);
 }
 
 void ProgramJobDialog::stopWatching() {
@@ -477,9 +622,14 @@ void ProgramJobDialog::stopWatching() {
 }
 
 void ProgramJobDialog::watch() {
-  if (endpoint_.isEmpty())
+  if (!canWatch())
     return;
-  stopWatching();
+  if (tunnel_) {
+    const auto url = tunnel_->property("previewUrl").toUrl();
+    if (tunnel_->property("ready").toBool() && !QDesktopServices::openUrl(url))
+      message_->setText("Could not open the browser preview.");
+    return;
+  }
   // Ask the OS for an available local port. SSH must bind it successfully and the
   // exact run-specific page must answer before any URL is handed to the browser.
   QTcpServer reservation;
@@ -500,6 +650,7 @@ void ProgramJobDialog::watch() {
   auto* check = new QTimer(process);
   check->setInterval(200);
   const QUrl url(QString("http://127.0.0.1:%1%2").arg(local).arg(path));
+  process->setProperty("previewUrl", url);
   connect(check, &QTimer::timeout, process, [this, manager, url, process, check] {
     check->stop();
     QNetworkRequest request(url);
@@ -522,7 +673,9 @@ void ProgramJobDialog::watch() {
   });
   connect(process, &QProcess::started, check, qOverload<>(&QTimer::start));
   connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
-    if (error == QProcess::FailedToStart) {
+    if (error == QProcess::FailedToStart && tunnel_ == process) {
+      tunnel_ = nullptr;
+      process->deleteLater();
       message_->setText("Cannot start the SSH connection: " + process->errorString());
       watch_->setEnabled(true);
     }

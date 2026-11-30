@@ -78,6 +78,7 @@ def parser():
             command.add_argument("--request", required=True, type=Path)
         if name == "program-status":
             command.add_argument("--workflow")
+            command.add_argument("--include-log", action="store_true")
     for name in (
         "profiles",
         "submit",
@@ -148,7 +149,12 @@ def main(argv=None):
                     controller, args.game_dir, read_json(args.request)
                 )
             else:
-                result = program.status(controller, args.game_dir, args.workflow)
+                result = program.status(
+                    controller,
+                    args.game_dir,
+                    args.workflow,
+                    include_log=args.include_log,
+                )
         elif args.command == "profiles":
             result = controller.profiles()
         elif args.command in {"submit", "run"}:
