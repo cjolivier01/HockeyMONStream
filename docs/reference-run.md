@@ -1,0 +1,245 @@
+# The reference run
+
+One fixed piece of work for measuring how fast Program processing is and how
+much GPU memory it takes. A change is held to its base on this run, and a
+backend to its own earlier result.
+
+It is one recording, one output and one host for each backend. It says nothing
+about another game, another set of outputs or another GPU, and
+[GPU throughput and occupancy](gpu-throughput.md) is where kernels are
+profiled.
+
+## The run
+
+- Program processing of 60 seconds of one recorded game, starting 60 seconds
+  in. Two 7680x4320 cameras are decoded, stitched into a 12348x3258 panorama,
+  searched for players, tracked, and cropped into Program by the camera.
+- One output: the 3840x2160 Program archive, `ENCODE_PROGRAM_4K_FILE`, with
+  the recording's audio, written to a local disk.
+- Telemetry off, no preview, not paced to the clock.
+- No user configuration.
+
+## Inputs
+
+The recording and its calibration are not in the repository. They are 154 GB
+and 1.3 GB. `scripts/reference_run_inputs.sha256` lists every file by SHA-256,
+by its path under the game's directory, so that whoever holds them can tell
+they are these:
+
+```sh
+cd GAMES/GAME && sha256sum -c REPOSITORY/scripts/reference_run_inputs.sha256
+```
+
+That reads all of it. The run decodes only the first chapter of each camera
+and opens the others for their headers.
+
+| What | Files | |
+| --- | --- | --- |
+| Recording | `GX010106.MP4` to `GX070106.MP4`, the right camera, and `GX010107.MP4` to `GX070107.MP4`, the left | Two GoPro cameras, seven chapters each, 87 minutes. HEVC Main 10 at 7680x4320 and 60000/1001 frames per second, about 117 Mbit/s, with AAC stereo |
+| Calibration | The files in `_hockeymon/` | Generation token `566d09086e8fc297452196ba7869e3c9f27806e219f35351ef2eb628981b3965`: the Hugin project, the NONA maps, the seam and the rink masks. `config.yaml` is the game's saved configuration |
+| Rink-mask input | `_hockeymon/rink-mask-input/624b2cf8…17c90/` | The stitched frame the rink mask was made from. Without it NVIDIA makes the mask again before Program starts, and the one it made on an RTX 3060 Ti was not byte for byte this one |
+| Camera file | `_hockeymon/hstream-ui/play_tracker_config_ae4a655e-….yaml` | The play-tracker settings `config.yaml` names |
+
+One file belongs to the calibration and is not in the list:
+`_hockeymon/stitching_generation_id`. A copy of the game has to have it.
+Without it the applications give the calibration another identity than the
+token above, and the saved rink mask, which names that token, is refused.
+It cannot be hashed, because beside the token it records each artifact's inode
+and times as a fast path: it differs from copy to copy, and the applications
+rewrite it when they first open one. Its token is the one above, and its last
+line is `51ccd94c826d831d678118a2a764e8dc791d36550f1111f42ce33c15c6825f6a`.
+
+`manifest.json`, which is the game's inventory, and the locks and journals are
+not in the list either. A run writes them, and a copy needs none of them.
+
+A game is a directory under a games root. The chapters can be hard links. Each
+backend gets a copy of its own, since a run claims the game while it has it.
+
+The AMD application leaves every listed file as it was. The NVIDIA application
+saves `config.yaml` again as it starts, with the same values in other bytes,
+so check a copy before its first run: afterwards that one file no longer
+matches.
+
+## Configuration
+
+The run's settings come from four places:
+
+1. the configuration the application was built with: `configs/baseline.yaml`,
+   the structural `configs/ds_hockey_app_config.yaml`, and the files those
+   name, which here are the detector's `configs/config_infer_yolov8_hockey.yaml`
+   and, on NVIDIA, the installed SDK's tracker file;
+2. the game's `_hockeymon/config.yaml` and the camera file it names;
+3. `scripts/reference_run_user_config.yaml`, which is a user configuration
+   with nothing in it. `HSTREAM_USER_CONFIG_SNAPSHOT` names it, so both
+   applications read it in place of `~/.hstream/hstream.yaml` and
+   `~/.config/hstream-ui/defaults.yaml`, and the result does not depend on
+   whose account measures;
+4. the command line below.
+
+The measuring script keeps the caller's environment out of it. The command
+gets `HOME`, `PATH`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TMPDIR` and
+`XDG_RUNTIME_DIR` from the caller, the four variables the command line sets,
+and nothing else. So none of the variables that tell an application where its
+configuration is reaches it, `HM_CONFIG_ROOT`, `TEST_SRCDIR` and
+`BUILD_WORKSPACE_DIRECTORY` among them. Each application then finds its
+configuration from where its executable is, which is the configuration it was
+built with, for a base as much as for a head.
+
+What the two applications make of that today. The detector's engine, the
+memory profile, the bitrates and the frame counts are from their output and
+from the archives they wrote, and what is drawn is from a frame of each. The
+rest is from the configuration and the code that reads it:
+
+| | NVIDIA, on monster | AMD, on ripper |
+| --- | --- | --- |
+| Detector model | `hm_crowdhuman_yolov8_m_1984_736_epoch90-4b701af53e11cd79.onnx`, SHA-256 `4b701af53e11cd79dbdd011c3169aaed70dd0fb09a2a0d1da4a9e6c71028b01f` | The same |
+| Detector precision | FP32, a TensorRT engine for batch 2 | FP32, a MIGraphX program, cache entry `231111c86a5242f8c4a0932666753e058644bc91f0f38ab89038462aca874e2b` |
+| Memory profile | `runtime.gpu_memory_profile: auto` gives the standard profile on a 24 GB card. A card of 8 GB or less gets the low one: an FP16 detector at batch 1 and smaller pools | Not read. The stitch workspace is the compact one, which is the baseline's `runtime.amd.compact_stitch_workspace` |
+| Object tracker | NvDCF, the SDK's `config_tracker_NvDCF_perf.yml` | `NativeTracker`, tuned by `runtime.amd.tracker` |
+| Archive video | HEVC Main, 8 bits, limited range, 29,505.5 kbit/s asked for, 3,608 to 3,610 frames | HEVC Main 10, 10 bits, full range, 29,372 kbit/s asked for, 3,597 frames |
+| Archive file | `program_4k_output-with-audio.mkv`, the working file that publication would turn into an MP4 | `program_4k_output.mp4` |
+| Archive audio | AAC-LC, stereo, 48 kHz | AAC-LC, stereo, 48 kHz, 192 kbit/s, from the camera with the smaller synchronisation offset, which is the right one |
+| Drawn into the picture | The watermark | Nothing |
+
+Both ask for the camera's bits per pixel. The saved scoreboard polygon is the
+unset one, so neither draws a scoreboard, and no player drawing is on.
+
+The two columns differ because the AMD application is a separate program with
+readers of its own, not because the settings are meant to. Where they differ,
+the two results below are not measurements of the same work.
+
+## The command
+
+```sh
+scripts/reference_run.py measure --runs 3 --source-fps 59.94 MEMORY \
+    --env HM_GAME_DIR=GAMES \
+    --env HM_OUTPUT_WORK_DIR=SCRATCH/run-{run} \
+    --env HSTREAM_USER_CONFIG_SNAPSHOT=$PWD/scripts/reference_run_user_config.yaml \
+    --env HSTREAM_UI_PARENT_PID={pid} \
+    --log-prefix SCRATCH/log- --output RESULTS.json -- \
+    CLI -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=ENCODE_PROGRAM_4K_FILE \
+    --options=telemetry.enabled=0 --start-time=60 -t 60
+```
+
+- `MEMORY` is `--nvidia-gpu 0`, or `--vram-file` with the AMD card's
+  `/sys/class/drm/cardN/device/mem_info_vram_used`.
+- `CLI` is the `hstream-cli` that was built. The AMD one selects its private
+  VA runtime and MIGraphX core itself from `~/.cache/hstream`, where
+  `make perf-rocm` puts them, as [AMD status and tests](amd-gpu.md) describes.
+  Runtimes kept elsewhere are named with `--env HSTREAM_AMD_VA_RUNTIME=` and
+  `--env HSTREAM_AMD_MIGRAPHX_RUNTIME=`.
+- `SCRATCH` is a directory on a local disk that exists and is empty: a new one
+  for each measurement, the first run below included. The script writes its
+  logs there before it starts anything, and the AMD application refuses to
+  write over an archive that is already there. Its filesystem has to have
+  `O_TMPFILE`, as ext4 and XFS do: the AMD application writes its archive
+  through one and has no other way.
+- `HSTREAM_UI_PARENT_PID` is what makes the NVIDIA application print progress
+  records. It has to name the process that starts the application, which here
+  is the measuring script.
+
+Run it once before measuring. The first run on a host compiles the detector
+for that GPU, which takes minutes. On monster that run then stopped itself,
+having seen no video progress for 60 seconds, and printed no progress record.
+
+## How it is measured
+
+`scripts/reference_run.py measure` runs the command once for each run and
+reads what it prints. The command runs in a process group of its own. What it
+started and left there is killed when it ends. A measurement that is cut
+short, by an interruption or by SIGTERM or SIGHUP to the script, asks the
+group to end, gives it 20 seconds or `--grace-seconds`, and kills what is
+left. After the first such signal a second changes nothing. A signal the
+caller
+ignores stays ignored, so a measurement started under `nohup` outlives its
+terminal. With `--log-prefix`, each run's output is written line by line to
+`PREFIXn.log`, so it can be followed, and each memory reading that counts to
+`PREFIXn.memory`: seconds since the command started, and bytes.
+
+- **Speed** is the video time between the first and the last
+  `HSTREAM_PROGRESS` record divided by the wall time between them. Model
+  preparation and teardown lie outside that interval. Frame rate is speed
+  times the recording's rate. This is sustained throughput, not the `fps`
+  field the applications log. The AMD application prints a record for every
+  frame; the NVIDIA one prints one every five seconds, so its interval is 52
+  to 57 of the 60 seconds.
+- **GPU memory** is device-wide: the largest reading of the AMD card's
+  `mem_info_vram_used` or of `nvidia-smi --query-gpu=memory.used`, taken as
+  the command starts and once a second until it has ended, less the reading
+  taken before it started. A reading counts when it was finished while the
+  command ran: one still being taken as it ended may be of what came after.
+  A reading that fails fails the measurement. So does memory that never
+  reaches the reading before, since something else then gave memory back, and
+  so does a command that ended before its memory was read once.
+- **The result** is the median of three runs, for frame rate and for memory.
+  A run's frame rate is recorded to a thousandth and its memory to a MiB, and
+  the median is of those. Each has a **noise floor**: the range of the three
+  over their median.
+
+`scripts/reference_run.py compare BASE.json HEAD.json` holds a head to its
+base, from the runs the two files record. The head may be slower by no more
+than the larger of 2% and the two frame-rate noise floors, and may use more
+GPU memory by no more than the larger of 2% and the two memory noise floors.
+A head exactly at a limit is within it. It exits 1 otherwise. Base and head
+are measured back to back on one host, from one copy of the game. Each is
+built in a checkout of its own: a built application reaches its configuration
+through links into its checkout, so two revisions built in turn in one
+checkout would both read the second's.
+
+`//scripts:reference_run_test` checks the timing, the memory readings, the
+budget and the two files beside the script on made-up commands. It runs no
+pipeline.
+
+## Results
+
+Measured on 2026-11-29 at master `8d21cd67d`, built with `--config=opt`, and
+`--config=rocm` for AMD.
+
+| | NVIDIA | AMD |
+| --- | --- | --- |
+| Host | monster: Threadripper PRO 7955WX, Ubuntu 24.04, kernel 7.0.0-44 | ripper: Threadripper PRO 5955WX, Ubuntu 24.04, kernel 6.8.0-151 |
+| GPU | RTX 4090, 24 GB, driver 595.99.02, DeepStream 9.2.0 | RX 9060 XT, 8 GB, ROCm 6.4.1 |
+| Frames per second, three runs | 57.011, 57.125, 57.108 | 5.284, 5.271, 5.285 |
+| Wall seconds between the records | 55.007, 55.072, 55.841 | 680.328, 681.997, 680.239 |
+| Video seconds between the records | 52.319, 52.486, 53.203 | 59.974 in each |
+| **Median frames per second** | **57.108** | **5.284** |
+| Its noise floor | 0.20% | 0.26% |
+| GPU memory before the run | 543, 541, 539 MiB | 757, 758, 758 MiB |
+| Peak GPU memory above that | 8,020 MiB in each | 5,551, 5,550, 5,550 MiB, which is 6,308 MiB on the device each time |
+| **Median peak GPU memory** | **8,020 MiB** | **5,550 MiB** |
+| Its noise floor | 0% | 0.02% |
+| Archive | 223,436,145, 223,383,303 and 223,458,245 bytes | 218,169,529 bytes each time, with another SHA-256 each time |
+
+The two columns are not a comparison of the backends. The hosts differ, the
+GPUs are of different classes, and the table under
+[Configuration](#configuration) lists what the two applications do
+differently with the same inputs.
+
+## Limits
+
+- Whoever does not hold the recording and its calibration cannot run this.
+  The list of hashes identifies them; it does not supply them.
+- GPU memory is the whole device's. The reading before the run is taken off,
+  but a process that starts or stops using the GPU during a run moves the
+  result.
+- The applications read `HOME` for the caches the detector is compiled into,
+  and what is installed on the host decides the rest: the SDKs, the driver,
+  and the tools on `PATH`.
+- Neither application writes the same bytes twice, so an archive's hash does
+  not say whether two runs did the same work.
+- ripper's RTX 3060 Ti cannot run this. Its driver, 580.196.11, does not load
+  the preprocessing kernel of DeepStream 9.2's inference library
+  (`cudaErrorUnsupportedPtxVersion`), and the detector does not start. So the
+  NVIDIA result is from a 24 GB card, and the low memory profile is not
+  measured.
+- A host that has just been busy can measure slower, and a set's own noise
+  floor does not have to show it. The AMD run that began ten seconds after a
+  build on ripper measured 5.111 frames per second, and the two after it
+  5.237 and 5.266. The set above was measured after ten idle minutes. Two
+  threads of the AMD application are busy for the whole run and ripper's CPU
+  read 94 °C under them, so heat is the likely reason; nothing here isolates
+  it. Start a set on a host that has settled, and measure a base and a head
+  one after the other.
+- `-t 60` ends the AMD run after 3,597 frames and the NVIDIA run after 3,608
+  to 3,610, so the two archives are not the same length, and NVIDIA's is not
+  the same length each time.

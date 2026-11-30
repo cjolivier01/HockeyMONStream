@@ -1,0 +1,8 @@
+# The reference run's user configuration: none. docs/reference-run.md.
+#
+# HSTREAM_USER_CONFIG_SNAPSHOT names this file, so that the applications read
+# it in place of ~/.hstream/hstream.yaml and ~/.config/hstream-ui/defaults.yaml
+# and the run does not depend on whose account it is measured in.
+schema: 1
+source_path: ""
+values: {}
