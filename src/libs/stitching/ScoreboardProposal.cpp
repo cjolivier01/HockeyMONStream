@@ -39,8 +39,6 @@ absl::StatusOr<std::optional<ScoreboardProposal>> SuggestScoreboard(
     if (!home || !*home)
       return absl::NotFoundError("HOME is unavailable for the scoreboard model cache");
     path = std::filesystem::path(home) / ".cache/hstream/models" / kFilename;
-    if (preview_only && !std::filesystem::is_regular_file(path))
-      return absl::NotFoundError("Scoreboard model is not cached");
     hm::assets::AssetSpec spec;
     spec.name = "Scoreboard proposal";
     spec.url = "https://github.com/cjolivier01/HockeyMONStream/releases/download/pretrained-assets-v1/" +
@@ -48,16 +46,11 @@ absl::StatusOr<std::optional<ScoreboardProposal>> SuggestScoreboard(
     spec.sha256 = kDigest;
     spec.target = path;
     spec.on_demand = true;
-    if (preview_only) {
-      const auto sha256 = hm::assets::AssetManager::Sha256(path, cancelled);
-      if (!sha256.ok() || *sha256 != kDigest)
-        return absl::FailedPreconditionError("Cached scoreboard model could not be verified");
-    } else {
-      const auto verified = hm::assets::AssetManager::EnsureCacheAsset(spec, {}, cancelled);
-      if (!verified.ok())
-        return verified.status();
-      path = verified->target;
-    }
+    const auto verified = preview_only ? hm::assets::AssetManager::VerifyCacheAsset(spec, cancelled)
+                                       : hm::assets::AssetManager::EnsureCacheAsset(spec, {}, cancelled);
+    if (!verified.ok())
+      return verified.status();
+    path = verified->target;
   }
 #if defined(HSTREAM_SCOREBOARD_CPU_ONLY)
   // This is a bounded offline still suggestion. The installed ORT build has

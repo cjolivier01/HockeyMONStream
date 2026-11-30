@@ -64,7 +64,10 @@ absl::StatusOr<PanoramaCropContent> DetectPanoramaCropContent(
   if (preview.empty() || preview.type() != CV_8UC3 || std::max(preview.cols, preview.rows) > 1600)
     return absl::InvalidArgumentError("Panorama crop requires a bounded color preview");
 
-  PanoramaCropContent content{cv::Mat::zeros(preview.size(), CV_8U), evidence.scoreboard};
+  PanoramaCropContent content;
+  content.ice = cv::Mat::zeros(preview.size(), CV_8U);
+  content.scoreboard = evidence.scoreboard;
+  content.brush_edits = evidence.brush_edits.clone();
   const bool has_review = evidence.ice.size() == preview.size() && evidence.ice.type() == CV_8UC1 &&
       evidence.coverage.size() == preview.size() && evidence.coverage.type() == CV_8UC1;
   if (!has_review || size_t(cv::countNonZero(evidence.coverage)) != preview.total()) {

@@ -1639,7 +1639,7 @@ int main(int argc, char** argv) {
   options.max_canvas_dimension = 64;
   options.mapping_backend = hm::stitching::MappingBackend::kNona;
   options.run_autooptimizer = true;
-  options.projection_framing = {true, 180.0, true, true};
+  options.projection_framing = {true, 180.0, true, false};
   options.projection_framing.rotation_degrees = {0, -35, 3};
   fs::create_directories(root / "private-inputs");
   ok &= expect(

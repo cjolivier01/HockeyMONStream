@@ -484,6 +484,16 @@ int main(int, char**) {
     ok &= expect(
         absl::IsPermissionDenied(hm::assets::AssetManager::EnsureAsset(spec)),
         "EnsureAsset must still reject raw targets with symlink parents");
+    const auto read_only = hm::assets::AssetManager::VerifyCacheAsset(spec);
+    ok &= expect(
+        read_only.ok() && read_only->target == cache / "model.bin",
+        "read-only verification must consume the same canonical cache target");
+    auto missing = spec;
+    missing.target = alias / "missing.bin";
+    ok &= expect(
+        absl::IsNotFound(hm::assets::AssetManager::VerifyCacheAsset(missing).status()) &&
+            !fs::exists(cache / "missing.bin.lock"),
+        "read-only verification must leave a missing model to the producer");
     auto verified = hm::assets::AssetManager::EnsureCacheAsset(spec);
     ok &= expect(
         verified.ok() && verified->target == cache / "model.bin" && verified->sha256 == spec.sha256 &&
@@ -536,7 +546,8 @@ int main(int, char**) {
     leaf.target = alias / "linked-model.bin";
     auto linked_leaf = hm::assets::AssetManager::EnsureCacheAsset(leaf);
     ok &= expect(
-        !linked_leaf.ok() && absl::IsPermissionDenied(linked_leaf.status()),
+        !linked_leaf.ok() && absl::IsPermissionDenied(linked_leaf.status()) &&
+            absl::IsPermissionDenied(hm::assets::AssetManager::VerifyCacheAsset(leaf).status()),
         "an approved cache parent must not permit a symlinked asset leaf");
     fs::create_directory_symlink(escaped_cache, cache / "escape");
     auto escape = spec;
@@ -549,7 +560,8 @@ int main(int, char**) {
     fs::create_directory_symlink(escaped_cache, alias);
     auto redirected = hm::assets::AssetManager::EnsureCacheAsset(spec);
     ok &= expect(
-        !redirected.ok() && absl::IsPermissionDenied(redirected.status()) && verified.ok() &&
+        !redirected.ok() && absl::IsPermissionDenied(redirected.status()) &&
+            absl::IsPermissionDenied(hm::assets::AssetManager::VerifyCacheAsset(spec).status()) && verified.ok() &&
             verified->target == cache / "model.bin",
         "retargeting a cache alias must be rejected and cannot redirect an already returned verified path");
     if (original_roots_value == nullptr)

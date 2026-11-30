@@ -16,12 +16,16 @@ struct PanoramaCropEvidence {
   cv::Mat ice;
   cv::Mat coverage;
   std::optional<cv::Rect2d> scoreboard;
+  cv::Mat brush_edits;
 };
 
 struct PanoramaCropContent {
   cv::Mat ice;
   std::optional<cv::Rect2d> scoreboard;
   bool reviewed_ice{false};
+  // Brush overrides in preview coordinates, independent of the inferred mask.
+  // 0 leaves the sampled result, 1 erases, and 2 adds ice.
+  cv::Mat brush_edits;
 };
 
 // Runs once on a bounded uncropped still. Either detector may fail independently.

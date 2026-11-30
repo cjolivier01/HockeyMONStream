@@ -5598,11 +5598,20 @@ absl::StatusOr<fs::path> create_mask_scratch(const fs::path& root) {
   return input_dir; // mkdtemp creates this directory with mode 0700.
 }
 
+void refresh_rink_mask_geometry(RinkProfile& profile) {
+  profile.combined_mask = profile.masks.front().clone();
+  for (size_t i = 1; i < profile.masks.size(); ++i)
+    cv::bitwise_or(profile.combined_mask, profile.masks[i], profile.combined_mask);
+  profile.combined_bbox = cv::boundingRect(profile.combined_mask);
+  profile.centroid = rink_contour_centroid(profile.masks);
+}
+
 absl::Status paint_detected_rink_mask(
     const fs::path& staging,
     const cv::Mat& stitched,
     RinkProfile& profile,
-    const std::function<bool()>& cancelled) {
+    const std::function<bool()>& cancelled,
+    cv::Mat* brush_edits = nullptr) {
   // This is the one still already read for segmentation. All video frames remain on their existing GPU path.
   const double scale = std::min({1., 1600. / stitched.cols, 900. / stitched.rows});
   const cv::Size size(std::max(1, cvRound(stitched.cols * scale)), std::max(1, cvRound(stitched.rows * scale)));
@@ -5636,6 +5645,8 @@ absl::Status paint_detected_rink_mask(
     std::string line;
     size_t points = 0;
     cv::Mat edited = profile.masks.front().clone();
+    if (brush_edits && brush_edits->empty())
+      *brush_edits = cv::Mat::zeros(edited.size(), CV_8U);
     cv::Mat erased; // Other detection layers receive only erasures.
     while (std::getline(input, line)) {
       std::istringstream stroke(line);
@@ -5660,6 +5671,9 @@ absl::Status paint_detected_rink_mask(
             point,
             std::abs(diameter),
             erase ? 0 : 255);
+        if (brush_edits)
+          DrawIceBrushSegment(
+              *brush_edits, nullptr, size, first ? point : previous, point, std::abs(diameter), erase ? 1 : 2);
         previous = point;
         first = false;
       }
@@ -5681,11 +5695,7 @@ absl::Status paint_detected_rink_mask(
     }
     if (!changed)
       return absl::OkStatus();
-    profile.combined_mask = profile.masks.front().clone();
-    for (size_t i = 1; i < profile.masks.size(); ++i)
-      cv::bitwise_or(profile.combined_mask, profile.masks[i], profile.combined_mask);
-    profile.combined_bbox = cv::boundingRect(profile.combined_mask);
-    profile.centroid = rink_contour_centroid(profile.masks);
+    refresh_rink_mask_geometry(profile);
     return absl::OkStatus();
   }
 }
@@ -5716,39 +5726,61 @@ cv::Matx23d crop_preview_from_output(
   return transform.get_minor<2, 3>(0, 0);
 }
 
-cv::Mat read_panorama_crop_mask(const fs::path& path, const std::optional<CanvasSize>& size) {
+cv::Mat read_panorama_crop_mask(
+    const fs::path& path,
+    const std::optional<CanvasSize>& size,
+    int mode = cv::IMREAD_GRAYSCALE) {
   const auto maximum = size ? maximum_stitch_artifact_bytes("rink_mask_0.png")
                             : maximum_stitch_artifact_bytes(kPanoramaCropMaskArtifact);
   auto source = read_field_mask_png(path.string(), size, maximum);
   if (!source.ok() || (!size && std::max(source->canvas_size.width, source->canvas_size.height) > 1600))
     return {};
-  return cv::imdecode(cv::Mat(1, source->encoded.size(), CV_8UC1, source->encoded.data()), cv::IMREAD_GRAYSCALE);
+  return cv::imdecode(cv::Mat(1, source->encoded.size(), CV_8UC1, source->encoded.data()), mode);
 }
 
-std::optional<RinkProfile> reviewed_panorama_crop_profile(const fs::path& root, cv::Size size, double rotation) {
+PanoramaCropContent read_panorama_crop_review(const fs::path& state) {
+  PanoramaCropContent reviewed;
+  const auto encoded = read_panorama_crop_mask(state / kPanoramaCropMaskArtifact, {}, cv::IMREAD_UNCHANGED);
+  if (encoded.type() == CV_8UC1) {
+    reviewed.ice = encoded;
+  } else if (encoded.type() == CV_8UC3) {
+    cv::extractChannel(encoded, reviewed.ice, 0);
+    cv::extractChannel(encoded, reviewed.brush_edits, 1);
+  }
+  return reviewed;
+}
+
+PanoramaCropContent reviewed_panorama_crop_output(const fs::path& root, cv::Size size, double rotation) {
   const auto state = hm::game_storage::StateDirectory(root);
-  const auto mask = read_panorama_crop_mask(state / kPanoramaCropMaskArtifact, {});
-  if (mask.empty())
-    return std::nullopt;
+  const auto review = read_panorama_crop_review(state);
+  if (review.ice.empty())
+    return {};
   const auto pto = HuginProject::ReadProject(state / "autooptimiser_out.pto");
   if (!pto.ok())
-    return std::nullopt;
+    return {};
   const auto canvas = HuginProject::ParseCanvasSize(*pto);
   const auto placement = read_mapping_canvas_placement_locked(root);
   if (!canvas.ok() || canvas->first > 65536 || canvas->second > 65536 || !placement.ok() ||
       placement->width != size_t(size.width) || placement->height != size_t(size.height))
-    return std::nullopt;
+    return {};
   const auto to_preview =
-      crop_preview_from_output(*placement, cv::Size(canvas->first, canvas->second), mask.size(), rotation);
-  RinkProfile profile;
-  cv::warpAffine(mask, profile.combined_mask, to_preview, size, cv::INTER_NEAREST | cv::WARP_INVERSE_MAP);
-  profile.combined_bbox = cv::boundingRect(profile.combined_mask);
-  if (profile.combined_bbox.empty())
-    return std::nullopt;
-  profile.masks.push_back(profile.combined_mask);
-  profile.scores.push_back(1.0f);
-  profile.centroid = rink_contour_centroid(profile.masks);
-  return profile;
+      crop_preview_from_output(*placement, cv::Size(canvas->first, canvas->second), review.ice.size(), rotation);
+  PanoramaCropContent output;
+  const int interpolation = cv::INTER_NEAREST | cv::WARP_INVERSE_MAP;
+  cv::warpAffine(review.ice, output.ice, to_preview, size, interpolation);
+  if (!review.brush_edits.empty())
+    cv::warpAffine(review.brush_edits, output.brush_edits, to_preview, size, interpolation);
+  return output;
+}
+
+void apply_panorama_crop_brush(const cv::Mat& brush_edits, RinkProfile& profile) {
+  if (brush_edits.empty())
+    return;
+  const cv::Mat erased = brush_edits == 1;
+  for (auto& mask : profile.masks)
+    mask.setTo(0, erased);
+  profile.masks.front().setTo(255, brush_edits == 2);
+  refresh_rink_mask_geometry(profile);
 }
 
 // A reduced preview samples mask interiors. Project contour vertices as
@@ -5843,12 +5875,14 @@ PanoramaCropEvidence read_panorama_crop_evidence_locked(
       }
     }
   }
-  if (generation.ok() && evidence.ice.empty()) {
-    const auto saved = read_panorama_crop_mask(state / kPanoramaCropMaskArtifact, {});
-    if (!saved.empty()) {
-      cv::resize(saved, evidence.ice, preview, 0, 0, cv::INTER_NEAREST);
+  if (generation.ok()) {
+    const auto saved = read_panorama_crop_review(state);
+    if (evidence.ice.empty() && !saved.ice.empty()) {
+      cv::resize(saved.ice, evidence.ice, preview, 0, 0, cv::INTER_NEAREST);
       evidence.coverage = cv::Mat(preview, CV_8U, cv::Scalar(255));
     }
+    if (!saved.brush_edits.empty())
+      cv::resize(saved.brush_edits, evidence.brush_edits, preview, 0, 0, cv::INTER_NEAREST);
   }
   return evidence;
 }
@@ -5881,7 +5915,7 @@ absl::StatusOr<PanoramaCropContent> analyze_calibration_panorama_crop(
     RemoveInputDirectory cleanup{scratch, root};
     RinkProfile profile;
     profile.masks.push_back(content.ice);
-    HM_RETURN_IF_ERROR(paint_detected_rink_mask(scratch, still, profile, cancelled));
+    HM_RETURN_IF_ERROR(paint_detected_rink_mask(scratch, still, profile, cancelled, &content.brush_edits));
     content.ice = profile.masks.front();
     content.reviewed_ice = cv::countNonZero(content.ice) > 0;
     hm::WriteRuntimeConsole("HSTREAM_RINK_MASK_PAINT status=selected");
@@ -6152,10 +6186,16 @@ absl::Status create_field_mask(
     HM_RETURN_IF_ERROR(validate_output_generation_hugin(expected_output_generation, *hugin_generation, &rotation));
   else
     HM_ASSIGN_OR_RETURN(rotation, configured_post_stitch_rotation(*frame_config));
-  auto reviewed_profile = reviewed_panorama_crop_profile(root, stitched.size(), rotation);
+  const auto reviewed_crop = reviewed_panorama_crop_output(root, stitched.size(), rotation);
+  // Timed samples always infer the selected frame. The uncropped crop review
+  // can supply spatial paint, but cannot certify another frame's ice pixels.
+  const bool reuse_automatic_mask =
+      frame.selection == "auto" && !reviewed_crop.ice.empty() && cv::countNonZero(reviewed_crop.ice) > 0;
   RinkProfile profile;
-  if (reviewed_profile) {
-    profile = std::move(*reviewed_profile);
+  if (reuse_automatic_mask) {
+    profile.masks.push_back(reviewed_crop.ice);
+    profile.scores.push_back(1.0f);
+    refresh_rink_mask_geometry(profile);
   } else if (forced_test_rink_profile_enabled()) {
     profile = make_forced_test_rink_profile(stitched);
   } else {
@@ -6169,8 +6209,10 @@ absl::Status create_field_mask(
         }));
     HM_ASSIGN_OR_RETURN(profile, model->Infer(stitched, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled));
   }
+  if (!reuse_automatic_mask)
+    apply_panorama_crop_brush(reviewed_crop.brush_edits, profile);
   const bool review = rink_mask_review_requested();
-  if (review && !reviewed_profile)
+  if (review && !reuse_automatic_mask)
     HM_RETURN_IF_ERROR(
         review_detected_rink_mask(root, input_dir, stitched, profile, *hugin_lock, *hugin_generation, is_cancelled));
   return save_rink_profile_locked(
@@ -6184,7 +6226,7 @@ absl::Status create_field_mask(
       &stitched,
       frame,
       is_cancelled,
-      review || reviewed_profile.has_value());
+      review || reuse_automatic_mask);
 }
 
 absl::Status configure_orientation(

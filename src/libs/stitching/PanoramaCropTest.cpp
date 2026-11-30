@@ -81,10 +81,10 @@ PTO
     options.projection_framing.auto_crop = true;
     options.analyze_crop = [camera](const fs::path&, const cv::Mat& preview) {
       rink::PanoramaCropContent content;
-      content.scoreboard = cv::Rect2d(camera == 0 ? 210 : 1340, 330, 20, 20);
+      content.scoreboard = cv::Rect2d(camera == 0 ? 210 : 1340, camera == 0 ? 140 : 330, 20, 20);
       if (camera == 0) {
         content.ice = cv::Mat::zeros(preview.size(), CV_8U);
-        content.ice(cv::Rect(220, 340, 10, 10)).setTo(255);
+        content.ice(cv::Rect(220, 150, 10, 10)).setTo(255);
         content.reviewed_ice = true;
       }
       return content;
@@ -99,6 +99,16 @@ PTO
         placement.ok() && placement->width == 220 && placement->height == 220,
         "The runtime canvas must include the exact padding around a single-camera detection");
     const auto state = hm::game_storage::StateDirectory(game);
+    const auto panorama = cv::imread((state / "panorama.tif").string(), cv::IMREAD_UNCHANGED);
+    ok &= expect(
+        panorama.size() == cv::Size(220, 220),
+        "The single-camera saved panorama must cover the same crop and padding as playback");
+    if (camera == 0) {
+      ok &= expect(
+          panorama.size() == cv::Size(220, 220) && panorama.type() == CV_8UC4 &&
+              panorama.at<cv::Vec4b>(0, 100)[3] == 0 && panorama.at<cv::Vec4b>(110, 110)[2] > 0,
+          "The edge crop must retain the black margin and camera pixel position");
+    }
     const auto seam = cv::imread((state / "seam_file.png").string(), cv::IMREAD_GRAYSCALE);
     ok &= expect(
         !seam.empty() && seam.at<unsigned char>(0, 0) == (camera == 0 ? 0 : 255),
@@ -106,6 +116,29 @@ PTO
     ok &= expect(
         fs::exists(state / rink::kPanoramaCropMaskArtifact) == (camera == 0),
         "Reviewed ice must be committed with its exact maps");
+  }
+  for (bool detect_to_edges : {false, true}) {
+    const auto game = root / (detect_to_edges ? "full-detection" : "full-fallback");
+    fs::create_directory(game);
+    rink::HuginProject::Options options;
+    options.horizontal_fov = 75;
+    options.projection = rink::StitchProjection::kEquirectangular;
+    options.projection_framing = {false, 150, false, true};
+    options.analyze_crop = [detect_to_edges](const fs::path&, const cv::Mat& preview) {
+      rink::PanoramaCropContent content;
+      if (detect_to_edges)
+        content.ice = cv::Mat(preview.size(), CV_8UC1, cv::Scalar(255));
+      return content;
+    };
+    const auto result = rink::HuginProject::Configure(game, root / "left.png", root / "right.png", matches, options);
+    if (!result.ok()) {
+      std::cerr << result << '\n';
+      return false;
+    }
+    const auto placement = rink::read_mapping_canvas_placement_locked(game);
+    ok &= expect(
+        placement.ok() && placement->width == 1600 && placement->height == 800,
+        "Auto full coverage must retain the uncropped PTO canvas, including black edges");
   }
   unsetenv("HM_PTO_GEN");
   unsetenv("HM_AUTOOPTIMISER");

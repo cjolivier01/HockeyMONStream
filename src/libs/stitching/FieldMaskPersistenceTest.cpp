@@ -1531,6 +1531,14 @@ int main() {
     std::ofstream(saved_state(timed) / "config.yaml") << config;
     std::ofstream(timed / "left.mp4") << "left";
     std::ofstream(timed / "right.mp4") << "right";
+    // The uncropped calibration review used a visibly different reference.
+    // Only its explicit brush overrides should follow a timed sample.
+    cv::Mat crop_review(24, 32, CV_8UC3, cv::Scalar(0, 0, 0));
+    crop_review.at<cv::Vec3b>(1, 1)[0] = 255;
+    crop_review.at<cv::Vec3b>(19, 27)[1] = 1;
+    ok &= expect(
+        cv::imwrite((saved_state(timed) / "panorama_crop_mask.png").string(), crop_review),
+        "write the retained crop review and recorded brush edit");
     auto lock = HuginProject::RecoverAndLock(timed);
     auto generation =
         lock.ok() ? HuginProject::GenerationId(timed, **lock) : absl::StatusOr<std::string>(lock.status());
@@ -1564,6 +1572,14 @@ int main() {
       if (!published.ok())
         std::cerr << published << '\n';
       ok &= expect(published.ok(), "timed mask publication adopts the retained input");
+      const auto sampled_mask = cv::imread((saved_state(timed) / "rink_mask_0.png").string(), cv::IMREAD_GRAYSCALE);
+      const auto sampled_frame = YAML::LoadFile((saved_state(timed) / "config.yaml").string())["rink"]["mask_frame"];
+      ok &= expect(
+          !sampled_mask.empty() && sampled_mask.at<uint8_t>(1, 1) == 0 && sampled_mask.at<uint8_t>(12, 16) == 255 &&
+              sampled_mask.at<uint8_t>(19, 27) == 0 &&
+              sampled_frame["recording_time_ns"].as<uint64_t>() == *description.frame.recording_time_ns &&
+              !sampled_frame["manually_reviewed"].as<bool>(false),
+          "timed inference must use the selected frame, replay brush edits, and keep its provenance");
       ::setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
       auto review = [&](std::string reply, bool saved, cv::Mat* preview = nullptr) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);

@@ -1836,7 +1836,7 @@ absl::Status normalize_nona_coordinate_maps(const fs::path& directory, const std
   return fsync_stitch_path(directory, true);
 }
 
-absl::StatusOr<std::optional<cv::Rect>> read_content_crop(const fs::path& directory) {
+absl::StatusOr<cv::Rect> read_content_crop(const fs::path& directory) {
   std::string project;
   HM_ASSIGN_OR_RETURN(project, HuginProject::ReadProject(directory / "autooptimiser_out.pto"));
   static const std::regex pattern(R"((?:^|[[:space:]])S([0-9]+),([0-9]+),([0-9]+),([0-9]+)(?:[[:space:]]|$))");
@@ -1844,11 +1844,14 @@ absl::StatusOr<std::optional<cv::Rect>> read_content_crop(const fs::path& direct
   std::string line;
   while (std::getline(lines, line) && line.rfind("p ", 0) != 0) {
   }
-  std::smatch match;
-  if (!std::regex_search(line, match, pattern))
-    return std::nullopt;
   std::pair<size_t, size_t> canvas;
   HM_ASSIGN_OR_RETURN(canvas, HuginProject::ParseCanvasSize(project));
+  HM_RETURN_IF_ERROR(validate_decoded_dimensions(canvas.first, canvas.second, {}, "Content-crop panorama"));
+  std::smatch match;
+  // pano_modify omits S for a full-canvas choice. Keep the whole PTO canvas
+  // even where neither remapped camera has pixels at its edges.
+  if (!std::regex_search(line, match, pattern))
+    return cv::Rect(0, 0, canvas.first, canvas.second);
   try {
     const int left = std::stoi(match[1]), right = std::stoi(match[2]);
     const int top = std::stoi(match[3]), bottom = std::stoi(match[4]);
@@ -1991,7 +1994,8 @@ absl::Status run_nona(
   sole_camera.reset();
   if (crop && have_map[0] != have_map[1]) {
     sole_camera = have_map[0] ? 0 : 1;
-    HM_RETURN_IF_ERROR(write_crop_remap_set(directory, prefixes[1 - *sole_camera], *crop, {}, is_cancelled));
+    const cv::Rect unmapped(crop->x, crop->y, 1, 1);
+    HM_RETURN_IF_ERROR(write_crop_remap_set(directory, prefixes[1 - *sole_camera], unmapped, {}, is_cancelled));
   }
   // Nona's close does not finish NFS writeback. Inspection must see settled
   // timestamps as well as complete pixels, before normalization or hashing.
@@ -2000,17 +2004,26 @@ absl::Status run_nona(
       HM_RETURN_IF_ERROR(fsync_stitch_path(directory / (prefix + suffix)));
   }
   HM_RETURN_IF_ERROR(normalize_nona_coordinate_maps(directory, is_cancelled));
-  if (crop && !sole_camera) {
-    std::array<cv::Rect, 2> placements;
+  if (crop) {
+    std::array<cv::Rect, 2> placements, retained;
     for (size_t i = 0; i < prefixes.size(); ++i) {
+      if (!have_map[i])
+        continue;
       TiffPlacement p;
       HM_ASSIGN_OR_RETURN(p, read_tiff_placement(directory / (prefixes[i] + ".tif"), std::nullopt));
       placements[i] = cv::Rect(cvRound(p.x), cvRound(p.y), p.width, p.height);
-      if ((placements[i] & *crop) != placements[i])
-        return absl::FailedPreconditionError("NONA remap exceeds the content crop");
+      retained[i] = placements[i] & *crop;
+      if (retained[i].empty())
+        return absl::FailedPreconditionError("NONA remap lies outside the content crop");
     }
-    if ((placements[0] | placements[1]) != *crop)
-      HM_RETURN_IF_ERROR(write_crop_remap_set(directory, prefixes[0], *crop, placements[0], is_cancelled));
+    // Set the explicit origin and canvas through a contributing image so
+    // the stitched still and live map union include the same black margins.
+    if ((retained[0] | retained[1]) != *crop)
+      retained[sole_camera.value_or(0)] = *crop;
+    for (size_t i = 0; i < prefixes.size(); ++i) {
+      if (have_map[i] && retained[i] != placements[i])
+        HM_RETURN_IF_ERROR(write_crop_remap_set(directory, prefixes[i], retained[i], placements[i], is_cancelled));
+    }
   }
   return absl::OkStatus();
 }
@@ -3302,7 +3315,12 @@ absl::Status apply_panorama_content_crop(const fs::path& staging, const HuginPro
   }
   if (content.reviewed_ice && !content.ice.empty()) {
     const auto path = staging / kPanoramaCropMaskArtifact;
-    if (!cv::imwrite(path.string(), content.ice))
+    cv::Mat encoded = content.ice;
+    if (!content.brush_edits.empty()) {
+      const cv::Mat unused = cv::Mat::zeros(content.ice.size(), CV_8U);
+      cv::merge(std::vector<cv::Mat>{content.ice, content.brush_edits, unused}, encoded);
+    }
+    if (!cv::imwrite(path.string(), encoded))
       return absl::InternalError("Cannot retain the reviewed panorama ice mask");
     HM_RETURN_IF_ERROR(fsync_stitch_path(path));
   }

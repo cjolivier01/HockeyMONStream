@@ -54,8 +54,9 @@ with blended composition. NONA's verbose stages appear in the dialog; rendering 
 frames. Auto's advisory estimate uses CPU inference with installed models. Calibration renders a bounded
 uncropped still of the leveled projection, runs the same detectors, and pads the rectangle at the output scale.
 When **Paint ice mask** is enabled, review that uncropped still before Auto sets the final bounds. The resulting
-mask stays with its map generation and is mapped into the stitched output, including the paint edits.
-A saved mask or scoreboard selection is reused when its projection and generation match. An existing
+mask stays with its map generation. For a selected ice-mask time, the mask still comes from that
+recording frame. Crop brush edits carry forward into that result, and the paint editor can review
+the actual selected frame. A saved mask or scoreboard selection is reused when its projection and generation match. An existing
 Auto crop is recalculated when its panorama maps are regenerated. If calibration is missing, busy, or does not match the current camera/projection settings, the
 editor explains why its preview is unavailable. Mode selection and numeric trims remain available; save and calibrate
 the current geometry to enable the preview.
