@@ -1,6 +1,6 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
+load("//bazel:gpu_library.bzl", "gpu_library")
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("@rules_cuda//cuda:defs.bzl", "cuda_library")
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/libs/scoreboard"
@@ -26,14 +26,17 @@ cc_library(
     ]),
 )
 
-cuda_library(
-    name = "scoreboard_cuda",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
-    srcs = ["ScoreboardCuda.cu"],
+cc_library(
+    name = "scoreboard_cuda_headers",
     hdrs = ["ScoreboardCuda.h"],
-    copts = ["-Xcompiler=-fPIC"],
-    deps = cuda_dependencies("scoreboard_cuda", ["//toolchains/jetson:cuda_runtime"]),
+    deps = ["//src/libs/gpu:vector_types"],
+)
+
+# The alpha kernels of the scoreboard overlay, for both backends.
+gpu_library(
+    name = "scoreboard_cuda",
+    srcs = ["ScoreboardCuda.cu"],
+    deps = [":scoreboard_cuda_headers"],
 )
 
 cc_binary(
@@ -57,6 +60,18 @@ cc_test(
     ],
 )
 
+# The kernels by themselves, on either backend.
+cc_test(
+    name = "scoreboard_alpha_kernel_test",
+    srcs = ["ScoreboardAlphaKernelTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [
+        ":scoreboard_cuda",
+        ":scoreboard_cuda_headers",
+    ],
+)
+
+# The kernels with the overlay that follows them, which is jetson-utils' on NVIDIA.
 cc_test(
     name = "scoreboard_cuda_alpha_test",
     target_compatible_with = NVIDIA_ONLY,
@@ -64,6 +79,7 @@ cc_test(
     tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
     deps = [
         ":scoreboard_cuda",
+        ":scoreboard_cuda_headers",
         "@jetson-utils//cuda:cuda_lib",
         "//toolchains/jetson:cuda_runtime",
     ],

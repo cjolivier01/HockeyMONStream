@@ -125,6 +125,21 @@ accept `--expect-interop-unavailable` to explicitly check unchanged output. CUDA
 HIP graphics interop support, archived replay-mask ownership and full browser
 overlay qualification remain outstanding.
 
+The scoreboard overlay's two alpha kernels, `ScoreboardCuda.cu`, compile for
+both backends too. NVIDIA's `scoreboard` library is their only caller. On AMD
+they are built and tested and nothing calls them yet: the AMD Program path
+composites the saved scoreboard in `ProgramGpu`. `scoreboard_alpha_kernel_test`
+holds each kernel to exact pixels on either backend, and to leaving alone the
+bytes that follow each row. `scoreboard_cuda_alpha_test` stays NVIDIA-only: it
+runs the kernels with the `jetson-utils` overlay that follows them there.
+
+A host source cannot include both `Runtime.h` and the CUDA headers of
+`jetson-utils` in a ROCm build. The compatibility header of `jetson-utils`
+defines `cudaMalloc`, `cudaFree` and their like as functions, and `Runtime.h`
+defines the same names as macros. That is why the portable test does without
+`jetson-utils`, and it stands in the way of compiling `scoreboard` and
+`draw_display` for AMD, which use both.
+
 The configuration also enables the existing HIP implementations in the pinned
 `hm-cupano` and `jetson-utils` dependencies. Both use the discovered ROCm SDK.
 Panorama, Laplacian blending, pitched/batched images, and packed RGB10 remapping
@@ -132,7 +147,10 @@ are covered by their existing tests. The dependency revisions are unchanged.
 
 `src/libs/gpu/Runtime.h` supplies source compatibility for HStream-owned kernels.
 It selects real HIP types and operations; it does not emulate NVIDIA driver
-libraries or make HIP pointers valid inputs to DeepStream or TensorRT. Existing
+libraries or make HIP pointers valid inputs to DeepStream or TensorRT.
+`src/libs/gpu/VectorTypes.h` beside it gives host code the vector types,
+`uchar4` and its like, on both backends: CUDA's runtime API header brings
+them, and for HIP this header includes them. Existing
 caller-owned streams, device buffers, asynchronous ownership, and compact
 inference reductions are retained. No frame readbacks or CPU video-processing
 path are added. Tests read pixels back for comparison.
