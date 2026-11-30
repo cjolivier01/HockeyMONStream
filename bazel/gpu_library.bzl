@@ -94,7 +94,7 @@ _hip_objects = rule(
     },
 )
 
-def gpu_library(name, srcs, deps = [], visibility = None, amd_only = False, nvcc_copts = []):
+def gpu_library(name, srcs, deps = [], visibility = None, amd_only = False, nvcc_copts = [], hip_copts = []):
     """A GPU library whose source uses hstream/src/libs/gpu/Runtime.h.
 
     Args:
@@ -106,6 +106,7 @@ def gpu_library(name, srcs, deps = [], visibility = None, amd_only = False, nvcc
       nvcc_copts: options for nvcc alone. A kernel that was NVIDIA's before it
         was shared keeps the ones its rule gave, so that nvcc makes of it what
         it made.
+      hip_copts: options for the HIP compiler alone.
     """
     if amd_only:
         native.alias(
@@ -132,6 +133,7 @@ def gpu_library(name, srcs, deps = [], visibility = None, amd_only = False, nvcc
     _hip_objects(
         name = name + "_hip_objects",
         srcs = srcs,
+        copts = hip_copts,
         deps = deps,
         tags = ["manual", AMD_ONLY_TAG],
         target_compatible_with = AMD_ONLY,

@@ -18,15 +18,6 @@ struct ChromaSiting {
   bool vertical_cosited;
 };
 
-// A packed RGB image to write: kRgba8, or kRgb10A2 with red in the low ten
-// bits.
-struct PackedRgb {
-  void* data;
-  size_t pitch;
-  int width, height;
-  PixelFormat format;
-};
-
 // A 4:2:0 image to write, kNv12 or kP010, with the matrix and range to encode
 // it in. P010 keeps its ten bits in the high bits of sixteen.
 struct Yuv420 {

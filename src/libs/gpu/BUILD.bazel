@@ -72,6 +72,7 @@ test_suite(
     tests = [
         "//src/libs/gpu:convert_image_test",
         "//src/libs/gpu:color_convert_test",
+        "//src/libs/gpu:resample_test",
         "//src/libs/detection:gpu_test",
         "//src/libs/program:gpu_test",
         "//src/libs/draw_display:analytics_overlay_test",
@@ -153,4 +154,35 @@ cc_test(
     srcs = ["ColorConvertTest.cpp"],
     tags = ["manual", "requires-gpu"],
     deps = [":color_convert"],
+)
+
+cc_library(
+    name = "resample_headers",
+    hdrs = ["Resample.h"],
+    include_prefix = "hstream/src/libs/gpu",
+    visibility = ["//visibility:public"],
+    deps = [":image", ":runtime"],
+)
+
+# What NPP's bilinear resize and affine back-warp of four 8-bit channels do,
+# in NPP's arithmetic, for the build that has no NPP. That arithmetic keeps
+# the floats under the least one with all its digits. Whether the HIP compiler
+# does by default depends on the GPU it compiles for, so it is asked to.
+gpu_library(
+    name = "resample",
+    srcs = ["Resample.cu"],
+    hip_copts = ["-fdenormal-fp-math=ieee"],
+    visibility = ["//visibility:public"],
+    deps = [":resample_headers"],
+)
+
+# A build that has NPP holds the kernels to it as well.
+cc_test(
+    name = "resample_test",
+    srcs = ["ResampleTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":resample"] + select({
+        "//:use_hip": [],
+        "//conditions:default": ["@local_cuda//:nppc", "@local_cuda//:nppig"],
+    }),
 )

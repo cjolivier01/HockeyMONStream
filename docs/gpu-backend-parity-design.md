@@ -811,9 +811,26 @@ qualified before it replaces the old.
   `color_convert_test` holds them to a reference worked from the standards'
   definitions, within one code, for three matrices, both ranges, the four
   sitings and every pair of formats, and to results worked out by hand.
-- NPP has no AMD equivalent. NVIDIA keeps NPP. AMD gets resize and affine
-  back-warp with the same sampling rules; the back-warp already exists portably
-  in `cudaHighBitStitch.cu`.
+- NPP has no AMD equivalent. NVIDIA keeps NPP. AMD gets the two functions the
+  plugins call, the bilinear resize and the affine back-warp of four 8-bit
+  channels, as kernels. They are written, in `gpu/Resample`, for both backends,
+  and follow NPP's arithmetic and not only its rule. NPP works in single
+  precision, and makes one operation of a multiply and an add in some places
+  and not in others; which, decides the last bit of a place and now and then a
+  code. The kernels write each of those operations out, so their output is the
+  same bytes whichever compiler builds them and whichever GPU runs them.
+  `resample_test` holds them byte for byte to the same arithmetic on the host,
+  and to results worked out by hand, on either backend; a build that has NPP
+  also runs NPP on the same inputs. There the back-warp gives NPP's bytes on
+  every host tried, and the resize those of NPP 13.2, which CUDA 13.5 brings
+  and the x86 hosts build with. NPP 13.1 and earlier, the Jetson's among them,
+  place the samples of a resize otherwise: sample i is taken from i times the
+  scale where they reduce, and a quarter of a sample before that where they
+  enlarge, and not from the middle of what it covers. So the Jetson's NPP and
+  the x86 hosts' resize differently today, and on the Jetson the test compares
+  the back-warp alone, which is the same in every NPP tried, 12.3 to 13.2. The
+  high-bit canvases are turned by `cudaHighBitStitch.cu`'s own kernels, which
+  are portable already.
 - Interpolation on AMD, by the names configuration uses:
 
   | Name | Meaning on CUDA | On AMD | Milestone |
@@ -972,7 +989,7 @@ hosts:
 | Batching | Same source. The repository's mux and demux tests run on both backends |
 | Stitch, crop, tone, overlays | Same kernel source. 8-bit: at most 2 on at least 99.9% of samples in every channel, no sample over 8. 10-bit: the same at 8 and 32. Extends `ConvertImageTest`, `ProgramGpuTest`, `HighBitStitchCudaTest`, `RinkMapGpuTest` with paired outputs |
 | Colour conversion | Not the same source. The AMD converter is gated against a CPU reference for each matrix, range and siting, within 1 code value. The NVIDIA converter is measured against the same reference and recorded, not gated |
-| Resize, affine | The two NPP functions: AMD kernels against NPP output, at most 1 on at least 99.9% of samples, no sample over 2. The interpolation names: against a CPU reference of the definition in Decision 5, since on CUDA `default` and `algo2` are the SDK's own filters and not NPP's |
+| Resize, affine | The two NPP functions: the kernels against NPP's output, at most 1 on at least 99.9% of samples, no sample over 2. NPP runs on NVIDIA alone, so that comparison is of the kernels built for CUDA; the build for AMD is held byte for byte to the arithmetic on the host that the build for CUDA is held to as well. The interpolation names: against a CPU reference of the definition in Decision 5, since on CUDA `default` and `algo2` are the SDK's own filters and not NPP's |
 | Detector | A pinned model and 32 pinned frames. The reference is the boxes `nvinfer` attaches with TensorRT FP16; the AMD side is the boxes `hminfer` attaches with MIGraphX FP16, both after the same parser threshold. Within a class, candidate pairs with IoU of at least 0.5 are sorted by IoU, highest first, ties by reference index then candidate index, and taken greedily. Over all 32 frames pooled, 99% of matched pairs have IoU of at least 0.95 and confidence within 0.02. An unmatched box on either side must be within 0.05 of the threshold, and unmatched boxes may number at most 1% of the reference's. A frame with no reference boxes must have none. `DetectorGpuTest` is synthetic and does not serve for this; the comparison is a new test |
 | Tracker | Not comparable box for box with NvDCF. `NativeTracker` is deterministic on metadata, so AMD is gated on exact equality with its own recorded track ids and boxes for a fixed detection sequence. Nothing gates track quality or the camera trajectory across backends at cutover; that needs labelled sequences and stated metrics, which is separate work |
 | Analytics | Defined in milestone 10's manifest before that work starts: real model execution through padded batches of one to eight, the temporal outputs, and the appearance and team model that replaces NVIDIA's. Today's tests cover preprocessing only |
@@ -1249,9 +1266,9 @@ cutover.
    patched sources, which now carry the manifest's notice.
 3. **Portable foundations.** The libraries plugins sit on lose their fences,
    bottom-up, and their tests run on AMD; `gst_cc_plugin`'s portable mode; the
-   four kernels, of which three are moved; the conversion kernels, which are
-   written, and the NPP equivalents; the HIP kernel compilations in the sandbox, which
-   is done.
+   four kernels, of which three are moved; the conversion kernels and the
+   NPP equivalents, which are written; the HIP kernel compilations in the
+   sandbox, which is done.
 4. **AMD edge elements,** each with its conformance suite: the import facility
    first, with `hmrinkmap` and the scoreboard camera moved onto it; then the
    converter's two modes, the HIP to VA conversion, the sink bridge, and the

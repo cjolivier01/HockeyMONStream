@@ -26,6 +26,15 @@ struct Image {
   float y_offset, uv_offset, y_scale, r_v, g_u, g_v, b_u;
 };
 
+// A packed RGB image to write: kRgba8, or kRgb10A2 with red in the low ten
+// bits.
+struct PackedRgb {
+  void* data;
+  size_t pitch;
+  int width, height;
+  PixelFormat format;
+};
+
 // Validate plane dimensions, pitches, alignment, address extents and YUV coefficients.
 // Allocation ownership and backing size remain the caller's responsibility.
 bool ValidateImage(const Image& image);
