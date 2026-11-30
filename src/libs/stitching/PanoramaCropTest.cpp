@@ -8,6 +8,7 @@
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#include <tiffio.h>
 #include <unistd.h>
 
 #include "hstream/src/libs/common/GameStorage.h"
@@ -23,6 +24,40 @@ bool expect(bool result, const char* message) {
   if (!result)
     std::cerr << message << '\n';
   return result;
+}
+
+bool seam_preserves_exclusive_pixels(
+    const fs::path& state,
+    const rink::MappingCanvasPlacement& placement,
+    const cv::Mat& seam) {
+  if (seam.size() != cv::Size(placement.width, placement.height))
+    return false;
+  std::array<cv::Mat, 2> mapped;
+  for (size_t i = 0; i < mapped.size(); ++i) {
+    const std::string prefix = "mapping_000" + std::to_string(i);
+    auto* tiff = TIFFOpen((state / (prefix + ".tif")).c_str(), "r");
+    if (!tiff)
+      return false;
+    float x = 0, y = 0, x_resolution = 1, y_resolution = 1;
+    TIFFGetField(tiff, TIFFTAG_XPOSITION, &x);
+    TIFFGetField(tiff, TIFFTAG_YPOSITION, &y);
+    TIFFGetField(tiff, TIFFTAG_XRESOLUTION, &x_resolution);
+    TIFFGetField(tiff, TIFFTAG_YRESOLUTION, &y_resolution);
+    TIFFClose(tiff);
+    const auto coordinates = cv::imread((state / (prefix + "_x.tif")).string(), cv::IMREAD_UNCHANGED);
+    const cv::Rect area(
+        cv::Point(cvRound(x * x_resolution - placement.left), cvRound(y * y_resolution - placement.top)),
+        coordinates.size());
+    if (coordinates.type() != CV_16UC1 || (area & cv::Rect(cv::Point(), seam.size())) != area)
+      return false;
+    mapped[i] = cv::Mat::zeros(seam.size(), CV_8UC1);
+    cv::compare(coordinates, 65535, mapped[i](area), cv::CMP_NE);
+  }
+  const int missed_left = cv::countNonZero((mapped[0] & ~mapped[1]) & (seam != 0));
+  const int missed_right = cv::countNonZero((mapped[1] & ~mapped[0]) & (seam != 255));
+  if (missed_left || missed_right)
+    std::cerr << "Cropped seam lost " << missed_left << " left and " << missed_right << " right pixels\n";
+  return missed_left == 0 && missed_right == 0;
 }
 
 bool check_materialized_panorama() {
@@ -42,11 +77,11 @@ bool check_materialized_panorama() {
   } cleanup{root};
   const fs::path pto_gen = root / "pto_gen";
   std::ofstream(pto_gen) << R"(#!/bin/sh
-cat > hm_project.pto <<'PTO'
+cat > hm_project.pto <<PTO
 p f2 w1600 h800 v150 E0 R0 n"TIFF_m c:NONE r:CROP"
 m i0
 i w300 h200 f0 v75 a0 b0 c0 d0 e0 p0 r0 y-35 n"left.png"
-i w300 h200 f0 v75 a0 b0 c0 d0 e0 p0 r0 y35 n"right.png"
+i w300 h200 f0 v75 a0 b0 c0 d0 e0 p0 r${HM_TEST_PANORAMA_RIGHT_ROLL:-0} y35 n"right.png"
 # control points
 PTO
 )";
@@ -69,8 +104,15 @@ PTO
       matches.push_back({{float(x), float(y)}, {float(x - 100), float(y)}, 1.0f});
 
   bool ok = true;
-  for (int camera : {0, 1, 2}) {
-    const auto game = root / ("crop-" + std::to_string(camera));
+  const std::array<cv::Rect2d, 6> detections{
+      cv::Rect2d(210, 140, 20, 20), // Left camera with black padding and painted ice.
+      cv::Rect2d(1340, 330, 20, 20), // Right camera with all ice erased.
+      cv::Rect2d(665, 390, 20, 20), // Both maps exist, with only a narrow strip on the right.
+      cv::Rect2d(690, 640, 5, 5), // NONA writes an entirely unmapped right TIFF.
+      cv::Rect2d(680, 220, 20, 20), // The right TIFF rectangle overlaps left-only pixels.
+      cv::Rect2d(740, 400, 25, 5)}; // TIFF placement rationals round in opposite directions.
+  for (size_t scenario = 0; scenario < detections.size(); ++scenario) {
+    const auto game = root / ("crop-" + std::to_string(scenario));
     fs::create_directory(game);
     rink::HuginProject::Options options;
     options.horizontal_fov = 75;
@@ -79,52 +121,77 @@ PTO
     options.projection_framing.horizontal_fov = 150;
     options.projection_framing.auto_canvas = false;
     options.projection_framing.auto_crop = true;
-    options.analyze_crop = [camera](const fs::path&, const cv::Mat& preview) {
+    options.analyze_crop = [&](const fs::path&, const cv::Mat& preview) {
       rink::PanoramaCropContent content;
-      const std::array<cv::Rect2d, 3> detections{
-          cv::Rect2d(210, 140, 20, 20), cv::Rect2d(1340, 330, 20, 20), cv::Rect2d(665, 390, 20, 20)};
-      content.scoreboard = detections[camera];
-      if (camera == 0) {
+      content.scoreboard = detections[scenario];
+      if (scenario == 0) {
         content.ice = cv::Mat::zeros(preview.size(), CV_8U);
         content.ice(cv::Rect(220, 150, 10, 10)).setTo(255);
+        content.reviewed_ice = true;
+      } else if (scenario == 1) {
+        content.ice = cv::Mat::zeros(preview.size(), CV_8U);
+        content.brush_edits = cv::Mat::zeros(preview.size(), CV_8U);
+        content.brush_edits(cv::Rect(220, 150, 10, 10)).setTo(1);
         content.reviewed_ice = true;
       }
       return content;
     };
+    if (scenario == 3)
+      setenv("HM_TEST_PANORAMA_RIGHT_ROLL", "20", 1);
     const auto result = rink::HuginProject::Configure(game, root / "left.png", root / "right.png", matches, options);
+    unsetenv("HM_TEST_PANORAMA_RIGHT_ROLL");
     if (!result.ok()) {
       std::cerr << result << '\n';
       return false;
     }
     const auto placement = rink::read_mapping_canvas_placement_locked(game);
+    const auto expected_size = cv::Size(detections[scenario].width + 200, detections[scenario].height + 200);
     ok &= expect(
-        placement.ok() && placement->width == 220 && placement->height == 220,
+        placement.ok() && cv::Size(placement->width, placement->height) == expected_size,
         "The runtime canvas must include the exact padding around a detection");
     const auto state = hm::game_storage::StateDirectory(game);
     const auto panorama = cv::imread((state / "panorama.tif").string(), cv::IMREAD_UNCHANGED);
-    ok &= expect(
-        panorama.size() == cv::Size(220, 220), "The saved panorama must cover the same crop and padding as playback");
-    if (camera == 0) {
+    ok &=
+        expect(panorama.size() == expected_size, "The saved panorama must cover the same crop and padding as playback");
+    if (scenario == 0) {
       ok &= expect(
           panorama.size() == cv::Size(220, 220) && panorama.type() == CV_8UC4 &&
               panorama.at<cv::Vec4b>(0, 100)[3] == 0 && panorama.at<cv::Vec4b>(110, 110)[2] > 0,
           "The edge crop must retain the black margin and camera pixel position");
     }
     const auto seam = cv::imread((state / "seam_file.png").string(), cv::IMREAD_GRAYSCALE);
-    if (camera < 2) {
+    if (scenario < 2 || scenario == 3) {
       ok &= expect(
-          !seam.empty() && seam.at<unsigned char>(0, 0) == (camera == 0 ? 0 : 255),
+          seam.size() == expected_size && cv::countNonZero(seam != (scenario == 1 ? 255 : 0)) == 0,
           "A single-camera panorama must select the contributing camera");
-    } else {
+    }
+    if (scenario == 2) {
       const auto right_edge = cv::imread((state / "mapping_0001_x.tif").string(), cv::IMREAD_UNCHANGED);
       ok &= expect(
           right_edge.type() == CV_16UC1 && right_edge.cols > 1 && right_edge.cols < 32 &&
               cv::countNonZero(right_edge != 65535) > 0 && !seam.empty(),
           "A narrow redundant camera contribution must survive materialization with a usable seam");
     }
+    if (scenario == 3) {
+      const auto empty = cv::imread((state / "mapping_0001_x.tif").string(), cv::IMREAD_UNCHANGED);
+      ok &= expect(
+          empty.size() == cv::Size(1, 1) && empty.type() == CV_16UC1 && empty.at<uint16_t>(0, 0) == 65535,
+          "An emitted all-unmapped camera must become a single empty map sample");
+    }
+    if (scenario == 4 || scenario == 5) {
+      ok &= expect(
+          placement.ok() && seam_preserves_exclusive_pixels(state, *placement, seam),
+          "The cropped seam must select the only mapped camera at every exclusive pixel");
+    }
     ok &= expect(
-        fs::exists(state / rink::kPanoramaCropMaskArtifact) == (camera == 0),
+        fs::exists(state / rink::kPanoramaCropMaskArtifact) == (scenario < 2),
         "Reviewed ice must be committed with its exact maps");
+    if (scenario == 1) {
+      const auto retained = cv::imread((state / rink::kPanoramaCropMaskArtifact).string(), cv::IMREAD_UNCHANGED);
+      ok &= expect(
+          !retained.empty() && retained.type() == CV_8UC3 && retained.at<cv::Vec3b>(150, 220) == cv::Vec3b(0, 1, 0),
+          "Erasing all reviewed ice still permits and retains a scoreboard-only crop");
+    }
   }
   for (bool detect_to_edges : {false, true}) {
     const auto game = root / (detect_to_edges ? "full-detection" : "full-fallback");
@@ -185,10 +252,15 @@ int main() {
   evidence.coverage(cv::Rect(50, 50, 120, 120)).setTo(255);
   evidence.ice.at<uint8_t>(70, 80) = 255;
   evidence.brush_edits.at<uint8_t>(70, 80) = 1;
+  evidence.brush_edits.at<uint8_t>(70, 90) = 2;
   evidence.brush_edits.at<uint8_t>(60, 290) = 2;
   const auto reviewed = rink::DetectPanoramaCropContent(cv::Mat::zeros(small, CV_8UC3), evidence, {}, true);
   ok &= expect(
       reviewed.ok() && reviewed->ice.at<uint8_t>(70, 80) == 255 && reviewed->ice.at<uint8_t>(60, 290) == 255,
       "Older brush edits apply outside the latest reviewed coverage and yield to newer paint inside it");
+  ok &= expect(
+      reviewed.ok() && reviewed->brush_edits.at<uint8_t>(70, 80) == 2 &&
+          reviewed->brush_edits.at<uint8_t>(70, 90) == 1 && reviewed->brush_edits.at<uint8_t>(60, 290) == 2,
+      "The brush artifact must retain the same review precedence for the next playback inference");
   return ok && check_materialized_panorama() ? 0 : 1;
 }

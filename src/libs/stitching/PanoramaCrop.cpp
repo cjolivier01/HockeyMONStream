@@ -79,12 +79,20 @@ absl::StatusOr<PanoramaCropContent> DetectPanoramaCropContent(
     else
       std::clog << "Panorama crop ice detection unavailable: " << ice.status() << '\n';
   }
-  if (content.brush_edits.size() == preview.size() && content.brush_edits.type() == CV_8UC1) {
+  const bool has_brush = content.brush_edits.size() == preview.size() && content.brush_edits.type() == CV_8UC1;
+  if (has_brush) {
     content.ice.setTo(0, content.brush_edits == 1);
     content.ice.setTo(255, content.brush_edits == 2);
   }
   if (has_review) {
     evidence.ice.copyTo(content.ice, evidence.coverage);
+    if (has_brush) {
+      // A newer output review can reverse an earlier stroke. Keep that choice
+      // in the brush artifact as well as the crop extent for later inference.
+      const cv::Mat reviewed_strokes = (content.brush_edits != 0) & evidence.coverage;
+      content.brush_edits.setTo(1, reviewed_strokes & (evidence.ice == 0));
+      content.brush_edits.setTo(2, reviewed_strokes & (evidence.ice != 0));
+    }
     content.reviewed_ice = true;
   }
   if (check_cancelled())

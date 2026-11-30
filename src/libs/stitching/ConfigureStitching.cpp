@@ -5683,7 +5683,9 @@ absl::Status paint_detected_rink_mask(
     }
     if (points == 0)
       return absl::InvalidArgumentError("No ice brush strokes supplied");
-    if (cv::countNonZero(edited) == 0)
+    // The pre-crop review records brush edits and can explicitly omit ice.
+    // A playback mask still needs at least one ice pixel.
+    if (!brush_edits && cv::countNonZero(edited) == 0)
       return absl::InvalidArgumentError("The edited rink mask contains no ice");
     bool changed = cv::norm(edited, profile.masks.front(), cv::NORM_INF) != 0;
     profile.masks.front() = std::move(edited);
@@ -5915,7 +5917,7 @@ absl::StatusOr<PanoramaCropContent> analyze_calibration_panorama_crop(
     profile.masks.push_back(content.ice);
     HM_RETURN_IF_ERROR(paint_detected_rink_mask(scratch, still, profile, cancelled, &content.brush_edits));
     content.ice = profile.masks.front();
-    content.reviewed_ice = cv::countNonZero(content.ice) > 0;
+    content.reviewed_ice = true;
     hm::WriteRuntimeConsole("HSTREAM_RINK_MASK_PAINT status=selected");
   }
   return content;
