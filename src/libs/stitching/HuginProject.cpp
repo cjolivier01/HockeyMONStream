@@ -2642,12 +2642,14 @@ absl::StatusOr<std::optional<HuginProject::CanvasProvenance>> HuginProject::Read
 absl::StatusOr<std::optional<HuginProject::CanvasProvenance>> HuginProject::ReadCanvasProvenanceAtDirectory(
     const fs::path& directory) {
   const fs::path path = directory / kStitchCanvasProvenanceArtifact;
-  std::error_code error;
-  if (!fs::exists(path, error)) {
-    if (error)
-      return absl::InternalError("Unable to inspect stitching canvas provenance: " + error.message());
-    return std::nullopt;
+  struct stat metadata{};
+  if (fresh_stitch_lstat(path.c_str(), &metadata) != 0) {
+    if (errno == ENOENT)
+      return std::nullopt;
+    return absl::InternalError("Unable to inspect stitching canvas provenance: " + std::string(std::strerror(errno)));
   }
+  if (!S_ISREG(metadata.st_mode))
+    return absl::FailedPreconditionError("Stitching canvas provenance must be a regular file: " + path.string());
   auto contents = read_bounded_hugin_file(path, 64 * 1024);
   if (!contents.ok())
     return contents.status();

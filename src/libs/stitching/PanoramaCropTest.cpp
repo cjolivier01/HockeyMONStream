@@ -237,10 +237,15 @@ PTO
           group_repair.ok() && fs::status(seam_path).permissions() == seam_mode,
           "Runtime seam repair must preserve the saved seam permissions");
       fs::remove(seam_path);
-      std::ofstream(state / rink::kStitchCanvasProvenanceArtifact) << "invalid provenance";
+      const auto provenance = state / rink::kStitchCanvasProvenanceArtifact;
+      std::ofstream(provenance) << "invalid provenance";
       const auto stale = rink::maybe_create_default_seam_file(game.string(), 0);
+      ok &= expect(!stale.ok() && !fs::exists(seam_path), "Seam repair must reject malformed crop provenance");
+      fs::remove(provenance);
+      fs::create_symlink("missing-provenance", provenance);
+      const auto dangling = rink::maybe_create_default_seam_file(game.string(), 0);
       unsetenv("HM_ALLOW_HARD_SEAM_FALLBACK");
-      ok &= expect(!stale.ok() && !fs::exists(seam_path), "Seam repair must reject unreadable crop provenance");
+      ok &= expect(!dangling.ok() && !fs::exists(seam_path), "Seam repair must reject a dangling provenance symlink");
     }
     if (scenario >= 4) {
       ok &= expect(
