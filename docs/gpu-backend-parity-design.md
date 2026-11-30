@@ -778,14 +778,22 @@ qualified before it replaces the old.
 ### 5. Kernels
 
 - Move four CUDA-only kernels to `gpu_library`: `cudaHighBitStitch`,
-  `cudaPlayCropper`, `ScoreboardCuda`, `cudaDrawText`. `ScoreboardCuda` is
-  moved, and needed nothing new of `gpu_library`: its header became a header
-  library among its dependencies, as the other shared kernels have, and the
-  one option it set, position-independent code from the host compiler,
-  changed nothing in what nvcc made. `gpu_library` gains `copts` and `hdrs`
-  only if one of the other three needs them. An earlier draft also gave its
-  HIP objects a dependency file, to hold a kernel to the files its target
-  declares. The kernels are compiled in the sandbox for that instead; [Per-PR
+  `cudaPlayCropper`, `ScoreboardCuda`, `cudaDrawText`. The first three are
+  moved. Each kernel's header is in a header library among its dependencies,
+  as the other shared kernels' are: the scoreboard's became one, and the
+  other two had theirs, which are for both backends now. `ScoreboardCuda`
+  needed nothing new of `gpu_library`: the one option its rule set changed
+  nothing in what nvcc made. The other two needed one thing. Their rules
+  asked the host compiler for position-independent code, without which the
+  object a test links comes out another, and the play cropper's rule had nvcc
+  keep its intermediate files. So `gpu_library` takes options for nvcc alone,
+  `nvcc_copts`, and the two kernels keep the options they had.
+  `cudaPlayCropper` has no kernel of its own: it hands a surface of the batch
+  layer to the Program kernel, and is compiled as a kernel source so that
+  NVIDIA's object stays what it was. `gpu_library` gains `hdrs` only if
+  `cudaDrawText` needs it. An earlier draft also gave its HIP objects a
+  dependency file, to hold a kernel to the files its target declares. The
+  kernels are compiled in the sandbox for that instead; [Per-PR
   gates](#per-pr-gates) says why.
 - `PreviewTexture.cu` stays NVIDIA-only. Its input is a surface object from
   `cudaGraphicsGLRegisterImage`, which the AMD stack rejects. AMD preview does
@@ -1230,7 +1238,7 @@ cutover.
    patched sources, which now carry the manifest's notice.
 3. **Portable foundations.** The libraries plugins sit on lose their fences,
    bottom-up, and their tests run on AMD; `gst_cc_plugin`'s portable mode; the
-   four kernels, of which the scoreboard's is moved; the conversion kernels
+   four kernels, of which three are moved; the conversion kernels
    and the NPP equivalents; the HIP kernel compilations in the sandbox, which
    is done.
 4. **AMD edge elements,** each with its conformance suite: the import facility

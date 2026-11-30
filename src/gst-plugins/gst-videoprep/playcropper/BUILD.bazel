@@ -1,5 +1,5 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
-load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load("//bazel:gpu_library.bzl", "gpu_library")
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-videoprep/playcropper"
@@ -111,6 +111,20 @@ cc_test(
     ], testonly = True),
 )
 
+# The same test for either backend, among the kernel tests both run. The one
+# above stays what a CUDA build's `//...` runs.
+cc_test(
+    name = "play_cropper_kernel_test",
+    srcs = ["ShadowToneCudaTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [
+        ":play_cropper_cuda_lib",
+        ":play_cropper_cuda_lib_h",
+        ":shadow_tone_curve",
+        "//src/libs/program:frame_geometry",
+    ],
+)
+
 cc_library(
     name = "shadow_tone_curve",
     deps = ["//src/libs/program:shadow_tone_curve"],
@@ -119,54 +133,33 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
-cuda_library(
+# The Program crop as the play cropper calls it, on a packed surface of the
+# batch layer, for both backends. It has no kernel of its own: it hands the
+# surface to the shared Program kernel.
+gpu_library(
     name = "play_cropper_cuda_lib",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
-    srcs = [
-        "cudaPlayCropper.cu",
-    ],
-    hdrs = [
-    ],
-    copts = [
-        # "-std=c++17",
+    srcs = ["cudaPlayCropper.cu"],
+    nvcc_copts = [
         "-Xcompiler=-fPIC",
-        # "-Xcompiler=-rdynamic",
-        #"-Xcompiler=-O0",
-        #"-Xcompiler=-g",
         "-Wno-deprecated-gpu-targets",
-        #"-G",
-        #"-g",
         "-keep",
-        #"-O0",
     ],
-    # includes = ["."],
-    visibility = ["//visibility:private"],
-    deps = cuda_dependencies("play_cropper_cuda_lib", [
-        "//src/libs/program:gpu",
+    deps = [
         ":play_cropper_cuda_lib_h",
         ":shadow_tone_curve",
-        "//src/libs/common:utils",
-        "@deepstream//:deepstream_lib",
-        "//toolchains/jetson:cuda_runtime",
-    ]),
+        "//src/libs/program:gpu",
+    ],
 )
 
 cc_library(
     name = "play_cropper_cuda_lib_h",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
-    srcs = [
-    ],
-    hdrs = [
-        "cudaPlayCropper.h",
-    ],
+    hdrs = ["cudaPlayCropper.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
-        "//src/libs/common:utils",
-        "@deepstream//:deepstream_lib",
-        "//toolchains/jetson:cuda_runtime",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu:runtime",
+        "@hm//hockeymon/csrc/play_tracker",
     ],
 )
 

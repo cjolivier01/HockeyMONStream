@@ -1,42 +1,37 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
-load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load("//bazel:gpu_library.bzl", "gpu_library")
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-videoprep/stitcher"
 
-cuda_library(
+# The stitcher's high-bit kernels, for both backends: packed RGB10A2 to the
+# half-float canvas, and the canvas to 8-bit and 10-bit output with rotation,
+# shadow lift and exposure.
+gpu_library(
     name = "high_bit_stitch_cuda",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["cudaHighBitStitch.cu"],
-    copts = [
+    nvcc_copts = [
         "-Xcompiler=-fPIC",
         "-Wno-deprecated-gpu-targets",
     ],
-    visibility = ["//visibility:private"],
-    deps = cuda_dependencies("high_bit_stitch_cuda", [
+    deps = [
         ":high_bit_stitch_cuda_h",
         "//src/gst-plugins/gst-videoprep/playcropper:shadow_tone_curve",
-        "//toolchains/jetson:cuda_runtime",
-        "@deepstream//:deepstream_lib",
-        "@hm-cupano//src/pano:cuda_pano",
-    ]),
+    ],
 )
 
 cc_library(
     name = "high_bit_stitch_cuda_h",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     hdrs = ["cudaHighBitStitch.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = cuda_dependencies("high_bit_stitch_cuda_h", [
-        "//toolchains/jetson:cuda_runtime",
-        "@deepstream//:deepstream_lib",
+    deps = [
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu:runtime",
         "@hm-cupano//src/pano:cuda_matrix",
         "@hm-cupano//src/pano:cuda_pano",
         "@opencv_linux//:opencv",
-    ]),
+    ],
 )
 
 cc_library(
@@ -87,6 +82,22 @@ cc_test(
         "@hm-cupano//src/pano:cuda_matrix",
         "@hm-cupano//src/cuda:cuda_blend_cuda_lib",
     ], testonly = True),
+)
+
+# The same test for either backend, among the kernel tests both run. The one
+# above stays what a CUDA build's `//...` runs.
+cc_test(
+    name = "high_bit_stitch_kernel_test",
+    srcs = ["HighBitStitchCudaTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [
+        ":high_bit_stitch_cuda",
+        ":high_bit_stitch_cuda_h",
+        "//src/gst-plugins/gst-videoprep/playcropper:shadow_tone_curve",
+        "@hm-cupano//src/pano:cuda_matrix",
+        # hm-cupano's kernels for the build's backend come with its panorama library.
+        "@hm-cupano//src/pano:cuda_pano",
+    ],
 )
 
 cc_test(

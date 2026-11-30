@@ -1,8 +1,6 @@
 #include "hstream/src/gst-plugins/gst-videoprep/playcropper/ShadowToneCurve.h"
 #include "hstream/src/gst-plugins/gst-videoprep/playcropper/cudaPlayCropper.h"
 
-#include <cuda_runtime.h>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -34,8 +32,8 @@ bool transform_sample(
   uint8_t* device_input = nullptr;
   uint8_t* device_output = nullptr;
   cudaStream_t stream = nullptr;
-  if (!cuda_ok(cudaMalloc(&device_input, input.size()), "cudaMalloc(input)") ||
-      !cuda_ok(cudaMalloc(&device_output, output->size()), "cudaMalloc(output)") ||
+  if (!cuda_ok(cudaMalloc(reinterpret_cast<void**>(&device_input), input.size()), "cudaMalloc(input)") ||
+      !cuda_ok(cudaMalloc(reinterpret_cast<void**>(&device_output), output->size()), "cudaMalloc(output)") ||
       !cuda_ok(cudaStreamCreate(&stream), "cudaStreamCreate") ||
       !cuda_ok(
           cudaMemcpyAsync(device_input, input.data(), input.size(), cudaMemcpyHostToDevice, stream),
