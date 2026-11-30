@@ -141,6 +141,42 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends enblend ffmpeg hugin-tools perl \
     && rm -rf /var/lib/apt/lists/*
 
+# DeepStream is a build dependency NVIDIA publishes only behind a login, so it
+# is not in this directory. make_deb_docker.sh stages the artifact it resolved
+# as the one file in its private deepstream-artifact build context, under the
+# DEEPSTREAM_DEB_NAME. That prevents a .dockerignore beside the original
+# artifact from hiding it. The bind mount keeps the package itself out of the
+# image: only what it installs becomes a layer. BuildKit sends that one file
+# and keys this step on its content, so the install runs when the artifact
+# changes rather than on every package build. Everything above this step is
+# independent of the artifact and stays cached when it does change.
+#
+# DEEPSTREAM_RELAX says which of the artifact's own dependency pins
+# remove_deb_dependencies.py rewrites first, for a target they do not install
+# on: none, cuda-minor, or ubuntu24-and-cuda-minor. Two rewrites of one package
+# differ byte for byte, so the rewritten copy is made here, where the step is
+# keyed on the artifact and the script instead of on that copy.
+ARG DEEPSTREAM_DEB_NAME
+ARG DEEPSTREAM_RELAX=none
+RUN --mount=type=bind,from=deepstream-artifact,source=${DEEPSTREAM_DEB_NAME},target=/inputs/deepstream.deb \
+    --mount=type=bind,from=hstream-scripts,source=remove_deb_dependencies.py,target=/inputs/remove_deb_dependencies.py \
+    set -eu; \
+    package=/inputs/deepstream.deb; \
+    relax_options=; \
+    case "${DEEPSTREAM_RELAX}" in \
+      none) ;; \
+      cuda-minor) relax_options=--keep-distribution-pins ;; \
+      ubuntu24-and-cuda-minor) ;; \
+      *) echo "ERROR: unknown DEEPSTREAM_RELAX: ${DEEPSTREAM_RELAX}" >&2; exit 1 ;; \
+    esac; \
+    if [ "${DEEPSTREAM_RELAX}" != none ]; then \
+      package=/tmp/deepstream-relaxed.deb; \
+      python3 /inputs/remove_deb_dependencies.py ${relax_options} --output "${package}" /inputs/deepstream.deb; \
+    fi; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends "${package}"; \
+    rm -rf /tmp/deepstream-relaxed.deb /var/lib/apt/lists/*
+
 COPY build-hstream-deb.sh /usr/local/bin/build-hstream-deb
 RUN chmod 0755 /usr/local/bin/build-hstream-deb
 
