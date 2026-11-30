@@ -321,6 +321,13 @@ process imports, and the CLI sets it before its first import:
   3840x2160, a quarter of a millisecond on an idle one, and with HIP busy
   19 ms on the RX 9060 XT and 100 ms on the Radeon 780M on average.
 
+On [the reference run](reference-run.md) keeping imports is worth about one
+percent: 5.31 frames per second on the RX 9060 XT against 5.26 importing for
+each use, with as many frames and an archive of the same size. The legacy
+path does one pair of frames at a time, so when it frees an import the GPU
+has nothing else to wait for. The cost keeping removes is the one measured
+with HIP busy, which is what the streaming graph will be.
+
 An import without a mode is refused, and so is another mode while anything is
 imported. `docs/gpu-backend-element-contracts.md` has the rules, what was
 measured on the two drivers before the import was kept, and what the checking

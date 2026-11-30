@@ -3,10 +3,14 @@
 **Status: proposed, and begun.** Milestones 1, 1b and 2 are implemented. The
 audit that ends 1b keeps ten files only provisionally: whether the releases
 it read may stand for the one their code was taken from, and the notice they
-should carry, are the owner's to answer. Milestone 3 has begun: the HIP
-kernels compile in the sandbox, and the libraries that use the batch metadata
-and nothing else of the SDK build for both backends. The rest is proposed.
-`docs/amd-gpu.md` describes what the ROCm build does today.
+should carry, are the owner's to answer. Of milestone 3, the HIP kernels
+compile in the sandbox, three of its four kernels are moved, the conversion
+kernels and the NPP equivalents are written, and `common:status`,
+`common:surface` and the libraries that use the batch metadata and nothing
+else of the SDK build for both backends. Its text kernel, `gst_cc_plugin`'s
+portable mode and what `docs/gpu-backend-element-contracts.md` carries into
+it are not done. Milestone 4 has its first piece, the VA import facility. The
+rest is proposed. `docs/amd-gpu.md` describes what the ROCm build does today.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
@@ -1046,9 +1050,12 @@ claim on a real game.
 
 ### Per-PR gates
 
-Master is recorded red for `hstream_ui_test` on NVIDIA. Every gate is "no new
-failures against the recorded base", not "all green". A PR that is of two
-types passes both gates.
+Master is recorded red for `debian_packaging_policy_test` on both backends.
+Some tests also fail in some full runs and pass by themselves, and a failure
+of one of those is run again by itself. On NVIDIA `hstream_ui_test` is one:
+it takes more than half of its 900 seconds, and has timed out in a full run.
+Every gate is "no new failures against the recorded base", not "all green". A
+PR that is of two types passes both gates.
 
 "NVIDIA deliverables" is a fixed set: every output of the NVIDIA and Jetson
 configurations that `aquery` lists for the product and manual targets, the
@@ -1079,9 +1086,12 @@ ripper's sysroot directory is empty.
 `manual`. The target kinds are what make it mean something: before
 them the installed SDK's repository rule failed outright on a host without the
 SDK. `make check-target-kinds-rocm` asserts that the set is not empty and
-fails if a build left out a target that is not NVIDIA-only. Two tests in the
-set are recorded red there: `hstream_ui_test` times out and
-`debian_packaging_policy_test` fails, as it does at master.
+fails if a build left out a target that is not NVIDIA-only. One test in the
+set is recorded red there, `debian_packaging_policy_test`. `hstream_ui_test`
+timed out in the first runs of the set and has passed in each since, in about
+500 of its 900 seconds. `pipeline_startup_error_test`,
+`preview_rtp_gate_test`, `paced_playback_test` and `workflow_setup_test` have
+each failed in a full run there and passed by themselves.
 `make test-amd-import` names the manual AMD hardware tests that import and are
 in no other target, `rink_map_gpu_test` and `camera_decoder_test`, with the
 import suite, for the gates that touch them.
