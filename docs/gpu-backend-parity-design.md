@@ -1,10 +1,12 @@
 # One pipeline for NVIDIA and AMD
 
-**Status: proposed, and begun.** Milestone 1, milestone 2, and of 1b the
-output-directory suffix, the target kinds and the licence check are
-implemented. Milestone 3 has begun, with the libraries that use the batch
-metadata and nothing else of the SDK. The rest is proposed. `docs/amd-gpu.md`
-describes what the ROCm build does today.
+**Status: proposed, and begun.** Milestones 1, 1b and 2 are implemented. The
+audit that ends 1b keeps ten files only provisionally: whether the releases
+it read may stand for the one their code was taken from, and the notice they
+should carry, are the owner's to answer. Milestone 3 has begun: the HIP
+kernels compile in the sandbox, and the libraries that use the batch metadata
+and nothing else of the SDK build for both backends. The rest is proposed.
+`docs/amd-gpu.md` describes what the ROCm build does today.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
@@ -141,11 +143,11 @@ reformatting does not hide it.
 
 - 62 source files carry the tag, 18,980 lines, and four config files.
 - 13 of the 62 have at least 99.5% of their runs in one file DeepStream 9.2
-  ships. 51 share more than half their runs with one. Over all 62, 53% of
+  ships. 52 share more than half their runs with one. Over all 62, 52% of
   their distinct runs occur somewhere in the 9.2 sources.
 - The two largest are the exception by size. 23% of the runs of
   `deepstream_source_bin.cpp` (5,572 lines) are in the sample's file, and that
-  is 90% of the sample's. For `deepstream_sink_bin.cpp` (2,401) it is 28% and
+  is 90% of the sample's. For `deepstream_sink_bin.cpp` (2,446) it is 27% and
   80%.
 - Untagged files overlap too. `deepstream_app.cpp` has no notice and shares
   54% of its runs with the sample. In the videoprep base,
@@ -159,11 +161,15 @@ with copying or common ancestry. It says nothing about the rest of a file:
 not who wrote it, and not which release it came from. The repository's history
 begins with the files already changed, so it cannot say either.
 
-The tagged files say "Copyright (c) 2018-2023" and carry NVIDIA's proprietary
-notice, so they were taken from an older release. Every file they are compared
-with is Apache-2.0 today: all 144 C, C++ and CUDA files under `sources/apps`,
-and every sample plugin. Whether the files here may be relabelled or rebuilt on
-that basis is the owner's decision, not this document's.
+The tagged files carry NVIDIA's proprietary notice. What they show points to
+DeepStream 7.1 as their baseline and does not establish it:
+`deepstream_app_version.h` among them is 7.1's byte for byte, and 58 of the
+62 have the copyright years of their closest file in 7.1. In 7.1
+`deepstream-app`, the common application sources and `gst-dsexample` were
+proprietary. Every file the tagged files are compared with is Apache-2.0
+today: all 144 C, C++ and CUDA files under `sources/apps`, and every sample
+plugin. Whether the files here may be relabelled or rebuilt on that basis is
+the owner's decision, not this document's.
 
 Until the owner decides, the plan is the conservative one:
 
@@ -173,13 +179,22 @@ Until the owner decides, the plan is the conservative one:
   sample carried in the release the code was taken from, which is established
   by hand. Each file ends as one of: kept, with the notice it should carry;
   held out of the AMD build; or replaced.
-- The audit starts with what the ROCm set must compile: the three videoprep
-  files above, `hmcustomlib_interface.hpp` (34%), `ApplicationPayload.cpp`
-  (36%), `gstvideoprep.cpp` and its header (19%, 18%), and `gstplaytracker.cpp`
-  and its header (19%, 28%).
-- `customlib_impl.cpp` here still carries the MIT header of the video
-  template's customisation library. That is evidence for the videoprep base. It
-  is not yet a conclusion about each file.
+- `docs/gpu-backend-provenance-audit.md` is that audit, against the sources
+  of four releases. The samples were relicensed at 9.1: before it the video
+  template and the dewarper were MIT, and `deepstream-app` and `gst-dsexample`
+  were proprietary. A ROCm build names two listed files today, and neither
+  descends from a sample. Of what milestone 3 would add, the videoprep base,
+  `ApplicationPayload.cpp` and `gstvideoprep.cpp` descend from samples that
+  were MIT in 7.1 and in 8.0, and are kept provisionally. They do not state
+  the release they were taken from, which the rule above asks for, so an AMD
+  build compiles none of them until the owner has accepted what was read
+  and settled the notice. `gstplaytracker.cpp`
+  descends from `gst-dsexample` and is held out, which costs nothing: the
+  graph makes `vpplaytracker`, not that element. One macro and three
+  functions of `pipeline_utils.cpp` are replaced. What the tagged files show
+  points to 7.1 as their baseline, which was read; nothing older was, and
+  how each file was imported is not established. The audit ends with what
+  is asked of the owner.
 - The same rule applies whenever a later milestone admits a file to the AMD
   build, not only to the first set.
 
@@ -1175,6 +1190,8 @@ cutover.
      from the configured build, data and runfiles included. Done:
      `bazel/licence.bzl` and `scripts/check_licence_tags.py`;
    - the provenance audit of every file that set compiles, and its outcomes.
+     Done: `docs/gpu-backend-provenance-audit.md`. Ten files are kept
+     provisionally, until the owner has answered its first two questions.
 2. **The base library on AMD.** The pin with its manifest, sync script and
    check, and a test on NVIDIA hosts that the pinned files equal the installed
    SDK's where the versions match; the build of the metadata library, glue and
@@ -1318,13 +1335,15 @@ refusal is removed, and the shared application code is what runs it.
 - **Moving logic out of `PipelineApp.cpp` and splitting the configurator can
   regress NVIDIA.** The session comparison, the configurator guard and the
   budgets are what catch it.
-- **The audit can reach the videoprep shell.** 19% of `gstvideoprep.cpp`'s
-  token runs also occur in `gstnvdewarper.cpp`, and they are 29% of that
-  file's. If the
-  audit finds that the shell descends from a sample that carried the
-  proprietary notice, milestone 5 needs the owner's answer or a rewritten
-  shell. A rewritten shell would be AMD-only, or pass the plugin gate with a
-  Jetson run.
+- **The audit reached the videoprep shell, and kept it provisionally.** 19%
+  of `gstvideoprep.cpp`'s token runs also occur in `gstnvdewarper.cpp`, and
+  they are 29% of that file's. The dewarper was MIT in 7.1 and in 8.0. The
+  audit leaves two things to the owner: the videoprep files do not state the
+  release they were taken from, which the rule asks for, and the notice the
+  shell should carry. An AMD build does not compile the shell until both
+  are answered. If either goes against it, milestone 5 needs an older
+  release read or a rewritten shell. A rewritten shell would be AMD-only, or
+  pass the plugin gate with a Jetson run.
 - **Completion has three contingencies.** Appearance tracking and team
   affiliation need a model AMD may use; today both use NVIDIA's. BF16 and INT8
   depend on what MIGraphX can do. And the licensing answers decide the route.
@@ -1405,7 +1424,10 @@ first before milestone 7; the third before milestone 10.
 2. **How should untagged files with sample ancestry be treated?** The audit at
    1b records the facts for each. The conservative default keeps a file only
    where its ancestor's licence at the time allows it, and holds out or
-   replaces the rest.
+   replaces the rest. `docs/gpu-backend-provenance-audit.md` has the facts.
+   It keeps ten files only provisionally and ends with what is asked for
+   them: whether 7.1 and 8.0 may stand for the release their code was taken
+   from, and the notice they should carry.
 3. **Which appearance model may AMD use?** The ReID model is NVIDIA's
    ReIdentificationNet under NVIDIA's terms, and team affiliation uses it too.
    Either answer leaves work: qualifying that model on MIGraphX, or selecting

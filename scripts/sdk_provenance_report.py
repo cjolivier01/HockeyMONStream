@@ -20,10 +20,16 @@ What the numbers mean:
 - A low share shows that this measure found little. It is not a clearance.
 - The licence column is what the compared sources state today. A sample that
   NVIDIA publishes under one licence now may have carried another when the
-  code was taken.
+  code was taken. `--earlier` names the sources of an earlier release, once
+  for each, and the report then follows every untagged file it lists through
+  them: the file each release has closest to it, and what that file stated
+  then. A release is known by the version its `version` file states, beside
+  the sources, so each has to state one, as numbers between dots, and every
+  earlier one a different version below the release the report is against.
 
     scripts/sdk_provenance_report.py \
         --sdk-sources /opt/nvidia/deepstream/deepstream/sources \
+        --earlier /path/to/deepstream-7.1/sources \
         --output docs/gpu-backend-provenance.md
 """
 
@@ -54,6 +60,8 @@ STATED = re.compile(r"(?im)^[\s*/]*licen[cs]e\s*:\s*(\S.*?)[\s*/]*$")
 # None of those. The file may still say something this script cannot read.
 UNRECOGNISED = "none recognised"
 RUN = 10
+# A version this script can put in order: numbers between dots, each of the digits 0 to 9, however many.
+VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)*")
 # A file is listed when it shares this many runs with one SDK file, and those
 # runs are this share of our file or this share of the SDK file. Shorter or
 # thinner coincidences come from the GObject and GStreamer idioms every
@@ -82,19 +90,71 @@ KNOWN_DESCENDANTS = (
 )
 
 
-def runs_of(text):
-    """Hashes of every run of RUN consecutive code tokens."""
+def tokens_of(text):
+    """A file's code tokens, each with the line it begins on: comments removed and string contents emptied."""
 
     def blank(match):
         token = match.group(0)
-        return " " if token[0] == "/" else "''" if token[0] == "'" else '""'
+        # The lines a comment or a string spans stay, so that what follows it keeps its line.
+        return (" " if token[0] == "/" else "''" if token[0] == "'" else '""') + "\n" * token.count("\n")
 
-    tokens = TOKEN.findall(NOISE.sub(blank, text))
-    hashes = set()
-    for index in range(len(tokens) - RUN + 1):
-        joined = "\x1f".join(tokens[index : index + RUN])
-        hashes.add(hashlib.blake2b(joined.encode("utf-8", "replace"), digest_size=8).digest())
-    return hashes
+    cleaned = NOISE.sub(blank, text)
+    tokens = []
+    line = 1
+    at = 0
+    for match in TOKEN.finditer(cleaned):
+        line += cleaned.count("\n", at, match.start())
+        at = match.start()
+        tokens.append((match.group(0), line))
+    return tokens
+
+
+def run_hashes(tokens):
+    """The hash of each run of RUN consecutive tokens, in order: the run that begins at each token but the last few."""
+    words = [word for word, _ in tokens]
+    return [
+        hashlib.blake2b("\x1f".join(words[index : index + RUN]).encode("utf-8", "replace"), digest_size=8).digest()
+        for index in range(len(words) - RUN + 1)
+    ]
+
+
+def runs_of(text):
+    """Hashes of every run of RUN consecutive code tokens."""
+    return set(run_hashes(tokens_of(text)))
+
+
+def shared_lines(text, runs):
+    """The lines of a file on which a token of a run found among `runs` begins, in order.
+
+    A line between two tokens of such a run that holds only a comment, or the inside of a string, is not one.
+    """
+    tokens = tokens_of(text)
+    lines = set()
+    for index, run in enumerate(run_hashes(tokens)):
+        if run in runs:
+            lines.update(line for _, line in tokens[index : index + RUN])
+    return sorted(lines)
+
+
+def ranges(numbers):
+    """Sorted numbers as ranges: 3-5, 9, 12-13."""
+    spans = []
+    for number in numbers:
+        if spans and number == spans[-1][1] + 1:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+    return ", ".join(str(first) if first == last else f"{first}-{last}" for first, last in spans)
+
+
+def line_count(text):
+    """How many lines a file has, as tokens_of numbers them: a last one that does not end in a newline is a line."""
+    return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+
+
+def carries_tag(text):
+    """Whether the comments in a file's head name the tag, whatever else they name beside it."""
+    return TAG in head_comments(text)
 
 
 def licence_of(text):
@@ -116,37 +176,164 @@ def licence_of(text):
     return "stated as " + match.group(1)[:60] if match else UNRECOGNISED
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sdk-sources", required=True, type=pathlib.Path)
-    parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1])
-    parser.add_argument("--bazel", default="bazelisk", help="the command that runs `query` for this repository, with its startup options")
-    parser.add_argument("--output", type=pathlib.Path)
-    arguments = parser.parse_args()
-    if not arguments.sdk_sources.is_dir():
-        sys.exit(f"No SDK sources at {arguments.sdk_sources}")
-
-    sdk_runs = {}
-    sdk_licence = {}
-    for path in sorted(arguments.sdk_sources.rglob("*")):
+def read_release(sources):
+    """One release's sources: each file's runs and licence, the files that hold each run, and the release's version."""
+    if not sources.is_dir():
+        sys.exit(f"No SDK sources at {sources}")
+    runs = {}
+    licence = {}
+    tagged = set()
+    for path in sorted(sources.rglob("*")):
         if path.suffix in SUFFIXES and path.is_file():
-            name = path.relative_to(arguments.sdk_sources).as_posix()
+            name = path.relative_to(sources).as_posix()
             text = path.read_text(errors="replace")
-            sdk_runs[name] = runs_of(text)
-            sdk_licence[name] = licence_of(text)
-    if not sdk_runs:
-        sys.exit(f"No sources under {arguments.sdk_sources}")
+            runs[name] = runs_of(text)
+            licence[name] = licence_of(text)
+            if carries_tag(text):
+                tagged.add(name)
+    if not runs:
+        sys.exit(f"No sources under {sources}")
     owners = collections.defaultdict(list)
-    for name in sorted(sdk_runs):
-        for run in sdk_runs[name]:
+    for name in sorted(runs):
+        for run in runs[name]:
             owners[run].append(name)
-
     version = "unknown"
-    version_file = arguments.sdk_sources.parent / "version"
+    version_file = sources.parent / "version"
     if version_file.is_file():
         for line in version_file.read_text(errors="replace").splitlines():
             if line.startswith("Version:"):
                 version = line.split(":", 1)[1].strip()
+    return {"sources": sources, "version": version, "runs": runs, "licence": licence, "tagged": tagged, "owners": owners}
+
+
+def shared_with(ours, release):
+    """How many of a file's runs each file of a release holds, and how many some file of it holds."""
+    shared = collections.Counter()
+    anywhere = 0
+    for run in ours:
+        names = release["owners"].get(run)
+        if names:
+            anywhere += 1
+            for name in names:
+                shared[name] += 1
+    return shared, anywhere
+
+
+def closest(shared, ours, release, allowed=lambda name: True):
+    """The file of a release closest to one of ours, among those `allowed`: (name, runs shared, whether that makes a row).
+
+    Each SDK file is held to the thresholds by itself: the one sharing the
+    most runs can fail both shares while a smaller one passes its own. The
+    closest file is the one that qualifies with the most runs, then by name;
+    if none qualifies, the one with the most, and it makes no row. None when
+    no allowed file shares a run.
+    """
+    candidates = {name: count for name, count in shared.items() if allowed(name)}
+    if not candidates:
+        return None
+    qualifying = {
+        name: count
+        for name, count in candidates.items()
+        if count >= MINIMUM_SHARED_RUNS
+        and (count / len(ours) >= MINIMUM_SHARE_OF_OURS or count / max(len(release["runs"][name]), 1) >= MINIMUM_SHARE_OF_THEIRS)
+    }
+    best, count = min((qualifying or candidates).items(), key=lambda item: (-item[1], item[0]))
+    return best, count, bool(qualifying)
+
+
+def through(ours, release):
+    """One file in one release, for the second table: the closest file, and the closest that does not carry the tag.
+
+    Each is (name, share of ours, its licence then), or None where no file of
+    the release shares enough with ours to make a row.
+    """
+    shared, _ = shared_with(ours, release)
+
+    def found(allowed):
+        best = closest(shared, ours, release, allowed)
+        return (best[0], best[1] / len(ours), release["licence"][best[0]]) if best and best[2] else None
+
+    return found(lambda name: True), found(lambda name: name not in release["tagged"])
+
+
+def ordered(version):
+    """What a version is compared by, so that 9.10 follows 9.2, and 9.2.0 and 9.02 are 9.2.
+
+    None for one that is not numbers between dots, each written with the
+    digits 0 to 9. A number is compared by how many digits it has without
+    its leading zeros and then by those digits, which orders numbers of any
+    length as their values do.
+    """
+    if not VERSION.fullmatch(version):
+        return None
+    numbers = [part.lstrip("0") for part in version.split(".")]
+    while numbers and not numbers[-1]:
+        numbers.pop()
+    return [(len(number), number) for number in numbers]
+
+
+def in_order(earlier, release):
+    """The releases `--earlier` names, oldest first.
+
+    The second table knows a release by the version it states and nothing
+    else. So each one, and the release the report is against, has to state a
+    version that can be ordered, and every earlier one a different version
+    below the report's.
+    """
+    if not earlier:
+        return []
+    for one in earlier + [release]:
+        if ordered(one["version"]) is None:
+            sys.exit(
+                f"{one['sources']} states no version that can be put in order: {one['version']!r}. A release is known by the "
+                "`Version:` line of the `version` file beside its sources, which has to be numbers between dots."
+            )
+    chain = sorted(earlier, key=lambda one: ordered(one["version"])) + [release]
+    for before, after in zip(chain, chain[1:]):
+        if not ordered(before["version"]) < ordered(after["version"]):
+            sys.exit(
+                f"{before['sources']} is DeepStream {before['version']} and {after['sources']} is DeepStream {after['version']}. "
+                "Each release --earlier names has to be earlier than the one the report is against, and no two the same."
+            )
+    return chain[:-1]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--sdk-sources", required=True, type=pathlib.Path)
+    parser.add_argument(
+        "--earlier",
+        action="append",
+        default=[],
+        type=pathlib.Path,
+        help="the sources of an earlier release, once for each. With it every release, the report's own too, has to state a version "
+        "of numbers between dots in the `version` file beside its sources, and each earlier one a different version below the report's",
+    )
+    parser.add_argument("--lines", action="append", default=[], metavar="FILE", help="say which lines of this file are shared with its closest file in each release, and write no report")
+    parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1])
+    parser.add_argument("--bazel", default="bazelisk", help="the command that runs `query` for this repository, with its startup options")
+    parser.add_argument("--output", type=pathlib.Path)
+    arguments = parser.parse_args()
+    release = read_release(arguments.sdk_sources)
+    sdk_runs, sdk_licence, version = release["runs"], release["licence"], release["version"]
+    earlier = in_order([read_release(sources) for sources in arguments.earlier], release)
+    if arguments.lines:
+        missing = [name for name in arguments.lines if not (arguments.root / name).is_file()]
+        if missing:
+            sys.exit(f"No file {', '.join(missing)} under {arguments.root}")
+        for name in arguments.lines:
+            text = (arguments.root / name).read_text(errors="replace")
+            ours = runs_of(text)
+            total = line_count(text)
+            for one in earlier + [release]:
+                shared, _ = shared_with(ours, one)
+                best = closest(shared, ours, one)
+                if not best:
+                    print(f"{name}, DeepStream {one['version']}: shares no run with any file")
+                    continue
+                lines = shared_lines(text, one["runs"][best[0]])
+                print(f"{name}, DeepStream {one['version']}: {best[1] / len(ours):.0%} of its runs are in {best[0]} ({one['licence'][best[0]]}), on {len(lines)} of its {total} lines: {ranges(lines)}")
+        return
 
     ours_by_name = {
         path.relative_to(arguments.root).as_posix(): path
@@ -157,6 +344,8 @@ def main():
     rows = {}
     tagged = []
     tagged_runs = tagged_runs_in_sdk = 0
+    # Each untagged file outside tests, in each release: for the second table.
+    followed = {}
     for relative, path in ours_by_name.items():
         text = path.read_text(errors="replace")
         licence = licence_of(text)
@@ -166,36 +355,20 @@ def main():
             tagged.append(relative)
             if not test:
                 tagged_runs += len(ours)
-                tagged_runs_in_sdk += sum(1 for run in ours if run in owners)
+                tagged_runs_in_sdk += sum(1 for run in ours if run in release["owners"])
         if not ours:
             continue
-        shared = collections.Counter()
-        anywhere = 0
-        for run in ours:
-            names = owners.get(run)
-            if names:
-                anywhere += 1
-                for name in names:
-                    shared[name] += 1
+        if earlier and not carries_tag(text) and not test:
+            followed[relative] = [through(ours, one) for one in earlier + [release]]
+        shared, anywhere = shared_with(ours, release)
         if not shared:
             continue
-        # Each SDK file is held to the thresholds by itself: the one sharing
-        # the most runs can fail both shares while a smaller one passes its
-        # own. The closest file is the one that qualifies with the most runs,
-        # then by name; if none qualifies, the one with the most, and the
-        # file stays out of the table.
-        qualifying = {
-            name: count
-            for name, count in shared.items()
-            if count >= MINIMUM_SHARED_RUNS
-            and (count / len(ours) >= MINIMUM_SHARE_OF_OURS or count / max(len(sdk_runs[name]), 1) >= MINIMUM_SHARE_OF_THEIRS)
-        }
-        best, count = min((qualifying or shared).items(), key=lambda item: (-item[1], item[0]))
+        best, count, listed = closest(shared, ours, release)
         rows[relative] = {
             "lines": text.count("\n"),
             "licence": licence,
             "test": test,
-            "listed": bool(qualifying),
+            "listed": listed,
             "best": best,
             "shared": count,
             "of_ours": count / len(ours),
@@ -267,8 +440,9 @@ def main():
         )
     with_tag = [name for name in listed if rows[name]["licence"] == TAG]
     tagged_outside_tests = [name for name in tagged if name not in tests]
-    whole = [name for name in with_tag if rows[name]["of_ours"] >= 0.995]
-    majority = [name for name in with_tag if rows[name]["of_ours"] > 0.5]
+    # Of every tagged file outside tests, listed or not: one with fewer than forty runs can have most of them in one SDK file.
+    whole = [name for name in tagged_outside_tests if name in rows and rows[name]["of_ours"] >= 0.995]
+    majority = [name for name in tagged_outside_tests if name in rows and rows[name]["of_ours"] > 0.5]
     lines += [
         "",
         f"{len(listed)} files are listed; {len(with_tag)} of them carry `{TAG}` and {len(listed) - len(with_tag)} do not.",
@@ -278,12 +452,65 @@ def main():
         "in the SDK sources. These are shares of distinct runs, not of lines or of",
         "tokens, and the measure says nothing about the rest of a file.",
         "",
-        "Files under `src/` that carry the tag and are not listed, because they share",
-        "too little with any one SDK file:",
+        "Files under `src/` that carry the tag and are not listed, because what they",
+        "share with any one SDK file does not make a row:",
         "",
     ]
     quiet = [name for name in tagged if name not in listed and name not in tests]
     lines += [f"- `{name}`" for name in quiet] or ["- none"]
+
+    if earlier:
+        releases = earlier + [release]
+        # A file is followed when some release has a file close enough to it to make a row.
+        kept = sorted(
+            (name for name, found in followed.items() if any(overall for overall, _ in found)),
+            key=lambda name: (-max(overall[1] for overall, _ in followed[name] if overall), name),
+        )
+        stated = sorted({licence for one in releases for licence in one["licence"].values()}, key=lambda licence: (-sum(list(one["licence"].values()).count(licence) for one in releases), licence))
+        lines += [
+            "",
+            "## Through earlier releases",
+            "",
+            "The same measure against the sources of earlier releases, each by itself. What a release's",
+            "sources state is read from that release's own files.",
+            "",
+            "| Licence stated | " + " | ".join(f"DeepStream {one['version']}" for one in releases) + " |",
+            "| --- | " + " | ".join("---:" for _ in releases) + " |",
+        ]
+        for licence in stated:
+            lines.append(f"| `{licence}` | " + " | ".join(f"{list(one['licence'].values()).count(licence):,}" for one in releases) + " |")
+        lines.append("| Source files | " + " | ".join(f"{len(one['runs']):,}" for one in releases) + " |")
+        lines += [
+            "",
+            f"A file is followed here when it is under `src/`, outside tests, does not carry `{TAG}`, and",
+            "some release has a file that would make it a row of the table above. Here a file carries the tag",
+            "when the comments in its head name it, whatever else they state beside it. In each release:",
+            "",
+            "- **Closest file** is chosen as for the table above, among that release's files alone.",
+            f"- **Not under the tag** is the closest of that release's files that do not carry `{TAG}`,",
+            "  chosen the same way. `the same` means the closest file is such a file. `none` means no such",
+            "  file shares enough with ours to make a row.",
+            "- `not listed` means no file of that release shares enough with ours to make a row.",
+            "",
+            "A path a release does not have is not a file that did not exist: the samples moved between",
+            "releases, and each release is searched whole.",
+            "",
+            "| File | Release | Closest file | Of ours | Its licence then | Not under the tag | Of ours | Its licence then |",
+            "| --- | --- | --- | ---: | --- | --- | ---: | --- |",
+        ]
+        for name in kept:
+            for one, (overall, untagged) in zip(releases, followed[name]):
+                if not overall:
+                    lines.append(f"| `{name}` | {one['version']} | not listed | | | | | |")
+                    continue
+                if untagged and untagged[0] == overall[0]:
+                    other = "the same | |"
+                elif untagged:
+                    other = f"`{untagged[0]}` | {untagged[1]:.0%} | {untagged[2]}"
+                else:
+                    other = "none | |"
+                lines.append(f"| `{name}` | {one['version']} | `{overall[0]}` | {overall[1]:.0%} | {overall[2]} | {other} |")
+        lines += ["", f"{len(kept)} files are followed through {len(releases)} releases."]
 
     text = "\n".join(lines) + "\n"
     if arguments.output:
