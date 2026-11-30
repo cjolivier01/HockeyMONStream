@@ -2814,6 +2814,11 @@ absl::Status maybe_create_default_seam_file(const std::string& game_dir, size_t 
   std::cerr << "Existing seam mask is unusable; HM_ALLOW_HARD_SEAM_FALLBACK=1 permits regeneration: " << seam_status
             << std::endl;
 
+  const auto provenance = HuginProject::ReadCanvasProvenanceLocked(root);
+  if (provenance.ok() && *provenance && (**provenance).mapping_backend == MappingBackend::kNona &&
+      (**provenance).projection_framing && (**provenance).projection_framing->auto_crop)
+    return HuginProject::RepairCroppedSeam(seam_path, canvas_width, canvas_height, selected_scale);
+
   const int x0 = static_cast<int>(std::floor(p0.x_px * selected_scale));
   const int y0 = static_cast<int>(std::floor(p0.y_px * selected_scale));
   const int x1 = static_cast<int>(std::floor(p1.x_px * selected_scale));

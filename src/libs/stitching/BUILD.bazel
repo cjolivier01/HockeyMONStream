@@ -384,6 +384,7 @@ cc_test(
     ":canvas_constraint_check",
     ":hugin_project",
     ":panorama_crop",
+    ":stitching_core",
     "//src/libs/common:game_storage",
     "@opencv_linux//:opencv",
   ],

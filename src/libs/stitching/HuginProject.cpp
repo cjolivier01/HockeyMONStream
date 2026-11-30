@@ -946,7 +946,7 @@ bool is_empty_crop_remap(const fs::path& path) {
       std::strcmp(description, kEmptyCropRemap) == 0;
 }
 
-absl::StatusOr<cv::Mat> decode_nonuniform_seam(const fs::path& path, const PngLayout& layout) {
+absl::StatusOr<cv::Mat> decode_seam_image(const fs::path& path, const PngLayout& layout, bool allow_uniform = false) {
   cv::Mat seam;
   HM_ASSIGN_OR_RETURN(seam, decode_bounded_image(path, cv::IMREAD_GRAYSCALE, kMaximumParserPngBytes));
   if (seam.empty() || seam.type() != CV_8UC1 || seam.cols != layout.width || seam.rows != layout.height)
@@ -954,7 +954,7 @@ absl::StatusOr<cv::Mat> decode_nonuniform_seam(const fs::path& path, const PngLa
   double minimum = 0.0;
   double maximum = 0.0;
   cv::minMaxLoc(seam, &minimum, &maximum);
-  if (maximum <= minimum) {
+  if (maximum <= minimum && !allow_uniform) {
     const auto directory = path.parent_path();
     const bool left_empty = is_empty_crop_remap(directory / "mapping_0000.tif");
     const bool right_empty = is_empty_crop_remap(directory / "mapping_0001.tif");
@@ -969,7 +969,8 @@ absl::Status publish_normalized_seam(
     const cv::Mat& seam,
     int canvas_width,
     int canvas_height,
-    const fs::path& source_mode_path = {}) {
+    const fs::path& source_mode_path = {},
+    bool allow_uniform = false) {
   std::vector<unsigned char> encoded;
   if (!cv::imencode(".png", seam, encoded) || encoded.empty())
     return absl::InternalError("Unable to encode normalized seam: " + path.string());
@@ -1028,7 +1029,7 @@ absl::Status publish_normalized_seam(
       temporary_layout->height != canvas_height) {
     return absl::FailedPreconditionError("Encoded normalized seam has an invalid layout: " + temporary.string());
   }
-  auto decoded = decode_nonuniform_seam(temporary, *temporary_layout);
+  auto decoded = decode_seam_image(temporary, *temporary_layout, allow_uniform);
   if (!decoded.ok())
     return decoded.status();
 
@@ -1048,7 +1049,8 @@ absl::Status normalize_enblend_mask(
     const fs::path& mask_path,
     const fs::path& seam_path,
     int canvas_width,
-    int canvas_height) {
+    int canvas_height,
+    bool allow_uniform = false) {
   HM_RETURN_IF_ERROR(validate_decoded_dimensions(canvas_width, canvas_height, std::nullopt, "Enblend seam canvas"));
   auto placement = read_tiff_placement(mask_path, std::nullopt);
   if (!placement.ok())
@@ -1096,7 +1098,7 @@ absl::Status normalize_enblend_mask(
         left,
         canvas_width - left - retained.cols,
         cv::BORDER_REPLICATE);
-    return publish_normalized_seam(seam_path, normalized, canvas_width, canvas_height, mask_path);
+    return publish_normalized_seam(seam_path, normalized, canvas_width, canvas_height, mask_path, allow_uniform);
   } catch (const cv::Exception& exception) {
     return absl::ResourceExhaustedError("Unable to normalize enblend TIFF mask: " + std::string(exception.what()));
   } catch (const std::bad_alloc&) {
@@ -1129,7 +1131,7 @@ absl::Status validate_and_normalize_seam(const fs::path& path, int canvas_width,
     }
   }
 
-  auto seam = decode_nonuniform_seam(path, *layout);
+  auto seam = decode_seam_image(path, *layout);
   if (!seam.ok())
     return seam.status();
 
@@ -1202,7 +1204,7 @@ absl::Status validate_seam_for_configured_artifacts(
       path, native_canvas_width, native_canvas_height, effective_canvas_width, effective_canvas_height);
   if (!layout.ok())
     return layout.status();
-  auto seam = decode_nonuniform_seam(path, *layout);
+  auto seam = decode_seam_image(path, *layout);
   return seam.ok() ? absl::OkStatus() : seam.status();
 }
 
@@ -1234,7 +1236,7 @@ absl::Status validate_and_normalize_seam(
   const bool matches_effective_canvas = layout->offset_x == 0 && layout->offset_y == 0 &&
       layout->width == effective_canvas_width && layout->height == effective_canvas_height;
   if (matches_effective_canvas) {
-    auto seam = decode_nonuniform_seam(path, *layout);
+    auto seam = decode_seam_image(path, *layout);
     return seam.ok() ? absl::OkStatus() : seam.status();
   }
   if (!layout->has_offset && !matches_native_canvas &&
@@ -1254,7 +1256,7 @@ absl::Status validate_and_normalize_seam(
         std::to_string(native_canvas_height));
   }
 
-  auto seam = decode_nonuniform_seam(path, *layout);
+  auto seam = decode_seam_image(path, *layout);
   if (!seam.ok())
     return seam.status();
 
@@ -1460,10 +1462,7 @@ absl::StatusOr<std::pair<int, int>> measure_staged_remap_canvas(
   return normalize_and_measure(&first, &second);
 }
 
-absl::Status write_crop_seam(
-    const fs::path& directory,
-    bool keep_enblend_weights,
-    const std::function<bool()>& cancelled);
+absl::Status write_crop_seam(const fs::path& path, bool keep_enblend_weights, const std::function<bool()>& cancelled);
 
 absl::Status validate_staged_artifacts(
     const fs::path& directory,
@@ -1532,7 +1531,7 @@ absl::Status validate_staged_artifacts(
           ". Fix enblend seam generation or set HM_ALLOW_HARD_SEAM_FALLBACK=1 to explicitly allow the fallback");
     }
     try {
-      status = content_crop ? write_crop_seam(directory, false, cancelled)
+      status = content_crop ? write_crop_seam(seam_path, false, cancelled)
                             : create_hard_seam(seam_path, first, second, canvas->first, canvas->second);
     } catch (const cv::Exception& exception) {
       return absl::ResourceExhaustedError("Unable to safely generate Hugin seam: " + std::string(exception.what()));
@@ -2019,11 +2018,8 @@ absl::StatusOr<bool> crop_has_mapped_pixels(
   return false;
 }
 
-absl::Status write_crop_seam(
-    const fs::path& directory,
-    bool keep_enblend_weights,
-    const std::function<bool()>& cancelled) {
-  const auto path = directory / "seam_file.png";
+absl::Status write_crop_seam(const fs::path& path, bool keep_enblend_weights, const std::function<bool()>& cancelled) {
+  const auto directory = path.parent_path();
   const bool left_empty = is_empty_crop_remap(directory / "mapping_0000.tif");
   const bool right_empty = is_empty_crop_remap(directory / "mapping_0001.tif");
   if (left_empty != right_empty) {
@@ -2288,10 +2284,10 @@ absl::Status publish_artifacts(
     if (!fs::exists(staging / name, error)) {
       if (error)
         return rollback_error("Unable to inspect staged artifact " + name + ": " + error.message());
-      if (name == kPanoramaCropMaskArtifact) {
+      if (name == kPanoramaCropMaskArtifact || name == "panorama.tif") {
         fs::remove(hm::game_storage::StateDirectory(game_dir) / name, error);
         if (error)
-          return rollback_error("Unable to retire previous panorama crop mask: " + error.message());
+          return rollback_error("Unable to retire previous stitch artifact " + name + ": " + error.message());
       }
       continue;
     }
@@ -2578,6 +2574,38 @@ absl::Status HuginProject::ValidateSeamForConfiguredArtifacts(
     int effective_canvas_height) {
   return validate_seam_for_configured_artifacts(
       seam_path, native_canvas_width, native_canvas_height, effective_canvas_width, effective_canvas_height);
+}
+
+absl::Status HuginProject::RepairCroppedSeam(
+    const fs::path& seam_path,
+    int effective_canvas_width,
+    int effective_canvas_height,
+    double scale) {
+  const auto directory = seam_path.parent_path();
+  std::string pattern = (directory / ".seam_file.repair-XXXXXX.png").string();
+  const int descriptor = ::mkstemps(pattern.data(), 4);
+  if (descriptor < 0)
+    return absl::InternalError("Unable to create cropped seam repair file");
+  ::close(descriptor);
+  const fs::path temporary(pattern);
+  struct RemoveTemporary {
+    const fs::path& path;
+    ~RemoveTemporary() {
+      std::error_code ignored;
+      fs::remove(path, ignored);
+    }
+  } cleanup{temporary};
+  std::pair<int, int> canvas;
+  HM_ASSIGN_OR_RETURN(canvas, measure_staged_remap_canvas(directory, std::nullopt));
+  HM_RETURN_IF_ERROR(write_crop_seam(temporary, false, {}));
+  HM_RETURN_IF_ERROR(validate_and_normalize_seam(
+      temporary, canvas.first, canvas.second, effective_canvas_width, effective_canvas_height, scale));
+  HM_RETURN_IF_ERROR(fsync_stitch_path(temporary));
+  std::error_code error;
+  fs::rename(temporary, seam_path, error);
+  if (error)
+    return absl::InternalError("Cannot publish repaired cropped seam: " + error.message());
+  return fsync_stitch_path(directory, true);
 }
 
 absl::StatusOr<std::string> HuginProject::GenerationId(const fs::path& game_dir, const ArtifactLock&) {
@@ -3698,7 +3726,7 @@ absl::Status render_staged_project(
       if (error)
         return absl::InternalError("Cannot retire incomplete panorama preview: " + error.message());
     }
-    HM_RETURN_IF_ERROR(write_crop_seam(staging, false, options.is_cancelled));
+    HM_RETURN_IF_ERROR(write_crop_seam(staging / "seam_file.png", false, options.is_cancelled));
   } else if (enblend.ok()) {
     blend_command.insert(blend_command.end(), {"--save-masks=seam_file.tif", "mapping_0000.tif", "mapping_0001.tif"});
     status = run_checked(blend_command, staging, nullptr, options.is_cancelled);
@@ -3714,9 +3742,9 @@ absl::Status render_staged_project(
       if (!missing_mask) {
         status = fsync_stitch_path(mask);
         if (status.ok())
-          status = normalize_enblend_mask(mask, staging / "seam_file.png", canvas->first, canvas->second);
+          status = normalize_enblend_mask(mask, staging / "seam_file.png", canvas->first, canvas->second, content_crop);
       }
-      if (crop && (status.ok() || absl::IsFailedPrecondition(status))) {
+      if (crop && status.ok()) {
         // Enblend skips mask generation when an image is redundant or the
         // cropped inputs do not overlap. Published weights must also respect
         // the curved coverage of each remap inside its TIFF rectangle.
@@ -3724,7 +3752,7 @@ absl::Status render_staged_project(
         HM_ASSIGN_OR_RETURN(panorama, read_tiff_placement(staging / "panorama.tif", std::nullopt));
         if (panorama.width != crop->width || panorama.height != crop->height)
           return absl::FailedPreconditionError("Enblend panorama does not cover the requested content crop");
-        status = write_crop_seam(staging, status.ok() && !missing_mask, options.is_cancelled);
+        status = write_crop_seam(staging / "seam_file.png", !missing_mask, options.is_cancelled);
       }
     }
     if (!status.ok()) {

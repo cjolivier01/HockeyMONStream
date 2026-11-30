@@ -13,6 +13,7 @@
 
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/MappingCanvasPlacement.h"
 
@@ -104,19 +105,23 @@ PTO
       matches.push_back({{float(x), float(y)}, {float(x - 100), float(y)}, 1.0f});
 
   bool ok = true;
-  const std::array<cv::Rect2d, 7> detections{
+  const std::array<cv::Rect2d, 8> detections{
       cv::Rect2d(210, 140, 20, 20), // Left camera with black padding and painted ice.
       cv::Rect2d(1340, 330, 20, 20), // Right camera with all ice erased.
       cv::Rect2d(665, 390, 20, 20), // Both maps exist, with only a narrow strip on the right.
       cv::Rect2d(690, 640, 5, 5), // NONA writes an entirely unmapped right TIFF.
       cv::Rect2d(680, 220, 20, 20), // The right TIFF rectangle overlaps left-only pixels.
       cv::Rect2d(740, 400, 25, 5), // TIFF placement rationals round in opposite directions.
-      cv::Rect2d(680, 220, 20, 20)}; // Diagnostic fallback when Enblend fails.
+      cv::Rect2d(680, 220, 20, 20), // Diagnostic fallback when Enblend fails.
+      cv::Rect2d(665, 390, 20, 20)}; // Enblend succeeds with a malformed seam artifact.
   const auto failed_enblend = root / "failed_enblend";
   std::ofstream(failed_enblend) << "#!/bin/sh\nexit 1\n";
   fs::permissions(failed_enblend, fs::perms::owner_exec, fs::perm_options::add);
+  const auto malformed_enblend = root / "malformed_enblend";
+  std::ofstream(malformed_enblend) << "#!/bin/sh\nenblend \"$@\" || exit $?\nprintf 'bad mask' > seam_file.tif\n";
+  fs::permissions(malformed_enblend, fs::perms::owner_exec, fs::perm_options::add);
   for (size_t scenario = 0; scenario < detections.size(); ++scenario) {
-    const auto game = root / ("crop-" + std::to_string(scenario));
+    const auto game = root / ("crop-" + std::to_string(scenario == 6 ? 4 : scenario));
     fs::create_directory(game);
     rink::HuginProject::Options options;
     options.horizontal_fov = 75;
@@ -143,14 +148,27 @@ PTO
     if (scenario == 3)
       setenv("HM_TEST_PANORAMA_RIGHT_ROLL", "20", 1);
     if (scenario == 6) {
+      ok &= expect(
+          fs::exists(hm::game_storage::StateDirectory(game) / "panorama.tif"),
+          "The previous generation must have a saved preview before testing diagnostic fallback");
       setenv("HM_ENBLEND", failed_enblend.c_str(), 1);
       setenv("HM_ALLOW_HARD_SEAM_FALLBACK", "1", 1);
     }
+    if (scenario == 7)
+      setenv("HM_ENBLEND", malformed_enblend.c_str(), 1);
     const auto result = rink::HuginProject::Configure(game, root / "left.png", root / "right.png", matches, options);
     unsetenv("HM_TEST_PANORAMA_RIGHT_ROLL");
     if (scenario == 6) {
       unsetenv("HM_ENBLEND");
       unsetenv("HM_ALLOW_HARD_SEAM_FALLBACK");
+    }
+    if (scenario == 7) {
+      unsetenv("HM_ENBLEND");
+      ok &= expect(
+          !result.ok() && result.message().find("hard-seam fallback is disabled") != std::string_view::npos &&
+              !fs::exists(hm::game_storage::StateDirectory(game) / "seam_file.png"),
+          "A malformed Enblend seam must fail without opting into diagnostic fallback");
+      continue;
     }
     if (!result.ok()) {
       std::cerr << result << '\n';
@@ -195,6 +213,14 @@ PTO
       ok &= expect(
           empty.size() == cv::Size(1, 1) && empty.type() == CV_16UC1 && empty.at<uint16_t>(0, 0) == 65535,
           "An emitted all-unmapped camera must become a single empty map sample");
+      fs::remove(state / "seam_file.png");
+      setenv("HM_ALLOW_HARD_SEAM_FALLBACK", "1", 1);
+      const auto repaired = rink::maybe_create_default_seam_file(game.string(), 0);
+      unsetenv("HM_ALLOW_HARD_SEAM_FALLBACK");
+      const auto weights = cv::imread((state / "seam_file.png").string(), cv::IMREAD_GRAYSCALE);
+      ok &= expect(
+          repaired.ok() && weights.size() == expected_size && cv::countNonZero(weights) == 0,
+          "Runtime seam repair must choose the only camera with pixels across the entire crop");
     }
     if (scenario >= 4) {
       ok &= expect(
