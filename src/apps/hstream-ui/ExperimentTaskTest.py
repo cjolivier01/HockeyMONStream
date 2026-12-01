@@ -24,6 +24,7 @@ capabilities = json.loads(
 )
 assert "experiment-control-point-selection-v1" in capabilities["features"]
 assert "cluster-readiness-v1" in capabilities["features"]
+assert "source-camera-readiness-v1" in capabilities["features"]
 assert "experiment-probe" in capabilities["operations"]
 expected_backend = sys.argv[2]
 assert capabilities["gpu_backend"] == expected_backend

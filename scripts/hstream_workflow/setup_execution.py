@@ -336,6 +336,8 @@ def compile_configuration(
             raise WorkflowError(source["label"] + ": " + str(error)) from error
         runtime["storage_namespace"] = namespace
         capabilities = CPU + GPU
+        if variant and variant.get("source_camera_preview") is True:
+            capabilities = [*capabilities, "source-camera-preview"]
         if (
             variant
             and variant.get("program_render")
@@ -561,11 +563,18 @@ def test_plan(configuration, profile_id, node, game, snapshot, scan_seconds):
                 "label": "Check HStream and the GPU",
                 "candidate_id": "setup",
                 "dependencies": [],
-                "inputs": (
-                    {"check_program_watch": True}
-                    if "program-render" in gpu["capabilities"]
-                    else {}
-                ),
+                "inputs": {
+                    **(
+                        {"check_program_watch": True}
+                        if "program-render" in gpu["capabilities"]
+                        else {}
+                    ),
+                    **(
+                        {"check_source_camera_preview": True}
+                        if "source-camera-preview" in gpu["capabilities"]
+                        else {}
+                    ),
+                },
                 "profile_id": profile_id,
             }
         ],
@@ -973,8 +982,11 @@ def activate_stopped(root):
         )
         configuration = copy.deepcopy(saved["configuration"])
         for key, profile in configuration["profiles"].items():
-            if "program-render" not in profile["capabilities"]:
+            if not {"program-render", "source-camera-preview"} & set(
+                profile["capabilities"]
+            ):
                 continue
+            camera_candidate = "source-camera-preview" in profile["capabilities"]
             checks = [row for row in status["tests"] if key in row["profiles"]]
             checked = {
                 row["node"]
@@ -982,15 +994,34 @@ def activate_stopped(root):
                 if row["passed"]
                 and program_probe(row["status"]).get("program_archive") is True
             }
-            if checked != set(profile["resources"]["nodes"]):
-                profile["capabilities"].remove("program-render")
-            elif all(
-                program_probe(row["status"]).get("program_watch") is True
+            preview_nodes = {
+                row["node"]
                 for row in checks
+                if row["passed"]
+                and program_probe(row["status"]).get("program_watch") is True
+            }
+            preview_checked = preview_nodes == set(profile["resources"]["nodes"])
+            camera_nodes = {
+                row["node"]
+                for row in checks
+                if row["passed"]
+                and program_probe(row["status"]).get("source_camera_preview") is True
+            }
+            camera_checked = camera_nodes == set(profile["resources"]["nodes"])
+            if "program-render" in profile["capabilities"]:
+                if checked != set(profile["resources"]["nodes"]):
+                    profile["capabilities"].remove("program-render")
+                elif preview_checked:
+                    profile["capabilities"].append("program-watch")
+            if (
+                "source-camera-preview" in profile["capabilities"]
+                and not camera_checked
             ):
-                profile["capabilities"].append("program-watch")
-            for evidence in profile["qualified_nodes"].values():
+                profile["capabilities"].remove("source-camera-preview")
+            for node, evidence in profile["qualified_nodes"].items():
                 evidence["capabilities"] = list(profile["capabilities"])
+                if camera_candidate and node in camera_nodes and not camera_checked:
+                    evidence["capabilities"].append("source-camera-preview")
         target_revision = digest(configuration)
         previous = current_revision(root)
         own_activation = root / "setup-active.json"

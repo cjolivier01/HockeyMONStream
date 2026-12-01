@@ -87,6 +87,206 @@ class SetupTest(unittest.TestCase):
             self.draft, self.defaults, self.cpu, self.inspect
         )
 
+    def test_camera_preparation_requires_the_native_operation_and_protocol(self):
+        adapter = self.root / "bin/hstream-web-job"
+        adapter.parent.mkdir()
+        adapter.write_text("unused")
+        adapter.chmod(0o700)
+        prepared = {
+            "task": str(adapter.with_name("hstream-experiment-task")),
+            "runtime": {"root": str(self.root), "files": {}},
+        }
+        task_caps = {
+            "features": [
+                *runtime_setup.REQUIRED_FEATURES,
+                "source-camera-readiness-v1",
+            ],
+            "gpu_backend": "nvidia",
+            "gpu_operations_supported": True,
+        }
+        native = {
+            "schema": 1,
+            "operations": ["source-camera-preview"],
+            "features": ["source-camera-preview-v1"],
+        }
+        for field, value, expected in (
+            ("schema", 1, True),
+            ("schema", 2, False),
+            ("operations", [], False),
+            ("features", [], False),
+            ("operations", "source-camera-preview", False),
+            ("features", "source-camera-preview-v1", False),
+        ):
+            with self.subTest(field=field, value=value):
+                reply = {**native, field: value}
+                with patch.object(
+                    runtime_setup,
+                    "run_readonly",
+                    side_effect=[json.dumps(task_caps), json.dumps(reply)],
+                ):
+                    result = runtime_setup.require_current_task(
+                        prepared, 30, ["mini"], gpu=True
+                    )
+                self.assertIs(result["source_camera_preview"], expected)
+        old_task = {**task_caps, "features": runtime_setup.REQUIRED_FEATURES}
+        with patch.object(
+            runtime_setup, "run_readonly", return_value=json.dumps(old_task)
+        ) as probe:
+            result = runtime_setup.require_current_task(
+                prepared, 30, ["mini"], gpu=True
+            )
+        self.assertFalse(result["source_camera_preview"])
+        self.assertEqual(probe.call_count, 1)
+
+    def test_camera_only_profile_still_runs_the_native_preview_check(self):
+        config = self.compile()
+        gpu = config["profiles"]["gpu"]
+        gpu["capabilities"].append("source-camera-preview")
+        for evidence in gpu["qualified_nodes"].values():
+            evidence["capabilities"] = list(gpu["capabilities"])
+        plan = execution.test_plan(
+            config,
+            "gpu",
+            "mini",
+            self.root / "game",
+            {"schema": 1, "source_path": "", "values": {}},
+            60,
+        )
+        self.assertEqual(
+            plan["stages"][0]["inputs"], {"check_source_camera_preview": True}
+        )
+        self.assertEqual(len(plan["stages"]), 1)
+        self.assertNotIn("program-render", gpu["capabilities"])
+
+    def test_preparation_separates_nodes_missing_the_native_camera_player(self):
+        def installed(cpu, node=""):
+            task, runtime = self.inspect("/opt/hstream", cpu=cpu)
+            runtime.update(
+                installation="deployed",
+                files={},
+                architecture="x86_64" if cpu else "native",
+            )
+            return {
+                "source": "/opt/hstream",
+                "task": task,
+                "runtime": runtime,
+                "features": runtime_setup.REQUIRED_FEATURES,
+                "gpu_supported": not cpu,
+                "source_camera_preview": node == "mini",
+            }
+
+        with (
+            patch.object(runtime_setup, "snapshot", return_value=installed(True)),
+            patch.object(
+                runtime_setup,
+                "require_current_task",
+                side_effect=lambda value, *args: value,
+            ),
+            patch.object(
+                runtime_setup,
+                "from_node",
+                side_effect=lambda registry, node, *args: installed(False, node),
+            ),
+            patch.object(
+                runtime_setup,
+                "run_readonly",
+                return_value="mini|gpu|gpu:rtx5090:1\nmeshy|gpu|gpu:rtx5090:1\n",
+            ),
+        ):
+            draft, prepared, _ = runtime_setup.prepare(self.registry, self.draft, 30, 3)
+        config = execution.compile_configuration(
+            draft, self.defaults, self.cpu, prepared=prepared
+        )
+        gpu = [
+            profile
+            for profile in config["profiles"].values()
+            if profile["executor"] == "slurm"
+        ]
+        self.assertEqual(len(gpu), 2)
+        self.assertEqual(len({profile["pool"] for profile in gpu}), 1)
+        camera = [
+            profile
+            for profile in gpu
+            if "source-camera-preview" in profile["capabilities"]
+        ]
+        self.assertEqual(len(camera), 1)
+        self.assertEqual(camera[0]["resources"]["nodes"], ["mini"])
+
+    def test_camera_activation_retains_only_successfully_checked_nodes(self):
+        saved = self.save()
+        config = self.compile()
+        gpu = config["profiles"]["gpu"]
+        gpu["capabilities"].append("source-camera-preview")
+        for evidence in gpu["qualified_nodes"].values():
+            evidence["capabilities"] = list(gpu["capabilities"])
+        checks = [
+            {
+                "node": node,
+                "profiles": ["gpu"],
+                "passed": True,
+                "status": {
+                    "nodes": [
+                        {"id": "probe", "result": {"source_camera_preview": True}}
+                    ]
+                },
+            }
+            for node in gpu["resources"]["nodes"]
+        ]
+        checks[0]["status"]["nodes"][0]["result"]["source_camera_preview"] = False
+        checks[0]["status"]["nodes"][0]["result"]["program_watch"] = True
+        with (
+            patch.object(execution, "compile_configuration", return_value=config),
+            patch.object(
+                execution,
+                "qualification_status",
+                return_value={"tested": True, "tests": checks},
+            ),
+            patch("hstream_workflow.profiles.preflight_runtime"),
+        ):
+            execution.build(
+                self.registry,
+                {
+                    "revision": saved["revision"],
+                    "defaults": self.defaults,
+                    "metadata_resources": self.cpu,
+                },
+                prepared=self.verified,
+            )
+            execution.activate(self.registry)
+            self.assertNotIn(
+                "source-camera-preview",
+                read_json(self.registry / "config.json")["profiles"]["gpu"][
+                    "capabilities"
+                ],
+            )
+            partial = read_json(self.registry / "config.json")["profiles"]["gpu"]
+            self.assertNotIn(
+                "source-camera-preview",
+                partial["qualified_nodes"][checks[0]["node"]]["capabilities"],
+            )
+            self.assertIn(
+                "source-camera-preview",
+                partial["qualified_nodes"][checks[1]["node"]]["capabilities"],
+            )
+            checks[0]["status"]["nodes"][0]["result"]["source_camera_preview"] = True
+            checks[0]["passed"] = False
+            execution.activate(self.registry)
+            deferred = read_json(self.registry / "config.json")["profiles"]["gpu"]
+            self.assertNotIn(
+                "source-camera-preview",
+                deferred["qualified_nodes"][checks[0]["node"]]["capabilities"],
+            )
+            self.assertIn(
+                "source-camera-preview",
+                deferred["qualified_nodes"][checks[1]["node"]]["capabilities"],
+            )
+            checks[0]["passed"] = True
+            execution.activate(self.registry)
+            profile = read_json(self.registry / "config.json")["profiles"]["gpu"]
+            self.assertIn("source-camera-preview", profile["capabilities"])
+            self.assertNotIn("program-render", profile["capabilities"])
+            for evidence in profile["qualified_nodes"].values():
+                self.assertEqual(evidence["capabilities"], profile["capabilities"])
     def test_runtime_compatibility_is_checked_before_build_or_admission(self):
         prepared = {
             "task": "/installed/bin/hstream-experiment-task",

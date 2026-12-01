@@ -125,9 +125,8 @@ StitchingExperimentWorkspace workspace(const QJsonObject& object, const fs::path
     }
   }
   require(contained, "Workspace is outside this workflow and the selected game's retained catalog inputs");
-  const auto config_text = take(
-      hm::stitching::read_bounded_regular_file_no_follow(
-          value.game_directory / "_hockeymon/config.yaml", 4 * 1024 * 1024, "experiment config"));
+  const auto config_text = take(hm::stitching::read_bounded_regular_file_no_follow(
+      value.game_directory / "_hockeymon/config.yaml", 4 * 1024 * 1024, "experiment config"));
   const auto config = YAML::Load(config_text);
   require(
       config["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>("") == value.invalidation_id,
@@ -436,9 +435,8 @@ QJsonObject render_program(const Request& request, const std::string& owner_toke
       payload.size() == 2 + payload.contains("output_work_dir") + payload.contains("gpu_memory_profile") &&
           payload.value("watch").isBool(),
       "Invalid Program render request");
-  const auto config = take(
-      hm::stitching::read_bounded_regular_file_no_follow(
-          request.game / "_hockeymon/config.yaml", 4 * 1024 * 1024, "Program settings"));
+  const auto config = take(hm::stitching::read_bounded_regular_file_no_follow(
+      request.game / "_hockeymon/config.yaml", 4 * 1024 * 1024, "Program settings"));
   const auto digest = QCryptographicHash::hash(QByteArray::fromStdString(config), QCryptographicHash::Sha256).toHex();
   require(
       digest == RequiredString(payload, "settings_sha256", 64).toLatin1(),
@@ -568,27 +566,33 @@ QJsonObject execute_task(const QJsonObject& document) {
     outputs = render_program(request, identity(owner, "token"));
   } else if (probe) {
     outputs = probe_gpu();
-    if (request.payload.value("check_program_watch").toBool()) {
-      const auto encode = [](const QString& encoder, const QString& parser) {
+    const bool check_program = request.payload.value("check_program_watch").toBool();
+    const bool check_camera = request.payload.value("check_source_camera_preview").toBool();
+    if (check_program || check_camera) {
+      const auto encode = [](const QString& encoder, const QString& parser, bool decode = false) {
         QProcess process;
         process.setProcessChannelMode(QProcess::ForwardedChannels);
-        process.start(
-            "gst-launch-1.0",
-            {"-q",
-             "videotestsrc",
-             "num-buffers=2",
-             "!",
-             "video/x-raw,format=I420,width=320,height=240",
-             "!",
-             "nvvideoconvert",
-             "!",
-             "video/x-raw(memory:NVMM),format=NV12",
-             "!",
-             encoder,
-             "!",
-             parser,
-             "!",
-             "fakesink"});
+        QStringList arguments{
+            "-q",
+            "videotestsrc",
+            "num-buffers=2",
+            "!",
+            "video/x-raw,format=I420,width=320,height=240",
+            "!",
+            "nvvideoconvert",
+            "!",
+            decode && encoder == "nvv4l2h265enc" ? "video/x-raw(memory:NVMM),format=P010_10LE"
+                                                 : "video/x-raw(memory:NVMM),format=NV12",
+            "!",
+            encoder};
+        if (decode && encoder == "nvv4l2h265enc")
+          arguments << "profile=1";
+        arguments << "!" << parser;
+        if (decode)
+          arguments << "!" << "nvv4l2decoder" << "!" << "nvvideoconvert" << "!"
+                    << "video/x-raw(memory:NVMM),format=NV12" << "!" << "nvv4l2h264enc" << "!" << "h264parse";
+        arguments << "!" << "fakesink";
+        process.start("gst-launch-1.0", arguments);
         const bool success =
             process.waitForFinished(5000) && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
         if (process.state() != QProcess::NotRunning) {
@@ -597,8 +601,8 @@ QJsonObject execute_task(const QJsonObject& document) {
         }
         return success;
       };
-      const bool archive = encode("nvv4l2h265enc", "h265parse");
-      bool transport = archive && gst_init_check(nullptr, nullptr, nullptr);
+      const bool archive = check_program && encode("nvv4l2h265enc", "h265parse");
+      bool transport = gst_init_check(nullptr, nullptr, nullptr);
       if (transport) {
         for (const char* factory :
              {"webrtcbin",
@@ -624,6 +628,10 @@ QJsonObject execute_task(const QJsonObject& document) {
       }
       outputs.insert("program_archive", archive);
       outputs.insert("program_watch", transport && encode("nvv4l2h264enc", "h264parse"));
+      if (check_camera)
+        outputs.insert(
+            "source_camera_preview",
+            transport && encode("nvv4l2h264enc", "h264parse", true) && encode("nvv4l2h265enc", "h265parse", true));
     }
   } else if (request.operation == "experiment-create" && request.payload.contains("workspace")) {
     candidate = take(SnapshotStitchingExperimentWorkspace(read_workspace("workspace"), root / "work/candidate"));
@@ -738,6 +746,7 @@ int main(int argc, char** argv) {
                "game-operation-admission-v1",
                "program-job-owner-v1",
                "cluster-readiness-v1",
+               "source-camera-readiness-v1",
                "experiment-control-point-selection-v1"}},
           {"operations",
            QJsonArray{
