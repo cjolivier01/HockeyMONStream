@@ -421,7 +421,7 @@ class Worker {
         std::ostringstream number;
         number << std::setfill('0') << std::setw(20) << next_ << ".json";
         const auto command_path = root_ / "commands" / number.str();
-        if (!request_.Has("batch") && fs::exists(command_path)) {
+        if (!request_.Has("batch") && Published(command_path)) {
           const auto command = Json::Parse(Read(command_path));
           Require(
               command.Text("schema") == kSchema && command.Text("token") == token_ &&
@@ -511,8 +511,37 @@ class Worker {
     g_free(hash);
     return value;
   }
+  bool RefreshDirectory(const fs::path& path) {
+    // A cached ENOENT on one NFS client can outlive a command published by
+    // another. Revalidate the containing directory, keeping each refresh within
+    // the configured polling rate even during hashing and task accounting.
+    auto& next_refresh = directory_refreshes_[path];
+    if (Clock::now() >= next_refresh) {
+      const auto open_directory = [&] { return ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC); };
+      int descriptor = open_directory();
+      // A cancellation watch may precede creation of its containing directory.
+      // Refresh its nearest existing ancestor before retrying that lookup too.
+      if (descriptor < 0 && errno == ENOENT && path != path.root_path()) {
+        if (!RefreshDirectory(path.parent_path()))
+          return false;
+        descriptor = open_directory();
+      }
+      if (descriptor < 0 && errno == ENOENT)
+        return false;
+      Fd parent(descriptor);
+      struct statx info {};
+      Require(
+          ::statx(parent.value, "", AT_EMPTY_PATH | AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &info) == 0,
+          "Cannot refresh protocol directory");
+      next_refresh = Clock::now() + std::chrono::milliseconds(poll_ms_);
+    }
+    return true;
+  }
+  bool Published(const fs::path& path) {
+    return RefreshDirectory(path.parent_path()) && fs::exists(path);
+  }
   void CheckDeadline() {
-    if (interrupted || fs::exists(root_ / "cancel")) {
+    if (interrupted || Published(root_ / "cancel")) {
       cancelled_ = true;
       throw std::runtime_error("cancelled");
     }
@@ -524,7 +553,7 @@ class Worker {
         const auto path = std::find(read_files_.begin(), read_files_.end(), name) != read_files_.end()
             ? fs::path(name)
             : Confined(name, false);
-        if (!fs::exists(path))
+        if (!Published(path))
           continue;
         const auto value = Json::Parse(Read(path, 4096, true));
         const auto match = watch.Get("match");
@@ -540,7 +569,7 @@ class Worker {
     }
     Require(Clock::now() < deadline_, "Runtime session deadline exceeded");
     if (lease_started_ && client_ms_) {
-      if (fs::exists(root_ / "client.json")) {
+      if (Published(root_ / "client.json")) {
         // Atomic lease replacement may unlink the opened version. Its stable
         // bytes remain a valid snapshot; token and sequence still fence it.
         const auto client = Json::Parse(Read(root_ / "client.json", 4096, true));
@@ -1156,6 +1185,7 @@ class Worker {
   int64_t client_sequence_ = -1;
   bool lease_started_ = false;
   std::map<std::string, Task> tasks_;
+  std::map<fs::path, Clock::time_point> directory_refreshes_;
   std::vector<std::string> read_files_;
   Fd port_lease_;
   int port_ = 0;

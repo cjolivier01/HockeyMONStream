@@ -6,6 +6,16 @@ the producer is still running; a visible size with buffered, zero-filled data
 would otherwise make their incremental readers skip those records permanently.
 This applies to direct task logs, not the standalone batch rotation pipe.
 
+Mailbox readers also force directory metadata revalidation before checking for
+remote publications. NFS negative lookup caching can otherwise hide a newly
+created command, reply or cancellation marker for tens of seconds. The native
+worker uses descriptor-bound `statx(AT_STATX_FORCE_SYNC)` on its private protocol
+directories, at most once per configured polling interval per directory.
+Controllers need the same refresh before waiting for state, replies and terminal
+receipts. Existing sequence/token checks, bounded reads and retirement proofs
+remain authoritative. HockeyMONWeb's opt-in two-client NFS regression is
+`tests/test_webapp_stream_runtime_worker.py::should_exchange_commands_across_independent_nfs_clients`.
+
 `hstream-runtime-worker` is a C++17 execution owner for private shared-storage
 jobs. Build it with `make hstream-runtime-worker`; the desktop and Jetson Debian
 packages install it under `/opt/hstream/bin` and expose a `/usr/bin` symlink.

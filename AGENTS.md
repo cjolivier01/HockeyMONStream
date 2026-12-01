@@ -29,6 +29,8 @@ stitching boundary.
   installed paths on compute and exposes canonical hashes for qualification;
   later sessions retain those exact pins across dispatcher OS differences.
   See `docs/runtime-worker.md`.
+  Mailbox polling forces directory metadata revalidation at the configured poll
+  rate so NFS cached misses cannot hide commands or cancellation markers.
 
 - `common/RuntimeConsole` frames native `HSTREAM_` stdout records against
   fragmented SDK stderr diagnostics. Both NVIDIA and AMD CLI GLib stdout
