@@ -511,20 +511,34 @@ class Worker {
     g_free(hash);
     return value;
   }
-  bool Published(const fs::path& path) {
+  bool RefreshDirectory(const fs::path& path) {
     // A cached ENOENT on one NFS client can outlive a command published by
     // another. Revalidate the containing directory, keeping each refresh within
     // the configured polling rate even during hashing and task accounting.
-    auto& next_refresh = directory_refreshes_[path.parent_path()];
+    auto& next_refresh = directory_refreshes_[path];
     if (Clock::now() >= next_refresh) {
-      Fd parent(::open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+      const auto open_directory = [&] { return ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC); };
+      int descriptor = open_directory();
+      // A cancellation watch may precede creation of its containing directory.
+      // Refresh its nearest existing ancestor before retrying that lookup too.
+      if (descriptor < 0 && errno == ENOENT && path != path.root_path()) {
+        if (!RefreshDirectory(path.parent_path()))
+          return false;
+        descriptor = open_directory();
+      }
+      if (descriptor < 0 && errno == ENOENT)
+        return false;
+      Fd parent(descriptor);
       struct statx info {};
       Require(
           ::statx(parent.value, "", AT_EMPTY_PATH | AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &info) == 0,
           "Cannot refresh protocol directory");
       next_refresh = Clock::now() + std::chrono::milliseconds(poll_ms_);
     }
-    return fs::exists(path);
+    return true;
+  }
+  bool Published(const fs::path& path) {
+    return RefreshDirectory(path.parent_path()) && fs::exists(path);
   }
   void CheckDeadline() {
     if (interrupted || Published(root_ / "cancel")) {
@@ -539,7 +553,7 @@ class Worker {
         const auto path = std::find(read_files_.begin(), read_files_.end(), name) != read_files_.end()
             ? fs::path(name)
             : Confined(name, false);
-        if (!fs::exists(path))
+        if (!Published(path))
           continue;
         const auto value = Json::Parse(Read(path, 4096, true));
         const auto match = watch.Get("match");
