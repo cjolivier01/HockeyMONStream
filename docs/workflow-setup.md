@@ -16,6 +16,18 @@ New jobs send pipeline stdout and stderr to the shared attempt’s rotating task
 
 In the web workspace the same actions use the site's installed pool registry, scheduler and authenticated preview gateway. Site administrators can change the cluster setup. Returning to the recording restores its job and log. **Watch Program** selects the Program pane.
 
+The same setup also qualifies the web workspace's standalone camera player.
+Preparation checks each installed `hstream-web-job` for the camera operation and
+`source-camera-preview-v1`, independently of Program support. Compatible nodes
+share a profile; activation records camera playback qualification on each node
+that passes the WebRTC and hardware H.264/HEVC Main 10 decode-to-H.264 probes.
+The browser can use that checked subset
+without waiting for a busy node, under the original pool's shared limits.
+Deferred busy checks do not qualify that node. These checks use synthetic frames and private test folders,
+without reading or calibrating a recording. **Play camera** can then run before
+stitching calibration, preserving its own original chapter timeline and Pause/Seek
+controls while the operator finds the Program start.
+
 
 Open **Stitching Experiments → Workflow → Set up my cluster**. Setup shows one
 screen at a time with Back and one main action. The desktop uses the recording

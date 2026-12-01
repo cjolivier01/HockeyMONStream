@@ -71,6 +71,35 @@ def require_current_task(prepared, timeout, deployment_nodes, *, gpu=False):
             "Choose a computer with the NVIDIA stitching runtime before preparing again.",
         )
     program = False
+    camera_preview = False
+    adapter = Path(prepared["task"]).with_name("hstream-web-job")
+    if (
+        gpu
+        and "source-camera-readiness-v1" in capabilities["features"]
+        and adapter.is_file()
+        and os.access(adapter, os.X_OK)
+    ):
+        try:
+            native = json.loads(
+                run_readonly(
+                    [str(adapter), "--capabilities"],
+                    timeout,
+                    env={
+                        **installation_environment(prepared["runtime"], os.environ),
+                        "HSTREAM_JOB_MANAGED_RUNTIME": "1",
+                    },
+                )
+            )
+            camera_preview = (
+                isinstance(native, dict)
+                and native.get("schema") == 1
+                and isinstance(native.get("operations"), list)
+                and isinstance(native.get("features"), list)
+                and "source-camera-preview" in native.get("operations", [])
+                and "source-camera-preview-v1" in native.get("features", [])
+            )
+        except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+            pass
     if gpu and "program-render" in capabilities.get("operations", []):
         runtime = prepared["runtime"]
         exporter = Path(runtime["exporter"])
@@ -91,6 +120,7 @@ def require_current_task(prepared, timeout, deployment_nodes, *, gpu=False):
         "gpu_supported": gpu,
         "program_owner": "program-job-owner-v1" in capabilities["features"],
         "program_render": program,
+        "source_camera_preview": camera_preview,
     }
 
 
@@ -302,12 +332,14 @@ def prepare(registry, draft, timeout, parallel):
             result = results[(node, profile["runtime_root"])]
             sources.add(result["source"])
             program = result.get("program_render", False) and (key, node) not in mixed
+            camera_preview = result.get("source_camera_preview") is True
             group = versions.setdefault(
                 digest(
                     {
                         "runtime": result["runtime"],
                         "gres": gpu_choices[key][node],
                         "program": program,
+                        "source_camera_preview": camera_preview,
                     }
                 ),
                 {
@@ -316,6 +348,7 @@ def prepare(registry, draft, timeout, parallel):
                     "runtime": result["runtime"],
                     "gres": gpu_choices[key][node],
                     "program_render": program,
+                    "source_camera_preview": camera_preview,
                 },
             )
             group["nodes"].append(node)
