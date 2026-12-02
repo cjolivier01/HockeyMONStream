@@ -1273,7 +1273,6 @@ QString configure_pipeline_runtime_environment(
         "HM_RENDER_SINK",
         hm::ui_internal::supports_x11_embedding(QGuiApplication::platformName()) ? "ximagesink" : "nv3dsink");
   }
-#endif
   QDir registry_dir(QDir(cache_root).filePath("gstreamer-1.0"));
   if (registry_dir.mkpath(".")) {
     const QString arch = runtime_architecture_name();
@@ -1282,16 +1281,11 @@ QString configure_pipeline_runtime_environment(
     const QString output_configuration = bazel_output_configuration(selected_bazel_bin);
     env.insert(
         "GST_REGISTRY",
-        registry_dir.filePath(QString(
-                                  "registry.hstream."
-#ifdef HSTREAM_USE_HIP
-                                  "amd-va-v1."
-#else
-                                  "native-onnx-v1."
-#endif
-                                  "%1.%2.bin")
-                                  .arg(arch, output_configuration)));
+        registry_dir.filePath(QString("registry.hstream.native-onnx-v1.%1.%2.bin").arg(arch, output_configuration)));
   }
+#endif
+  // AMD runtime startup already selected the host-specific registry or kept
+  // the caller's override. The child inherits that selection.
 
   prepend_env_path(env, "GST_PLUGIN_PATH", QDir(working_dir).filePath("lib/gst-plugins"));
 #ifndef HSTREAM_USE_HIP
