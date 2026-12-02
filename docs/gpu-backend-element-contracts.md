@@ -140,8 +140,10 @@ Application payloads:
   the SDK's custom payload record. That code sits behind
   `HAS_NVDS_CUSTOMUSERMETA`, which `ApplicationPayload.h` derives from the SDK
   version. DeepStream 9.1 and 9.2 both define it, and the pin is 9.2, so the
-  field-mask payload, the camera arena and the telemetry mask checkpoint are
-  compiled on every backend.
+  portable application-payload library compiles the same source on both.
+  `//src/libs/common:application_payload_test` attaches an application
+  payload, copies it to another batch and checks the independent lifetimes.
+  Porting the field-mask and play-tracker consumers is separate work.
 - Shared: the stitched-output-generation payload is its own metadata type with
   a heap copy (`StitchedOutputGenerationPayload.h:46-66`).
 
