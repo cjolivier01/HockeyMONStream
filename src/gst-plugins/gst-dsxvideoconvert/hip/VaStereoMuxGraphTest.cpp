@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
+#include "hstream/src/libs/common/PacedPlayback.h"
 #include "hstream/src/libs/dsbase/PoolCounters.h"
 #include "hstream/src/libs/gpu/vaapi/VaCameraTestFile.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
@@ -192,6 +193,7 @@ struct SeekEvents {
   guint32 sequence = GST_SEQNUM_INVALID;
   size_t flush_starts = 0, flush_stops = 0;
   bool hold = false, blocked = false;
+  std::shared_future<GstFlowReturn> mapping;
   std::vector<std::array<GstClockTime, 3>> frames;
   const unsigned long initial_surfaces = hm_dsbase_live_surfaces();
 
@@ -213,7 +215,12 @@ struct SeekEvents {
     } else {
       auto* event = GST_PAD_PROBE_INFO_EVENT(info);
       if (GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_START) {
-        g_assert_cmpuint(gst_event_get_seqnum(event), ==, self.sequence);
+        if (self.sequence != GST_SEQNUM_INVALID)
+          g_assert_cmpuint(gst_event_get_seqnum(event), ==, self.sequence);
+        if (self.mapping.valid()) {
+          g_assert_true(self.mapping.wait_for(std::chrono::seconds(1)) == std::future_status::ready);
+          g_assert_cmpint(self.mapping.get(), ==, GST_FLOW_FLUSHING);
+        }
         ++self.flush_starts;
         self.hold = false;
         self.changed.notify_all();
@@ -233,7 +240,7 @@ struct SeekEvents {
   }
 };
 
-void SeekInRetainedGraph(hm::gpu::VaStereoVideo& reader) {
+void SeekInRetainedGraph(hm::gpu::VaStereoVideo& reader, bool destroy_playing) {
   auto* graph = gst_pipeline_new(nullptr);
   auto* sink = gst_element_factory_make("fakesink", nullptr);
   g_object_set(sink, "sync", FALSE, "enable-last-sample", FALSE, nullptr);
@@ -288,19 +295,55 @@ void SeekInRetainedGraph(hm::gpu::VaStereoVideo& reader) {
     g_assert_cmpuint(observed.frames.front()[1], ==, 0);
     g_assert_cmpuint(observed.frames.front()[2], ==, target * kFrame);
   }
-  const auto sequence = gst_util_seqnum_next();
+  // Park a real mapping on the upstream side of the retained sink. FLUSH_START
+  // enters the sink directly, so the source driver must wake this waiter first.
+  auto* ingress = gst_pad_get_peer(peer);
+  auto paced =
+      hm::gst::PacedPlayback::Create(graph, ingress, {16683, 4170, 0, 64, 5 * GST_SECOND, 1, 16384, 2, GST_SECOND});
+  gst_object_unref(ingress);
+  g_assert_nonnull(paced.get());
+  auto parked = std::async(std::launch::async, [&] {
+                  GstSegment segment;
+                  gst_segment_init(&segment, GST_FORMAT_TIME);
+                  GstClockTime presentation;
+                  return paced->PresentationTime(segment, GST_SECOND, &presentation);
+                }).share();
+  g_assert_true(parked.wait_for(std::chrono::milliseconds(40)) == std::future_status::timeout);
   {
     std::lock_guard lock(observed.mutex);
-    observed.sequence = sequence;
+    observed.sequence = GST_SEQNUM_INVALID;
+    observed.mapping = parked;
     g_assert_cmpuint(observed.flush_starts, ==, 2);
     g_assert_cmpuint(observed.flush_stops, ==, 2);
   }
-  const auto failure = source->Seek(reader.duration() + kFrame, sequence, [](GstMessage*) {});
-  g_assert_true(absl::IsOutOfRange(failure));
-  g_assert_true(source->PushNext().status() == failure);
+  if (destroy_playing) {
+    source.reset();
+  } else {
+    const auto failure = source->Seek(0, GST_SEQNUM_INVALID, [](GstMessage*) {});
+    g_assert_true(absl::IsInvalidArgument(failure));
+    g_assert_true(source->PushNext().status() == failure);
+    source.reset();
+  }
   GstState state;
   gst_element_get_state(graph, &state, nullptr, 0);
   g_assert_cmpint(state, ==, GST_STATE_NULL);
+  {
+    std::lock_guard lock(observed.mutex);
+    observed.frames.clear();
+    observed.mapping = {};
+  }
+  // A fresh driver on the retained graph can start without stale flushing state.
+  source = Take(hm::program::VaStereoGraphSource::Create(graph, peer, config, reader, 0));
+  g_assert_cmpint(gst_element_set_state(graph, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  g_assert_true(Take(source->PushNext()));
+  {
+    std::unique_lock lock(observed.mutex);
+    g_assert_true(observed.changed.wait_for(lock, std::chrono::seconds(5), [&] { return !observed.frames.empty(); }));
+    observed.sequence = gst_util_seqnum_next();
+  }
+  const auto failure = source->Seek(reader.duration() + kFrame, observed.sequence, [](GstMessage*) {});
+  g_assert_true(absl::IsOutOfRange(failure));
+  g_assert_true(source->PushNext().status() == failure);
   source.reset();
   gst_pad_remove_probe(peer, probe);
   gst_object_unref(peer);
@@ -342,7 +385,7 @@ int Run() {
       g_assert_cmpuint(hm_dsbase_descriptor_copies(), ==, copies);
       g_assert_cmpuint(hm_dsbase_pool_discards(), ==, discarded);
     }
-    SeekInRetainedGraph(*reader);
+    SeekInRetainedGraph(*reader, format == GST_VIDEO_FORMAT_NV12);
   }
   return 0;
 }

@@ -1153,7 +1153,10 @@ Other queued messages reach the controller's handler before the replacement
 starts. A matching flush-stop resets running time and preserves play-tracker
 state. The hardware case holds a batch downstream through forward and backward
 seek requests, checks both old pools have retired at flush-stop, and verifies
-new source PTS and zero-based pair clocks. Failed positioning stops the graph.
+new source PTS and zero-based pair clocks. Failed positioning or destroying
+the driver stops the graph and wakes upstream paced mapping. The same pipeline
+can start with a fresh driver. A source retired during asynchronous preroll
+cannot be promoted to PLAYING by a pending parent state transition.
 Tracker events, telemetry and scoreboard rebinding belong to their consumers.
 
 The real stereo pump/mux gate uses a 384×192 left camera at 25 fps and a

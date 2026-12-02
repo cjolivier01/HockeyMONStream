@@ -78,9 +78,8 @@ absl::StatusOr<std::unique_ptr<VaStereoGraphSource>> VaStereoGraphSource::Create
 
 VaStereoGraphSource::~VaStereoGraphSource() {
   if (source_) {
-    source_->pump().Interrupt();
-    if (gst_pad_is_active(sink_))
-      gst_pad_send_event(sink_, gst_event_new_flush_start());
+    BeginFlush(*source_, gst_util_seqnum_next());
+    gst_element_set_state(pipeline_, GST_STATE_NULL);
     Detach(*source_);
     source_.reset();
   }
@@ -88,10 +87,23 @@ VaStereoGraphSource::~VaStereoGraphSource() {
   gst_object_unref(pipeline_);
 }
 
+bool VaStereoGraphSource::BeginFlush(VaStereoSourceBin& bin, guint32 sequence) {
+  bin.pump().Interrupt();
+  if (auto paced = gst::PacedPlayback::Find(pipeline_))
+    paced->Cancel();
+  return !gst_pad_is_active(sink_) || Flush(sink_, gst_event_new_flush_start(), sequence);
+}
+
 bool VaStereoGraphSource::Detach(VaStereoSourceBin& source) {
-  if (gst_element_set_state(source.element(), GST_STATE_NULL) == GST_STATE_CHANGE_FAILURE)
-    return false;
-  return gst_bin_remove(GST_BIN(pipeline_), source.element());
+  // Preroll can finish on a streaming thread and promote the pipeline to
+  // PLAYING while its controller is retiring this bin. Let any parent state
+  // transition finish, then exclude this child from subsequent propagation.
+  GST_STATE_LOCK(pipeline_);
+  gst_element_set_locked_state(source.element(), TRUE);
+  const bool stopped = gst_element_set_state(source.element(), GST_STATE_NULL) != GST_STATE_CHANGE_FAILURE;
+  const bool removed = stopped && gst_bin_remove(GST_BIN(pipeline_), source.element());
+  GST_STATE_UNLOCK(pipeline_);
+  return removed;
 }
 
 void VaStereoGraphSource::Interrupt() {
@@ -112,11 +124,8 @@ absl::Status VaStereoGraphSource::Seek(GstClockTime time, guint32 sequence, cons
     return failed_;
   failed_ = Replace(time, sequence, dispatch);
   if (!failed_.ok()) {
-    if (source_) {
-      source_->pump().Interrupt();
-      if (gst_pad_is_active(sink_))
-        gst_pad_send_event(sink_, gst_event_new_flush_start());
-    }
+    if (source_)
+      BeginFlush(*source_, gst_util_seqnum_next());
     gst_element_set_state(pipeline_, GST_STATE_NULL);
   }
   return failed_;
@@ -135,12 +144,9 @@ absl::Status VaStereoGraphSource::Replace(GstClockTime time, guint32 sequence, c
     starting_interrupts = interrupts_;
     old = std::move(source_);
   }
-  const bool replacing = bool(old);
+  const bool needs_flush_stop = old && gst_pad_is_active(sink_);
   if (old) {
-    old->pump().Interrupt();
-    if (auto paced = gst::PacedPlayback::Find(pipeline_))
-      paced->Cancel();
-    const bool flushed = Flush(sink_, gst_event_new_flush_start(), sequence);
+    const bool flushed = BeginFlush(*old, sequence);
     if (!Detach(*old))
       return absl::UnavailableError("Could not retire the stereo camera source bin");
     if (!flushed)
@@ -165,7 +171,7 @@ absl::Status VaStereoGraphSource::Replace(GstClockTime time, guint32 sequence, c
     Detach(**next);
     return absl::FailedPreconditionError("Could not relink the stereo sources to the downstream graph");
   }
-  if (replacing) {
+  if (needs_flush_stop) {
     auto* stop = gst_event_new_flush_stop(TRUE);
     gst_structure_set(
         gst_event_writable_structure(stop), "hstream-preserve-playtracker", G_TYPE_BOOLEAN, TRUE, nullptr);

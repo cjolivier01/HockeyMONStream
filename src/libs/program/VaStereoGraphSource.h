@@ -18,6 +18,8 @@ class VaStereoGraphSource {
       const VaStereoSourceConfig& config,
       gpu::VaStereoVideo& reader,
       GstClockTime start);
+  // Destruction ends playback and stops the pipeline. Create a new driver
+  // on the stopped graph before starting it again.
   ~VaStereoGraphSource();
 
   absl::StatusOr<bool> PushNext();
@@ -37,6 +39,7 @@ class VaStereoGraphSource {
       const VaStereoSourceConfig& config,
       gpu::VaStereoVideo& reader);
   absl::Status Replace(GstClockTime time, guint32 sequence, const MessageHandler& dispatch);
+  bool BeginFlush(VaStereoSourceBin& source, guint32 sequence);
   bool Detach(VaStereoSourceBin& source);
   GstElement* pipeline_;
   GstPad* sink_;
