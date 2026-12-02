@@ -860,7 +860,10 @@ Lanczos-3 window. Both clamp taps at the image edge. The surface tests compare
 edge and interior impulses against the installed DeepStream GPU on x86 and
 Jetson for eight-bit RGB. AMD reconstructs each channel of packed ten-bit
 RGB independently. The SDK resizes the storage bytes in that case. The
-limited CLI still draws its archive crops at the target resolution.
+shared archive preflight resolves the 4K and mobile filters independently.
+A sink-local override wins at the same layer. The VA bridge resolves the
+method once at startup and reports the nearest fallback for Algo4.
+The limited CLI still draws its archive crops at the target resolution.
 
 `//src/gst-plugins/gst-dsxvideoconvert/hip:decode_element_test` follows a
 retained old output across a size and depth change. It also negotiates an
@@ -1869,8 +1872,9 @@ there is no separate resample. Incompatible explicit codec, profile,
 container and scaling settings fail before GPU preparation. Duplicate output
 paths and sink IDs also fail preflight.
 
-`video_out.program_4k_interpolation` selects no filter here, because this
-backend has no resize for it to name. The NVIDIA sink renders Program at its
+The limited CLI validates `video_out.program_4k_interpolation` and the
+mobile interpolation setting at startup, then reports the unused methods
+because it draws the crop directly at the output size. The NVIDIA sink renders Program at its
 full size and resizes to UHD with a separate `nvvideoconvert`, which is what
 that filter selects. `runtime.amd.output` defaults to 3840x2160, so
 `ProgramGpu.cu` takes the whole reduction in the crop itself - in the main

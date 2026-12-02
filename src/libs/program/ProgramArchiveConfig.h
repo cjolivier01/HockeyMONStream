@@ -6,6 +6,7 @@
 #include <set>
 
 #include "hstream/src/libs/common/VideoBitrate.h"
+#include "hstream/src/libs/program/ArchiveInterpolation.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
 
 namespace hm::program {
@@ -15,6 +16,7 @@ struct ProgramArchiveConfig {
   std::filesystem::path path;
   ProgramOutputConfig output;
   bool hevc{true};
+  std::optional<ArchiveInterpolation> interpolation; // Only the derived 4K/mobile copies select a resize filter.
 };
 // Pure preflight: no directories, files or GPU resources are created. Native
 // sink settings retain same-layer precedence. A managed run supplies its own

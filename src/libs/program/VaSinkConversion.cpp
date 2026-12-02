@@ -5,6 +5,28 @@
 #include "hstream/src/libs/program/VaProgramOutput.h"
 
 namespace hm::playcropper {
+absl::StatusOr<gpu::RgbResizeFilter> VaArchiveFilter(program::ArchiveInterpolation method) {
+  using Method = program::ArchiveInterpolation;
+  using Filter = gpu::RgbResizeFilter;
+  switch (method) {
+    case Method::kNicest:
+      g_printerr("AMD archive interpolation algo4 (nicest) selects nearest sampling\n");
+      return Filter::kNearest;
+    case Method::kDefault:
+    case Method::kNearest:
+      return Filter::kNearest;
+    case Method::kBilinear:
+      return Filter::kBilinear;
+    case Method::kSuper:
+      return Filter::kArea;
+    case Method::kCubic:
+      return Filter::kCubic;
+    case Method::kLanczos:
+      return Filter::kLanczos;
+  }
+  return absl::InvalidArgumentError("Unknown archive interpolation method");
+}
+
 absl::StatusOr<std::unique_ptr<gpu::VaHipFrame>> ConvertToVaSinkSurface(
     const NvBufSurface& input,
     const GstVideoColorimetry& rgb,

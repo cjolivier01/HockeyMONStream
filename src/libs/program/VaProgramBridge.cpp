@@ -375,6 +375,17 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Create(
     return impl.completion;
   return bridge;
 }
+absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Create(
+    GstElement* handoff,
+    const VaProgramSinkConfig& sink,
+    ArchiveInterpolation archive_method,
+    std::optional<VaBridgeAudio> audio) {
+  auto filter = playcropper::VaArchiveFilter(archive_method);
+  if (!filter.ok())
+    return filter.status();
+  return Create(handoff, sink, *filter, std::move(audio));
+}
+
 VaProgramBridge::~VaProgramBridge() {
   Cancel();
   if (impl_->worker.joinable())

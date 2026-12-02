@@ -20,6 +20,7 @@
 #include <gst/gst.h>
 
 #include "deepstream_config.h"
+#include "hstream/src/libs/program/ArchiveInterpolation.h"
 
 #include <memory>
 #include <optional>
@@ -243,7 +244,6 @@ constexpr guint kRtspAudioChannels = 2;
 
 std::optional<NvDsSinkType> sink_type_from_string(const std::string& str);
 std::string to_string(const NvDsSinkType& type);
-std::optional<gint> interpolation_method_from_string(const std::string& value);
 
 } // namespace hm
 

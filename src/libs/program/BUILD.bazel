@@ -67,11 +67,19 @@ cc_library(
 )
 
 cc_library(
+    name = "archive_interpolation",
+    srcs = ["ArchiveInterpolation.cpp"],
+    hdrs = ["ArchiveInterpolation.h"],
+    include_prefix = "hstream/src/libs/program",
+)
+
+cc_library(
     name = "archive_config",
     srcs = ["ProgramArchiveConfig.cpp"],
     hdrs = ["ProgramArchiveConfig.h"],
     include_prefix = "hstream/src/libs/program",
     deps = [
+        ":archive_interpolation",
         ":output_config",
         "//src/libs/common:config_path",
         "//src/libs/common:keyframe_interval",
@@ -451,7 +459,7 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_program_output", "//src/libs/gpu:color_convert", "//src/libs/gpu/vaapi:packed_hip_surface", "//src/libs/common:gst_video_color_validation"],
+    deps = [":archive_interpolation", ":va_program_output", "//src/libs/gpu:color_convert", "//src/libs/gpu/vaapi:packed_hip_surface", "//src/libs/common:gst_video_color_validation"],
 )
 
 cc_test(
@@ -485,16 +493,18 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/media:audio_playlist"],
+    deps = [":archive_interpolation", ":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/media:audio_playlist"],
 )
 
 cc_test(
     name = "va_program_bridge_test",
     srcs = ["VaProgramBridgeTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_program_bridge", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/media:mp4_video_track", "//src/libs/media:test_mp4"],
+    deps = [":archive_config", ":va_program_bridge", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/media:mp4_video_track", "//src/libs/media:test_mp4"],
 )
 
 cc_test(
