@@ -99,13 +99,15 @@ cc_library (
 )
 
 # The shared output worker has no dependency on the cropper's NPP helpers.
-alias(
+cc_library(
     name = "algorithm_worker",
-    actual = select({
-        "//:use_hip": ":algorithm_worker_hip",
-        "//conditions:default": ":algorithm-base",
-    }),
     visibility = ["//visibility:public"],
+    deps = select({
+        "//:use_hip": [":algorithm_worker_hip"],
+        # Non-optimized native builds link algorithm-base as a DSO. Its NPP
+        # resize entry point must resolve even in an in-place algorithm.
+        "//conditions:default": [":algorithm-base", "@local_cuda//:nppig"],
+    }),
 )
 
 cc_library(
