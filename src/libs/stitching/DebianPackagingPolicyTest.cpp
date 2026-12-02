@@ -47,6 +47,11 @@ int main(int argc, char** argv) {
           !contains(bazelrc, "build:deb_ubuntu24 --repo_env=CUDA_PATH=/usr/local/cuda-12"),
       "Ubuntu 24 package config must use the same CUDA 13.2 ABI as DeepStream 9.1");
   ok &= expect(
+      contains(bazelrc, "build:deb_ubuntu24 --features=-default_link_flags") &&
+          contains(bazelrc, "build:deb_ubuntu26 --features=-default_link_flags") &&
+          !contains(bazelrc, "build:jetson --linkopt=-l:libsystemd.so.0"),
+      "desktop package linkers must omit unused transitive libraries and Jetson must not inject libsystemd into every ELF");
+  ok &= expect(
       contains(dockerfile, "cuda-compiler-13-2") && !contains(dockerfile, "cuda-compiler-12") &&
           contains(dockerfile, "\"libnvinfer-headers-dev=${trt_version}\"") &&
           contains(dockerfile, "\"libnvinfer10=${trt_version}\"") && !contains(dockerfile, "Pin-Priority"),
