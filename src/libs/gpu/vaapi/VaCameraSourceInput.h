@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hstream/src/libs/gpu/vaapi/VaCameraOrientation.h"
 #include "hstream/src/libs/gpu/vaapi/VaVideoReader.h"
 
 namespace hm::gpu {
@@ -21,5 +22,4 @@ class VaCameraSourceInput {
   bool transposed_ = false;
 };
 
-inline constexpr char kDisplayTransposed[] = "hstream-display-transposed";
 } // namespace hm::gpu

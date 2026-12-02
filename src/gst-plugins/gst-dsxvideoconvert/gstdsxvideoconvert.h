@@ -53,6 +53,8 @@ struct _GstDsxVideoConvert {
 };
 
 #ifdef HSTREAM_USE_HIP
+#include "hstream/src/libs/common/PackedFrameColor.h"
+#define DSX_COLOR_META(meta) hm::is_packed_frame_color_meta(meta)
 #define DSX_SINK_CAPS DSX_CAPS ";" DSX_DECODE_CAPS
 #define DSX_DECODE_CAPS GST_VIDEO_CAPS_MAKE_WITH_FEATURES("memory:DMABuf", "DMA_DRM") \
     ", drm-format=(string){ NV12, P010 }, interlace-mode=(string)progressive, batch-size=(int)1, num-surfaces-per-frame=(int)1"
@@ -62,6 +64,7 @@ GstCaps* dsx_hip_transform_caps(GstDsxVideoConvert* self, GstPadDirection direct
 gboolean dsx_set_decode_caps(GstDsxVideoConvert* self, GstCaps* input, GstCaps* output);
 bool dsx_hip_validate_caps(const GstDsxVideoConvert* self, const GstStructure* input, gchar** error_message);
 #else
+#define DSX_COLOR_META(meta) false
 #define DSX_SINK_CAPS DSX_CAPS
 #endif
 

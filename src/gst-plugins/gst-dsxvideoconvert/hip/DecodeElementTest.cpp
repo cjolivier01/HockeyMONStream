@@ -8,6 +8,7 @@
 #include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
 #include "hstream/src/libs/common/PackedFrameColor.h"
+#include "hstream/src/libs/gpu/vaapi/VaCameraSourceInput.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #include "nvbufsurface.h"
@@ -150,17 +151,55 @@ void check_mux(hipStream_t stream) {
   gst_object_unref(pipe);
 }
 
+void check_camera_input(hipStream_t stream, bool transposed, bool flipped) {
+  const auto info = video_info(false);
+  auto pool = hm::gpu::VaOutputPool::Create(0, info, 1);
+  g_assert_true(pool.ok());
+  const auto input = (*pool)->Acquire();
+  g_assert_true(input.ok());
+  fill(*input, stream, false);
+  hm::gpu::VaVideoFrame frame;
+  frame.sample.reset(gst_sample_new(*input, (*pool)->caps(), nullptr, nullptr));
+  gst_buffer_unref(*input);
+  frame.source_uri = g_quark_from_static_string("file:///camera.mp4");
+  frame.source_pts = 0;
+  frame.display = {transposed, {flipped, false}};
+  hm::gpu::VaCameraSourceInput camera(
+      0, {}, transposed ? info.height : info.width, transposed ? info.width : info.height);
+  const auto sample = camera.Prepare(frame, 0, 0, GST_SECOND / 30);
+  g_assert_true(sample.ok());
+  GError* parse = nullptr;
+  auto* pipe = gst_parse_launch("appsrc name=source format=time ! dsxvideoconvert output-buffers=1 ! fakesink", &parse);
+  g_assert_no_error(parse);
+  auto* appsrc = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipe), "source"));
+  g_assert_cmpint(gst_element_set_state(pipe, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  g_assert_cmpint(gst_app_src_push_sample(appsrc, sample->get()), ==, GST_FLOW_OK);
+  gst_app_src_end_of_stream(appsrc);
+  auto* bus = gst_element_get_bus(pipe);
+  auto* terminal =
+      gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
+  g_assert_nonnull(terminal);
+  g_assert_cmpint(GST_MESSAGE_TYPE(terminal), ==, flipped || transposed ? GST_MESSAGE_ERROR : GST_MESSAGE_EOS);
+  gst_message_unref(terminal);
+  gst_object_unref(bus);
+  gst_element_set_state(pipe, GST_STATE_NULL);
+  gst_object_unref(appsrc);
+  gst_object_unref(pipe);
+}
+
 int run() {
   GstElement* pipeline = gst_pipeline_new(nullptr);
   GstElement* source = gst_element_factory_make("appsrc", nullptr);
   GstElement* conv = gst_element_factory_make("dsxvideoconvert", nullptr);
+  GstElement* resample = gst_element_factory_make("dsxvideoconvert", nullptr);
   GstElement* sink = gst_element_factory_make("appsink", nullptr);
   g_assert_nonnull(conv);
+  g_object_set(resample, "output-buffers", 2U, "disable-passthrough", TRUE, nullptr);
   g_object_set(source, "format", GST_FORMAT_TIME, nullptr);
   g_object_set(conv, "output-buffers", 2U, nullptr);
   g_object_set(sink, "sync", FALSE, "enable-last-sample", FALSE, "wait-on-eos", FALSE, nullptr);
-  gst_bin_add_many(GST_BIN(pipeline), source, conv, sink, nullptr);
-  g_assert_true(gst_element_link_many(source, conv, sink, nullptr));
+  gst_bin_add_many(GST_BIN(pipeline), source, conv, resample, sink, nullptr);
+  g_assert_true(gst_element_link_many(source, conv, resample, sink, nullptr));
   g_assert_cmpint(gst_element_set_state(pipeline, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
   hipStream_t stream = nullptr;
   g_assert_cmpint(hipStreamCreateWithFlags(&stream, hipStreamNonBlocking), ==, hipSuccess);
@@ -209,6 +248,9 @@ int run() {
   gst_element_set_state(pipeline, GST_STATE_NULL);
   gst_object_unref(pipeline);
   check_mux(stream);
+  check_camera_input(stream, false, false);
+  check_camera_input(stream, false, true);
+  check_camera_input(stream, true, false);
   g_assert_cmpint(hipStreamDestroy(stream), ==, hipSuccess);
   return 0;
 }

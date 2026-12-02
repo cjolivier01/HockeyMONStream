@@ -1,6 +1,9 @@
 #include "../gstdsxvideoconvert.h"
 
+#include <gst/video/gstvideoaffinetransformationmeta.h>
+
 #include <algorithm>
+#include <iterator>
 #include <new>
 
 #include "hstream/src/libs/common/GstVideoColorValidation.h"
@@ -35,6 +38,17 @@ class Descriptor {
   GstMapInfo map_ = GST_MAP_INFO_INIT;
   bool mapped_ = false;
 };
+
+bool identity_affine(GstBuffer* input) {
+  static constexpr float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  gpointer state = nullptr;
+  while (auto* meta = gst_buffer_iterate_meta_filtered(input, &state, GST_VIDEO_AFFINE_TRANSFORMATION_META_API_TYPE)) {
+    const auto* affine = reinterpret_cast<const GstVideoAffineTransformationMeta*>(meta);
+    if (!std::equal(std::begin(identity), std::end(identity), affine->matrix))
+      return false;
+  }
+  return true;
+}
 
 bool on_device(const NvBufSurface* surface, guint gpu_id) {
   return surface && surface->surfaceList && surface->gpuId == gpu_id && surface->memType == NVBUF_MEM_CUDA_DEVICE;
@@ -157,6 +171,8 @@ bool DsxVideoConvertBackend::transform(
   Descriptor output_map(output, GST_MAP_READWRITE);
   auto* out = output_map.get();
   if (decode_) {
+    if (!identity_affine(input))
+      return fail(error_message, "VA decode mode requires an identity camera transform");
     if (!out || source_crop.enabled() || destination_crop.enabled() || hipSetDevice(gpu_id_) != hipSuccess)
       return fail(error_message, "invalid VA decode crop, output or device");
     const auto status = decode_->Convert(input, *out, stream_);

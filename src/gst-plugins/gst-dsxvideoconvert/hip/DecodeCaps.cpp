@@ -2,6 +2,9 @@
 
 #include <gst/video/video-info-dma.h>
 
+#include "hstream/src/libs/common/GstVideoColorValidation.h"
+#include "hstream/src/libs/gpu/vaapi/VaCameraOrientation.h"
+
 namespace {
 bool dma_features(const GstCapsFeatures* features) {
   return !gst_caps_features_is_any(features) && gst_caps_features_contains(features, "memory:DMABuf");
@@ -21,7 +24,21 @@ GstCaps* template_caps(GstDsxVideoConvert* self, const char* pad) {
   return gst_pad_template_get_caps(gst_element_class_get_pad_template(GST_ELEMENT_GET_CLASS(self), pad));
 }
 
+bool allows_identity_size(const GstStructure* input) {
+  const auto* transposed = gst_structure_get_value(input, hm::gpu::kDisplayTransposed);
+  if (!transposed)
+    return true;
+  GValue allowed = G_VALUE_INIT;
+  g_value_init(&allowed, G_TYPE_BOOLEAN);
+  g_value_set_boolean(&allowed, FALSE);
+  const bool possible = gst_value_intersect(nullptr, transposed, &allowed);
+  g_value_unset(&allowed);
+  return possible;
+}
+
 GstCaps* decode_outputs(const GstStructure* input, const GstCaps* packed_template) {
+  if (!allows_identity_size(input))
+    return gst_caps_new_empty();
   GstCaps* result = gst_caps_copy(packed_template);
   auto* out = gst_caps_get_structure(result, 0);
   copy_timing(out, input);
@@ -35,7 +52,8 @@ GstCaps* decode_outputs(const GstStructure* input, const GstCaps* packed_templat
   const char* name = gst_structure_get_string(input, "colorimetry");
   if (name) {
     GstVideoColorimetry rgb{};
-    if (!gst_video_colorimetry_from_string(&rgb, name)) {
+    if (!gst_video_colorimetry_from_string(&rgb, name) || !hm::valid_video_colorimetry(rgb) ||
+        rgb.matrix == GST_VIDEO_COLOR_MATRIX_RGB) {
       gst_caps_unref(result);
       return gst_caps_new_empty();
     }
@@ -113,6 +131,8 @@ GstCaps* dsx_hip_transform_caps(
 }
 
 gboolean dsx_set_decode_caps(GstDsxVideoConvert* self, GstCaps* input, GstCaps* output) {
+  if (!allows_identity_size(gst_caps_get_structure(input, 0)))
+    return FALSE;
   auto decode = hm::gpu::VaDecodeConversion::FromCaps(input);
   if (!decode.ok()) {
     GST_ERROR_OBJECT(self, "%s", decode.status().ToString().c_str());

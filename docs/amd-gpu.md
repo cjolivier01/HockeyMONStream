@@ -766,7 +766,9 @@ primaries, with full range and an RGB matrix. Unknown YUV colorimetry or
 chroma siting fails negotiation. The element finishes its HIP stream and
 releases the VA input before downstream receives the pooled output. Each
 packed frame carries its negotiated RGB transfer and primaries in copyable
-metadata, including across resolution and bit-depth changes.
+metadata, including across resolution and bit-depth changes and subsequent
+packed resampling. Decode mode currently rejects a nonidentity source affine
+transform; each accepted frame is in its negotiated display orientation.
 
 The same element also accepts pitch-linear device batches in
 RGBA or RGB10A2. It scales within the negotiated format, crops and clears

@@ -32,6 +32,10 @@ bool Known(int transfer, int primary) {
 }
 } // namespace
 
+bool is_packed_frame_color_meta(const GstMeta* meta) {
+  return meta && meta->info == ColorInfo();
+}
+
 std::optional<GstVideoColorimetry> packed_frame_color(GstBuffer* buffer) {
   const auto* info = ColorInfo();
   if (!buffer || !info)
