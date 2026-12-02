@@ -29,18 +29,75 @@ std::atomic<bool> fail_next_allocation{false};
 std::promise<void>* allocation_failure_seen = nullptr;
 } // namespace
 
+// hm-cupano's HIP code is a shared library, so the test executable must
+// interpose the runtime symbol. The native CUDA archive uses ld --wrap.
+#ifdef HSTREAM_USE_HIP
+#include <dlfcn.h>
+extern "C" hipError_t hipMallocAsync(void** pointer, size_t bytes, hipStream_t stream) {
+  static const auto real =
+      reinterpret_cast<hipError_t (*)(void**, size_t, hipStream_t)>(dlsym(RTLD_NEXT, "hipMallocAsync"));
+  if (!real)
+    return hipErrorUnknown;
+#else
 extern "C" cudaError_t __real_cudaMallocAsync(void**, size_t, cudaStream_t);
 extern "C" cudaError_t __wrap_cudaMallocAsync(void** pointer, size_t bytes, cudaStream_t stream) {
+  const auto real = __real_cudaMallocAsync;
+#endif
   if (fail_next_allocation.exchange(false)) {
     allocation_failure_seen->set_value();
     return cudaErrorMemoryAllocation;
   }
-  return __real_cudaMallocAsync(pointer, bytes, stream);
+  return real(pointer, bytes, stream);
 }
 
 #ifndef __aarch64__
 namespace hm::stitcher {
 struct StitcherOutputFailureTestPeer {
+  static bool CheckRotation(StitcherPriv& stitcher, cudaStream_t stream) {
+    // A padded 5x5 logical view. Only the first five columns rotate.
+    constexpr unsigned size = 5, row_words = 8;
+    std::array<uint32_t, size * row_words> original, rotated{};
+    for (size_t index = 0; index < original.size(); ++index)
+      original[index] = 0xFF000000 | static_cast<uint32_t>(index);
+    hm::CudaMat<uchar4> storage(1, row_words, size);
+    if (!storage.is_valid() ||
+        cudaMemcpy2D(
+            storage.data(),
+            storage.pitch(),
+            original.data(),
+            row_words * 4,
+            row_words * 4,
+            size,
+            cudaMemcpyHostToDevice) != cudaSuccess)
+      return false;
+    NvBufSurfaceParams view{};
+    view.width = view.height = size;
+    view.pitch = storage.pitch();
+    view.colorFormat = NVBUF_COLOR_FORMAT_RGBA;
+    view.dataPtr = storage.data();
+    stitcher.cuda_stream_ = stream;
+    if (!stitcher.apply_post_stitch_rotation(hm::surface::Surface(&view), size, size, 90.0).ok() ||
+        cudaStreamSynchronize(stream) != cudaSuccess ||
+        cudaMemcpy2D(
+            rotated.data(),
+            row_words * 4,
+            storage.data(),
+            storage.pitch(),
+            row_words * 4,
+            size,
+            cudaMemcpyDeviceToHost) != cudaSuccess)
+      return false;
+    for (unsigned y = 1; y + 1 < size; ++y)
+      for (unsigned x = 1; x + 1 < size; ++x)
+        if (rotated[y * row_words + x] != original[x * row_words + size - 1 - y])
+          return false;
+    for (unsigned y = 0; y < size; ++y)
+      for (unsigned x = size; x < row_words; ++x)
+        if (rotated[y * row_words + x] != original[y * row_words + x])
+          return false;
+    return true;
+  }
+
   static bool Prepare(StitcherPriv& stitcher, cudaStream_t stream, int width, int height) {
     pano::ControlMasks masks;
     masks.img1_col.create(height, width, CV_16U);
@@ -86,6 +143,7 @@ bool expect_failed_blend_waits_for_borrowed_inputs() {
     hm::CudaMat<uchar4> output(1, width, height);
     hm::stitcher::StitcherPriv stitcher(0, 2);
     if (!left.is_valid() || !right.is_valid() || !output.is_valid() ||
+        !hm::stitcher::StitcherOutputFailureTestPeer::CheckRotation(stitcher, stream) ||
         !hm::stitcher::StitcherOutputFailureTestPeer::Prepare(stitcher, stream, width, height))
       return false;
     cudaMemset(left.data(), 0, left.size());
