@@ -1,9 +1,12 @@
+#include "hstream/src/gst-plugins/gst-videoprep/stitcher/stitcher.h"
+
 #include "videoprep_plugins.h"
 #include "gstvideoprep.h"
 
+#ifndef HSTREAM_USE_HIP
 #include "hstream/src/gst-plugins/gst-videoprep/playcropper/playcropper.h"
 #include "hstream/src/gst-plugins/gst-videoprep/playtracker/playtracker.h"
-#include "hstream/src/gst-plugins/gst-videoprep/stitcher/stitcher.h"
+#endif
 
 namespace hm {
 namespace videoprep {
@@ -17,12 +20,14 @@ IDSCustomLibrary* VideoPrepLibrary_Factory::CreateCustomAlgoCtx(
     GObject* object,
     int gpu_id,
     size_t batch_size) {
+#ifndef HSTREAM_USE_HIP
   if (libName == "playcropper") {
     return new playcropper::PlayCropperPriv(gpu_id, batch_size);
   }
   if (libName == "vpplaytracker") {
     return new playtracker::PlayTrackerPriv(gpu_id, batch_size);
   }
+#endif
   if (libName == "hmstitcher") {
     return new stitcher::StitcherPriv(gpu_id, batch_size);
   }
@@ -44,12 +49,17 @@ static gboolean videoprep_init(GstPlugin* plugin) {
   GST_DEBUG_CATEGORY_INIT(gst_playcropper_debug, "vpplaytracker", 0, "videoprop_playtracker");
   GST_DEBUG_CATEGORY_INIT(gst_stitcher_debug, "hmstitcher", 0, "hmstitcher");
 
+#ifdef HSTREAM_USE_HIP
+  return gst_element_register(plugin, "videoprep", GST_RANK_NONE, GST_TYPE_VIDEOPREP) &&
+      gst_element_register(plugin, "hmstitcher", GST_RANK_NONE, GST_TYPE_VIDEOPREP);
+#else
   gboolean result = false;
   result |= gst_element_register(plugin, "videoprep", GST_RANK_NONE, GST_TYPE_VIDEOPREP);
   result |= gst_element_register(plugin, "playcropper", GST_RANK_NONE, GST_TYPE_VIDEOPREP);
   result |= gst_element_register(plugin, "vpplaytracker", GST_RANK_NONE, GST_TYPE_VIDEOPREP);
   result |= gst_element_register(plugin, "hmstitcher", GST_RANK_NONE, GST_TYPE_VIDEOPREP);
   return result;
+#endif
 }
 } // namespace videoprep
 } // namespace hm
@@ -66,7 +76,11 @@ static gboolean videoprep_init(GstPlugin* plugin) {
 GST_PLUGIN_DEFINE(
     GST_VERSION_MAJOR,
     GST_VERSION_MINOR,
+#ifdef HSTREAM_USE_HIP
+    hstreamvideoprep,
+#else
     nvdsgst_videoprep,
+#endif
     PACKAGE_DESCRIPTION,
     hm::videoprep::videoprep_init,
     "7.1",

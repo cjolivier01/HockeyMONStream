@@ -1136,6 +1136,11 @@ qualifier with explicit test tuning, not a replacement application runner: it
 has no chapter transitions, audio, user configuration mapping, seek commands,
 archive publication, or desktop integration.
 
+The streaming stereo graph can feed the portable `hmstitcher` plugin with
+reviewed saved calibration. Its hardware test checks mixed source geometry,
+both VA decode depths, output pixels and the retained output pool through
+seeks. The shipping Program runner still selects its existing stitch path.
+
 `ConfigureStitchingCore` exposes the shared CPU control plane without NVIDIA
 surfaces. The shared `ConfigureStitching` surface adapter reads and writes
 lazy, bounded calibration snapshots on CUDA and HIP after validation. Its

@@ -569,3 +569,32 @@ cc_binary(
         "//src/libs/gpu/vaapi:va_hip_frame",
     ],
 )
+
+cc_test(
+    name = "saved_stitcher_graph_test",
+    size = "medium",
+    srcs = ["SavedStitcherGraphTest.cpp", "SavedStitcherTestGame.h"],
+    args = [
+        "$(location //src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so)",
+        "$(location //src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so)",
+    ],
+    data = [
+        "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":va_stereo_graph_source",
+        "@com_google_absl//absl/cleanup",
+        "//src/libs/common:stitching_frame_pair_meta",
+        "//src/libs/common:packed_frame_color",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu/vaapi:va_camera_test_file",
+        "//src/libs/gpu/vaapi:va_import_test_modes",
+        "//src/libs/media:test_mp4",
+        "//src/libs/stitching:homography_maps",
+        "//src/libs/stitching:stitching_core",
+        "@opencv_linux//:opencv",
+    ],
+)
