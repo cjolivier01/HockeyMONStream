@@ -520,3 +520,16 @@ cc_test(
         "//src/libs/media:test_mp4",
     ],
 )
+
+cc_library(
+    name = "va_stereo_source_bin",
+    srcs = ["VaStereoSourceBin.cpp"],
+    hdrs = ["VaStereoSourceBin.h"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        "//src/apps/apps-common:hstream_lossless_nvstreammux",
+        "//src/libs/gpu/vaapi:va_stereo_source_pump",
+    ],
+)

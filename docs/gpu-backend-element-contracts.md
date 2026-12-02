@@ -1123,6 +1123,12 @@ It reopens the resulting HEVC file and checks all eight PTS, luma/chroma
 samples, bit depth and BT.2020 signalling. Stereo pool bounds, oriented
 inputs, the stitcher and the production Program graph have separate gates.
 
+`VaStereoSourceBin` builds the two camera appsrcs, their converters and the
+lossless mux as one detachable bin. The caller supplies each camera’s display
+geometry and flips, the device and the queue/pool bounds. Each converter
+negotiates packed RGBA from NV12 or RGB10A2 from P010.
+The mixed-camera test links the bin’s output pad into a real pipeline.
+
 The real stereo pump/mux gate uses a 384×192 left camera at 25 fps and a
 256×128 right camera at 50 fps. The left recording spans two chapters.
 The first left buffer reaches the mux before right caps on each new graph.
