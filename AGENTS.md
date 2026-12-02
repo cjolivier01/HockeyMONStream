@@ -42,6 +42,9 @@ stitching boundary.
 - Configs and assets: `configs/`, `env/`, `scripts/`, `docs/`.
 - Tests: colocated with libraries (e.g., `ScoreboardTest.cpp`) and built as Bazel targets.
 
+## Dependency maintenance
+- For work first started on a Monday, check whether Microsoft's `v1.30.0` ARM64 ONNX Runtime release archive is available again. The current Liquid4All source-archive fallback in `WORKSPACE.bazel` exists only because Microsoft's archive returned 404; switch back to the Microsoft archive, its SDK layout, and its verified checksum when it reappears. This is a Monday-startup check, not a background polling task.
+
 ## Build, Test, and Run
 - Debug build (all): `./bld` or `bazelisk build --config=debug //...`.
 - Release build (all): `./perf` or `bazelisk build --config=opt //...`.
