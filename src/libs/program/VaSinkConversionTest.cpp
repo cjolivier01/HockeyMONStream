@@ -129,8 +129,11 @@ void Test(bool ten) {
       hipMemcpyHostToDevice,
       worker.stream));
   for (bool lanczos : {false, true}) {
-    const auto filter = lanczos ? RgbResizeFilter::kLanczos : RgbResizeFilter::kCubic;
-    auto written = hm::playcropper::ConvertToVaSinkSurface(*src, rgb, dest.get(), info, filter, worker.stream);
+    const auto method = hm::program::ParseArchiveInterpolation(lanczos ? "algo-3" : "bicubic");
+    Check(method.has_value(), "parse configured archive method");
+    const auto filter = hm::playcropper::VaArchiveFilter(*method);
+    Check(filter.ok(), filter.status().ToString());
+    auto written = hm::playcropper::ConvertToVaSinkSurface(*src, rgb, dest.get(), info, *filter, worker.stream);
     Check(written.ok(), written.status().ToString());
     Check((*written)->Complete().ok(), "finish archive filter");
     written->reset();

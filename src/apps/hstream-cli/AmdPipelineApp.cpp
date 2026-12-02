@@ -272,6 +272,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
   std::map<std::string, std::unique_ptr<hm::program::ProgramFileOutput>> files;
   for (const auto& [name, archive] : archives) {
+    if (archive.interpolation)
+      g_printerr(
+          "AMD %s renders its crop directly at archive size. Resize method %d is unused; "
+          "its crop area averages reductions of 1.75x or more, up to 4 taps per axis\n",
+          archive.kind.c_str(),
+          static_cast<int>(*archive.interpolation));
     std::filesystem::create_directories(archive.path.parent_path());
     files.emplace(name, Take(hm::program::ProgramFileOutput::Create(archive.path)));
     g_print(

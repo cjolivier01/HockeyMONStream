@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
-#include <iostream>
 #include <stdexcept>
 
 #include "hstream/src/libs/common/ConfigPath.h"
@@ -70,6 +69,7 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
         return absl::UnimplementedError("AMD archives currently require Main10 HEVC in MP4");
 
       auto output = program;
+      std::optional<ArchiveInterpolation> archive_filter;
       if (derived) {
         // 4K names the UHD bound, as in the shared NVIDIA archive sink: a
         // format contract, not another configurable output-size default. The
@@ -101,20 +101,21 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
         const double scale = std::min({1.0, max_width / output.width, max_height / output.height});
         output.width = int(output.width * scale) & ~1;
         output.height = int(output.height * scale) & ~1;
-        auto interpolation = mobile ? config.values["video_out"]["program_mobile"]["interpolation"]
-                                    : config.values["video_out"]["program_4k_interpolation"];
-        if (sink["interpolation-method"] && Rank(config, prefix + "interpolation-method") >= Rank(config, canonical))
-          interpolation.reset(YAML::Clone(sink["interpolation-method"]));
+        const auto required = get_node(config.values, canonical);
+        if (!required)
+          return absl::InvalidArgumentError("Effective baseline is missing supported key " + canonical);
+        const std::string native = prefix + "interpolation-method";
+        const auto local = static_cast<const YAML::Node&>(sink)["interpolation-method"];
+        const int native_rank = Rank(config, native);
+        const bool use_native =
+            native_rank >= Rank(config, canonical) && (native_rank > 0 || (local.IsDefined() && !local.IsNull()));
+        const auto interpolation = use_native ? local : *required;
+        const auto& path = use_native ? native : canonical;
         if (!interpolation.IsScalar())
-          return absl::InvalidArgumentError(canonical + " must name a scaling filter");
-        // Unlike the NVIDIA sink, this branch renders the crop straight into a
-        // UHD surface instead of resizing a full-size Program, so there is no
-        // second pass for the filter to name. RenderProgramYuv already area
-        // averages the footprints it reduces far enough to need it, so report
-        // the unused setting rather than failing on a value the baseline ships.
-        std::cerr << "AMD Program " << (mobile ? "mobile" : "4K") << " does not select a resize filter through "
-                  << canonical << '=' << interpolation.Scalar()
-                  << "; its crop area averages any footprint it reduces by 1.75x or more, up to 4 taps per axis\n";
+          return absl::InvalidArgumentError(path + " must name a scaling filter");
+        archive_filter = ParseArchiveInterpolation(interpolation.Scalar());
+        if (!archive_filter)
+          return absl::InvalidArgumentError("Invalid " + path + ": " + interpolation.Scalar());
       }
       // Native per-sink sizes are scaling choices. Keep the same camera aspect
       // as Program; rendering a different aspect would change its field of view.
@@ -246,7 +247,8 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
                            : "program",
               path,
               output,
-              !mobile});
+              !mobile,
+              archive_filter});
     }
     return result;
   } catch (const std::exception& error) {

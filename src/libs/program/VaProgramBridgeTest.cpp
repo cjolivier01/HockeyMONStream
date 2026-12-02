@@ -4,6 +4,7 @@
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
 #include "hstream/src/libs/media/TestMp4.h"
+#include "hstream/src/libs/program/ProgramArchiveConfig.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 
 #include <fcntl.h>
@@ -31,10 +32,10 @@ const GstVideoColorimetry kRgb709{
     GST_VIDEO_COLOR_MATRIX_RGB,
     GST_VIDEO_TRANSFER_BT709,
     GST_VIDEO_COLOR_PRIMARIES_BT709};
-GstBuffer* Frame(GstClockTime pts, const GstVideoColorimetry* color = &kRgb709) {
+GstBuffer* Frame(GstClockTime pts, const GstVideoColorimetry* color = &kRgb709, int width = 72, int height = 48) {
   NvBufSurfaceCreateParams params{};
-  params.width = 72;
-  params.height = 48;
+  params.width = width;
+  params.height = height;
   params.layout = NVBUF_LAYOUT_PITCH;
   params.colorFormat = NVBUF_COLOR_FORMAT_RGBA;
   params.memType = NVBUF_MEM_CUDA_DEVICE;
@@ -90,11 +91,11 @@ struct Graph {
     gst_segment_init(&segment, GST_FORMAT_TIME);
     Event(gst_event_new_segment(&segment));
   }
-  void Play() {
+  void Play(int width = 72, int height = 48) {
     Check(gst_element_set_state(graph, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE, "play branch");
     Event(gst_event_new_stream_start("test"));
-    auto* caps = gst_caps_from_string(
-        "video/x-raw(memory:NVMM),format=RGBA,width=72,height=48,framerate=25/1,colorimetry=1:1:5:1");
+    auto* caps = gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA,framerate=25/1,colorimetry=1:1:5:1");
+    gst_caps_set_simple(caps, "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, nullptr);
     Event(gst_event_new_caps(caps));
     gst_caps_unref(caps);
     Segment();
@@ -282,16 +283,59 @@ void Archive() {
   }
   Check(samples == 15360 && energy > 1, "archive missing recorded audio or wrong final watermark");
 }
+// Exercise selection from the effective config through a real encoder branch.
+void ConfiguredMobile(const hm::config::ProgramConfiguration& effective) {
+  hm::media::test::Directory dir;
+  const auto program = Take(ResolveProgramOutputConfig(effective));
+  const auto archives = Take(ResolveProgramArchives(
+      effective, {"ENCODE_PROGRAM_MOBILE_FILE"}, program, dir.path, std::nullopt, std::pair{25, 1}));
+  const auto& mobile = archives.at("ENCODE_PROGRAM_MOBILE_FILE");
+  Check(
+      mobile.interpolation == ArchiveInterpolation::kLanczos && !mobile.hevc && program.width == 768 &&
+          program.height == 384 && mobile.output.width == 384 && mobile.output.height == 192,
+      "resolve mobile archive");
+  auto sink = Config();
+  sink.kind = VaProgramSinkKind::kH264Mp4;
+  sink.bitrate_kbps = mobile.output.bitrate_kbps;
+  sink.keyframe_interval = mobile.output.keyframe_interval;
+  Check(sink.video.width == mobile.output.width && sink.video.height == mobile.output.height, "mobile encoder caps");
+  sink.output_fd = open(mobile.path.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+  Check(sink.output_fd >= 0, "create configured mobile archive");
+  Graph graph;
+  auto opened = VaProgramBridge::Create(graph.branch, sink, *mobile.interpolation, std::nullopt);
+  close(sink.output_fd);
+  auto bridge = Take(std::move(opened));
+  graph.Play(program.width, program.height);
+  graph.Push(Frame(0, &kRgb709, program.width, program.height));
+  graph.Event(gst_event_new_eos());
+  Ok(bridge->Wait());
+  const auto video = Take(hm::media::ReadMp4VideoTrack(mobile.path, 5 * GST_SECOND, {}));
+  Check(
+      video.frames == 1 && video.width == mobile.output.width && video.height == mobile.output.height,
+      "configured archive geometry or frame count");
+}
 } // namespace
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   try {
-    return hm::gpu::va_import_testing::UnderEachMode([] {
+    Check(argc == 2, "Expected baseline YAML");
+    const YAML::Node empty(YAML::NodeType::Map);
+    const auto topology = YAML::Load("sink7: {type: 10, sink-id: 7, enc-type: 0, output-file: mobile.mp4}");
+    const auto effective = Take(
+        hm::config::ResolveProgramConfiguration(
+            YAML::LoadFile(argv[1]),
+            empty,
+            empty,
+            topology,
+            {"runtime.amd.output.width=768,runtime.amd.output.height=384,video_out.program_mobile.max_width=384,"
+             "video_out.program_mobile.max_height=192,pipeline.sink7.interpolation-method=ALGO-3"}));
+    return hm::gpu::va_import_testing::UnderEachMode([&] {
       SeekAndAbort();
       TerminalProducer();
       RejectFrameColor();
       CancelPreroll();
       Archive();
+      ConfiguredMobile(effective);
       return 0;
     });
   } catch (const std::exception& error) {

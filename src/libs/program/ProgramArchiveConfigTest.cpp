@@ -102,10 +102,35 @@ int main(int argc, char** argv) {
         result.ok() && result->at("ENCODE_FILE").output.bitrate_kbps == 9000 &&
             result->at("ENCODE_FILE").path == directory / "native.mp4",
         "Native archive settings lost same-layer precedence");
-    // This branch renders directly at UHD, so a filter it cannot apply is
-    // reported and ignored instead of failing the run.
-    for (const auto* ignored : {"video_out.program_4k_interpolation=nearest", "pipeline.sink6.interpolation-method=0"})
-      Check(resolve({ignored}).ok(), std::string("Unapplied 4K filter failed startup: ") + ignored);
+    using hm::program::ArchiveInterpolation;
+    Check(
+        !result->at("ENCODE_FILE").interpolation &&
+            result->at("ENCODE_PROGRAM_4K_FILE").interpolation == ArchiveInterpolation::kSuper,
+        "Baseline archive interpolation changed");
+    for (const auto& [choice, expected] : std::vector<std::pair<std::string, int>>{
+             {"0", 0},       {" nEaReSt ", 0}, {"1", 1},       {"bilinear", 1}, {"2", 2},      {"cubic", 2},
+             {"bicubic", 2}, {"algo1", 2},     {"algo-1", 2},  {"3", 3},        {"super", 3},  {"algo2", 3},
+             {"ALGO_2", 3},  {"4", 4},         {"lanczos", 4}, {"algo3", 4},    {"algo-3", 4}, {"5", 5},
+             {"nicest", 5},  {"algo4", 5},     {"ALGO_4", 5},  {"6", 6},        {"default", 6}}) {
+      Check(hm::interpolation_method_from_string(choice) == expected, "Archive filter alias: " + choice);
+    }
+    for (const auto* invalid : {"", " ", "7", "-1", "3.0", "algo__2", "a lgo3", "lanczos3"})
+      Check(!hm::interpolation_method_from_string(invalid), "Accepted invalid filter: " + std::string(invalid));
+    result = resolve({"video_out.program_4k_interpolation=lanczos,pipeline.sink6.interpolation-method=2"});
+    Check(
+        result.ok() && result->at("ENCODE_PROGRAM_4K_FILE").interpolation == ArchiveInterpolation::kCubic,
+        "A same-layer native archive filter lost to the canonical path");
+    result = resolve(
+        {"video_out.program_4k_interpolation=lanczos"},
+        YAML::Load("pipeline: {sink6: {interpolation-method: invalid}}"));
+    Check(
+        result.ok() && result->at("ENCODE_PROGRAM_4K_FILE").interpolation == ArchiveInterpolation::kLanczos,
+        "Lower-layer native filter defeated a canonical override");
+    Check(
+        !resolve({"pipeline.sink6.interpolation-method=bogus"}).ok() &&
+            !resolve({"video_out.program_4k_interpolation=7"}).ok() &&
+            !resolve({}, YAML::Load("pipeline: {sink6: {interpolation-method: null}}")).ok(),
+        "Invalid winning archive filter accepted");
     for (const auto* invalid :
          {"pipeline.sink6.codec=1",
           "pipeline.sink2.enc-type=1",
@@ -138,6 +163,11 @@ int main(int argc, char** argv) {
               result->at("ENCODE_PROGRAM_4K_FILE").hevc,
           "Baseline mobile archive geometry, bitrate or keyframe interval changed");
     }
+    result = mobile({"video_out.program_mobile.interpolation=nicest,pipeline.sink6.interpolation-method=bilinear"});
+    Check(
+        result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").interpolation == ArchiveInterpolation::kNicest &&
+            result->at("ENCODE_PROGRAM_4K_FILE").interpolation == ArchiveInterpolation::kBilinear,
+        "Derived copies lost their independent archive filters");
     result = mobile({"pipeline.sink7.codec=2,pipeline.sink7.profile=1"});
     Check(result.ok() && !result->at("ENCODE_PROGRAM_MOBILE_FILE").hevc,
           "A saved HEVC mobile preset defeated the H.264 format policy");

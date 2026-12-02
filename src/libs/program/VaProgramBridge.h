@@ -2,6 +2,7 @@
 
 #include "hstream/src/libs/gpu/ColorConvert.h"
 #include "hstream/src/libs/media/AudioPlaylist.h"
+#include "hstream/src/libs/program/ArchiveInterpolation.h"
 #include "hstream/src/libs/program/VaProgramSink.h"
 
 namespace hm::program {
@@ -21,6 +22,11 @@ class VaProgramBridge {
       GstElement* handoff,
       const VaProgramSinkConfig& sink,
       gpu::RgbResizeFilter filter,
+      std::optional<VaBridgeAudio> audio);
+  static absl::StatusOr<std::unique_ptr<VaProgramBridge>> Create(
+      GstElement* handoff,
+      const VaProgramSinkConfig& sink,
+      ArchiveInterpolation archive_method,
       std::optional<VaBridgeAudio> audio);
   ~VaProgramBridge();
   VaProgramBridge(const VaProgramBridge&) = delete;

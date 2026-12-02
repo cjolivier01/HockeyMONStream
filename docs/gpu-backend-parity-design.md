@@ -676,8 +676,9 @@ What is shared, and what it costs:
     them against the SDK-derived ones;
   - a 300-line tail that works on `NvDsConfig`, which moves to an NVIDIA-only
     file;
-  - `interpolation_method_from_string`, defined in the tagged sink bin, and
-    `is_supported_video_converter_element_name`, declared in a tagged header;
+  - `interpolation_method_from_string` now comes from first-party
+    `program/ArchiveInterpolation`. `is_supported_video_converter_element_name`
+    still comes from a tagged header;
   - two `#if defined(IS_TEGRA)` blocks that pick the render sink, which would
     silently pick the other one if the defining header went away;
   - a query of CUDA for device memory, whose answer it writes into the
@@ -856,8 +857,10 @@ qualified before it replaces the old.
 
   Cubic and Lanczos are implemented in the HIP converter and in direct-to-VA
   archive conversion. SDK impulse tests on x86 and Jetson match four-point
-  Lagrange cubic and six-tap Lanczos-3 for RGBA8. The shared graph’s archive
-  selection still has to pass the configured method to the bridge.
+  Lagrange cubic and six-tap Lanczos-3 for RGBA8. `ProgramArchiveConfig` and the NVIDIA sink
+  parsers use the same interpolation names. The VA bridge accepts a resolved
+  archive method at construction. The limited AMD CLI still renders directly
+  into each output size.
 - hm-cupano's HIP build already covers fused RGB10A2 remap, borrowed canvases,
   the three blend modes and the compact workspace; those tests are in
   `portable_gpu_tests`. The same suite runs jetson-utils’ hardware checks for

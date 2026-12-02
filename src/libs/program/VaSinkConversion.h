@@ -5,8 +5,13 @@
 
 #include "hstream/src/libs/gpu/ColorConvert.h"
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
+#include "hstream/src/libs/program/ArchiveInterpolation.h"
 
 namespace hm::playcropper {
+// Resolve once when constructing an archive branch. Algo4 selects nearest
+// on AMD, with a diagnostic before the branch starts.
+absl::StatusOr<gpu::RgbResizeFilter> VaArchiveFilter(program::ArchiveInterpolation method);
+
 // Submit a whole-frame resize and color conversion into the VA sink's
 // exclusively owned output. The returned import is available for overlays
 // on the same stream. Keep the input alive through Complete(), then release
