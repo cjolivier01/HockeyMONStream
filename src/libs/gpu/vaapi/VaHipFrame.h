@@ -93,6 +93,7 @@ class VaHipFrame {
   VaHipFrame(const VaHipFrame&) = delete;
   VaHipFrame& operator=(const VaHipFrame&) = delete;
 
+  int device() const { return device_; }
   Format format() const {
     return format_;
   }
