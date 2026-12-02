@@ -12,6 +12,9 @@
 // that the behaviour suite can show that on both backends, and no product
 // code calls it.
 
+#include <cstring>
+#include <type_traits>
+
 #include "hstream/src/libs/dsbase/SurfaceTransform.h"
 #include "hstream/src/libs/gpu/Runtime.h"
 #include "nvbufsurface.h"
@@ -58,6 +61,14 @@ bool PackedRowsFit(const NvBufSurfaceParams& surface) {
   const uint64_t last_row = static_cast<uint64_t>(surface.height - 1) * surface.pitch;
   return last_row + static_cast<uint64_t>(surface.width) * sizeof(uint32_t) <= surface.dataSize;
 }
+// A rotated output may overwrite a source pixel another thread (or a later
+// batch entry) has yet to read. Compare the storage described by each entry.
+// Subtraction also handles an address near the end of uintptr_t without wrap.
+bool Overlaps(const NvBufSurfaceParams& a, const NvBufSurfaceParams& b) {
+  const auto first = reinterpret_cast<uintptr_t>(a.dataPtr);
+  const auto second = reinterpret_cast<uintptr_t>(b.dataPtr);
+  return a.dataSize && b.dataSize && (first <= second ? second - first < a.dataSize : first - second < b.dataSize);
+}
 } // namespace
 
 extern "C" NvBufSurfTransform_Error NvBufSurfTransformSetSessionParams(NvBufSurfTransformConfigParams* config_params) {
@@ -101,7 +112,10 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
     return NvBufSurfTransformError_Unsupported;
   hm::dsbase::TransformOrientation orientation{};
   if (flags & NVBUFSURF_TRANSFORM_FLIP) {
-    switch (transform_params->transform_flip) {
+    // External C callers can supply any bit pattern in this enum field.
+    std::underlying_type_t<NvBufSurfTransform_Flip> code;
+    std::memcpy(&code, &transform_params->transform_flip, sizeof(code));
+    switch (code) {
       case NvBufSurfTransform_None:
         break;
       case NvBufSurfTransform_Rotate90:
@@ -127,6 +141,14 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
         break;
       default:
         return NvBufSurfTransformError_Unsupported;
+    }
+  }
+  if (orientation.transpose || orientation.reverse_x || orientation.reverse_y) {
+    for (uint32_t out = 0; out < src->numFilled; ++out) {
+      for (uint32_t in = 0; in < src->numFilled; ++in) {
+        if (Overlaps(src->surfaceList[in], dst->surfaceList[out]))
+          return NvBufSurfTransformError_Invalid_Params;
+      }
     }
   }
   hm::dsbase::TransformFilter filter = hm::dsbase::TransformFilter::kNearest;

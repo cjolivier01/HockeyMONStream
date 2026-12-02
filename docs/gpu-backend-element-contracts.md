@@ -294,7 +294,9 @@ Create, destroy, copy, transform:
   All seven rotations and reflections map the cropped source into that
   rectangle; the common test compares every word under both packed depths.
   The HIP area and nearest tests combine each orientation with unequal scaling
-  on the two axes and compare against a forward-rotated CPU result.
+  on the two axes and compare against a forward-rotated CPU result. The HIP
+  kernel requires disjoint source and destination storage for a rotation or
+  reflection. It rejects aliased entries before writing to any batch slot.
 - AMD-only: the transform implements what its callers use and refuses the
   rest by returning `Unsupported`: a format change, another filter,
   or a flag it does not implement, normalisation among them. The milestone

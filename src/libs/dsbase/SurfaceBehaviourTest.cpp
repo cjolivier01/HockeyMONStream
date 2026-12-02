@@ -1206,7 +1206,7 @@ void amd_only() {
   NvBufSurface* target = create(kFormats[0], 1, NVBUF_MEM_CUDA_DEVICE, 320, 180);
   source->numFilled = target->numFilled = 1;
   NvBufSurfTransformParams whole = bilinear();
-  whole.transform_flip = static_cast<NvBufSurfTransform_Flip>(-1);
+  std::memset(&whole.transform_flip, 0xff, sizeof(whole.transform_flip));
   require(
       NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Success,
       "used transform_flip without the flip flag");
@@ -1214,6 +1214,30 @@ void amd_only() {
   require(
       NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Unsupported,
       "accepted unknown orientation");
+  whole.transform_flip = NvBufSurfTransform_FlipX;
+  const auto original_target = target->surfaceList[0];
+  for (const unsigned offset : {0u, 4u}) {
+    target->surfaceList[0].dataPtr = static_cast<unsigned char*>(source->surfaceList[0].dataPtr) + offset;
+    require(
+        NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Invalid_Params,
+        "accepted overlapping source and oriented output storage");
+  }
+  target->surfaceList[0] = original_target;
+  {
+    // The first output aliases a later input. Reject the entire call before
+    // writing a caller-owned byte, including in the first batch slot.
+    auto two_sources = *source, two_targets = *target;
+    NvBufSurfaceParams inputs[2] = {source->surfaceList[0], target->surfaceList[0]};
+    NvBufSurfaceParams outputs[2] = {target->surfaceList[0], source->surfaceList[0]};
+    two_sources.batchSize = two_sources.numFilled = two_targets.batchSize = 2;
+    two_sources.surfaceList = inputs;
+    two_targets.surfaceList = outputs;
+    const auto before = download(outputs[0]);
+    require(
+        NvBufSurfTransform(&two_sources, &two_targets, &whole) == NvBufSurfTransformError_Invalid_Params,
+        "accepted a rotated output that aliases another source in the batch");
+    require(download(outputs[0]) == before, "alias rejection changed an earlier output");
+  }
   whole = bilinear();
   source->gpuId = 1;
   require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Invalid_Params,
