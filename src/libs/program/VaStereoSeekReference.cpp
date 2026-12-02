@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <string_view>
 
@@ -55,6 +56,7 @@ void CheckPackedEntries(GstBuffer* buffer, const NvDsBatchMeta& batch) {
 
 struct Progress {
   std::array<GQuark, 2> chapters{};
+  std::array<GstClockTime, 2> first_physical{};
   std::mutex mutex;
   std::condition_variable changed;
   unsigned delivered = 0, generation_start = 0;
@@ -92,14 +94,24 @@ struct Progress {
       g_assert_cmpuint(frame->source_frame_height, ==, kHeight);
       g_assert_cmpuint(frame->frame_num, ==, index);
       g_assert_cmpuint(provenance->sequence, ==, index);
+      g_assert_true(GST_CLOCK_TIME_IS_VALID(provenance->source_pts));
       if (index == 0) {
         g_assert_cmpuint(frame->buf_pts, ==, 0);
+        self.first_physical[frame->source_id] = provenance->source_pts;
         // Camera zero has the frozen 1.062687-frame source offset. Allow for
         // that offset, the frame planner's rounding and MP4 track time scale.
         const auto expected = self.target_seconds * GST_SECOND;
         const auto delta =
             provenance->source_pts > expected ? provenance->source_pts - expected : expected - provenance->source_pts;
         g_assert_cmpuint(delta, <, 3 * gst_util_uint64_scale_ceil(GST_SECOND, kRateD, kRateN));
+      }
+      const auto first = self.first_physical[frame->source_id];
+      g_assert_cmpuint(provenance->source_pts, >=, first);
+      const auto elapsed = gst_util_uint64_scale(index, GST_SECOND * kRateD, kRateN);
+      // The frozen camera tracks use a 60 kHz MP4 timescale.
+      for (auto clock : {provenance->source_pts - first, frame->buf_pts}) {
+        const auto difference = clock > elapsed ? clock - elapsed : elapsed - clock;
+        g_assert_cmpuint(difference, <=, gst_util_uint64_scale_ceil(1, GST_SECOND, kRateN));
       }
     }
     g_assert_true(seen[0] && seen[1]);
@@ -113,7 +125,7 @@ struct Progress {
 
   static GstBusSyncReply OnMessage(GstBus*, GstMessage* message, gpointer data) {
     if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
-      auto& self = *static_cast<Progress*>(data);
+      auto& self = **static_cast<const std::shared_ptr<Progress>*>(data);
       GError* error = nullptr;
       gchar* debug = nullptr;
       gst_message_parse_error(message, &error, &debug);
@@ -122,7 +134,8 @@ struct Progress {
       g_free(debug);
       std::lock_guard lock(self.mutex);
       self.failed = true;
-      self.source->Interrupt();
+      if (self.source)
+        self.source->Interrupt();
       self.changed.notify_one();
     }
     return GST_BUS_PASS;
@@ -159,7 +172,8 @@ int Run(const std::filesystem::path& game, bool seek) {
   g_assert_true(gst_bin_add(GST_BIN(graph), sink));
   auto* pad = gst_element_get_static_pad(sink, "sink");
   auto free_pad = absl::MakeCleanup([&] { gst_object_unref(pad); });
-  Progress progress;
+  auto observer = std::make_shared<Progress>();
+  auto& progress = *observer;
   for (size_t camera = 0; camera < chapters.size(); ++camera) {
     gchar* uri = gst_filename_to_uri(chapters[camera].c_str(), nullptr);
     g_assert_nonnull(uri);
@@ -181,8 +195,16 @@ int Run(const std::filesystem::path& game, bool seek) {
   }
   progress.source = source->get();
   auto* bus = gst_element_get_bus(graph);
-  gst_bus_set_sync_handler(bus, Progress::OnMessage, &progress, nullptr);
+  // An error may already be in the synchronous callback when teardown
+  // removes the handler. Its registration keeps the observer alive.
+  gst_bus_set_sync_handler(bus, Progress::OnMessage, new std::shared_ptr<Progress>(observer), [](gpointer data) {
+    delete static_cast<std::shared_ptr<Progress>*>(data);
+  });
   auto stop = absl::MakeCleanup([&] {
+    {
+      std::lock_guard lock(progress.mutex);
+      progress.source = nullptr;
+    }
     gst_bus_set_sync_handler(bus, nullptr, nullptr, nullptr);
     source->reset();
     gst_object_unref(bus);
