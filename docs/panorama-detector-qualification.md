@@ -103,8 +103,8 @@ tolerance. The required proportion is 99%.
 
 | Mode | NVIDIA boxes | Matched | Within tolerance | Missing / extra | Unmatched outside the threshold band |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Full frame | 1,578 | 1,574 | 1,537 (97.65%) | 4 / 2 | 2 |
-| Two tiles | 1,566 | 1,557 | 1,504 (96.60%) | 9 / 3 | 2 |
+| Full frame | 1,582 | 1,574 | 1,541 (97.90%) | 8 / 2 | 2 |
+| Two tiles | 1,566 | 1,556 | 1,505 (96.72%) | 10 / 2 | 2 |
 
 Both modes missed the matched-box limit and produced unmatched boxes outside
 the allowed confidence band. The comparison returned exit status 1 in both
