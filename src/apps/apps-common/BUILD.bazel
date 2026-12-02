@@ -553,6 +553,20 @@ cc_test(
 )
 
 cc_test(
+    name = "hstream_mux_metadata_test",
+    srcs = ["HStreamMuxMetadataTest.cpp"],
+    size = "medium",
+    tags = ["manual", "requires-deepstream-hw"],
+    deps = [
+        ":hstream_lossless_nvstreammux",
+        ":test_surface_upload",
+        "//src/libs/common:decoded_frame_sequence_meta",
+        "//src/libs/dsbase:deepstream",
+        "@gstreamer",
+    ],
+)
+
+cc_test(
     name = "hstream_lossless_nvstreammux_caps_test",
     srcs = ["HStreamLosslessMuxCapsTest.cpp"],
     deps = [

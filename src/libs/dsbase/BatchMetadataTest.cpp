@@ -98,7 +98,9 @@ void attach() {
 
 // gst_buffer_copy makes an independent deep copy: frames, objects with their
 // parents, display text and user metadata that has a copy function.
-void deep_copy() {
+enum class Copy { Buffer, Metadata, Writable };
+
+void deep_copy(Copy method, bool release_source_first) {
   payload_copies = payload_releases = 0;
   NvDsBatchMeta* batch = nullptr;
   GstBuffer* buffer = buffer_with_batch(&batch);
@@ -123,6 +125,22 @@ void deep_copy() {
   // Objects are prepended: the list is in reverse order of adding.
   require(static_cast<NvDsObjectMeta*>(frame->obj_meta_list->data) == late_parent, "objects are not prepended");
 
+  // A parent in an earlier frame is outside this frame's copy map.
+  NvDsFrameMeta* second_frame = add_frame(batch, 6, 22);
+  NvDsObjectMeta* cross_frame_child = nvds_acquire_obj_meta_from_pool(batch);
+  nvds_add_obj_meta_to_frame(second_frame, cross_frame_child, parent);
+
+  NvDsClassifierMeta* classifier = nvds_acquire_classifier_meta_from_pool(batch);
+  classifier->unique_component_id = 17;
+  NvDsLabelInfo* label = nvds_acquire_label_info_meta_from_pool(batch);
+  label->label_id = 3;
+  label->result_class_id = 7;
+  label->result_prob = 0.75f;
+  g_strlcpy(label->result_label, "jersey", sizeof(label->result_label));
+  label->pResult_label = g_strdup("away jersey");
+  nvds_add_label_info_meta_to_classifier(classifier, label);
+  nvds_add_classifier_meta_to_object(parent, classifier);
+
   NvDsDisplayMeta* display = nvds_acquire_display_meta_from_pool(batch);
   display->num_labels = 1;
   display->text_params[0].display_text = g_strdup("offside");
@@ -132,10 +150,27 @@ void deep_copy() {
   add_payload(batch, frame, 8, false);
   require(length(frame->frame_user_meta_list) == 2, "user metadata was not added");
 
-  GstBuffer* copy = gst_buffer_copy(buffer);
+  gst_buffer_append_memory(buffer, gst_allocator_alloc(nullptr, 31, nullptr));
+  GstBuffer* copy = nullptr;
+  switch (method) {
+    case Copy::Metadata:
+      // Videoprep attaches metadata to an independently allocated output.
+      copy = gst_buffer_new_allocate(nullptr, 13, nullptr);
+      require(gst_buffer_copy_into(copy, buffer, GST_BUFFER_COPY_META, 0, -1), "could not copy metadata");
+      require(gst_buffer_get_size(copy) == 13 &&
+              gst_buffer_peek_memory(copy, 0) != gst_buffer_peek_memory(buffer, 0),
+          "a metadata-only copy replaced the destination memory");
+      break;
+    case Copy::Writable:
+      copy = gst_buffer_make_writable(gst_buffer_ref(buffer));
+      break;
+    case Copy::Buffer:
+      copy = gst_buffer_copy(buffer);
+      break;
+  }
   NvDsBatchMeta* copied = gst_buffer_get_nvds_batch_meta(copy);
   require(copied && copied != batch, "the copy shares the source's batch metadata");
-  require(copied->num_frames_in_batch == 1, "the copy lost its frame");
+  require(copied->num_frames_in_batch == 2, "the copy lost a frame");
   NvDsFrameMeta* copied_frame = nvds_get_nth_frame_meta(copied->frame_meta_list, 0);
   require(copied_frame != frame && copied_frame->source_id == 5 && copied_frame->frame_num == 21 &&
           copied_frame->buf_pts == 40 * GST_MSECOND,
@@ -161,6 +196,25 @@ void deep_copy() {
   require(copies[2]->parent == nullptr, "a parent added before its child was carried to the copy");
   require(copies[3]->parent == copies[4], "a parent added after its child was not carried to the copy");
 
+  auto* second_copy = nvds_get_nth_frame_meta(copied->frame_meta_list, 1);
+  require(second_copy && second_copy->source_id == 6 && length(second_copy->obj_meta_list) == 1,
+      "the copy lost the second frame's object");
+  require(static_cast<NvDsObjectMeta*>(second_copy->obj_meta_list->data)->parent == nullptr,
+      "a parent from another frame was carried to the copy");
+
+  require(length(copies[1]->classifier_meta_list) == 1, "the copy lost the classifier");
+  auto* classifier_copy = static_cast<NvDsClassifierMeta*>(copies[1]->classifier_meta_list->data);
+  require(classifier_copy != classifier && classifier_copy->base_meta.batch_meta == copied &&
+          classifier_copy->unique_component_id == 17 && classifier_copy->num_labels == 1 &&
+          length(classifier_copy->label_info_list) == 1,
+      "copied classifier differs from the source");
+  auto* label_copy = static_cast<NvDsLabelInfo*>(classifier_copy->label_info_list->data);
+  require(label_copy != label && label_copy->base_meta.batch_meta == copied && label_copy->label_id == 3 &&
+          label_copy->result_class_id == 7 && label_copy->result_prob == 0.75f &&
+          std::strcmp(label_copy->result_label, "jersey") == 0 && label_copy->pResult_label &&
+          label_copy->pResult_label != label->pResult_label && std::strcmp(label_copy->pResult_label, "away jersey") == 0,
+      "the classifier label or its string was not copied");
+
   // Display text is the copy's own.
   require(length(copied_frame->display_meta_list) == 1, "the copy lost display metadata");
   auto* copied_display = static_cast<NvDsDisplayMeta*>(copied_frame->display_meta_list->data);
@@ -179,26 +233,36 @@ void deep_copy() {
   // outlives the other.
   copied_frame->frame_num = 99;
   require(frame->frame_num == 21, "changing the copy changed the source");
-  gst_buffer_unref(buffer);
-  require(payload_releases == 2, "the source's user metadata was not released once each");
-  require(copied_frame->frame_num == 99 && static_cast<Payload*>(copied_user->user_meta_data)->value == 7,
-      "the copy did not outlive its source");
-  gst_buffer_unref(copy);
-  require(payload_releases == 3, "the copy's user metadata was not released once");
+  if (release_source_first) {
+    gst_buffer_unref(buffer);
+    require(payload_releases == 2, "the source's user metadata was not released once each");
+    require(copied_frame->frame_num == 99 && static_cast<Payload*>(copied_user->user_meta_data)->value == 7 &&
+            std::strcmp(label_copy->pResult_label, "away jersey") == 0,
+        "the copy did not outlive its source");
+    gst_buffer_unref(copy);
+  } else {
+    gst_buffer_unref(copy);
+    require(payload_releases == 1 && frame->frame_num == 21 && std::strcmp(label->pResult_label, "away jersey") == 0,
+        "the source did not outlive its copy");
+    gst_buffer_unref(buffer);
+  }
+  require(payload_releases == 3, "user metadata was not released exactly once per owner");
 }
 
-// make_writable on a shared buffer copies the metadata too.
-void make_writable() {
+void remove_parent() {
   NvDsBatchMeta* batch = nullptr;
   GstBuffer* buffer = buffer_with_batch(&batch);
-  add_frame(batch, 0, 1);
-  GstBuffer* shared = gst_buffer_ref(buffer);
-  GstBuffer* writable = gst_buffer_make_writable(shared);
-  require(writable != buffer, "a shared buffer was writable");
-  NvDsBatchMeta* copied = gst_buffer_get_nvds_batch_meta(writable);
-  require(copied && copied != batch && copied->num_frames_in_batch == 1, "make_writable did not copy the metadata");
-  gst_buffer_unref(writable);
-  require(gst_buffer_get_nvds_batch_meta(buffer) == batch, "the source lost its metadata");
+  auto* frame = add_frame(batch, 0, 0);
+  auto* parent = nvds_acquire_obj_meta_from_pool(batch);
+  auto* child = nvds_acquire_obj_meta_from_pool(batch);
+  nvds_add_obj_meta_to_frame(frame, parent, nullptr);
+  nvds_add_obj_meta_to_frame(frame, child, parent);
+  nvds_remove_obj_meta_from_frame(frame, parent);
+  require(frame->num_obj_meta == 1 && length(frame->obj_meta_list) == 1 && frame->obj_meta_list->data == child,
+      "removing the parent changed its child");
+  // The pool owns the removed record. Never dereference the old parent.
+  require(child->parent == parent, "removing the parent rewrote the child's link");
+  child->parent = nullptr;
   gst_buffer_unref(buffer);
 }
 
@@ -346,8 +410,11 @@ int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   try {
     attach();
-    deep_copy();
-    make_writable();
+    for (const auto method : {Copy::Buffer, Copy::Metadata, Copy::Writable}) {
+      deep_copy(method, true);
+      deep_copy(method, false);
+    }
+    remove_parent();
     pools();
     locking();
     registry();

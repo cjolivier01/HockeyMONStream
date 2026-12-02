@@ -717,6 +717,7 @@ bazelisk test --config=opt --config=rocm --test_env=HOME="$HOME" \
 bazelisk run --config=opt --config=rocm //src/libs/dsbase:surface_behaviour_test
 bazelisk run --config=opt --config=rocm \
   //src/apps/apps-common:hstream_lossless_nvstreammux_inputs_test
+bazelisk test --config=opt --config=rocm //src/apps/apps-common:hstream_mux_metadata_test
 ```
 
 The batching test feeds raw frames through a test-only element,
