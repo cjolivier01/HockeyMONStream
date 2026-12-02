@@ -75,7 +75,7 @@ void CheckCaps(GstCaps* caps) {
     gst_caps_unref(changed);
   }
   auto* changed = gst_caps_copy(caps);
-  for (const char* color : {"2:3:99:99", "2:3:-44:4", "2:3:5:99"}) {
+  for (const char* color : {"2:3:99:99", "2:3:-44:4", "2:3:5:99", "99:3:5:4", "2:-44:5:4"}) {
     gst_caps_set_simple(changed, "colorimetry", G_TYPE_STRING, color, nullptr);
     Check(!VaDecodeConversion::FromCaps(changed).ok(), std::string("reject invalid colorimetry ") + color);
   }

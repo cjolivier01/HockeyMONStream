@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "gstnvdsmeta.h"
+#include "hstream/src/libs/common/GstVideoColorValidation.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
 
@@ -173,7 +174,8 @@ struct VaProgramBridge::Impl {
     GstVideoColorimetry color{};
     const auto* fields = gst_caps_get_structure(caps, 0);
     const auto* value = gst_structure_get_string(fields, "colorimetry");
-    if (!value || !gst_video_colorimetry_from_string(&color, value) || color.range != GST_VIDEO_COLOR_RANGE_0_255 ||
+    if (!value || !gst_video_colorimetry_from_string(&color, value) || !valid_video_colorimetry(color) ||
+        color.range != GST_VIDEO_COLOR_RANGE_0_255 ||
         color.matrix != GST_VIDEO_COLOR_MATRIX_RGB || color.transfer != config.video.colorimetry.transfer ||
         color.primaries != config.video.colorimetry.primaries ||
         !gst_caps_features_contains(gst_caps_get_features(caps, 0), "memory:NVMM") ||
@@ -348,6 +350,8 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Create(
   if (filter != gpu::RgbResizeFilter::kNearest && filter != gpu::RgbResizeFilter::kBilinear &&
       filter != gpu::RgbResizeFilter::kArea)
     return absl::InvalidArgumentError("Unsupported Program bridge resize filter");
+  if (!valid_video_colorimetry(sink.video.colorimetry))
+    return absl::InvalidArgumentError("Program bridge needs known output colorimetry");
   if (audio && audio->source_offset > uint64_t(INT64_MAX))
     return absl::InvalidArgumentError("Invalid Program audio source offset");
   auto bridge = std::unique_ptr<VaProgramBridge>(

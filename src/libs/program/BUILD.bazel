@@ -451,7 +451,7 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_program_output", "//src/libs/gpu:color_convert", "//src/libs/gpu/vaapi:packed_hip_surface", "//src/libs/gpu/vaapi:va_colorimetry"],
+    deps = [":va_program_output", "//src/libs/gpu:color_convert", "//src/libs/gpu/vaapi:packed_hip_surface", "//src/libs/common:gst_video_color_validation"],
 )
 
 cc_test(
@@ -485,7 +485,7 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/media:audio_playlist"],
+    deps = [":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/common:gst_video_color_validation", "//src/libs/media:audio_playlist"],
 )
 
 cc_test(

@@ -21,6 +21,9 @@ int main(int argc, char** argv) {
       GST_VIDEO_COLOR_MATRIX_RGB,
       GST_VIDEO_TRANSFER_BT709,
       GST_VIDEO_COLOR_PRIMARIES_BT709};
+  GstVideoColorimetry malformed{};
+  g_assert_true(gst_video_colorimetry_from_string(&malformed, "1:1:99:-44"));
+  g_assert_false(hm::set_packed_frame_color(input.get(), malformed));
   g_assert_false(hm::packed_frame_color(input.get()).has_value());
   g_assert_true(hm::set_packed_frame_color(input.get(), rgb));
   g_assert_true(hm::set_packed_frame_color(input.get(), rgb));

@@ -218,7 +218,7 @@ cc_library(
     include_prefix = "hstream/src/libs/gpu/vaapi",
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
-    deps = [":packed_hip_surface", ":va_colorimetry", ":va_hip_frame", ":yuv_decode_color", "//src/libs/dsbase:deepstream", "//src/libs/gpu:color_convert"],
+    deps = [":packed_hip_surface", "//src/libs/common:gst_video_color_validation", ":va_hip_frame", ":yuv_decode_color", "//src/libs/dsbase:deepstream", "//src/libs/gpu:color_convert"],
 )
 
 cc_test(
@@ -237,15 +237,6 @@ cc_library(
     include_prefix = "hstream/src/libs/gpu/vaapi",
     target_compatible_with = AMD_ONLY,
     deps = ["//src/libs/dsbase:deepstream", "//src/libs/gpu:image", "@com_google_absl//absl/status:statusor"],
-)
-
-cc_library(
-    name = "va_colorimetry",
-    hdrs = ["VaColorimetry.h"],
-    tags = ["amd-only"],
-    include_prefix = "hstream/src/libs/gpu/vaapi",
-    target_compatible_with = AMD_ONLY,
-    deps = ["@gstreamer"],
 )
 
 cc_library(

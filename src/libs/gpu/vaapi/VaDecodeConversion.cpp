@@ -2,8 +2,8 @@
 
 #include <gst/video/video-info-dma.h>
 
+#include "hstream/src/libs/common/GstVideoColorValidation.h"
 #include "hstream/src/libs/gpu/vaapi/PackedHipSurface.h"
-#include "hstream/src/libs/gpu/vaapi/VaColorimetry.h"
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/YuvDecodeColor.h"
 
@@ -32,9 +32,8 @@ absl::StatusOr<VaDecodeConversion> VaDecodeConversion::FromCaps(const GstCaps* c
   // the actual negotiated fields, including the original transfer function.
   GstVideoColorimetry color{};
   const char* color_name = gst_structure_get_string(fields, "colorimetry");
-  if (!color_name || !gst_video_colorimetry_from_string(&color, color_name) ||
-      color.matrix == GST_VIDEO_COLOR_MATRIX_RGB || !KnownColorValue(GST_TYPE_VIDEO_COLOR_PRIMARIES, color.primaries) ||
-      !KnownColorValue(GST_TYPE_VIDEO_TRANSFER_FUNCTION, color.transfer))
+  if (!color_name || !gst_video_colorimetry_from_string(&color, color_name) || !valid_video_colorimetry(color) ||
+      color.matrix == GST_VIDEO_COLOR_MATRIX_RGB)
     return absl::InvalidArgumentError("VA conversion needs explicit YUV colorimetry");
   const auto color_status = SetYuvDecodeColor(result.image_, color);
   if (!color_status.ok())

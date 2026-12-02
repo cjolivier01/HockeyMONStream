@@ -4,6 +4,22 @@ load("//bazel:backend.bzl", "NVIDIA_ONLY", "AMD_ONLY")
 INCLUDE_PREFIX = "hstream/src/libs/common/"
 
 cc_library(
+    name = "gst_video_color_validation",
+    srcs = ["GstVideoColorValidation.cpp"],
+    hdrs = ["GstVideoColorValidation.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = ["@gstreamer"],
+)
+
+cc_test(
+    name = "gst_video_color_validation_test",
+    srcs = ["GstVideoColorValidationTest.cpp"],
+    size = "small",
+    deps = [":gst_video_color_validation"],
+)
+
+cc_library(
     name = "paced_playback_config",
     srcs = ["PacedPlaybackConfig.cpp"],
     hdrs = ["PacedPlaybackConfig.h"],
@@ -739,7 +755,7 @@ cc_library(
     hdrs = ["PackedFrameColor.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = ["@gstreamer"],
+    deps = [":gst_video_color_validation", "@gstreamer"],
 )
 
 cc_test(
