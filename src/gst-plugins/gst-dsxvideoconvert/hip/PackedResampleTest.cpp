@@ -9,6 +9,7 @@
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
 #include "hstream/src/libs/gpu/Runtime.h"
 #include "nvbufsurface.h"
+#include "nvbufsurftransform.h"
 
 namespace {
 constexpr unsigned kWidth = 128;
@@ -43,13 +44,13 @@ GstCaps* caps(bool ten_bit, guint width, guint height, const char* color) {
   return result;
 }
 
-uint32_t pixel(bool ten_bit, guint slot, bool right) {
-  const uint32_t code = 17 + slot * 60 + right * 37;
+uint32_t pixel(bool ten_bit, guint slot, bool right, bool bottom = false) {
+  const uint32_t code = 17 + slot * 60 + right * 37 + bottom * 13;
   return ten_bit ? (3U << 30) | ((code + 159) << 20) | ((code + 61) << 10) | (code + 517)
                  : (255U << 24) | ((code + 123) << 16) | ((code + 25) << 8) | code;
 }
 
-GstBuffer* input(bool ten_bit, guint filled) {
+GstBuffer* input(bool ten_bit, guint filled, bool quadrants) {
   NvBufSurfaceCreateParams params{};
   params.width = kWidth;
   params.height = kHeight;
@@ -63,7 +64,7 @@ GstBuffer* input(bool ten_bit, guint filled) {
   for (guint i = 0; i < filled; ++i) {
     for (guint y = 0; y < kHeight; ++y)
       for (guint x = 0; x < kWidth; ++x)
-        pixels[y * kWidth + x] = pixel(ten_bit, i, x >= 64);
+        pixels[y * kWidth + x] = pixel(ten_bit, i, x >= kWidth / 2, quadrants && y >= kHeight / 2);
     const auto& entry = surface->surfaceList[i];
     g_assert_cmpint(
         cudaMemcpy2D(
@@ -105,7 +106,7 @@ GstBuffer* input(bool ten_bit, guint filled) {
   return buffer;
 }
 
-void check_output(GstSample* sample, bool ten_bit, guint filled, int method, const char* color) {
+void check_output(GstSample* sample, bool ten_bit, guint filled, int method, const char* color, guint flip) {
   const auto* negotiated = gst_caps_get_structure(gst_sample_get_caps(sample), 0);
   g_assert_cmpstr(gst_structure_get_string(negotiated, "colorimetry"), ==, color);
   GstBuffer* buffer = gst_sample_get_buffer(sample);
@@ -123,10 +124,24 @@ void check_output(GstSample* sample, bool ten_bit, guint filled, int method, con
     g_assert_cmpuint(frame->batch_id + 3, ==, frame->source_id);
     g_assert_nonnull(frame->obj_meta_list);
     const auto* obj = static_cast<const NvDsObjectMeta*>(frame->obj_meta_list->data);
-    g_assert_cmpfloat(obj->rect_params.left, ==, 16);
-    g_assert_cmpfloat(obj->rect_params.top, ==, 20);
-    g_assert_cmpfloat(obj->rect_params.width, ==, 8);
-    g_assert_cmpfloat(obj->rect_params.height, ==, 6);
+    if (flip) {
+      // Full-frame source box (32,40)-(48,52) after each GStreamer orientation.
+      static constexpr guint boxes[][4] = {
+          {32, 40, 16, 12}, {40, 80, 12, 16}, {80, 44, 16, 12}, {44, 32, 12, 16},
+          {80, 40, 16, 12}, {44, 80, 12, 16}, {32, 44, 16, 12}, {40, 32, 12, 16}};
+      const bool swapped = flip % 2;
+      const float sx = static_cast<float>(kOutWidth) / (swapped ? kHeight : kWidth);
+      const float sy = static_cast<float>(kOutHeight) / (swapped ? kWidth : kHeight);
+      g_assert_cmpfloat_with_epsilon(obj->rect_params.left, boxes[flip][0] * sx, 0.001);
+      g_assert_cmpfloat_with_epsilon(obj->rect_params.top, boxes[flip][1] * sy, 0.001);
+      g_assert_cmpfloat_with_epsilon(obj->rect_params.width, boxes[flip][2] * sx, 0.001);
+      g_assert_cmpfloat_with_epsilon(obj->rect_params.height, boxes[flip][3] * sy, 0.001);
+    } else {
+      g_assert_cmpfloat(obj->rect_params.left, ==, 16);
+      g_assert_cmpfloat(obj->rect_params.top, ==, 20);
+      g_assert_cmpfloat(obj->rect_params.width, ==, 8);
+      g_assert_cmpfloat(obj->rect_params.height, ==, 6);
+    }
   }
   GstMapInfo map = GST_MAP_INFO_INIT;
   g_assert_true(gst_buffer_map(buffer, &map, GST_MAP_READ));
@@ -153,13 +168,19 @@ void check_output(GstSample* sample, bool ten_bit, guint filled, int method, con
         cudaSuccess);
     for (guint y = 0; y < kOutHeight; ++y)
       for (guint x = 0; x < kOutWidth; ++x) {
+        // Source quadrant visible in each output quadrant (TL, TR, BL, BR).
+        static constexpr unsigned quadrants[][4] = {
+            {0, 1, 2, 3}, {1, 3, 0, 2}, {3, 2, 1, 0}, {2, 0, 3, 1},
+            {1, 0, 3, 2}, {3, 1, 2, 0}, {2, 3, 0, 1}, {0, 2, 1, 3}};
+        const unsigned quadrant = quadrants[flip][(y >= kOutHeight / 2) * 2 + (x >= kOutWidth / 2)];
         const bool inside = y >= 8 && y < 40 && x >= 8 && x < 56;
-        auto expected = inside ? pixel(ten_bit, i, x >= 32) : 0;
+        auto expected = flip ? pixel(ten_bit, i, quadrant & 1, quadrant & 2)
+                             : inside ? pixel(ten_bit, i, x >= 32) : 0;
 #if !defined(HSTREAM_USE_HIP)
         // The SDK GPU bilinear sampler hits the half-pixel at this boundary
         // and averages storage bytes, even for packed RGB10A2. The HIP kernel
         // uses packed channel values and half-pixel centers.
-        if (method == 1 && x == 32 && inside) {
+        if (!flip && method == 1 && x == 32 && inside) {
           const uint32_t left = pixel(ten_bit, i, false);
           const uint32_t right = pixel(ten_bit, i, true);
           expected = (left & right) + (((left ^ right) & 0xfefefefeU) >> 1);
@@ -187,7 +208,7 @@ void run(
     const char* color,
     guint bound,
     bool succeeds,
-    const char* interlace = "progressive") {
+    const char* interlace = "progressive", guint flip = 0) {
   GstElement* pipe = gst_pipeline_new(nullptr);
   GstElement* source = gst_element_factory_make("appsrc", nullptr);
   GstElement* conv = gst_element_factory_make("dsxvideoconvert", nullptr);
@@ -199,10 +220,8 @@ void run(
   g_object_set(source, "caps", in, "format", GST_FORMAT_TIME, nullptr);
   g_object_set(
       conv,
-      "src-crop",
-      "16:16:96:64",
-      "dest-crop",
-      "8:8:48:32",
+      "flip-method",
+      flip,
       "nvbuf-memory-type",
       NVBUF_MEM_CUDA_DEVICE,
       "compute-hw",
@@ -210,6 +229,8 @@ void run(
       "interpolation-method",
       method,
       nullptr);
+  if (!flip)
+    g_object_set(conv, "src-crop", "16:16:96:64", "dest-crop", "8:8:48:32", nullptr);
   if (bound)
     g_object_set(conv, "output-buffers", bound, nullptr);
   g_object_set(sink, "caps", out, "sync", FALSE, "enable-last-sample", FALSE, "wait-on-eos", FALSE, nullptr);
@@ -218,12 +239,12 @@ void run(
   gst_bin_add_many(GST_BIN(pipe), source, conv, sink, nullptr);
   g_assert_true(gst_element_link_many(source, conv, sink, nullptr));
   g_assert_cmpint(gst_element_set_state(pipe, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
-  g_assert_cmpint(gst_app_src_push_buffer(GST_APP_SRC(source), input(ten_bit, filled)), ==, GST_FLOW_OK);
+  g_assert_cmpint(gst_app_src_push_buffer(GST_APP_SRC(source), input(ten_bit, filled, flip != 0)), ==, GST_FLOW_OK);
   gst_app_src_end_of_stream(GST_APP_SRC(source));
   GstSample* sample = gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 5 * GST_SECOND);
   if (succeeds) {
     g_assert_nonnull(sample);
-    check_output(sample, ten_bit, filled, method, color);
+    check_output(sample, ten_bit, filled, method, color, flip);
     gst_sample_unref(sample);
   } else {
     g_assert_null(sample);
@@ -249,6 +270,12 @@ int main(int argc, char** argv) {
     run(ten_bit, 2, 0, "sRGB", 2, true);
     run(ten_bit, 1, 1, "sRGB", 2, true);
     run(ten_bit, 1, 6, "sRGB", 2, true);
+    for (guint flip = 1; flip <= 7; ++flip) {
+      run(ten_bit, 1, NvBufSurfTransformInter_Nearest, "sRGB", 2, true, "progressive", flip);
+#ifdef HSTREAM_USE_HIP
+      run(ten_bit, 2, NvBufSurfTransformInter_Algo2, "sRGB", 2, true, "progressive", flip);
+#endif
+    }
   }
 #ifdef HSTREAM_USE_HIP
   run(false, 1, 0, nullptr, 2, false);

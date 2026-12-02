@@ -1078,13 +1078,17 @@ The in-graph converter resamples and crops homogeneous RGBA and RGB10A2
 batches. It clears the destination crop exterior on the transform stream and
 keeps explicit, full-range RGB colorimetry in caps. The packed-resample test
 loads the real element, checks the SDK-backed path on NVIDIA and the HIP path
-on AMD, and includes the SDK's packed-byte bilinear boundary behavior.
+on AMD, and includes the SDK's packed-byte bilinear boundary behavior. It
+checks the fixed flip property with all seven orientations in both depths,
+including geometry of full-frame object boxes. Rotated crops with a nonzero
+origin preserve the SDK’s measured metadata behavior.
 
 The decoder mode derives a single packed format and geometry from negotiated
 VA input. A real two-input mux test establishes camera zero in 8-bit, then
 adds a differently sized 10-bit camera and inspects both batch entries.
 Another case holds the old output through a resolution and depth change and
-checks that each frame retains its own negotiated RGB color metadata.
+checks that each frame retains its own negotiated RGB color metadata. The
+per-buffer affine and caps carry each chapter’s display axes as in section 6.
 
 The branch handoff sink passes the original buffer to one reader from
 `render`. Its test runs a pool of one through pause/resume, flush, EOS and
@@ -1098,9 +1102,6 @@ Milestone 4, still owed:
   input caps, and section 7 sends consumers to the surface's enumerator after
   the mux has dropped colorimetry from its caps. Those two are replaced by one
   rule here, with its case on an input that is not BT.709.
-- The converter's output size is negotiated with caps and its orientation
-  comes with each buffer. A chapter that changes orientation changes the
-  output size; the case is in section 5 and the mechanism is owed here.
 - If the AMD backend shares the NVIDIA backend's surface-to-surface code, it
   also needs `NvBufSurfaceMemSet` and the three
   `compute-hw` values.

@@ -126,10 +126,11 @@ bool DsxVideoConvertBackend::configure(
   if (!input_nvmm || !output_nvmm || format != GST_VIDEO_INFO_FORMAT(&output) ||
       (format != GST_VIDEO_FORMAT_RGBA && format != GST_VIDEO_FORMAT_RGB10A2_LE))
     return fail(error_message, "HIP resampling requires matching RGBA or RGB10A2 device formats");
-  if (options.flip_method || options.compute_hw > 1 || options.copy_hw > 1 || options.contiguous_buffers ||
+  if (options.flip_method > 7 || options.compute_hw > 1 || options.copy_hw > 1 || options.contiguous_buffers ||
       (options.interpolation_method != NvBufSurfTransformInter_Default &&
        options.interpolation_method != NvBufSurfTransformInter_Nearest &&
-       options.interpolation_method != NvBufSurfTransformInter_Bilinear))
+       options.interpolation_method != NvBufSurfTransformInter_Bilinear &&
+       options.interpolation_method != NvBufSurfTransformInter_Algo2))
     return fail(error_message, "unsupported HIP resampling, flip, memory or compute options");
   if (!start(options.gpu_id, error_message))
     return false;
@@ -203,6 +204,13 @@ bool DsxVideoConvertBackend::transform(
   }
   NvBufSurfTransformParams params{};
   params.transform_flag = NVBUFSURF_TRANSFORM_FILTER | NVBUFSURF_TRANSFORM_CROP_SRC | NVBUFSURF_TRANSFORM_CROP_DST;
+  if (options_.flip_method) {
+    constexpr NvBufSurfTransform_Flip flips[] = {
+        NvBufSurfTransform_None, NvBufSurfTransform_Rotate90, NvBufSurfTransform_Rotate180, NvBufSurfTransform_Rotate270,
+        NvBufSurfTransform_FlipX, NvBufSurfTransform_InvTranspose, NvBufSurfTransform_FlipY, NvBufSurfTransform_Transpose};
+    params.transform_flag |= NVBUFSURF_TRANSFORM_FLIP;
+    params.transform_flip = flips[options_.flip_method];
+  }
   params.transform_filter = static_cast<NvBufSurfTransform_Inter>(options_.interpolation_method);
   params.src_rect = source_rects_.get();
   params.dst_rect = destination_rects_.get();
