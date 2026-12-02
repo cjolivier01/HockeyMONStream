@@ -319,6 +319,9 @@ Desktop x86_64 and ARM64/SBSA use ONNX Runtime 1.30.0. Jetson Linux 39 uses
 1.32.0, whose CUDA provider includes native Orin (`sm_87`) kernels. Both use
 CUDA 13 and cuDNN 9. The ARM wheels supply only
 native libraries; Python and TensorRT execution providers are not packaged.
+The Jetson build first requests Microsoft's 1.32.0 SDK archive. If the download
+fails, it obtains the 19 Linux SDK headers from the pinned source snapshot of
+that release's `GIT_COMMIT_ID`. Both paths use the same ARM64 GPU wheel.
 Bazel, the CLI/UI/exported-job launch caches, and installed packages keep the
 CUDA/shared provider libraries beside the core runtime for dynamic loading.
 ONNX Runtime opens these providers relative to its loaded core library, so a
