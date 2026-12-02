@@ -1044,6 +1044,15 @@ void transform_packed_depths() {
         NvBufSurfTransform(source, target, &params) == NvBufSurfTransformError_Invalid_Params,
         "accepted an aliased packed depth output");
     out.dataPtr = original;
+    for (auto* image : {source, target}) {
+      auto& format = image->surfaceList[0].colorFormat;
+      const auto valid = format;
+      std::memset(&format, 0xff, sizeof(format));
+      require(
+          NvBufSurfTransform(source, target, &params) == NvBufSurfTransformError_Unsupported,
+          "accepts unsupported C color-format code");
+      format = valid;
+    }
 #endif
     require(NvBufSurfaceDestroy(source) == 0 && NvBufSurfaceDestroy(target) == 0, "release packed surfaces");
   }

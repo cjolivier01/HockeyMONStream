@@ -5,6 +5,7 @@
 
 #include "hstream/src/libs/common/GstVideoColorValidation.h"
 #include "hstream/src/libs/common/PackedFrameColor.h"
+#include "hstream/src/libs/dsbase/SdkEnumCode.h"
 
 namespace {
 bool fail(gchar** message, const char* detail) {
@@ -37,14 +38,16 @@ class Descriptor {
 };
 
 bool on_device(const NvBufSurface* surface, guint gpu_id) {
-  return surface && surface->surfaceList && surface->gpuId == gpu_id && surface->memType == NVBUF_MEM_CUDA_DEVICE;
+  return surface && surface->surfaceList && surface->gpuId == gpu_id &&
+      hm::dsbase::SdkEnumCode(surface->memType) == NVBUF_MEM_CUDA_DEVICE;
 }
 
 bool matches(const NvBufSurfaceParams& entry, const GstVideoInfo& info) {
   const auto format = GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGBA ? NVBUF_COLOR_FORMAT_RGBA
                                                                             : NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709;
-  return entry.dataPtr && entry.layout == NVBUF_LAYOUT_PITCH && entry.colorFormat == format &&
-      entry.width == static_cast<guint>(info.width) && entry.height == static_cast<guint>(info.height) &&
+  return entry.dataPtr && hm::dsbase::SdkEnumCode(entry.layout) == NVBUF_LAYOUT_PITCH &&
+      hm::dsbase::SdkEnumCode(entry.colorFormat) == format && entry.width == static_cast<guint>(info.width) &&
+      entry.height == static_cast<guint>(info.height) &&
       reinterpret_cast<uintptr_t>(entry.dataPtr) % alignof(uint32_t) == 0 && entry.pitch % sizeof(uint32_t) == 0 &&
       entry.pitch / sizeof(uint32_t) >= entry.width &&
       entry.dataSize >= static_cast<guint64>(entry.pitch) * (entry.height - 1) + entry.width * sizeof(uint32_t);
