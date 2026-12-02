@@ -26,6 +26,7 @@ std::pair<int, int> fitted(std::pair<int, int> size, int max_width, int max_heig
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   GST_DEBUG_CATEGORY_INIT(NVDS_APP, "NVDS_APP", 0, nullptr);
+  const bool web = argc > 1 && std::string(argv[1]) == "web";
   bool ok = hm::sink_type_from_string("ENCODE_PROGRAM_4K_FILE") == NV_DS_SINK_ENCODE_PROGRAM_4K_FILE &&
       hm::to_string(NV_DS_SINK_ENCODE_PROGRAM_4K_FILE) == "ENCODE_PROGRAM_4K_FILE" &&
       hm::sink_type_from_string("ENCODE_PROGRAM_MOBILE_FILE") == NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE &&
@@ -57,7 +58,8 @@ int main(int argc, char** argv) {
       configs[i].type = i == 0 ? NV_DS_SINK_ENCODE_FILE
           : i == 1             ? NV_DS_SINK_ENCODE_PROGRAM_4K_FILE
                                : NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE;
-      configs[i].encoder_config.codec = NV_DS_ENCODER_H265;
+      configs[i].encoder_config.codec = web ? NV_DS_ENCODER_H264 : NV_DS_ENCODER_H265;
+      configs[i].encoder_config.profile = web ? 4 : 0;
       configs[i].encoder_config.container = NV_DS_CONTAINER_MKV;
       configs[i].encoder_config.bitrate = i == 2 ? 6000000 : 45000000;
       configs[i].encoder_config.output_file_path = paths[i];
@@ -168,6 +170,14 @@ int main(int argc, char** argv) {
       ok &= caps && gst_structure_get_int(gst_caps_get_structure(caps, 0), "width", &width) &&
           gst_structure_get_int(gst_caps_get_structure(caps, 0), "height", &height) && width == expected.first &&
           height == expected.second && gst_caps_features_contains(gst_caps_get_features(caps, 0), "memory:NVMM");
+      GstPad* encoded_pad = gst_element_get_static_pad(sinks.sub_bins[i].encoder, "src");
+      GstCaps* encoded_caps = gst_pad_get_current_caps(encoded_pad);
+      ok &= encoded_caps &&
+          gst_structure_has_name(
+                gst_caps_get_structure(encoded_caps, 0), (web || i == 2) ? "video/x-h264" : "video/x-h265");
+      if (encoded_caps)
+        gst_caps_unref(encoded_caps);
+      gst_object_unref(encoded_pad);
       std::cout << (i == 0 ? "Program: " : i == 1 ? "4K copy: " : "Mobile copy: ") << width << 'x' << height << '\n';
       if (caps)
         gst_caps_unref(caps);

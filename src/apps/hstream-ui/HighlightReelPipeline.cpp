@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <thread>
 #include <vector>
+#include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "src/apps/hstream-ui/HighlightMp4Audio.h"
 #include "src/apps/hstream-ui/HighlightScene.h"
@@ -624,10 +625,21 @@ struct HighlightReelPipeline::Impl {
       check(gst_element_link_many(aq, ac, as, nullptr), "Could not link reel audio preview");
     } else {
       GstElement *convert = element(graph.value, "nvvideoconvert"), *filter = element(graph.value, "capsfilter");
+      bool hevc = ten || request.media.video_codec == "hevc";
+      if (request.prefer_h264) {
+        GstElement* probe = gst_element_factory_make("nvv4l2h264enc", nullptr);
+        const auto limits = probe ? hm::query_encoder_dimensions(probe, false, 0) : std::nullopt;
+        if (probe)
+          gst_object_unref(probe);
+        check(limits.has_value(), "Could not query the selected GPU's H.264 highlight limits");
+        const auto fitted = hm::fit_encoder_dimensions(width, height, *limits);
+        hevc = !fitted || fitted->first != guint(width) || fitted->second != guint(height);
+      }
       GstCaps* caps = video_caps(width, height, false, fps_n, fps_d);
-      gst_structure_set(gst_caps_get_structure(caps, 0), "format", G_TYPE_STRING, ten ? "P010_10LE" : "NV12", nullptr);
+      gst_structure_set(
+          gst_caps_get_structure(caps, 0), "format", G_TYPE_STRING, hevc && ten ? "P010_10LE" : "NV12", nullptr);
       set_caps(filter, caps);
-      const bool hevc = ten || request.media.video_codec == "hevc";
+      g_message("Highlights archive: %s %dx%d", hevc ? "HEVC" : "H.264", width, height);
       GstElement* enc = element(graph.value, hevc ? "nvv4l2h265enc" : "nvv4l2h264enc");
       const qint64 rate = request.media.video_bit_rate > 0 ? request.media.video_bit_rate
                                                            : qint64(width) * height * double(fps_n) / fps_d * 0.14;

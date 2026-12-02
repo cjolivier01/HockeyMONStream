@@ -17,6 +17,8 @@ class HighlightReelPipeline {
     ArchiveMediaInfo media;
     quint64 window_id{0}; // nonzero for preview; output_path for export
     std::shared_ptr<const HighlightWebPreviewConfig> web_preview;
+    // Browser exports prefer H.264 when the selected hardware can keep the full size.
+    bool prefer_h264{false};
     bool loop{false};
     qint64 inspect_game_ms{-1}; // hold one authored frame for positioning
   };

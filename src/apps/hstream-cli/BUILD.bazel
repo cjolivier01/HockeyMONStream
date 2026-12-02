@@ -103,6 +103,7 @@ HSTREAM_CLI_DEPS = [
     "//src/libs/wireless:stream_control",
     "//src/gst-plugins/gst-playtracker:playtracker_runtime_config",
     "//src/apps/apps-common:deepstream_apps_common",
+    "//src/apps/apps-common:encoder_dimensions",
     "@deepstream//:deepstream_lib",
     "@hm-cupano//src/pano:canvas",
     "@gstreamer",
@@ -303,6 +304,25 @@ cc_test(
     linkopts = HSTREAM_CLI_LINKOPTS,
     deps = cuda_dependencies("configurator_persistence_test", HSTREAM_CLI_DEPS, testonly = True),
 )
+
+cc_test(
+    name = "archive_codec_policy_gpu_test",
+    tags = ["manual", "local", "nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "ArchiveCodecPolicyGpuTest.cpp",
+        "StitcherOnePassConfig.h",
+        "StitchingCalibrationMode.h",
+        "configurator.cpp",
+        "configurator.h",
+        "deepstream_app.h",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml"],
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    deps = cuda_dependencies("archive_codec_policy_gpu_test", HSTREAM_CLI_DEPS, testonly = True),
+)
+
 
 cc_test(
     name = "pipeline_graceful_stop_test",

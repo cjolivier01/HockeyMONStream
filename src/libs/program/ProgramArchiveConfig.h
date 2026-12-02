@@ -14,6 +14,7 @@ struct ProgramArchiveConfig {
   std::string kind;
   std::filesystem::path path;
   ProgramOutputConfig output;
+  bool hevc{true};
 };
 // Pure preflight: no directories, files or GPU resources are created. Native
 // sink settings retain same-layer precedence. A managed run supplies its own

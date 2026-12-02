@@ -1147,6 +1147,12 @@ static gboolean create_encode_file_bin(
     gboolean main10_output = FALSE,
     gboolean program_4k_output = FALSE,
     gboolean program_mobile_output = FALSE) {
+  // Enforce the mobile format even for direct callers or old native presets.
+  if (program_mobile_output) {
+    config->codec = NV_DS_ENCODER_H264;
+    config->enc_type = NV_DS_ENCODER_TYPE_HW;
+    config->profile = 4;
+  }
   GstCaps* caps = NULL;
   gboolean ret = FALSE;
   gchar elem_name[50];
@@ -1231,9 +1237,14 @@ static gboolean create_encode_file_bin(
     goto done;
   }
 
-  if ((main10_output || program_4k_output || program_mobile_output) &&
-      (config->codec != NV_DS_ENCODER_H265 || config->enc_type != NV_DS_ENCODER_TYPE_HW)) {
-    NVGSTDS_ERR_MSG_V("Main10 stitched, 4K Program and mobile Program archives require the hardware HEVC encoder");
+  if (main10_output && (config->codec != NV_DS_ENCODER_H265 || config->enc_type != NV_DS_ENCODER_TYPE_HW)) {
+    NVGSTDS_ERR_MSG_V("Main10 stitched archives require the hardware HEVC encoder");
+    goto done;
+  }
+  if ((program_4k_output || program_mobile_output) &&
+      (config->enc_type != NV_DS_ENCODER_TYPE_HW ||
+       (config->codec != NV_DS_ENCODER_H264 && config->codec != NV_DS_ENCODER_H265))) {
+    NVGSTDS_ERR_MSG_V("Derived Program archives require a hardware H.264 or HEVC encoder");
     goto done;
   }
   if (program_mobile_output && (!config->max_output_width || !config->max_output_height)) {
@@ -1356,6 +1367,14 @@ static gboolean create_encode_file_bin(
       goto done;
     }
   }
+
+#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
+  // The stitcher may still supply BGR10A2 even when this archive requests
+  // 8-bit H.264. VIC is required for that input conversion independently of
+  // the encoder's output depth; CUDA cannot read these surface arrays.
+  if (stitched_output)
+    g_object_set(bin->transform, "compute-hw", 2, nullptr);
+#endif
 
   switch (config->codec) {
     case NV_DS_ENCODER_H264:
@@ -2226,7 +2245,11 @@ gboolean create_sink_bin(guint num_sub_bins, NvDsSinkSubBinConfig* config_array,
       case NV_DS_SINK_ENCODE_STITCHED_FILE:
         config_array[i].encoder_config.sync = config_array[i].sync;
         if (!create_encode_file_bin(
-                &config_array[i].encoder_config, &bin->sub_bins[i], TRUE, config_array[i].encoder_config.profile == 1))
+                &config_array[i].encoder_config,
+                &bin->sub_bins[i],
+                TRUE,
+                config_array[i].encoder_config.codec == NV_DS_ENCODER_H265 &&
+                    config_array[i].encoder_config.profile == 1))
           goto done;
         break;
       case NV_DS_SINK_UDPSINK:

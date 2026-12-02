@@ -7,7 +7,7 @@
 #include "hstream/src/libs/media/Mp4AudioReader.h"
 
 namespace hm::program {
-enum class VaProgramSinkKind { kDiscard, kHevcMp4, kPreview };
+enum class VaProgramSinkKind { kDiscard, kHevcMp4, kPreview, kH264Mp4 };
 struct VaProgramAudioConfig {
   media::AudioFormat format;
   size_t queue_samples;

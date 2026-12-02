@@ -404,13 +404,18 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         audio_config->paced_playback};
   }
   for (const auto& name : args.sinks) {
-    const auto kind = files.count(name) ? hm::program::VaProgramSinkKind::kHevcMp4
-        : name == "RENDER"              ? hm::program::VaProgramSinkKind::kPreview
-                                        : hm::program::VaProgramSinkKind::kDiscard;
+    const auto kind = files.count(name)
+        ? (archives.at(name).hevc ? hm::program::VaProgramSinkKind::kHevcMp4 : hm::program::VaProgramSinkKind::kH264Mp4)
+        : name == "RENDER" ? hm::program::VaProgramSinkKind::kPreview
+                           : hm::program::VaProgramSinkKind::kDiscard;
     auto settings = archives.count(name) ? archives.at(name).output : output_config;
     auto info = output_info;
     Require(
-        gst_video_info_set_format(&info, GST_VIDEO_FORMAT_P010_10LE, settings.width, settings.height),
+        gst_video_info_set_format(
+            &info,
+            kind == hm::program::VaProgramSinkKind::kH264Mp4 ? GST_VIDEO_FORMAT_NV12 : GST_VIDEO_FORMAT_P010_10LE,
+            settings.width,
+            settings.height),
         "Invalid Program archive output geometry");
     info.fps_n = left.fps_n;
     info.fps_d = left.fps_d;
@@ -427,7 +432,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           settings.width,
           settings.height));
     render_settings.emplace_back(info, settings.render);
-    encoded_outputs.push_back(kind == hm::program::VaProgramSinkKind::kHevcMp4);
+    encoded_outputs.push_back(files.count(name));
     auto output = hm::program::VaProgramSink::Create(
         {kind,
          launch.amd.gpu_id,
@@ -794,7 +799,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     for (const auto& [name, file] : files) {
       Status(file->Commit(AbortRequested, managed_work.empty() ? launch.game : std::filesystem::path{}));
       const auto& archive = archives.at(name);
-      hm::publication::RegisterOutput(archive.path, archive.kind, true, file->fd());
+      hm::publication::RegisterOutput(archive.path, archive.kind, archive.hevc, file->fd());
     }
   }
   Require(!AbortRequested(), "Program cancelled before managed completion");

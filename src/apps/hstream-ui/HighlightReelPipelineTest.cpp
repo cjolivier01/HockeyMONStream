@@ -361,13 +361,11 @@ int main(int argc, char** argv) {
            "-i",
            "color=c=blue:s=640x360:r=30:d=2",
            "-vf",
-           "format=yuv420p10le",
+           "format=p010le",
            "-c:v",
-           "libx265",
-           "-x265-params",
-           "pools=1:frame-threads=1:log-level=error",
+           "hevc_nvenc",
            "-pix_fmt",
-           "yuv420p10le",
+           "p010le",
            source10}))
     return 1;
   auto high = r;
@@ -397,6 +395,30 @@ int main(int argc, char** argv) {
           &depth) ||
       !depth.contains("10")) {
     std::cerr << "Lost ten-bit export " << depth.constData();
+    return 1;
+  }
+  // A web export of the same ten-bit HEVC source is browser-compatible H.264,
+  // while the native export above retains its original HEVC policy.
+  high.prefer_h264 = true;
+  high.output_path = dir.filePath("web-h264.mp4");
+  if (!pipeline.Start(high, &error) || !wait(pipeline))
+    return 1;
+  QByteArray web_codec;
+  if (!run(
+          "ffprobe",
+          {"-v",
+           "error",
+           "-select_streams",
+           "v:0",
+           "-show_entries",
+           "stream=codec_name,pix_fmt,width,height",
+           "-of",
+           "default=nw=1",
+           high.output_path},
+          &web_codec) ||
+      !web_codec.contains("codec_name=h264") || !web_codec.contains("pix_fmt=yuv420p") || web_codec.contains("10le") ||
+      !web_codec.contains("width=640") || !web_codec.contains("height=360")) {
+    std::cerr << "Web export did not preserve geometry as H.264 8-bit: " << web_codec.constData();
     return 1;
   }
   // Cards work with no archive, and cancellation unblocks bounded queues.

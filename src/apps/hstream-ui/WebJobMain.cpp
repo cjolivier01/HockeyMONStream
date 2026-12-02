@@ -340,6 +340,7 @@ QJsonObject highlights(const Request& request, QJsonArray& artifacts) {
   const qint64 limit = request.operation == "highlight-preview" ? 30000 : 86400000;
   require(duration > 0 && duration <= limit, "Reel duration exceeds this operation's limit");
   hm::ui::HighlightReelPipeline::Request job;
+  job.prefer_h264 = true;
   job.archive_path = plan.archive_path;
   job.asset_root = qs(request.root);
   const bool live = request.operation == "highlight-live-preview";
