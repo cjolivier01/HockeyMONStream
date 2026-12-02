@@ -734,6 +734,16 @@ and `track_color_meta` in `src/libs/common`, `player_analytics:frame_meta`,
 as `//src/libs/dsbase:deepstream`. Their tests run on AMD against this
 library, as they run on NVIDIA against the SDK's.
 
+`gst_cc_plugin` now has an opt-in `portable = True` mode. It selects the
+shared batch API and the CUDA/HIP runtime through their portable aliases;
+the default preserves existing NVIDIA plugin builds. A loadable test plugin
+checks runtime and metadata linking and that the plugin and host share one
+metadata registry. No production plugin has opted in: their dependency and
+provenance fences remain in place. `//buildfiles/tests:portable_plugin_test`
+passes on `rocky` with ROCm and no NVIDIA SDK, on `meshy` with CUDA, and on
+`stubby` with the native Jetson configuration. This checks the build and loader
+boundary; it adds no AMD processing or preview feature.
+
 ## Application work still required
 
 | Boundary | Current implementation | Remaining AMD work |
