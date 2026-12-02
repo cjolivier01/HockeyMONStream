@@ -363,6 +363,15 @@ cc_test(
 )
 
 cc_library(
+    name = "encoder_dimension_fit",
+    visibility = ["//src/libs/program:__pkg__"],
+    srcs = ["EncoderDimensionFit.cpp"],
+    hdrs = ["EncoderDimensionFit.h"],
+    include_prefix = INCLUDE_PREFIX,
+    deps = ["@gstreamer"],
+)
+
+cc_library(
     name = "encoder_dimensions",
     visibility = ["//src/apps/hstream-cli:__pkg__", "//src/apps/hstream-ui:__pkg__"],
     tags = ["nvidia-only"],
@@ -372,6 +381,7 @@ cc_library(
     include_prefix = INCLUDE_PREFIX,
     linkopts = ["-ldl"],
     deps = [
+        ":encoder_dimension_fit",
         "//toolchains/jetson:cuda_runtime",
         "@gstreamer",
         "@nv_codec_headers//:nv_encode_api",
@@ -380,10 +390,8 @@ cc_library(
 
 cc_test(
     name = "encoder_dimensions_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["EncoderDimensionsTest.cpp"],
-    deps = [":encoder_dimensions"],
+    deps = [":encoder_dimension_fit"],
 )
 
 cc_binary(

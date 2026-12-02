@@ -1,4 +1,4 @@
-#include "hstream/src/apps/apps-common/EncoderDimensions.h"
+#include "hstream/src/apps/apps-common/EncoderDimensionFit.h"
 
 #include <cstdlib>
 #include <iostream>

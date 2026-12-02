@@ -54,12 +54,20 @@ class VaProgramBridge {
   void Cancel();
 
  private:
+  friend class VaStitchedArchiveBranch;
+  // The caller already fitted the encoder input against the device limits.
+  // Keep the original geometry so a changing panorama cannot silently resize.
+  static absl::StatusOr<std::unique_ptr<VaProgramBridge>> CreateStitchedArchive(
+      GstElement* handoff,
+      const VaProgramSinkConfig& sink,
+      std::optional<VaBridgeAudio> audio,
+      std::pair<int, int> panorama);
   static absl::StatusOr<std::unique_ptr<VaProgramBridge>> Open(
       GstElement* handoff,
       const VaProgramSinkConfig& sink,
       gpu::RgbResizeFilter filter,
       std::optional<VaBridgeAudio> audio,
-      bool stitched_archive);
+      std::optional<std::pair<int, int>> panorama);
   struct Impl;
   explicit VaProgramBridge(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;

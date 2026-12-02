@@ -1,5 +1,7 @@
 #include "SavedStitcherTestGame.h"
 
+#include <fcntl.h>
+
 #include <array>
 #include <cmath>
 #include <condition_variable>
@@ -13,8 +15,10 @@
 #include "hstream/src/libs/dsbase/PoolCounters.h"
 #include "hstream/src/libs/gpu/vaapi/VaCameraTestFile.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
+#include "hstream/src/libs/media/Mp4VideoTrack.h"
 #include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
+#include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 #include "nvbufsurface.h"
@@ -51,6 +55,7 @@ struct Output {
   std::string generation;
   unsigned start;
   unsigned frames = 0;
+  int width;
   void* address = nullptr;
   std::mutex mutex;
   std::condition_variable ready;
@@ -84,7 +89,7 @@ struct Output {
     auto* frame = static_cast<NvDsFrameMeta*>(batch->frame_meta_list->data);
     g_assert_cmpuint(frame->source_id, ==, 0);
     g_assert_cmpuint(frame->batch_id, ==, 0);
-    g_assert_cmpuint(frame->source_frame_width, ==, 448);
+    g_assert_cmpuint(frame->source_frame_width, ==, self.width);
     g_assert_cmpuint(frame->source_frame_height, ==, 192);
     g_assert_cmpuint(frame->buf_pts, ==, self.frames * kPeriod);
     // The mux carries custom GstMeta on the frame's metadata-only buffer.
@@ -122,7 +127,7 @@ struct Output {
     GstVideoInfo video{};
     g_assert_true(gst_video_info_from_caps(&video, caps));
     gst_caps_unref(caps);
-    g_assert_cmpint(video.width, ==, 448);
+    g_assert_cmpint(video.width, ==, self.width);
     g_assert_cmpint(video.height, ==, 192);
     GstMapInfo descriptor = GST_MAP_INFO_INIT;
     g_assert_true(gst_buffer_map(buffer, &descriptor, GST_MAP_READ));
@@ -132,7 +137,7 @@ struct Output {
     g_assert_cmpuint(frame->batch_id, <, surface.numFilled);
     const auto& image = surface.surfaceList[frame->batch_id];
     g_assert_cmpint(image.colorFormat, ==, NVBUF_COLOR_FORMAT_RGBA);
-    g_assert_cmpuint(image.width, ==, 448);
+    g_assert_cmpuint(image.width, ==, self.width);
     g_assert_cmpuint(image.height, ==, 192);
     g_assert_nonnull(image.dataPtr);
     if (!self.address)
@@ -158,7 +163,8 @@ void RunGenerations(
     const std::string& calibration,
     const std::array<std::filesystem::path, 2>& files,
     hm::gpu::VaStereoVideo& reader,
-    bool ten_bit) {
+    bool ten_bit,
+    const std::filesystem::path& archive = {}) {
   GstElement* graph = gst_pipeline_new(nullptr);
   GstElement* stitcher = gst_element_factory_make("hmstitcher", nullptr);
   GstElement* sink = gst_element_factory_make("fakesink", nullptr);
@@ -183,13 +189,51 @@ void RunGenerations(
       nullptr);
   g_object_set(sink, "enable-last-sample", FALSE, "sync", FALSE, "async", FALSE, nullptr);
   gst_bin_add_many(GST_BIN(graph), stitcher, sink, nullptr);
-  g_assert_true(gst_element_link(stitcher, sink));
+  std::unique_ptr<hm::program::VaStitchedArchiveBranch> branch;
+  if (archive.empty()) {
+    g_assert_true(gst_element_link(stitcher, sink));
+  } else {
+    auto* tee = gst_element_factory_make("tee", nullptr);
+    auto* queue = gst_element_factory_make("queue", nullptr);
+    gst_bin_add_many(GST_BIN(graph), tee, queue, nullptr);
+    g_object_set(queue, "max-size-buffers", 1U, "max-size-bytes", 0U, "max-size-time", guint64(0), nullptr);
+    g_assert_true(gst_element_link_many(stitcher, tee, queue, sink, nullptr));
+    GstVideoInfo encoded{};
+    g_assert_true(gst_video_info_set_format(&encoded, GST_VIDEO_FORMAT_NV12, 449, 192));
+    encoded.fps_n = 25;
+    encoded.fps_d = 1;
+    encoded.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
+    g_assert_true(gst_video_colorimetry_from_string(&encoded.colorimetry, "bt2020-10"));
+    const int fd = open(archive.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    g_assert_cmpint(fd, >=, 0);
+    const hm::program::VaProgramSinkConfig params{
+        hm::program::VaProgramSinkKind::kHevcMp4,
+        0,
+        encoded,
+        2,
+        5 * GST_SECOND,
+        GST_MSECOND,
+        false,
+        fd,
+        1000,
+        25,
+        4 * 1024 * 1024,
+        0,
+        nullptr,
+        std::nullopt};
+    auto created = hm::program::VaStitchedArchiveBranch::Create(params, std::nullopt, 1, 24);
+    close(fd);
+    branch = Take(std::move(created));
+    g_assert_true(gst_bin_add(GST_BIN(graph), branch->element()));
+    g_assert_true(gst_element_link(tee, branch->element()));
+  }
   auto* pad = gst_element_get_static_pad(sink, "sink");
   auto observer = std::make_shared<Output>();
   auto& observed = *observer;
   observed.uri = {Uri(files[0]), Uri(files[1])};
   observed.generation = calibration;
   observed.start = 0;
+  observed.width = archive.empty() ? 448 : 449;
   gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, Output::Inspect, &observed, nullptr);
   const hm::program::VaStereoSourceConfig config{{{{{}, 384, 192}, {{}, 256, 128}}}, 0, 1, 1};
   auto* entry = gst_element_get_static_pad(stitcher, "sink");
@@ -213,7 +257,8 @@ void RunGenerations(
     gst_object_unref(graph);
   });
   g_assert_cmpint(gst_element_set_state(graph, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
-  for (unsigned start : {0u, 3u, 1u}) {
+  const std::vector<unsigned> starts = branch ? std::vector<unsigned>{0u} : std::vector<unsigned>{0u, 3u, 1u};
+  for (unsigned start : starts) {
     if (start) {
       const auto status = source->Seek(start * kPeriod, gst_util_seqnum_next(), [](GstMessage*) {});
       Check(status.ok(), status.ToString());
@@ -221,7 +266,7 @@ void RunGenerations(
       observed.start = start;
       observed.frames = 0;
     }
-    const unsigned expected = start == 1 ? 5 : 2;
+    const unsigned expected = branch ? 6 : start == 1 ? 5 : 2;
     for (unsigned i = 0; i < expected; ++i)
       g_assert_true(Take(source->PushNext()));
     std::unique_lock lock(observed.mutex);
@@ -234,6 +279,10 @@ void RunGenerations(
   g_assert_nonnull(message);
   g_assert_cmpint(GST_MESSAGE_TYPE(message), ==, GST_MESSAGE_EOS);
   gst_message_unref(message);
+  if (branch) {
+    const auto finished = branch->bridge().Wait();
+    Check(finished.ok(), finished.ToString());
+  }
 }
 
 int Run() {
@@ -262,6 +311,49 @@ int Run() {
     auto reader = Take(hm::gpu::VaStereoVideo::Create({{cfg, cfg}, {{{files[0]}, {files[1]}}}, {0, 0}}, {}));
     const auto before = hm_dsbase_live_surfaces();
     RunGenerations(dir.path, generation, files, *reader, format == GST_VIDEO_FORMAT_P010_10LE);
+    if (format == GST_VIDEO_FORMAT_NV12) {
+      auto archive = dir.path / "panorama.mp4";
+      // The uncropped Program-side panorama stays 449 pixels wide. The archive
+      // uses a 448x192 VA surface, retaining both cameras and every frame.
+      const auto odd_game = dir.path / "odd-panorama";
+      hm::stitcher::test::WriteSavedGame(odd_game, 193);
+      std::string odd_generation;
+      {
+        const auto load = Take(hm::stitching::lock_stitching_artifacts_for_load(odd_game.string(), 0));
+        Check(load.artifact_lock && !load.generation_id.empty(), "Odd calibration was not accepted");
+        odd_generation = load.generation_id;
+      }
+      RunGenerations(odd_game, odd_generation, files, *reader, false, archive);
+      const auto track = Take(hm::media::ReadMp4VideoTrack(archive, 5 * GST_SECOND, {}));
+      Check(
+          track.width == 448 && track.height == 192 && track.frames == 6 && track.duration_ns == 6 * kPeriod,
+          "Wrong dimensions or frame clocks in the HEVC panorama");
+      auto decoded = Take(hm::gpu::VaVideoReader::Create(cfg));
+      const auto opened = decoded->OpenFile(archive, 0);
+      Check(opened.ok(), opened.ToString());
+      hipStream_t stream{};
+      g_assert_cmpint(hipStreamCreateWithFlags(&stream, hipStreamNonBlocking), ==, hipSuccess);
+      auto release_stream = absl::MakeCleanup([&] { (void)hipStreamDestroy(stream); });
+      unsigned frames = 0;
+      while (auto frame = Take(decoded->Read())) {
+        g_assert_cmpuint(frame->time, ==, frames * kPeriod);
+        g_assert_cmpint(frame->info.colorimetry.primaries, ==, GST_VIDEO_COLOR_PRIMARIES_BT2020);
+        g_assert_cmpint(frame->info.colorimetry.transfer, ==, GST_VIDEO_TRANSFER_BT2020_10);
+        auto image = Take(
+            hm::gpu::VaHipFrame::Import(
+                gst_sample_get_buffer(frame->sample.get()), stream, hm::gpu::VaHipFrame::Access::kRead));
+        const auto& y = image->plane(0);
+        uint8_t left{}, right{};
+        const auto* row = static_cast<const uint8_t*>(y.data) + 64 * y.pitch;
+        g_assert_cmpint(hipMemcpy(&left, row + 64, 1, hipMemcpyDeviceToHost), ==, hipSuccess);
+        g_assert_cmpint(hipMemcpy(&right, row + 416, 1, hipMemcpyDeviceToHost), ==, hipSuccess);
+        g_assert_cmpint(right, >, left + 25);
+        const auto done = image->Complete();
+        Check(done.ok(), done.ToString());
+        ++frames;
+      }
+      g_assert_cmpuint(frames, ==, 6);
+    }
     g_assert_cmpuint(hm_dsbase_live_surfaces(), ==, before);
   }
   return 0;
