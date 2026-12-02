@@ -564,10 +564,28 @@ cc_binary(
     deps = [
         ":va_stereo_graph_source",
         "@com_google_absl//absl/cleanup",
-        "//src/libs/common:decoded_frame_sequence_meta",
+        "//src/libs/common:stitching_frame_pair_meta",
+        "//src/libs/stitching:stitching_core",
         "//src/libs/dsbase:deepstream",
         "//src/libs/gpu/vaapi:va_hip_frame",
     ],
+)
+
+sh_test(
+    name = "va_stereo_reference_provider_test",
+    srcs = ["VaStereoReferenceProviderTest.sh"],
+    args = [
+        "$(location :va_stereo_seek_reference)",
+        "$(location //src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so)",
+        "$(location //src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so)",
+    ],
+    data = [
+        ":va_stereo_seek_reference",
+        "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    tags = ["manual", "amd-only"],
+    target_compatible_with = AMD_ONLY,
 )
 
 cc_test(
