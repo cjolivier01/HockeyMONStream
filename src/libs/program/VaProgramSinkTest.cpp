@@ -169,6 +169,27 @@ static int Exercise() {
       tile.Render(b.get(), info);
     }
     {
+      auto slow_poll = config;
+      slow_poll.cancellation_poll = 3 * GST_SECOND;
+      auto blocked = Take(hm::program::VaProgramSink::Create(slow_poll));
+      Buffer a(Take(blocked->Acquire()), gst_buffer_unref), b(Take(blocked->Acquire()), gst_buffer_unref);
+      auto pending = std::async(std::launch::async, [&] { return blocked->Acquire().status(); });
+      Check(pending.wait_for(std::chrono::milliseconds(30)) == std::future_status::timeout, "pool should be full");
+      Check(blocked->InterruptTimeline(), "discard sink must support seek");
+      Check(
+          pending.wait_for(std::chrono::seconds(1)) == std::future_status::ready && absl::IsAborted(pending.get()),
+          "pool wait ignored seek");
+      a.reset();
+      Check(absl::IsAborted(blocked->Acquire().status()), "pool wake was lost before reset");
+      Check(absl::IsAborted(blocked->Push(b.release(), 0, GST_SECOND)), "old generation reached the sink");
+      Status(blocked->ResetTimeline());
+      Buffer current(Take(blocked->Acquire()), gst_buffer_unref);
+      tile.Render(current.get(), info);
+      Status(blocked->Push(current.release(), 0, 40 * GST_MSECOND));
+      blocked->Cancel();
+      Check(absl::IsCancelled(blocked->ResetTimeline()), "seek revived permanent cancellation");
+    }
+    {
       auto limited = config;
       limited.operation_timeout = 40 * GST_MSECOND;
       auto blocked = Take(hm::program::VaProgramSink::Create(limited));
@@ -245,6 +266,28 @@ static int Exercise() {
           pending.wait_for(std::chrono::seconds(1)) == std::future_status::ready && absl::IsCancelled(pending.get()),
           "Blocked audio push did not cancel promptly");
     }
+    {
+      auto local = config;
+      local.realtime = true;
+      local.cancellation_poll = 3 * GST_SECOND;
+      local.audio = hm::program::VaProgramAudioConfig{{48000, 2}, 4096, 192000, "", false};
+      auto blocked = Take(hm::program::VaProgramSink::Create(local));
+      auto pending = std::async(std::launch::async, [&] {
+        for (int64_t i = 0; i < 1000; ++i) {
+          const auto status = blocked->PushAudio({i * 1024, {48000, 2}, std::vector<float>(2048)});
+          if (!status.ok())
+            return status;
+        }
+        return absl::OkStatus();
+      });
+      Check(pending.wait_for(std::chrono::milliseconds(40)) == std::future_status::timeout, "audio should be blocked");
+      Check(blocked->InterruptTimeline(), "local audio supports seek");
+      Check(
+          pending.wait_for(std::chrono::seconds(1)) == std::future_status::ready && absl::IsAborted(pending.get()),
+          "audio wait ignored seek");
+      Status(blocked->ResetTimeline());
+      Status(blocked->PushAudio({0, {48000, 2}, std::vector<float>(2048)}));
+    }
     for (const auto format : {GST_VIDEO_FORMAT_NV12, GST_VIDEO_FORMAT_P010_10LE}) {
       const auto path = root.path / (format == GST_VIDEO_FORMAT_NV12 ? "eight.mp4" : "ten.mp4");
       auto encoded = config;
@@ -259,7 +302,7 @@ static int Exercise() {
       auto writer = hm::program::VaProgramSink::Create(encoded);
       close(encoded.output_fd);
       sink = Take(std::move(writer));
-      Check(!sink->ResetTimeline().ok(), "Archive output accepted a seek");
+      Check(!sink->InterruptTimeline() && !sink->ResetTimeline().ok(), "Archive output accepted a seek");
       frames(*sink);
       sink.reset();
       const auto meta = Take(hm::media::ReadMp4VideoTrack(path, 10 * GST_SECOND, {}));

@@ -41,7 +41,7 @@ struct VaProgramSinkConfig {
 // Bounded GPU output owner. Acquire returns an exclusively owned linear VA
 // surface for AmdProgramProcessor::Render. Push consumes that surface, including
 // on failure. No video map/readback occurs here. One thread owns all operations
-// and destruction except concurrent Cancel; driver calls are not interruptible.
+// and destruction except concurrent Cancel and InterruptTimeline; driver calls are not interruptible.
 class VaProgramSink {
  public:
   static absl::StatusOr<std::unique_ptr<VaProgramSink>> Create(const VaProgramSinkConfig& config);
@@ -74,6 +74,10 @@ class VaProgramSink {
   // restart the existing graph with timestamp/sample origin zero. The VA pool,
   // native window and mute choice survive; encoded archives cannot seek.
   absl::Status ResetTimeline();
+  // Thread-safe seek interruption for preview and discard. Pending and new
+  // submissions return Aborted until the owner resets the timeline. Returns
+  // false for archive output. Cancel remains permanent across timeline resets.
+  bool InterruptTimeline() noexcept;
   void Cancel() noexcept;
   const GstVideoInfo& video_info() const;
 
