@@ -8,8 +8,31 @@ def _arm64_impl(ctx):
     ctx.download_and_extract(
         url = ctx.attr.headers_url,
         sha256 = ctx.attr.headers_sha256,
-        stripPrefix = "onnxruntime-linux-aarch64-" + ctx.attr.headers_version,
+        stripPrefix = ctx.attr.headers_strip_prefix,
     )
+    # Release SDK archives place the public headers directly in include/.
+    # Source archives retain the upstream session subdirectory, so expose the
+    # same SDK layout without changing downstream include directives.
+    if ctx.attr.headers_subdir:
+        for header in [
+            "experimental_onnxruntime_cxx_api.h",
+            "experimental_onnxruntime_cxx_inline.h",
+            "onnxruntime_c_api.h",
+            "onnxruntime_cxx_api.h",
+            "onnxruntime_cxx_inline.h",
+            "onnxruntime_env_config_keys.h",
+            "onnxruntime_ep_c_api.h",
+            "onnxruntime_ep_device_ep_metadata_keys.h",
+            "onnxruntime_error_code.h",
+            "onnxruntime_experimental_c_api.h",
+            "onnxruntime_experimental_c_api.inc",
+            "onnxruntime_experimental_cxx_api.h",
+            "onnxruntime_float16.h",
+            "onnxruntime_lite_custom_op.h",
+            "onnxruntime_run_options_config_keys.h",
+            "onnxruntime_session_options_config_keys.h",
+        ]:
+            ctx.symlink(ctx.attr.headers_subdir + "/" + header, "include/" + header)
     ctx.download_and_extract(
         url = ctx.attr.wheel_url,
         sha256 = ctx.attr.wheel_sha256,
@@ -36,6 +59,8 @@ onnxruntime_gpu_arm64_repository = repository_rule(
     attrs = {
         "version": attr.string(mandatory = True),
         "headers_version": attr.string(mandatory = True),
+        "headers_strip_prefix": attr.string(mandatory = True),
+        "headers_subdir": attr.string(default = ""),
         "headers_url": attr.string(mandatory = True),
         "headers_sha256": attr.string(mandatory = True),
         "wheel_url": attr.string(mandatory = True),

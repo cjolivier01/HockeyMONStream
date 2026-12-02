@@ -12,7 +12,7 @@ onnxruntime_import(
 
 cc_library(
     name = "onnxruntime",
-    hdrs = glob(["include/**/*.h"]),
+    hdrs = glob(["include/**/*.h", "include/**/*.inc"]),
     includes = ["include"],
     deps = [":native_runtime"],
 )
