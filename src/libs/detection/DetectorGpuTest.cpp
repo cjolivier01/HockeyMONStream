@@ -29,8 +29,8 @@ struct Buffer {
     (void)cudaFree(data);
   }
 };
-void TestImage(PixelFormat format, cudaStream_t stream, bool cropped) {
-  constexpr int width = 6, height = 4;
+void TestImage(PixelFormat format, cudaStream_t stream, bool cropped, bool odd = false) {
+  const int width = odd ? 7 : 6, height = odd ? 5 : 4;
   constexpr size_t pitch = 64;
   std::vector<uint8_t> source(pitch * height, 0xa5), chroma(pitch * height / 2, 0x5a);
   cv::Mat reference(height, width, CV_32FC3);
@@ -141,22 +141,31 @@ void TestImage(PixelFormat format, cudaStream_t stream, bool cropped) {
   Check(maximum_error < 1e-5, "RGB/YUV preprocessing must match OpenCV float bilinear reference");
   Check(std::all_of(guard.begin(), guard.end(), [](uint8_t b) { return b == 0x5a; }), "output guard");
   if (format == PixelFormat::kRgba8 || format == PixelFormat::kRgb10A2) {
-    Gpu(PreprocessPrimaryDetectorTile(image, tile, *box, static_cast<float*>(output.data), stream));
+    const auto primary_crop = cropped ? tile : FullFrameDetectionCrop(width, height, true);
+    Check(!odd || (primary_crop.width == 6 && primary_crop.height == 4), "native odd frame conversion crop");
+    const auto primary_box =
+        MakePrimaryLetterbox(primary_crop.width, primary_crop.height, 13, 11, true, true, 1.f / 255);
+    Check(primary_box.ok(), "native letterbox");
+    Gpu(PreprocessPrimaryDetectorTile(image, primary_crop, *primary_box, static_cast<float*>(output.data), stream));
     Gpu(cudaMemcpyAsync(actual.data(), output.data, actual.size() * sizeof(float), cudaMemcpyDeviceToHost, stream));
     Gpu(cudaStreamSynchronize(stream));
-    for (int y = 0; y < box->height; ++y)
-      for (int x = 0; x < box->width; ++x) {
+    for (int y = 0; y < primary_box->height; ++y)
+      for (int x = 0; x < primary_box->width; ++x) {
         unsigned word = 0;
-        if (x >= box->left && x < box->left + box->resized_width && y >= box->top &&
-            y < box->top + box->resized_height) {
-          const int sx = tile.left + int((x - box->left) * (float(tile.width) / box->resized_width));
-          const int sy = tile.top + int((y - box->top) * (float(tile.height) / box->resized_height));
+        if (x >= primary_box->left && x < primary_box->left + primary_box->resized_width && y >= primary_box->top &&
+            y < primary_box->top + primary_box->resized_height) {
+          const int sx = primary_crop.left +
+              int((x - primary_box->left) * (float(primary_crop.width) / primary_box->resized_width));
+          const int sy = primary_crop.top +
+              int((y - primary_box->top) * (float(primary_crop.height) / primary_box->resized_height));
           std::memcpy(&word, source.data() + sy * pitch + sx * 4, sizeof(word));
         }
         for (int c = 0; c != 3; ++c) {
           const unsigned shift = format == PixelFormat::kRgba8 ? 8 * c : 10 * c + 2;
-          const float expected = ((word >> shift) & 255u) * box->scale;
-          Check(actual[(c * box->height + y) * box->width + x] == expected, "Native primary RGB8 sample and padding");
+          const float expected = ((word >> shift) & 255u) * primary_box->scale;
+          Check(
+              actual[(c * primary_box->height + y) * primary_box->width + x] == expected,
+              "Native primary RGB8 sample and padding");
         }
       }
   }
@@ -218,6 +227,8 @@ int main() {
           PixelFormat::kRgba16Float})
       for (bool cropped : {false, true})
         TestImage(format, stream, cropped);
+    TestImage(PixelFormat::kRgba8, stream, false, true);
+    TestImage(PixelFormat::kRgb10A2, stream, false, true);
     TestFiltering(stream);
     Gpu(cudaStreamDestroy(stream));
     std::cout << "Detector RGB8/RGB10/NV12/P010 preprocessing and proposal tests passed\n";
