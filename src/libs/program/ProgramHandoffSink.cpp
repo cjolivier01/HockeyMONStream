@@ -8,6 +8,8 @@ struct ProgramHandoffSink {
   GMutex mutex;
   GCond changed;
   GQueue events;
+  guint max_pending_events;
+  bool failed;
   // Render owns this reference until Take takes its own or unlock parks it.
   GstBuffer* offered;
   guint64 interrupts;
@@ -54,6 +56,10 @@ GstFlowReturn Render(GstBaseSink* base, GstBuffer* buffer) {
   auto* sink = reinterpret_cast<ProgramHandoffSink*>(base);
   for (;;) {
     g_mutex_lock(&sink->mutex);
+    if (sink->failed) {
+      g_mutex_unlock(&sink->mutex);
+      return GST_FLOW_ERROR;
+    }
     if (!sink->unlocking) {
       sink->offered = buffer;
       g_cond_broadcast(&sink->changed);
@@ -82,6 +88,31 @@ gboolean Event(GstBaseSink* base, GstEvent* event) {
     sink->flushing = true;
     g_mutex_unlock(&sink->mutex);
   }
+  if (GST_EVENT_IS_SERIALIZED(event) && type != GST_EVENT_FLUSH_STOP) {
+    // Serialized events share the pad stream lock and cannot overtake a
+    // buffer. Waiting for the reader here would deadlock control callbacks.
+    g_mutex_lock(&sink->mutex);
+    const bool overflow =
+        !sink->failed && sink->active && !sink->flushing && sink->events.length >= sink->max_pending_events;
+    if (overflow) {
+      sink->failed = true;
+      ClearEvents(sink);
+      Interrupt(sink);
+    }
+    const bool failed = sink->failed;
+    g_mutex_unlock(&sink->mutex);
+    if (failed) {
+      if (overflow)
+        GST_ELEMENT_ERROR(
+            base,
+            STREAM,
+            FAILED,
+            ("Program handoff exceeded its pending event budget"),
+            ("limit %u, event %s", sink->max_pending_events, GST_EVENT_TYPE_NAME(event)));
+      gst_event_unref(event);
+      return FALSE;
+    }
+  }
   GstEvent* serialized = GST_EVENT_IS_SERIALIZED(event) ? gst_event_ref(event) : nullptr;
   auto* parent = GST_BASE_SINK_CLASS(program_handoff_sink_parent_class);
   const gboolean accepted = parent->event(base, event);
@@ -91,7 +122,7 @@ gboolean Event(GstBaseSink* base, GstEvent* event) {
       ClearEvents(sink);
       sink->flushing = false;
     }
-    if (accepted && sink->active && !sink->flushing) {
+    if (accepted && sink->active && !sink->flushing && !sink->failed) {
       g_queue_push_tail(&sink->events, serialized);
       g_cond_broadcast(&sink->changed);
     } else {
@@ -110,6 +141,7 @@ GstStateChangeReturn ChangeState(GstElement* element, GstStateChange change) {
     sink->flushing = false;
     if (sink->active) {
       sink->wake_pending = false;
+      sink->failed = false;
     } else {
       ClearEvents(sink);
       Interrupt(sink);
@@ -131,8 +163,11 @@ void program_handoff_sink_class_init(ProgramHandoffSinkClass* klass) {
   auto* element = GST_ELEMENT_CLASS(klass);
   gst_element_class_set_static_metadata(
       element, "Program branch handoff", "Sink/Video", "Pass branch buffers to the VA output owner", "HStream");
-  static GstStaticPadTemplate pad =
-      GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS, GST_STATIC_CAPS("video/x-raw(memory:NVMM),format=(string){RGBA,RGB10A2_LE}"));
+  static GstStaticPadTemplate pad = GST_STATIC_PAD_TEMPLATE(
+      "sink",
+      GST_PAD_SINK,
+      GST_PAD_ALWAYS,
+      GST_STATIC_CAPS("video/x-raw(memory:NVMM),format=(string){RGBA,RGB10A2_LE}"));
   gst_element_class_add_static_pad_template(element, &pad);
   element->change_state = ChangeState;
   auto* base = GST_BASE_SINK_CLASS(klass);
@@ -155,8 +190,11 @@ void program_handoff_sink_init(ProgramHandoffSink* sink) {
 } // namespace
 
 namespace hm::program {
-GstElement* NewProgramHandoffSink() {
-  return GST_ELEMENT(g_object_new(program_handoff_sink_get_type(), nullptr));
+GstElement* NewProgramHandoffSink(guint max_pending_events) {
+  g_return_val_if_fail(max_pending_events > 0, nullptr);
+  auto* sink = static_cast<ProgramHandoffSink*>(g_object_new(program_handoff_sink_get_type(), nullptr));
+  sink->max_pending_events = max_pending_events;
+  return GST_ELEMENT(sink);
 }
 
 GstMiniObject* TakeProgramHandoff(GstElement* element) {
@@ -164,7 +202,8 @@ GstMiniObject* TakeProgramHandoff(GstElement* element) {
   g_mutex_lock(&sink->mutex);
   const auto before = sink->interrupts;
   GstMiniObject* result = nullptr;
-  while (sink->active && before == sink->interrupts && !sink->wake_pending && !sink->flushing && !sink->unlocking) {
+  while (sink->active && !sink->failed && before == sink->interrupts && !sink->wake_pending && !sink->flushing &&
+         !sink->unlocking) {
     if (auto* event = static_cast<GstEvent*>(g_queue_pop_head(&sink->events))) {
       result = GST_MINI_OBJECT_CAST(event);
       break;

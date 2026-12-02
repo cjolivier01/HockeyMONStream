@@ -38,7 +38,7 @@ void WaitForRender(GstElement* sink) {
 }
 
 void Run() {
-  GstElement* sink = hm::program::NewProgramHandoffSink();
+  GstElement* sink = hm::program::NewProgramHandoffSink(8);
   GstElement* pipeline = gst_pipeline_new("branch");
   Check(gst_bin_add(GST_BIN(pipeline), sink), "add sink to pipeline");
   GstPad* output = gst_pad_new("src", GST_PAD_SRC);
@@ -132,6 +132,23 @@ void Run() {
   WaitForRender(sink);
   set_state(GST_STATE_READY);
   Check(stopped.get() == GST_FLOW_FLUSHING, "ready withdraws waiting frame");
+
+  // No reader drains this event-only stream. The ninth pending record
+  // must fail immediately, including when the producer never pushes a frame.
+  set_state(GST_STATE_PLAYING);
+  push_event(gst_event_new_stream_start("event-only"));
+  push_event(gst_event_new_caps(caps));
+  push_event(gst_event_new_segment(&segment));
+  auto custom = []() { return gst_event_new_custom(GST_EVENT_CUSTOM_DOWNSTREAM, gst_structure_new_empty("control")); };
+  for (int i = 0; i < 5; ++i)
+    push_event(custom());
+  Check(!gst_pad_push_event(output, custom()), "stalled reader must bound serialized events");
+  GstBus* bus = gst_element_get_bus(pipeline);
+  GstMessage* error = gst_bus_timed_pop_filtered(bus, GST_SECOND, GST_MESSAGE_ERROR);
+  Check(error && GST_MESSAGE_SRC(error) == GST_OBJECT(sink), "overflow posts sink error");
+  gst_message_unref(error);
+  gst_object_unref(bus);
+  Check(!TakeProgramHandoff(sink), "failed run cannot deliver old events");
 
   set_state(GST_STATE_NULL);
   gst_pad_unlink(output, input);
