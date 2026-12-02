@@ -3,7 +3,7 @@
 **Status: proposed, and begun.** This is the testable detail behind
 `docs/gpu-backend-parity-design.md`. Sections 1 and 2 and the batching cases
 of section 7 are implemented, with tests for most of their statements; the
-cases still owed are listed under milestone 2 at the end. The rest is not
+cases covered by the suites are listed under milestone 2 at the end. The rest is not
 started.
 
 Each contract is stated from what first-party code relies on today, not from
@@ -1007,15 +1007,15 @@ NOTICE audit among them.
 
 The shared metadata suite exercises classifier labels, cross-frame parent
 links, parent removal and both destruction orders for each copy operation in
-section 1. `hstream_mux_metadata_test` stamps a uploaded input's decoded sequence
+section 1. `hstream_mux_metadata_test` stamps an uploaded input's decoded sequence
 at the mux pad, follows the batch into both branches of a tee, and checks
 that releasing the source or its metadata-only copy destroys that owner's
 nested buffer while the other still carries the sequence.
 
-Milestone 2, still owed:
-
-- The surface suite adds a wait at the pool's maximum and its wake, and
-  borrowed descriptors through the copy and the transform.
+The surface suite now exercises a blocking acquire on a pool of one through
+buffer return, flush and deactivation. The copy and GPU transform cases pass
+borrowed entry descriptors and check the selected owner's pixels and its
+untouched neighbouring entry.
 
 Milestone 3, when plugins first link the base library:
 

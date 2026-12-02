@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
@@ -465,6 +466,98 @@ void pool() {
     require(gst_buffer_pool_set_active(pool, FALSE), "the pool did not stop");
     gst_object_unref(pool);
   }
+}
+
+// An acquire without DONTWAIT must stay asleep at the maximum. Release, flush
+// and deactivation wake it with different results. Bound both waits so a
+// broken shutdown cannot hang the rest of the hardware suite.
+void pool_wait() {
+  enum class Wake { ReturnBuffer, Flush, Stop };
+  for (Wake wake : {Wake::ReturnBuffer, Wake::Flush, Wake::Stop}) {
+    GstBufferPool* pool = pool_for("RGBA", nullptr, 1, 1);
+    require(pool, "could not start the pool for the wait test");
+    GstBuffer* held = nullptr;
+    require(gst_buffer_pool_acquire_buffer(pool, &held, nullptr) == GST_FLOW_OK, "could not fill the pool");
+    NvBufSurface* original = descriptor(held);
+    GstBuffer* next = nullptr;
+    std::promise<void> entering;
+    auto started = entering.get_future();
+    auto result = std::async(std::launch::async, [&] {
+      entering.set_value();
+      return gst_buffer_pool_acquire_buffer(pool, &next, nullptr);
+    });
+    started.wait();
+    require(result.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout,
+        "a blocking acquire returned while the pool was full");
+    if (wake == Wake::ReturnBuffer) {
+      gst_buffer_unref(held);
+      held = nullptr;
+    } else if (wake == Wake::Flush) {
+      gst_buffer_pool_set_flushing(pool, TRUE);
+    } else {
+      gst_buffer_pool_set_active(pool, FALSE);
+    }
+    if (result.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+      // A future's destructor would join the stuck acquire.
+      std::cerr << "exhausted pool did not wake its waiting caller\n";
+      std::abort();
+    }
+    const auto flow = result.get();
+    if (wake == Wake::ReturnBuffer) {
+      require(flow == GST_FLOW_OK && next && descriptor(next) == original, "pool did not return the released surface");
+      gst_buffer_unref(next);
+    } else {
+      require(flow == GST_FLOW_FLUSHING && !next, "pool did not cancel the waiting acquire");
+      gst_buffer_unref(held);
+    }
+    require(gst_buffer_pool_set_active(pool, FALSE), "pool did not stop after the wait test");
+    gst_object_unref(pool);
+  }
+}
+
+// The mux copies entries into a batch descriptor, leaving their pixels with
+// the individual owners. Select entry one from each owner so an implementation
+// that looks up an allocation and always takes its first entry is observable.
+void borrowed_surfaces() {
+  NvBufSurface* source = create(kFormats[0], 2);
+  NvBufSurface* target = create(kFormats[0], 2);
+  auto source_entry = source->surfaceList[1];
+  auto target_entry = target->surfaceList[1];
+  NvBufSurface input = *source;
+  NvBufSurface output = *target;
+  input.batchSize = input.numFilled = output.batchSize = output.numFilled = 1;
+  input.surfaceList = &source_entry;
+  output.surfaceList = &target_entry;
+  require(cudaMemset(source->surfaceList[0].dataPtr, 0x15, source->surfaceList[0].dataSize) == cudaSuccess &&
+          cudaMemset(target->surfaceList[0].dataPtr, 0x39, target->surfaceList[0].dataSize) == cudaSuccess,
+      "failed to fill neighbouring surfaces");
+  const auto image = pattern(source_entry, 7);
+  require(cudaMemcpy(source_entry.dataPtr, image.data(), image.size(), cudaMemcpyHostToDevice) == cudaSuccess,
+      "could not fill borrowed input");
+  const auto expected = rows(source_entry, image, 4);
+  // The Jetson default compute engine uses surface arrays. These owners hold device memory.
+  NvBufSurfTransformConfigParams session{};
+  session.compute_mode = NvBufSurfTransformCompute_GPU;
+  require(NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success, "GPU session refused");
+  for (bool transform : {false, true}) {
+    require(cudaMemset(target_entry.dataPtr, 0, target_entry.dataSize) == cudaSuccess &&
+            cudaDeviceSynchronize() == cudaSuccess, "could not clear borrowed output");
+    if (transform) {
+      NvBufSurfTransformParams params{};
+      params.transform_flag = NVBUFSURF_TRANSFORM_FILTER;
+      params.transform_filter = NvBufSurfTransformInter_Nearest;
+      require(NvBufSurfTransform(&input, &output, &params) == NvBufSurfTransformError_Success,
+          "transform refused a borrowed descriptor");
+    } else {
+      require(NvBufSurfaceCopy(&input, &output) == 0, "copy refused a borrowed descriptor");
+    }
+    require(rows(target->surfaceList[1], download(target->surfaceList[1]), 4) == expected,
+        "borrowed output did not write the owner's selected pixels");
+    const auto neighbour = download(target->surfaceList[0]);
+    require(std::all_of(neighbour.begin(), neighbour.end(), [](uint8_t value) { return value == 0x39; }),
+        "borrowed output overwrote the neighbouring surface");
+  }
+  require(NvBufSurfaceDestroy(source) == 0 && NvBufSurfaceDestroy(target) == 0, "destroy failed on the owners");
 }
 
 // NvBufSurfTransform as PreviewGpuSurface uses it: scale one RGBA surface into
@@ -982,6 +1075,8 @@ int main(int argc, char** argv) {
     pool_formats();
     pool();
     pool_sharing();
+    pool_wait();
+    borrowed_surfaces();
     transform();
     const unsigned unfinished = unfinished_reads(20);
     std::cout << "transform on a named stream: " << unfinished << " of 20 returns came before the work was done\n";
