@@ -11,13 +11,16 @@
 #include <nvbufsurface.h>
 #include <opencv2/imgproc.hpp>
 #include "hstream/src/libs/detection/DetectorFixtureImage.h"
+#include "hstream/src/libs/detection/DetectorFixtureReport.h"
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 GST_DEBUG_CATEGORY(NVDS_APP);
 
@@ -76,7 +79,8 @@ std::string Error(GstElement* pipeline) {
 } // namespace
 int main(int argc, char** argv) {
   if (argc != 7 && argc != 8) {
-    std::cerr << "Usage: tiled_inference_fixture INFER_YAML IMAGE TILED_0_OR_1 OVERLAP MERGE_IOU RUNS [BOXES_TSV]\n";
+    std::cerr
+        << "Usage: tiled_inference_fixture INFER_YAML IMAGE_OR_PNG_DIR TILED_0_OR_1 OVERLAP MERGE_IOU RUNS [BOXES_TSV]\n";
     return 2;
   }
   gst_init(&argc, &argv);
@@ -93,11 +97,27 @@ int main(int argc, char** argv) {
       report.open(argv[7]);
       report << std::setprecision(std::numeric_limits<float>::max_digits10);
     }
+    std::vector<std::filesystem::path> images;
+    const bool corpus = std::filesystem::is_directory(argv[2]);
+    if (corpus) {
+      Check(report.is_open() && runs == 1, "A PNG corpus requires one pass and an output report");
+      for (const auto& item : std::filesystem::directory_iterator(argv[2]))
+        if (item.path().extension() == ".png")
+          images.push_back(item.path());
+      std::sort(images.begin(), images.end());
+      Check(!images.empty() && images.size() <= std::numeric_limits<int>::max(), "Invalid PNG corpus size");
+    } else {
+      images.emplace_back(argv[2]);
+    }
     std::string digest;
-    auto bgr = report.is_open() ? hm::detection::ReadDetectorFixtureImage(argv[2], digest) : cv::imread(argv[2]);
-    Check(!bgr.empty(), "Cannot read fixture image");
-    cv::Mat rgba;
-    cv::cvtColor(bgr, rgba, cv::COLOR_BGR2RGBA);
+    const auto decode = [&](const std::filesystem::path& path) {
+      auto bgr = report.is_open() ? hm::detection::ReadDetectorFixtureImage(path, digest) : cv::imread(path.string());
+      Check(!bgr.empty(), "Cannot read " + path.string());
+      cv::Mat rgba;
+      cv::cvtColor(bgr, rgba, cv::COLOR_BGR2RGBA);
+      return rgba;
+    };
+    auto rgba = decode(images.front());
     Owner owner;
     NvBufSurfaceCreateParams allocation{};
     allocation.width = rgba.cols;
@@ -108,11 +128,7 @@ int main(int argc, char** argv) {
     Check(NvBufSurfaceCreate(&owner.surface, 1, &allocation) == 0, "GPU surface allocation failed");
     owner.surface->numFilled = 1;
     auto& pixels = owner.surface->surfaceList[0];
-    Check(
-        cudaMemcpy2D(
-            pixels.dataPtr, pixels.pitch, rgba.data, rgba.step, rgba.cols * 4, rgba.rows, cudaMemcpyHostToDevice) ==
-            cudaSuccess,
-        "Fixture upload failed");
+
     owner.pipeline = gst_pipeline_new(nullptr);
     YAML::Node node;
     node["enable"] = 1;
@@ -124,6 +140,29 @@ int main(int argc, char** argv) {
     node["tiled-inference"]["overlap"] = std::stod(argv[4]);
     node["tiled-inference"]["merge-iou"] = std::stof(argv[5]);
     Check(parse_gie_yaml(&owner.config, "primary-gie", node, "."), "Cannot parse primary GIE settings");
+    if (report.is_open()) {
+      const auto config = YAML::LoadFile(argv[1]);
+      const auto property = config["property"];
+      const auto native_path = [&](const char* key) {
+        const std::filesystem::path path(property[key].as<std::string>());
+        Check(path.is_absolute(), std::string("Use an absolute native path for ") + key);
+        return path;
+      };
+      const auto engine = native_path("model-engine-file");
+      Check(
+          !std::filesystem::exists(std::filesystem::symlink_status(engine)),
+          "Use a fresh TensorRT engine path so the reference is built from the reported ONNX");
+      hm::detection::WriteDetectorFixtureRun(
+          report,
+          "tensorrt",
+          config,
+          native_path("onnx-file"),
+          property["labelfile-path"] ? native_path("labelfile-path") : std::filesystem::path{},
+          owner.config.interval,
+          owner.config.tiled_inference,
+          owner.config.tile_overlap,
+          owner.config.tile_merge_iou);
+    }
     Check(create_primary_gie_bin(&owner.config, &owner.gie), "Cannot create primary GIE bin");
     auto* source = gst_element_factory_make("appsrc", "source");
     auto* infer = owner.gie.primary_gie;
@@ -155,7 +194,25 @@ int main(int argc, char** argv) {
     Check(gst_element_link_many(source, owner.gie.bin, sink, nullptr), "Cannot link inference fixture");
     if (gst_element_set_state(owner.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
       throw std::runtime_error(Error(owner.pipeline));
-    for (int index = 0; index < runs; ++index) {
+    const int count = corpus ? static_cast<int>(images.size()) : runs;
+    for (int index = 0; index < count; ++index) {
+      if (index && corpus)
+        rgba = decode(images[index]);
+      if (!index || corpus) {
+        Check(
+            static_cast<unsigned>(rgba.cols) == pixels.width && static_cast<unsigned>(rgba.rows) == pixels.height,
+            "Native detector corpus images must share dimensions");
+        Check(
+            cudaMemcpy2D(
+                pixels.dataPtr,
+                pixels.pitch,
+                rgba.data,
+                rgba.step,
+                size_t(rgba.cols) * 4,
+                rgba.rows,
+                cudaMemcpyHostToDevice) == cudaSuccess,
+            "Fixture upload failed");
+      }
       auto* buffer = gst_buffer_new_wrapped_full(
           GST_MEMORY_FLAG_READONLY, owner.surface, sizeof(NvBufSurface), 0, sizeof(NvBufSurface), nullptr, nullptr);
       GST_BUFFER_PTS(buffer) = index * GST_SECOND / 30;

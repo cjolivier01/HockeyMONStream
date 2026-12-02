@@ -16,7 +16,9 @@ void Require(bool condition, const char* message) {
   if (!condition)
     throw std::runtime_error(message);
 }
-std::filesystem::path ModelPath(const std::string& text, const std::filesystem::path& directory) {
+} // namespace
+
+std::filesystem::path ResolveDetectorAssetPath(const std::string& text, const std::filesystem::path& directory) {
   Require(!text.empty(), "Detector asset path is empty");
   std::string result;
   size_t index = 0;
@@ -53,6 +55,8 @@ std::filesystem::path ModelPath(const std::string& text, const std::filesystem::
   return std::filesystem::weakly_canonical(
       std::filesystem::absolute(path.is_absolute() ? path : directory / path).lexically_normal());
 }
+
+namespace {
 absl::StatusOr<ProgramDetectorSettings> PrepareDetector(
     const std::filesystem::path& inference_file,
     const YAML::Node& inference,
@@ -121,7 +125,7 @@ absl::StatusOr<ProgramDetectorSettings> PrepareDetector(
     Require((aspect == 0 || aspect == 1) && (padding == 0 || padding == 1), "Invalid detector padding flags");
     const auto origin = std::filesystem::weakly_canonical(std::filesystem::absolute(inference_file));
     ProgramDetectorSettings result{
-        ModelPath(property["onnx-file"].as<std::string>(), origin.parent_path()),
+        ResolveDetectorAssetPath(property["onnx-file"].as<std::string>(), origin.parent_path()),
         {},
         0,
         0,
@@ -146,7 +150,7 @@ absl::StatusOr<ProgramDetectorSettings> PrepareDetector(
       return declarations.status();
     std::filesystem::path labels;
     if (streaming && property["labelfile-path"] && !property["labelfile-path"].IsNull())
-      labels = ModelPath(property["labelfile-path"].as<std::string>(), origin.parent_path());
+      labels = ResolveDetectorAssetPath(property["labelfile-path"].as<std::string>(), origin.parent_path());
     for (const auto& asset : *declarations) {
       const auto target = std::filesystem::absolute(asset.target).lexically_normal();
       if (target == result.onnx || target == labels) {

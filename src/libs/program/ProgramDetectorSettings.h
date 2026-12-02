@@ -11,6 +11,9 @@
 #include "yaml-cpp/yaml.h"
 
 namespace hm::program {
+// Resolve a model or label path exactly as detector startup does.
+std::filesystem::path ResolveDetectorAssetPath(const std::string& text, const std::filesystem::path& directory);
+
 struct ProgramDetectorSettings {
   std::filesystem::path onnx;
   std::string input_name;

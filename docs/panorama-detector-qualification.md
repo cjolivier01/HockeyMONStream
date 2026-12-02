@@ -42,38 +42,56 @@ the 1984×736 YOLOv8 ONNX and class labels, requests FP16 and sets the
 confidence threshold to 0.25. On NVIDIA, build
 `//src/apps/apps-common:tiled_inference_fixture` and
 `//src/libs/nvdsinfer_custom_impl_Yolo:nvdsinfer_custom_impl_Yolo`.
-Make a private DeepStream YAML from the `property` and `class-attrs-all`
-maps. Resolve `onnx-file`, `labelfile-path` and `custom-lib-path` to absolute
-paths, verify the model and label digests in the original YAML, and use a
-fresh local `model-engine-file` for each batch size. Set `batch-size` to one
-for full-frame mode and two for tiled mode. Expose the installed DeepStream
+Set `parser_so` to the built parser's absolute path. On the NVIDIA host,
+create a fresh directory for each mode and write a private DeepStream YAML
+with absolute asset paths. The fixture checks that the selected engine path
+is vacant before it builds from the identified ONNX. Expose the DeepStream
 plugins and libraries as for the NVIDIA CLI.
+
+```sh
+# Set mode to 0 for full frame or 1 for two tiles. Use that value on both hosts.
+run_dir=$(mktemp -d)
+native_yaml="$run_dir/infer.yaml"
+native_report="$run_dir/native.tsv"
+python3 - "$native_yaml" "$parser_so" "$mode" <<'PYCONFIG'
+import os, sys
+from pathlib import Path
+import yaml
+
+path, parser, mode = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
+config = yaml.safe_load(Path("configs/config_infer_yolov8_hockey_fp16.yaml").read_text())
+prop = config["property"]
+for key in ("onnx-file", "labelfile-path"):
+    prop[key] = str(Path(os.path.expandvars(prop[key])).resolve(strict=True))
+prop["custom-lib-path"] = str(parser.resolve(strict=True))
+prop["model-engine-file"] = str(path.resolve().with_suffix(".engine"))
+prop["batch-size"] = 2 if mode else 1
+path.write_text(yaml.safe_dump({"property": prop, "class-attrs-all": config["class-attrs-all"]}))
+PYCONFIG
+"$native_bin/tiled_inference_fixture" "$native_yaml" "$frames" "$mode" \
+  0.2 0.5 1 "$native_report"
+```
 
 On AMD, build `//src/gst-plugins/gst-hminfer:panorama_infer_fixture` with
 `--config=opt --config=rocm` and use the same MIGraphX runtime as the CLI.
-Each driver hashes the encoded bytes it passes to OpenCV. It uploads each
-decoded still to the device and writes only the resulting object metadata to
-the comparison report. Use separate reports for `mode=0` and `mode=1`.
-The two-tile case uses 0.2 overlap and 0.5 merge IoU.
+Copy the native TSV to the comparing host and run the same mode. Each
+fixture sorts the corpus by filename, hashes the bytes it decodes, and
+uploads each still to the GPU once.
 
 ```sh
-# NVIDIA, with the batch-specific native_yaml and an empty reports directory.
-for frame in "$frames"/*.png; do
-  name=$(basename "$frame" .png)
-  "$native_bin/tiled_inference_fixture" "$native_yaml" "$frame" "$mode" \
-    0.2 0.5 1 "$reports/$name.tsv" || exit 1
-done
-
-# AMD, then compare with the reports copied from NVIDIA.
 "$amd_bin/panorama_infer_fixture" configs/config_infer_yolov8_hockey_fp16.yaml \
   "$frames" "$amd_report" "$mode" 0.2 0.5 1073741824
-python3 scripts/compare_panorama_detections.py "$reports" "$amd_report" \
-  configs/config_infer_yolov8_hockey_fp16.yaml
+python3 scripts/compare_panorama_detections.py "$native_report" "$amd_report" \
+  configs/config_infer_yolov8_hockey_fp16.yaml --mode "$mode"
 ```
 
-The comparator requires each report to name the SHA-256 of its pinned input
-and account for every frame and object. It returns a failing exit status
-when the [detector acceptance limits](gpu-backend-parity-design.md#equivalence-and-validation)
+The comparator checks the actual model and label SHA-256 against the pins
+in the inference YAML, then checks the backend, FP16 selection, inference
+interval, parser confidence, NMS threshold and top-k. It requires the
+selected full-frame or two-tile mode on both sides. The two-tile reference
+uses 0.2 overlap and 0.5 merge IoU. Both reports must account for every
+pinned frame digest and object. The comparator exits unsuccessfully when
+the [detector acceptance limits](gpu-backend-parity-design.md#equivalence-and-validation)
 are missed. Confidence and geometry come directly from SDK metadata before tracking.
 
 ## December 2 comparison

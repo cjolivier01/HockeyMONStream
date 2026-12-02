@@ -5,16 +5,59 @@ import argparse
 import json
 import math
 import re
+import struct
+from dataclasses import dataclass
 from pathlib import Path
 
 
 from compare_detection_accuracy import Detection, match_frame
 
 
-def read_report(path, frames):
+@dataclass(frozen=True)
+class DetectorRun:
+    backend: str
+    model: str
+    labels: str
+    precision: int
+    interval: int
+    confidence: float
+    nms_iou: float
+    topk: int
+    mode: int
+    overlap: float | None
+    merge_iou: float | None
+
+
+def expected_run(config, mode, backend):
+    def digest(prop):
+        pins = [entry["sha256"] for entry in config["pretrained-assets"] if entry.get("property") == prop]
+        if len(pins) != 1 or not re.fullmatch(r"[a-f0-9]{64}", pins[0]):
+            raise ValueError(f"Need exactly one SHA-256 pin for {prop}")
+        return pins[0]
+
+    def f32(value):
+        return struct.unpack("f", struct.pack("f", value))[0]
+
+    prop, attrs = config["property"], config["class-attrs-all"]
+    if prop["network-mode"] != 2 or prop["interval"] != 0 or mode not in (0, 1):
+        raise ValueError("This reference requires FP16 primary detection on every frame and an explicit tile mode")
+    return DetectorRun(backend, digest("onnx-file"), digest("labelfile-path"), prop["network-mode"], prop["interval"],
+                       f32(attrs["pre-cluster-threshold"]), f32(attrs["nms-iou-threshold"]), attrs["topk"], mode,
+                       0.2 if mode else None, 0.5 if mode else None)
+
+
+def read_report(path, frames, expected):
     rows = {}
     expected_counts = {}
-    for line in path.read_text().splitlines():
+    lines = iter(path.read_text().splitlines())
+    header = next(lines, "").split("\t")
+    if len(header) != 12 or header[0] != "run-v1":
+        raise ValueError(f"{path}: missing detector run provenance")
+    run = DetectorRun(*header[1:4], int(header[4]), int(header[5]), float(header[6]), float(header[7]),
+                      int(header[8]), int(header[9]), *(None if x == "-" else float(x) for x in header[10:]))
+    if run != expected:
+        raise ValueError(f"{path}: expected {expected}, observed {run}")
+    for line in lines:
         fields = line.split("\t")
         if len(fields) == 4 and fields[0] == "frame":
             frame, count = map(int, fields[1:3])
@@ -63,23 +106,24 @@ def main():
     import yaml
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("nvidia_reports", type=Path, help="one TSV per image, named with its PNG stem")
+    parser.add_argument("nvidia_report", type=Path, help="tiled_inference_fixture TSV in sorted PNG order")
     parser.add_argument("amd_report", type=Path, help="panorama_infer_fixture TSV in sorted PNG order")
     parser.add_argument("inference_yaml", type=Path)
+    parser.add_argument("--mode", type=int, choices=(0, 1), required=True,
+                        help="expected qualification mode (0 = full frame, 1 = two tiles at 0.2 overlap and 0.5 merge IoU)")
     args = parser.parse_args()
     config = yaml.safe_load(args.inference_yaml.read_text())
-    if config["property"]["network-mode"] != 2 or config["property"]["interval"] != 0:
-        parser.error("this reference requires FP16 primary detection on every frame")
     manifest = Path(__file__).with_name("reference_detector_frames.sha256")
     entries = [line.split("  ") for line in manifest.read_text().splitlines()]
     names = [name for digest, name in entries]
     if len(names) != 32 or names != sorted(set(names)) or any(not re.fullmatch(r"[a-f0-9]{64}", digest)
                                                               for digest, _ in entries):
         raise ValueError("Expected 32 unique sorted pinned images with SHA-256 digests")
-    reference = {i: read_report(args.nvidia_reports / (Path(name).stem + ".tsv"), {0: digest})[0]
-                 for i, (digest, name) in enumerate(entries)}
-    candidate = read_report(args.amd_report, {i: digest for i, (digest, _) in enumerate(entries)})
-    summary = compare(reference, candidate, float(config["class-attrs-all"]["pre-cluster-threshold"]))
+    frames = {i: digest for i, (digest, _) in enumerate(entries)}
+    native = expected_run(config, args.mode, "tensorrt")
+    reference = read_report(args.nvidia_report, frames, native)
+    candidate = read_report(args.amd_report, frames, expected_run(config, args.mode, "migraphx"))
+    summary = compare(reference, candidate, native.confidence)
     print(json.dumps(summary, indent=2))
     return 0 if summary["passed"] else 1
 

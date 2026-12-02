@@ -5,9 +5,9 @@ package(default_visibility = ["//visibility:public"])
 
 cc_library(
     name = "detector_fixture_image",
-    hdrs = ["DetectorFixtureImage.h"],
+    hdrs = ["DetectorFixtureImage.h", "DetectorFixtureReport.h"],
     include_prefix = "hstream/src/libs/detection",
-    deps = ["@gstreamer", "@opencv_linux//:opencv"],
+    deps = ["//src/libs/assets:asset_manager", "@gstreamer", "@opencv_linux//:opencv", "@yaml-cpp"],
 )
 
 cc_library(

@@ -8,6 +8,8 @@
 #include <nvbufsurface.h>
 #include <opencv2/imgproc.hpp>
 #include "hstream/src/libs/detection/DetectorFixtureImage.h"
+#include "hstream/src/libs/detection/DetectorFixtureReport.h"
+#include "hstream/src/libs/program/ProgramDetectorSettings.h"
 
 #include <algorithm>
 #include <fstream>
@@ -81,6 +83,22 @@ int Run(char** args, unsigned restart) {
   report.exceptions(std::ios::failbit | std::ios::badbit);
   report.open(args[3]);
   report << std::setprecision(std::numeric_limits<float>::max_digits10);
+  const auto config_dir = std::filesystem::canonical(args[1]).parent_path();
+  const auto property = config["property"];
+  const auto asset = [&](const char* key) {
+    return hm::program::ResolveDetectorAssetPath(property[key].as<std::string>(), config_dir);
+  };
+  hm::detection::WriteDetectorFixtureRun(
+      report,
+      "migraphx",
+      config,
+      asset("onnx-file"),
+      property["labelfile-path"] && !property["labelfile-path"].IsNull() ? asset("labelfile-path")
+                                                                         : std::filesystem::path{},
+      interval,
+      bool(tiling),
+      tiling ? tiling->overlap : 0,
+      tiling ? tiling->merge_iou : 0);
   const auto copies = hm_dsbase_descriptor_copies();
   for (size_t index = 0; index < frames.size(); ++index) {
     if (restart && index == restart) {

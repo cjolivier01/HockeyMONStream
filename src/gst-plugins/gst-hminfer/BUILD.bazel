@@ -25,6 +25,7 @@ cc_binary(
     target_compatible_with = AMD_ONLY,
     deps = [
         ":hminfer",
+        "//src/libs/program:detector_settings",
         "//src/libs/detection:detector_fixture_image",
         "//src/libs/common:detection_snapshot_meta",
         "//src/libs/dsbase:deepstream",
