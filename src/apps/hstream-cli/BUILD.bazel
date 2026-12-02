@@ -726,16 +726,14 @@ cc_test(
 
 cc_test(
     name = "player_frame_scan_mask_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayerFrameScanMask.h", "PlayerFrameScanMaskTest.cpp"],
-    deps = cuda_dependencies("player_frame_scan_mask_test", [
+    deps = [
         "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
-        "//src/libs/stitching",
+        "//src/gst-plugins/gst-videoprep/playtracker:playtracker_payload",
+        "//src/libs/stitching:stitched_output_generation_meta",
         "@com_google_absl//absl/status:status",
-        "@deepstream//:deepstream_lib",
         "@gstreamer",
-    ], testonly = True),
+    ],
 )
 
 cc_test(

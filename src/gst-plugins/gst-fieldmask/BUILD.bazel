@@ -50,14 +50,16 @@ gst_cc_plugin(
 
 cc_library(
     name = "fieldmask_payload",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     hdrs = ["fieldmask_payload.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = [
-        "//src/libs/common:utils",
-    ],
+    deps = select({
+        "//:use_hip": [
+            "//src/libs/common:application_payload",
+            "@opencv_linux//:opencv",
+        ],
+        "//conditions:default": ["//src/libs/common:utils"],
+    }),
 )
 
 cc_test(

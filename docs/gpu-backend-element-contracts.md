@@ -143,7 +143,10 @@ Application payloads:
   portable application-payload library compiles the same source on both.
   `//src/libs/common:application_payload_test` attaches an application
   payload, copies it to another batch and checks the independent lifetimes.
-  Porting the field-mask and play-tracker consumers is separate work.
+  `//src/apps/hstream-cli:player_frame_scan_mask_test` runs the real scan
+  mask validator on both libraries. It copies field-mask, stitched generation
+  and play-tracker arena payloads between batches and releases the source.
+  The field-mask and play-tracker plugin shells remain separate work.
 - Shared: the stitched-output-generation payload is its own metadata type with
   a heap copy (`StitchedOutputGenerationPayload.h:46-66`).
 
