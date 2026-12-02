@@ -11,8 +11,10 @@
 
 #ifdef HSTREAM_USE_HIP
 #include <memory>
+#include <optional>
 
 #include "hstream/src/libs/gpu/Runtime.h"
+#include "hstream/src/libs/gpu/vaapi/VaDecodeConversion.h"
 #else
 #include <cuda_runtime_api.h>
 #endif
@@ -65,6 +67,10 @@ class DsxVideoConvertBackend {
       const DsxBackendOptions& options,
       gchar** error_message);
 
+#ifdef HSTREAM_USE_HIP
+  void configure_decode(const hm::gpu::VaDecodeConversion& decode);
+#endif
+
   bool transform(
       GstBuffer* input,
       GstBuffer* output,
@@ -74,6 +80,7 @@ class DsxVideoConvertBackend {
 
  private:
 #ifdef HSTREAM_USE_HIP
+  std::optional<hm::gpu::VaDecodeConversion> decode_;
   std::unique_ptr<NvBufSurfTransformRect[]> source_rects_;
   std::unique_ptr<NvBufSurfTransformRect[]> destination_rects_;
 #else

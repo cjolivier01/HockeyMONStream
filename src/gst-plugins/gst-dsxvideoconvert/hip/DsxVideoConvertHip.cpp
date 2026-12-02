@@ -1,9 +1,13 @@
 #include "../gstdsxvideoconvert.h"
 
+#include <gst/video/gstvideoaffinetransformationmeta.h>
+
 #include <algorithm>
+#include <iterator>
 #include <new>
 
 #include "hstream/src/libs/common/GstVideoColorValidation.h"
+#include "hstream/src/libs/common/PackedFrameColor.h"
 
 namespace {
 bool fail(gchar** message, const char* detail) {
@@ -34,6 +38,17 @@ class Descriptor {
   GstMapInfo map_ = GST_MAP_INFO_INIT;
   bool mapped_ = false;
 };
+
+bool identity_affine(GstBuffer* input) {
+  static constexpr float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  gpointer state = nullptr;
+  while (auto* meta = gst_buffer_iterate_meta_filtered(input, &state, GST_VIDEO_AFFINE_TRANSFORMATION_META_API_TYPE)) {
+    const auto* affine = reinterpret_cast<const GstVideoAffineTransformationMeta*>(meta);
+    if (!std::equal(std::begin(identity), std::end(identity), affine->matrix))
+      return false;
+  }
+  return true;
+}
 
 bool on_device(const NvBufSurface* surface, guint gpu_id) {
   return surface && surface->surfaceList && surface->gpuId == gpu_id && surface->memType == NVBUF_MEM_CUDA_DEVICE;
@@ -120,6 +135,7 @@ bool DsxVideoConvertBackend::configure(
     guint batch_size,
     const DsxBackendOptions& options,
     gchar** error_message) {
+  decode_.reset();
   const auto format = GST_VIDEO_INFO_FORMAT(&input);
   if (!input_nvmm || !output_nvmm || format != GST_VIDEO_INFO_FORMAT(&output) ||
       (format != GST_VIDEO_FORMAT_RGBA && format != GST_VIDEO_FORMAT_RGB10A2_LE))
@@ -142,15 +158,32 @@ bool DsxVideoConvertBackend::configure(
   return true;
 }
 
+void DsxVideoConvertBackend::configure_decode(const hm::gpu::VaDecodeConversion& decode) {
+  decode_ = decode;
+}
+
 bool DsxVideoConvertBackend::transform(
     GstBuffer* input,
     GstBuffer* output,
     const DsxCropRect& source_crop,
     const DsxCropRect& destination_crop,
     gchar** error_message) {
-  Descriptor input_map(input, GST_MAP_READ), output_map(output, GST_MAP_READWRITE);
-  auto* in = input_map.get();
+  Descriptor output_map(output, GST_MAP_READWRITE);
   auto* out = output_map.get();
+  if (decode_) {
+    if (!identity_affine(input))
+      return fail(error_message, "VA decode mode requires an identity camera transform");
+    if (!out || source_crop.enabled() || destination_crop.enabled() || hipSetDevice(gpu_id_) != hipSuccess)
+      return fail(error_message, "invalid VA decode crop, output or device");
+    const auto status = decode_->Convert(input, *out, stream_);
+    if (!status.ok())
+      return fail(error_message, status.ToString().c_str());
+    if (!hm::set_packed_frame_color(output, decode_->rgb_colorimetry()))
+      return fail(error_message, "cannot attach negotiated colorimetry to the decoded frame");
+    return true;
+  }
+  Descriptor input_map(input, GST_MAP_READ);
+  auto* in = input_map.get();
   if (!on_device(in, gpu_id_) || !on_device(out, gpu_id_) || !in->numFilled || in->numFilled > in->batchSize ||
       in->numFilled > batch_size_ || in->numFilled > out->batchSize)
     return fail(error_message, "invalid HIP surface descriptor or filled count");

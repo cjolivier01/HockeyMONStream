@@ -240,11 +240,17 @@ cc_library(
 )
 
 cc_library(
+    name = "va_camera_orientation",
+    hdrs = ["VaCameraOrientation.h"],
+    include_prefix = "hstream/src/libs/gpu/vaapi",
+)
+
+cc_library(
     name = "va_camera_source_input",
     tags = ["amd-only"],
     srcs = ["VaCameraSourceInput.cpp"],
     hdrs = ["VaCameraSourceInput.h"],
     include_prefix = "hstream/src/libs/gpu/vaapi",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_video_reader", "//src/libs/common:decoded_frame_sequence_meta"],
+    deps = [":va_camera_orientation", ":va_video_reader", "//src/libs/common:decoded_frame_sequence_meta"],
 )

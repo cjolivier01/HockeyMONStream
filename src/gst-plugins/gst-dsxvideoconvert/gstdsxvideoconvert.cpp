@@ -84,7 +84,7 @@ enum {
 };
 
 static GstStaticPadTemplate sink_template =
-    GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS, GST_STATIC_CAPS(DSX_CAPS));
+    GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS, GST_STATIC_CAPS(DSX_SINK_CAPS));
 static GstStaticPadTemplate source_template =
     GST_STATIC_PAD_TEMPLATE("src", GST_PAD_SRC, GST_PAD_ALWAYS, GST_STATIC_CAPS(DSX_CAPS));
 
@@ -975,7 +975,7 @@ static gboolean gst_dsx_video_convert_transform_size(
 }
 
 static gboolean gst_dsx_video_convert_transform_meta(GstBaseTransform*, GstBuffer*, GstMeta* meta, GstBuffer*) {
-  return meta->info->api == NVDS_META_API_TYPE ||
+  return meta->info->api == NVDS_META_API_TYPE || DSX_COLOR_META(meta) ||
       meta->info->api == g_type_from_name("GstHmDecodedFrameSequenceMetaAPI");
 }
 
@@ -1279,6 +1279,20 @@ static void gst_dsx_video_convert_class_init(GstDsxVideoConvertClass* klass) {
   transform_class->transform_meta = gst_dsx_video_convert_transform_meta;
   transform_class->prepare_output_buffer = gst_dsx_video_convert_prepare_output_buffer;
   transform_class->transform = gst_dsx_video_convert_transform;
+#ifdef HSTREAM_USE_HIP
+  transform_class->transform_caps = [](GstBaseTransform* transform, GstPadDirection dir, GstCaps* caps, GstCaps* filter) {
+    return dsx_hip_transform_caps(GST_DSX_VIDEO_CONVERT(transform), dir, caps, filter, add_output_caps_fields);
+  };
+  transform_class->fixate_caps = [](GstBaseTransform* transform, GstPadDirection dir, GstCaps* caps, GstCaps* other) {
+    if (dsx_is_dma_caps(caps) || dsx_is_dma_caps(other))
+      return gst_caps_fixate(other);
+    return gst_dsx_video_convert_fixate_caps(transform, dir, caps, other);
+  };
+  transform_class->set_caps = [](GstBaseTransform* transform, GstCaps* input, GstCaps* output) {
+    return dsx_is_dma_caps(input) ? dsx_set_decode_caps(GST_DSX_VIDEO_CONVERT(transform), input, output)
+                                  : gst_dsx_video_convert_set_caps(transform, input, output);
+  };
+#endif
 }
 
 static void gst_dsx_video_convert_init(GstDsxVideoConvert* self) {

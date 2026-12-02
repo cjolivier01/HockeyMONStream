@@ -773,7 +773,18 @@ bazelisk run --config=opt --config=rocm \
 bazelisk test --config=opt --config=rocm //src/apps/apps-common:hstream_mux_metadata_test
 ```
 
-The HIP build of `dsxvideoconvert` accepts pitch-linear device batches in
+The HIP build of `dsxvideoconvert` takes one progressive, linear VA DMA-BUF
+per decoder buffer. Fixed NV12 input produces RGBA and P010 produces RGB10A2
+at the original dimensions. RGB caps retain the negotiated transfer and
+primaries, with full range and an RGB matrix. Unknown YUV colorimetry or
+chroma siting fails negotiation. The element finishes its HIP stream and
+releases the VA input before downstream receives the pooled output. Each
+packed frame carries its negotiated RGB transfer and primaries in copyable
+metadata, including across resolution and bit-depth changes and subsequent
+packed resampling. Decode mode currently rejects a nonidentity source affine
+transform; each accepted frame is in its negotiated display orientation.
+
+The same element also accepts pitch-linear device batches in
 RGBA or RGB10A2. It scales within the negotiated format, crops and clears
 the pixels outside a destination crop. Nearest, GPU default and bilinear
 are implemented. The caller supplies the output pool bound and full-range
@@ -785,9 +796,13 @@ needs the caps to recover the complete colorimetry.
 `//src/gst-plugins/gst-dsxvideoconvert/hip:packed_resample_test` loads the
 selected backend's actual module and checks both depths, partial batches,
 metadata, pixels outside the crop and color tags. It also runs under
-`make test-amd-video`. The ROCm CLI still uses its existing pipeline. Decode,
-orientation, changing format and heterogeneous batch sizes/geometries are
-outside the current graph-mode converter.
+`make test-amd-video`. `//src/gst-plugins/gst-dsxvideoconvert/hip:decode_element_test` follows a
+retained old output across a size and depth change. It also negotiates an
+independently sized P010 camera after the real lossless mux has published
+caps from the first NV12 camera and verifies both packed surface entries.
+The test exercises all three VA import modes. The ROCm CLI still selects
+its existing graph. Per-buffer orientation and in-graph format changes
+remain open.
 
 The batching test feeds raw frames through a test-only element,
 `TestSurfaceUploadHip.cpp`, where the NVIDIA run uses `nvvideoconvert`: AMD has

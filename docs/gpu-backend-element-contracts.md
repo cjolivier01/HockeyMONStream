@@ -1077,6 +1077,12 @@ keeps explicit, full-range RGB colorimetry in caps. The packed-resample test
 loads the real element, checks the SDK-backed path on NVIDIA and the HIP path
 on AMD, and includes the SDK's packed-byte bilinear boundary behavior.
 
+The decoder mode derives a single packed format and geometry from negotiated
+VA input. A real two-input mux test establishes camera zero in 8-bit, then
+adds a differently sized 10-bit camera and inspects both batch entries.
+Another case holds the old output through a resolution and depth change and
+checks that each frame retains its own negotiated RGB color metadata.
+
 The branch handoff sink passes the original buffer to one reader from
 `render`. Its test runs a pool of one through pause/resume, flush, EOS and
 READY, including mux-counter timestamps outside the camera segment. The
@@ -1089,10 +1095,6 @@ Milestone 4, still owed:
   input caps, and section 7 sends consumers to the surface's enumerator after
   the mux has dropped colorimetry from its caps. Those two are replaced by one
   rule here, with its case on an input that is not BT.709.
-- The converter fixes its output caps from its input caps and does not ask the
-  mux. The mux answers a caps query from its template before it has caps, and
-  from its current caps, `batch-size` included, afterwards. The case is the
-  second pad to negotiate, in 10-bit, with a size different from the first.
 - The converter's output size is negotiated with caps and its orientation
   comes with each buffer. A chapter that changes orientation changes the
   output size; the case is in section 5 and the mechanism is owed here.

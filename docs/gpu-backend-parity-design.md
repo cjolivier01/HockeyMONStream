@@ -10,9 +10,10 @@ kernels and the NPP equivalents are written, and `common:status`,
 else of the SDK build for both backends. `gst_cc_plugin` has an opt-in portable
 mode, exercised by a loadable test plugin. The cases that
 `docs/gpu-backend-element-contracts.md` carries into milestone 3 remain owed.
-Milestone 4 includes the VA import facility and a loadable in-graph converter
-for same-format packed RGBA and RGB10A2 device batches. Its decode-mode
-element and wiring into the shared graph are still proposed.
+Milestone 4 includes the VA import facility and a loadable converter with two
+modes. The decoder mode imports linear NV12/P010 into packed HIP RGB at native
+depth. The in-graph mode resamples same-format RGBA and RGB10A2 device batches.
+Wiring the shared graph and per-buffer orientation remain proposed.
 `docs/amd-gpu.md` describes what the ROCm build does today.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
