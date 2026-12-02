@@ -6,6 +6,15 @@
 #include "hstream/src/libs/gpu/vaapi/YuvDecodeColor.h"
 
 namespace hm::gpu {
+namespace {
+// Numeric colorimetry strings can contain values outside GStreamer's enums.
+bool KnownColorValue(GType type, int value) {
+  auto* values = G_ENUM_CLASS(g_type_class_ref(type));
+  const bool known = value != 0 && g_enum_get_value(values, value) != nullptr;
+  g_type_class_unref(values);
+  return known;
+}
+} // namespace
 
 absl::StatusOr<VaDecodeConversion> VaDecodeConversion::FromCaps(const GstCaps* caps) {
   if (!caps || !gst_caps_is_fixed(caps) || !gst_caps_features_contains(gst_caps_get_features(caps, 0), "memory:DMABuf"))
@@ -31,8 +40,8 @@ absl::StatusOr<VaDecodeConversion> VaDecodeConversion::FromCaps(const GstCaps* c
   GstVideoColorimetry color{};
   const char* color_name = gst_structure_get_string(fields, "colorimetry");
   if (!color_name || !gst_video_colorimetry_from_string(&color, color_name) ||
-      color.matrix == GST_VIDEO_COLOR_MATRIX_RGB || color.primaries == GST_VIDEO_COLOR_PRIMARIES_UNKNOWN ||
-      color.transfer == GST_VIDEO_TRANSFER_UNKNOWN)
+      color.matrix == GST_VIDEO_COLOR_MATRIX_RGB || !KnownColorValue(GST_TYPE_VIDEO_COLOR_PRIMARIES, color.primaries) ||
+      !KnownColorValue(GST_TYPE_VIDEO_TRANSFER_FUNCTION, color.transfer))
     return absl::InvalidArgumentError("VA conversion needs explicit YUV colorimetry");
   const auto color_status = SetYuvDecodeColor(result.image_, color);
   if (!color_status.ok())

@@ -67,7 +67,7 @@ void Fill(GstBuffer* input, hipStream_t stream) {
   Check((*frame)->Complete().ok(), "complete writes to the VA input");
 }
 
-void RejectCaps(GstCaps* caps) {
+void CheckCaps(GstCaps* caps) {
   for (const char* field : {"colorimetry", "chroma-site"}) {
     auto* changed = gst_caps_copy(caps);
     gst_structure_remove_field(gst_caps_get_structure(changed, 0), field);
@@ -75,6 +75,20 @@ void RejectCaps(GstCaps* caps) {
     gst_caps_unref(changed);
   }
   auto* changed = gst_caps_copy(caps);
+  for (const char* color : {"2:3:99:99", "2:3:-44:4", "2:3:5:99"}) {
+    gst_caps_set_simple(changed, "colorimetry", G_TYPE_STRING, color, nullptr);
+    Check(!VaDecodeConversion::FromCaps(changed).ok(), std::string("reject invalid colorimetry ") + color);
+  }
+  for (const char* color : {"bt2100-pq", "bt2100-hlg"}) {
+    gst_caps_set_simple(changed, "colorimetry", G_TYPE_STRING, color, nullptr);
+    const auto hdr = VaDecodeConversion::FromCaps(changed);
+    const auto transfer =
+        g_str_equal(color, "bt2100-pq") ? GST_VIDEO_TRANSFER_SMPTE2084 : GST_VIDEO_TRANSFER_ARIB_STD_B67;
+    Check(
+        hdr.ok() && hdr->rgb_colorimetry().transfer == transfer &&
+            hdr->rgb_colorimetry().primaries == GST_VIDEO_COLOR_PRIMARIES_BT2020,
+        "retain negotiated HDR color");
+  }
   gst_caps_set_simple(changed, "chroma-site", G_TYPE_STRING, "dv", nullptr);
   Check(!VaDecodeConversion::FromCaps(changed).ok(), "reject alternating DV chroma");
   gst_caps_set_simple(
@@ -98,7 +112,7 @@ void Test(bool ten_in) {
   auto pool = hm::gpu::VaOutputPool::Create(0, info, 1);
   Check(pool.ok(), pool.status().ToString());
   auto* caps = (*pool)->caps();
-  RejectCaps(caps);
+  CheckCaps(caps);
   auto conversion = VaDecodeConversion::FromCaps(caps);
   Check(conversion.ok(), conversion.status().ToString());
   const auto rgb = conversion->rgb_colorimetry();
