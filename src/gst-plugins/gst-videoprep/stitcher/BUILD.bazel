@@ -1,6 +1,6 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("//bazel:gpu_library.bzl", "gpu_library")
-load("//bazel:backend.bzl", "NVIDIA_ONLY")
+load("//bazel:backend.bzl", "AMD_ONLY", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-videoprep/stitcher"
 
@@ -34,10 +34,29 @@ cc_library(
     ],
 )
 
+STITCHER_DEPS = [
+    "//src/libs/common:game_storage",
+    ":high_bit_stitch_cuda",
+    ":high_bit_stitch_cuda_h",
+    "//src/gst-plugins/gst-videoprep/algorithm-base:algorithm_worker",
+    "//src/libs/common:force_pipeline_eos",
+    "//src/libs/common:decoded_frame_sequence_meta",
+    "//src/libs/common:stitching_frame_pair_meta",
+    "//src/libs/stitching",
+    "//src/libs/stitching:calibration_frame_exif",
+    "//src/libs/stitching:live_output_epoch",
+    "//src/libs/stitching:player_frame_input_store",
+    "//src/libs/stitching:rink_mask_input_store",
+    "//src/libs/stitching:canvas_constraint_check",
+    "//src/libs/stitching:calibration_matches",
+    "//src/libs/stitching:stitching_reframe",
+    "//src/libs/stitching:player_frame_selection",
+    "@com_google_absl//absl/strings",
+    "@hm-cupano//src/pano:cuda_pano",
+]
+
 cc_library(
     name = "stitcher",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
       "stitcher.cpp",
     ],
@@ -46,26 +65,10 @@ cc_library(
     ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = cuda_dependencies("stitcher", [
-        "//src/libs/common:game_storage",
-        ":high_bit_stitch_cuda",
-        ":high_bit_stitch_cuda_h",
-        "//src/gst-plugins/gst-videoprep/algorithm-base",
-        "//src/libs/common:decoded_frame_sequence_meta",
-        "//src/libs/common:stitching_frame_pair_meta",
-        "//src/libs/stitching",
-        "//src/libs/stitching:calibration_frame_exif",
-        "//src/libs/stitching:live_output_epoch",
-        "//src/libs/stitching:player_frame_input_store",
-        "//src/libs/stitching:rink_mask_input_store",
-        "//src/libs/stitching:canvas_constraint_check",
-        "//src/libs/stitching:calibration_matches",
-        "//src/libs/stitching:stitching_reframe",
-        "//src/libs/stitching:player_frame_selection",
-        "@com_google_absl//absl/strings",
-        "@hm-cupano//src/cuda:cuda_blend_cuda_lib",
-        "@hm-cupano//src/pano:cuda_pano",
-    ]),
+    deps = select({
+        "//:use_hip": STITCHER_DEPS + ["//src/libs/gpu:resample"],
+        "//conditions:default": cuda_dependencies("stitcher", STITCHER_DEPS + ["@hm-cupano//src/cuda:cuda_blend_cuda_lib"]),
+    }),
 )
 
 cc_test(
@@ -135,5 +138,24 @@ cc_test(
         "-lm",
         "-lnvdsbufferpool",
         "-Wl,--wrap=cudaMallocAsync",
+    ],
+)
+
+cc_test(
+    name = "one_pass_stitcher_hip_test",
+    srcs = ["OnePassStitcherTest.cpp"],
+    tags = ["manual", "requires-gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    linkopts = ["-Wl,--export-dynamic-symbol=hipMallocAsync", "-ldl"],
+    deps = [
+        ":stitcher",
+        "//src/gst-plugins/gst-videoprep/algorithm-base:algorithm_worker",
+        "//src/libs/common:decoded_frame_sequence_meta",
+        "//src/libs/stitching",
+        "//src/libs/stitching:player_frame_input_store",
+        "//src/libs/stitching:calibration_matches",
+        "@hm-cupano//src/pano:cuda_pano",
+        "@gstreamer",
+        "@opencv_linux//:opencv",
     ],
 )

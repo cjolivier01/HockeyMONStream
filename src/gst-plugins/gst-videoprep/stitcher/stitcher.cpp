@@ -1,10 +1,9 @@
 #include "hstream/src/gst-plugins/gst-videoprep/stitcher/stitcher.h"
 #include "hstream/src/libs/common/GameStorage.h"
-#include "hstream/src/libs/common/pipeline_utils.h"
+#include "hstream/src/libs/common/ForcePipelineEos.h"
 #include "hstream/src/libs/stitching/CalibrationReferenceFrames.h"
 
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/CudaStreamCompletionFence.h"
-#include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/preputils.h"
 #include "hstream/src/gst-plugins/gst-videoprep/stitcher/cudaHighBitStitch.h"
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
 #include "hstream/src/libs/common/Status.h"
@@ -27,12 +26,18 @@
 // #include "deepstream/sources/includes/nvbufsurface.h"
 #include "nvbufsurface.h"
 
+#ifdef HSTREAM_USE_HIP
+#include "hstream/src/libs/gpu/Resample.h"
+#else
+#include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/preputils.h"
+#include <cuda.h>
 #include <cuda_runtime.h>
+#include <npp.h>
+#endif
 #include <gst/base/gstbasetransform.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
 #include <gstreamer-1.0/gst/gstinfo.h>
-#include <npp.h>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -43,7 +48,6 @@
 #include "nvdsmeta.h"
 
 #include <assert.h>
-#include <cuda.h>
 #include <unistd.h>
 #include <map>
 #include <memory>
@@ -51,7 +55,7 @@
 #include <string>
 #include <vector>
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include "cudaEGL.h"
@@ -1586,7 +1590,7 @@ absl::StatusOr<videoprep::RuntimeOutputSize> StitcherPriv::PrepareRuntimeOutputS
     if (!capture_pair) {
       continue;
     }
-#ifdef __aarch64__
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
     auto incoming_left_egl_surface_mapper = std::make_unique<hm::surface::EglSurfaceMapper>(
         in_surface, selected_left.incoming_surface_index, /*read_only=*/true);
     HM_RETURN_IF_ERROR(to_status(incoming_left_egl_surface_mapper->status()));
@@ -1638,7 +1642,7 @@ absl::StatusOr<videoprep::RuntimeOutputSize> StitcherPriv::PrepareRuntimeOutputS
             required_frame_count));
   }
   std::vector<hm::stitching::StitchingCalibrationFramePair> captured_frame_pairs = captured_calibration_frame_pairs();
-#ifdef __aarch64__
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
   std::vector<std::unique_ptr<hm::surface::EglSurfaceMapper>> egl_surface_mappers;
   (void)egl_surface_mappers;
 #endif
@@ -1941,12 +1945,6 @@ absl::Status StitcherPriv::apply_post_stitch_rotation(
   HM_RETURN_IF_ERROR(ensure_rotation_scratch(surface, width, height));
 
   hm::surface::Surface scratch_surface(&rotation_scratch_params_);
-  NppStreamContext npp_stream_context;
-  std::memset(&npp_stream_context, 0, sizeof(npp_stream_context));
-  npp_stream_context.hStream = cuda_stream_;
-  npp_stream_context.nStreamFlags = 0;
-  npp_stream_context.nCudaDeviceId = m_gpuId;
-
   const double radians = -post_stitch_rotate_degrees * M_PI / 180.0;
   const double cos_angle = std::cos(radians);
   const double sin_angle = std::sin(radians);
@@ -1956,11 +1954,24 @@ absl::Status StitcherPriv::apply_post_stitch_rotation(
       {cos_angle, sin_angle, (1.0 - cos_angle) * cx - sin_angle * cy},
       {-sin_angle, cos_angle, sin_angle * cx + (1.0 - cos_angle) * cy},
   };
+  XCUDA_RETURN_IF_ERROR(
+      cudaMemsetAsync(scratch_surface.dataptr(), 0, scratch_surface.pitch() * scratch_surface.height(), cuda_stream_));
+#ifdef HSTREAM_USE_HIP
+  const auto w = static_cast<int>(width);
+  const auto h = static_cast<int>(height);
+  const gpu::Image input{surface.dataptr(), nullptr, surface.pitch(), 0, w, h, gpu::PixelFormat::kRgba8};
+  const gpu::PackedRgb output{scratch_surface.dataptr(), scratch_surface.pitch(), w, h, gpu::PixelFormat::kRgba8};
+  XCUDA_RETURN_IF_ERROR(gpu::WarpAffineBack(input, coeffs, output, cuda_stream_));
+#else
+  NppStreamContext npp_stream_context;
+  std::memset(&npp_stream_context, 0, sizeof(npp_stream_context));
+  npp_stream_context.hStream = cuda_stream_;
+  npp_stream_context.nStreamFlags = 0;
+  npp_stream_context.nCudaDeviceId = m_gpuId;
+
   const NppiSize image_size{static_cast<int>(width), static_cast<int>(height)};
   const NppiRect roi{0, 0, static_cast<int>(width), static_cast<int>(height)};
 
-  XCUDA_RETURN_IF_ERROR(
-      cudaMemsetAsync(scratch_surface.dataptr(), 0, scratch_surface.pitch() * scratch_surface.height(), cuda_stream_));
   XCUDA_RETURN_IF_ERROR(mapNppStatusToCudaError(nppiWarpAffineBack_8u_C4R_Ctx(
       surface.dataptr<Npp8u*>(),
       image_size,
@@ -1972,6 +1983,7 @@ absl::Status StitcherPriv::apply_post_stitch_rotation(
       coeffs,
       NPPI_INTER_LINEAR,
       npp_stream_context)));
+#endif
   XCUDA_RETURN_IF_ERROR(cudaMemcpy2DAsync(
       surface.dataptr(),
       surface.pitch(),
@@ -2207,7 +2219,7 @@ absl::Status StitcherPriv::GenerateOutput(
 
   HM_RETURN_IF_ERROR(to_status(cudaSetDevice(m_gpuId)));
 
-#ifndef __aarch64__
+#if !defined(__aarch64__) || defined(HSTREAM_USE_HIP)
   videoprep::CudaStreamCompletionFence completion_fence(cuda_stream_);
 #endif
 
@@ -2215,7 +2227,7 @@ absl::Status StitcherPriv::GenerateOutput(
   const size_t batch_size = frame_source_surfaces.size();
   HM_RETURN_IF_ERROR(prepare_stitch_output_surface(out_surface, batch_size));
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
   std::vector<std::unique_ptr<hm::surface::EglSurfaceMapper>> calibration_egl_surface_mappers;
 #endif
   std::vector<hm::stitching::StitchingCalibrationFramePair> batch_calibration_frame_pairs;
@@ -2254,7 +2266,7 @@ absl::Status StitcherPriv::GenerateOutput(
       if (!capture_pair) {
         continue;
       }
-#ifdef __aarch64__
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
       auto incoming_left_egl_surface_mapper = std::make_unique<hm::surface::EglSurfaceMapper>(
           in_surface, frame_info_left.incoming_surface_index, /*read_only=*/true);
       HM_RETURN_IF_ERROR(to_status(incoming_left_egl_surface_mapper->status()));
@@ -2381,7 +2393,7 @@ absl::Status StitcherPriv::GenerateOutput(
         return absl::ResourceExhaustedError("Could not preserve stitched frame-pair metadata");
     }
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
     hm::surface::EglSurfaceMapper incoming_left_elg_surface_mapper(
         in_surface, frame_info_left.incoming_surface_index, /*read_only=*/true);
     HM_RETURN_IF_ERROR(to_status(incoming_left_elg_surface_mapper.status()));
@@ -2927,7 +2939,7 @@ absl::Status StitcherPriv::GenerateOutput(
     reuse_frame_meta->batch_id = static_cast<guint>(out_surface_index);
     reuse_frame_meta->surface_index = 0;
     reuse_frame_meta->source_id = min_source_id;
-#ifdef __aarch64__
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
     HM_RETURN_IF_ERROR(to_status(completion_fence.Synchronize()));
 #endif
   }
@@ -2939,7 +2951,7 @@ absl::Status StitcherPriv::GenerateOutput(
     // batch_meta->frame_meta_pool->max_elements_in_pool /= 2;
     batch_meta->max_frames_in_batch = batch_meta->num_frames_in_batch;
     // assert(batch_meta->max_frames_in_batch); // make sure we didnt do too many times and make it 0
-#ifndef __aarch64__
+#if !defined(__aarch64__) || defined(HSTREAM_USE_HIP)
     HM_RETURN_IF_ERROR(to_status(completion_fence.Synchronize()));
 #endif
   }

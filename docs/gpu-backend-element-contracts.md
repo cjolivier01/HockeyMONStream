@@ -1199,6 +1199,12 @@ Milestone 4, still owed:
 
 Milestone 5:
 
+The shared `StitcherPriv` algorithm builds on HIP. Its existing test now drives
+the HIP worker through an allocation failure after a queued input read and
+checks that pooled inputs stay protected until the stream completes. A padded
+RGBA fixture checks the production post-stitch rotation on CUDA and HIP.
+The saved-calibration graph gate still requires the real plugin and camera bins.
+
 - The camera branches start in a fixed order. Which camera's caps reach the
   mux first decides the mux's own caps, and two `appsrc` threads race for it;
   with a mixed-size pair the stitcher would renegotiate differently from run

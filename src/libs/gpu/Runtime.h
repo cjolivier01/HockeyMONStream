@@ -25,6 +25,7 @@
 #define cudaSuccess hipSuccess
 #define cudaErrorInvalidValue hipErrorInvalidValue
 #define cudaErrorUnknown hipErrorUnknown
+#define cudaErrorLaunchFailure hipErrorLaunchFailure
 #define cudaErrorNotReady hipErrorNotReady
 #define cudaErrorMemoryAllocation hipErrorOutOfMemory
 #define cudaStreamNonBlocking hipStreamNonBlocking
@@ -55,6 +56,7 @@
 #define cudaStreamCreate hipStreamCreate
 #define cudaStreamCreateWithFlags hipStreamCreateWithFlags
 #define cudaStreamSynchronize hipStreamSynchronize
+#define cudaStreamQuery hipStreamQuery
 #define cudaStreamDestroy hipStreamDestroy
 #define cudaStreamWaitEvent hipStreamWaitEvent
 #define cudaLaunchHostFunc hipLaunchHostFunc
