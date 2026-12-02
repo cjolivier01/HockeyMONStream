@@ -96,7 +96,7 @@ cc_library(
     hdrs = ["VaDetectorImage.h"],
     include_prefix = "hstream/src/libs/detection",
     target_compatible_with = AMD_ONLY,
-    deps = [":gpu_headers", "//src/libs/gpu/vaapi:va_hip_frame"],
+    deps = [":gpu_headers", "//src/libs/gpu/vaapi:va_hip_frame", "//src/libs/gpu/vaapi:yuv_decode_color"],
 )
 
 cc_test(

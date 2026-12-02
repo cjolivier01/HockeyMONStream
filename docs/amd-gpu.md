@@ -158,10 +158,15 @@ backend.
 `src/libs/gpu/ColorConvert.*` converts between 4:2:0 and packed RGB on both
 backends: NV12 and P010 to RGBA and RGB10A2, and back. The matrix and range
 come in the descriptors the other kernels take; the chroma siting is given
-for each direction. Nothing calls it yet. It is for the converter the design
-places at the decode position and for the conversion at sinks, and it does
-not resize. `color_convert_test` holds both directions to a reference within
-one code, on either backend.
+for each direction. The AMD decode-position adapter, `VaDecodeConversion`,
+reads the negotiated colorimetry and chroma site from fixed linear DMA-BUF
+caps. It borrows the VA input, runs the conversion on the caller's HIP stream
+and completes the stream before publishing a filled, pitched RGB surface.
+The RGB caps retain the input transfer and primaries. `va_decode_conversion_test`
+checks the adapter with both input and output formats under all VA import modes.
+`color_convert_test` holds both kernel directions to a reference within
+one code on either backend. The AMD CLI's production graph still uses its
+existing decoder and color paths.
 
 `src/libs/gpu/Resample.*` does what NPP's bilinear resize and affine back-warp
 of four 8-bit channels do, for the build that has no NPP: they are the two

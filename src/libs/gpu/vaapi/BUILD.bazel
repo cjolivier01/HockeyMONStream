@@ -150,3 +150,31 @@ cc_test(
     target_compatible_with = AMD_ONLY,
     deps = [":va_video_playlist", ":va_hip_frame", ":va_import_test_modes", "//src/libs/media:test_mp4", "//src/libs/media:stereo_frame_plan"],
 )
+
+cc_library(
+    name = "yuv_decode_color",
+    hdrs = ["YuvDecodeColor.h"],
+    include_prefix = "hstream/src/libs/gpu/vaapi",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = ["//src/libs/gpu:image", "@com_google_absl//absl/status", "@gstreamer"],
+)
+
+cc_library(
+    name = "va_decode_conversion",
+    hdrs = ["VaDecodeConversion.h"],
+    srcs = ["VaDecodeConversion.cpp"],
+    include_prefix = "hstream/src/libs/gpu/vaapi",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_hip_frame", ":yuv_decode_color", "//src/libs/dsbase:deepstream", "//src/libs/gpu:color_convert"],
+)
+
+cc_test(
+    name = "va_decode_conversion_test",
+    srcs = ["VaDecodeConversionTest.cpp"],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "moderate",
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_decode_conversion", ":va_import_test_modes", ":va_output_pool"],
+)

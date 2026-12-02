@@ -1,5 +1,7 @@
 #include "hstream/src/libs/detection/VaDetectorImage.h"
 
+#include "hstream/src/libs/gpu/vaapi/YuvDecodeColor.h"
+
 namespace hm::detection {
 absl::StatusOr<Image> DescribeVaDetectorImage(const gpu::VaHipFrame& frame, const GstVideoInfo& info) {
   if (frame.width() != static_cast<unsigned>(info.width) || frame.height() != static_cast<unsigned>(info.height))
@@ -23,29 +25,9 @@ absl::StatusOr<Image> DescribeVaDetectorImage(const gpu::VaHipFrame& frame, cons
   const auto& uv = frame.plane(1);
   image.plane1 = uv.data;
   image.pitch1 = uv.pitch;
-  double kr, kb;
-  if (!gst_video_color_matrix_get_Kr_Kb(info.colorimetry.matrix, &kr, &kb))
-    return absl::InvalidArgumentError("VA detector requires negotiated YUV color matrix");
-  const double kg = 1 - kr - kb;
-  const float codes = ten_bit ? 1023.f : 255.f;
-  const float factor = ten_bit ? 4.f : 1.f;
-  float chroma_scale;
-  if (info.colorimetry.range == GST_VIDEO_COLOR_RANGE_16_235) {
-    image.y_offset = 16 * factor * 255 / codes;
-    image.uv_offset = 128 * factor * 255 / codes;
-    image.y_scale = codes / (219 * factor);
-    chroma_scale = codes / (224 * factor);
-  } else if (info.colorimetry.range == GST_VIDEO_COLOR_RANGE_0_255) {
-    image.y_offset = 0;
-    image.uv_offset = 128 * factor * 255 / codes;
-    image.y_scale = 1;
-    chroma_scale = 1;
-  } else
-    return absl::InvalidArgumentError("VA detector requires negotiated YUV range");
-  image.r_v = 2 * (1 - kr) * chroma_scale;
-  image.b_u = 2 * (1 - kb) * chroma_scale;
-  image.g_u = -2 * kb * (1 - kb) / kg * chroma_scale;
-  image.g_v = -2 * kr * (1 - kr) / kg * chroma_scale;
+  const auto status = gpu::SetYuvDecodeColor(image, info.colorimetry);
+  if (!status.ok())
+    return status;
   return image;
 }
 } // namespace hm::detection
