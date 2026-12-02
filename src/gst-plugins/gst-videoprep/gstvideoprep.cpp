@@ -1,6 +1,5 @@
 #include "gstvideoprep.h"
 
-#include <cuda_runtime.h>
 #include <glib-2.0/glib.h>
 #include <gst/base/gstbasetransform.h>
 #include <gst/gst.h>
@@ -8,7 +7,6 @@
 #include <gstreamer-1.0/gst/gstbuffer.h>
 #include <gstreamer-1.0/gst/gstinfo.h>
 #include <gstreamer-1.0/gst/gstpad.h>
-#include <npp.h>
 #include <cmath>
 #include <initializer_list>
 #include <iostream>
@@ -28,17 +26,10 @@
 #include "videoprep_property_parser.h"
 
 #include <assert.h>
-#include <cuda.h>
 #include <string.h>
 #include <unistd.h>
 
 #include "absl/strings/str_split.h"
-
-#if defined(__aarch64__)
-#include <EGL/egl.h>
-#include <EGL/eglext.h>
-#include "cudaEGL.h"
-#endif
 
 #define DEFAULT_NUM_VIDEO_PREPPED_SURFACES (4)
 #define DEFAULT_DEWARP_DUMP_FRAMES 0
@@ -193,16 +184,6 @@ static bool gst_videoprep_apply_typed_properties(GstVideoPrep* videoprep);
 //   return ts_str;
 // }
 
-inline bool NPP_CHECK_(gint e, gint iLine, const gchar* szFile) {
-  if (e != NPP_SUCCESS) {
-    std::cout << "Dewarper: NPP API error " << e << " at line " << iLine << " in file " << szFile << std::endl;
-    exit(-1);
-    return false;
-  }
-  return true;
-}
-
-#define npp_ck(call) NPP_CHECK_(call, __LINE__, __FILE__)
 /* the capabilities of the inputs and outputs.
  *
  * describe the real formats here.
@@ -701,31 +682,44 @@ static void gst_videoprep_state_changed(GstElement* element, GstState oldstate, 
 }
 
 static void gst_videoprep_clear_priv(GstVideoPrep* videoprep) {
-  if (!videoprep || !videoprep->priv) {
-    return;
-  }
   delete videoprep->priv;
   videoprep->priv = nullptr;
+  // The algorithm's virtual destructor lives in the module held by the factory.
+  delete videoprep->priv_factory;
+  videoprep->priv_factory = nullptr;
 }
 
 static GstStateChangeReturn gst_videoprep_change_state(GstElement* element, GstStateChange transition) {
-  if (transition == GST_STATE_CHANGE_NULL_TO_READY) {
-    GstVideoPrep* videoprep = GST_VIDEOPREP(element);
+  GstVideoPrep* videoprep = GST_VIDEOPREP(element);
+  if (transition == GST_STATE_CHANGE_NULL_TO_READY ||
+      (transition == GST_STATE_CHANGE_READY_TO_PAUSED && (!videoprep->priv || videoprep->restart_algorithm))) {
+    // The previous algorithm remains available for post-NULL telemetry finalization
+    // until a new playback epoch actually starts.
+    gst_videoprep_clear_priv(videoprep);
+    videoprep->restart_algorithm = false;
     videoprep->custom_create_params = DSCustom_CreateParams();
     videoprep->custom_create_params.m_element = (GstBaseTransform*)element;
 
     assert(!videoprep->priv);
     GObject* object = G_OBJECT(element);
     assert(object);
-    assert(videoprep->plugin_type);
     if (!videoprep->plugin_type || !*videoprep->plugin_type) {
       std::cerr << "Plugin type not set (videoprep)" << std::endl;
       return GST_STATE_CHANGE_FAILURE;
     }
-    videoprep->priv = dynamic_cast<VideoPrepPriv*>(videoprep->priv_factory->CreateCustomAlgoCtx(
-        videoprep->plugin_type, object, videoprep->gpu_id, videoprep->num_batch_buffers));
+    try {
+      videoprep->priv_factory = new VideoPrepLibrary_Factory();
+      std::unique_ptr<IDSCustomLibrary> algorithm(videoprep->priv_factory->CreateCustomAlgoCtx(
+          videoprep->plugin_type, object, videoprep->gpu_id, videoprep->num_batch_buffers));
+      videoprep->priv = dynamic_cast<VideoPrepPriv*>(algorithm.get());
+      if (videoprep->priv)
+        algorithm.release();
+    } catch (const std::exception& error) {
+      GST_ERROR_OBJECT(element, "Cannot open algorithm %s: %s", videoprep->plugin_type, error.what());
+    }
     if (!videoprep->priv) {
       GST_ERROR("Unable to create plugin type %s", videoprep->plugin_type);
+      gst_videoprep_clear_priv(videoprep);
       return GST_STATE_CHANGE_FAILURE;
     }
     if (videoprep->plugin_private_config) {
@@ -748,13 +742,14 @@ static GstStateChangeReturn gst_videoprep_change_state(GstElement* element, GstS
       gst_videoprep_clear_priv(videoprep);
       return GST_STATE_CHANGE_FAILURE;
     }
-  } else if (transition == GST_STATE_CHANGE_PAUSED_TO_READY) {
-    // std::cout << "stopping..." << std::endl;
   }
   GstVideoPrepClass* klass = GST_VIDEOPREP_CLASS(element);
   assert(GST_IS_VIDEOPREP_CLASS(klass));
   assert(klass->parent_change_state_fn);
-  return klass->parent_change_state_fn(element, transition);
+  const auto result = klass->parent_change_state_fn(element, transition);
+  if (result == GST_STATE_CHANGE_FAILURE && transition == GST_STATE_CHANGE_NULL_TO_READY)
+    gst_videoprep_clear_priv(videoprep);
+  return result;
 }
 
 static gboolean gst_videoprep_set_caps(GstBaseTransform* trans, GstCaps* incaps, GstCaps* outcaps) {
@@ -942,7 +937,11 @@ static gboolean gst_videoprep_start(GstBaseTransform* btrans) {
     GST_ERROR_OBJECT(videoprep, "cudaSetDevice Failed in %s\n", __func__);
     return FALSE;
   }
-  cuda_ck(cudaStreamCreate(&(videoprep->stream)));
+  CUerr = cudaStreamCreate(&videoprep->stream);
+  if (CUerr != cudaSuccess) {
+    GST_ERROR_OBJECT(videoprep, "Could not create GPU stream: %s", cudaGetErrorString(CUerr));
+    return FALSE;
+  }
 
   return TRUE;
 }
@@ -964,11 +963,14 @@ static gboolean gst_videoprep_stop(GstBaseTransform* btrans) {
   }
 
   if (videoprep->priv) {
+    videoprep->restart_algorithm = true;
     videoprep->priv->Shutdown();
   }
 
   if (videoprep->stream) {
-    cuda_ck(cudaStreamDestroy(videoprep->stream));
+    CUerr = cudaStreamDestroy(videoprep->stream);
+    if (CUerr != cudaSuccess)
+      GST_WARNING_OBJECT(videoprep, "Could not destroy GPU stream: %s", cudaGetErrorString(CUerr));
     videoprep->stream = NULL;
   }
 
@@ -1507,7 +1509,8 @@ void gst_videoprep_init_base(GstVideoPrep* videoprep) {
   videoprep->exposure_sequence = 0;
   videoprep->scoreboard_position_sequence = 0;
   videoprep->scoreboard_perspective_polygon_sequence = 0;
-  videoprep->priv_factory = new VideoPrepLibrary_Factory();
+  videoprep->priv_factory = nullptr;
+  videoprep->restart_algorithm = false;
 
   videoprep->num_output_buffers = DEFAULT_NUM_OUTPUT_BUFFERS;
   videoprep->output_pool_extra_buffers = 4;
@@ -1532,23 +1535,13 @@ void gst_videoprep_init_base(GstVideoPrep* videoprep) {
 static void gst_videoprep_finalize(GObject* object) {
   GstVideoPrep* videoprep = GST_VIDEOPREP(object);
   if (videoprep->output) {
-    cuda_ck(cudaFreeHost(videoprep->output));
+    const auto freed = cudaFreeHost(videoprep->output);
+    if (freed != cudaSuccess)
+      GST_WARNING_OBJECT(videoprep, "Could not release frame dump storage: %s", cudaGetErrorString(freed));
     videoprep->output = NULL;
   }
 
-  if (videoprep->priv_factory) {
-    delete videoprep->priv_factory;
-    videoprep->priv_factory = nullptr;
-  }
-
-  if (videoprep->priv) {
-    videoprep->priv->scratch_buffers.clear();
-    if (videoprep->priv) {
-      // videoprep->priv->Shutdown();
-      delete videoprep->priv;
-      videoprep->priv = NULL;
-    }
-  }
+  gst_videoprep_clear_priv(videoprep);
   if (videoprep->config_file)
     g_free(videoprep->config_file);
   if (videoprep->plugin_type)

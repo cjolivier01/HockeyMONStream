@@ -550,6 +550,7 @@ bool CustomAlgorithmBase::SetProperty(const Property& prop) {
 /* Deinitialize the Custom Lib context */
 CustomAlgorithmBase::~CustomAlgorithmBase() {
   Shutdown();
+  delete m_outputThread;
   ReleaseSwOutputBufferPool();
   ReleaseDsOutputBufferPool();
   if (m_runtimeOutputCaps) {
@@ -1179,6 +1180,7 @@ void CustomAlgorithmBase::OutputThread(void) {
         }
       } else if (!send_eos) {
         nvds_set_output_system_timestamp(outBuffer, GST_ELEMENT_NAME(m_element));
+        const GstClockTime pts = GST_BUFFER_PTS(outBuffer);
         flow_ret = gst_pad_push(GST_BASE_TRANSFORM_SRC_PAD(m_element), outBuffer);
         GST_DEBUG_OBJECT(
             m_element,
@@ -1187,7 +1189,7 @@ void CustomAlgorithmBase::OutputThread(void) {
             in_surf,
             packetInfo.frame_num,
             flow_ret,
-            GST_TIME_ARGS(GST_BUFFER_PTS(outBuffer)));
+            GST_TIME_ARGS(pts));
       } else {
         runtime_output_pool_flow.finish_with_eos(outBuffer, send_eos_downstream);
       }
