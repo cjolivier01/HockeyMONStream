@@ -352,6 +352,11 @@ An allocation wait wakes for a returned buffer, flush or shutdown. A failed
 runtime size posts its original error before another input arrives and a flush
 after that fatal error cannot restart generation.
 
+The GPU suite also runs `cropper_prep_test` on both backend batch APIs.
+A nonmatching frame between two tracked frames must retain its position in
+the box list. The diagnostic crop/resize must honor the source and destination
+rectangles and both device row pitches.
+
 Sharing and retention:
 
 - Shared: a consumer that puts a pooled buffer's memory into a second buffer

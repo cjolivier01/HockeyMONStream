@@ -1172,18 +1172,13 @@ absl::Status PlayCropperPriv::RenderDisplayMeta(
     display_dest_params_.dataPtr = display_surface_->data();
   }
 
-  NppStreamContext nppStreamContext;
-  memset(&nppStreamContext, 0, sizeof(nppStreamContext));
-  nppStreamContext.hStream = stream;
-  nppStreamContext.nStreamFlags = 0;
-  nppStreamContext.nCudaDeviceId = m_gpuId;
-
+  const auto resize_context = MakeCropResizeContext(stream, m_gpuId);
   HM_RETURN_IF_ERROR(to_status(cropAndResizeNvBufSurface(
       surface,
       hm::BBox(0, 0, surface.width(), surface.height()),
       &display_dest_params_,
       hm::BBox(0, 0, display_dest_params_.width, display_dest_params_.height),
-      nppStreamContext)));
+      resize_context)));
 
   if (plot_play_tracking_) {
     ensure_font_cache();

@@ -1,17 +1,19 @@
 #pragma once
 
+#ifndef HSTREAM_USE_HIP
 #include <cuda_runtime.h>
+#include <cstring>
 #include <nppi.h>
+#endif
 
 #include <iostream>
 #include <optional>
 #include <vector>
 
-#include "cupano/cuda/cudaStatus.h"
 #include "hstream/src/libs/common/Surface.h"
 #include "nvdsmeta.h"
 
-#include "external/hm/hockeymon/csrc/play_tracker/BoxUtils.h"
+#include "hockeymon/csrc/play_tracker/BoxUtils.h"
 
 namespace hm {
 
@@ -40,12 +42,26 @@ inline bool CUDA_CHECK_(gint e, gint iLine, const gchar* szFile) {
  */
 uint32_t gst_videoprep_version();
 
-cudaError_t mapNppStatusToCudaError(const NppStatus& status);
-
 std::vector<std::optional<hm::BBox>> get_object_boxes_by_frame(
     NvDsBatchMeta* batch_meta,
     int class_id_low,
     int class_id_hi);
+
+#ifdef HSTREAM_USE_HIP
+inline cudaStream_t MakeCropResizeContext(cudaStream_t stream, int /*gpu_id*/) {
+  return stream;
+}
+
+// The cropper's RGBA diagnostic uses the existing GPU stream and writes
+// only the destination rectangle. Pixel storage remains on the device.
+CudaStatus cropAndResizeNvBufSurface(
+    const hm::surface::Surface& input,
+    const BBox& source,
+    hm::surface::Surface output,
+    const BBox& destination,
+    cudaStream_t stream);
+#else
+cudaError_t mapNppStatusToCudaError(const NppStatus& status);
 
 CudaStatus cropSurface(
     const hm::surface::Surface& in_surface,
@@ -69,6 +85,15 @@ CudaStatus cropAndResizeNvBufSurface(
     const BBox& dest_rect,
     const NppStreamContext& nppStreamContext);
 
+inline NppStreamContext MakeCropResizeContext(cudaStream_t stream, int gpu_id) {
+  NppStreamContext context;
+  std::memset(&context, 0, sizeof(context));
+  context.hStream = stream;
+  context.nStreamFlags = 0;
+  context.nCudaDeviceId = gpu_id;
+  return context;
+}
+
 template <typename T>
 inline NppiSize get_nppisize(const T& box) {
   return NppiSize{.width = (int)box.width(), .height = (int)box.height()};
@@ -82,5 +107,7 @@ template <typename T>
 inline NppiRect get_nppirect(const T& box) {
   return NppiRect{.x = (int)box.left, .y = (int)box.top, .width = (int)box.width(), .height = (int)box.height()};
 }
+
+#endif
 
 } // namespace hm

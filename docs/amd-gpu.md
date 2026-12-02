@@ -164,6 +164,15 @@ AMD Program path converts with `gpu/ConvertImage` and renders with
 `play_cropper_kernel_test` run the sources of NVIDIA's two tests on either
 backend.
 
+The play cropper's `preputils.cpp` also builds on AMD. Its batch reader keeps
+one optional tracking box per SDK frame, including frames with no matching
+object. Its RGBA diagnostic crop/resize uses the device resampler on HIP and
+the existing NPP call on CUDA. `cropper_prep_test` checks the sample positions
+of HIP and desktop NPP 13.2, and Jetson NPP 13.1's earlier positioning. It
+checks all four channels and untouched pixels outside the destination rectangle
+and in row padding. The older three-step crop/warp helpers have no active caller
+and remain CUDA-only. The full play cropper still requires NVIDIA.
+
 `src/libs/gpu/ColorConvert.*` converts between 4:2:0 and packed RGB on both
 backends: NV12 and P010 to RGBA and RGB10A2, and back. The matrix and range
 come in the descriptors the other kernels take; the chroma siting is given
@@ -212,8 +221,8 @@ depends on the GPU compiled for. `resample_test` holds it to that
 arithmetic done on the host and to results worked out by hand, and on NVIDIA
 to NPP itself. The resize is NPP 13.2's. NPP before that, which the Jetson
 has, places the samples of a resize otherwise, and there the test compares
-the back-warp alone. Nothing calls it yet: NVIDIA keeps NPP, and the plugins
-that call NPP are not built for AMD.
+the back-warp alone. The portable cropper preparation helper calls the resize on HIP; the full
+play cropper and its diagnostic display still ship on NVIDIA only.
 
 Under ROCm three headers give CUDA's names to a host source: `Runtime.h`, the
 runtime header of `hm-cupano` and the compatibility header of `jetson-utils`.
