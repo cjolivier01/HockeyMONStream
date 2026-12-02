@@ -1,0 +1,25 @@
+load("//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
+
+gst_cc_plugin(
+    name = "gstportablefixture",
+    srcs = ["PortablePluginFixture.cpp"],
+    portable = True,
+    testonly = True,
+)
+
+cc_test(
+    name = "portable_plugin_test",
+    srcs = ["PortablePluginTest.cpp"],
+    args = ["$(location :libgstportablefixture.so)"],
+    data = [":libgstportablefixture.so"],
+    linkopts = ["-ldl"],
+    deps = ["//src/libs/dsbase:deepstream", "@gstreamer"],
+)
+
+py_test(
+    name = "gst_plugin_rule_test",
+    srcs = ["GstPluginRuleTest.py"],
+    main = "GstPluginRuleTest.py",
+    args = ["$(location //buildfiles:gst_plugin.bzl)"],
+    data = ["//buildfiles:gst_plugin.bzl"],
+)
