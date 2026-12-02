@@ -79,7 +79,7 @@ gpu_library(
     name = "surface_transform",
     srcs = ["SurfaceTransform.cu"],
     amd_only = True,
-    deps = [":surface_transform_headers"],
+    deps = [":surface_transform_headers", "//src/libs/gpu:packed_interpolation"],
 )
 
 # NvBufSurfaceCreate, Destroy and Copy, NvBufSurfTransform and its session
@@ -205,6 +205,7 @@ cc_test(
     deps = [
         ":deepstream",
         "//src/libs/gpu:runtime",
+        "//src/libs/gpu:packed_interpolation_reference",
         "@gstreamer",
     ],
 )

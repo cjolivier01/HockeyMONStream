@@ -136,6 +136,14 @@ cc_test(
 )
 
 cc_library(
+    name = "packed_interpolation",
+    hdrs = ["PackedInterpolation.cuh"],
+    include_prefix = "hstream/src/libs/gpu",
+    visibility = ["//visibility:public"],
+    deps = [":runtime"],
+)
+
+cc_library(
     name = "color_convert_headers",
     hdrs = ["ColorConvert.h"],
     include_prefix = "hstream/src/libs/gpu",
@@ -149,14 +157,22 @@ gpu_library(
     name = "color_convert",
     srcs = ["ColorConvert.cu"],
     visibility = ["//visibility:public"],
-    deps = [":color_convert_headers", ":image_sampling"],
+    deps = [":color_convert_headers", ":image_sampling", ":packed_interpolation"],
+)
+
+cc_library(
+    name = "packed_interpolation_reference",
+    testonly = True,
+    hdrs = ["PackedInterpolationReference.h"],
+    include_prefix = "hstream/src/libs/gpu",
+    visibility = ["//visibility:public"],
 )
 
 cc_test(
     name = "color_convert_test",
     srcs = ["ColorConvertTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":color_convert"],
+    deps = [":color_convert", ":packed_interpolation_reference"],
 )
 
 cc_library(

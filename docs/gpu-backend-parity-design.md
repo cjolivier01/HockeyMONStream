@@ -849,9 +849,12 @@ qualified before it replaces the old.
   | `algo2` | Supersampling. The baseline's 4K branch asks for it | Area average, which `ProgramGpu` already does for steep reductions | 4 |
   | `algo1` | Cubic | Cubic | 7 |
   | `algo3` | Lanczos | Lanczos | 7 |
-  | `algo4` | Ignored by the SDK on CUDA | As `default`, with a startup note | 7 |
+  | `algo4` | GPU SDK ignores the requested filter. Its sampling can differ from `default` at fractional scales | As `default`, with a startup note | 7 |
 
-  A name not yet delivered is refused at startup by name.
+  Cubic and Lanczos are implemented in the HIP converter and in direct-to-VA
+  archive conversion. SDK impulse tests on x86 and Jetson match four-point
+  Lagrange cubic and six-tap Lanczos-3 for RGBA8. The shared graph’s archive
+  selection still has to pass the configured method to the bridge.
 - hm-cupano's HIP build already covers fused RGB10A2 remap, borrowed canvases,
   the three blend modes and the compact workspace; those tests are in
   `portable_gpu_tests`. The same suite runs jetson-utils’ hardware checks for
@@ -1186,7 +1189,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Watermark on the stitched preview | Missing | 8, with the preview sink that draws it |
 | Program and 4K Main10 HEVC; mobile 8-bit H.264 in MP4; managed publication | Have | 7 |
 | Other codecs, containers and profiles | Refused | 7, for what `VaProgramSink` can be taught. It has three kinds today: discard, HEVC in MP4, and preview |
-| Interpolation `algo1`, `algo3`, `algo4` in the archive branches | Refused | 7 |
+| Interpolation `algo1`, `algo3`, `algo4` in the archive branches | Kernel and direct-to-VA conversion available. The existing CLI renders at archive resolution | 7 |
 | Audio: one source-linked track from one camera, with source start offsets | Have | 7 |
 | Audio: independent file or ALSA input, routing | Refused | 7 |
 | Stitched archive | Missing | 7 |

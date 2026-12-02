@@ -31,7 +31,7 @@ struct TransformOrientation {
   bool reverse_y;
 };
 
-enum class TransformFilter { kNearest, kBilinear, kArea };
+enum class TransformFilter { kNearest, kBilinear, kArea, kCubic, kLanczos };
 
 // Packed 10:10:10:2 pixels are interpolated per channel, eight-bit ones per
 // byte. The rectangles must lie inside their images and be non-empty. The

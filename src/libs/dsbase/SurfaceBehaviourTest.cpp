@@ -27,6 +27,7 @@
 #if defined(HSTREAM_USE_HIP)
 #include "hstream/src/libs/dsbase/PoolCounters.h"
 #endif
+#include "hstream/src/libs/gpu/PackedInterpolationReference.h"
 #include "hstream/src/libs/gpu/Runtime.h"
 #include "nvbufsurface.h"
 #include "nvbufsurftransform.h"
@@ -1000,6 +1001,72 @@ std::pair<unsigned, unsigned> rotate_forward(
   throw std::runtime_error("unknown orientation");
 }
 
+void higher_order_resampling() {
+  constexpr unsigned w = 64, h = 40, dw = 96, dh = 24;
+  NvBufSurfTransformConfigParams session{};
+  session.compute_mode = NvBufSurfTransformCompute_GPU;
+  require(
+      NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success,
+      "configure higher-order transform");
+  for (bool ten : {false, true}) {
+#ifndef HSTREAM_USE_HIP
+    // SDK packed ten-bit resizing filters the storage bytes. AMD operates
+    // on the color channels; compare the shared eight-bit format on NVIDIA.
+    if (ten)
+      continue;
+#endif
+    auto* in = create(kFormats[ten], 1, NVBUF_MEM_CUDA_DEVICE, w, h);
+    auto* out = create(kFormats[ten], 1, NVBUF_MEM_CUDA_DEVICE, dw, dh);
+    in->numFilled = 1;
+    const auto& src = in->surfaceList[0];
+    const auto& dst = out->surfaceList[0];
+    const unsigned bits = ten ? 10 : 8, mask = (1u << bits) - 1, scale = ten ? 4 : 1;
+    std::vector<uint32_t> pixels(w * h), result(dw * dh);
+    for (unsigned y = 0; y < h; ++y)
+      for (unsigned x = 0; x < w; ++x) {
+        const auto red = (128 +
+                          (x == 0        ? 80
+                               : x == 20 ? 96
+                                         : 0)) *
+            scale,
+                   green = (128 +
+                            (y == h - 1    ? 90
+                                 : y == 17 ? 100
+                                           : 0)) *
+            scale;
+        pixels[y * w + x] = red | (green << bits) | (127 * scale << (bits * 2)) | ((ten ? 3u : 255u) << (bits * 3));
+      }
+    require(
+        cudaMemcpy2D(src.dataPtr, src.pitch, pixels.data(), w * 4, w * 4, h, cudaMemcpyHostToDevice) == cudaSuccess,
+        "upload filter impulses");
+    for (bool lanczos : {false, true}) {
+      NvBufSurfTransformParams params{};
+      params.transform_flag = NVBUFSURF_TRANSFORM_FILTER;
+      params.transform_filter = lanczos ? NvBufSurfTransformInter_Algo3 : NvBufSurfTransformInter_Algo1;
+      require(NvBufSurfTransform(in, out, &params) == NvBufSurfTransformError_Success, "filter packed impulses");
+      require(
+          cudaMemcpy2D(result.data(), dw * 4, dst.dataPtr, dst.pitch, dw * 4, dh, cudaMemcpyDeviceToHost) ==
+              cudaSuccess,
+          "read filter impulses");
+      for (unsigned y = 0; y < dh; ++y)
+        for (unsigned x = 0; x < dw; ++x) {
+          const auto weight = [&](int s, int n, int d, int m) {
+            return hm::gpu::testing::InterpolationWeight(lanczos, s, n, d, m);
+          };
+          const double red = scale * (128 + 80 * weight(0, w, x, dw) + 96 * weight(20, w, x, dw));
+          const double green = scale * (128 + 90 * weight(h - 1, h, y, dh) + 100 * weight(17, h, y, dh));
+          const auto p = result[y * dw + x];
+          require(
+              std::abs(static_cast<int>(p & mask) - std::lround(red)) <= 1 &&
+                  std::abs(static_cast<int>((p >> bits) & mask) - std::lround(green)) <= 1 &&
+                  ((p >> (2 * bits)) & mask) == 127 * scale && (p >> (3 * bits)) == (ten ? 3u : 255u),
+              "higher-order impulse differs at " + std::to_string(x) + "," + std::to_string(y) + " (filter " +
+                  std::to_string(params.transform_filter) + ")");
+        }
+    }
+    require(NvBufSurfaceDestroy(in) == 0 && NvBufSurfaceDestroy(out) == 0, "release filter surfaces");
+  }
+}
 void transform_packed_depths() {
   // Include every RGB10A2 color code and every RGBA alpha byte in one image.
   constexpr unsigned width = 66, height = 32;
@@ -1379,6 +1446,7 @@ int main(int argc, char** argv) {
     transform_threads();
     transform_orientations();
     transform_packed_depths();
+    higher_order_resampling();
 #if defined(HSTREAM_USE_HIP)
     amd_only();
     amd_interpolation();

@@ -73,8 +73,10 @@ cudaError_t ConvertRgbToYuv420(const Image& input, const Yuv420& output, ChromaS
 // Resize the whole packed image and convert it directly to the sink's
 // centered-chroma YUV surface. Nearest and bilinear align pixel centers
 // and extend the edge pixels. Area takes the exact source footprint of each
-// output pixel, including fractional source pixels. No intermediate image.
-enum class RgbResizeFilter { kNearest, kBilinear, kArea };
+// output pixel, including fractional source pixels. Cubic uses four-point
+// Lagrange interpolation, Lanczos uses a normalized six-tap window, and
+// both extend boundary pixels and clip RGB before conversion.
+enum class RgbResizeFilter { kNearest, kBilinear, kArea, kCubic, kLanczos };
 cudaError_t ScaleRgbToCenteredYuv420(
     const Image& input,
     const Yuv420& output,

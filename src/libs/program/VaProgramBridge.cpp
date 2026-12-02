@@ -354,7 +354,8 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Create(
       sink.audio.has_value() != audio.has_value())
     return absl::InvalidArgumentError("Program bridge needs its handoff sink and matching audio configuration");
   if (filter != gpu::RgbResizeFilter::kNearest && filter != gpu::RgbResizeFilter::kBilinear &&
-      filter != gpu::RgbResizeFilter::kArea)
+      filter != gpu::RgbResizeFilter::kArea && filter != gpu::RgbResizeFilter::kCubic &&
+      filter != gpu::RgbResizeFilter::kLanczos)
     return absl::InvalidArgumentError("Unsupported Program bridge resize filter");
   if (!valid_video_colorimetry(sink.video.colorimetry))
     return absl::InvalidArgumentError("Program bridge needs known output colorimetry");

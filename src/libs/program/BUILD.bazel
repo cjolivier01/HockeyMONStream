@@ -460,7 +460,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_sink_conversion", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool"],
+    deps = [":va_sink_conversion", "//src/libs/gpu:packed_interpolation_reference", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool"],
 )
 
 cc_library(

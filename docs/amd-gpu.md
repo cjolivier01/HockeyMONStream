@@ -821,8 +821,9 @@ the conversion.
 
 The same element also accepts pitch-linear device batches in
 RGBA or RGB10A2. It scales, changes packed precision, crops and clears
-the pixels outside a destination crop. Nearest, GPU default, bilinear and
-area sampling support each of the seven orthogonal orientations. The caller
+the pixels outside a destination crop. The packed converter offers nearest,
+bilinear, area, four-point cubic and six-tap Lanczos. Its GPU default and
+Algo4 select nearest. The element reports the Algo4 choice at configuration. The caller
 supplies the output pool bound and full-range RGB colorimetry. The caps retain the primaries and transfer across the
 resample. With unrestricted downstream formats it prefers the input depth.
 A depth change matches the SDK's integer packing: RGB gains or drops two low
@@ -841,6 +842,15 @@ the shared metadata code follows the SDK. For example, the NVIDIA metadata
 probe's horizontal mirror places the object at x=53 while its pixels start
 at x=73. Display primitives also retain the SDK's scale and translation.
 The test runs under `make test-amd-video`.
+
+The archive bridge’s cubic and Lanczos modes use the same reconstruction
+when resizing RGB directly into the sink’s NV12 or P010 surface. The cubic
+kernel uses the four-point Lagrange basis and Lanczos uses a normalized
+Lanczos-3 window. Both clamp taps at the image edge. The surface tests compare
+edge and interior impulses against the installed DeepStream GPU on x86 and
+Jetson for eight-bit RGB. AMD reconstructs each channel of packed ten-bit
+RGB independently. The SDK resizes the storage bytes in that case. The
+limited CLI still draws its archive crops at the target resolution.
 
 `//src/gst-plugins/gst-dsxvideoconvert/hip:decode_element_test` follows a
 retained old output across a size and depth change. It also negotiates an

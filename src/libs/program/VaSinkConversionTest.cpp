@@ -1,3 +1,4 @@
+#include "hstream/src/libs/gpu/PackedInterpolationReference.h"
 #include "hstream/src/libs/gpu/Runtime.h"
 
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
@@ -101,6 +102,63 @@ void Test(bool ten) {
     }
   }
   Check((*final)->Complete().ok(), "complete read");
+  final->reset();
+  // A two-axis impulse image makes the archive filters distinguishable at
+  // fractional offsets and at the clamped edges of the real VA surface.
+  const unsigned bits = ten ? 10 : 8, scale = ten ? 4 : 1;
+  std::vector<uint32_t> impulses(params.width * params.height);
+  for (unsigned y = 0; y < params.height; ++y)
+    for (unsigned x = 0; x < params.width; ++x) {
+      const unsigned value = scale *
+          (100 +
+           (x == 0        ? 42
+                : x == 19 ? 64
+                          : 0) +
+           (y == params.height - 1 ? 27
+                : y == 11          ? 45
+                                   : 0));
+      impulses[y * params.width + x] = value | (value << bits) | (value << (2 * bits));
+    }
+  Hip(hipMemcpy2DAsync(
+      entry.dataPtr,
+      entry.pitch,
+      impulses.data(),
+      params.width * 4,
+      params.width * 4,
+      params.height,
+      hipMemcpyHostToDevice,
+      worker.stream));
+  for (bool lanczos : {false, true}) {
+    const auto filter = lanczos ? RgbResizeFilter::kLanczos : RgbResizeFilter::kCubic;
+    auto written = hm::playcropper::ConvertToVaSinkSurface(*src, rgb, dest.get(), info, filter, worker.stream);
+    Check(written.ok(), written.status().ToString());
+    Check((*written)->Complete().ok(), "finish archive filter");
+    written->reset();
+    auto read = hm::gpu::VaHipFrame::Import(dest.get(), worker.stream, hm::gpu::VaHipFrame::Access::kRead);
+    Check(read.ok(), read.status().ToString());
+    for (unsigned plane = 0; plane < 2; ++plane) {
+      const auto& pixels = (*read)->plane(plane);
+      const auto row = info.width * (ten ? 2u : 1u);
+      std::vector<uint8_t> bytes(row * pixels.height);
+      Hip(hipMemcpy2D(bytes.data(), row, pixels.data, pixels.pitch, row, pixels.height, hipMemcpyDeviceToHost));
+      for (unsigned y = 0; y < pixels.height; ++y)
+        for (int x = 0; x < info.width; ++x) {
+          const size_t i = y * info.width + x;
+          const int got = ten ? (bytes[2 * i] | (bytes[2 * i + 1] << 8)) >> 6 : bytes[i];
+          const auto weight = [lanczos](int s, int size, int p, int target) {
+            return hm::gpu::testing::InterpolationWeight(lanczos, s, size, p, target);
+          };
+          const auto gray = scale *
+              (100 + 42 * weight(0, params.width, x, info.width) + 64 * weight(19, params.width, x, info.width) +
+               27 * weight(params.height - 1, params.height, y, info.height) +
+               45 * weight(11, params.height, y, info.height));
+          const long expected =
+              plane ? 128 * scale : std::lround(16 * scale + 219 * scale * gray / (ten ? 1023. : 255.));
+          Check(std::abs(got - expected) <= 1, "archive filter VA sample differs from CPU reference");
+        }
+    }
+    Check((*read)->Complete().ok(), "finish filtered VA check");
+  }
 }
 } // namespace
 

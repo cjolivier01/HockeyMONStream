@@ -2,11 +2,14 @@
 #include <gst/app/gstappsrc.h>
 #include <gst/video/video.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
 #include "gstnvdsmeta.h"
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
+#include "hstream/src/libs/gpu/PackedInterpolationReference.h"
 #include "hstream/src/libs/gpu/Runtime.h"
 #include "nvbufsurface.h"
 #include "nvbufsurftransform.h"
@@ -206,6 +209,23 @@ void check_output(
           expected = (left & right) + (((left ^ right) & 0xfefefefeU) >> 1);
         }
 #endif
+        if (inside && !flip && (method == NvBufSurfTransformInter_Algo1 || method == NvBufSurfTransformInter_Algo3)) {
+          const auto left = pixel(ten_bit, i, false), right = pixel(ten_bit, i, true);
+          // The 96-wide crop changes colors at source pixel 48.
+          double right_weight = 0;
+          for (int source = 48; source < 96; ++source)
+            right_weight +=
+                hm::gpu::testing::InterpolationWeight(method == NvBufSurfTransformInter_Algo3, source, 96, x - 8, 48);
+          const unsigned bits = ten_bit ? 10 : 8;
+          for (unsigned c = 0; c < 4; ++c) {
+            const unsigned mask = ten_bit && c == 3 ? 3 : (1u << bits) - 1;
+            const auto a = (left >> (c * bits)) & mask, b = (right >> (c * bits)) & mask;
+            const long ref = std::lround(std::clamp(a * (1 - right_weight) + b * right_weight, 0., double(mask)));
+            const long got = (pixels[y * kOutWidth + x] >> (c * bits)) & mask;
+            g_assert_cmpint(std::abs(got - ref), <=, 1);
+          }
+          continue;
+        }
         if (repack)
           expected = change_depth(expected, ten_bit);
         if (pixels[y * kOutWidth + x] != expected)
@@ -299,6 +319,17 @@ int main(int argc, char** argv) {
     run(ten_bit, 2, 0, "sRGB", 2, true);
     run(ten_bit, 1, 1, "sRGB", 2, true);
     run(ten_bit, 1, 6, "sRGB", 2, true);
+#ifdef HSTREAM_USE_HIP
+    run(ten_bit, 1, NvBufSurfTransformInter_Algo4, "sRGB", 2, true);
+#else
+    // The SDK filters RGB10A2 storage bytes; the shared RGB8 case has the
+    // same channel representation used by both backends.
+    if (!ten_bit)
+#endif
+    {
+      run(ten_bit, 1, NvBufSurfTransformInter_Algo1, "sRGB", 2, true);
+      run(ten_bit, 2, NvBufSurfTransformInter_Algo3, "sRGB", 2, true);
+    }
     run(ten_bit, 1, 0, "sRGB", 2, true, "progressive", 0, DepthRequest::kEither);
     run(ten_bit, 2, NvBufSurfTransformInter_Nearest, "sRGB", 2, true, "progressive", 0, DepthRequest::kChange);
     run(ten_bit, 1, NvBufSurfTransformInter_Bilinear, "sRGB", 2, true, "progressive", 0, DepthRequest::kChange);

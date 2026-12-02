@@ -731,6 +731,15 @@ metadata carried; a buffer held across a renegotiation.
 The archive watermark draws on the encoder input, as on NVIDIA. On AMD that is
 the VA surface, through the import facility in section 4.
 
+The HIP graph converter and the archive sink share four-point Lagrange
+cubic and normalized Lanczos-3 reconstruction. Source coordinates are
+pixel centers. The CPU oracle sums taps from clamped neighbors independently
+on each axis. Native DeepStream GPU checks on x86 and Jetson compare the
+eight-bit color codes at image boundaries and at interior impulses. The
+direct-to-VA test checks both luma and chroma in the actual pool buffers.
+AMD maps Algo4 to nearest; the SDK’s Algo4 and default sampled a 64-to-96
+pixel impulse differently on both NVIDIA hosts.
+
 ## 7. Batching
 
 `hstreamlosslessmux` is the SDK's mux source with this repository's patches,

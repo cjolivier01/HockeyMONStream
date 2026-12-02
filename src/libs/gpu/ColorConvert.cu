@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "hstream/src/libs/gpu/ImageSampling.cuh"
+#include "hstream/src/libs/gpu/PackedInterpolation.cuh"
 
 namespace hm::gpu {
 namespace {
@@ -209,6 +210,13 @@ template <RgbResizeFilter Filter>
 __device__ float3 ScaledRgb(const Image& input, int x, int y, int width, int height) {
   if (input.width == width && input.height == height)
     return Rgb(input, x, y);
+  if constexpr (Filter == RgbResizeFilter::kCubic || Filter == RgbResizeFilter::kLanczos) {
+    const bool ten = input.format == PixelFormat::kRgb10A2;
+    const auto value = InterpolatePacked<Filter == RgbResizeFilter::kLanczos>(
+        input.plane0, input.pitch0, input.width, input.height, x, y, width, height, ten);
+    const float scale = ten ? 1.f / 1023 : 1.f / 255;
+    return make_float3(Clamp(value.x * scale, 0, 1), Clamp(value.y * scale, 0, 1), Clamp(value.z * scale, 0, 1));
+  }
   if constexpr (Filter == RgbResizeFilter::kArea)
     return AreaRgb(input, x, y, width, height);
   // At large extents a float can lose half a pixel. The numerator fits
@@ -352,6 +360,12 @@ cudaError_t ScaleRgbToCenteredYuv420(
       break;
     case RgbResizeFilter::kBilinear:
       ScaleToYuv<RgbResizeFilter::kBilinear><<<grid, block, 0, stream>>>(input, output);
+      break;
+    case RgbResizeFilter::kCubic:
+      ScaleToYuv<RgbResizeFilter::kCubic><<<grid, block, 0, stream>>>(input, output);
+      break;
+    case RgbResizeFilter::kLanczos:
+      ScaleToYuv<RgbResizeFilter::kLanczos><<<grid, block, 0, stream>>>(input, output);
       break;
     case RgbResizeFilter::kArea:
       ScaleToYuv<RgbResizeFilter::kArea><<<grid, block, 0, stream>>>(input, output);

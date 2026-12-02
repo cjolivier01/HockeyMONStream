@@ -1,4 +1,5 @@
 #include "hstream/src/libs/dsbase/SurfaceTransform.h"
+#include "hstream/src/libs/gpu/PackedInterpolation.cuh"
 
 namespace hm::dsbase {
 namespace {
@@ -127,6 +128,28 @@ __global__ void area(
   reinterpret_cast<uint32_t*>(row)[to.left + x] = output_word<Repack>(result, TenBit);
 }
 
+template <bool Lanczos>
+__global__ void interpolate(
+    TransformImage source,
+    TransformRect from,
+    TransformImage target,
+    TransformRect to,
+    TransformOrientation orientation,
+    bool ten,
+    bool change_depth) {
+  const unsigned x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
+  if (x >= to.width || y >= to.height)
+    return;
+  const auto p = sample_point<true>(x, y, to.width, to.height, orientation);
+  const auto* begin = static_cast<const unsigned char*>(source.data) + static_cast<size_t>(from.top) * source.pitch +
+      static_cast<size_t>(from.left) * 4;
+  const auto rgb =
+      gpu::InterpolatePacked<Lanczos>(begin, source.pitch, from.width, from.height, p.x, p.y, p.width, p.height, ten);
+  const auto word = store(Pixel{{rgb.x, rgb.y, rgb.z, rgb.w}}, ten);
+  auto* row = static_cast<unsigned char*>(target.data) + static_cast<size_t>(to.top + y) * target.pitch;
+  reinterpret_cast<uint32_t*>(row)[to.left + x] = change_depth ? output_word<true>(word, ten) : word;
+}
+
 template <bool Oriented, bool Repack>
 __global__ void resample(
     const unsigned char* source,
@@ -198,6 +221,13 @@ cudaError_t launch(
   // whatever failed before this call, an allocation for example. Clear it, or
   // that failure would be reported as this launch's.
   (void)cudaGetLastError();
+  if (filter == TransformFilter::kCubic || filter == TransformFilter::kLanczos) {
+    if (filter == TransformFilter::kCubic)
+      interpolate<false><<<grid, block, 0, stream>>>(source, from, target, to, orientation, ten_bit, Repack);
+    else
+      interpolate<true><<<grid, block, 0, stream>>>(source, from, target, to, orientation, ten_bit, Repack);
+    return cudaGetLastError();
+  }
   if (filter == TransformFilter::kArea) {
     if (ten_bit)
       area<true, Oriented, Repack><<<grid, block, 0, stream>>>(source, from, target, to, orientation);
