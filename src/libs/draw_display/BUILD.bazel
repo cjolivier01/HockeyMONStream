@@ -1,6 +1,5 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("//bazel:gpu_library.bzl", "gpu_library")
-load("@rules_cuda//cuda:defs.bzl", "cuda_library")
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/libs/draw_display"
@@ -116,11 +115,11 @@ cc_library(
         "Draw.h",
         "Fonts.h",
         "stb_truetype.h",
-        "cudaDrawText.h",
     ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = cuda_dependencies("draw", [
+        ":draw_text_headers",
         ":draw_display_cuda_lib",
         "@jetson-utils//image:image_format",
         "@jetson-utils//cuda:cuda_lib",
@@ -140,37 +139,30 @@ cc_test(
     deps = cuda_dependencies("fonts_test", [":draw"], testonly = True),
 )
 
-CUDA_DEBUG_OPTS = [
-    "-Xcompiler=-rdynamic",
-    "-Xcompiler=-O0",
-    "-Xcompiler=-g",
-    "-G",
-    "-g",
-    "-keep",
-]
+cc_library(
+    name = "draw_text_headers",
+    hdrs = ["cudaDrawText.h"],
+    include_prefix = INCLUDE_PREFIX,
+    deps = ["//src/libs/gpu:vector_types"],
+)
 
-cuda_library(
+gpu_library(
     name = "draw_display_cuda_lib",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
-    srcs = [
-        "cudaDrawText.cu",
-    ],
-    hdrs = [
-    ],
-    copts = [
-        # "-std=c++17",
+    srcs = ["cudaDrawText.cu"],
+    nvcc_copts = [
         "-Xcompiler=-fPIC",
         "-Wno-deprecated-gpu-targets",
         "-keep",
-    ]
-    # + CUDA_DEBUG_OPTS
-    ,
+    ],
     visibility = ["//visibility:private"],
-    deps = cuda_dependencies("draw_display_cuda_lib", [
-        # "//src/libs/common:utils",
-        "//toolchains/jetson:cuda_runtime",
-    ]),
+    deps = [":draw_text_headers"],
+)
+
+cc_test(
+    name = "draw_text_kernel_test",
+    srcs = ["DrawTextKernelTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":draw_display_cuda_lib", ":draw_text_headers"],
 )
 
 cc_library(

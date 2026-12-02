@@ -135,6 +135,14 @@ holds each kernel to exact pixels on either backend, and to leaving alone the
 bytes that follow each row. `scoreboard_cuda_alpha_test` stays NVIDIA-only: it
 runs the kernels with the `jetson-utils` overlay that follows them there.
 
+The glyph kernel, `cudaDrawText.cu`, also compiles for both backends. Its
+existing threshold, clipping, RGBA replacement and caller-owned stream remain
+unchanged. `draw_text_kernel_test` checks exact pixels, all four clipping edges,
+threshold equality, fractional thresholds, untouched allocation guards and
+immutable glyph input on either backend. The NVIDIA `draw` and `draw_display`
+libraries remain its only production callers: their other dependencies are
+still NVIDIA-only. This does not add AMD diagnostic text or preview routes.
+
 The stitcher's high-bit kernels, `cudaHighBitStitch.cu`, and the play
 cropper's surface adapter, `cudaPlayCropper.cu`, compile for both backends as
 well. The kernels unpack packed RGB10A2 to the half-float canvas and turn the
@@ -185,7 +193,7 @@ backends that way. Under ROCm `Status.h` takes the header of `jetson-utils`
 first, and leaves out the GL, EGL and X11 headers that NVIDIA's build orders
 there. `surface_test` runs on either backend. `scoreboard` and `draw_display`
 are still NVIDIA's alone: the first depends on `common:utils`, the second on
-the text kernel, which has not moved, and `Scoreboard.h` takes a header of
+`draw`, which still depends on `common:utils`, and `Scoreboard.h` takes a header of
 `hm-cupano` before `Surface.h`, which is the order that does not compile.
 
 The configuration also enables the existing HIP implementations in the pinned
