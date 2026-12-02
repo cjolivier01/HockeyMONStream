@@ -20,6 +20,25 @@ cc_library(
     deps = [":va_video_playlist", "//src/libs/media:stereo_frame_plan"],
 )
 
+cc_library(
+    name = "va_stereo_source_pump",
+    tags = ["amd-only"],
+    srcs = ["VaStereoSourcePump.cpp"],
+    hdrs = ["VaStereoSourcePump.h"],
+    include_prefix = "hstream/src/libs/gpu/vaapi",
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_camera_source_input", ":va_stereo_video", "@gstreamer"],
+)
+
+cc_test(
+    name = "va_stereo_source_pump_test",
+    srcs = ["VaStereoSourcePumpTest.cpp"],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "moderate",
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_stereo_source_pump", ":va_hip_frame", "//src/libs/common:decoded_frame_sequence_meta", "//src/libs/media:test_mp4"],
+)
+
 cc_test(
     name = "va_stereo_video_test",
     srcs = ["VaStereoVideoTest.cpp"],

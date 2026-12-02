@@ -617,8 +617,10 @@ What the source side guarantees to the graph:
   on that header. The corrected orthogonal display matrix is per buffer.
   The fixed DMA caps include `hstream-display-transposed` so the converter
   can negotiate displayed dimensions before receiving the corresponding
-  buffer. Connecting the streaming pump and applying this matrix during
-  decode conversion remain open.
+  buffer. `VaStereoSourcePump` feeds one appsrc pair per graph generation.
+  It prepares both headers before enqueueing either and waits until the
+  first left buffer reaches the mux sink before the right appsrc can send
+  its initial caps. The decode converter still owes per-buffer orientation.
 - A branch never receives a buffer whose counterpart does not exist. When one
   recording ends, both branches end.
 - EOS reaches every branch after the last pair, and nowhere before.
@@ -665,8 +667,10 @@ A failed seek leaves the graph stopped with an error. It never resumes on old
 sources. `VaStereoVideo::Read` accepts a seek predicate. The VA reader checks
 it around each bounded pull and while advancing to the next chapter.
 Interruption discards a partial pair and requires a fresh seek. Permanent
-cancellation still retires the reader. The source pump must signal the seek
-and wait for this read to return before it flushes the old generation.
+cancellation still retires the reader. The pump's interrupt wakes a
+backpressured publisher and reaches the predicate of an active stereo read.
+The graph owner still has to join that thread, flush and replace the source
+chain, and reset downstream state before acknowledging the seek.
 
 Source taps for the Source preview channels sit on the VA side, before the
 converter, as NVIDIA's sit on decoder surfaces. They never pin a HIP pool.
