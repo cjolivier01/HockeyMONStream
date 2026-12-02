@@ -5,6 +5,7 @@
 
 #include "hstream/src/libs/common/GstVideoColorValidation.h"
 #include "hstream/src/libs/common/PackedFrameColor.h"
+#include "hstream/src/libs/dsbase/SdkEnumCode.h"
 
 namespace {
 bool fail(gchar** message, const char* detail) {
@@ -37,14 +38,16 @@ class Descriptor {
 };
 
 bool on_device(const NvBufSurface* surface, guint gpu_id) {
-  return surface && surface->surfaceList && surface->gpuId == gpu_id && surface->memType == NVBUF_MEM_CUDA_DEVICE;
+  return surface && surface->surfaceList && surface->gpuId == gpu_id &&
+      hm::dsbase::SdkEnumCode(surface->memType) == NVBUF_MEM_CUDA_DEVICE;
 }
 
 bool matches(const NvBufSurfaceParams& entry, const GstVideoInfo& info) {
   const auto format = GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGBA ? NVBUF_COLOR_FORMAT_RGBA
                                                                             : NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709;
-  return entry.dataPtr && entry.layout == NVBUF_LAYOUT_PITCH && entry.colorFormat == format &&
-      entry.width == static_cast<guint>(info.width) && entry.height == static_cast<guint>(info.height) &&
+  return entry.dataPtr && hm::dsbase::SdkEnumCode(entry.layout) == NVBUF_LAYOUT_PITCH &&
+      hm::dsbase::SdkEnumCode(entry.colorFormat) == format && entry.width == static_cast<guint>(info.width) &&
+      entry.height == static_cast<guint>(info.height) &&
       reinterpret_cast<uintptr_t>(entry.dataPtr) % alignof(uint32_t) == 0 && entry.pitch % sizeof(uint32_t) == 0 &&
       entry.pitch / sizeof(uint32_t) >= entry.width &&
       entry.dataSize >= static_cast<guint64>(entry.pitch) * (entry.height - 1) + entry.width * sizeof(uint32_t);
@@ -122,10 +125,12 @@ bool DsxVideoConvertBackend::configure(
     const DsxBackendOptions& options,
     gchar** error_message) {
   decode_.reset();
-  const auto format = GST_VIDEO_INFO_FORMAT(&input);
-  if (!input_nvmm || !output_nvmm || format != GST_VIDEO_INFO_FORMAT(&output) ||
-      (format != GST_VIDEO_FORMAT_RGBA && format != GST_VIDEO_FORMAT_RGB10A2_LE))
-    return fail(error_message, "HIP resampling requires matching RGBA or RGB10A2 device formats");
+  const auto packed = [](const GstVideoInfo& info) {
+    return GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGBA ||
+        GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGB10A2_LE;
+  };
+  if (!input_nvmm || !output_nvmm || !packed(input) || !packed(output))
+    return fail(error_message, "HIP resampling requires packed RGBA or RGB10A2 device formats");
   if (options.flip_method > 7 || options.compute_hw > 1 || options.copy_hw > 1 || options.contiguous_buffers ||
       (options.interpolation_method != NvBufSurfTransformInter_Default &&
        options.interpolation_method != NvBufSurfTransformInter_Nearest &&

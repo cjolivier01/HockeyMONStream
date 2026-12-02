@@ -11,6 +11,7 @@ gst_cc_plugin(
     deps = [
         "//src/libs/common:gst_video_color_validation",
         "//src/libs/common:packed_frame_color",
+        "//src/libs/dsbase:sdk_enum_code",
         "//src/libs/gpu/vaapi:va_camera_orientation",
         "//src/libs/gpu/vaapi:va_decode_conversion",
     ],

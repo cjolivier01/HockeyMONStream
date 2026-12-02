@@ -60,6 +60,13 @@ cc_test(
 )
 
 cc_library(
+    name = "sdk_enum_code",
+    hdrs = ["SdkEnumCode.h"],
+    include_prefix = "hstream/src/libs/dsbase",
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
     name = "surface_transform_headers",
     tags = ["amd-only"],
     hdrs = ["SurfaceTransform.h"],
@@ -90,6 +97,7 @@ cc_library(
     deps = [
         ":pool_counters",
         ":surface_layout",
+        ":sdk_enum_code",
         ":surface_transform",
         ":surface_transform_headers",
         "//src/libs/gpu:runtime",

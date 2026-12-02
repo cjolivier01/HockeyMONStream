@@ -1000,6 +1000,64 @@ std::pair<unsigned, unsigned> rotate_forward(
   throw std::runtime_error("unknown orientation");
 }
 
+void transform_packed_depths() {
+  // Include every RGB10A2 color code and every RGBA alpha byte in one image.
+  constexpr unsigned width = 66, height = 32;
+  NvBufSurfTransformConfigParams session{};
+  session.compute_mode = NvBufSurfTransformCompute_GPU;
+  require(NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success, "configure depth session");
+  for (const bool ten : {false, true}) {
+    NvBufSurface* source = create(kFormats[ten], 1, NVBUF_MEM_CUDA_DEVICE, width, height);
+    NvBufSurface* target = create(kFormats[!ten], 1, NVBUF_MEM_CUDA_DEVICE, width, height);
+    source->numFilled = 1;
+    const unsigned bits = ten ? 10 : 8, to_bits = ten ? 8 : 10;
+    std::vector<uint32_t> words(width * height), wanted(words.size());
+    for (unsigned i = 0; i < words.size(); ++i) {
+      for (unsigned c = 0; c < 4; ++c) {
+        const unsigned mask = c == 3 && ten ? 3 : (1u << bits) - 1;
+        const unsigned value = (i + 193 * c) & mask;
+        words[i] |= value << (bits * c);
+        const unsigned output = c == 3 ? (value & 3) : ten ? value / 4 : value * 4;
+        wanted[i] |= output << (to_bits * c);
+      }
+    }
+    const auto& in = source->surfaceList[0];
+    auto& out = target->surfaceList[0];
+    require(
+        cudaMemcpy2D(in.dataPtr, in.pitch, words.data(), width * 4, width * 4, height, cudaMemcpyHostToDevice) ==
+            cudaSuccess,
+        "upload all packed codes");
+    NvBufSurfTransformParams params{};
+    params.transform_flag = NVBUFSURF_TRANSFORM_FILTER;
+    params.transform_filter = NvBufSurfTransformInter_Nearest;
+    require(NvBufSurfTransform(source, target, &params) == NvBufSurfTransformError_Success, "change packed depth");
+    std::vector<uint32_t> actual(words.size());
+    require(
+        cudaMemcpy2D(actual.data(), width * 4, out.dataPtr, out.pitch, width * 4, height, cudaMemcpyDeviceToHost) ==
+            cudaSuccess,
+        "read all packed codes");
+    require(actual == wanted, "packed depth RGB or alpha differs from the SDK");
+#ifdef HSTREAM_USE_HIP
+    auto* original = out.dataPtr;
+    out.dataPtr = static_cast<unsigned char*>(in.dataPtr) + sizeof(uint32_t);
+    require(
+        NvBufSurfTransform(source, target, &params) == NvBufSurfTransformError_Invalid_Params,
+        "accepted an aliased packed depth output");
+    out.dataPtr = original;
+    for (auto* image : {source, target}) {
+      auto& format = image->surfaceList[0].colorFormat;
+      const auto valid = format;
+      std::memset(&format, 0xff, sizeof(format));
+      require(
+          NvBufSurfTransform(source, target, &params) == NvBufSurfTransformError_Unsupported,
+          "accepts unsupported C color-format code");
+      format = valid;
+    }
+#endif
+    require(NvBufSurfaceDestroy(source) == 0 && NvBufSurfaceDestroy(target) == 0, "release packed surfaces");
+  }
+}
+
 void transform_orientations() {
   constexpr unsigned width = 64, height = 48;
   for (const auto& format : {kFormats[0], kFormats[1]}) {
@@ -1320,6 +1378,7 @@ int main(int argc, char** argv) {
     require(copies == 0, "the copy returned before it was complete");
     transform_threads();
     transform_orientations();
+    transform_packed_depths();
 #if defined(HSTREAM_USE_HIP)
     amd_only();
     amd_interpolation();

@@ -44,6 +44,7 @@ cudaError_t ResamplePacked4(
     TransformFilter filter,
     TransformOrientation orientation,
     bool ten_bit,
+    bool output_ten_bit,
     cudaStream_t stream);
 
 } // namespace hm::dsbase

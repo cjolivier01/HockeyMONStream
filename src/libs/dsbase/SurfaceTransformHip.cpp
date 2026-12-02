@@ -2,7 +2,7 @@
 //
 // NVIDIA publishes their declarations in nvbufsurftransform.h and not the
 // library. This is the part first-party code uses: one four-byte-per-pixel
-// surface scaled into another of the same format, with source and destination
+// surface scaled into another, with optional RGBA8 ↔ RGB10A2 repacking, source and destination
 // rectangles and orthogonal orientations, using nearest, bilinear or area
 // sampling. Anything else returns Unsupported, so a
 // caller that needs more fails loudly instead of getting something else.
@@ -12,8 +12,9 @@
 // that the behaviour suite can show that on both backends, and no product
 // code calls it.
 
-#include <cstring>
 #include <type_traits>
+
+#include "hstream/src/libs/dsbase/SdkEnumCode.h"
 
 #include "hstream/src/libs/dsbase/SurfaceTransform.h"
 #include "hstream/src/libs/gpu/Runtime.h"
@@ -24,9 +25,12 @@ namespace {
 // The SDK keeps session parameters per calling thread.
 thread_local NvBufSurfTransformConfigParams session{NvBufSurfTransformCompute_Default, 0, nullptr, {}};
 
+using hm::dsbase::SdkEnumCode;
+using ColorCode = std::underlying_type_t<NvBufSurfaceColorFormat>;
+
 enum class Depth { kNone, kEight, kTen };
 
-Depth DepthOf(NvBufSurfaceColorFormat format) {
+Depth DepthOf(ColorCode format) {
   switch (format) {
     case NVBUF_COLOR_FORMAT_RGBA:
     case NVBUF_COLOR_FORMAT_BGRA:
@@ -45,6 +49,15 @@ Depth DepthOf(NvBufSurfaceColorFormat format) {
     default:
       return Depth::kNone;
   }
+}
+
+bool PackedRgba10(ColorCode format) {
+  return format == NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709 || format == NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_2020;
+}
+
+bool ChangesRgbaDepth(ColorCode input, ColorCode output) {
+  return (input == NVBUF_COLOR_FORMAT_RGBA && PackedRgba10(output)) ||
+      (PackedRgba10(input) && output == NVBUF_COLOR_FORMAT_RGBA);
 }
 
 bool Inside(const hm::dsbase::TransformRect& rect, const NvBufSurfaceParams& surface) {
@@ -74,8 +87,8 @@ bool Overlaps(const NvBufSurfaceParams& a, const NvBufSurfaceParams& b) {
 extern "C" NvBufSurfTransform_Error NvBufSurfTransformSetSessionParams(NvBufSurfTransformConfigParams* config_params) {
   if (!config_params)
     return NvBufSurfTransformError_Invalid_Params;
-  if (config_params->compute_mode != NvBufSurfTransformCompute_Default &&
-      config_params->compute_mode != NvBufSurfTransformCompute_GPU)
+  if (SdkEnumCode(config_params->compute_mode) != NvBufSurfTransformCompute_Default &&
+      SdkEnumCode(config_params->compute_mode) != NvBufSurfTransformCompute_GPU)
     return NvBufSurfTransformError_Unsupported;
   // The SDK refuses a GPU that does not exist here, and so does this.
   int devices = 0;
@@ -113,9 +126,7 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
   hm::dsbase::TransformOrientation orientation{};
   if (flags & NVBUFSURF_TRANSFORM_FLIP) {
     // External C callers can supply any bit pattern in this enum field.
-    std::underlying_type_t<NvBufSurfTransform_Flip> code;
-    std::memcpy(&code, &transform_params->transform_flip, sizeof(code));
-    switch (code) {
+    switch (SdkEnumCode(transform_params->transform_flip)) {
       case NvBufSurfTransform_None:
         break;
       case NvBufSurfTransform_Rotate90:
@@ -143,7 +154,11 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
         return NvBufSurfTransformError_Unsupported;
     }
   }
-  if (orientation.transpose || orientation.reverse_x || orientation.reverse_y) {
+  bool needs_disjoint_storage = orientation.transpose || orientation.reverse_x || orientation.reverse_y;
+  for (uint32_t i = 0; !needs_disjoint_storage && i < src->numFilled; ++i)
+    needs_disjoint_storage =
+        SdkEnumCode(src->surfaceList[i].colorFormat) != SdkEnumCode(dst->surfaceList[i].colorFormat);
+  if (needs_disjoint_storage) {
     for (uint32_t out = 0; out < src->numFilled; ++out) {
       for (uint32_t in = 0; in < src->numFilled; ++in) {
         if (Overlaps(src->surfaceList[in], dst->surfaceList[out]))
@@ -153,7 +168,7 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
   }
   hm::dsbase::TransformFilter filter = hm::dsbase::TransformFilter::kNearest;
   if (flags & NVBUFSURF_TRANSFORM_FILTER) {
-    switch (transform_params->transform_filter) {
+    switch (SdkEnumCode(transform_params->transform_filter)) {
       case NvBufSurfTransformInter_Nearest:
       // On a GPU the SDK's default is nearest.
       case NvBufSurfTransformInter_Default:
@@ -180,8 +195,9 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
   for (uint32_t index = 0; index < src->numFilled && result == NvBufSurfTransformError_Success; ++index) {
     const NvBufSurfaceParams& in = src->surfaceList[index];
     const NvBufSurfaceParams& out = dst->surfaceList[index];
-    const Depth depth = DepthOf(in.colorFormat);
-    if (depth == Depth::kNone || in.colorFormat != out.colorFormat) {
+    const ColorCode input_format = SdkEnumCode(in.colorFormat), output_format = SdkEnumCode(out.colorFormat);
+    const Depth depth = DepthOf(input_format);
+    if (depth == Depth::kNone || (input_format != output_format && !ChangesRgbaDepth(input_format, output_format))) {
       result = NvBufSurfTransformError_Unsupported;
       break;
     }
@@ -211,6 +227,7 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
             filter,
             orientation,
             depth == Depth::kTen,
+            DepthOf(output_format) == Depth::kTen,
             session.cuda_stream) != cudaSuccess)
       result = NvBufSurfTransformError_Execution_Error;
   }

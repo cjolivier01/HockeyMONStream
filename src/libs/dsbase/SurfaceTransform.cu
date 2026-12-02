@@ -77,7 +77,19 @@ __device__ SamplingPoint sample_point(int x, int y, int width, int height, Trans
   return p;
 }
 
-template <bool TenBit, bool Oriented>
+// The SDK changes precision by shifting RGB by two bits and carrying the
+// low two alpha bits in either direction. Apply it after resampling.
+template <bool Repack>
+__device__ uint32_t output_word(uint32_t word, bool ten_bit) {
+  if constexpr (!Repack)
+    return word;
+  if (ten_bit) {
+    return ((word >> 2) & 0x000000ffu) | ((word >> 4) & 0x0000ff00u) | ((word >> 6) & 0x03ff0000u);
+  }
+  return ((word & 0x000000ffu) << 2) | ((word & 0x0000ff00u) << 4) | ((word & 0x03ff0000u) << 6);
+}
+
+template <bool TenBit, bool Oriented, bool Repack>
 __global__ void area(
     TransformImage source,
     TransformRect from,
@@ -112,10 +124,10 @@ __global__ void area(
   for (unsigned c = 0; c < 4; ++c)
     result |= static_cast<uint32_t>((sums[c] + total / 2) / total) << (bits * c);
   auto* row = static_cast<unsigned char*>(target.data) + static_cast<size_t>(to.top + y) * target.pitch;
-  reinterpret_cast<uint32_t*>(row)[to.left + x] = result;
+  reinterpret_cast<uint32_t*>(row)[to.left + x] = output_word<Repack>(result, TenBit);
 }
 
-template <bool Oriented>
+template <bool Oriented, bool Repack>
 __global__ void resample(
     const unsigned char* source,
     uint32_t source_pitch,
@@ -164,9 +176,9 @@ __global__ void resample(
   }
   *reinterpret_cast<uint32_t*>(
       target + static_cast<size_t>(to_top + y) * target_pitch + static_cast<size_t>(to_left + x) * 4) =
-      store(result, ten_bit);
+      output_word<Repack>(store(result, ten_bit), ten_bit);
 }
-template <bool Oriented>
+template <bool Oriented, bool Repack>
 cudaError_t launch(
     const TransformImage& source,
     const TransformRect& from,
@@ -188,12 +200,12 @@ cudaError_t launch(
   (void)cudaGetLastError();
   if (filter == TransformFilter::kArea) {
     if (ten_bit)
-      area<true, Oriented><<<grid, block, 0, stream>>>(source, from, target, to, orientation);
+      area<true, Oriented, Repack><<<grid, block, 0, stream>>>(source, from, target, to, orientation);
     else
-      area<false, Oriented><<<grid, block, 0, stream>>>(source, from, target, to, orientation);
+      area<false, Oriented, Repack><<<grid, block, 0, stream>>>(source, from, target, to, orientation);
     return cudaGetLastError();
   }
-  resample<Oriented><<<grid, block, 0, stream>>>(
+  resample<Oriented, Repack><<<grid, block, 0, stream>>>(
       static_cast<const unsigned char*>(source.data),
       source.pitch,
       from.left,
@@ -221,11 +233,17 @@ cudaError_t ResamplePacked4(
     TransformFilter filter,
     TransformOrientation orientation,
     bool ten_bit,
+    bool output_ten_bit,
     cudaStream_t stream) {
   // The usual no-flip kernel has no orientation tests in its pixel loop.
-  if (orientation.transpose || orientation.reverse_x || orientation.reverse_y)
-    return launch<true>(source, from, target, to, filter, orientation, ten_bit, stream);
-  return launch<false>(source, from, target, to, filter, orientation, ten_bit, stream);
+  if (orientation.transpose || orientation.reverse_x || orientation.reverse_y) {
+    if (ten_bit != output_ten_bit)
+      return launch<true, true>(source, from, target, to, filter, orientation, ten_bit, stream);
+    return launch<true, false>(source, from, target, to, filter, orientation, ten_bit, stream);
+  }
+  if (ten_bit != output_ten_bit)
+    return launch<false, true>(source, from, target, to, filter, orientation, ten_bit, stream);
+  return launch<false, false>(source, from, target, to, filter, orientation, ten_bit, stream);
 }
 
 } // namespace hm::dsbase
