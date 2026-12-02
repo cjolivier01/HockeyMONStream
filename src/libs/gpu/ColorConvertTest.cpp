@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -372,17 +373,23 @@ struct YuvBytes {
   std::vector<uint8_t> y, uv;
   size_t y_pitch, uv_pitch;
 };
+struct Resize {
+  int width, height;
+  RgbResizeFilter filter;
+};
 YuvBytes RunToYuv(
     const Pixels& pixels,
     const Colorimetry& color,
     ChromaSiting siting,
     bool ten_bit_output,
-    cudaStream_t stream) {
+    cudaStream_t stream,
+    std::optional<Resize> resize = std::nullopt) {
+  const int width = resize ? resize->width : pixels.width, height = resize ? resize->height : pixels.height;
   const size_t pitch = pixels.width * 4 + 12, sample = ten_bit_output ? 2 : 1;
   const auto input_bytes = Bytes(pixels, pitch);
-  YuvBytes output{{}, {}, pixels.width * sample + 10 * sample, pixels.width * sample + 4 * sample};
-  output.y.assign(output.y_pitch * pixels.height, kBeside);
-  output.uv.assign(output.uv_pitch * (pixels.height / 2), kBeside);
+  YuvBytes output{{}, {}, width * sample + 10 * sample, width * sample + 4 * sample};
+  output.y.assign(output.y_pitch * height, kBeside);
+  output.uv.assign(output.uv_pitch * (height / 2), kBeside);
   Buffer device_input(input_bytes.size()), device_y(output.y.size()), device_uv(output.uv.size());
   Up(device_input.data, input_bytes.data(), input_bytes.size(), stream);
   Up(device_y.data, output.y.data(), output.y.size(), stream);
@@ -400,11 +407,14 @@ YuvBytes RunToYuv(
       device_uv.data,
       output.y_pitch,
       output.uv_pitch,
-      pixels.width,
-      pixels.height,
+      width,
+      height,
       ten_bit_output ? PixelFormat::kP010 : PixelFormat::kNv12,
       Encode(color, ten_bit_output)};
-  Gpu(ConvertRgbToYuv420(input, target, siting, stream), "RGB to 4:2:0");
+  if (resize)
+    Gpu(ScaleRgbToCenteredYuv420(input, target, resize->filter, stream), "resize to 4:2:0");
+  else
+    Gpu(ConvertRgbToYuv420(input, target, siting, stream), "RGB to 4:2:0");
   Down(output.y.data(), device_y.data, output.y.size(), stream);
   Down(output.uv.data(), device_uv.data, output.uv.size(), stream);
   return output;
@@ -495,6 +505,87 @@ void AgainstTheReference(cudaStream_t stream) {
         }
   std::cout << "4:2:0 to RGB: " << to_rgb.samples << " codes, " << to_rgb.off_by_one << " one off the reference\n"
             << "RGB to 4:2:0: " << to_yuv.samples << " codes, " << to_yuv.off_by_one << " one off the reference\n";
+}
+
+// One-dimensional reference weights, in source pixel-edge coordinates.
+double Coverage(int source, int input_size, int output, int output_size, RgbResizeFilter filter) {
+  const double step = double(input_size) / output_size;
+  const double begin = output * step, end = (output + 1) * step;
+  const double center = .5 * (begin + end);
+  switch (filter) {
+    case RgbResizeFilter::kNearest:
+      return source == static_cast<int>(center);
+    case RgbResizeFilter::kBilinear:
+      return std::max(0., 1. - std::abs(source - std::clamp(center - .5, 0., double(input_size - 1))));
+    case RgbResizeFilter::kArea:
+      return std::max(0., std::min(end, source + 1.) - std::max(begin, double(source))) / step;
+  }
+  return 0.;
+}
+
+void SinkResize(cudaStream_t stream) {
+  Tally tally;
+  for (bool ten_in : {false, true}) {
+    const auto input = SomePixels(13, 9, ten_in, 1209);
+    for (const auto filter : {RgbResizeFilter::kNearest, RgbResizeFilter::kBilinear, RgbResizeFilter::kArea}) {
+      // A reduction in both axes, then a reduction in x and enlargement in y.
+      for (const int height : {4, 14}) {
+        const Resize resize{8, height, filter};
+        Pixels reference{resize.width, height, ten_in, {}};
+        for (int y = 0; y < height; ++y) {
+          for (int x = 0; x < resize.width; ++x) {
+            std::array<double, 3> pixel{};
+            for (int j = 0; j < input.height; ++j) {
+              const double wy = Coverage(j, input.height, y, height, filter);
+              for (int i = 0; i < input.width; ++i) {
+                const double weight = wy * Coverage(i, input.width, x, resize.width, filter);
+                for (int c = 0; c < 3; ++c)
+                  pixel[c] += input.rgb[j * input.width + i][c] * weight;
+              }
+            }
+            reference.rgb.push_back(pixel);
+          }
+        }
+        for (bool ten_out : {false, true}) {
+          const auto& color = kColorimetries[ten_out ? 5 : 0];
+          const auto expected = ToYuv(reference, color, {}, ten_out);
+          const auto bytes = RunToYuv(input, color, {}, ten_out, stream, resize);
+          for (int y = 0; y < height; ++y)
+            for (int x = 0; x < resize.width; ++x)
+              Hold(
+                  Sample(bytes.y, bytes.y_pitch, x, y, ten_out),
+                  expected.y[y * resize.width + x],
+                  "scaled RGB",
+                  "Y",
+                  x,
+                  y,
+                  &tally);
+          for (int j = 0; j < height / 2; ++j)
+            for (int i = 0; i < resize.width / 2; ++i) {
+              Hold(
+                  Sample(bytes.uv, bytes.uv_pitch, i * 2, j, ten_out),
+                  expected.U(i, j),
+                  "scaled RGB",
+                  "Cb",
+                  i,
+                  j,
+                  &tally);
+              Hold(
+                  Sample(bytes.uv, bytes.uv_pitch, i * 2 + 1, j, ten_out),
+                  expected.V(i, j),
+                  "scaled RGB",
+                  "Cr",
+                  i,
+                  j,
+                  &tally);
+            }
+          const size_t row = resize.width * (ten_out ? 2 : 1);
+          Untouched(bytes.y, bytes.y_pitch, row, height, "scaled Y padding");
+          Untouched(bytes.uv, bytes.uv_pitch, row, height / 2, "scaled UV padding");
+        }
+      }
+    }
+  }
 }
 
 // One colour over the whole image, both ways, to the codes the standards give.
@@ -891,6 +982,7 @@ void Refusals(cudaStream_t stream) {
 int main() {
   Stream stream;
   AgainstTheReference(stream.value);
+  SinkResize(stream.value);
   const Colorimetry bt709{"BT.709 limited", .2126, .0722, false}, bt709_full{"BT.709 full", .2126, .0722, true};
   // White, black and a grey, which every matrix puts on the same codes, and
   // BT.709's three primaries as the standard's tables have them.
