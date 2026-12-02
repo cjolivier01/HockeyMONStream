@@ -180,7 +180,14 @@ void check_output(GstSample* sample, bool ten_bit, guint filled, int method, con
   gst_buffer_unmap(buffer, &map);
 }
 
-void run(bool ten_bit, guint filled, int method, const char* color, guint bound, bool succeeds) {
+void run(
+    bool ten_bit,
+    guint filled,
+    int method,
+    const char* color,
+    guint bound,
+    bool succeeds,
+    const char* interlace = "progressive") {
   GstElement* pipe = gst_pipeline_new(nullptr);
   GstElement* source = gst_element_factory_make("appsrc", nullptr);
   GstElement* conv = gst_element_factory_make("dsxvideoconvert", nullptr);
@@ -188,6 +195,7 @@ void run(bool ten_bit, guint filled, int method, const char* color, guint bound,
   g_assert_nonnull(conv);
   GstCaps* in = caps(ten_bit, kWidth, kHeight, color);
   GstCaps* out = caps(ten_bit, kOutWidth, kOutHeight, color);
+  gst_caps_set_simple(in, "interlace-mode", G_TYPE_STRING, interlace, nullptr);
   g_object_set(source, "caps", in, "format", GST_FORMAT_TIME, nullptr);
   g_object_set(
       conv,
@@ -244,6 +252,9 @@ int main(int argc, char** argv) {
   }
 #ifdef HSTREAM_USE_HIP
   run(false, 1, 0, nullptr, 2, false);
+  run(false, 1, 1, "sRGB", 2, false, "interleaved");
+  run(false, 1, 0, "1:1:99:1", 2, false);
+  run(true, 1, 0, "1:1:13:99", 2, false);
   run(false, 1, 0, "sRGB", 0, false);
   run(true, 1, 0, "1:1:13:7", 2, true); // Caps retain BT.2020 primaries across this packed resample.
 #endif

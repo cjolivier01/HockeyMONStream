@@ -50,7 +50,8 @@
   "RGB, BGR, BGR10A2_LE, RGB10A2_LE, UYVP, UYVY, BGRA64_LE }"
 #endif
 #ifdef HSTREAM_USE_HIP
-#define DSX_CAPS GST_VIDEO_CAPS_MAKE_WITH_FEATURES(GST_CAPS_FEATURE_MEMORY_NVMM, "{ RGBA, RGB10A2_LE }")
+#define DSX_CAPS GST_VIDEO_CAPS_MAKE_WITH_FEATURES(GST_CAPS_FEATURE_MEMORY_NVMM, "{ RGBA, RGB10A2_LE }") \
+    ", interlace-mode=(string)progressive"
 constexpr guint kMinimumBuffers = 0;
 constexpr guint kInitialBuffers = 0; // The caller supplies the configured pool bound.
 #else
@@ -793,17 +794,7 @@ static gboolean gst_dsx_video_convert_set_caps(GstBaseTransform* transform, GstC
   const gboolean needs_transform = self->disable_passthrough || self->source_crop.enabled() ||
       self->destination_crop.enabled() || self->flip_method != 0 || !same_caps;
 #ifdef HSTREAM_USE_HIP
-  GstVideoColorimetry color{};
-  const gchar* color_name = gst_structure_get_string(input_structure, "colorimetry");
-  const bool valid = color_name && gst_video_colorimetry_from_string(&color, color_name) &&
-      color.matrix == GST_VIDEO_COLOR_MATRIX_RGB && color.range == GST_VIDEO_COLOR_RANGE_0_255 &&
-      color.primaries != GST_VIDEO_COLOR_PRIMARIES_UNKNOWN && color.transfer != GST_VIDEO_TRANSFER_UNKNOWN &&
-      self->output_buffers > 0 && !self->block_linear_output &&
-      (self->nvbuf_memory_type == NVBUF_MEM_DEFAULT || self->nvbuf_memory_type == NVBUF_MEM_CUDA_DEVICE);
-  if (!valid)
-    error_message = g_strdup("HIP resampling requires full-range RGB colorimetry,"
-                             " configured output-buffers and pitch-linear device memory");
-  const bool configured = valid &&
+  const bool configured = dsx_hip_validate_caps(self, input_structure, &error_message) &&
 #else
   const bool configured = !needs_transform ||
 #endif
