@@ -1,7 +1,7 @@
 #include "hstream/src/libs/program/VaSinkConversion.h"
 
+#include "hstream/src/libs/common/GstVideoColorValidation.h"
 #include "hstream/src/libs/gpu/vaapi/PackedHipSurface.h"
-#include "hstream/src/libs/gpu/vaapi/VaColorimetry.h"
 #include "hstream/src/libs/program/VaProgramOutput.h"
 
 namespace hm::playcropper {
@@ -14,9 +14,8 @@ absl::StatusOr<std::unique_ptr<gpu::VaHipFrame>> ConvertToVaSinkSurface(
     hipStream_t stream) {
   if (input.numFilled != 1)
     return absl::InvalidArgumentError("Expected one filled HIP surface");
-  if (rgb.matrix != GST_VIDEO_COLOR_MATRIX_RGB || rgb.range != GST_VIDEO_COLOR_RANGE_0_255 ||
-      !gpu::KnownColorValue(GST_TYPE_VIDEO_COLOR_PRIMARIES, rgb.primaries) ||
-      !gpu::KnownColorValue(GST_TYPE_VIDEO_TRANSFER_FUNCTION, rgb.transfer) ||
+  if (!valid_video_colorimetry(rgb) || !valid_video_colorimetry(info.colorimetry) ||
+      rgb.matrix != GST_VIDEO_COLOR_MATRIX_RGB || rgb.range != GST_VIDEO_COLOR_RANGE_0_255 ||
       rgb.primaries != info.colorimetry.primaries || rgb.transfer != info.colorimetry.transfer)
     return absl::InvalidArgumentError("VA output must preserve the packed RGB input's transfer and primaries");
   const auto packed = gpu::DescribePackedHipSurface(input);

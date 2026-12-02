@@ -1,5 +1,7 @@
 #include "hstream/src/libs/common/PackedFrameColor.h"
 
+#include "hstream/src/libs/common/GstVideoColorValidation.h"
+
 namespace hm {
 namespace {
 constexpr char kName[] = "GstHmPackedFrameColorV1";
@@ -52,8 +54,9 @@ std::optional<GstVideoColorimetry> packed_frame_color(GstBuffer* buffer) {
 }
 
 bool set_packed_frame_color(GstBuffer* buffer, const GstVideoColorimetry& color) {
-  if (!buffer || !gst_buffer_is_writable(buffer) || color.range != GST_VIDEO_COLOR_RANGE_0_255 ||
-      color.matrix != GST_VIDEO_COLOR_MATRIX_RGB || !Known(color.transfer, color.primaries))
+  if (!buffer || !gst_buffer_is_writable(buffer) || !valid_video_colorimetry(color) ||
+      color.range != GST_VIDEO_COLOR_RANGE_0_255 ||
+      color.matrix != GST_VIDEO_COLOR_MATRIX_RGB)
     return false;
   const auto* info = ColorInfo();
   if (!info)
