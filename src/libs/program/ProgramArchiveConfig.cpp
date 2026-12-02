@@ -61,12 +61,12 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
       if (prefix.empty())
         return absl::InvalidArgumentError("Missing archive sink definition: " + name);
       const int id = sink["sink-id"].as<int>();
-      if (id < 0 || sink["codec"].as<int>() != 2 || sink["enc-type"].as<int>() != 0)
+      if (id < 0 || (!mobile && sink["codec"].as<int>() != 2) || sink["enc-type"].as<int>() != 0)
         return absl::UnimplementedError("AMD archives require a nonnegative sink ID and hardware HEVC");
       if (!ids.insert(id).second)
         return absl::InvalidArgumentError("Program archive sink IDs must be unique");
       if ((Rank(config, prefix + "container") > 0 && sink["container"].as<int>() != 1) ||
-          (Rank(config, prefix + "profile") > 0 && sink["profile"].as<int>() != 1))
+          (!mobile && Rank(config, prefix + "profile") > 0 && sink["profile"].as<int>() != 1))
         return absl::UnimplementedError("AMD archives currently require Main10 HEVC in MP4");
 
       auto output = program;
@@ -238,7 +238,15 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
       if (!paths.insert(std::filesystem::weakly_canonical(path)).second)
         return absl::InvalidArgumentError("Program archive outputs resolve to the same file");
       result.emplace(
-          name, ProgramArchiveConfig{id, four_k ? "program-4k" : mobile ? "program-mobile" : "program", path, output});
+          name,
+          ProgramArchiveConfig{
+              id,
+              four_k       ? "program-4k"
+                  : mobile ? "program-mobile"
+                           : "program",
+              path,
+              output,
+              !mobile});
     }
     return result;
   } catch (const std::exception& error) {

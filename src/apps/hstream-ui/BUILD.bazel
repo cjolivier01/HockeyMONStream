@@ -929,7 +929,7 @@ cc_library(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = cuda_dependencies("highlight_reel_pipeline", [":highlight_web_preview", ":highlight_scene", ":highlight_mp4_audio", ":highlights_encode_settings", "//src/libs/highlights:texture_blend",
-            "//src/apps/apps-common:hm_gpu_preview", "@deepstream//:deepstream_lib", "@gstreamer", "@qt//:qt_gui"]),
+            "//src/apps/apps-common:encoder_dimensions", "//src/apps/apps-common:hm_gpu_preview", "@deepstream//:deepstream_lib", "@gstreamer", "@qt//:qt_gui"]),
 )
 
 cc_library(

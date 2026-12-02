@@ -23,6 +23,9 @@
 namespace hm::program {
 namespace {
 using Clock = std::chrono::steady_clock;
+bool Encoded(VaProgramSinkKind kind) {
+  return kind == VaProgramSinkKind::kHevcMp4 || kind == VaProgramSinkKind::kH264Mp4;
+}
 Clock::time_point Deadline(GstClockTime timeout) {
   const auto now = Clock::now();
   const auto delay = std::chrono::nanoseconds(timeout);
@@ -173,10 +176,12 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
     case VaProgramSinkKind::kDiscard:
       graph = "appsrc name=frames format=time ! fakesink name=output enable-last-sample=false";
       break;
+    case VaProgramSinkKind::kH264Mp4:
     case VaProgramSinkKind::kHevcMp4:
       if (config.output_fd < 0 || !config.bitrate_kbps || !config.keyframe_interval ||
           !config.maximum_encoded_packet_bytes)
-        return absl::InvalidArgumentError("HEVC output requires a descriptor, bitrate, key interval and packet bound");
+        return absl::InvalidArgumentError(
+            "Encoded output requires a descriptor, bitrate, key interval and packet bound");
       break;
     case VaProgramSinkKind::kPreview:
       if (config.pool_frames < 2)
@@ -193,13 +198,15 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
   if (!pool.ok())
     return pool.status();
   impl->pool = std::move(*pool);
-  if (config.kind == VaProgramSinkKind::kHevcMp4) {
-    auto* selected = gpu::MakeVaElement("h265enc", impl->pool->render_node());
+  if (Encoded(config.kind)) {
+    const bool hevc = config.kind == VaProgramSinkKind::kHevcMp4;
+    auto* selected = gpu::MakeVaElement(hevc ? "h265enc" : "h264enc", impl->pool->render_node());
     if (!selected)
-      return absl::UnavailableError("No HEVC VA encoder on the selected HIP render node");
+      return absl::UnavailableError("No requested VA encoder on the selected HIP render node");
     const std::string factory = gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(gst_element_get_factory(selected)));
     gst_object_unref(selected);
-    graph = "appsrc name=frames format=time ! " + factory + " name=encoder b-frames=0 ! h265parse ! ";
+    graph = "appsrc name=frames format=time ! " + factory + " name=encoder b-frames=0 ! " +
+        (hevc ? "h265parse" : "h264parse") + " ! ";
     if (config.audio) {
       // Cover AAC-LC's input accumulation and priming plus the mux's retained
       // current/next audio packets (four 1024-sample units). Keep this encoded
@@ -223,6 +230,7 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
   if (config.audio) {
     graph += " appsrc name=audio format=time ! ";
     switch (config.kind) {
+      case VaProgramSinkKind::kH264Mp4:
       case VaProgramSinkKind::kHevcMp4: {
         // The mux retains a picture until its successor determines its
         // duration. Cover that lookahead and the producer's current frame
@@ -283,7 +291,7 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
         "max-bytes",
         guint64(config.audio->queue_samples * config.audio->format.channels * sizeof(float)),
         nullptr);
-    if (config.kind == VaProgramSinkKind::kHevcMp4) {
+    if (Encoded(config.kind)) {
       auto* encoder = gst_bin_get_by_name(GST_BIN(impl->pipeline), "aac");
       if (!encoder)
         return absl::InternalError("Program audio graph is missing its encoder");
@@ -335,7 +343,7 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
       gst_object_unref(output);
     }
   }
-  if (config.kind == VaProgramSinkKind::kHevcMp4) {
+  if (Encoded(config.kind)) {
     impl->fd = fcntl(config.output_fd, F_DUPFD_CLOEXEC, 0);
     struct stat file{};
     if (impl->fd < 0 || lseek(impl->fd, 0, SEEK_CUR) != 0 || fstat(impl->fd, &file) || !S_ISREG(file.st_mode) ||
@@ -364,10 +372,13 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
         !SetUnsigned(encoder, "key-int-max", config.keyframe_interval)) {
       if (encoder)
         gst_object_unref(encoder);
-      return absl::InvalidArgumentError("HEVC bitrate or key interval exceeds the selected encoder's limits");
+      return absl::InvalidArgumentError("Archive bitrate or key interval exceeds the selected encoder's limits");
     }
-    const auto color =
-        InstallEncodedColorimetry(encoder, EncodedCodec::kHevc, config.video, config.maximum_encoded_packet_bytes);
+    const auto color = InstallEncodedColorimetry(
+        encoder,
+        config.kind == VaProgramSinkKind::kHevcMp4 ? EncodedCodec::kHevc : EncodedCodec::kH264,
+        config.video,
+        config.maximum_encoded_packet_bytes);
     gst_object_unref(encoder);
     if (!color.ok())
       return color;
@@ -458,7 +469,7 @@ absl::Status VaProgramSink::Finish() {
     if (!polled.ok())
       return polled;
     if (impl.finished) {
-      if (impl.config.kind == VaProgramSinkKind::kHevcMp4 && impl.config.audio && !impl.audio_finalized) {
+      if (Encoded(impl.config.kind) && impl.config.audio && !impl.audio_finalized) {
         const auto edited = media::FinalizeMp4Audio(impl.fd, impl.config.audio->format.rate, impl.audio_samples);
         if (!edited.ok())
           return impl.Retire(edited);
@@ -599,7 +610,7 @@ absl::Status VaProgramSink::ResetTimeline() {
   const auto status = impl.Poll();
   if (!status.ok())
     return status;
-  if (impl.config.kind == VaProgramSinkKind::kHevcMp4 || impl.paused || impl.eos_sent)
+  if (Encoded(impl.config.kind) || impl.paused || impl.eos_sent)
     return absl::FailedPreconditionError("Timeline reset requires unpaused local Program output before EOS");
   if (gst_element_set_state(impl.pipeline, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE)
     return impl.Retire(absl::UnavailableError("Program output could not flush its timeline"));

@@ -1042,6 +1042,8 @@ int main() {
           mapped_defaults["sink7"]["max-output-width"].as<int>() == 1920 &&
           mapped_defaults["sink7"]["max-output-height"].as<int>() == 1080 &&
           mapped_defaults["sink7"]["bitrate"].as<int>() == 6000000 &&
+          mapped_defaults["sink7"]["codec"].as<int>() == NV_DS_ENCODER_H264 &&
+          mapped_defaults["sink7"]["profile"].as<int>() == 4 &&
           mapped_defaults["sink7"]["interpolation-method"].as<int>() == 3 &&
           mapped_defaults["hmplaycropper"]["fixed-edge-rotation-angle"].as<double>() == 10.0 &&
           mapped_defaults["ds-playtracker"]["fixed-edge-rotation-angle"].as<double>() == 10.0 &&

@@ -371,3 +371,12 @@ Qt terminal synthesis honors the shared scoped applicability: an unconfirmed
 restart cannot mark a completed solve failed or establish successful publication.
 
 Ownership recovery fences delayed CLI admission and helper permits against durable revocation. `game_operation::Completion` guards publication and destructive completion cleanup; long remux/copy work rechecks before commit. Managed manifests retain the producer token across separate finalizer processes. A denied completion leaves named work in place, without entering legacy failure relocation or deletion. See `docs/ownership-recovery.md`.
+
+- Web archive policy is `video_out.prefer_h264`, applied by the outer service.
+  `Configurator::configure_archive_codecs` queries the selected NVIDIA GPU and
+  keeps HEVC for oversized or unresolved canvases without shrinking them to fit
+  H.264. Stitched panoramas always use HEVC. Native desktop archives retain their existing policy. Mobile is always
+  H.264 8-bit on NVIDIA and AMD; VA publication records the selected codec.
+  `WebJobMain` requests the same full-size H.264 preference for highlights through
+  `HighlightReelPipeline`; Qt highlight exports retain their existing policy.
+  See `docs/archive-codecs.md`.

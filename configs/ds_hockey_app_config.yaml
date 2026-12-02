@@ -315,10 +315,10 @@ sink7:
   type: 10
   container: 2
   output-file: program_mobile_output.mkv
-  codec: 2
+  codec: 1
   enc-type: 0
   sync: 0
-  profile: 0
+  profile: 4
   source-id: 0
 
 # sink2:

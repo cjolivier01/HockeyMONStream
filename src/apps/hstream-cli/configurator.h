@@ -294,6 +294,7 @@ class Configurator {
       const std::vector<std::string>& left_files,
       const std::vector<std::string>& right_files,
       size_t& num_video_sources);
+  absl::Status configure_archive_codecs(YAML::Node& pipeline) const;
   absl::Status configure_encode_file_outputs(YAML::Node& pipeline, const std::vector<std::string>& source_video_paths)
       const;
   absl::Status configure_source_bit_depth(

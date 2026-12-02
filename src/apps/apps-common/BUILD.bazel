@@ -364,6 +364,7 @@ cc_test(
 
 cc_library(
     name = "encoder_dimensions",
+    visibility = ["//src/apps/hstream-cli:__pkg__", "//src/apps/hstream-ui:__pkg__"],
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["EncoderDimensions.cpp"],
@@ -958,6 +959,16 @@ cc_test(
 
 cc_test(
     name = "program_4k_archive_gpu_test",
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["Program4kArchiveGpuTest.cpp"],
+    size = "medium",
+    tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
+    deps = [":deepstream_apps_common", "@gstreamer"],
+)
+
+cc_test(
+    name = "program_h264_archive_gpu_test",
+    args = ["web"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["Program4kArchiveGpuTest.cpp"],
     size = "medium",

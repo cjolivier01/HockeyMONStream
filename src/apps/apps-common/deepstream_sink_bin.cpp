@@ -1147,6 +1147,12 @@ static gboolean create_encode_file_bin(
     gboolean main10_output = FALSE,
     gboolean program_4k_output = FALSE,
     gboolean program_mobile_output = FALSE) {
+  // Enforce the mobile format even for direct callers or old native presets.
+  if (program_mobile_output) {
+    config->codec = NV_DS_ENCODER_H264;
+    config->enc_type = NV_DS_ENCODER_TYPE_HW;
+    config->profile = 4;
+  }
   GstCaps* caps = NULL;
   gboolean ret = FALSE;
   gchar elem_name[50];
@@ -1231,9 +1237,14 @@ static gboolean create_encode_file_bin(
     goto done;
   }
 
-  if ((main10_output || program_4k_output || program_mobile_output) &&
-      (config->codec != NV_DS_ENCODER_H265 || config->enc_type != NV_DS_ENCODER_TYPE_HW)) {
-    NVGSTDS_ERR_MSG_V("Main10 stitched, 4K Program and mobile Program archives require the hardware HEVC encoder");
+  if (main10_output && (config->codec != NV_DS_ENCODER_H265 || config->enc_type != NV_DS_ENCODER_TYPE_HW)) {
+    NVGSTDS_ERR_MSG_V("Main10 stitched archives require the hardware HEVC encoder");
+    goto done;
+  }
+  if ((program_4k_output || program_mobile_output) &&
+      (config->enc_type != NV_DS_ENCODER_TYPE_HW ||
+       (config->codec != NV_DS_ENCODER_H264 && config->codec != NV_DS_ENCODER_H265))) {
+    NVGSTDS_ERR_MSG_V("Derived Program archives require a hardware H.264 or HEVC encoder");
     goto done;
   }
   if (program_mobile_output && (!config->max_output_width || !config->max_output_height)) {

@@ -352,23 +352,23 @@ int main(int argc, char** argv) {
     return 1;
   }
   const QString source10 = dir.filePath("source10.mp4");
-  if (!run(
-          "ffmpeg",
-          {"-v",
-           "error",
-           "-f",
-           "lavfi",
-           "-i",
-           "color=c=blue:s=640x360:r=30:d=2",
-           "-vf",
-           "format=yuv420p10le",
-           "-c:v",
-           "libx265",
-           "-x265-params",
-           "pools=1:frame-threads=1:log-level=error",
-           "-pix_fmt",
-           "yuv420p10le",
-           source10}))
+  // Jetson uses V4L2 rather than desktop NVENC. Keep its portable CPU
+  // fixture, while also supporting desktop FFmpeg builds without libx265.
+  bool nvenc_fixture = false;
+#if !defined(__aarch64__) || defined(AARCH64_IS_SBSA)
+  QByteArray fixture_encoders;
+  if (!run("ffmpeg", {"-hide_banner", "-encoders"}, &fixture_encoders))
+    return 1;
+  nvenc_fixture = ParseFfmpegEncoderList(QString::fromUtf8(fixture_encoders)).contains("hevc_nvenc");
+#endif
+  const QString fixture_pixels = nvenc_fixture ? "p010le" : "yuv420p10le";
+  QStringList fixture_args{"-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=640x360:r=30:d=2",
+                           "-vf", "format=" + fixture_pixels, "-c:v", nvenc_fixture ? "hevc_nvenc" : "libx265",
+                           "-pix_fmt", fixture_pixels};
+  if (!nvenc_fixture)
+    fixture_args << "-x265-params" << "pools=1:frame-threads=1:log-level=error";
+  fixture_args << source10;
+  if (!run("ffmpeg", fixture_args))
     return 1;
   auto high = r;
   high.archive_path = source10;
@@ -397,6 +397,30 @@ int main(int argc, char** argv) {
           &depth) ||
       !depth.contains("10")) {
     std::cerr << "Lost ten-bit export " << depth.constData();
+    return 1;
+  }
+  // A web export of the same ten-bit HEVC source is browser-compatible H.264,
+  // while the native export above retains its original HEVC policy.
+  high.prefer_h264 = true;
+  high.output_path = dir.filePath("web-h264.mp4");
+  if (!pipeline.Start(high, &error) || !wait(pipeline))
+    return 1;
+  QByteArray web_codec;
+  if (!run(
+          "ffprobe",
+          {"-v",
+           "error",
+           "-select_streams",
+           "v:0",
+           "-show_entries",
+           "stream=codec_name,pix_fmt,width,height",
+           "-of",
+           "default=nw=1",
+           high.output_path},
+          &web_codec) ||
+      !web_codec.contains("codec_name=h264") || !web_codec.contains("pix_fmt=yuv420p") || web_codec.contains("10le") ||
+      !web_codec.contains("width=640") || !web_codec.contains("height=360")) {
+    std::cerr << "Web export did not preserve geometry as H.264 8-bit: " << web_codec.constData();
     return 1;
   }
   // Cards work with no archive, and cancellation unblocks bounded queues.

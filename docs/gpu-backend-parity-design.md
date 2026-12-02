@@ -1171,7 +1171,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Scoreboard overlay with other filtering or sharpening | Refused | 6 |
 | Watermark on Program and on the stitched archive | Missing | 6 and 7 |
 | Watermark on the stitched preview | Missing | 8, with the preview sink that draws it |
-| Program, 4K and mobile archives as Main10 HEVC in MP4; managed publication | Have | 7 |
+| Program and 4K Main10 HEVC; mobile 8-bit H.264 in MP4; managed publication | Have | 7 |
 | Other codecs, containers and profiles | Refused | 7, for what `VaProgramSink` can be taught. It has three kinds today: discard, HEVC in MP4, and preview |
 | Interpolation `algo1`, `algo3`, `algo4` in the archive branches | Refused | 7 |
 | Audio: one source-linked track from one camera, with source start offsets | Have | 7 |

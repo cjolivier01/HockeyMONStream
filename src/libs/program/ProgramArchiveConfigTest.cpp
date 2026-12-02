@@ -134,9 +134,13 @@ int main(int argc, char** argv) {
           result->size() == 3 && phone.kind == "program-mobile" && phone.sink_id == 7 &&
               phone.path == directory / "program_mobile_output.mp4" && phone.output.width == 1920 &&
               phone.output.height == 1080 && phone.output.bitrate_kbps == 6000 &&
-              phone.output.keyframe_interval == 120,
+              phone.output.keyframe_interval == 120 && !phone.hevc && result->at("ENCODE_FILE").hevc &&
+              result->at("ENCODE_PROGRAM_4K_FILE").hevc,
           "Baseline mobile archive geometry, bitrate or keyframe interval changed");
     }
+    result = mobile({"pipeline.sink7.codec=2,pipeline.sink7.profile=1"});
+    Check(result.ok() && !result->at("ENCODE_PROGRAM_MOBILE_FILE").hevc,
+          "A saved HEVC mobile preset defeated the H.264 format policy");
     // The camera's bits-per-pixel is what this route exists to not inherit.
     result = mobile({}, hm::make_bitrate_per_pixel(100000000, 5312, 2988));
     Check(
@@ -242,7 +246,6 @@ int main(int argc, char** argv) {
           "video_out.program_mobile.bitrate=0",
           "video_out.program_mobile.keyframe_interval_seconds=0",
           "video_out.program_mobile.keyframe_interval_seconds=-2",
-          "pipeline.sink7.codec=1",
           "pipeline.sink7.width=1920",
           "pipeline.sink7.sink-id=6"})
       Check(!mobile({invalid}).ok(), std::string("Unsupported mobile archive setting accepted: ") + invalid);

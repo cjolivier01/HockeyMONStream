@@ -1,4 +1,5 @@
 #include "configurator.h"
+#include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/PinnedFile.h"
@@ -6030,6 +6031,10 @@ absl::Status Configurator::map_common_config_keys() {
       }
     }
     if (sink_type == NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE) {
+      // Mobile is a distribution format, including when an older preset says HEVC.
+      sink["codec"] = static_cast<int>(NV_DS_ENCODER_H264);
+      sink["enc-type"] = static_cast<int>(NV_DS_ENCODER_TYPE_HW);
+      sink["profile"] = 4; // H.264 High, 8-bit 4:2:0.
       // Size and bitrate are the whole point of this route, so unlike the
       // other archives it takes none of them from the camera or from a
       // structural fallback. Each one resolves from the baseline and fails
@@ -7756,6 +7761,79 @@ absl::Status Configurator::configure_job_telemetry(YAML::Node& pipeline, bool st
       entry.second = entry.second.as<std::string>() + ";telemetry-db-dir=" + telemetry_directory +
           ";telemetry-game-id=" + game_id_;
     }
+  }
+  return absl::OkStatus();
+}
+
+absl::Status Configurator::configure_archive_codecs(YAML::Node& pipeline) const {
+  const auto preference = get_node(config_, "video_out.prefer_h264");
+  if (!preference || !preference->IsScalar())
+    return absl::InvalidArgumentError("Effective baseline requires video_out.prefer_h264");
+  bool prefer_h264;
+  try {
+    prefer_h264 = preference->as<bool>();
+  } catch (const YAML::Exception&) {
+    return absl::InvalidArgumentError("video_out.prefer_h264 must be a boolean");
+  }
+  for (auto entry : pipeline) {
+    if (!entry.first.IsScalar() || !absl::StartsWith(entry.first.Scalar(), "sink") || !entry.second.IsMap())
+      continue;
+    auto sink = entry.second;
+    const auto type = static_cast<NvDsSinkType>(get_node_value<int>(sink, "type", 0));
+    if (type == NV_DS_SINK_ENCODE_STITCHED_FILE) {
+      // Panoramas retain HEVC, including 10-bit output when resolved above.
+      const bool main10 = get_node_value<int>(sink, "codec", 0) == NV_DS_ENCODER_H265 &&
+          get_node_value<int>(sink, "profile", 0) == 1;
+      sink["codec"] = static_cast<int>(NV_DS_ENCODER_H265);
+      sink["enc-type"] = static_cast<int>(NV_DS_ENCODER_TYPE_HW);
+      sink["profile"] = main10 ? 1 : 0;
+      continue;
+    }
+    const bool mobile = type == NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE;
+    if (!mobile && (!prefer_h264 || !is_enabled(sink)))
+      continue;
+    if (!mobile && type != NV_DS_SINK_ENCODE_FILE && type != NV_DS_SINK_ENCODE_PROGRAM_4K_FILE)
+      continue;
+    bool h264 = mobile;
+    if (!mobile) {
+      const auto geometry = pipeline["hmplaycropper"];
+      guint width = get_node_value<guint>(geometry, "output-width", 0);
+      guint height = get_node_value<guint>(geometry, "output-height", 0);
+      if (type == NV_DS_SINK_ENCODE_PROGRAM_4K_FILE) {
+        // This route already promises a UHD bound regardless of the canvas.
+        // Use its actual fitted aspect when known, so a small output is not
+        // rejected just because the full UHD box exceeds an older GPU's limit.
+        const auto uhd = hm::fit_encoder_dimensions(width, height, {2, 2, 3840, 2160});
+        width = uhd ? uhd->first : 3840;
+        height = uhd ? uhd->second : 2160;
+      }
+      const int global_gpu_id = get_node_value<int>(pipeline, "application.global-gpu-id", -1);
+      const guint gpu_id = get_node_value<guint>(sink, "gpu-id", global_gpu_id < 0 ? 0U : guint(global_gpu_id));
+      GstElement* encoder = gst_element_factory_make("nvv4l2h264enc", nullptr);
+      const auto limits = encoder
+          ? hm::query_encoder_dimensions(encoder, false, gpu_id)
+          : std::nullopt;
+      if (encoder)
+        gst_object_unref(encoder);
+      if (!limits)
+        return absl::UnavailableError("Could not query the selected GPU's H.264 archive limits");
+      const auto fitted = hm::fit_encoder_dimensions(width, height, *limits);
+      h264 = fitted && fitted->first == width && fitted->second == height;
+      // An unresolved one-pass canvas cannot establish that H.264 fits. Keep
+      // HEVC rather than resize the eventual recording to make it fit H.264.
+      g_print(
+          "HSTREAM_ARCHIVE_CODEC sink=%s width=%u height=%u codec=%s\n",
+          entry.first.Scalar().c_str(),
+          width,
+          height,
+          h264 ? "h264" : "hevc");
+    }
+    sink["codec"] = static_cast<int>(h264 ? NV_DS_ENCODER_H264 : NV_DS_ENCODER_H265);
+    sink["enc-type"] = static_cast<int>(NV_DS_ENCODER_TYPE_HW);
+    if (h264)
+      sink["profile"] = 4;
+    else
+      sink["profile"] = 0;
   }
   return absl::OkStatus();
 }
@@ -9746,6 +9824,7 @@ absl::Status Configurator::complete_configuration(
     HM_RETURN_IF_ERROR(materialize_playtracker_config(pipeline, game_dir, pipeline_config_dir));
 
   if (!complete_configuration_enabled || game_id_.empty()) {
+    HM_RETURN_IF_ERROR(configure_archive_codecs(pipeline));
     // Raw/no-game and structurally incomplete launches still require the
     // canonical tracker materialization above, but skip game discovery and
     // dependent stitching configuration.
@@ -10290,6 +10369,7 @@ absl::Status Configurator::complete_configuration(
   HM_RETURN_IF_ERROR(finalize_rink_mask_input_precision(pipeline));
   if (!calibration_required_before_precision && stitching_calibration_required_)
     HM_RETURN_IF_ERROR(claim_runtime_calibration());
+  HM_RETURN_IF_ERROR(configure_archive_codecs(pipeline));
   HM_RETURN_IF_ERROR(configure_encode_file_outputs(pipeline, source_video_paths));
 
   if (show_render_sink) {
