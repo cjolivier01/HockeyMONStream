@@ -36,6 +36,7 @@
 #define cudaGetDevice hipGetDevice
 #define cudaSetDevice hipSetDevice
 #define cudaGetDeviceCount hipGetDeviceCount
+#define cudaMemGetInfo hipMemGetInfo
 #define cudaGetDeviceProperties hipGetDeviceProperties
 #define cudaGetLastError hipGetLastError
 #define cudaGetErrorString hipGetErrorString

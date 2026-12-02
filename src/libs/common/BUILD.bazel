@@ -240,6 +240,26 @@ cc_library(
     ]),
 )
 
+# The native utility library already owns RenderSet on NVIDIA.
+alias(
+    name = "render_set",
+    actual = select({
+        "//:use_hip": ":render_set_hip",
+        "//conditions:default": ":utils",
+    }),
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "render_set_hip",
+    tags = ["amd-only"],
+    srcs = ["RenderSet.cpp"],
+    hdrs = ["RenderSet.h"],
+    target_compatible_with = AMD_ONLY,
+    include_prefix = INCLUDE_PREFIX,
+    deps = [":surface", "@jetson-utils//display"],
+)
+
 cc_library(
   name = "status",
   srcs = [],

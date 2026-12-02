@@ -347,6 +347,10 @@ loads a real algorithm DSO, runs the caps hooks, acquires one NVMM descriptor
 from its native RGBA pool and returns the buffer before unloading the library.
 It checks property and EOS dispatch, and rejects missing modules and symbols.
 The GPU suite runs it against the pinned AMD pool and the installed NVIDIA SDK.
+It also runs `runtime_output_failure_test` with the shared asynchronous worker.
+An allocation wait wakes for a returned buffer, flush or shutdown. A failed
+runtime size posts its original error before another input arrives and a flush
+after that fatal error cannot restart generation.
 
 Sharing and retention:
 
