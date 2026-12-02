@@ -46,6 +46,7 @@ case "$gst_version:$va_version" in
     exit 2
     ;;
 esac
+patches+=(gstreamer-va-h26x-chroma-site.patch)
 if ((ensure)) && [[ -e $prefix ]]; then
   cache_valid=0
   if [[ -x $prefix/run && -f $prefix/build-info.txt && -f $prefix/plugins/libgstva.so ]] &&
