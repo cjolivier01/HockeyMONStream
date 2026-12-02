@@ -1092,6 +1092,22 @@ void amd_only() {
   require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Invalid_Params,
       "the transform took a pitch narrower than a row");
   source->surfaceList[0].pitch = pitch;
+  for (auto* surface : {source, target}) {
+    auto& entry = surface->surfaceList[0];
+    const auto original = entry;
+    entry.dataSize = (entry.height - 1) * entry.pitch + entry.width * 4 - 1;
+    require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Invalid_Params,
+        "transform accepted a truncated final row");
+    entry = original;
+    entry.dataPtr = static_cast<unsigned char*>(entry.dataPtr) + 1;
+    require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Invalid_Params,
+        "transform accepted unaligned packed pixels");
+    entry = original;
+    ++entry.pitch;
+    require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Invalid_Params,
+        "transform accepted unaligned packed rows");
+    entry = original;
+  }
   // A runtime call that failed leaves its error with the thread. The
   // transform must not report it as its own launch's.
   void* impossible = nullptr;
