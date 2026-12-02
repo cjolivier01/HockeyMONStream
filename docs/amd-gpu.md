@@ -405,6 +405,19 @@ No decoded pixels are mapped. The reader returns file-relative stream timestamps
 Cancellation is permanent and checked between bounded waits. GStreamer/driver
 calls themselves are not interruptible. Errors retire the reader.
 
+The shared graph's reader configuration can limit each camera's negotiated
+`vapostproc` output pool. The baseline setting
+`runtime.amd.graph_reader_pool_frames` budgets eight slots: two in the reader
+queue, two in appsrc, one at the converter, two for a source preview tap,
+and one replacement during a flush. Additional holders can apply backpressure.
+Two is the minimum because appsink keeps its last delivered sample until its
+replacement arrives. A seek wakes the old pool acquisition and waits for a
+new preroll slot within the operation deadline. At the minimum, a caller can
+keep the last delivered frame across that seek if it returns the other slot.
+Frames retained from earlier pools survive a chapter
+change. The existing pull pipeline uses the driver's postprocessor allocation
+policy.
+
 Repeated chapter changes exposed an upstream GStreamer 1.24.2 leak:
 `gst_va_dmabuf_get_modifier_for_format` exports a temporary VA surface but never
 closes its DMA-BUF handles. On this host that leaked 13 descriptors per restart,

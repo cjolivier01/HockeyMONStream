@@ -2,6 +2,7 @@
 #include "hstream/src/libs/gpu/vaapi/VaElement.h"
 
 #include <gst/app/gstappsink.h>
+#include <gst/base/gstbasetransform.h>
 #include <gst/video/video-info-dma.h>
 
 #include <algorithm>
@@ -33,6 +34,7 @@ struct VaVideoReader::Impl {
   GstElement* pipeline = nullptr;
   GstElement* file = nullptr;
   GstElement* parser = nullptr;
+  GstElement* convert = nullptr;
   std::vector<GstElement*> discards;
   GstElement* sink = nullptr;
   GstBus* bus = nullptr;
@@ -43,7 +45,23 @@ struct VaVideoReader::Impl {
   GstClockTime previous = GST_CLOCK_TIME_NONE;
   GstClockTime seek_start = GST_CLOCK_TIME_NONE;
   explicit Impl(const VaVideoReaderConfig& value) : config(value) {}
+  void FlushOutputPool(bool flushing) {
+    if (config.maximum_output_surfaces && convert) {
+      if (auto* pool = gst_base_transform_get_buffer_pool(GST_BASE_TRANSFORM(convert))) {
+        gst_buffer_pool_set_flushing(pool, flushing);
+        gst_object_unref(pool);
+      }
+    }
+  }
+
+  static GstPadProbeReturn FlushEvent(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    const auto type = GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info));
+    if (type == GST_EVENT_FLUSH_START || type == GST_EVENT_FLUSH_STOP)
+      static_cast<Impl*>(data)->FlushOutputPool(type == GST_EVENT_FLUSH_START);
+    return GST_PAD_PROBE_OK;
+  }
   ~Impl() {
+    FlushOutputPool(true);
     if (pipeline)
       gst_element_set_state(pipeline, GST_STATE_NULL);
     if (bus)
@@ -159,6 +177,8 @@ struct VaVideoReader::Impl {
     auto status = Check(interrupt);
     if (!status.ok())
       return status;
+    if (state == GST_STATE_NULL)
+      FlushOutputPool(true);
     if (gst_element_set_state(pipeline, state) == GST_STATE_CHANGE_FAILURE) {
       status = Check();
       return status.ok() ? Retire(absl::UnavailableError("Cannot change VA video state")) : status;
@@ -166,7 +186,9 @@ struct VaVideoReader::Impl {
     return WaitState(deadline, interrupt);
   }
   absl::Status Seek(GstClockTime time, Clock::time_point deadline, const std::function<bool()>& interrupt) {
-    auto status = State(GST_STATE_PAUSED, deadline, interrupt);
+    // A bounded postprocessor can be waiting for a surface in the old
+    // segment. Flush it before waiting for preroll on the new segment.
+    auto status = config.maximum_output_surfaces ? Check(interrupt) : State(GST_STATE_PAUSED, deadline, interrupt);
     if (!status.ok())
       return status;
     if (!gst_element_seek_simple(
@@ -193,6 +215,8 @@ absl::StatusOr<std::unique_ptr<VaVideoReader>> VaVideoReader::Create(const VaVid
       !config.maximum_queued_frames || !config.operation_timeout || config.operation_timeout > G_MAXINT64 ||
       !config.cancellation_poll_interval || config.cancellation_poll_interval > config.operation_timeout)
     return absl::InvalidArgumentError("VA reader requires explicit codec, format, queue bound and finite deadlines");
+  if (config.maximum_output_surfaces && *config.maximum_output_surfaces < 2)
+    return absl::InvalidArgumentError("VA reader pool needs a replacement for the last delivered sample");
   std::error_code error;
   const auto render = std::filesystem::canonical(config.render_node, error);
   if (error || !std::filesystem::is_character_file(render, error) || error)
@@ -213,12 +237,20 @@ absl::StatusOr<std::unique_ptr<VaVideoReader>> VaVideoReader::Create(const VaVid
   impl->parser =
       add(gst_element_factory_make(config.codec == VaVideoCodec::kHevc ? "h265parse" : "h264parse", nullptr));
   auto* decoder = add(MakeVaElement(config.codec == VaVideoCodec::kHevc ? "h265dec" : "h264dec", render));
-  auto* convert = add(MakeVaElement("postproc", render));
+  impl->convert = add(MakeVaElement("postproc", render));
   auto* filter = add(gst_element_factory_make("capsfilter", nullptr));
   impl->sink = add(gst_element_factory_make("appsink", nullptr));
-  if (!impl->file || !demux || !impl->parser || !decoder || !convert || !filter || !impl->sink)
+  if (!impl->file || !demux || !impl->parser || !decoder || !impl->convert || !filter || !impl->sink)
     return absl::UnavailableError("Missing MP4/VA decoder, postprocessor or appsink on " + render.string());
-  g_object_set(convert, "disable-passthrough", TRUE, nullptr);
+  g_object_set(impl->convert, "disable-passthrough", TRUE, nullptr);
+  if (config.maximum_output_surfaces) {
+    // A flushing seek waits for the old demux streaming task. Wake its VA
+    // pool acquisition on FLUSH_START and reopen it before the new segment.
+    auto* sink_pad = gst_element_get_static_pad(impl->convert, "sink");
+    gst_pad_add_probe(sink_pad, GstPadProbeType(GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_EVENT_FLUSH),
+                      Impl::FlushEvent, impl.get(), nullptr);
+    gst_object_unref(sink_pad);
+  }
   auto* caps = gst_caps_new_simple(
       "video/x-raw",
       "format",
@@ -245,15 +277,23 @@ absl::StatusOr<std::unique_ptr<VaVideoReader>> VaVideoReader::Create(const VaVid
       FALSE,
       nullptr);
   GstAppSinkCallbacks callbacks{};
-  callbacks.propose_allocation = [](GstAppSink*, GstQuery* query, gpointer) -> gboolean {
+  callbacks.propose_allocation = [](GstAppSink*, GstQuery* query, gpointer data) -> gboolean {
     gst_query_add_allocation_meta(query, GST_VIDEO_META_API_TYPE, nullptr);
+    const auto bound = static_cast<Impl*>(data)->config.maximum_output_surfaces;
+    if (bound) {
+      // vapostproc selects its native allocator and fills in the actual surface size.
+      if (gst_query_get_n_allocation_pools(query))
+        gst_query_set_nth_allocation_pool(query, 0, nullptr, 0, 1, *bound);
+      else
+        gst_query_add_allocation_pool(query, nullptr, 0, 1, *bound);
+    }
     return TRUE;
   };
-  gst_app_sink_set_callbacks(GST_APP_SINK(impl->sink), &callbacks, nullptr, nullptr);
+  gst_app_sink_set_callbacks(GST_APP_SINK(impl->sink), &callbacks, impl.get(), nullptr);
   g_signal_connect(demux, "pad-added", G_CALLBACK(Impl::LinkPad), impl.get());
   g_signal_connect(demux, "no-more-pads", G_CALLBACK(Impl::CheckVideoPad), impl.get());
   if (!gst_element_link(impl->file, demux) ||
-      !gst_element_link_many(impl->parser, decoder, convert, filter, impl->sink, nullptr))
+      !gst_element_link_many(impl->parser, decoder, impl->convert, filter, impl->sink, nullptr))
     return absl::UnavailableError("Cannot link VA video reader");
   return std::unique_ptr<VaVideoReader>(new VaVideoReader(std::move(impl)));
 }

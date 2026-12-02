@@ -329,7 +329,7 @@ path allocates device memory per frame. Each pool and what bounds it:
 
 | Pool | Bounded by | Today |
 | --- | --- | --- |
-| VA surfaces out of each reader's `vapostproc` | The reader's `appsink` allocation reply, from `VaVideoReaderConfig` | Unbounded: the reply carries `GstVideoMeta` and no pool entry. AMD keys exist at `configs/baseline.yaml:181-182`. The bound must cover source taps, a flush, and the frame the converter holds while it waits for an output buffer |
+| VA surfaces out of each reader's `vapostproc` | The reader's `appsink` allocation reply, from `VaVideoReaderConfig` | `maximum_output_surfaces` caps each negotiated pool. The shared graph setting is `runtime.amd.graph_reader_pool_frames`, eight per camera. Legacy pull pipelines use the driver's allocation policy |
 | Converter output, in the graph | `output-buffers` | Default 4 compiled into the element; moves to the baseline |
 | Converter output, at the decode position | `pre-converter-output-buffers`, as NVIDIA bounds its source-position converter | From the memory profile, where it is 1. The mux takes up to three buffers from a camera before it blocks, so the converter's pool is the bound in front of it, not the mux's queue |
 | videoprep output | `num-output-buffers` plus `output-pool-extra-buffers` | The first lives in the tagged structural YAML and gets a first-party home at milestone 5; the second is in the baseline, with a default of four compiled into the element. The play tracker runs in place and has no output pool |
@@ -361,6 +361,13 @@ Sharing and retention:
   surface.
 
 Acquisition:
+
+- AMD: the VA reader hardware test holds all two or eight postprocessor outputs,
+  observes the next read wait, returns one, and checks it recycles the same
+  DMA-BUF memory. An interrupted pull can seek with an old frame still held
+  once a preroll slot is available. Permanent cancellation releases a waiting
+  read even when every frame is still held at shutdown. A change of chapter
+  can start another negotiated pool while a consumer still owns an old frame.
 
 - Shared: acquisition from an exhausted pool waits. It does not drop frames
   and does not allocate past the maximum.
@@ -1119,8 +1126,9 @@ Milestone 4, still owed:
 - Both VA pools are full again once pair k's batch is released while a buffer
   made from it downstream is still alive. Milestone 4 shows it with a buffer
   of its own small graph; milestone 6 repeats it with the Program buffer.
-- A bounded reader pool must not hang a flushing seek: the count has to cover
-  what the flush holds.
+- The bounded VA reader flushes an exhausted pool before preroll. Section 2
+  covers recycled surfaces, cancellation, and the seek deadline when every
+  caller retains its frame.
 - The reader and stereo suites interrupt a stalled decoder pull and the
   individual polls of a right-camera chapter change. Both cameras restart
   together at the requested position.

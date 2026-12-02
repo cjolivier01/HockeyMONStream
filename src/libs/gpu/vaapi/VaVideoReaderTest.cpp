@@ -5,9 +5,11 @@
 
 #include <chrono>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
@@ -118,6 +120,94 @@ void ChromaSites(hm::gpu::VaVideoReader& reader, const std::filesystem::path& so
   }
 }
 
+void CheckBoundedPool(hm::gpu::VaVideoReaderConfig config, const std::filesystem::path& file, hipStream_t stream) {
+  using namespace std::chrono_literals;
+  using Clock = std::chrono::steady_clock;
+  for (const unsigned bound : {0, 1}) {
+    config.maximum_output_surfaces = bound;
+    Check(absl::IsInvalidArgument(hm::gpu::VaVideoReader::Create(config).status()), "Invalid VA pool bound accepted");
+  }
+
+  for (const unsigned bound : {2, 8}) {
+    config.maximum_output_surfaces = bound;
+    auto reader = Take(hm::gpu::VaVideoReader::Create(config));
+    Status(reader->OpenFile(file, 0));
+    std::vector<hm::gpu::VaVideoFrame> held;
+    for (unsigned n = 0; n < bound; ++n)
+      held.push_back(Frame(*reader, n));
+    const auto* first_memory = gst_buffer_peek_memory(gst_sample_get_buffer(held.front().sample.get()), 0);
+    const auto start = Clock::now();
+    // All slots are in the caller's hands. Release exactly one after several
+    // polls of a pending Read. No owner or new pool may bypass that limit.
+    auto next = Take(reader->Read([&] {
+      if (Clock::now() - start >= 50ms)
+        held.front().sample.reset();
+      return false;
+    }));
+    Check(!held.front().sample && next && next->time == bound * 40 * GST_MSECOND,
+          "VA pool grew past the configured bound or lost a frame");
+    Check(gst_buffer_peek_memory(gst_sample_get_buffer(next->sample.get()), 0) == first_memory,
+          "VA decoder did not reuse the returned DMA-BUF");
+
+    const auto full = Clock::now();
+    Check(absl::IsAborted(reader->Read([&] { return Clock::now() - full >= 50ms; }).status()),
+          "An exhausted VA pool failed to interrupt a seekable pull");
+    // Enter the seek with every slot held. Keep the last sample across it
+    // and release the others while the new segment is waiting for preroll.
+    // At the two-slot minimum appsink itself still holds this last sample.
+    auto retained = std::move(*next);
+    auto release = std::async(std::launch::async, [old = std::move(held)]() mutable {
+      std::this_thread::sleep_for(100ms);
+      old.clear();
+    });
+    Status(reader->Seek(80 * GST_MSECOND));
+    release.get();
+    auto seek_frame = Frame(*reader, 2);
+    Pixel(retained, false, stream);
+    retained.sample.reset();
+    held.clear();
+    held.push_back(std::move(seek_frame));
+    for (unsigned n = 1; n < bound; ++n)
+      held.push_back(Frame(*reader, n + 2));
+
+    std::promise<void> polling;
+    auto wake = polling.get_future();
+    auto cancel = std::async(std::launch::async, [&] {
+      wake.wait();
+      reader->Cancel();
+    });
+    unsigned polls = 0;
+    const auto cancelled = reader->Read([&] {
+      // Read checks at entry and before waiting. The third poll means its
+      // first timed pull has returned with every surface still retained.
+      if (++polls == 3)
+        polling.set_value();
+      return false;
+    });
+    if (polls < 3)
+      polling.set_value();
+    cancel.get();
+    Check(absl::IsCancelled(cancelled.status()), "Exhausted VA pool bypassed permanent cancellation");
+    reader.reset();
+    Pixel(held.back(), false, stream);
+    held.clear();
+
+    // No consumer returns a slot. The seek must respect the operation
+    // deadline even if the old VA streaming thread is blocked in acquisition.
+    auto timeout_config = config;
+    timeout_config.operation_timeout = GST_SECOND;
+    reader = Take(hm::gpu::VaVideoReader::Create(timeout_config));
+    Status(reader->OpenFile(file, 0));
+    for (unsigned n = 0; n < bound; ++n)
+      held.push_back(Frame(*reader, n));
+    const auto exhausted = Clock::now();
+    const auto status = reader->Seek(0);
+    Check(absl::IsDeadlineExceeded(status) && Clock::now() - exhausted < 3s, "Full-pool seek ignored its deadline");
+    reader.reset();
+    Pixel(held.front(), false, stream);
+  }
+}
+
 void Exercise(const std::filesystem::path& root, bool hevc, const std::string& render) {
   std::cout << (hevc ? "HEVC" : "H264") << " creating inputs\n";
   const auto black = root / (hevc ? "black-hevc.mp4" : "black-h264.mp4");
@@ -132,6 +222,7 @@ void Exercise(const std::filesystem::path& root, bool hevc, const std::string& r
       10 * GST_SECOND,
       10 * GST_MSECOND};
   Stream stream;
+  CheckBoundedPool(config, black, stream.value);
   // Capture the real sink's pad during construction so the test can stop
   // decoded frames upstream of the bounded appsink queue, without changing
   // the production decoder or its timeout.

@@ -6,6 +6,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 void Check(bool value, const char* message) {
@@ -25,7 +26,8 @@ int main(int argc, char** argv) {
     if (!settings.ok())
       throw std::runtime_error(settings.status().ToString());
     Check(
-        settings->gpu_id == 0 && settings->reader_queue_frames == 2 && settings->output_pool_frames == 8 &&
+        settings->gpu_id == 0 && settings->reader_queue_frames == 2 && settings->graph_reader_pool_frames == 8 &&
+            settings->output_pool_frames == 8 &&
             settings->operation_timeout_ns == 30000000000ULL && settings->cancellation_poll_ns == 10000000 &&
             settings->maximum_inference_io_bytes == 268435456 && settings->maximum_encoded_packet_bytes == 67108864 &&
             settings->compact_stitch_workspace && settings->tracker.maximum_tracks == 512 &&
@@ -86,22 +88,26 @@ int main(int argc, char** argv) {
       missing["runtime"]["amd"]["model_cache"].remove(entry.first.as<std::string>());
       Check(!hm::program::ResolveAmdProgramSettings(missing).ok(), "Missing cache key acquired a hidden default");
     }
-    for (const auto* key : {"gpu_id", "reader_queue_frames", "maximum_inference_io_bytes", "operation_timeout_ms"}) {
+    for (const auto* key : {"gpu_id", "reader_queue_frames", "graph_reader_pool_frames", "maximum_inference_io_bytes",
+                            "operation_timeout_ms"}) {
       auto invalid = YAML::Clone(baseline->values);
       invalid["runtime"]["amd"][key] = -1;
       Check(!hm::program::ResolveAmdProgramSettings(invalid).ok(), "Negative integer wrapped into an unsigned setting");
     }
     auto invalid = YAML::Clone(baseline->values);
-    for (const auto frames : {0, 1, 2}) {
-      invalid["runtime"]["amd"]["output_pool_frames"] = frames;
-      const auto pool = hm::program::ResolveAmdProgramSettings(invalid);
-      if (frames < 2) {
-        Check(
-            absl::IsInvalidArgument(pool.status()) &&
-                pool.status().message().find("output_pool_frames") != std::string::npos,
-            "Undersized Program pool did not fail configuration admission");
-      } else {
-        Check(pool.ok() && pool->output_pool_frames == 2, "Minimum Program pool was rejected or silently enlarged");
+    for (const auto& field : {
+             std::pair{"graph_reader_pool_frames", &hm::program::AmdProgramSettings::graph_reader_pool_frames},
+             std::pair{"output_pool_frames", &hm::program::AmdProgramSettings::output_pool_frames}}) {
+      for (const auto frames : {0, 1, 2}) {
+        invalid = YAML::Clone(baseline->values);
+        invalid["runtime"]["amd"][field.first] = frames;
+        const auto pool = hm::program::ResolveAmdProgramSettings(invalid);
+        if (frames < 2) {
+          Check(absl::IsInvalidArgument(pool.status()) && pool.status().message().find(field.first) != std::string::npos,
+                "Undersized pool did not fail configuration admission");
+        } else {
+          Check(pool.ok() && (*pool).*field.second == 2, "Minimum pool rejected or silently enlarged");
+        }
       }
     }
     invalid = YAML::Clone(baseline->values);
