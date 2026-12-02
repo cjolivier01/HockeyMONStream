@@ -790,24 +790,32 @@ the conversion.
 
 The same element also accepts pitch-linear device batches in
 RGBA or RGB10A2. It scales within the negotiated format, crops and clears
-the pixels outside a destination crop. Nearest, GPU default and bilinear
-are implemented. The caller supplies the output pool bound and full-range
-RGB colorimetry. The caps retain the primaries and transfer across the
+the pixels outside a destination crop. Nearest, GPU default, bilinear and
+area sampling support each of the seven orthogonal orientations. The caller
+supplies the output pool bound and full-range RGB colorimetry. The caps retain the primaries and transfer across the
 resample. The SDK-compatible pool labels packed 10-bit surfaces 709 even
 when the caps carry other primaries. A downstream consumer of this element
 needs the caps to recover the complete colorimetry.
 
 `//src/gst-plugins/gst-dsxvideoconvert/hip:packed_resample_test` loads the
 selected backend's actual module and checks both depths, partial batches,
-metadata, pixels outside the crop and color tags. It also runs under
-`make test-amd-video`. `//src/gst-plugins/gst-dsxvideoconvert/hip:decode_element_test` follows a
+metadata, pixels outside the crop and color tags. For all seven `flip-method`
+values it checks output quadrants and transformed object rectangles from
+a full-frame input on both backends. For a rotated crop with nonzero origin,
+the shared metadata code follows the SDK. For example, the NVIDIA metadata
+probe's horizontal mirror places the object at x=53 while its pixels start
+at x=73. Display primitives also retain the SDK's scale and translation.
+The test runs under `make test-amd-video`.
+
+`//src/gst-plugins/gst-dsxvideoconvert/hip:decode_element_test` follows a
 retained old output across a size and depth change. It also negotiates an
 independently sized P010 camera after the real lossless mux has published
 caps from the first NV12 camera and verifies both packed surface entries.
 It passes consecutive coded camera chapters through all eight display
 orientations, with nonsquare pixels, nonuniform chroma and a CPU reference for
 each output component. The test exercises all three VA import modes. The ROCm
-CLI still selects its existing graph. In-graph packed format changes remain open.
+CLI still selects its existing graph. In-graph packed format changes and
+heterogeneous batch geometries remain open.
 
 The batching test feeds raw frames through a test-only element,
 `TestSurfaceUploadHip.cpp`, where the NVIDIA run uses `nvvideoconvert`: AMD has
