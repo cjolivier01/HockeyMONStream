@@ -543,3 +543,19 @@ cc_library(
     include_prefix = "hstream/src/libs/program",
     deps = [":va_stereo_source_bin", "//src/libs/common:paced_playback"],
 )
+
+cc_binary(
+    name = "va_stereo_seek_reference",
+    testonly = True,
+    srcs = ["VaStereoSeekReference.cpp"],
+    data = ["//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so"],
+    tags = ["manual", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":va_stereo_graph_source",
+        "@com_google_absl//absl/cleanup",
+        "//src/libs/common:decoded_frame_sequence_meta",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu/vaapi:va_hip_frame",
+    ],
+)
