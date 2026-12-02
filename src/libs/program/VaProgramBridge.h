@@ -1,0 +1,49 @@
+#pragma once
+
+#include "hstream/src/libs/gpu/ColorConvert.h"
+#include "hstream/src/libs/media/AudioPlaylist.h"
+#include "hstream/src/libs/program/VaProgramSink.h"
+
+namespace hm::program {
+
+struct VaBridgeAudio {
+  media::Mp4AudioReaderConfig reader;
+  std::vector<std::filesystem::path> chapters;
+  GstClockTime source_offset;
+};
+
+// One owner for one Program output branch. The graph must supply a
+// NewProgramHandoffSink element. Create returns once the VA sink and optional
+// audio playlist have opened on their owner thread.
+class VaProgramBridge {
+ public:
+  static absl::StatusOr<std::unique_ptr<VaProgramBridge>> Create(
+      GstElement* handoff,
+      const VaProgramSinkConfig& sink,
+      gpu::RgbResizeFilter filter,
+      std::optional<VaBridgeAudio> audio);
+  ~VaProgramBridge();
+  VaProgramBridge(const VaProgramBridge&) = delete;
+  VaProgramBridge& operator=(const VaProgramBridge&) = delete;
+
+  absl::Status SetPaused(bool paused);
+  absl::Status SetAudioMuted(bool muted);
+  absl::Status SetWindow(uintptr_t window);
+  absl::Status SetPreviewVisible(bool visible, GstClockTime minimum_time);
+  absl::StatusOr<bool> PreviewReady();
+
+  // Call before issuing the graph's flush. On return all work on the old
+  // generation is retired. Data resumes after the branch's FLUSH_STOP with
+  // this sequence, so a stale flush cannot admit the next seek's data.
+  absl::Status BeginSeek(guint32 flush_sequence);
+  // A graceful caller drives the upstream graph through EOS in PLAYING and
+  // waits here before tearing it down or committing any output.
+  absl::Status Wait();
+  void Cancel();
+
+ private:
+  struct Impl;
+  explicit VaProgramBridge(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
+};
+} // namespace hm::program
