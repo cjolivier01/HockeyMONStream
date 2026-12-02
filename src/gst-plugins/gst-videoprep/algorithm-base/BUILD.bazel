@@ -52,6 +52,7 @@ cc_library(
 
 cc_binary(
     name = "libvideoprep_test_algorithm.so",
+    visibility = ["//src/gst-plugins/gst-videoprep:__pkg__"],
     testonly = True,
     srcs = ["CustomLibraryFixture.cpp"],
     linkshared = True,

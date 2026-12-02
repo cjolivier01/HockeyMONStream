@@ -81,6 +81,7 @@ test_suite(
         "//src/libs/draw_display:alpha_mask_overlay_test",
         "//src/libs/highlights:texture_blend_test",
         "//src/libs/scoreboard:scoreboard_alpha_kernel_test",
+        "//src/gst-plugins/gst-videoprep:videoprep_element_test",
         "//src/gst-plugins/gst-videoprep/algorithm-base:custom_library_factory_test",
         "//src/gst-plugins/gst-videoprep/algorithm-base:runtime_output_failure_test",
         "//src/gst-plugins/gst-videoprep/stitcher:high_bit_stitch_kernel_test",

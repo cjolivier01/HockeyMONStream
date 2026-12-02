@@ -1,27 +1,17 @@
 #pragma once
 
-#include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_base.hpp"
-#include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp"
-#include "hstream/src/libs/common/Surface.h"
+#include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/VideoPrepPriv.h"
 
-#include "external/hm/hockeymon/csrc/play_tracker/BoxUtils.h"
+#include "hockeymon/csrc/play_tracker/BoxUtils.h"
 
 #include <gst/base/gstbasetransform.h>
 #include <gst/gst.h>
 #include <gst/video/gstvideometa.h>
 #include <gst/video/video.h>
 
-#include <cuda.h>
-#include <npp.h>
-
-#include "cupano/cuda/cudaStatus.h"
-
 // #include "deepstream/sources/includes/nvbufsurface.h"
 #include "nvbufsurface.h"
 #include "nvbufsurftransform.h"
-
-#include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/VideoPrepPriv.h"
-#include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/preputils.h"
 
 #include "videoprep_plugins.h"
 
@@ -171,6 +161,7 @@ struct GstVideoPrep
 
   VideoPrepLibrary_Factory *priv_factory;
   VideoPrepPriv *priv;                       /**< Pointer to private data structure contaning dewarping parameters for all the output surfaces */
+  bool restart_algorithm;
 };
 /* clang-format on */
 

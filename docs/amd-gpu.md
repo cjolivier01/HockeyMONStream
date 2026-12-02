@@ -692,7 +692,11 @@ The asynchronous videoprep output worker also builds on AMD. It uses the same
 runtime-size decisions, output-pool wait, flush generation and shutdown code.
 The regression starts a real worker on the selected GPU and checks deferred
 and fatal sizing, EOS restart, returned buffers and cancelled pool waits.
-The production videoprep shell and built-in algorithms still require NVIDIA.
+The production `GstVideoPrep` element also compiles with HIP. Its integration
+test loads a GPU worker by path, sends a GPU buffer through the element,
+restarts the stopped element and finalizes telemetry through its retained
+algorithm after NULL. Loading the built-in algorithms and connecting them
+to the AMD application graph remain separate integration work.
 
 Plugins are written against DeepStream's batched surface, `NvBufSurface`, and
 its batch metadata, `NvDsBatchMeta`. The ROCm build provides both under the

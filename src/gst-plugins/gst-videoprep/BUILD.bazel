@@ -16,6 +16,46 @@ config_setting(
     values = {"define": "target_platform=arm64"},
 )
 
+# The registration unit supplies VideoPrepLibrary_Factory at plugin link time.
+cc_library(
+    name = "videoprep_element",
+    srcs = ["gstvideoprep.cpp"],
+    hdrs = ["gstvideoprep.h", "videoprep_plugins.h", "videoprep_property_parser.h"],
+    include_prefix = "hstream/src/gst-plugins/gst-videoprep",
+    local_defines = ["IN_GSTVIDEOPREP_PLUGIN=1"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/gst-plugins/gst-videoprep/algorithm-base:algorithm_worker",
+        "//src/libs/stitching:live_output_epoch",
+        "@com_google_absl//absl/strings",
+        "@hm//hockeymon/csrc/play_tracker",
+    ],
+)
+
+cc_binary(
+    name = "libvideoprep_element_fixture.so",
+    testonly = True,
+    srcs = ["VideoPrepElementFixture.cpp"],
+    linkshared = True,
+    deps = ["//src/gst-plugins/gst-videoprep/algorithm-base:algorithm_worker"],
+)
+
+cc_test(
+    name = "videoprep_element_test",
+    srcs = ["VideoPrepElementTest.cpp"],
+    args = [
+        "$(location :libvideoprep_element_fixture.so)",
+        "$(location //src/gst-plugins/gst-videoprep/algorithm-base:libvideoprep_test_algorithm.so)",
+    ],
+    data = [
+        ":libvideoprep_element_fixture.so",
+        "//src/gst-plugins/gst-videoprep/algorithm-base:libvideoprep_test_algorithm.so",
+    ],
+    local_defines = ["IN_GSTVIDEOPREP_PLUGIN=1"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":videoprep_element", "@gstreamer"],
+)
+
 gst_cc_plugin(
     name = "nvdsgst_videoprep",
     srcs = glob([
