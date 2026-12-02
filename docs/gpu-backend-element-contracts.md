@@ -716,9 +716,9 @@ Both element modes on AMD:
   choice from those caps, as in section 2, and the element does not write
   another over it. A conversion whose input colorimetry is unknown fails
   negotiation.
-- Carry the batch and sequence metadata of the input buffer to the output, and
-  nothing else, as the element's `transform_meta` does today
-  (`gstdsxvideoconvert.cpp:954-957`). The mux copies whatever `GstMeta` its
+- Carry the batch and sequence metadata of the input buffer to the output.
+  A HIP-to-HIP resample also carries the packed RGB colour metadata.
+  The mux copies whatever `GstMeta` its
   input carries into the frame's metadata, and every later copy copies it
   again, so a `GstParentBufferMeta` let through here would pin a VA surface
   for as long as any copy of the batch's metadata lives.
@@ -1122,6 +1122,16 @@ the pool releases its allocation with zero discards or descriptor copies.
 It reopens the resulting HEVC file and checks all eight PTS, luma/chroma
 samples, bit depth and BT.2020 signalling. Stereo pool bounds, oriented
 inputs, the stitcher and the production Program graph have separate gates.
+
+The real stereo pump/mux gate uses a 384×192 left camera at 25 fps and a
+256×128 right camera at 50 fps. The left recording spans two chapters.
+The first left buffer reaches the mux before right caps on each new graph.
+Each batch has one frame per camera, with the original geometry, chapter
+URI and physical PTS, plus the common zero-based sequence and pair clock.
+A full run, a forward seek to the chapter boundary and a backward seek
+reuse the stereo reader with fresh graph generations. Each packed pool
+uses a single stable allocation across the generation, with zero discards
+or descriptor copies. The test ends at the mux output.
 
 The branch handoff sink passes the original buffer to one reader from
 `render`. Its test runs a pool of one through pause/resume, flush, EOS and
