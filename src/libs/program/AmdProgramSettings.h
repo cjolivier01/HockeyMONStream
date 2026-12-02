@@ -14,7 +14,7 @@ namespace hm::program {
 // overlays before any GPU/decoder preparation. These are not GPU-library defaults.
 struct AmdProgramSettings {
   int gpu_id;
-  unsigned reader_queue_frames, output_pool_frames;
+  unsigned reader_queue_frames, graph_reader_pool_frames, output_pool_frames;
   uint64_t operation_timeout_ns, cancellation_poll_ns;
   size_t maximum_inference_io_bytes, maximum_encoded_packet_bytes;
   size_t maximum_runtime_command_bytes;

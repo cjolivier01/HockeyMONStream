@@ -40,7 +40,8 @@ hm::gpu::VaVideoReaderConfig ReaderConfig() {
       std::string("/dev/dri/by-path/pci-") + pci + "-render",
       2,
       5 * GST_SECOND,
-      GST_MSECOND};
+      GST_MSECOND,
+      2};
 }
 
 void CheckColor(const GstVideoColorimetry& color, bool packed) {

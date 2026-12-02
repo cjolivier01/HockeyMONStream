@@ -26,6 +26,8 @@ struct VaVideoReaderConfig {
   unsigned maximum_queued_frames;
   GstClockTime operation_timeout;
   GstClockTime cancellation_poll_interval;
+  // Per negotiated VA postprocessor pool. Legacy pull pipelines use the driver's allocation policy.
+  std::optional<unsigned> maximum_output_surfaces = std::nullopt;
 };
 
 struct VaVideoFrame {

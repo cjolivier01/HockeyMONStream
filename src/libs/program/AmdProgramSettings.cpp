@@ -35,6 +35,9 @@ absl::StatusOr<AmdProgramSettings> ResolveAmdProgramSettings(const YAML::Node& c
     AmdProgramSettings result;
     result.gpu_id = Integer<int>(config, "gpu_id", true);
     result.reader_queue_frames = Integer<unsigned>(config, "reader_queue_frames");
+    result.graph_reader_pool_frames = Integer<unsigned>(config, "graph_reader_pool_frames");
+    if (result.graph_reader_pool_frames < 2)
+      return absl::InvalidArgumentError("runtime.amd.graph_reader_pool_frames must allow a replacement surface");
     result.output_pool_frames = Integer<unsigned>(config, "output_pool_frames");
     // The processing and crop appsinks retain their last delivered frame until
     // its replacement arrives, even with enable-last-sample disabled.
