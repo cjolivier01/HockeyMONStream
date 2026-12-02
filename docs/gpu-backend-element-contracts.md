@@ -1053,6 +1053,12 @@ and the legacy renderer moved together, since a process imports one way; the
 checking mode's default and what it cannot detect, in section 4; and
 `make test-amd-import` for the manual AMD hardware tests that import.
 
+The branch handoff sink passes the original buffer to one reader from
+`render`. Its test runs a pool of one through pause/resume, flush, EOS and
+READY, including mux-counter timestamps outside the camera segment. The
+thread that feeds `VaProgramSink`, its nonpermanent seek interruption, and
+the integration with video and audio remain open.
+
 Milestone 4, still owed:
 
 - Which source of colour information is authoritative. Section 6 takes it from
@@ -1062,15 +1068,6 @@ Milestone 4, still owed:
 - The pool accepts `clear-chroma` and ignores it, and an allocation is not
   cleared. NVIDIA's backend clears before a destination crop itself. The
   in-graph mode does the same, or the pool honours the key once at allocation.
-- The handoff sink on `GstBaseSink`: `enable-last-sample` is off, or the base
-  class keeps the buffer as `appsink` does, which the pool-of-one case
-  catches; `drop-out-of-segment` is off, since the base class would drop by a
-  PTS that here is the mux's counter; the buffer is handed over in `render`
-  only, never in `preroll`; and events do not wait for the bridge, since
-  serialized ones arrive under the base class's lock and flush-stop on the
-  application's seek thread, so they are queued in order and a flush-stop
-  first discards what is queued. The case for the wait: a pause while a frame
-  waits in the handoff, and the frame arrives after resume.
 - The converter fixes its output caps from its input caps and does not ask the
   mux. The mux answers a caps query from its template before it has caps, and
   from its current caps, `batch-size` included, afterwards. The case is the

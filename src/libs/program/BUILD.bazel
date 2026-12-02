@@ -462,3 +462,18 @@ cc_test(
     target_compatible_with = AMD_ONLY,
     deps = [":va_sink_conversion", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool"],
 )
+
+cc_library(
+    name = "program_handoff_sink",
+    srcs = ["ProgramHandoffSink.cpp"],
+    hdrs = ["ProgramHandoffSink.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["@gstreamer"],
+)
+
+cc_test(
+    name = "program_handoff_sink_test",
+    srcs = ["ProgramHandoffSinkTest.cpp"],
+    size = "small",
+    deps = [":program_handoff_sink"],
+)
