@@ -228,18 +228,18 @@ cc_library(
   ],
 )
 
+STITCHING_SURFACE_DEPS = [":stitching_core", "//src/libs/common:utils_base", "//src/libs/common:surface"]
+
 cc_library(
   name = "stitching",
-  tags = ["nvidia-only"],
-  target_compatible_with = NVIDIA_ONLY,
   srcs = ["ConfigureStitchingNv.cpp"],
   hdrs = ["ConfigureStitching.h"],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
-  deps = cuda_dependencies(
-      "stitching",
-      [":stitching_core", "//src/libs/common:utils_base", "//src/libs/common:surface"],
-  ),
+  deps = select({
+    "//:use_hip": STITCHING_SURFACE_DEPS,
+    "//conditions:default": cuda_dependencies("stitching", STITCHING_SURFACE_DEPS),
+  }),
 )
 
 cc_library(
@@ -831,10 +831,17 @@ sh_test(
   data = ["//scripts:install_deb.sh"],
 )
 
+CONFIGURE_STITCHING_TEST_DEPS = [
+  "@hm-cupano//src/pano:canvas",
+  ":canvas_constraint_check",
+  ":player_frame_selection",
+  ":stitching",
+  "//src/libs/common:baseline_config",
+  "@opencv_linux//:opencv",
+]
+
 cc_test(
   name = "configure_stitching_test",
-  tags = ["nvidia-only"],
-  target_compatible_with = NVIDIA_ONLY,
   srcs = [
     "ConfigureStitchingTest.cpp",
   ],
@@ -846,14 +853,10 @@ cc_test(
   linkopts = [
     "-ltiff",
   ],
-  deps = cuda_dependencies("configure_stitching_test", [
-    "@hm-cupano//src/pano:canvas",
-    ":canvas_constraint_check",
-    ":player_frame_selection",
-    ":stitching",
-    "//src/libs/common:baseline_config",
-    "@opencv_linux//:opencv",
-  ], testonly = True),
+  deps = select({
+    "//:use_hip": CONFIGURE_STITCHING_TEST_DEPS,
+    "//conditions:default": cuda_dependencies("configure_stitching_test", CONFIGURE_STITCHING_TEST_DEPS, testonly = True),
+  }),
 )
 
 cc_library(
