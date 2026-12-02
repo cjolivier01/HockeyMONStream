@@ -1133,6 +1133,12 @@ reuse the stereo reader with fresh graph generations. Each packed pool
 uses a single stable allocation across the generation, with zero discards
 or descriptor copies. The test ends at the mux output.
 
+The two-camera `decode_element_test` holds both demux outputs while it
+reacquires each camera’s single-slot VA pool and overwrites its original
+DMA-BUF. The demux views still point at the two packed batch entries and
+retain their previous pixel values. Milestone 6 repeats this lifetime check
+with the Program output.
+
 The branch handoff sink passes the original buffer to one reader from
 `render`. Its test runs a pool of one through pause/resume, flush, EOS and
 READY, including mux-counter timestamps outside the camera segment. The
@@ -1144,9 +1150,6 @@ Milestone 4, still owed:
 - If the AMD backend shares the NVIDIA backend's surface-to-surface code, it
   also needs `NvBufSurfaceMemSet` and the three
   `compute-hw` values.
-- Both VA pools are full again once pair k's batch is released while a buffer
-  made from it downstream is still alive. Milestone 4 shows it with a buffer
-  of its own small graph; milestone 6 repeats it with the Program buffer.
 - The bounded VA reader flushes an exhausted pool before preroll. Section 2
   covers recycled surfaces, cancellation, and the seek deadline when every
   caller retains its frame.

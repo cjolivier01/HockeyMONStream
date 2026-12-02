@@ -4,10 +4,12 @@
 #include <gst/video/video.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <vector>
 
+#include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
 #include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
 #include "hstream/src/libs/common/PackedFrameColor.h"
@@ -17,13 +19,13 @@
 #include "nvbufsurface.h"
 
 namespace {
-void fill(GstBuffer* input, hipStream_t stream, bool ten) {
+void fill(GstBuffer* input, hipStream_t stream, bool ten, bool invert = false) {
   auto imported = hm::gpu::VaHipFrame::Import(input, stream, hm::gpu::VaHipFrame::Access::kWrite);
   g_assert_true(imported.ok());
   for (unsigned i = 0; i < 2; ++i) {
     const auto& plane = (*imported)->plane(i);
     if (ten) {
-      const uint16_t sample = (i == 0 ? 940 : 512) << 6;
+      const uint16_t sample = (i == 0 ? (invert ? 64 : 940) : 512) << 6;
       std::vector<uint16_t> data(plane.row_bytes / 2 * plane.height, sample);
       g_assert_cmpint(
           hipMemcpy2D(
@@ -38,7 +40,7 @@ void fill(GstBuffer* input, hipStream_t stream, bool ten) {
           hipSuccess);
     } else {
       g_assert_cmpint(
-          hipMemset2DAsync(plane.data, plane.pitch, i == 0 ? 16 : 128, plane.row_bytes, plane.height, stream),
+          hipMemset2DAsync(plane.data, plane.pitch, i == 0 ? (invert ? 235 : 16) : 128, plane.row_bytes, plane.height, stream),
           ==,
           hipSuccess);
     }
@@ -101,12 +103,36 @@ void check_mux(hipStream_t stream) {
   GstElement* pipe = gst_parse_launch(
       "appsrc name=left format=time ! dsxvideoconvert output-buffers=2 ! mux.sink_0 "
       "appsrc name=right format=time ! dsxvideoconvert output-buffers=2 ! mux.sink_1 "
-      "hstreamlosslessmux name=mux batch-size=2 sync-inputs=false ! appsink name=sink sync=false enable-last-sample=false",
+      "hstreamlosslessmux name=mux batch-size=2 sync-inputs=false ! hstreambatchdemux name=demux "
+      "demux.src_0 ! appsink name=first async=false sync=false enable-last-sample=false "
+      "demux.src_1 ! appsink name=second async=false sync=false enable-last-sample=false",
       &error);
   g_assert_no_error(error);
   GstElement* mux = gst_bin_get_by_name(GST_BIN(pipe), "mux");
   GstPad* mux_src = gst_element_get_static_pad(mux, "src");
-  GstElement* sink = gst_bin_get_by_name(GST_BIN(pipe), "sink");
+  std::array<std::unique_ptr<hm::gpu::VaOutputPool>, 2> pools;
+  std::array<GstMemory*, 2> original{};
+  std::array<void*, 2> batched_pixels{};
+  gst_pad_add_probe(mux_src, GST_PAD_PROBE_TYPE_BUFFER, [](GstPad*, GstPadProbeInfo* info, gpointer data) {
+    auto& pixels = *static_cast<std::array<void*, 2>*>(data);
+    auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    GstMapInfo map = GST_MAP_INFO_INIT;
+    g_assert_true(gst_buffer_map(buffer, &map, GST_MAP_READ));
+    const auto* batch = reinterpret_cast<const NvBufSurface*>(map.data);
+    g_assert_cmpuint(batch->numFilled, ==, 2);
+    for (guint i = 0; i < batch->numFilled; ++i) {
+      const auto& entry = batch->surfaceList[i];
+      const bool ten = entry.colorFormat == NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709;
+      g_assert_true(ten || entry.colorFormat == NVBUF_COLOR_FORMAT_RGBA);
+      g_assert_cmpuint(entry.width, ==, ten ? 100 : 66);
+      g_assert_cmpuint(entry.height, ==, ten ? 32 : 16);
+      pixels[ten] = entry.dataPtr;
+    }
+    g_assert_nonnull(pixels[0]);
+    g_assert_nonnull(pixels[1]);
+    gst_buffer_unmap(buffer, &map);
+    return GST_PAD_PROBE_OK;
+  }, &batched_pixels, nullptr);
   g_assert_cmpint(gst_element_set_state(pipe, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
   for (bool ten : {false, true}) {
     auto info = video_info(ten);
@@ -116,6 +142,8 @@ void check_mux(hipStream_t stream) {
     gst_app_src_set_caps(GST_APP_SRC(source), (*pool)->caps());
     auto buffer = (*pool)->Acquire();
     g_assert_true(buffer.ok());
+    original[ten] = gst_buffer_peek_memory(*buffer, 0);
+    pools[ten] = std::move(*pool);
     fill(*buffer, stream, ten);
     GST_BUFFER_PTS(*buffer) = 0;
     g_assert_cmpint(gst_app_src_push_buffer(GST_APP_SRC(source), *buffer), ==, GST_FLOW_OK);
@@ -129,28 +157,39 @@ void check_mux(hipStream_t stream) {
     }
     gst_object_unref(source);
   }
-  GstSample* sample = gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 5 * GST_SECOND);
-  g_assert_nonnull(sample);
-  GstMapInfo map = GST_MAP_INFO_INIT;
-  auto* buffer = gst_sample_get_buffer(sample);
-  g_assert_true(gst_buffer_map(buffer, &map, GST_MAP_READ));
-  const auto* batch = reinterpret_cast<const NvBufSurface*>(map.data);
-  g_assert_cmpuint(batch->numFilled, ==, 2);
-  bool saw_rgba = false, saw_rgb10 = false;
-  for (guint i = 0; i < batch->numFilled; ++i) {
-    const auto& entry = batch->surfaceList[i];
-    if (entry.colorFormat == NVBUF_COLOR_FORMAT_RGBA && entry.width == 66 && entry.height == 16)
-      saw_rgba = true;
-    if (entry.colorFormat == NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709 && entry.width == 100 && entry.height == 32)
-      saw_rgb10 = true;
+  std::array<GstSample*, 2> delivered{};
+  for (size_t i = 0; i < delivered.size(); ++i) {
+    auto* sink = gst_bin_get_by_name(GST_BIN(pipe), i == 0 ? "first" : "second");
+    delivered[i] = gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 5 * GST_SECOND);
+    g_assert_nonnull(delivered[i]);
+    gst_object_unref(sink);
   }
-  g_assert_true(saw_rgba && saw_rgb10);
-  gst_buffer_unmap(buffer, &map);
-  gst_sample_unref(sample);
+  // Each demux child still owns its packed pixels and their original mux
+  // batch. Reacquire both single-slot VA pools before releasing either child.
+  for (size_t i = 0; i < pools.size(); ++i) {
+    const auto slot = pools[i]->Acquire();
+    g_assert_true(slot.ok());
+    g_assert_true(gst_buffer_peek_memory(*slot, 0) == original[i]);
+    fill(*slot, stream, i == 1, true);
+    gst_buffer_unref(*slot);
+  }
+  for (size_t i = 0; i < delivered.size(); ++i) {
+    auto* view = gst_sample_get_buffer(delivered[i]);
+    GstMapInfo map = GST_MAP_INFO_INIT;
+    g_assert_true(gst_buffer_map(view, &map, GST_MAP_READ));
+    const auto* frame = reinterpret_cast<const NvBufSurface*>(map.data);
+    g_assert_cmpuint(frame->numFilled, ==, 1);
+    g_assert_true(frame->surfaceList[0].dataPtr == batched_pixels[i]);
+    uint32_t pixel{};
+    g_assert_cmpint(hipMemcpy(&pixel, frame->surfaceList[0].dataPtr, sizeof(pixel), hipMemcpyDeviceToHost), ==,
+                    hipSuccess);
+    g_assert_cmphex(pixel, ==, i == 0 ? 0xff000000u : 0xffffffffu);
+    gst_buffer_unmap(view, &map);
+    gst_sample_unref(delivered[i]);
+  }
   gst_element_set_state(pipe, GST_STATE_NULL);
   gst_object_unref(mux_src);
   gst_object_unref(mux);
-  gst_object_unref(sink);
   gst_object_unref(pipe);
 }
 
@@ -393,6 +432,7 @@ int main(int argc, char** argv) {
   g_assert_no_error(error);
   g_assert_nonnull(plugin);
   g_assert_true(register_hstream_lossless_nvstreammux());
+  g_assert_true(register_hstream_batch_demux());
   const int rc = hm::gpu::va_import_testing::UnderEachMode(run);
   gst_object_unref(plugin);
   return rc;
