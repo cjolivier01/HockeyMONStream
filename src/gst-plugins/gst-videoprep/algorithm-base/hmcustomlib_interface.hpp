@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cuda_runtime.h>
+#include "hstream/src/libs/gpu/Runtime.h"
 #include <gst/base/gstbasetransform.h>
 #include <gst/gstbuffer.h>
 

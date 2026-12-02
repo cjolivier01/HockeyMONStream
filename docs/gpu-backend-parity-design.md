@@ -8,7 +8,10 @@ compile in the sandbox, all four kernels are moved, the conversion
 kernels and the NPP equivalents are written, and `common:status`,
 `common:surface` and the libraries that use the batch metadata and nothing
 else of the SDK build for both backends. `gst_cc_plugin` has an opt-in portable
-mode, exercised by a loadable test plugin. The cases that
+mode, exercised by a loadable test plugin. Both backends also load a videoprep
+custom algorithm DSO through the shared factory and acquire its GPU output
+buffer. The common videoprep shell and built-in algorithm ports remain open.
+The cases that
 `docs/gpu-backend-element-contracts.md` carries into milestone 3 remain owed.
 Milestone 4 includes the VA import facility and a loadable converter with two
 modes. The decoder mode imports linear NV12/P010 into packed HIP RGB at native

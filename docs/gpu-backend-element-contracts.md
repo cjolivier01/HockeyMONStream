@@ -340,6 +340,14 @@ path allocates device memory per frame. Each pool and what bounds it:
 | videoprep output | `num-output-buffers` plus `output-pool-extra-buffers` | The first lives in the tagged structural YAML and gets a first-party home at milestone 5; the second is in the baseline, with a default of four compiled into the element. The play tracker runs in place and has no output pool |
 | VA output surfaces at sinks | `VaOutputPool`'s configured size | In the baseline under `runtime.amd` |
 
+The videoprep algorithm base builds an output pool from the negotiated caps,
+GPU id, batch size and buffer bounds. The shared
+`//src/gst-plugins/gst-videoprep/algorithm-base:custom_library_factory_test`
+loads a real algorithm DSO, runs the caps hooks, acquires one NVMM descriptor
+from its native RGBA pool and returns the buffer before unloading the library.
+It checks property and EOS dispatch, and rejects missing modules and symbols.
+The GPU suite runs it against the pinned AMD pool and the installed NVIDIA SDK.
+
 Sharing and retention:
 
 - Shared: a consumer that puts a pooled buffer's memory into a second buffer
