@@ -1,15 +1,20 @@
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/preputils.h"
 #include <assert.h>
-#include <npp.h>
 #include <string.h>
 #include <cassert>
+#include <climits>
+#ifdef HSTREAM_USE_HIP
+#include "hstream/src/libs/dsbase/SdkEnumCode.h"
+#include "hstream/src/libs/gpu/Resample.h"
+#else
 #include "cudaCrop.h"
 #include "cudaWarp.h"
+#endif
 #include "cupano/cuda/cudaStatus.h"
 
 namespace hm {
 
-#include <cuda_runtime.h> // for cudaError_t and related enums
+#ifndef HSTREAM_USE_HIP
 
 // Example mapping function
 cudaError_t mapNppStatusToCudaError(const NppStatus& status) {
@@ -121,6 +126,8 @@ cudaError_t mapNppStatusToCudaError(const NppStatus& status) {
   }
 }
 
+#endif
+
 std::vector<std::optional<hm::BBox>> get_object_boxes_by_frame(
     NvDsBatchMeta* batch_meta,
     int class_id_low,
@@ -150,6 +157,7 @@ std::vector<std::optional<hm::BBox>> get_object_boxes_by_frame(
   return results;
 }
 
+#ifndef HSTREAM_USE_HIP
 // Rotate an image around the image's center
 template <typename F>
 void createAffineMatrix(double angleRadians, int width, int height, const Point& anchorPoint, F matrix[2][3]) {
@@ -316,5 +324,48 @@ CudaStatus cropAndResizeNvBufSurface(
 
   return CudaStatus::OkStatus();
 }
+
+#else
+
+CudaStatus cropAndResizeNvBufSurface(
+    const hm::surface::Surface& input,
+    const BBox& source,
+    hm::surface::Surface output,
+    const BBox& destination,
+    cudaStream_t stream) {
+  const auto valid = [](const surface::Surface& surface, const BBox& box) {
+    const auto* image = surface.get();
+    if (!image || dsbase::SdkEnumCode(image->colorFormat) != NVBUF_COLOR_FORMAT_RGBA ||
+        dsbase::SdkEnumCode(image->layout) != NVBUF_LAYOUT_PITCH || !image->height || image->width > INT_MAX ||
+        image->height > INT_MAX)
+      return false;
+    const uint64_t end = uint64_t(image->height - 1) * image->pitch + uint64_t(image->width) * 4;
+    return (!image->dataSize || end <= image->dataSize) && box.left >= 0 && box.top >= 0 && box.right > box.left &&
+        box.bottom > box.top && double(box.right) <= image->width && double(box.bottom) <= image->height;
+  };
+  if (!valid(input, source) || !valid(output, destination))
+    return CudaStatus(cudaErrorInvalidValue, "Expected a bounded rectangle in a packed RGBA surface");
+  const auto rect = [](const BBox& box) {
+    return gpu::Rect{int(box.left), int(box.top), int(box.width()), int(box.height())};
+  };
+  const gpu::Image src{
+      input.get()->dataPtr,
+      nullptr,
+      input.pitch(),
+      0,
+      static_cast<int>(input.width()),
+      static_cast<int>(input.height()),
+      gpu::PixelFormat::kRgba8};
+  const gpu::PackedRgb dst{
+      output.dataptr(),
+      output.pitch(),
+      static_cast<int>(output.width()),
+      static_cast<int>(output.height()),
+      gpu::PixelFormat::kRgba8};
+  CUDA_RETURN_IF_ERROR(gpu::ResizeBilinear(src, rect(source), dst, rect(destination), stream));
+  return CudaStatus::OkStatus();
+}
+
+#endif
 
 } // namespace hm

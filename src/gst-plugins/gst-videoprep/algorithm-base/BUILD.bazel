@@ -130,6 +130,40 @@ cc_library(
 )
 
 cc_library(
+    name = "cropper_prep",
+    visibility = ["//visibility:public"],
+    deps = select({
+        "//:use_hip": [":cropper_prep_hip"],
+        "//conditions:default": [":algorithm-base", "@local_cuda//:nppig"],
+    }),
+)
+
+cc_library(
+    name = "cropper_prep_hip",
+    srcs = ["preputils.cpp"],
+    hdrs = ["preputils.h"],
+    include_prefix = INCLUDE_PREFIX,
+    target_compatible_with = AMD_ONLY,
+    tags = ["amd-only"],
+    deps = [
+        "//src/libs/common:surface",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu:resample",
+        "//src/libs/dsbase:sdk_enum_code",
+    ],
+)
+
+cc_test(
+    name = "cropper_prep_test",
+    srcs = ["CropperPrepTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":cropper_prep"] + select({
+        "//:use_hip": [],
+        "//conditions:default": ["@local_cuda//:nppc"],
+    }),
+)
+
+cc_library(
     name = "output-buffer-pool",
     srcs = ["OutputBufferPool.cpp"],
     hdrs = ["OutputBufferPool.h"],
