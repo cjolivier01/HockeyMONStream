@@ -148,6 +148,100 @@ __global__ void ToYuv(Image input, Yuv420 output, ChromaSiting siting) {
     YuvBlock(input, output, siting, across, down);
 }
 
+// All edges of a footprint are integers in units of 1/output_size.
+struct AreaAxis {
+  int64_t begin, end;
+  int first, last, units;
+  __device__ AreaAxis(int pixel, int input_size, int output_size)
+      : begin(static_cast<int64_t>(pixel) * input_size),
+        end(begin + input_size),
+        first(begin / output_size),
+        last((end - 1) / output_size),
+        units(output_size) {}
+  __device__ uint64_t Weight(int sample) const {
+    const int64_t a = static_cast<int64_t>(sample) * units, b = a + units;
+    return (end < b ? end : b) - (begin > a ? begin : a);
+  }
+};
+
+__device__ float3 AreaRgb(const Image& input, int x, int y, int width, int height) {
+  const AreaAxis across(x, input.width, width), down(y, input.height, height);
+  const unsigned bits = input.format == PixelFormat::kRgb10A2 ? 10 : 8;
+  const unsigned mask = (1u << bits) - 1;
+  uint64_t sums[3]{};
+  for (int j = down.first; j <= down.last; ++j) {
+    const auto* row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(input.plane0) + j * input.pitch0);
+    const uint64_t wy = down.Weight(j);
+    for (int i = across.first; i <= across.last; ++i) {
+      const uint64_t weight = wy * across.Weight(i);
+      const uint32_t word = row[i];
+      for (unsigned c = 0; c < 3; ++c)
+        sums[c] += ((word >> (bits * c)) & mask) * weight;
+    }
+  }
+  // Valid image extents are each below 2^24, so even a ten-bit code
+  // accumulated over the whole input fits in a uint64_t.
+  const float scale = 1.f / (static_cast<uint64_t>(input.width) * input.height * mask);
+  return make_float3(sums[0] * scale, sums[1] * scale, sums[2] * scale);
+}
+
+template <RgbResizeFilter Filter>
+__device__ float3 ScaledRgb(const Image& input, int x, int y, int width, int height) {
+  if (input.width == width && input.height == height)
+    return Rgb(input, x, y);
+  if constexpr (Filter == RgbResizeFilter::kArea)
+    return AreaRgb(input, x, y, width, height);
+  // At large extents a float can lose half a pixel. The numerator fits
+  // exactly in a double for every dimension that ValidateImage accepts.
+  const double sx = (x + .5) * input.width / width;
+  const double sy = (y + .5) * input.height / height;
+  if constexpr (Filter == RgbResizeFilter::kNearest)
+    return Rgb(input, min(static_cast<int>(sx), input.width - 1), min(static_cast<int>(sy), input.height - 1));
+  const double fx = fmin(fmax(sx - .5, 0.), double(input.width - 1));
+  const double fy = fmin(fmax(sy - .5, 0.), double(input.height - 1));
+  const int x0 = static_cast<int>(fx), y0 = static_cast<int>(fy);
+  const int x1 = min(x0 + 1, input.width - 1), y1 = min(y0 + 1, input.height - 1);
+  const auto a = Rgb(input, x0, y0), b = Rgb(input, x1, y0), c = Rgb(input, x0, y1), d = Rgb(input, x1, y1);
+  return make_float3(
+      Mix(a.x, b.x, c.x, d.x, fx - x0, fy - y0),
+      Mix(a.y, b.y, c.y, d.y, fx - x0, fy - y0),
+      Mix(a.z, b.z, c.z, d.z, fx - x0, fy - y0));
+}
+
+template <RgbResizeFilter Filter>
+__global__ void ScaleToYuv(Image input, Yuv420 output) {
+  const int x = (blockIdx.x * blockDim.x + threadIdx.x) * 2;
+  const bool ten = output.format == PixelFormat::kP010;
+  if (x >= output.width)
+    return;
+  for (int y = 2 * (blockIdx.y * blockDim.y + threadIdx.y); y < output.height; y += 2 * gridDim.y * blockDim.y) {
+    float blue = 0, red = 0;
+    for (int j = 0; j < 2; ++j) {
+      for (int i = 0; i < 2; ++i) {
+        const auto rgb = ScaledRgb<Filter>(input, x + i, y + j, output.width, output.height);
+        const float luma = Luma(output.color, rgb);
+        Store(output.y, output.y_pitch, x + i, y + j, output.color.y_offset + output.color.y_range * luma, ten);
+        blue += rgb.z - luma;
+        red += rgb.x - luma;
+      }
+    }
+    Store(
+        output.uv,
+        output.uv_pitch,
+        x,
+        y / 2,
+        output.color.uv_offset + output.color.uv_range * blue / (8 * (1 - output.color.kb)),
+        ten);
+    Store(
+        output.uv,
+        output.uv_pitch,
+        x + 1,
+        y / 2,
+        output.color.uv_offset + output.color.uv_range * red / (8 * (1 - output.color.kr)),
+        ten);
+  }
+}
+
 bool Overlap(const void* a, size_t a_size, const void* b, size_t b_size) {
   const auto a_start = reinterpret_cast<uintptr_t>(a), b_start = reinterpret_cast<uintptr_t>(b);
   return a_start < b_start + b_size && b_start < a_start + a_size;
@@ -196,6 +290,35 @@ cudaError_t ConvertRgbToYuv420(const Image& input, const Yuv420& output, ChromaS
     return cudaErrorInvalidValue;
   const dim3 block(16, 16), grid((input.width / 2 + 15) / 16, std::min((input.height / 2 + 15) / 16, kMostBlocksDown));
   ToYuv<<<grid, block, 0, stream>>>(input, output, siting);
+  return cudaGetLastError();
+}
+
+cudaError_t ScaleRgbToCenteredYuv420(
+    const Image& input,
+    const Yuv420& output,
+    RgbResizeFilter filter,
+    cudaStream_t stream) {
+  const Image destination{
+      output.y, output.uv, output.y_pitch, output.uv_pitch, output.width, output.height, output.format};
+  if (!Packed(input.format) || !Subsampled(output.format) || !ValidateImage(input) || !ValidateImage(destination) ||
+      !Valid(output.color) || Overlap(input, destination) ||
+      Overlap(output.y, output.y_pitch * output.height, output.uv, output.uv_pitch * (output.height / 2)))
+    return cudaErrorInvalidValue;
+  const dim3 block(16, 16),
+      grid((output.width / 2 + 15) / 16, std::min((output.height / 2 + 15) / 16, kMostBlocksDown));
+  switch (filter) {
+    case RgbResizeFilter::kNearest:
+      ScaleToYuv<RgbResizeFilter::kNearest><<<grid, block, 0, stream>>>(input, output);
+      break;
+    case RgbResizeFilter::kBilinear:
+      ScaleToYuv<RgbResizeFilter::kBilinear><<<grid, block, 0, stream>>>(input, output);
+      break;
+    case RgbResizeFilter::kArea:
+      ScaleToYuv<RgbResizeFilter::kArea><<<grid, block, 0, stream>>>(input, output);
+      break;
+    default:
+      return cudaErrorInvalidValue;
+  }
   return cudaGetLastError();
 }
 

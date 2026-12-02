@@ -443,3 +443,22 @@ cc_test(
     data = ["//configs:baseline.yaml"],
     deps = [":rotation_controls"],
 )
+
+cc_library(
+    name = "va_sink_conversion",
+    srcs = ["VaSinkConversion.cpp"],
+    hdrs = ["VaSinkConversion.h"],
+    tags = ["amd-only"],
+    include_prefix = "hstream/src/libs/program",
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_program_output", "//src/libs/gpu:color_convert", "//src/libs/gpu/vaapi:packed_hip_surface", "//src/libs/gpu/vaapi:va_colorimetry"],
+)
+
+cc_test(
+    name = "va_sink_conversion_test",
+    srcs = ["VaSinkConversionTest.cpp"],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "moderate",
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_sink_conversion", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool"],
+)

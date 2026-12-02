@@ -1,0 +1,38 @@
+#pragma once
+
+#include <nvbufsurface.h>
+
+#include "absl/status/statusor.h"
+#include "hstream/src/libs/gpu/Image.h"
+
+namespace hm::gpu {
+// A single packed device entry on the AMD batch layer. Its owner determines
+// whether it is an exclusively owned output or an already filled input.
+inline absl::StatusOr<PackedRgb> DescribePackedHipSurface(const NvBufSurface& surface) {
+  if (surface.batchSize != 1 || !surface.surfaceList || surface.memType != NVBUF_MEM_CUDA_DEVICE)
+    return absl::InvalidArgumentError("Expected one HIP device surface");
+  const auto& entry = surface.surfaceList[0];
+  const auto& planes = entry.planeParams;
+  const uint64_t row_bytes = static_cast<uint64_t>(entry.width) * 4;
+  const uint64_t extent = static_cast<uint64_t>(entry.pitch) * (entry.height - 1) + row_bytes;
+  if (!entry.dataPtr || entry.layout != NVBUF_LAYOUT_PITCH || entry.width == 0 || entry.width >= (1u << 24) ||
+      entry.height == 0 || entry.height >= (1u << 24) || entry.pitch < row_bytes || planes.num_planes != 1 ||
+      planes.offset[0] || planes.pitch[0] != entry.pitch || planes.width[0] != entry.width ||
+      planes.height[0] != entry.height || planes.bytesPerPix[0] != 4 || extent > planes.psize[0] ||
+      planes.psize[0] > entry.dataSize)
+    return absl::InvalidArgumentError("Invalid packed RGB geometry or pitch");
+  PixelFormat format;
+  switch (entry.colorFormat) {
+    case NVBUF_COLOR_FORMAT_RGBA:
+      format = PixelFormat::kRgba8;
+      break;
+    case NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709:
+    case NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_2020:
+      format = PixelFormat::kRgb10A2;
+      break;
+    default:
+      return absl::InvalidArgumentError("Packed surface must be RGBA or packed RGB10A2");
+  }
+  return PackedRgb{entry.dataPtr, entry.pitch, static_cast<int>(entry.width), static_cast<int>(entry.height), format};
+}
+} // namespace hm::gpu

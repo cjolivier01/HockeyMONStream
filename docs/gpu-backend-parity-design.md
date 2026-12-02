@@ -812,7 +812,10 @@ qualified before it replaces the old.
   around its place in each direction, by its distance from each. To 4:2:0, a
   chroma sample takes the pixels around its place: two alike where it sits
   between them, and three weighted 1, 2, 1 where it sits on one. They do not
-  resize: the conversion at sinks that scales as it converts is milestone 4's.
+  resize in those calls. The sink's separate call scales directly into the
+  centered NV12 or P010 output with nearest, bilinear or area filtering.
+  Its HIP adapter returns the active VA import for overlays and completion
+  before the frame reaches the sink. The bridge that will call it is pending.
   `color_convert_test` holds them to a reference worked from the standards'
   definitions, within one code, for three matrices, both ranges, the four
   sitings and every pair of formats, and to results worked out by hand.

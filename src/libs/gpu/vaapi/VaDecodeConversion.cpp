@@ -2,19 +2,12 @@
 
 #include <gst/video/video-info-dma.h>
 
+#include "hstream/src/libs/gpu/vaapi/PackedHipSurface.h"
+#include "hstream/src/libs/gpu/vaapi/VaColorimetry.h"
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/YuvDecodeColor.h"
 
 namespace hm::gpu {
-namespace {
-// Numeric colorimetry strings can contain values outside GStreamer's enums.
-bool KnownColorValue(GType type, int value) {
-  auto* values = G_ENUM_CLASS(g_type_class_ref(type));
-  const bool known = value != 0 && g_enum_get_value(values, value) != nullptr;
-  g_type_class_unref(values);
-  return known;
-}
-} // namespace
 
 absl::StatusOr<VaDecodeConversion> VaDecodeConversion::FromCaps(const GstCaps* caps) {
   if (!caps || !gst_caps_is_fixed(caps) || !gst_caps_features_contains(gst_caps_get_features(caps, 0), "memory:DMABuf"))
@@ -65,45 +58,26 @@ absl::StatusOr<VaDecodeConversion> VaDecodeConversion::FromCaps(const GstCaps* c
 
 absl::Status VaDecodeConversion::Convert(GstBuffer* input, NvBufSurface& output, hipStream_t stream) const {
   output.numFilled = 0;
-  if (output.batchSize != 1 || !output.surfaceList || output.memType != NVBUF_MEM_CUDA_DEVICE)
-    return absl::InvalidArgumentError("Expected one HIP device surface");
-  const auto& entry = output.surfaceList[0];
-  const auto& planes = entry.planeParams;
-  const uint64_t row_bytes = static_cast<uint64_t>(image_.width) * 4;
-  const uint64_t extent = static_cast<uint64_t>(entry.pitch) * (image_.height - 1) + row_bytes;
-  if (!entry.dataPtr || entry.layout != NVBUF_LAYOUT_PITCH || entry.width != static_cast<unsigned>(image_.width) ||
-      entry.height != static_cast<unsigned>(image_.height) || entry.pitch < row_bytes || planes.num_planes != 1 ||
-      planes.offset[0] || planes.pitch[0] != entry.pitch || planes.width[0] != entry.width ||
-      planes.height[0] != entry.height || planes.bytesPerPix[0] != 4 || extent > planes.psize[0] ||
-      planes.psize[0] > entry.dataSize)
-    return absl::InvalidArgumentError("Invalid packed RGB output geometry or pitch");
-  PixelFormat format;
-  switch (entry.colorFormat) {
-    case NVBUF_COLOR_FORMAT_RGBA:
-      format = PixelFormat::kRgba8;
-      break;
-    case NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709:
-    case NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_2020:
-      format = PixelFormat::kRgb10A2;
-      break;
-    default:
-      return absl::InvalidArgumentError("Output must be RGBA or packed RGB10A2");
-  }
+  const auto packed = DescribePackedHipSurface(output);
+  if (!packed.ok())
+    return packed.status();
+  if (packed->width != image_.width || packed->height != image_.height)
+    return absl::InvalidArgumentError("Output size differs from the negotiated image");
   auto imported = VaHipFrame::Import(input, stream, VaHipFrame::Access::kRead);
   if (!imported.ok())
     return imported.status();
   auto& frame = **imported;
   const auto expected = image_.format == PixelFormat::kNv12 ? VaHipFrame::Format::kNv12 : VaHipFrame::Format::kP010;
-  if (frame.device() != static_cast<int>(output.gpuId) || frame.format() != expected || frame.width() != entry.width ||
-      frame.height() != entry.height || frame.plane_count() != 2)
+  if (frame.device() != static_cast<int>(output.gpuId) || frame.format() != expected ||
+      frame.width() != static_cast<unsigned>(image_.width) || frame.height() != static_cast<unsigned>(image_.height) ||
+      frame.plane_count() != 2)
     return absl::InvalidArgumentError("VA input disagrees with the negotiated format, geometry or output device");
   Image image = image_;
   image.plane0 = frame.plane(0).data;
   image.plane1 = frame.plane(1).data;
   image.pitch0 = frame.plane(0).pitch;
   image.pitch1 = frame.plane(1).pitch;
-  const PackedRgb packed{entry.dataPtr, entry.pitch, image.width, image.height, format};
-  const auto submitted = ConvertYuv420ToRgb(image, siting_, packed, stream);
+  const auto submitted = ConvertYuv420ToRgb(image, siting_, *packed, stream);
   if (submitted != hipSuccess)
     return absl::InternalError(hipGetErrorString(submitted));
   const auto finished = frame.Complete();

@@ -165,8 +165,16 @@ and completes the stream before publishing a filled, pitched RGB surface.
 The RGB caps retain the input transfer and primaries. `va_decode_conversion_test`
 checks the adapter with both input and output formats under all VA import modes.
 `color_convert_test` holds both kernel directions to a reference within
-one code on either backend. The AMD CLI's production graph still uses its
-existing decoder and color paths.
+one code on either backend.
+
+At the sink edge, `ConvertToVaSinkSurface` takes a filled HIP entry and an
+exclusively held VA buffer from the sink's own pool. It scales the packed
+image and writes centered NV12 or P010 in one kernel, preserving transfer
+and primaries. The caller may enqueue overlays on that import before its
+single completion fence. Nearest, bilinear and area filtering are covered by
+the GPU/CPU color conversion comparison. `va_sink_conversion_test` exercises
+the VA output and overlay lifetime on AMD. The adapter awaits the sink bridge.
+The AMD CLI still uses its existing Program renderer.
 
 `src/libs/gpu/Resample.*` does what NPP's bilinear resize and affine back-warp
 of four 8-bit channels do, for the build that has no NPP: they are the two
