@@ -864,6 +864,15 @@ stops the branch. The ordinary Program archive bridge leaves its input mark
 to the full-resolution cropper, as NVIDIA does. These bridges have not replaced
 the limited CLI output loop.
 
+The stitched archive bin takes a separate bounded queue off the raw panorama
+tee. A zero-copy demux restores the stitched frame's packed color metadata and
+the bridge timestamps HEVC from its frame PTS. The selected VA device's NV12
+or P010 encoder bounds determine the fitted even dimensions. On both AMD cards
+the saved stereo graph keeps its 449×192 RGBA panorama on the sibling branch
+and decodes both cameras from the Lanczos-fitted 448×192 HEVC archive. The native high-bit
+stitcher's BGR10A2 output, mixed camera colorimetry and CLI route selection
+remain open. The packed RGB10A2-to-P010 archive is tested separately.
+
 The archive bridge’s cubic and Lanczos modes use the same reconstruction
 when resizing RGB directly into the sink’s NV12 or P010 surface. The cubic
 kernel uses the four-point Lagrange basis and Lanczos uses a normalized

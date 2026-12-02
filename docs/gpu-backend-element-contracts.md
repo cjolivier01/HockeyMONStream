@@ -757,6 +757,14 @@ the marked HEVC file and checks the red glyph region. The Program archive
 bridge takes the mark already drawn on the full-sized Program by the cropper.
 Its 4K and mobile copies resize that mark with the rest of the image.
 
+The AMD stitched archive bin accepts the uncropped panorama at a dedicated tee
+branch. A bounded queue precedes the zero-copy demux. The device's hardware
+HEVC sink caps for linear NV12 or P010 supply the width and height bounds to
+the shared encoder-fitting calculation. Conversion writes directly to the VA
+surface at that size. The saved-calibration test holds the panorama pool to
+one slot and checks both cameras, the six-frame archive timeline, and BT.2020
+transfer and primaries after decoding.
+
 The HIP graph converter and the archive sink share four-point Lagrange
 cubic and normalized Lanczos-3 reconstruction. Source coordinates are
 pixel centers. The CPU oracle sums taps from clamped neighbors independently

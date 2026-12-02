@@ -18,6 +18,7 @@
 #include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/VaProgramBridge.h"
+#include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 
 namespace {
 using hm::media::test::Check;
@@ -128,10 +129,14 @@ void CameraToArchive(const std::filesystem::path& recording, const std::filesyst
   GError* parse_error = nullptr;
   GstElement* graph = gst_parse_launch(
       "appsrc name=camera format=time block=true max-buffers=1 ! dsxvideoconvert output-buffers=1 ! mux.sink_0 "
-      "hstreamlosslessmux name=mux batch-size=1 sync-inputs=false ! hstreambatchdemux name=demux",
+      "hstreamlosslessmux name=mux batch-size=1 sync-inputs=false ! tee name=panorama "
+      "panorama. ! queue max-size-buffers=1 ! hstreambatchdemux name=demux",
       &parse_error);
   g_assert_no_error(parse_error);
-  GstElement* handoff = NewProgramHandoffSink(24);
+  // The other tee branch retains its unmodified, full-sized picture.
+  GstElement* handoff = stitched ? gst_element_factory_make("fakesink", nullptr) : NewProgramHandoffSink(24);
+  if (stitched)
+    g_object_set(handoff, "sync", FALSE, "enable-last-sample", FALSE, nullptr);
   g_assert_true(gst_bin_add(GST_BIN(graph), handoff));
   auto* input = gst_bin_get_by_name(GST_BIN(graph), "camera");
   auto* mux = gst_bin_get_by_name(GST_BIN(graph), "mux");
@@ -160,7 +165,7 @@ void CameraToArchive(const std::filesystem::path& recording, const std::filesyst
       GST_VIDEO_COLOR_PRIMARIES_BT2020};
   int fd = open(archive.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
   Check(fd >= 0, "Open exclusive archive FD");
-  const VaProgramSinkConfig config{
+  VaProgramSinkConfig config{
       VaProgramSinkKind::kHevcMp4,
       0,
       info,
@@ -175,10 +180,19 @@ void CameraToArchive(const std::filesystem::path& recording, const std::filesyst
       0,
       nullptr,
       std::nullopt};
-  auto opened = stitched ? VaProgramBridge::CreateStitchedArchive(handoff, config, std::nullopt)
-                         : VaProgramBridge::Create(handoff, config, hm::gpu::RgbResizeFilter::kNearest, std::nullopt);
+  std::unique_ptr<VaStitchedArchiveBranch> archive_branch;
+  std::unique_ptr<VaProgramBridge> program_bridge;
+  if (stitched) {
+    archive_branch = Take(VaStitchedArchiveBranch::Create(config, std::nullopt, 1, 24, ArchiveInterpolation::kDefault));
+    auto* panorama = gst_bin_get_by_name(GST_BIN(graph), "panorama");
+    g_assert_true(gst_bin_add(GST_BIN(graph), archive_branch->element()));
+    g_assert_true(gst_element_link(panorama, archive_branch->element()));
+    gst_object_unref(panorama);
+  } else {
+    program_bridge = Take(VaProgramBridge::Create(handoff, config, hm::gpu::RgbResizeFilter::kNearest, std::nullopt));
+  }
+  auto* bridge = stitched ? &archive_branch->bridge() : program_bridge.get();
   close(fd);
-  auto bridge = Take(std::move(opened));
   auto* bus = gst_element_get_bus(graph);
   g_assert_cmpint(gst_element_set_state(graph, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
   auto producer = std::async(std::launch::async, PushCamera, input, std::cref(recording));
@@ -205,8 +219,9 @@ void CameraToArchive(const std::filesystem::path& recording, const std::filesyst
   g_assert_nonnull(caps);
   g_assert_false(gst_structure_has_field(gst_caps_get_structure(caps, 0), "colorimetry"));
   gst_caps_unref(caps);
-  bridge.reset();
   gst_element_set_state(graph, GST_STATE_NULL);
+  archive_branch.reset();
+  program_bridge.reset();
   gst_pad_unlink(output, sink);
   gst_element_release_request_pad(demux, output);
   gst_message_unref(msg);
@@ -281,6 +296,13 @@ int Run() {
   hm::media::test::Directory dir;
   auto recording = dir.path / "camera.mp4";
   hm::gpu::test::WriteMain10Camera(recording, 384, 192, 25, kFrames, 96);
+  for (const auto format : {GST_VIDEO_FORMAT_NV12, GST_VIDEO_FORMAT_P010_10LE}) {
+    const auto fitted = Take(VaStitchedArchiveBranch::OutputSize(0, format, 16000, 4000));
+    Check(fitted.first < 16000 && fitted.first == 4 * fitted.second, "Oversized panorama did not fit actual encoder");
+    Check(
+        Take(VaStitchedArchiveBranch::OutputSize(0, format, 385, 193)) == std::make_pair(384, 192), "Odd panorama fit");
+    Check(!VaStitchedArchiveBranch::OutputSize(0, format, 16000, 8).ok(), "Too-short panorama accepted");
+  }
   CheckArchive(recording, dir.path / "program.mp4", false);
   CheckArchive(recording, dir.path / "stitched.mp4", true);
   return 0;

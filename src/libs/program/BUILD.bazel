@@ -493,7 +493,7 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":archive_interpolation", ":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/media:audio_playlist"],
+    deps = [":archive_interpolation", ":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/dsbase:sdk_enum_code", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/media:audio_playlist"],
 )
 
 cc_test(
@@ -507,6 +507,19 @@ cc_test(
     deps = [":archive_config", ":va_program_bridge", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/media:mp4_video_track", "//src/libs/media:test_mp4"],
 )
 
+cc_library(
+    name = "va_stitched_archive_branch",
+    srcs = ["VaStitchedArchiveBranch.cpp"],
+    hdrs = ["VaStitchedArchiveBranch.h"],
+    tags = ["amd-only"],
+    include_prefix = "hstream/src/libs/program",
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":program_handoff_sink", ":va_program_bridge", "//src/apps/apps-common:encoder_dimension_fit",
+        "//src/apps/apps-common:hstream_batch_demux", "//src/libs/gpu/vaapi:va_element",
+    ],
+)
+
 cc_test(
     name = "va_camera_encode_graph_test",
     srcs = ["VaCameraEncodeGraphTest.cpp"],
@@ -517,6 +530,7 @@ cc_test(
     target_compatible_with = AMD_ONLY,
     deps = [
         ":va_program_bridge",
+        ":va_stitched_archive_branch",
         "//src/apps/apps-common:hstream_batch_demux",
         "//src/apps/apps-common:hstream_lossless_nvstreammux",
         "//src/libs/common:packed_frame_color",
@@ -603,6 +617,8 @@ cc_test(
     tags = ["manual", "local", "gpu", "amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [
+        ":va_stitched_archive_branch",
+        "//src/libs/media:mp4_video_track",
         ":va_stereo_graph_source",
         "@com_google_absl//absl/cleanup",
         "//src/libs/common:stitching_frame_pair_meta",

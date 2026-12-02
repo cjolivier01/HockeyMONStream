@@ -14,6 +14,7 @@ namespace hm::gpu {
 // buffer to VA encode or GL upload. No host mapping or pixel copies.
 class VaOutputPool {
  public:
+  static absl::StatusOr<std::filesystem::path> RenderNodeForDevice(int hip_device);
   static absl::StatusOr<std::unique_ptr<VaOutputPool>> Create(
       int hip_device,
       const GstVideoInfo& info,

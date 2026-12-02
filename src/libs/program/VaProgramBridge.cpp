@@ -8,6 +8,7 @@
 #include "gstnvdsmeta.h"
 #include "hstream/src/libs/common/GstVideoColorValidation.h"
 #include "hstream/src/libs/common/PackedFrameColor.h"
+#include "hstream/src/libs/dsbase/SdkEnumCode.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
 
@@ -43,7 +44,7 @@ struct VaProgramBridge::Impl {
   GstElement* handoff;
   VaProgramSinkConfig config;
   gpu::RgbResizeFilter filter;
-  bool stitched_archive;
+  std::optional<std::pair<int, int>> panorama;
   std::optional<playcropper::VaArchiveWatermark> watermark;
   std::optional<VaBridgeAudio> audio_config;
   std::thread worker;
@@ -74,11 +75,11 @@ struct VaProgramBridge::Impl {
       const VaProgramSinkConfig& params,
       gpu::RgbResizeFilter resize,
       std::optional<VaBridgeAudio> track,
-      bool stitched)
+      std::optional<std::pair<int, int>> stitched)
       : handoff(GST_ELEMENT(gst_object_ref(endpoint))),
         config(params),
         filter(resize),
-        stitched_archive(stitched),
+        panorama(stitched),
         audio_config(std::move(track)) {}
   ~Impl() {
     gst_object_unref(handoff);
@@ -91,13 +92,13 @@ struct VaProgramBridge::Impl {
         source->surfaceList[0].width != static_cast<unsigned>(input_info.width) ||
         source->surfaceList[0].height != static_cast<unsigned>(input_info.height))
       return absl::InvalidArgumentError("Program surface disagrees with its negotiated caps");
-    const auto format = source->surfaceList[0].colorFormat;
+    const auto format = dsbase::SdkEnumCode(source->surfaceList[0].colorFormat);
     const auto expected = GST_VIDEO_INFO_FORMAT(&input_info);
     if ((expected == GST_VIDEO_FORMAT_RGBA && format != NVBUF_COLOR_FORMAT_RGBA) ||
         (expected == GST_VIDEO_FORMAT_RGB10A2_LE && format != NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709 &&
          format != NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_2020))
       return absl::InvalidArgumentError("Program surface format differs from its caps");
-    if (stitched_archive && (input_info.width != config.video.width || input_info.height != config.video.height))
+    if (panorama && (input_info.width != panorama->first || input_info.height != panorama->second))
       return absl::InvalidArgumentError("Stitched archive dimensions must match the uncropped panorama");
     const auto carried = hm::packed_frame_color(buffer);
     if (!carried || (caps_color && !gst_video_colorimetry_is_equal(&*caps_color, &*carried)))
@@ -301,7 +302,7 @@ struct VaProgramBridge::Impl {
         opened = true;
         changed.notify_all();
       }
-      if (stitched_archive)
+      if (panorama)
         watermark.emplace();
       result = Run();
       watermark.reset(); // The completed VA import fenced the render on this device/thread.
@@ -359,17 +360,31 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Create(
     const VaProgramSinkConfig& sink,
     gpu::RgbResizeFilter filter,
     std::optional<VaBridgeAudio> audio) {
-  return Open(handoff, sink, filter, std::move(audio), false);
+  return Open(handoff, sink, filter, std::move(audio), std::nullopt);
 }
 
 absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitchedArchive(
     GstElement* handoff,
     const VaProgramSinkConfig& sink,
     std::optional<VaBridgeAudio> audio) {
+  return CreateStitchedArchive(
+      handoff, sink, std::move(audio), {sink.video.width, sink.video.height}, ArchiveInterpolation::kDefault);
+}
+
+absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitchedArchive(
+    GstElement* handoff,
+    const VaProgramSinkConfig& sink,
+    std::optional<VaBridgeAudio> audio,
+    std::pair<int, int> panorama,
+    ArchiveInterpolation interpolation) {
+  if (panorama.first < sink.video.width || panorama.second < sink.video.height)
+    return absl::InvalidArgumentError("Stitched archives cannot upscale the panorama");
   if (sink.kind != VaProgramSinkKind::kHevcMp4)
     return absl::InvalidArgumentError("Stitched archive requires a hardware HEVC output");
-  // A stitched archive retains the full panorama. The conversion has no spatial resize.
-  return Open(handoff, sink, gpu::RgbResizeFilter::kNearest, std::move(audio), true);
+  const auto filter = playcropper::VaArchiveFilter(interpolation);
+  if (!filter.ok())
+    return filter.status();
+  return Open(handoff, sink, *filter, std::move(audio), panorama);
 }
 
 absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Open(
@@ -377,7 +392,7 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Open(
     const VaProgramSinkConfig& sink,
     gpu::RgbResizeFilter filter,
     std::optional<VaBridgeAudio> audio,
-    bool stitched_archive) {
+    std::optional<std::pair<int, int>> panorama) {
   if (!handoff || g_strcmp0(G_OBJECT_TYPE_NAME(handoff), "ProgramHandoffSink") ||
       sink.audio.has_value() != audio.has_value())
     return absl::InvalidArgumentError("Program bridge needs its handoff sink and matching audio configuration");
@@ -390,7 +405,7 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Open(
   if (audio && audio->source_offset > uint64_t(INT64_MAX))
     return absl::InvalidArgumentError("Invalid Program audio source offset");
   auto bridge = std::unique_ptr<VaProgramBridge>(
-      new VaProgramBridge(std::make_unique<Impl>(handoff, sink, filter, std::move(audio), stitched_archive)));
+      new VaProgramBridge(std::make_unique<Impl>(handoff, sink, filter, std::move(audio), panorama)));
   auto& impl = *bridge->impl_;
   try {
     impl.worker = std::thread([&impl] { impl.Work(); });

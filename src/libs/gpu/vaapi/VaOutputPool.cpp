@@ -12,6 +12,21 @@
 #include <string>
 
 namespace hm::gpu {
+absl::StatusOr<std::filesystem::path> VaOutputPool::RenderNodeForDevice(int device) {
+  char pci[32]{};
+  const auto status = hipDeviceGetPCIBusId(pci, sizeof(pci), device);
+  if (status != hipSuccess)
+    return absl::InvalidArgumentError(std::string("HIP output device: ") + hipGetErrorString(status));
+  const auto path = std::string("/dev/dri/by-path/pci-") + pci + "-render";
+  // VA element factories compare their render path to the context verbatim.
+  // Resolve the PCI alias so they recognize the display as their own device.
+  std::error_code error;
+  const auto render = std::filesystem::canonical(path, error);
+  if (error)
+    return absl::UnavailableError("Cannot resolve HIP render node " + path + ": " + error.message());
+  return render;
+}
+
 absl::StatusOr<std::unique_ptr<VaOutputPool>> VaOutputPool::Create(
     int device,
     const GstVideoInfo& info,
@@ -36,22 +51,15 @@ absl::StatusOr<std::unique_ptr<VaOutputPool>> VaOutputPool::Create(
       info.colorimetry.primaries == GST_VIDEO_COLOR_PRIMARIES_UNKNOWN)
     return absl::InvalidArgumentError(
         "VA output requires explicit progressive SDR geometry/colorimetry and a buffer bound");
-  char pci[32]{};
-  const auto status = hipDeviceGetPCIBusId(pci, sizeof(pci), device);
-  if (status != hipSuccess)
-    return absl::InvalidArgumentError(std::string("HIP output device: ") + hipGetErrorString(status));
+  auto node = RenderNodeForDevice(device);
+  if (!node.ok())
+    return node.status();
+  const auto& render = *node;
   auto result = std::unique_ptr<VaOutputPool>(new VaOutputPool());
-  const auto path = std::string("/dev/dri/by-path/pci-") + pci + "-render";
-  // VA element factories compare their render path to the context verbatim.
-  // Resolve the PCI alias so they recognize the display as their own device.
-  std::error_code error;
-  const auto render = std::filesystem::canonical(path, error);
-  if (error)
-    return absl::UnavailableError("Cannot resolve HIP render node " + path + ": " + error.message());
   result->render_node_ = render;
   result->display_ = gst_va_display_drm_new_from_path(render.c_str());
   if (!result->display_)
-    return absl::UnavailableError("Cannot open VA on HIP device " + path);
+    return absl::UnavailableError("Cannot open VA on HIP device " + render.string());
   GstVideoInfoDmaDrm dma{};
   if (!gst_video_info_dma_drm_from_video_info(&dma, &info, 0))
     return absl::InvalidArgumentError("Cannot describe linear DMA-BUF output");

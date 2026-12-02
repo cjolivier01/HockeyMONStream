@@ -255,7 +255,7 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/gpu/vaapi",
     target_compatible_with = AMD_ONLY,
-    deps = ["//src/libs/dsbase:deepstream", "//src/libs/gpu:image", "@com_google_absl//absl/status:statusor"],
+    deps = ["//src/libs/dsbase:deepstream", "//src/libs/dsbase:sdk_enum_code", "//src/libs/gpu:image", "@com_google_absl//absl/status:statusor"],
 )
 
 cc_library(

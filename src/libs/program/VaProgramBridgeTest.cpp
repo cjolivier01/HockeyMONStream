@@ -11,6 +11,7 @@
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
 #include <chrono>
+#include <cstring>
 #include <future>
 
 namespace {
@@ -32,7 +33,13 @@ const GstVideoColorimetry kRgb709{
     GST_VIDEO_COLOR_MATRIX_RGB,
     GST_VIDEO_TRANSFER_BT709,
     GST_VIDEO_COLOR_PRIMARIES_BT709};
-GstBuffer* Frame(GstClockTime pts, const GstVideoColorimetry* color = &kRgb709, int width = 72, int height = 48) {
+enum class Damage { kNone, kMemory, kLayout, kColor };
+GstBuffer* Frame(
+    GstClockTime pts,
+    const GstVideoColorimetry* color = &kRgb709,
+    int width = 72,
+    int height = 48,
+    Damage damage = Damage::kNone) {
   NvBufSurfaceCreateParams params{};
   params.width = width;
   params.height = height;
@@ -43,9 +50,21 @@ GstBuffer* Frame(GstClockTime pts, const GstVideoColorimetry* color = &kRgb709, 
   Check(!NvBufSurfaceCreate(&surface, 1, &params), "allocate bridge input");
   surface->numFilled = 1;
   Check(hipMemset(surface->surfaceList[0].dataPtr, 255, surface->surfaceList[0].dataSize) == hipSuccess, "fill frame");
+  auto& slot = surface->surfaceList[0];
+  if (damage == Damage::kMemory)
+    std::memset(&surface->memType, 0xff, sizeof(surface->memType));
+  if (damage == Damage::kLayout)
+    std::memset(&slot.layout, 0xff, sizeof(slot.layout));
+  if (damage == Damage::kColor)
+    std::memset(&slot.colorFormat, 0xff, sizeof(slot.colorFormat));
   auto* buffer = gst_buffer_new_wrapped_full(
       GST_MEMORY_FLAG_READONLY, surface, sizeof(*surface), 0, sizeof(*surface), surface, [](gpointer ptr) {
-        NvBufSurfaceDestroy(static_cast<NvBufSurface*>(ptr));
+        // Only the submitted descriptor is corrupt. The allocation retains its original ownership.
+        auto* owned = static_cast<NvBufSurface*>(ptr);
+        owned->memType = NVBUF_MEM_CUDA_DEVICE;
+        owned->surfaceList[0].layout = NVBUF_LAYOUT_PITCH;
+        owned->surfaceList[0].colorFormat = NVBUF_COLOR_FORMAT_RGBA;
+        NvBufSurfaceDestroy(owned);
       });
   GST_BUFFER_PTS(buffer) = 7 * GST_SECOND; // The mux counter is deliberately unusable.
   auto* batch = nvds_create_batch_meta(1);
@@ -215,6 +234,17 @@ void RejectFrameColor() {
   }
 }
 
+void RejectMalformedDescriptor() {
+  for (auto field : {Damage::kMemory, Damage::kLayout, Damage::kColor}) {
+    Graph graph;
+    auto bridge =
+        Take(VaProgramBridge::Create(graph.branch, Config(), hm::gpu::RgbResizeFilter::kNearest, std::nullopt));
+    graph.Play();
+    graph.Push(Frame(0, &kRgb709, 72, 48, field));
+    Check(absl::IsInvalidArgument(bridge->Wait()), "An invalid C descriptor reached VA conversion");
+  }
+}
+
 void CancelPreroll() {
   Graph graph;
   auto bridge = Take(VaProgramBridge::Create(graph.branch, Config(), hm::gpu::RgbResizeFilter::kNearest, std::nullopt));
@@ -333,6 +363,7 @@ int main(int argc, char** argv) {
       SeekAndAbort();
       TerminalProducer();
       RejectFrameColor();
+      RejectMalformedDescriptor();
       CancelPreroll();
       Archive();
       ConfiguredMobile(effective);
