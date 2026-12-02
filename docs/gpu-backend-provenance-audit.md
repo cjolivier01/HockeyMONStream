@@ -152,14 +152,12 @@ would ask for.
   shell itself, `gstdsfieldmask.cpp`, is tagged. The design already gives AMD
   a first-party shell over the untagged library under it.
 
-**Replaced.** `pipeline_utils.cpp` has one macro, `CHECK_MESSAGE_TYPE` at
-lines 19 to 26, and three functions for the message that forces end of
-stream, at lines 413 to 441, written in the pattern of the SDK helper
-library's custom messages. The measure counts 21 of the file's 589 lines
-against that library's `gst-nvdscustommessage.c` in 7.1 and 8.0, where it was
-proprietary, and 18 against `gst-nvmessage.c` in 9.2. The macro and the three
-functions are rewritten in the change that makes `//src/libs/common:utils`
-portable.
+**Replaced.** The audited version of `pipeline_utils.cpp` shared 21 of
+589 lines with the proprietary 7.1 and 8.0 custom message helpers and 18
+with the 9.2 helper. Its message macro and three SDK-pattern functions
+have been removed. `common/ForcePipelineEos.cpp` implements the existing
+HStream bus message contract using GStreamer directly. Both backends
+can link that library independently of the remaining NVIDIA utilities.
 
 **Not a descendant.** `cudaDrawText.cu` shares two lines with a kernel file
 in 7.1 and seven with another in 9.2, which the earlier releases do not have.

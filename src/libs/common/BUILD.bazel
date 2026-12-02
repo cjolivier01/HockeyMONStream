@@ -176,6 +176,21 @@ cc_test(
 )
 
 cc_library(
+    name = "force_pipeline_eos",
+    srcs = ["ForcePipelineEos.cpp"],
+    hdrs = ["ForcePipelineEos.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = ["@gstreamer"],
+)
+
+cc_test(
+    name = "force_pipeline_eos_test",
+    srcs = ["ForcePipelineEosTest.cpp"],
+    deps = [":force_pipeline_eos"],
+)
+
+cc_library(
     name = "utils",
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
@@ -199,6 +214,7 @@ cc_library(
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = cuda_dependencies("utils", [
+        ":force_pipeline_eos",
         ":video_bitrate",
         ":config_yaml",
         ":config_path",
