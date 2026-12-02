@@ -22,6 +22,8 @@ struct DetectorConfig {
   size_t maximum_io_bytes;
   std::optional<gpu::MigraphxCacheConfig> cache;
   std::optional<TileInferenceSettings> tiling;
+  // Match nvinfer's nearest sampling and object projection in the shared graph.
+  bool primary_gie = false;
 };
 
 // Native AMD execution of the shipped YOLO xyxy/score/class ONNX contract.

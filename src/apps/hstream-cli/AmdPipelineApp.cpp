@@ -33,6 +33,7 @@
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 #include "hstream/src/libs/media/AudioPlaylist.h"
 #include "hstream/src/libs/program/AmdProgramAdmission.h"
+#include "hstream/src/libs/program/HipDetectorConfig.h"
 #include "hstream/src/libs/program/PreviewOverlayConfig.h"
 #include "hstream/src/libs/program/ProgramArchiveConfig.h"
 #include "hstream/src/libs/program/ProgramAudioConfig.h"
@@ -346,23 +347,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   Require(gst_video_colorimetry_is_equal(&left.colorimetry, &right.colorimetry), "Camera colorimetry differs");
   g_print("HSTREAM_AMD_PREPARATION state=begin\n");
   const auto detector = Take(hm::program::PrepareProgramDetector(launch.inference_file, launch.inference, {}, launch.tiling));
-  const hm::detection::DetectorConfig detector_config{
-      detector.onnx,
-      detector.input_name,
-      detector.width,
-      detector.height,
-      detector.classes,
-      launch.amd.gpu_id,
-      detector.maximum_detections,
-      detector.scale,
-      detector.confidence_threshold,
-      detector.iou_threshold,
-      detector.maintain_aspect,
-      detector.symmetric_padding,
-      detector.fp16 ? hm::gpu::MigraphxSession::Precision::kFloat16 : hm::gpu::MigraphxSession::Precision::kFloat32,
-      launch.amd.maximum_inference_io_bytes,
-      launch.amd.model_cache,
-      launch.tiling};
+  const auto detector_config = hm::program::MakeHipDetectorConfig(
+      detector, launch.amd.gpu_id, launch.amd.maximum_inference_io_bytes, launch.amd.model_cache, launch.tiling);
   auto blend = hm::pano::BlendSettings::HardSeam();
   switch (Take(hm::stitching::ParseBlendMode(launch.blend.mode))) {
     case hm::stitching::BlendMode::kLaplacian:

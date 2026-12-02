@@ -379,6 +379,14 @@ cc_library(
     deps = ["//src/libs/assets:asset_manager", "//src/libs/onnx:image_input", "//src/libs/detection:tile_inference", "@yaml-cpp"],
 )
 
+cc_library(
+    name = "hip_detector_config",
+    hdrs = ["HipDetectorConfig.h"],
+    include_prefix = "hstream/src/libs/program",
+    target_compatible_with = AMD_ONLY,
+    deps = [":detector_settings", "//src/libs/detection:hip_detector"],
+)
+
 cc_test(
     name = "detector_settings_test",
     srcs = ["ProgramDetectorSettingsTest.cpp"],

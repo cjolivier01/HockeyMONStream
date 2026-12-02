@@ -45,6 +45,7 @@ class AmdDetector {
   static absl::StatusOr<std::unique_ptr<AmdDetector>> Create(const detection::DetectorConfig& config);
   ~AmdDetector();
   absl::StatusOr<std::vector<detection::Proposal>> Process(const AmdPanoramaFrame& frame);
+  absl::StatusOr<std::vector<detection::Proposal>> Process(const gpu::Image& image, int device);
 
  private:
   struct Impl;

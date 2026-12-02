@@ -322,13 +322,16 @@ absl::StatusOr<std::unique_ptr<AmdDetector>> AmdDetector::Create(const detection
   }
 }
 absl::StatusOr<std::vector<detection::Proposal>> AmdDetector::Process(const AmdPanoramaFrame& frame) {
+  return Process(frame.image(), frame.device());
+}
+absl::StatusOr<std::vector<detection::Proposal>> AmdDetector::Process(const gpu::Image& image, int device_id) {
   auto& impl = *impl_;
-  if (impl.retired || frame.device() != impl.device)
+  if (impl.retired || device_id != impl.device)
     return absl::FailedPreconditionError("Invalid or retired AMD inference device");
   impl.retired = true;
   try {
     DeviceScope device(impl.device);
-    auto detections = impl.detector->Detect(frame.image(), impl.stream);
+    auto detections = impl.detector->Detect(image, impl.stream);
     impl.retired = !detections.ok();
     return detections;
   } catch (const Failure& error) {

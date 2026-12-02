@@ -24,6 +24,14 @@ cudaError_t PreprocessDetectorTile(
     const Letterbox& box,
     float* tensor,
     cudaStream_t stream);
+// GPU primary inference reads packed RGB from the first pixel of each scaled
+// sample. Leaves the existing float bilinear detector input contract separate.
+cudaError_t PreprocessPrimaryDetectorTile(
+    const Image& image,
+    const DetectionTile& tile,
+    const Letterbox& box,
+    float* tensor,
+    cudaStream_t stream);
 
 // Compact valid [x1,y1,x2,y2,score,class] rows on the device. Output capacity is
 // rows, so thresholding cannot silently discard a later, higher score. count
