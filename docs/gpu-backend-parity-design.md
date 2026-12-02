@@ -853,9 +853,9 @@ qualified before it replaces the old.
   A name not yet delivered is refused at startup by name.
 - hm-cupano's HIP build already covers fused RGB10A2 remap, borrowed canvases,
   the three blend modes and the compact workspace; those tests are in
-  `portable_gpu_tests`. jetson-utils builds `cudaCrop`, `cudaWarpAffine`,
-  `cudaOverlayPitch`, `cudaDraw*` and `cudaFont` for HIP but smoke-tests only
-  `cudaNormalize` and `cudaResize`. The missing tests go there.
+  `portable_gpu_tests`. The same suite runs jetson-utils’ hardware checks for
+  offset crops, affine translation, clipped pitched overlays, rectangles, lines,
+  circles and glyph displacement on both backends.
 
 ### 6. Inference, tracking and analytics runtimes
 

@@ -85,6 +85,7 @@ test_suite(
         "//src/gst-plugins/gst-videoprep/playcropper:play_cropper_kernel_test",
         "//src/libs/player_analytics/runtime:pose_gpu_test",
         "//src/libs/player_analytics/runtime:team_gpu_test",
+        "@jetson-utils//cuda:cuda_image_behaviour_test",
         "@hm-cupano//src/cuda:cudaBlend_test",
         "@hm-cupano//src/cuda:cudaBlend3_test",
         "@hm-cupano//src/cuda:cudaBlendN_test",

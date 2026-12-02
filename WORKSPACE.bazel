@@ -233,7 +233,7 @@ git_repository(
 
 git_repository(
     name = "jetson-utils",
-    commit = "c34f73a80ee39093f749b01293cd9bed9ef0eaca",
+    commit = "3b0f5e7e6baa1c6248546e697c518bac66155e25",
     patch_args = ["-p1"],
     patches = [
         "//third_party/patches:jetson_utils_libsoup3.patch",

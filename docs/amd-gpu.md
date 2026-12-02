@@ -270,7 +270,8 @@ bazelisk test --config=opt --config=rocm --local_test_jobs=1 --test_output=error
 ```
 
 The suite explicitly selects GPU tests, including HStream's detector, overlay, highlights,
-pose and team tests and eight tests from the pinned stitching library.
+pose and team tests, eight tests from the pinned stitching library, and
+the jetson-utils pixel checks for crop, warp, overlay, drawing and text.
 Run GPU tests serially: concurrent CUDA contexts can exhaust device memory even
 when each individual test fits.
 `semantic_gpu_test` additionally checks Pillow-reference jersey crops and
