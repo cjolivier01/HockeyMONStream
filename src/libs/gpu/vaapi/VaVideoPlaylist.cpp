@@ -32,6 +32,7 @@ struct VaVideoPlaylist::Impl {
     media::Mp4VideoTrack video;
     struct stat identity;
     GstClockTime start;
+    GQuark uri;
   };
   std::vector<Chapter> chapters;
   std::unique_ptr<VaVideoReader> reader;
@@ -109,7 +110,10 @@ absl::StatusOr<std::unique_ptr<VaVideoPlaylist>> VaVideoPlaylist::Create(
       return absl::OutOfRangeError("Playlist duration overflows its clock");
     if (info->frames > UINT64_MAX - impl->frames)
       return absl::OutOfRangeError("Playlist frame count overflows");
-    impl->chapters.push_back({file, *info, after, impl->duration});
+    std::unique_ptr<gchar, decltype(&g_free)> uri(gst_filename_to_uri(file.c_str(), nullptr), g_free);
+    if (!uri)
+      return absl::InvalidArgumentError("Cannot form a camera chapter URI for " + file.string());
+    impl->chapters.push_back({file, *info, after, impl->duration, g_quark_from_string(uri.get())});
     impl->duration += info->duration_ns;
     impl->frames += info->frames;
     impl->constant_rate &= info->constant_rate;
@@ -247,6 +251,8 @@ absl::StatusOr<std::optional<VaVideoFrame>> VaVideoPlaylist::Read(const std::fun
     // durations and checking every frame against the MP4 grid for indexed reads.
     frame.SetFrameRate(chapter.video.fps_n, chapter.video.fps_d);
     frame.display = chapter.video.display;
+    frame.source_uri = chapter.uri;
+    frame.source_pts = frame.time;
     frame.time = chapter.start + frame.time - chapter.video.start_ns;
     if (GST_CLOCK_TIME_IS_VALID(impl.previous) && frame.time <= impl.previous)
       return impl.Retire(absl::DataLossError("Playlist video time did not increase"));

@@ -598,8 +598,15 @@ What the source side guarantees to the graph:
   configured flips. The converter applies the orientation per buffer. A
   property set from the source thread would race the queue between them.
   Oriented dimensions are checked against the calibration, as
-  `AmdVideoStages.cpp` does today. `VaVideoFrame` has no chapter field today
-  and gains one.
+  `AmdVideoStages.cpp` does today. `VaVideoFrame` now retains the physical
+  URI and source PTS before the playlist rebases its time. The source input
+  header pins the original VA buffer, shares its exact memories and preserves
+  the decoder's video layout. The pair PTS, duration and decoded sequence are
+  on that header. The corrected orthogonal display matrix is per buffer.
+  The fixed DMA caps include `hstream-display-transposed` so the converter
+  can negotiate displayed dimensions before receiving the corresponding
+  buffer. Connecting the streaming pump and applying this matrix during
+  decode conversion remain open.
 - A branch never receives a buffer whose counterpart does not exist. When one
   recording ends, both branches end.
 - EOS reaches every branch after the last pair, and nowhere before.
