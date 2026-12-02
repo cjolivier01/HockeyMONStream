@@ -64,3 +64,22 @@ cc_test(
         "@gstreamer",
     ],
 )
+
+cc_test(
+    name = "va_stereo_mux_graph_test",
+    size = "medium",
+    srcs = ["VaStereoMuxGraphTest.cpp"],
+    args = ["$(location :libgstdsxvideoconvert.so)"],
+    data = [":libgstdsxvideoconvert.so"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        "//src/apps/apps-common:hstream_lossless_nvstreammux",
+        "//src/libs/common:decoded_frame_sequence_meta",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu/vaapi:va_camera_test_file",
+        "//src/libs/gpu/vaapi:va_import_test_modes",
+        "//src/libs/gpu/vaapi:va_stereo_source_pump",
+        "//src/libs/media:test_mp4",
+    ],
+)

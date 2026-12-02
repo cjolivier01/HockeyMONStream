@@ -189,7 +189,7 @@ BT.2020 Main10 file through the VA reader, packed conversion, lossless mux,
 batch demux, handoff, and VA HEVC encoder. It checks source URI/sequence,
 clock and color on the batched and demuxed buffers and decodes the output
 file to compare all eight pictures. The HIP converter reuses one allocation
-for every picture in both VA import modes. Stereo stitching and the live
+for every picture in all three VA import modes. Stereo stitching and the live
 Program controller still use their existing paths.
 
 `VaProgramBridge` consumes a branch handoff on the VA sink's owning thread.
