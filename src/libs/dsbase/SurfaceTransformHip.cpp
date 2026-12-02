@@ -3,8 +3,8 @@
 // NVIDIA publishes their declarations in nvbufsurftransform.h and not the
 // library. This is the part first-party code uses: one four-byte-per-pixel
 // surface scaled into another, with optional RGBA8 ↔ RGB10A2 repacking, source and destination
-// rectangles and orthogonal orientations, using nearest, bilinear or area
-// sampling. Anything else returns Unsupported, so a
+// rectangles and orthogonal orientations, using nearest, bilinear, area,
+// cubic or Lanczos sampling. Anything else returns Unsupported, so a
 // caller that needs more fails loudly instead of getting something else.
 //
 // The work has completed when NvBufSurfTransform returns. Session parameters
@@ -172,9 +172,16 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
       case NvBufSurfTransformInter_Nearest:
       // On a GPU the SDK's default is nearest.
       case NvBufSurfTransformInter_Default:
+      case NvBufSurfTransformInter_Algo4:
         break;
       case NvBufSurfTransformInter_Bilinear:
         filter = hm::dsbase::TransformFilter::kBilinear;
+        break;
+      case NvBufSurfTransformInter_Algo1:
+        filter = hm::dsbase::TransformFilter::kCubic;
+        break;
+      case NvBufSurfTransformInter_Algo3:
+        filter = hm::dsbase::TransformFilter::kLanczos;
         break;
       case NvBufSurfTransformInter_Algo2:
         filter = hm::dsbase::TransformFilter::kArea;

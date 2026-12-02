@@ -1,4 +1,5 @@
 #include "hstream/src/libs/gpu/ColorConvert.h"
+#include "hstream/src/libs/gpu/PackedInterpolationReference.h"
 
 #include <algorithm>
 #include <array>
@@ -519,6 +520,10 @@ double Coverage(int source, int input_size, int output, int output_size, RgbResi
       return std::max(0., 1. - std::abs(source - std::clamp(center - .5, 0., double(input_size - 1))));
     case RgbResizeFilter::kArea:
       return std::max(0., std::min(end, source + 1.) - std::max(begin, double(source))) / step;
+    case RgbResizeFilter::kCubic:
+    case RgbResizeFilter::kLanczos:
+      return hm::gpu::testing::InterpolationWeight(
+          filter == RgbResizeFilter::kLanczos, source, input_size, output, output_size);
   }
   return 0.;
 }
@@ -527,7 +532,12 @@ void SinkResize(cudaStream_t stream) {
   Tally tally;
   for (bool ten_in : {false, true}) {
     const auto input = SomePixels(13, 9, ten_in, 1209);
-    for (const auto filter : {RgbResizeFilter::kNearest, RgbResizeFilter::kBilinear, RgbResizeFilter::kArea}) {
+    for (const auto filter :
+         {RgbResizeFilter::kNearest,
+          RgbResizeFilter::kBilinear,
+          RgbResizeFilter::kArea,
+          RgbResizeFilter::kCubic,
+          RgbResizeFilter::kLanczos}) {
       // A reduction in both axes, then a reduction in x and enlargement in y.
       for (const int height : {4, 14}) {
         const Resize resize{8, height, filter};
@@ -543,6 +553,8 @@ void SinkResize(cudaStream_t stream) {
                   pixel[c] += input.rgb[j * input.width + i][c] * weight;
               }
             }
+            for (auto& channel : pixel)
+              channel = std::clamp(channel, 0., ten_in ? 1023. : 255.);
             reference.rgb.push_back(pixel);
           }
         }

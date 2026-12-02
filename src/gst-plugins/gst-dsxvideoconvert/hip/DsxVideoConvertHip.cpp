@@ -132,11 +132,10 @@ bool DsxVideoConvertBackend::configure(
   if (!input_nvmm || !output_nvmm || !packed(input) || !packed(output))
     return fail(error_message, "HIP resampling requires packed RGBA or RGB10A2 device formats");
   if (options.flip_method > 7 || options.compute_hw > 1 || options.copy_hw > 1 || options.contiguous_buffers ||
-      (options.interpolation_method != NvBufSurfTransformInter_Default &&
-       options.interpolation_method != NvBufSurfTransformInter_Nearest &&
-       options.interpolation_method != NvBufSurfTransformInter_Bilinear &&
-       options.interpolation_method != NvBufSurfTransformInter_Algo2))
+      options.interpolation_method > NvBufSurfTransformInter_Default)
     return fail(error_message, "unsupported HIP resampling, flip, memory or compute options");
+  if (options.interpolation_method == NvBufSurfTransformInter_Algo4)
+    g_message("HIP dsxvideoconvert uses the default nearest filter for Algo4 (Nicest)");
   if (!start(options.gpu_id, error_message))
     return false;
   source_rects_.reset(new (std::nothrow) NvBufSurfTransformRect[batch_size]);
