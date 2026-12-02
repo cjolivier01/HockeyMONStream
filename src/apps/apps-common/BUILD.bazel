@@ -30,7 +30,7 @@ cc_binary(
     srcs = ["TiledInferenceFixture.cpp"],
     deps = cuda_dependencies(
         "tiled_inference_fixture",
-        [":deepstream_apps_common", "@deepstream//:deepstream_lib", "@gstreamer", "@local_cuda//:cuda_runtime", "@opencv_linux//:opencv", "@yaml-cpp"],
+        [":deepstream_apps_common", "//src/libs/detection:detector_fixture_image", "@deepstream//:deepstream_lib", "@gstreamer", "@local_cuda//:cuda_runtime", "@opencv_linux//:opencv", "@yaml-cpp"],
     ),
 )
 

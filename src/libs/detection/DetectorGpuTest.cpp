@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -139,6 +140,26 @@ void TestImage(PixelFormat format, cudaStream_t stream, bool cropped) {
       }
   Check(maximum_error < 1e-5, "RGB/YUV preprocessing must match OpenCV float bilinear reference");
   Check(std::all_of(guard.begin(), guard.end(), [](uint8_t b) { return b == 0x5a; }), "output guard");
+  if (format == PixelFormat::kRgba8 || format == PixelFormat::kRgb10A2) {
+    Gpu(PreprocessPrimaryDetectorTile(image, tile, *box, static_cast<float*>(output.data), stream));
+    Gpu(cudaMemcpyAsync(actual.data(), output.data, actual.size() * sizeof(float), cudaMemcpyDeviceToHost, stream));
+    Gpu(cudaStreamSynchronize(stream));
+    for (int y = 0; y < box->height; ++y)
+      for (int x = 0; x < box->width; ++x) {
+        unsigned word = 0;
+        if (x >= box->left && x < box->left + box->resized_width && y >= box->top &&
+            y < box->top + box->resized_height) {
+          const int sx = tile.left + int((x - box->left) * (float(tile.width) / box->resized_width));
+          const int sy = tile.top + int((y - box->top) * (float(tile.height) / box->resized_height));
+          std::memcpy(&word, source.data() + sy * pitch + sx * 4, sizeof(word));
+        }
+        for (int c = 0; c != 3; ++c) {
+          const unsigned shift = format == PixelFormat::kRgba8 ? 8 * c : 10 * c + 2;
+          const float expected = ((word >> shift) & 255u) * box->scale;
+          Check(actual[(c * box->height + y) * box->width + x] == expected, "Native primary RGB8 sample and padding");
+        }
+      }
+  }
   image.pitch0 = 1;
   Check(
       PreprocessDetector(image, *box, static_cast<float*>(output.data), stream) == cudaErrorInvalidValue,

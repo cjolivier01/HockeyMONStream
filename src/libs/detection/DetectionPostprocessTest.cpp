@@ -26,6 +26,11 @@ int main() {
     Check(result.ok() && result->size() == 2, "padding predictions do not consume limit");
     Check((*result)[0].source_index == 1 && (*result)[1].source_index == 3, "NMS keeps different class");
     Check((*result)[0].top == 5 && (*result)[0].bottom == 25, "source coordinates");
+    const std::vector<Proposal> over_edges{
+        {0, 20, 100, 55, 1, 0, 1}, {0, 60, 100, 80, .9, 1, 2}, {30, 35, 50, 45, .8, 1, 3}};
+    const auto primary = PrimaryFrameProposals(over_edges, .45, 1, *box, 100, 50);
+    Check(primary.ok() && primary->size() == 1, "bottom ROI filtering runs after per-class top K");
+    Check(primary->front().top == 0 && primary->front().bottom == 35, "origin clamp preserves detector height");
     std::reverse(input.begin(), input.end());
     const auto reversed = SuppressProposals(input, .45, 2, *box, 100, 50);
     Check(reversed.ok() && (*reversed)[0].source_index == 1, "order-independent ties");

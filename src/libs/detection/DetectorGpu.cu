@@ -9,6 +9,7 @@ namespace {
 using gpu::Clamp;
 using gpu::Mix;
 using gpu::Pixel;
+template <bool NativeNearest>
 __global__ void Preprocess(Image image, DetectionTile tile, Letterbox box, float* output) {
   const unsigned x = blockIdx.x * blockDim.x + threadIdx.x;
   const unsigned y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -16,14 +17,33 @@ __global__ void Preprocess(Image image, DetectionTile tile, Letterbox box, float
     return;
   float3 rgb = make_float3(0, 0, 0);
   if (x >= box.left && y >= box.top && x < box.left + box.resized_width && y < box.top + box.resized_height) {
-    const float sx = tile.left + Clamp((x - box.left + .5f) * tile.width / box.resized_width - .5f, 0, tile.width - 1);
-    const float sy = tile.top + Clamp((y - box.top + .5f) * tile.height / box.resized_height - .5f, 0, tile.height - 1);
-    const int x0 = static_cast<int>(sx), y0 = static_cast<int>(sy);
-    const int x1 = min(x0 + 1, tile.left + tile.width - 1), y1 = min(y0 + 1, tile.top + tile.height - 1);
-    const auto a = Pixel(image, x0, y0), b = Pixel(image, x1, y0), c = Pixel(image, x0, y1), d = Pixel(image, x1, y1);
-    const float dx = sx - x0, dy = sy - y0;
-    rgb =
-        make_float3(Mix(a.x, b.x, c.x, d.x, dx, dy), Mix(a.y, b.y, c.y, d.y, dx, dy), Mix(a.z, b.z, c.z, d.z, dx, dy));
+    if constexpr (NativeNearest) {
+      // nvinfer's GPU RGB preprocessing samples from the origin of the
+      // resized region. Its coordinate step is rounded to float first.
+      const float step_x = float(tile.width) / box.resized_width;
+      const float step_y = float(tile.height) / box.resized_height;
+      const int px = tile.left + min(int((x - box.left) * step_x), tile.width - 1);
+      const int py = tile.top + min(int((y - box.top) * step_y), tile.height - 1);
+      if (image.format == PixelFormat::kRgb10A2) {
+        const auto* row = static_cast<const uint8_t*>(image.plane0) + size_t(py) * image.pitch0;
+        const uint32_t pixel = reinterpret_cast<const uint32_t*>(row)[px];
+        rgb = make_float3((pixel >> 2) & 255u, (pixel >> 12) & 255u, (pixel >> 22) & 255u);
+      } else {
+        const auto pixel = Pixel(image, px, py);
+        rgb = make_float3(pixel.x, pixel.y, pixel.z);
+      }
+    } else {
+      const float sx =
+          tile.left + Clamp((x - box.left + .5f) * tile.width / box.resized_width - .5f, 0, tile.width - 1);
+      const float sy =
+          tile.top + Clamp((y - box.top + .5f) * tile.height / box.resized_height - .5f, 0, tile.height - 1);
+      const int x0 = static_cast<int>(sx), y0 = static_cast<int>(sy);
+      const int x1 = min(x0 + 1, tile.left + tile.width - 1), y1 = min(y0 + 1, tile.top + tile.height - 1);
+      const auto a = Pixel(image, x0, y0), b = Pixel(image, x1, y0), c = Pixel(image, x0, y1), d = Pixel(image, x1, y1);
+      const float dx = sx - x0, dy = sy - y0;
+      rgb = make_float3(
+          Mix(a.x, b.x, c.x, d.x, dx, dy), Mix(a.y, b.y, c.y, d.y, dx, dy), Mix(a.z, b.z, c.z, d.z, dx, dy));
+    }
   }
   const size_t size = static_cast<size_t>(box.width) * box.height;
   const size_t index = static_cast<size_t>(y) * box.width + x;
@@ -67,7 +87,8 @@ cudaError_t PreprocessDetector(const Image& image, const Letterbox& box, float* 
   return PreprocessDetectorTile(image, {0, 0, image.width, image.height}, box, tensor, stream);
 }
 
-cudaError_t PreprocessDetectorTile(
+template <bool NativeNearest>
+static cudaError_t SubmitTile(
     const Image& image,
     const DetectionTile& tile,
     const Letterbox& box,
@@ -86,8 +107,30 @@ cudaError_t PreprocessDetectorTile(
     return cudaErrorInvalidValue;
   const dim3 block(16, 16),
       grid((static_cast<unsigned>(box.width) + 15) / 16, (static_cast<unsigned>(box.height) + 15) / 16);
-  Preprocess<<<grid, block, 0, stream>>>(image, tile, box, tensor);
+  if constexpr (NativeNearest) {
+    if (image.format != PixelFormat::kRgba8 && image.format != PixelFormat::kRgb10A2)
+      return cudaErrorInvalidValue;
+  }
+  Preprocess<NativeNearest><<<grid, block, 0, stream>>>(image, tile, box, tensor);
   return cudaGetLastError();
+}
+
+cudaError_t PreprocessDetectorTile(
+    const Image& image,
+    const DetectionTile& tile,
+    const Letterbox& box,
+    float* tensor,
+    cudaStream_t stream) {
+  return SubmitTile<false>(image, tile, box, tensor, stream);
+}
+
+cudaError_t PreprocessPrimaryDetectorTile(
+    const Image& image,
+    const DetectionTile& tile,
+    const Letterbox& box,
+    float* tensor,
+    cudaStream_t stream) {
+  return SubmitTile<true>(image, tile, box, tensor, stream);
 }
 
 cudaError_t FilterDetectorProposals(

@@ -231,6 +231,19 @@ py_test(
 )
 
 py_test(
+    name = "compare_panorama_detections_test",
+    size = "small",
+    srcs = [
+        "benchmark_model_precision.py",
+        "compare_detection_accuracy.py",
+        "compare_panorama_detections.py",
+        "compare_panorama_detections_test.py",
+    ],
+    imports = ["."],
+    main = "compare_panorama_detections_test.py",
+)
+
+py_test(
     name = "compare_detection_accuracy_test",
     size = "small",
     srcs = [

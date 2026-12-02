@@ -1,0 +1,35 @@
+load("//bazel:backend.bzl", "AMD_ONLY")
+
+cc_library(
+    name = "hminfer",
+    srcs = ["PanoramaInfer.cpp"],
+    hdrs = ["PanoramaInfer.h"],
+    include_prefix = "hstream/src/gst-plugins/gst-hminfer",
+    target_compatible_with = AMD_ONLY,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/detection:panorama_detection_meta",
+        "//src/libs/gpu/vaapi:packed_hip_surface",
+        "//src/libs/program:amd_video_stages",
+        "//src/libs/program:hip_detector_config",
+        "@com_google_absl//absl/cleanup",
+        "@gstreamer",
+    ],
+)
+
+cc_binary(
+    name = "panorama_infer_fixture",
+    testonly = True,
+    srcs = ["PanoramaInferFixture.cpp"],
+    tags = ["manual", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":hminfer",
+        "//src/libs/detection:detector_fixture_image",
+        "//src/libs/common:detection_snapshot_meta",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu:runtime",
+        "@com_google_absl//absl/cleanup",
+        "@opencv_linux//:opencv",
+    ],
+)

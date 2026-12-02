@@ -49,6 +49,23 @@ int main(int argc, char** argv) {
     }
     auto settings = hm::program::PrepareProgramDetector(config_path, config, {});
     Check(settings.ok(), settings.status().ToString());
+    {
+      std::ofstream(fixture.root / "labels.txt") << "skater;player\n\ngoalie\n";
+      auto graph = YAML::Clone(config);
+      graph["property"]["gie-unique-id"] = 19;
+      graph["property"]["interval"] = 2;
+      graph["property"]["labelfile-path"] = "labels.txt";
+      auto streaming = hm::program::PrepareStreamingDetector(config_path, graph, {});
+      Check(streaming.ok(), streaming.status().ToString());
+      Check(
+          streaming->component_id == 19 && streaming->interval == 2 && streaming->model.onnx == settings->onnx &&
+              streaming->labels == std::vector<std::string>({"skater", "goalie"}),
+          "Streaming detector settings");
+      Check(
+          !hm::program::PrepareProgramDetector(config_path, graph, {}).ok(), "Legacy graph silently skipped inference");
+      graph["property"]["labelfile-path"] = "missing.txt";
+      Check(!hm::program::PrepareStreamingDetector(config_path, graph, {}).ok(), "Missing detector labels accepted");
+    }
     Check(
         hm::program::PrepareProgramDetector(config_path, config, {}, hm::detection::TileInferenceSettings{.2, .5}).ok(),
         "Dynamic-batch detector rejected for tiling");

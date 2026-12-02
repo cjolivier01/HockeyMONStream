@@ -3,6 +3,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
+#include <limits>
 #include <stdexcept>
 
 #include "hstream/src/libs/assets/AssetManager.h"
@@ -15,7 +17,7 @@ void Require(bool condition, const char* message) {
     throw std::runtime_error(message);
 }
 std::filesystem::path ModelPath(const std::string& text, const std::filesystem::path& directory) {
-  Require(!text.empty(), "Detector ONNX path is empty");
+  Require(!text.empty(), "Detector asset path is empty");
   std::string result;
   size_t index = 0;
   const auto expand = [&](const std::string& name) {
@@ -51,12 +53,12 @@ std::filesystem::path ModelPath(const std::string& text, const std::filesystem::
   return std::filesystem::weakly_canonical(
       std::filesystem::absolute(path.is_absolute() ? path : directory / path).lexically_normal());
 }
-} // namespace
-absl::StatusOr<ProgramDetectorSettings> PrepareProgramDetector(
+absl::StatusOr<ProgramDetectorSettings> PrepareDetector(
     const std::filesystem::path& inference_file,
     const YAML::Node& inference,
     const std::function<bool()>& cancelled,
-    std::optional<detection::TileInferenceSettings> tiling) {
+    std::optional<detection::TileInferenceSettings> tiling,
+    StreamingDetectorSettings* streaming) {
   if (cancelled && cancelled())
     return absl::CancelledError("Detector preparation cancelled");
   try {
@@ -93,7 +95,26 @@ absl::StatusOr<ProgramDetectorSettings> PrepareProgramDetector(
         property["model-color-format"].as<int>() == 0 && property["network-type"].as<int>() == 0 &&
             property["process-mode"].as<int>() == 1 && property["cluster-mode"].as<int>() == 2,
         "AMD Program requires full-frame RGB detection with NMS");
-    Require(property["interval"].as<int>() == 0, "AMD Program currently requires inference on every frame");
+    const int interval = property["interval"].as<int>();
+    if (streaming) {
+      // GPU primary inference defaults to nearest-neighbor preprocessing.
+      if (property["scaling-filter"]) {
+        const int filter = property["scaling-filter"].as<int>();
+        Require(filter == 0 || filter == 6, "Streaming detector supports the default or nearest scaling filter");
+      }
+      Require(interval >= 0, "Detector interval must be nonnegative");
+      streaming->interval = interval;
+      streaming->component_id = property["gie-unique-id"].as<int>();
+      Require(streaming->component_id > 0, "Primary detector ID must be positive");
+      Require(
+          !tiling || (interval == 0 && streaming->component_id != std::numeric_limits<int>::max()),
+          "Tiled primary inference requires interval zero and a nonreserved detector ID");
+      Require(
+          !property["crop-objects-to-roi-boundary"] || !property["crop-objects-to-roi-boundary"].as<int>(),
+          "Streaming detector requires default ROI filtering");
+    } else {
+      Require(interval == 0, "AMD Program currently requires inference on every frame");
+    }
     const int precision = property["network-mode"].as<int>();
     Require(precision == 0 || precision == 2, "AMD Program supports FP32 or FP16 detection");
     const int aspect = property["maintain-aspect-ratio"].as<int>(), padding = property["symmetric-padding"].as<int>();
@@ -123,8 +144,12 @@ absl::StatusOr<ProgramDetectorSettings> PrepareProgramDetector(
     auto declarations = assets::AssetManager::DeclaredAssets(inference, origin);
     if (!declarations.ok())
       return declarations.status();
+    std::filesystem::path labels;
+    if (streaming && property["labelfile-path"] && !property["labelfile-path"].IsNull())
+      labels = ModelPath(property["labelfile-path"].as<std::string>(), origin.parent_path());
     for (const auto& asset : *declarations) {
-      if (std::filesystem::absolute(asset.target).lexically_normal() == result.onnx) {
+      const auto target = std::filesystem::absolute(asset.target).lexically_normal();
+      if (target == result.onnx || target == labels) {
         const auto status = assets::AssetManager::EnsureAsset(asset, {}, cancelled);
         if (!status.ok())
           return status;
@@ -132,6 +157,19 @@ absl::StatusOr<ProgramDetectorSettings> PrepareProgramDetector(
     }
     if (cancelled && cancelled())
       return absl::CancelledError("Detector preparation cancelled");
+    if (!labels.empty()) {
+      std::ifstream input(labels);
+      if (!input)
+        return absl::NotFoundError("Cannot open detector labels: " + labels.string());
+      std::string line;
+      while (std::getline(input, line)) {
+        // Detection uses the first label on each nonempty class line.
+        if (!line.empty())
+          streaming->labels.push_back(line.substr(0, line.find(';')));
+      }
+      if (input.bad())
+        return absl::DataLossError("Cannot read detector labels: " + labels.string());
+    }
     const auto input = onnx::ReadImageInput(result.onnx);
     if (!input.ok())
       return input.status();
@@ -148,5 +186,27 @@ absl::StatusOr<ProgramDetectorSettings> PrepareProgramDetector(
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError("Program detector preparation: " + std::string(error.what()));
   }
+}
+} // namespace
+
+absl::StatusOr<ProgramDetectorSettings> PrepareProgramDetector(
+    const std::filesystem::path& inference_file,
+    const YAML::Node& inference,
+    const std::function<bool()>& cancelled,
+    std::optional<detection::TileInferenceSettings> tiling) {
+  return PrepareDetector(inference_file, inference, cancelled, tiling, nullptr);
+}
+
+absl::StatusOr<StreamingDetectorSettings> PrepareStreamingDetector(
+    const std::filesystem::path& inference_file,
+    const YAML::Node& inference,
+    const std::function<bool()>& cancelled,
+    std::optional<detection::TileInferenceSettings> tiling) {
+  StreamingDetectorSettings result{};
+  auto model = PrepareDetector(inference_file, inference, cancelled, tiling, &result);
+  if (!model.ok())
+    return model.status();
+  result.model = std::move(*model);
+  return result;
 }
 } // namespace hm::program

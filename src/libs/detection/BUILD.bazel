@@ -4,6 +4,34 @@ load("//bazel:backend.bzl", "AMD_ONLY")
 package(default_visibility = ["//visibility:public"])
 
 cc_library(
+    name = "detector_fixture_image",
+    hdrs = ["DetectorFixtureImage.h"],
+    include_prefix = "hstream/src/libs/detection",
+    deps = ["@gstreamer", "@opencv_linux//:opencv"],
+)
+
+cc_library(
+    name = "panorama_detection_meta",
+    srcs = ["PanoramaDetectionMeta.cpp"],
+    hdrs = ["PanoramaDetectionMeta.h"],
+    include_prefix = "hstream/src/libs/detection",
+    deps = [
+        ":types",
+        "//src/libs/common:detection_snapshot_meta",
+        "//src/libs/dsbase:deepstream",
+        "@com_google_absl//absl/cleanup",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/types:span",
+    ],
+)
+
+cc_test(
+    name = "panorama_detection_meta_test",
+    srcs = ["PanoramaDetectionMetaTest.cpp"],
+    deps = [":panorama_detection_meta", "//src/libs/common:detection_snapshot_meta"],
+)
+
+cc_library(
     name = "tile_inference_config",
     srcs = ["TileInferenceConfig.cpp"],
     hdrs = ["TileInferenceConfig.h"],

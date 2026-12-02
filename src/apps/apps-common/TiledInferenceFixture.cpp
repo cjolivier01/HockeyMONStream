@@ -9,11 +9,14 @@
 #include <gst/app/gstappsrc.h>
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
-#include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#include "hstream/src/libs/detection/DetectorFixtureImage.h"
 
 #include <chrono>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 GST_DEBUG_CATEGORY(NVDS_APP);
@@ -72,8 +75,8 @@ std::string Error(GstElement* pipeline) {
 }
 } // namespace
 int main(int argc, char** argv) {
-  if (argc != 7) {
-    std::cerr << "Usage: tiled_inference_fixture INFER_YAML IMAGE TILED_0_OR_1 OVERLAP MERGE_IOU RUNS\n";
+  if (argc != 7 && argc != 8) {
+    std::cerr << "Usage: tiled_inference_fixture INFER_YAML IMAGE TILED_0_OR_1 OVERLAP MERGE_IOU RUNS [BOXES_TSV]\n";
     return 2;
   }
   gst_init(&argc, &argv);
@@ -84,7 +87,14 @@ int main(int argc, char** argv) {
     const bool tiled = enabled == 1;
     const int runs = std::stoi(argv[6]);
     Check(runs > 0, "Positive run count required");
-    auto bgr = cv::imread(argv[2]);
+    std::ofstream report;
+    if (argc == 8) {
+      report.exceptions(std::ios::badbit | std::ios::failbit);
+      report.open(argv[7]);
+      report << std::setprecision(std::numeric_limits<float>::max_digits10);
+    }
+    std::string digest;
+    auto bgr = report.is_open() ? hm::detection::ReadDetectorFixtureImage(argv[2], digest) : cv::imread(argv[2]);
     Check(!bgr.empty(), "Cannot read fixture image");
     cv::Mat rgba;
     cv::cvtColor(bgr, rgba, cv::COLOR_BGR2RGBA);
@@ -175,19 +185,30 @@ int main(int argc, char** argv) {
           result->frame_num == index && result->buf_pts == index * GST_SECOND / 30 && result->bInferDone,
           "Lost frame completion/identity");
       Check(batches.calls == before + 1 && batches.size == (tiled ? 2 : 1), "Expected exactly one inference batch");
+      if (report.is_open())
+        report << "frame\t" << index << '\t' << result->num_obj_meta << '\t' << digest << '\n';
       for (auto* item = result->obj_meta_list; item; item = item->next) {
         const auto* object = static_cast<NvDsObjectMeta*>(item->data);
         const auto& r = object->rect_params;
         Check(!object->parent && object->unique_component_id == 1, "ROI metadata escaped inference");
-        Check(
-            r.left >= 0 && r.top >= 0 && r.left + r.width <= rgba.cols + 1 && r.top + r.height <= rgba.rows + 1,
-            "Detection outside stitched coordinates");
+        if (report.is_open())
+          report << "box\t" << index << '\t' << object->class_id << '\t' << object->confidence << '\t' << r.left << '\t'
+                 << r.top << '\t' << r.left + r.width << '\t' << r.top + r.height << '\n';
+        // Native full-frame nvinfer can return a box that crosses the original
+        // image edge. Capture it unmodified for backend comparison. The tiled
+        // merger clips to its original ROI and retains its geometry assertion.
+        if (tiled || !report.is_open())
+          Check(
+              r.left >= 0 && r.top >= 0 && r.left + r.width <= rgba.cols + 1 && r.top + r.height <= rgba.rows + 1,
+              "Detection outside stitched coordinates");
       }
       std::cout << "frame=" << index << " batch=" << batches.size << " detections=" << result->num_obj_meta
                 << " ms=" << ms << '\n'
                 << std::flush;
       gst_sample_unref(sample);
     }
+    if (report.is_open())
+      report.close();
     gst_app_src_end_of_stream(GST_APP_SRC(source));
     return 0;
   } catch (const std::exception& error) {

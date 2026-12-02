@@ -27,4 +27,14 @@ absl::StatusOr<std::vector<Proposal>> SuppressProposals(
     int source_width,
     int source_height);
 
+// Full-frame nvinfer restores network coordinates even when a box crosses
+// the edge of the unpadded picture. ROI inference clips at its tile boundary.
+absl::StatusOr<std::vector<Proposal>> PrimaryFrameProposals(
+    std::vector<Proposal> proposals,
+    float iou_threshold,
+    int maximum_detections,
+    const Letterbox& box,
+    int source_width,
+    int source_height);
+
 } // namespace hm::detection

@@ -221,6 +221,7 @@ cc_binary(
     deps = select({
         "//:use_hip": [
             ":amd_pipeline_options", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
+            "//src/libs/program:hip_detector_config",
             "//src/libs/program:calibration", "//src/libs/program:preview_overlay_config",
             "//src/libs/program:archive_config", "//src/libs/publication", "//src/libs/common:user_config",
             "//src/gst-plugins/gst-amd-program:graph", "//src/libs/program:launch_config",

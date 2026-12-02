@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 
 namespace hm::detection {
 absl::StatusOr<Letterbox> MakeLetterbox(
@@ -29,13 +30,14 @@ absl::StatusOr<Letterbox> MakeLetterbox(
   return box;
 }
 
-absl::StatusOr<std::vector<Proposal>> SuppressProposals(
+static absl::StatusOr<std::vector<Proposal>> Suppress(
     std::vector<Proposal> proposals,
     float iou_threshold,
     int maximum_detections,
     const Letterbox& box,
     int source_width,
-    int source_height) {
+    int source_height,
+    bool crop_to_source) {
   if (!std::isfinite(iou_threshold) || iou_threshold < 0 || iou_threshold > 1 || maximum_detections <= 0 ||
       source_width <= 0 || source_height <= 0 || box.width <= 0 || box.height <= 0 || box.resized_width <= 0 ||
       box.resized_height <= 0 || box.left < 0 || box.top < 0 || box.left > box.width - box.resized_width ||
@@ -51,6 +53,7 @@ absl::StatusOr<std::vector<Proposal>> SuppressProposals(
     return a.confidence != b.confidence ? a.confidence > b.confidence : a.source_index < b.source_index;
   });
   std::vector<Proposal> selected, mapped;
+  std::unordered_map<int, int> primary_counts;
   for (const auto& p : proposals) {
     bool suppressed = false;
     for (const auto& q : selected) {
@@ -68,12 +71,34 @@ absl::StatusOr<std::vector<Proposal>> SuppressProposals(
     if (suppressed)
       continue;
     Proposal source = p;
+    if (!crop_to_source) {
+      // Full-frame/ROI inference applies per-class top K in model space
+      // before attaching objects. Clamping the origin preserves box size.
+      auto& count = primary_counts[p.class_id];
+      if (count == maximum_detections)
+        continue;
+      ++count;
+      selected.push_back(p);
+      const float ratio_x = float(box.resized_width) / source_width;
+      const float ratio_y = float(box.resized_height) / source_height;
+      source.left = std::max(0.f, (p.left - box.left) / ratio_x);
+      source.top = std::max(0.f, (p.top - box.top) / ratio_y);
+      source.right = source.left + (p.right - p.left) / ratio_x;
+      source.bottom = source.top + (p.bottom - p.top) / ratio_y;
+      if (source.bottom <= source_height)
+        mapped.push_back(source);
+      continue;
+    }
     const double sx = static_cast<double>(source_width) / box.resized_width;
     const double sy = static_cast<double>(source_height) / box.resized_height;
-    source.left = std::clamp((p.left - box.left) * sx, 0., static_cast<double>(source_width));
-    source.right = std::clamp((p.right - box.left) * sx, 0., static_cast<double>(source_width));
-    source.top = std::clamp((p.top - box.top) * sy, 0., static_cast<double>(source_height));
-    source.bottom = std::clamp((p.bottom - box.top) * sy, 0., static_cast<double>(source_height));
+    source.left = (p.left - box.left) * sx;
+    source.right = (p.right - box.left) * sx;
+    source.top = (p.top - box.top) * sy;
+    source.bottom = (p.bottom - box.top) * sy;
+    source.left = std::clamp(source.left, 0.f, float(source_width));
+    source.right = std::clamp(source.right, 0.f, float(source_width));
+    source.top = std::clamp(source.top, 0.f, float(source_height));
+    source.bottom = std::clamp(source.bottom, 0.f, float(source_height));
     // A prediction wholly in padding must not consume the output limit.
     if (source.right <= source.left || source.bottom <= source.top)
       continue;
@@ -83,5 +108,24 @@ absl::StatusOr<std::vector<Proposal>> SuppressProposals(
       break;
   }
   return mapped;
+}
+
+absl::StatusOr<std::vector<Proposal>> SuppressProposals(
+    std::vector<Proposal> proposals,
+    float iou_threshold,
+    int maximum_detections,
+    const Letterbox& box,
+    int source_width,
+    int source_height) {
+  return Suppress(std::move(proposals), iou_threshold, maximum_detections, box, source_width, source_height, true);
+}
+absl::StatusOr<std::vector<Proposal>> PrimaryFrameProposals(
+    std::vector<Proposal> proposals,
+    float iou_threshold,
+    int maximum_detections,
+    const Letterbox& box,
+    int source_width,
+    int source_height) {
+  return Suppress(std::move(proposals), iou_threshold, maximum_detections, box, source_width, source_height, false);
 }
 } // namespace hm::detection

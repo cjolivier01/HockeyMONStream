@@ -151,9 +151,9 @@ absl::StatusOr<std::vector<Proposal>> HipDetector::Detect(const Image& image, hi
     impl.stream = stream;
     DrainOnFailure drain{stream};
     const size_t tensor_stride = size_t(config.width) * config.height * 3;
+    const auto prepare = config.primary_gie ? PreprocessPrimaryDetectorTile : PreprocessDetectorTile;
     for (size_t index = 0; index < tiles.size(); ++index)
-      Hip(PreprocessDetectorTile(
-          image, tiles[index], *box, impl.session->input(0).data + index * tensor_stride, stream));
+      Hip(prepare(image, tiles[index], *box, impl.session->input(0).data + index * tensor_stride, stream));
     auto status = impl.session->Enqueue(stream);
     if (!status.ok()) {
       impl.retired = true;
@@ -183,14 +183,16 @@ absl::StatusOr<std::vector<Proposal>> HipDetector::Detect(const Image& image, hi
       Hip(hipStreamSynchronize(stream));
     }
     drain.complete = true;
-    if (!config.tiling)
-      return SuppressProposals(
+    if (!config.tiling) {
+      const auto suppress = config.primary_gie ? PrimaryFrameProposals : SuppressProposals;
+      return suppress(
           {impl.host_proposals, impl.host_proposals + *impl.host_count},
           config.iou_threshold,
           config.maximum_detections,
           *box,
           image.width,
           image.height);
+    }
     std::array<std::vector<Proposal>, 2> per_tile;
     for (uint32_t index = 0; index < *impl.host_count; ++index) {
       const auto& p = impl.host_proposals[index];
@@ -199,11 +201,17 @@ absl::StatusOr<std::vector<Proposal>> HipDetector::Detect(const Image& image, hi
     std::vector<TileProposal> merged;
     for (unsigned index = 0; index < tiles.size(); ++index) {
       const auto& tile = tiles[index];
-      auto selected = SuppressProposals(
+      const auto suppress = config.primary_gie ? PrimaryFrameProposals : SuppressProposals;
+      auto selected = suppress(
           std::move(per_tile[index]), config.iou_threshold, config.maximum_detections, *box, tile.width, tile.height);
       if (!selected.ok())
         return selected.status();
       for (auto p : *selected) {
+        if (config.primary_gie) {
+          p.right = std::min(p.right, float(tile.width));
+          if (p.right <= p.left)
+            continue;
+        }
         p.left += tile.left;
         p.right += tile.left;
         p.top += tile.top;
