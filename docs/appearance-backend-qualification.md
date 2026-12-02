@@ -30,6 +30,17 @@ channels and fixed 224×224 crops. Output `embedding` is FP32 with 384
 components per image. CPU ONNX Runtime's largest absolute difference from
 PyTorch was 3.62e-7.
 
+On the AMD host use Python with the private MIGraphX package. On the NVIDIA
+host provide the `trtexec` binary from the installed TensorRT release. Copy
+the AMD result directory to the NVIDIA host to check each result directly.
+Use a local temporary directory with room for a TensorRT plan.
+
+```sh
+python scripts/check_appearance_backend.py --backend migraphx --bundle "$EXPORT" --output "$AMD_RESULTS"
+python scripts/check_appearance_backend.py --backend tensorrt --trtexec "$TRTEXEC" \
+    --bundle "$EXPORT" --output "$NVIDIA_RESULTS" --compare-with "$AMD_RESULTS"
+```
+
 On ripper, HStream's private MIGraphX 2.12.0 compiled exact batch sizes on
 ROCm 6.4.1. Meshy used a TensorRT 10.16.1.11 FP32 profile with minimum 1,
 optimum 4, maximum 8 and TF32 disabled. Each ran all sizes 1–8, plus 3, 5
@@ -72,6 +83,12 @@ model's unrounded half-pixel bilinear RGB input transform.
 | Pittsburgh–Washington 001 | 53 | 37/41 | 38/41 | 2/15 | 3/15 |
 | Carolina–Boston 001 | 97 | 80/87 | 79/87 | 3/34 | 4/34 |
 | Total | 150 | 117/128 | 117/128 | 5/49 | 7/49 |
+
+MIGraphX, TensorRT and CPU ONNX Runtime each produced the DINO counts in
+both rows from the real crops. To run the GPU probe on either host, use
+`compare_hockey_appearance.py --dataset "$MCGILL_HOCKEY" --candidate "$EXPORT/embedding.onnx"`
+with `--candidate-backend migraphx` or with `--candidate-backend tensorrt
+--trtexec "$TRTEXEC"`.
 
 The combined fixture digests are
 `c17da4105823181da50487d9bff3b6103be9cbe2f024f8cf9d7858ef2cc29cf4`

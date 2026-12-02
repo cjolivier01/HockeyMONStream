@@ -4,13 +4,13 @@
 import argparse
 import hashlib
 import json
+import tempfile
 from collections import Counter
 from pathlib import Path
 from xml.etree import ElementTree
 
 import numpy as np
-import onnxruntime as ort
-import torch
+from check_appearance_backend import migraphx_runner, tensorrt_runner
 from PIL import Image
 from prepare_player_models import digest
 
@@ -86,6 +86,8 @@ def input_chw(crop, chest, candidate):
     else:
         # The native sampler interpolates float pixels at half-pixel centers,
         # with edge clamping, no antialias filter and no uint8 rounding.
+        import torch
+
         src = torch.from_numpy(np.array(crop, dtype=np.float32)).permute(2, 0, 1)
         pixels = (
             torch.nn.functional.interpolate(src[None], size=(256, 128), mode="bilinear", align_corners=False)[0]
@@ -96,12 +98,11 @@ def input_chw(crop, chest, candidate):
     return normalized.transpose(2, 0, 1)
 
 
-def embeddings(session, crops, chest, candidate):
-    name = session.get_inputs()[0].name
+def embeddings(infer, crops, chest, candidate):
     features = []
     for start in range(0, len(crops), 8):
         inputs = np.stack([input_chw(c, chest, candidate) for c in crops[start : start + 8]])
-        (vectors,) = session.run(None, {name: inputs})
+        vectors = infer(inputs)
         norms = np.linalg.norm(vectors, axis=1, keepdims=True)
         if not np.isfinite(vectors).all() or not (norms > 0).all():
             raise ValueError("Invalid appearance embedding")
@@ -129,27 +130,52 @@ def score(rows, vectors, gap, reid):
     return {"correct": correct, "eligible": total}
 
 
+def cpu_runner(path):
+    import onnxruntime as ort
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 4
+    session = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+    name = session.get_inputs()[0].name
+    return lambda images: session.run(None, {name: images})[0]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
-    parser.add_argument("--reference", type=Path, required=True)
+    parser.add_argument("--reference", type=Path, help="deployed NGC graph for a CPU comparison")
+    parser.add_argument("--candidate-backend", choices=["cpu", "migraphx", "tensorrt"], default="cpu")
+    parser.add_argument("--trtexec", default="trtexec")
     args = parser.parse_args()
-    torch.set_num_threads(4)
-    results = {"games": {}}
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 4
-    sessions = {}
+    with tempfile.TemporaryDirectory() as work:
+        run(args, Path(work))
+
+
+def run(args, work):
+    results = {"candidate_backend": args.candidate_backend, "games": {}}
+    expected = {
+        "dinov2": "fa05e810ed7e6bf73719e38bcf62899c6b44c8eeab97dd6a75e754de27c07e1c",
+        "reidentificationnet": "0e21d09278508ec835955f422a9fdd3cd59b2a6ecdef98d705f388f33cebac2b",
+    }
     for key, path in (("dinov2", args.candidate), ("reidentificationnet", args.reference)):
-        expected = {
-            "dinov2": "fa05e810ed7e6bf73719e38bcf62899c6b44c8eeab97dd6a75e754de27c07e1c",
-            "reidentificationnet": "0e21d09278508ec835955f422a9fdd3cd59b2a6ecdef98d705f388f33cebac2b",
-        }
-        graph_digest = digest(path)
-        if graph_digest != expected[key]:
-            parser.error(f"{key} graph has unexpected SHA-256 {graph_digest}")
-        sessions[key] = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
-        results[key + "_sha256"] = graph_digest
+        if path is not None:
+            graph_digest = digest(path)
+            if graph_digest != expected[key]:
+                raise ValueError(f"{key} graph has unexpected SHA-256 {graph_digest}")
+            results[key + "_sha256"] = graph_digest
+    if args.candidate_backend == "migraphx":
+        candidate = migraphx_runner(args.candidate)
+    elif args.candidate_backend == "tensorrt":
+        candidate = tensorrt_runner(args.candidate, work, args.trtexec)
+    else:
+        candidate = cpu_runner(args.candidate)
+    sessions = {"dinov2": candidate}
+    if args.reference:
+        import torch
+
+        torch.set_num_threads(4)
+        sessions["reidentificationnet"] = cpu_runner(args.reference)
     for game, (xml, fps) in GAMES.items():
         rows, crops, xml_digest = load_game(args.dataset, game, xml)
         manifest = json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()
