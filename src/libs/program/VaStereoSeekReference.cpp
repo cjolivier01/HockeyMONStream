@@ -1,6 +1,7 @@
 // Source-only 8K workload from docs/reference-run.md. reference_run.py samples
 // VRAM outside this process. Progress counts actual downstream stereo batches.
 #include <gstnvdsmeta.h>
+#include <nvbufsurface.h>
 
 #include <array>
 #include <chrono>
@@ -20,6 +21,37 @@ namespace {
 constexpr unsigned kPairs = 120, kWidth = 7680, kHeight = 4320;
 constexpr unsigned kRateN = 60000, kRateD = 1001;
 using hm::program::VaStereoGraphSource;
+
+void CheckPackedEntries(GstBuffer* buffer, const NvDsBatchMeta& batch) {
+  GstMapInfo descriptor = GST_MAP_INFO_INIT;
+  g_assert_true(gst_buffer_map(buffer, &descriptor, GST_MAP_READ));
+  g_assert_cmpuint(descriptor.size, ==, sizeof(NvBufSurface));
+  const auto* surface = reinterpret_cast<const NvBufSurface*>(descriptor.data);
+  g_assert_nonnull(surface->surfaceList);
+  g_assert_cmpint(surface->memType, ==, NVBUF_MEM_CUDA_DEVICE);
+  g_assert_cmpuint(surface->numFilled, ==, 2);
+  g_assert_cmpuint(surface->batchSize, >=, surface->numFilled);
+  std::array<void*, 2> allocations{};
+  for (auto* node = batch.frame_meta_list; node; node = node->next) {
+    const auto* frame = static_cast<const NvDsFrameMeta*>(node->data);
+    g_assert_cmpuint(frame->batch_id, <, surface->numFilled);
+    g_assert_null(allocations[frame->batch_id]);
+    const auto& entry = surface->surfaceList[frame->batch_id];
+    g_assert_true(
+        entry.colorFormat == NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709 ||
+        entry.colorFormat == NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_2020);
+    g_assert_cmpint(entry.layout, ==, NVBUF_LAYOUT_PITCH);
+    g_assert_cmpuint(entry.width, ==, kWidth);
+    g_assert_cmpuint(entry.height, ==, kHeight);
+    g_assert_cmpuint(entry.pitch, >=, kWidth * 4);
+    g_assert_nonnull(entry.dataPtr);
+    allocations[frame->batch_id] = entry.dataPtr;
+  }
+  g_assert_nonnull(allocations[0]);
+  g_assert_nonnull(allocations[1]);
+  g_assert_true(allocations[0] != allocations[1]);
+  gst_buffer_unmap(buffer, &descriptor);
+}
 
 struct Progress {
   std::array<GQuark, 2> chapters{};
@@ -44,6 +76,8 @@ struct Progress {
     g_assert_nonnull(batch);
     g_assert_cmpuint(batch->num_frames_in_batch, ==, 2);
     const auto index = self.delivered - self.generation_start;
+    if (index == 0)
+      CheckPackedEntries(buffer, *batch);
     std::array<bool, 2> seen{};
     for (auto* node = batch->frame_meta_list; node; node = node->next) {
       const auto* frame = static_cast<const NvDsFrameMeta*>(node->data);
