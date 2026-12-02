@@ -75,10 +75,11 @@ cc_library(
     include_prefix = "hstream/src/libs/gpu/vaapi",
 )
 
+# Both the application and its dynamically loaded elements must see the same
+# mode, admission lock and kept imports. Only this DSO compiles the importer.
 cc_library(
-    name = "va_hip_frame",
+    name = "va_hip_frame_headers",
     tags = ["amd-only"],
-    srcs = ["VaHipFrame.cpp"],
     hdrs = ["VaHipFrame.h"],
     include_prefix = "hstream/src/libs/gpu/vaapi",
     defines = ["GST_USE_UNSTABLE_API"],
@@ -92,6 +93,53 @@ cc_library(
         "@hstream_rocm//:runtime",
         "@vaapi",
     ],
+)
+
+cc_binary(
+    name = "libhstream_va_import.so.1",
+    tags = ["amd-only"],
+    srcs = ["VaHipFrame.cpp"],
+    additional_linker_inputs = ["va_import.lds"],
+    linkopts = [
+        "-Wl,-soname,libhstream_va_import.so.1",
+        "-Wl,--no-undefined",
+        "-Wl,--version-script=$(location va_import.lds)",
+    ],
+    linkshared = True,
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_hip_frame_headers"],
+)
+
+cc_library(
+    name = "va_hip_frame",
+    tags = ["amd-only"],
+    srcs = [":libhstream_va_import.so.1"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_hip_frame_headers"],
+)
+
+cc_binary(
+    name = "libva_import_consumer_fixture.so",
+    tags = ["amd-only"],
+    testonly = True,
+    srcs = ["VaImportConsumerFixture.cpp"],
+    linkshared = True,
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_hip_frame"],
+)
+
+py_test(
+    name = "va_import_staging_test",
+    tags = ["amd-only"],
+    size = "small",
+    srcs = ["VaImportStagingTest.py"],
+    main = "VaImportStagingTest.py",
+    args = [
+        "$(location :libva_import_consumer_fixture.so)",
+        "$(location :libhstream_va_import.so.1)",
+    ],
+    data = [":libva_import_consumer_fixture.so", ":libhstream_va_import.so.1"],
+    target_compatible_with = AMD_ONLY,
 )
 
 # A hardware test's body, once under each way of importing.
@@ -122,6 +170,9 @@ cc_test(
 cc_test(
     name = "va_import_test",
     srcs = ["VaImportTest.cpp"],
+    args = ["$(location :libva_import_consumer_fixture.so)"],
+    data = [":libva_import_consumer_fixture.so"],
+    linkopts = ["-ldl"],
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "long",
     target_compatible_with = AMD_ONLY,
