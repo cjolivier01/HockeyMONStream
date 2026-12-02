@@ -1,0 +1,293 @@
+#include "SavedStitcherTestGame.h"
+
+#include <array>
+#include <cmath>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+
+#include "absl/cleanup/cleanup.h"
+#include "gstnvdsmeta.h"
+#include "hstream/src/libs/common/PackedFrameColor.h"
+#include "hstream/src/libs/common/StitchingFramePairMeta.h"
+#include "hstream/src/libs/dsbase/PoolCounters.h"
+#include "hstream/src/libs/gpu/vaapi/VaCameraTestFile.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
+#include "hstream/src/libs/media/TestMp4.h"
+#include "hstream/src/libs/program/VaStereoGraphSource.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
+#include "nvbufsurface.h"
+
+namespace {
+using hm::media::test::Check;
+constexpr GstClockTime kPeriod = GST_SECOND / 25;
+template <class T>
+T Take(absl::StatusOr<T> result) {
+  Check(result.ok(), result.status().ToString());
+  return std::move(*result);
+}
+
+GQuark Uri(const std::filesystem::path& file) {
+  gchar* value = gst_filename_to_uri(file.c_str(), nullptr);
+  g_assert_nonnull(value);
+  const auto result = g_quark_from_string(value);
+  g_free(value);
+  return result;
+}
+
+// Check the green channel of a BT.2020 limited-range camera. Green does
+// not clip for the chosen calibration colors. A single pixel per camera is
+// sufficient because these synthetic recordings have uniform color.
+int ExpectedGreen(int luma) {
+  constexpr double kr = .2627, kb = .0593, kg = 1 - kr - kb;
+  return std::lround(
+      (luma - 16) * 255.0 / 219 - 2 * kb * (1 - kb) / kg * (97 - 128) * 255 / 224 -
+      2 * kr * (1 - kr) / kg * (192 - 128) * 255 / 224);
+}
+
+struct Output {
+  std::array<GQuark, 2> uri;
+  std::string generation;
+  unsigned start;
+  unsigned frames = 0;
+  void* address = nullptr;
+  std::mutex mutex;
+  std::condition_variable ready;
+
+  hm::program::VaStereoGraphSource* source = nullptr;
+  std::string error;
+
+  static GstBusSyncReply OnMessage(GstBus*, GstMessage* message, gpointer data) {
+    if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
+      auto& self = **static_cast<const std::shared_ptr<Output>*>(data);
+      GError* error{};
+      gchar* debug{};
+      gst_message_parse_error(message, &error, &debug);
+      std::lock_guard lock(self.mutex);
+      self.error = std::string(error->message) + " (" + (debug ? debug : "") + ")";
+      g_clear_error(&error);
+      g_free(debug);
+      if (self.source)
+        self.source->Interrupt();
+      self.ready.notify_one();
+    }
+    return GST_BUS_PASS;
+  }
+  static GstPadProbeReturn Inspect(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
+    auto& self = *static_cast<Output*>(data);
+    std::lock_guard lock(self.mutex);
+    auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    auto* batch = gst_buffer_get_nvds_batch_meta(buffer);
+    g_assert_nonnull(batch);
+    g_assert_cmpuint(batch->num_frames_in_batch, ==, 1);
+    auto* frame = static_cast<NvDsFrameMeta*>(batch->frame_meta_list->data);
+    g_assert_cmpuint(frame->source_id, ==, 0);
+    g_assert_cmpuint(frame->batch_id, ==, 0);
+    g_assert_cmpuint(frame->source_frame_width, ==, 448);
+    g_assert_cmpuint(frame->source_frame_height, ==, 192);
+    g_assert_cmpuint(frame->buf_pts, ==, self.frames * kPeriod);
+    // The mux carries custom GstMeta on the frame's metadata-only buffer.
+    std::optional<GstVideoColorimetry> color;
+    for (auto* item = frame->frame_user_meta_list; item && !color; item = item->next) {
+      const auto* user = static_cast<NvDsUserMeta*>(item->data);
+      if (user->base_meta.meta_type == static_cast<NvDsMetaType>(NVDS_BUFFER_GST_AS_FRAME_USER_META))
+        color = hm::packed_frame_color(static_cast<GstBuffer*>(user->user_meta_data));
+    }
+    g_assert_true(color.has_value());
+    g_assert_cmpint(color->range, ==, GST_VIDEO_COLOR_RANGE_0_255);
+    g_assert_cmpint(color->matrix, ==, GST_VIDEO_COLOR_MATRIX_RGB);
+    g_assert_cmpint(color->transfer, ==, GST_VIDEO_TRANSFER_BT2020_10);
+    g_assert_cmpint(color->primaries, ==, GST_VIDEO_COLOR_PRIMARIES_BT2020);
+    const auto pair = hm::stitching_frame_pair(frame);
+    g_assert_true(pair.has_value());
+    g_assert_cmpuint(pair->left_width, ==, 384);
+    g_assert_cmpuint(pair->left_height, ==, 192);
+    g_assert_cmpuint(pair->right_width, ==, 256);
+    g_assert_cmpuint(pair->right_height, ==, 128);
+    const unsigned physical = self.start + self.frames;
+    g_assert_cmpuint(pair->left.source_uri, ==, self.uri[0]);
+    g_assert_cmpuint(pair->right.source_uri, ==, self.uri[1]);
+    g_assert_cmpuint(pair->left.source_pts, ==, physical * kPeriod);
+    g_assert_cmpuint(pair->right.source_pts, ==, physical * kPeriod);
+    g_assert_cmpuint(pair->left.sequence, ==, self.frames);
+    g_assert_cmpuint(pair->right.sequence, ==, self.frames);
+    g_assert_cmpuint(pair->timeline_pts, ==, self.frames * kPeriod);
+    const auto* id = hm::stitching::find_stitched_output_generation_meta(frame);
+    g_assert_nonnull(id);
+    g_assert_cmpstr(id->hugin_generation().c_str(), ==, self.generation.c_str());
+    g_assert_false(id->generation().empty());
+
+    GstCaps* caps = gst_pad_get_current_caps(pad);
+    GstVideoInfo video{};
+    g_assert_true(gst_video_info_from_caps(&video, caps));
+    gst_caps_unref(caps);
+    g_assert_cmpint(video.width, ==, 448);
+    g_assert_cmpint(video.height, ==, 192);
+    GstMapInfo descriptor = GST_MAP_INFO_INIT;
+    g_assert_true(gst_buffer_map(buffer, &descriptor, GST_MAP_READ));
+    g_assert_cmpuint(descriptor.size, ==, sizeof(NvBufSurface));
+    const auto& surface = *reinterpret_cast<const NvBufSurface*>(descriptor.data);
+    g_assert_cmpuint(surface.numFilled, ==, 1);
+    g_assert_cmpuint(frame->batch_id, <, surface.numFilled);
+    const auto& image = surface.surfaceList[frame->batch_id];
+    g_assert_cmpint(image.colorFormat, ==, NVBUF_COLOR_FORMAT_RGBA);
+    g_assert_cmpuint(image.width, ==, 448);
+    g_assert_cmpuint(image.height, ==, 192);
+    g_assert_nonnull(image.dataPtr);
+    if (!self.address)
+      self.address = image.dataPtr;
+    g_assert_true(image.dataPtr == self.address);
+    const auto* row = static_cast<const uint8_t*>(image.dataPtr) + 64 * image.pitch;
+    const int native[] = {72 + 6 * int(physical % 8), 135 + 6 * int((2 * physical) % 8)};
+    for (unsigned camera = 0; camera < 2; ++camera) {
+      std::array<uint8_t, 4> rgba{};
+      const auto* sample = row + 4 * (camera ? 416 : 64);
+      g_assert_cmpint(hipMemcpy(rgba.data(), sample, rgba.size(), hipMemcpyDeviceToHost), ==, hipSuccess);
+      g_assert_cmpint(std::abs(int(rgba[1]) - ExpectedGreen(native[camera])), <=, 4);
+    }
+    gst_buffer_unmap(buffer, &descriptor);
+    ++self.frames;
+    self.ready.notify_one();
+    return GST_PAD_PROBE_OK;
+  }
+};
+
+void RunGenerations(
+    const std::filesystem::path& game,
+    const std::string& calibration,
+    const std::array<std::filesystem::path, 2>& files,
+    hm::gpu::VaStereoVideo& reader,
+    bool ten_bit) {
+  GstElement* graph = gst_pipeline_new(nullptr);
+  GstElement* stitcher = gst_element_factory_make("hmstitcher", nullptr);
+  GstElement* sink = gst_element_factory_make("fakesink", nullptr);
+  g_assert_nonnull(stitcher);
+  const auto* owner = gst_plugin_feature_get_plugin_name(GST_PLUGIN_FEATURE(gst_element_get_factory(stitcher)));
+  g_assert_cmpstr(owner, ==, "hstreamvideoprep");
+  g_assert_nonnull(sink);
+  const std::string settings = std::string("one-pass-mode=0;emit-frame-pair-meta=1;blend-mode=gpu-hard-seam;") +
+      "compact-workspace=1;fused-rgb10-remap=1;high-bit-depth=" + (ten_bit ? "1" : "0");
+  g_object_set(
+      stitcher,
+      "plugin-type",
+      "hmstitcher",
+      "config-file",
+      game.c_str(),
+      "num-output-buffers",
+      1u,
+      "output-pool-extra-buffers",
+      0u,
+      "plugin-private-config",
+      settings.c_str(),
+      nullptr);
+  g_object_set(sink, "enable-last-sample", FALSE, "sync", FALSE, "async", FALSE, nullptr);
+  gst_bin_add_many(GST_BIN(graph), stitcher, sink, nullptr);
+  g_assert_true(gst_element_link(stitcher, sink));
+  auto* pad = gst_element_get_static_pad(sink, "sink");
+  auto observer = std::make_shared<Output>();
+  auto& observed = *observer;
+  observed.uri = {Uri(files[0]), Uri(files[1])};
+  observed.generation = calibration;
+  observed.start = 0;
+  gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, Output::Inspect, &observed, nullptr);
+  const hm::program::VaStereoSourceConfig config{{{{{}, 384, 192}, {{}, 256, 128}}}, 0, 1, 1};
+  auto* entry = gst_element_get_static_pad(stitcher, "sink");
+  auto source = Take(hm::program::VaStereoGraphSource::Create(graph, entry, config, reader, 0));
+  auto* bus = gst_element_get_bus(graph);
+  observed.source = source.get();
+  // A synchronous observer leaves the seek controller's barrier messages on its bus.
+  gst_bus_set_sync_handler(bus, Output::OnMessage, new std::shared_ptr<Output>(observer), [](gpointer data) {
+    delete static_cast<std::shared_ptr<Output>*>(data);
+  });
+  auto stop = absl::MakeCleanup([&] {
+    {
+      std::lock_guard lock(observed.mutex);
+      observed.source = nullptr;
+    }
+    gst_bus_set_sync_handler(bus, nullptr, nullptr, nullptr);
+    source.reset();
+    gst_object_unref(entry);
+    gst_object_unref(pad);
+    gst_object_unref(bus);
+    gst_object_unref(graph);
+  });
+  g_assert_cmpint(gst_element_set_state(graph, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  for (unsigned start : {0u, 3u, 1u}) {
+    if (start) {
+      const auto status = source->Seek(start * kPeriod, gst_util_seqnum_next(), [](GstMessage*) {});
+      Check(status.ok(), status.ToString());
+      std::lock_guard lock(observed.mutex);
+      observed.start = start;
+      observed.frames = 0;
+    }
+    const unsigned expected = start == 1 ? 5 : 2;
+    for (unsigned i = 0; i < expected; ++i)
+      g_assert_true(Take(source->PushNext()));
+    std::unique_lock lock(observed.mutex);
+    g_assert_true(observed.ready.wait_for(
+        lock, std::chrono::seconds(10), [&] { return !observed.error.empty() || observed.frames == expected; }));
+    Check(observed.error.empty(), observed.error);
+  }
+  g_assert_false(Take(source->PushNext()));
+  auto* message = gst_bus_timed_pop_filtered(bus, 10 * GST_SECOND, GstMessageType(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
+  g_assert_nonnull(message);
+  g_assert_cmpint(GST_MESSAGE_TYPE(message), ==, GST_MESSAGE_EOS);
+  gst_message_unref(message);
+}
+
+int Run() {
+  hm::media::test::Directory dir;
+  hm::stitcher::test::WriteSavedGame(dir.path);
+  std::string generation;
+  {
+    const auto load = Take(hm::stitching::lock_stitching_artifacts_for_load(dir.path.string(), 0));
+    Check(load.artifact_lock && load.source_sizes && !load.generation_id.empty(), "Calibration was not accepted");
+    generation = load.generation_id;
+  }
+  const std::array<std::filesystem::path, 2> files{dir.path / "left.mp4", dir.path / "right.mp4"};
+  hm::gpu::test::WriteMain10Camera(files[0], 384, 192, 25, 6, 72);
+  hm::gpu::test::WriteMain10Camera(files[1], 256, 128, 50, 12, 135);
+  char pci[32]{};
+  g_assert_cmpint(hipDeviceGetPCIBusId(pci, sizeof(pci), 0), ==, hipSuccess);
+  for (auto format : {GST_VIDEO_FORMAT_P010_10LE, GST_VIDEO_FORMAT_NV12}) {
+    const hm::gpu::VaVideoReaderConfig cfg{
+        hm::gpu::VaVideoCodec::kHevc,
+        format,
+        std::string("/dev/dri/by-path/pci-") + pci + "-render",
+        2,
+        5 * GST_SECOND,
+        GST_MSECOND,
+        8};
+    auto reader = Take(hm::gpu::VaStereoVideo::Create({{cfg, cfg}, {{{files[0]}, {files[1]}}}, {0, 0}}, {}));
+    const auto before = hm_dsbase_live_surfaces();
+    RunGenerations(dir.path, generation, files, *reader, format == GST_VIDEO_FORMAT_P010_10LE);
+    g_assert_cmpuint(hm_dsbase_live_surfaces(), ==, before);
+  }
+  return 0;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+  gst_init(&argc, &argv);
+  g_assert_cmpint(argc, ==, 3);
+  for (int i = 1; i < argc; ++i) {
+    GError* error{};
+    auto* plugin = gst_plugin_load_file(argv[i], &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(plugin);
+    if (i == 2) {
+      g_assert_cmpstr(gst_plugin_get_name(plugin), ==, "hstreamvideoprep");
+      g_assert_cmpstr(gst_plugin_get_package(plugin), ==, "HockeyMONStream");
+      g_assert_cmpstr(gst_plugin_get_license(plugin), ==, "GPL");
+      g_assert_cmpstr(gst_plugin_get_origin(plugin), ==, "https://github.com/cjolivier01/HockeyMONStream");
+    }
+    gst_object_unref(plugin);
+  }
+  try {
+    return hm::gpu::va_import_testing::UnderEachMode(Run);
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}

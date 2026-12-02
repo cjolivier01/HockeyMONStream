@@ -1,5 +1,6 @@
 load("@gst_plugin_dev//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
-load("//bazel:backend.bzl", "NVIDIA_ONLY")
+load("//bazel:backend.bzl", "AMD_ONLY", "NVIDIA_ONLY")
+load("//buildfiles:gst_plugin.bzl", portable_gst_plugin = "gst_cc_plugin")
 
 config_setting(
     name = "x86_64-linux-gnu",
@@ -120,6 +121,21 @@ gst_cc_plugin(
         "@jetson-utils//cuda:cuda_lib",
         "@jetson-utils//display:display",
     ],
+)
+
+portable_gst_plugin(
+    name = "gsthstreamvideoprep",
+    copts = ["-DIN_GSTVIDEOPREP_PLUGIN=1"],
+    portable = True,
+    srcs = ["videoprep_plugins.cpp"],
+    hdrs = ["videoprep_plugins.h"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":videoprep_element",
+        "//src/gst-plugins/gst-videoprep/stitcher",
+    ],
+    visibility = ["//visibility:public"],
 )
 
 cc_test(

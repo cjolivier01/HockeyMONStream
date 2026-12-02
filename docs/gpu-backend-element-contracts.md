@@ -1211,7 +1211,14 @@ The shared `StitcherPriv` algorithm builds on HIP. Its existing test now drives
 the HIP worker through an allocation failure after a queued input read and
 checks that pooled inputs stay protected until the stream completes. A padded
 RGBA fixture checks the production post-stitch rotation on CUDA and HIP.
-The saved-calibration graph gate still requires the real plugin and camera bins.
+The AMD `saved_stitcher_graph_test` links the built-in `hmstitcher` factory
+to the shared element and both camera bins. With 384×192/25 and 256×128/50
+inputs, it checks each camera's independently predicted BT.2020 pixel in the
+448×192 GPU panorama, both physical frame identities and the saved Hugin
+generation. Equal-color cameras retain BT.2020 transfer and primaries on
+the single output frame’s metadata buffer for demux. Forward and backward
+flushing seeks keep the same stitcher and one-slot output allocation. Both input depths run under all three
+VA import modes. The reference game's memory and throughput gate is separate.
 
 - The camera branches start in a fixed order. Which camera's caps reach the
   mux first decides the mux's own caps, and two `appsrc` threads race for it;
