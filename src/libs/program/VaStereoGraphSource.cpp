@@ -87,11 +87,13 @@ VaStereoGraphSource::~VaStereoGraphSource() {
   gst_object_unref(pipeline_);
 }
 
-bool VaStereoGraphSource::BeginFlush(VaStereoSourceBin& bin, guint32 sequence) {
+VaStereoGraphSource::FlushResult VaStereoGraphSource::BeginFlush(VaStereoSourceBin& bin, guint32 sequence) {
   bin.pump().Interrupt();
   if (auto paced = gst::PacedPlayback::Find(pipeline_))
     paced->Cancel();
-  return !gst_pad_is_active(sink_) || Flush(sink_, gst_event_new_flush_start(), sequence);
+  if (!gst_pad_is_active(sink_))
+    return FlushResult::kInactive;
+  return Flush(sink_, gst_event_new_flush_start(), sequence) ? FlushResult::kStarted : FlushResult::kRejected;
 }
 
 bool VaStereoGraphSource::Detach(VaStereoSourceBin& source) {
@@ -144,12 +146,12 @@ absl::Status VaStereoGraphSource::Replace(GstClockTime time, guint32 sequence, c
     starting_interrupts = interrupts_;
     old = std::move(source_);
   }
-  const bool needs_flush_stop = old && gst_pad_is_active(sink_);
+  auto flush = FlushResult::kInactive;
   if (old) {
-    const bool flushed = BeginFlush(*old, sequence);
+    flush = BeginFlush(*old, sequence);
     if (!Detach(*old))
       return absl::UnavailableError("Could not retire the stereo camera source bin");
-    if (!flushed)
+    if (flush == FlushResult::kRejected)
       return absl::UnavailableError("The downstream graph refused the stereo seek flush-start");
     const auto drained = ClearRetiredMessages(pipeline_, old->element(), dispatch);
     if (!drained.ok())
@@ -171,7 +173,7 @@ absl::Status VaStereoGraphSource::Replace(GstClockTime time, guint32 sequence, c
     Detach(**next);
     return absl::FailedPreconditionError("Could not relink the stereo sources to the downstream graph");
   }
-  if (needs_flush_stop) {
+  if (flush == FlushResult::kStarted) {
     auto* stop = gst_event_new_flush_stop(TRUE);
     gst_structure_set(
         gst_event_writable_structure(stop), "hstream-preserve-playtracker", G_TYPE_BOOLEAN, TRUE, nullptr);

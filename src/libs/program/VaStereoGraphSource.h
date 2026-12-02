@@ -39,7 +39,8 @@ class VaStereoGraphSource {
       const VaStereoSourceConfig& config,
       gpu::VaStereoVideo& reader);
   absl::Status Replace(GstClockTime time, guint32 sequence, const MessageHandler& dispatch);
-  bool BeginFlush(VaStereoSourceBin& source, guint32 sequence);
+  enum class FlushResult { kInactive, kStarted, kRejected };
+  FlushResult BeginFlush(VaStereoSourceBin& source, guint32 sequence);
   bool Detach(VaStereoSourceBin& source);
   GstElement* pipeline_;
   GstPad* sink_;
