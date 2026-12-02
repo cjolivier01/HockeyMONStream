@@ -775,14 +775,18 @@ bazelisk test --config=opt --config=rocm //src/apps/apps-common:hstream_mux_meta
 
 The HIP build of `dsxvideoconvert` takes one progressive, linear VA DMA-BUF
 per decoder buffer. Fixed NV12 input produces RGBA and P010 produces RGB10A2
-at the original dimensions. RGB caps retain the negotiated transfer and
+at the displayed dimensions. RGB caps retain the negotiated transfer and
 primaries, with full range and an RGB matrix. Unknown YUV colorimetry or
 chroma siting fails negotiation. The element finishes its HIP stream and
 releases the VA input before downstream receives the pooled output. Each
 packed frame carries its negotiated RGB transfer and primaries in copyable
 metadata, including across resolution and bit-depth changes and subsequent
-packed resampling. Decode mode currently rejects a nonidentity source affine
-transform; each accepted frame is in its negotiated display orientation.
+packed resampling. The decoder reads each camera buffer's orthogonal display
+matrix and reconstructs chroma at the coded position before writing the
+displayed pixel. The transpose marker in the input caps swaps width and height
+and inverts the pixel aspect ratio. A missing matrix means identity. Duplicate
+or nonorthogonal matrices and axes inconsistent with negotiated caps fail
+the conversion.
 
 The same element also accepts pitch-linear device batches in
 RGBA or RGB10A2. It scales within the negotiated format, crops and clears
@@ -800,9 +804,10 @@ metadata, pixels outside the crop and color tags. It also runs under
 retained old output across a size and depth change. It also negotiates an
 independently sized P010 camera after the real lossless mux has published
 caps from the first NV12 camera and verifies both packed surface entries.
-The test exercises all three VA import modes. The ROCm CLI still selects
-its existing graph. Per-buffer orientation and in-graph format changes
-remain open.
+It passes consecutive coded camera chapters through all eight display
+orientations, with nonsquare pixels, nonuniform chroma and a CPU reference for
+each output component. The test exercises all three VA import modes. The ROCm
+CLI still selects its existing graph. In-graph packed format changes remain open.
 
 The batching test feeds raw frames through a test-only element,
 `TestSurfaceUploadHip.cpp`, where the NVIDIA run uses `nvvideoconvert`: AMD has

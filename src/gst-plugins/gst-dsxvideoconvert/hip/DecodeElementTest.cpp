@@ -1,7 +1,10 @@
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
+#include <gst/video/gstvideoaffinetransformationmeta.h>
 #include <gst/video/video.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -151,39 +154,166 @@ void check_mux(hipStream_t stream) {
   gst_object_unref(pipe);
 }
 
-void check_camera_input(hipStream_t stream, bool transposed, bool flipped) {
-  const auto info = video_info(false);
-  auto pool = hm::gpu::VaOutputPool::Create(0, info, 1);
-  g_assert_true(pool.ok());
-  const auto input = (*pool)->Acquire();
-  g_assert_true(input.ok());
-  fill(*input, stream, false);
-  hm::gpu::VaVideoFrame frame;
-  frame.sample.reset(gst_sample_new(*input, (*pool)->caps(), nullptr, nullptr));
-  gst_buffer_unref(*input);
-  frame.source_uri = g_quark_from_static_string("file:///camera.mp4");
-  frame.source_pts = 0;
-  frame.display = {transposed, {flipped, false}};
-  hm::gpu::VaCameraSourceInput camera(
-      0, {}, transposed ? info.height : info.width, transposed ? info.width : info.height);
-  const auto sample = camera.Prepare(frame, 0, 0, GST_SECOND / 30);
-  g_assert_true(sample.ok());
+unsigned luma_code(unsigned x, unsigned y, bool ten) {
+  // Each coded axis contributes differently. All codes lie in the limited
+  // range passed by the test caps, including non-eight-bit codes on P010.
+  return ten ? 64 + (9 * x + 17 * y) % 877 : 16 + (3 * x + 7 * y) % 220;
+}
+
+template <class Sample>
+void fill_pattern(GstBuffer* buffer, unsigned width, unsigned height, hipStream_t stream) {
+  constexpr bool ten = sizeof(Sample) == 2;
+  auto frame = hm::gpu::VaHipFrame::Import(buffer, stream, hm::gpu::VaHipFrame::Access::kWrite);
+  g_assert_true(frame.ok());
+  const unsigned shift = ten ? 6 : 0;
+  std::vector<Sample> y(width * height);
+  std::vector<Sample> uv(width * height / 2);
+  const int midpoint = ten ? 512 : 128, step = ten ? 12 : 3;
+  for (int row = 0; row < static_cast<int>(height / 2); ++row) {
+    for (int pair = 0; pair < static_cast<int>(width / 2); ++pair) {
+      uv[row * width + 2 * pair] = (midpoint + step * (pair - 13)) << shift;
+      uv[row * width + 2 * pair + 1] = (midpoint + step * (13 - row)) << shift;
+    }
+  }
+  for (unsigned row = 0; row < height; ++row)
+    for (unsigned x = 0; x < width; ++x)
+      y[row * width + x] = luma_code(x, row, ten) << shift;
+  for (int n = 0; n < 2; ++n) {
+    const auto& plane = (*frame)->plane(n);
+    g_assert_cmpint(
+        hipMemcpy2DAsync(
+            plane.data,
+            plane.pitch,
+            n ? uv.data() : y.data(),
+            width * sizeof(Sample),
+            width * sizeof(Sample),
+            plane.height,
+            hipMemcpyHostToDevice,
+            stream),
+        ==,
+        hipSuccess);
+  }
+  g_assert_true((*frame)->Complete().ok());
+}
+
+void check_oriented_pixels(
+    GstSample* sample,
+    const GstVideoInfo& input,
+    bool ten,
+    hm::media::DisplayTransform display,
+    guint64 sequence) {
+  const unsigned width = display.transpose ? input.height : input.width;
+  const unsigned height = display.transpose ? input.width : input.height;
+  GstVideoInfo output{};
+  g_assert_true(gst_video_info_from_caps(&output, gst_sample_get_caps(sample)));
+  g_assert_cmpuint(output.width, ==, width);
+  g_assert_cmpuint(output.height, ==, height);
+  g_assert_cmpint(output.par_n, ==, 3);
+  g_assert_cmpint(output.par_d, ==, 2);
+  GstBuffer* buffer = gst_sample_get_buffer(sample);
+  g_assert_null(gst_buffer_get_video_affine_transformation_meta(buffer));
+  const auto meta = hm::decoded_frame_sequence(buffer);
+  g_assert_true(meta.has_value());
+  g_assert_cmpuint(meta->source_id, ==, 1);
+  g_assert_cmpuint(meta->sequence, ==, sequence);
+  g_assert_cmpuint(meta->source_pts, ==, (sequence + 10) * GST_SECOND);
+  g_assert_cmpuint(GST_BUFFER_PTS(buffer), ==, sequence * GST_SECOND);
+  const auto color = hm::packed_frame_color(buffer);
+  g_assert_true(color && gst_video_colorimetry_is_equal(&*color, &output.colorimetry));
+  GstMapInfo map = GST_MAP_INFO_INIT;
+  g_assert_true(gst_buffer_map(buffer, &map, GST_MAP_READ));
+  const auto* surface = reinterpret_cast<const NvBufSurface*>(map.data);
+  g_assert_cmpuint(surface->numFilled, ==, 1);
+  const auto& entry = surface->surfaceList[0];
+  std::vector<uint32_t> pixels(width * height);
+  g_assert_cmpint(
+      hipMemcpy2D(pixels.data(), width * 4, entry.dataPtr, entry.pitch, width * 4, height, hipMemcpyDeviceToHost),
+      ==,
+      hipSuccess);
+  gst_buffer_unmap(buffer, &map);
+  // Map each source sample forward. The GPU runs at an output pixel and
+  // reconstructs chroma at that pixel's inverse-mapped coded position.
+  const unsigned bits = ten ? 10 : 8;
+  const unsigned mask = (1u << bits) - 1;
+  for (int y = 0; y < input.height; ++y) {
+    for (int x = 0; x < input.width; ++x) {
+      const unsigned tx = display.transpose ? y : x, ty = display.transpose ? x : y;
+      const unsigned dx = display.flip.horizontal ? width - 1 - tx : tx;
+      const unsigned dy = display.flip.vertical ? height - 1 - ty : ty;
+      const auto pixel = pixels[dy * width + dx];
+      const double luma = (luma_code(x, y, ten) - (ten ? 64 : 16)) / double(ten ? 876 : 219);
+      // The input has a linear Cb ramp in coded X and a Cr ramp in coded Y.
+      // Subsampled chroma is centred on both NV12 axes, and cosited on P010 X.
+      const double cx = std::clamp(x * .5 - (ten ? 0. : .25), 0., input.width * .5 - 1);
+      const double cy = std::clamp(y * .5 - .25, 0., input.height * .5 - 1);
+      const double cb = (cx - 13) * 3 / 224, cr = (13 - cy) * 3 / 224;
+      const double kr = ten ? .2627 : .299, kb = ten ? .0593 : .114;
+      const double r = luma + 2 * (1 - kr) * cr, b = luma + 2 * (1 - kb) * cb;
+      const double channels[] = {r, (luma - kr * r - kb * b) / (1 - kr - kb), b};
+      for (unsigned c = 0; c < 3; ++c) {
+        const auto expected = std::lround(mask * std::clamp(channels[c], 0., 1.));
+        g_assert_cmpint(std::abs(static_cast<long>((pixel >> (c * bits)) & mask) - expected), <=, 1);
+      }
+      g_assert_cmpuint(pixel >> (3 * bits), ==, ten ? 3 : 255);
+    }
+  }
+}
+
+void check_camera_chapters(hipStream_t stream, bool ten) {
   GError* parse = nullptr;
-  auto* pipe = gst_parse_launch("appsrc name=source format=time ! dsxvideoconvert output-buffers=1 ! fakesink", &parse);
+  auto* pipe = gst_parse_launch(
+      "appsrc name=source format=time ! dsxvideoconvert output-buffers=2 ! "
+      "appsink name=sink sync=false enable-last-sample=false wait-on-eos=false",
+      &parse);
   g_assert_no_error(parse);
-  auto* appsrc = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipe), "source"));
+  auto* source = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipe), "source"));
+  auto* sink = GST_APP_SINK(gst_bin_get_by_name(GST_BIN(pipe), "sink"));
+  auto* requested = gst_caps_from_string("video/x-raw(memory:NVMM),width=66,height=32,pixel-aspect-ratio=3/2");
+  gst_caps_set_simple(requested, "format", G_TYPE_STRING, ten ? "RGB10A2_LE" : "RGBA", nullptr);
+  gst_app_sink_set_caps(sink, requested);
+  gst_caps_unref(requested);
   g_assert_cmpint(gst_element_set_state(pipe, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
-  g_assert_cmpint(gst_app_src_push_sample(appsrc, sample->get()), ==, GST_FLOW_OK);
-  gst_app_src_end_of_stream(appsrc);
-  auto* bus = gst_element_get_bus(pipe);
-  auto* terminal =
-      gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
-  g_assert_nonnull(terminal);
-  g_assert_cmpint(GST_MESSAGE_TYPE(terminal), ==, flipped || transposed ? GST_MESSAGE_ERROR : GST_MESSAGE_EOS);
-  gst_message_unref(terminal);
-  gst_object_unref(bus);
+  hm::gpu::VaCameraSourceInput camera(1, {}, 66, 32);
+  for (unsigned n = 0; n < 8; ++n) {
+    const hm::media::DisplayTransform display{bool(n & 1), {bool(n & 2), bool(n & 4)}};
+    auto info = video_info(ten);
+    g_assert_true(gst_video_info_set_format(
+        &info,
+        ten ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12,
+        display.transpose ? 32 : 66,
+        display.transpose ? 66 : 32));
+    info.fps_n = 30;
+    info.fps_d = 1;
+    info.par_n = display.transpose ? 2 : 3;
+    info.par_d = display.transpose ? 3 : 2;
+    info.chroma_site = ten ? GST_VIDEO_CHROMA_SITE_MPEG2 : GST_VIDEO_CHROMA_SITE_JPEG;
+    g_assert_true(gst_video_colorimetry_from_string(&info.colorimetry, ten ? "bt2020" : "bt601"));
+    auto pool = hm::gpu::VaOutputPool::Create(0, info, 1);
+    g_assert_true(pool.ok());
+    const auto input = (*pool)->Acquire();
+    g_assert_true(input.ok());
+    if (ten)
+      fill_pattern<uint16_t>(*input, info.width, info.height, stream);
+    else
+      fill_pattern<uint8_t>(*input, info.width, info.height, stream);
+    hm::gpu::VaVideoFrame frame;
+    frame.sample.reset(gst_sample_new(*input, (*pool)->caps(), nullptr, nullptr));
+    gst_buffer_unref(*input);
+    frame.source_uri = g_quark_from_static_string("file:///orientation.mp4");
+    frame.source_pts = (n + 10) * GST_SECOND;
+    frame.display = display;
+    const auto sample = camera.Prepare(frame, n, n * GST_SECOND, GST_SECOND);
+    g_assert_true(sample.ok());
+    g_assert_cmpint(gst_app_src_push_sample(source, sample->get()), ==, GST_FLOW_OK);
+    auto* output = gst_app_sink_try_pull_sample(sink, 5 * GST_SECOND);
+    g_assert_nonnull(output);
+    check_oriented_pixels(output, info, ten, display, n);
+    gst_sample_unref(output);
+  }
+  gst_app_src_end_of_stream(source);
   gst_element_set_state(pipe, GST_STATE_NULL);
-  gst_object_unref(appsrc);
+  gst_object_unref(source);
+  gst_object_unref(sink);
   gst_object_unref(pipe);
 }
 
@@ -248,9 +378,8 @@ int run() {
   gst_element_set_state(pipeline, GST_STATE_NULL);
   gst_object_unref(pipeline);
   check_mux(stream);
-  check_camera_input(stream, false, false);
-  check_camera_input(stream, false, true);
-  check_camera_input(stream, true, false);
+  check_camera_chapters(stream, false);
+  check_camera_chapters(stream, true);
   g_assert_cmpint(hipStreamDestroy(stream), ==, hipSuccess);
   return 0;
 }

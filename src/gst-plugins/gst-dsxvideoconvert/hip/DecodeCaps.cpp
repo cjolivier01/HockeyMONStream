@@ -24,21 +24,35 @@ GstCaps* template_caps(GstDsxVideoConvert* self, const char* pad) {
   return gst_pad_template_get_caps(gst_element_class_get_pad_template(GST_ELEMENT_GET_CLASS(self), pad));
 }
 
-bool allows_identity_size(const GstStructure* input) {
+bool allows_display_axes(const GstStructure* input, bool transpose) {
   const auto* transposed = gst_structure_get_value(input, hm::gpu::kDisplayTransposed);
   if (!transposed)
-    return true;
+    return !transpose;
   GValue allowed = G_VALUE_INIT;
   g_value_init(&allowed, G_TYPE_BOOLEAN);
-  g_value_set_boolean(&allowed, FALSE);
+  g_value_set_boolean(&allowed, transpose);
   const bool possible = gst_value_intersect(nullptr, transposed, &allowed);
   g_value_unset(&allowed);
   return possible;
 }
 
-GstCaps* decode_outputs(const GstStructure* input, const GstCaps* packed_template) {
-  if (!allows_identity_size(input))
-    return gst_caps_new_empty();
+void copy_geometry(GstStructure* to, const GstStructure* from, bool transpose) {
+  if (const auto* width = gst_structure_get_value(from, transpose ? "height" : "width"))
+    gst_structure_set_value(to, "width", width);
+  if (const auto* height = gst_structure_get_value(from, transpose ? "width" : "height"))
+    gst_structure_set_value(to, "height", height);
+  if (!transpose)
+    return;
+  // Once fixed, each pixel's displayed width/height is the reciprocal.
+  // Leave an unfixed PAR unconstrained until the other end fixes its input.
+  int n, d;
+  if (gst_structure_get_fraction(from, "pixel-aspect-ratio", &n, &d) && n > 0 && d > 0)
+    gst_structure_set(to, "pixel-aspect-ratio", GST_TYPE_FRACTION, d, n, nullptr);
+  else
+    gst_structure_remove_field(to, "pixel-aspect-ratio");
+}
+
+GstCaps* decode_outputs(const GstStructure* input, const GstCaps* packed_template, bool transpose) {
   GstCaps* result = gst_caps_copy(packed_template);
   auto* out = gst_caps_get_structure(result, 0);
   copy_timing(out, input);
@@ -46,8 +60,7 @@ GstCaps* decode_outputs(const GstStructure* input, const GstCaps* packed_templat
   // A mux's downstream query can report another camera's caps at this point.
   if (const auto* drm = gst_structure_get_string(input, "drm-format"))
     gst_structure_set(out, "format", G_TYPE_STRING, g_str_equal(drm, "P010") ? "RGB10A2_LE" : "RGBA", nullptr);
-  copy_field(out, input, "width");
-  copy_field(out, input, "height");
+  copy_geometry(out, input, transpose);
   gst_structure_set(out, "batch-size", G_TYPE_INT, 1, "num-surfaces-per-frame", G_TYPE_INT, 1, nullptr);
   const char* name = gst_structure_get_string(input, "colorimetry");
   if (name) {
@@ -87,7 +100,11 @@ GstCaps* dsx_hip_transform_caps(
     const auto* input = gst_caps_get_structure(candidates, i);
     GstCaps* derived;
     if (dma_features(gst_caps_get_features(candidates, i))) {
-      derived = decode_outputs(input, packed);
+      derived = gst_caps_new_empty();
+      for (const bool transpose : {false, true}) {
+        if (allows_display_axes(input, transpose))
+          derived = gst_caps_merge(derived, decode_outputs(input, packed, transpose));
+      }
     } else {
       derived = gst_caps_copy(packed);
       auto* out = gst_caps_get_structure(derived, 0);
@@ -106,10 +123,17 @@ GstCaps* dsx_hip_transform_caps(
         if (const auto* packed_format = gst_structure_get_string(input, "format"))
           gst_structure_set(
               dma, "drm-format", G_TYPE_STRING, g_str_equal(packed_format, "RGB10A2_LE") ? "P010" : "NV12", nullptr);
-        copy_field(dma, input, "width");
-        copy_field(dma, input, "height");
         gst_structure_set(dma, "batch-size", G_TYPE_INT, 1, "num-surfaces-per-frame", G_TYPE_INT, 1, nullptr);
+        // A transposed camera can satisfy the same requested display caps
+        // with the other coded geometry, including for a nonsquare PAR.
+        auto* rotated = gst_caps_copy(decode);
+        auto* rotated_fields = gst_caps_get_structure(rotated, 0);
+        copy_geometry(dma, input, false);
+        copy_geometry(rotated_fields, input, true);
+        gst_structure_set(dma, hm::gpu::kDisplayTransposed, G_TYPE_BOOLEAN, FALSE, nullptr);
+        gst_structure_set(rotated_fields, hm::gpu::kDisplayTransposed, G_TYPE_BOOLEAN, TRUE, nullptr);
         gst_caps_append(derived, decode);
+        gst_caps_append(derived, rotated);
       }
     }
     if (forward) {
@@ -131,8 +155,6 @@ GstCaps* dsx_hip_transform_caps(
 }
 
 gboolean dsx_set_decode_caps(GstDsxVideoConvert* self, GstCaps* input, GstCaps* output) {
-  if (!allows_identity_size(gst_caps_get_structure(input, 0)))
-    return FALSE;
   auto decode = hm::gpu::VaDecodeConversion::FromCaps(input);
   if (!decode.ok()) {
     GST_ERROR_OBJECT(self, "%s", decode.status().ToString().c_str());
@@ -149,9 +171,11 @@ gboolean dsx_set_decode_caps(GstDsxVideoConvert* self, GstCaps* input, GstCaps* 
   GstVideoColorimetry tagged{};
   const auto expected = GST_VIDEO_INFO_FORMAT(&dma.vinfo) == GST_VIDEO_FORMAT_P010_10LE ? GST_VIDEO_FORMAT_RGB10A2_LE
                                                                                         : GST_VIDEO_FORMAT_RGBA;
-  if (GST_VIDEO_INFO_FORMAT(&rgb) != expected || rgb.width != dma.vinfo.width || rgb.height != dma.vinfo.height ||
-      !output_color || !gst_video_colorimetry_from_string(&tagged, output_color) ||
-      !gst_video_colorimetry_is_equal(&color, &tagged))
+  if (GST_VIDEO_INFO_FORMAT(&rgb) != expected || rgb.width != decode->output_width() ||
+      rgb.height != decode->output_height() ||
+      rgb.par_n != (decode->transposed() ? dma.vinfo.par_d : dma.vinfo.par_n) ||
+      rgb.par_d != (decode->transposed() ? dma.vinfo.par_n : dma.vinfo.par_d) || !output_color ||
+      !gst_video_colorimetry_from_string(&tagged, output_color) || !gst_video_colorimetry_is_equal(&color, &tagged))
     return FALSE;
   g_mutex_lock(&self->lock);
   self->input_info = dma.vinfo;

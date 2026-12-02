@@ -12,8 +12,8 @@ mode, exercised by a loadable test plugin. The cases that
 `docs/gpu-backend-element-contracts.md` carries into milestone 3 remain owed.
 Milestone 4 includes the VA import facility and a loadable converter with two
 modes. The decoder mode imports linear NV12/P010 into packed HIP RGB at native
-depth. The in-graph mode resamples same-format RGBA and RGB10A2 device batches.
-Wiring the shared graph and per-buffer orientation remain proposed.
+depth and applies the physical camera orientation in the same GPU pass. The in-graph mode resamples same-format RGBA and RGB10A2 device batches.
+Wiring the shared application graph remains proposed.
 `docs/amd-gpu.md` describes what the ROCm build does today.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
