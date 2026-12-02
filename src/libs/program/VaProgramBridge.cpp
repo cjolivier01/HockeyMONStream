@@ -7,6 +7,7 @@
 
 #include "gstnvdsmeta.h"
 #include "hstream/src/libs/common/GstVideoColorValidation.h"
+#include "hstream/src/libs/common/PackedFrameColor.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
 
@@ -63,6 +64,7 @@ struct VaProgramBridge::Impl {
   int64_t first_sample = 0;
   uint64_t frames = 0;
   GstVideoInfo input_info{};
+  std::optional<GstVideoColorimetry> caps_color;
   Stream* stream = nullptr;
 
   Impl(
@@ -91,13 +93,16 @@ struct VaProgramBridge::Impl {
         (expected == GST_VIDEO_FORMAT_RGB10A2_LE && format != NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709 &&
          format != NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_2020))
       return absl::InvalidArgumentError("Program surface format differs from its caps");
+    const auto carried = hm::packed_frame_color(buffer);
+    if (!carried || (caps_color && !gst_video_colorimetry_is_equal(&*caps_color, &*carried)))
+      return absl::InvalidArgumentError("Missing packed frame color or disagreement with explicit branch caps");
     auto acquired = sink->Acquire();
     if (!acquired.ok())
       return acquired.status();
     Buffer dest(*acquired, gst_buffer_unref);
     {
-      auto converted = playcropper::ConvertToVaSinkSurface(
-          *source, input_info.colorimetry, dest.get(), config.video, filter, stream->value);
+      auto converted =
+          playcropper::ConvertToVaSinkSurface(*source, *carried, dest.get(), config.video, filter, stream->value);
       if (!converted.ok())
         return converted.status();
       const auto complete = (*converted)->Complete();
@@ -174,17 +179,18 @@ struct VaProgramBridge::Impl {
     GstVideoColorimetry color{};
     const auto* fields = gst_caps_get_structure(caps, 0);
     const auto* value = gst_structure_get_string(fields, "colorimetry");
-    if (!value || !gst_video_colorimetry_from_string(&color, value) || !valid_video_colorimetry(color) ||
-        color.range != GST_VIDEO_COLOR_RANGE_0_255 ||
-        color.matrix != GST_VIDEO_COLOR_MATRIX_RGB || color.transfer != config.video.colorimetry.transfer ||
-        color.primaries != config.video.colorimetry.primaries ||
-        !gst_caps_features_contains(gst_caps_get_features(caps, 0), "memory:NVMM") ||
+    if (gst_structure_has_field(fields, "colorimetry") &&
+        (!value || !gst_video_colorimetry_from_string(&color, value) || !valid_video_colorimetry(color) ||
+         color.range != GST_VIDEO_COLOR_RANGE_0_255 || color.matrix != GST_VIDEO_COLOR_MATRIX_RGB ||
+         color.transfer != config.video.colorimetry.transfer || color.primaries != config.video.colorimetry.primaries))
+      return absl::InvalidArgumentError("Explicit branch color must agree with the VA output");
+    if (!gst_caps_features_contains(gst_caps_get_features(caps, 0), "memory:NVMM") ||
         !gst_video_info_from_caps(&updated, caps) || updated.interlace_mode != GST_VIDEO_INTERLACE_MODE_PROGRESSIVE ||
         (GST_VIDEO_INFO_FORMAT(&updated) != GST_VIDEO_FORMAT_RGBA &&
          GST_VIDEO_INFO_FORMAT(&updated) != GST_VIDEO_FORMAT_RGB10A2_LE) ||
         int64_t(updated.fps_n) * config.video.fps_d != int64_t(config.video.fps_n) * updated.fps_d)
       return absl::InvalidArgumentError("Program branch needs progressive packed RGB at the pair clock rate");
-    updated.colorimetry = color;
+    caps_color = value ? std::optional<GstVideoColorimetry>(color) : std::nullopt;
     input_info = updated;
     return absl::OkStatus();
   }

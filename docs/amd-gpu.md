@@ -184,6 +184,14 @@ single completion fence. Nearest, bilinear and area filtering are covered by
 the GPU/CPU color conversion comparison. `va_sink_conversion_test` exercises
 the VA output and overlay lifetime on AMD.
 
+The one-camera hardware gate in `make test-amd-video` now follows an actual
+BT.2020 Main10 file through the VA reader, packed conversion, lossless mux,
+batch demux, handoff, and VA HEVC encoder. It checks source URI/sequence,
+clock and color on the batched and demuxed buffers and decodes the output
+file to compare all eight pictures. The HIP converter reuses one allocation
+for every picture in both VA import modes. Stereo stitching and the live
+Program controller still use their existing paths.
+
 `VaProgramBridge` consumes a branch handoff on the VA sink's owning thread.
 It takes the frame time from batch metadata, rebases the first source frame
 to zero, releases the HIP input after conversion, and supplies recorded audio

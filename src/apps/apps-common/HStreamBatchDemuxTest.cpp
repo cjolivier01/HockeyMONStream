@@ -11,7 +11,7 @@ GstPadProbeReturn accept_downstream_events(GstPad*, GstPadProbeInfo*, gpointer) 
   return GST_PAD_PROBE_OK;
 }
 
-bool template_accepts_p010(GstElementFactory* factory, const char* name_template, GstPadDirection direction) {
+bool template_accepts_formats(GstElementFactory* factory, const char* name_template, GstPadDirection direction) {
   const GList* templates = gst_element_factory_get_static_pad_templates(factory);
   for (const GList* item = templates; item; item = item->next) {
     const auto* pad_template = static_cast<const GstStaticPadTemplate*>(item->data);
@@ -20,10 +20,11 @@ bool template_accepts_p010(GstElementFactory* factory, const char* name_template
       continue;
     }
     GstCaps* caps = gst_static_caps_get(const_cast<GstStaticCaps*>(&pad_template->static_caps));
-    GstCaps* required = gst_caps_from_string("video/x-raw(memory:NVMM),format=P010_10LE");
-    const bool accepts = caps && required && gst_caps_can_intersect(caps, required);
-    if (required)
-      gst_caps_unref(required);
+    GstCaps* p010 = gst_caps_from_string("video/x-raw(memory:NVMM),format=P010_10LE");
+    GstCaps* rgb10 = gst_caps_from_string("video/x-raw(memory:NVMM),format=RGB10A2_LE");
+    const bool accepts = caps && gst_caps_can_intersect(caps, p010) && gst_caps_can_intersect(caps, rgb10);
+    gst_caps_unref(rgb10);
+    gst_caps_unref(p010);
     if (caps)
       gst_caps_unref(caps);
     return accepts;
@@ -124,11 +125,11 @@ int main(int argc, char** argv) {
     std::cerr << "Could not find the registered HStream batch demuxer\n";
     return 1;
   }
-  const bool sink_accepts = template_accepts_p010(factory, "sink", GST_PAD_SINK);
-  const bool source_accepts = template_accepts_p010(factory, "src_%u", GST_PAD_SRC);
+  const bool sink_accepts = template_accepts_formats(factory, "sink", GST_PAD_SINK);
+  const bool source_accepts = template_accepts_formats(factory, "src_%u", GST_PAD_SRC);
   gst_object_unref(factory);
   if (!sink_accepts || !source_accepts || !expect_stitched_geometry_after_camera_update(3864, 1138)) {
-    std::cerr << "The batch demuxer must preserve P010 and stitched geometry while unbatching\n";
+    std::cerr << "The batch demuxer must accept packed Main10, preserve P010 and keep stitched geometry while unbatching\n";
     return 1;
   }
   return 0;

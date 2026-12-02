@@ -485,7 +485,7 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/common:gst_video_color_validation", "//src/libs/media:audio_playlist"],
+    deps = [":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/media:audio_playlist"],
 )
 
 cc_test(
@@ -495,4 +495,28 @@ cc_test(
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
     deps = [":va_program_bridge", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/media:mp4_video_track", "//src/libs/media:test_mp4"],
+)
+
+cc_test(
+    name = "va_camera_encode_graph_test",
+    srcs = ["VaCameraEncodeGraphTest.cpp"],
+    args = ["$(location //src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so)"],
+    data = ["//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so"],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "moderate",
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":va_program_bridge",
+        "//src/apps/apps-common:hstream_batch_demux",
+        "//src/apps/apps-common:hstream_lossless_nvstreammux",
+        "//src/libs/common:packed_frame_color",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu/vaapi:va_import_test_modes",
+        "//src/libs/gpu/vaapi:va_video_playlist",
+        "//src/libs/gpu/vaapi:va_camera_source_input",
+        "//src/libs/gpu/vaapi:va_camera_test_file",
+        "//src/libs/common:decoded_frame_sequence_meta",
+        "//src/libs/media:mp4_video_track",
+        "//src/libs/media:test_mp4",
+    ],
 )
