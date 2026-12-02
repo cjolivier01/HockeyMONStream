@@ -173,8 +173,17 @@ image and writes centered NV12 or P010 in one kernel, preserving transfer
 and primaries. The caller may enqueue overlays on that import before its
 single completion fence. Nearest, bilinear and area filtering are covered by
 the GPU/CPU color conversion comparison. `va_sink_conversion_test` exercises
-the VA output and overlay lifetime on AMD. The adapter awaits the sink bridge.
-The AMD CLI still uses its existing Program renderer.
+the VA output and overlay lifetime on AMD.
+
+`VaProgramBridge` consumes a branch handoff on the VA sink's owning thread.
+It takes the frame time from batch metadata, rebases the first source frame
+to zero, releases the HIP input after conversion, and supplies recorded audio
+through the frame's end before requesting the next frame. Each bridge with
+audio owns its reader. Local seeks retire the old timeline and wait for the
+corresponding flush-stop. EOS completes after the VA sink finalizes its
+output. `va_program_bridge_test` checks an actual HEVC/AAC archive, pause,
+consecutive seeks and abort under each import mode. The AMD CLI still uses
+its existing Program renderer and sink loop.
 
 `src/libs/gpu/Resample.*` does what NPP's bilinear resize and affine back-warp
 of four 8-bit channels do, for the build that has no NPP: they are the two

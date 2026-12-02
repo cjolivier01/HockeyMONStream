@@ -14,6 +14,11 @@ GstElement* NewProgramHandoffSink(guint max_pending_events);
 // with nullptr. The caller checks its commands before calling again.
 GstMiniObject* TakeProgramHandoff(GstElement* sink);
 
+// The branch owner can start before the graph reaches PAUSED. Wait through
+// inactive periods; report each wake as FLUSHING, terminal failure as ERROR,
+// and an owned item as OK. Exactly one reader across both entry points.
+GstFlowReturn WaitProgramHandoff(GstElement* sink, GstMiniObject** item);
+
 // Safe to call before the reader enters Take. Leaves a waiting frame intact.
 void WakeProgramHandoff(GstElement* sink);
 } // namespace hm::program

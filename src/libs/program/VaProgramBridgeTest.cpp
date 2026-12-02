@@ -1,0 +1,218 @@
+#include "hstream/src/libs/program/VaProgramBridge.h"
+#include "hstream/src/libs/gpu/Runtime.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
+#include "hstream/src/libs/media/Mp4VideoTrack.h"
+#include "hstream/src/libs/media/TestMp4.h"
+#include "hstream/src/libs/program/ProgramHandoffSink.h"
+
+#include <fcntl.h>
+#include <gstnvdsmeta.h>
+#include <nvbufsurface.h>
+#include <chrono>
+#include <future>
+
+namespace {
+using namespace hm::program;
+using hm::media::test::Check;
+using namespace std::chrono_literals;
+
+void Ok(const absl::Status& status) {
+  Check(status.ok(), status.ToString());
+}
+template <class T>
+T Take(absl::StatusOr<T> result) {
+  Ok(result.status());
+  return std::move(*result);
+}
+
+GstBuffer* Frame(GstClockTime pts) {
+  NvBufSurfaceCreateParams params{};
+  params.width = 72;
+  params.height = 48;
+  params.layout = NVBUF_LAYOUT_PITCH;
+  params.colorFormat = NVBUF_COLOR_FORMAT_RGBA;
+  params.memType = NVBUF_MEM_CUDA_DEVICE;
+  NvBufSurface* surface = nullptr;
+  Check(!NvBufSurfaceCreate(&surface, 1, &params), "allocate bridge input");
+  surface->numFilled = 1;
+  Check(hipMemset(surface->surfaceList[0].dataPtr, 255, surface->surfaceList[0].dataSize) == hipSuccess, "fill frame");
+  auto* buffer = gst_buffer_new_wrapped_full(
+      GST_MEMORY_FLAG_READONLY, surface, sizeof(*surface), 0, sizeof(*surface), surface, [](gpointer ptr) {
+        NvBufSurfaceDestroy(static_cast<NvBufSurface*>(ptr));
+      });
+  GST_BUFFER_PTS(buffer) = 7 * GST_SECOND; // The mux counter is deliberately unusable.
+  auto* batch = nvds_create_batch_meta(1);
+  auto* meta =
+      gst_buffer_add_nvds_meta(buffer, batch, nullptr, nvds_batch_meta_copy_func, nvds_batch_meta_release_func);
+  meta->meta_type = NVDS_BATCH_GST_META;
+  batch->base_meta.batch_meta = batch;
+  batch->base_meta.copy_func = nvds_batch_meta_copy_func;
+  batch->base_meta.release_func = nvds_batch_meta_release_func;
+  auto* frame = nvds_acquire_frame_meta_from_pool(batch);
+  frame->batch_id = 0;
+  frame->buf_pts = pts;
+  nvds_add_frame_meta_to_batch(batch, frame);
+  return buffer;
+}
+
+struct Graph {
+  GstElement* branch = NewProgramHandoffSink(16);
+  GstElement* graph = gst_pipeline_new("bridge");
+  GstPad* output = gst_pad_new("src", GST_PAD_SRC);
+  GstPad* input = gst_element_get_static_pad(branch, "sink");
+  Graph() {
+    Check(
+        gst_bin_add(GST_BIN(graph), branch) && gst_pad_set_active(output, TRUE) &&
+            gst_pad_link(output, input) == GST_PAD_LINK_OK,
+        "link bridge fixture");
+  }
+  ~Graph() {
+    gst_element_set_state(graph, GST_STATE_NULL);
+    gst_pad_unlink(output, input);
+    gst_pad_set_active(output, FALSE);
+    gst_object_unref(output);
+    gst_object_unref(input);
+    gst_object_unref(graph);
+  }
+  void Event(GstEvent* event) {
+    Check(gst_pad_push_event(output, event), "push graph event");
+  }
+  void Segment() {
+    GstSegment segment;
+    gst_segment_init(&segment, GST_FORMAT_TIME);
+    Event(gst_event_new_segment(&segment));
+  }
+  void Play() {
+    Check(gst_element_set_state(graph, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE, "play branch");
+    Event(gst_event_new_stream_start("test"));
+    auto* caps = gst_caps_from_string(
+        "video/x-raw(memory:NVMM),format=RGBA,width=72,height=48,framerate=25/1,colorimetry=1:1:5:1");
+    Event(gst_event_new_caps(caps));
+    gst_caps_unref(caps);
+    Segment();
+  }
+  void Flush(guint32 sequence) {
+    Event(gst_event_new_flush_start());
+    auto* event = gst_event_new_flush_stop(TRUE);
+    gst_event_set_seqnum(event, sequence);
+    Event(event);
+    Segment();
+  }
+  void Push(GstBuffer* b) {
+    Check(gst_pad_push(output, b) == GST_FLOW_OK, "submit graph frame");
+  }
+};
+
+VaProgramSinkConfig Config() {
+  GstVideoInfo info{};
+  Check(gst_video_info_set_format(&info, GST_VIDEO_FORMAT_NV12, 384, 192), "VA caps");
+  info.fps_n = 25;
+  info.fps_d = 1;
+  info.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
+  Check(gst_video_colorimetry_from_string(&info.colorimetry, "bt709"), "output matrix");
+  return {
+      VaProgramSinkKind::kDiscard,
+      0,
+      info,
+      2,
+      5 * GST_SECOND,
+      GST_MSECOND,
+      false,
+      -1,
+      1000,
+      25,
+      4 * 1024 * 1024,
+      0,
+      nullptr,
+      std::nullopt};
+}
+void SeekAndAbort() {
+  Graph graph;
+  auto bridge = Take(VaProgramBridge::Create(graph.branch, Config(), hm::gpu::RgbResizeFilter::kNearest, std::nullopt));
+  graph.Play();
+  graph.Push(Frame(200 * GST_MSECOND));
+  Ok(bridge->SetPaused(true));
+  auto pending = std::async(std::launch::async, [&] { graph.Push(Frame(240 * GST_MSECOND)); });
+  Check(pending.wait_for(60ms) == std::future_status::timeout, "paused bridge consumed the next frame");
+  Ok(bridge->SetPaused(false));
+  pending.get();
+
+  const guint32 previous = gst_util_seqnum_next(), requested = gst_util_seqnum_next();
+  Ok(bridge->BeginSeek(previous));
+  Ok(bridge->BeginSeek(requested));
+  graph.Flush(previous);
+  graph.Push(gst_buffer_new()); // An obsolete flush must not admit this missing descriptor.
+  graph.Flush(requested);
+  graph.Push(Frame(0));
+  graph.Push(Frame(40 * GST_MSECOND));
+  graph.Event(gst_event_new_eos());
+  Ok(bridge->Wait());
+  {
+    Graph idle;
+    auto abort = Take(VaProgramBridge::Create(idle.branch, Config(), hm::gpu::RgbResizeFilter::kArea, std::nullopt));
+    abort->Cancel(); // Owner is waiting for a graph which has never activated.
+    Check(absl::IsCancelled(abort->Wait()), "abort did not release the inactive read");
+  }
+}
+void Archive() {
+  hm::media::test::Directory dir;
+  const auto chapter = dir.path / "camera.mp4", file = dir.path / "program.mp4";
+  hm::media::test::Ffmpeg(
+      {"-f",
+       "lavfi",
+       "-i",
+       "color=s=384x192:r=25:d=0.8",
+       "-f",
+       "lavfi",
+       "-i",
+       "sine=frequency=997:sample_rate=48000:duration=0.8",
+       "-c:v",
+       "libx264",
+       "-c:a",
+       "aac",
+       "-ac",
+       "2",
+       chapter.string()});
+  auto config = Config();
+  config.kind = VaProgramSinkKind::kHevcMp4;
+  config.output_fd = open(file.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+  Check(config.output_fd >= 0, "create archive");
+  config.audio = VaProgramAudioConfig{{48000, 2}, 4096, 192000, "", false};
+  const VaBridgeAudio track{{5 * GST_SECOND, 1024 * 1024, 4096}, {chapter}, 20 * GST_MSECOND};
+  Graph graph;
+  auto bridge = Take(VaProgramBridge::Create(graph.branch, config, hm::gpu::RgbResizeFilter::kArea, track));
+  close(config.output_fd);
+  graph.Play();
+  Check(absl::IsFailedPrecondition(bridge->BeginSeek(gst_util_seqnum_next())), "archive accepted seek");
+  for (int i = 0; i < 8; ++i)
+    graph.Push(Frame((200 + 40 * i) * GST_MSECOND));
+  graph.Event(gst_event_new_eos());
+  Ok(bridge->Wait());
+  const auto video = Take(hm::media::ReadMp4VideoTrack(file, 5 * GST_SECOND, {}));
+  Check(video.frames == 8 && video.duration_ns == 320 * GST_MSECOND, "incorrect archive frame clock");
+  auto audio = Take(hm::media::AudioPlaylist::Create(track.reader, {file}));
+  Ok(audio->Seek(0));
+  int64_t samples = 0;
+  double energy = 0;
+  while (auto block = Take(audio->ReadUntil(video.duration_ns))) {
+    Check(block->sample == samples, "archive PCM gap");
+    samples += block->samples();
+    for (float value : block->pcm)
+      energy += value * value;
+  }
+  Check(samples == 15360 && energy > 1, "archive missing recorded audio or wrong final watermark");
+}
+} // namespace
+int main(int argc, char** argv) {
+  gst_init(&argc, &argv);
+  try {
+    return hm::gpu::va_import_testing::UnderEachMode([] {
+      SeekAndAbort();
+      Archive();
+      return 0;
+    });
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}

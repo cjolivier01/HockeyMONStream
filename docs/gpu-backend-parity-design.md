@@ -815,7 +815,8 @@ qualified before it replaces the old.
   resize in those calls. The sink's separate call scales directly into the
   centered NV12 or P010 output with nearest, bilinear or area filtering.
   Its HIP adapter returns the active VA import for overlays and completion
-  before the frame reaches the sink. The bridge that will call it is pending.
+  before the frame reaches the sink. `VaProgramBridge` calls it from the VA
+  sink's owner thread. The milestone 4 combined edge graph is still pending.
   `color_convert_test` holds them to a reference worked from the standards'
   definitions, within one code, for three matrices, both ranges, the four
   sitings and every pair of formats, and to results worked out by hand.

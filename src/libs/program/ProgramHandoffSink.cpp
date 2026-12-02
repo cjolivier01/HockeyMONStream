@@ -48,6 +48,7 @@ gboolean UnlockStop(GstBaseSink* base) {
   auto* sink = reinterpret_cast<ProgramHandoffSink*>(base);
   g_mutex_lock(&sink->mutex);
   sink->unlocking = false;
+  g_cond_broadcast(&sink->changed);
   g_mutex_unlock(&sink->mutex);
   return TRUE;
 }
@@ -140,8 +141,8 @@ GstStateChangeReturn ChangeState(GstElement* element, GstStateChange change) {
     sink->active = change == GST_STATE_CHANGE_READY_TO_PAUSED;
     sink->flushing = false;
     if (sink->active) {
-      sink->wake_pending = false;
       sink->failed = false;
+      g_cond_broadcast(&sink->changed);
     } else {
       ClearEvents(sink);
       Interrupt(sink);
@@ -197,28 +198,43 @@ GstElement* NewProgramHandoffSink(guint max_pending_events) {
   return GST_ELEMENT(sink);
 }
 
-GstMiniObject* TakeProgramHandoff(GstElement* element) {
+namespace {
+GstFlowReturn Read(GstElement* element, bool wait_for_activity, GstMiniObject** item) {
   auto* sink = reinterpret_cast<ProgramHandoffSink*>(element);
   g_mutex_lock(&sink->mutex);
   const auto before = sink->interrupts;
-  GstMiniObject* result = nullptr;
-  while (sink->active && !sink->failed && before == sink->interrupts && !sink->wake_pending && !sink->flushing &&
-         !sink->unlocking) {
-    if (auto* event = static_cast<GstEvent*>(g_queue_pop_head(&sink->events))) {
-      result = GST_MINI_OBJECT_CAST(event);
+  *item = nullptr;
+  while (!sink->failed && before == sink->interrupts && !sink->wake_pending) {
+    if (sink->active && !sink->flushing && !sink->unlocking) {
+      if (auto* event = static_cast<GstEvent*>(g_queue_pop_head(&sink->events))) {
+        *item = GST_MINI_OBJECT_CAST(event);
+        break;
+      }
+      if (sink->offered) {
+        *item = GST_MINI_OBJECT_CAST(gst_buffer_ref(sink->offered));
+        sink->offered = nullptr;
+        g_cond_broadcast(&sink->changed);
+        break;
+      }
+    } else if (!wait_for_activity)
       break;
-    }
-    if (sink->offered) {
-      result = GST_MINI_OBJECT_CAST(gst_buffer_ref(sink->offered));
-      sink->offered = nullptr;
-      g_cond_broadcast(&sink->changed);
-      break;
-    }
     g_cond_wait(&sink->changed, &sink->mutex);
   }
   sink->wake_pending = false;
+  const auto result = sink->failed ? GST_FLOW_ERROR : *item ? GST_FLOW_OK : GST_FLOW_FLUSHING;
   g_mutex_unlock(&sink->mutex);
   return result;
+}
+} // namespace
+
+GstMiniObject* TakeProgramHandoff(GstElement* element) {
+  GstMiniObject* item;
+  Read(element, false, &item);
+  return item;
+}
+
+GstFlowReturn WaitProgramHandoff(GstElement* element, GstMiniObject** item) {
+  return Read(element, true, item);
 }
 
 void WakeProgramHandoff(GstElement* element) {

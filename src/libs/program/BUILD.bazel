@@ -477,3 +477,22 @@ cc_test(
     size = "small",
     deps = [":program_handoff_sink"],
 )
+
+cc_library(
+    name = "va_program_bridge",
+    srcs = ["VaProgramBridge.cpp"],
+    hdrs = ["VaProgramBridge.h"],
+    tags = ["amd-only"],
+    include_prefix = "hstream/src/libs/program",
+    target_compatible_with = AMD_ONLY,
+    deps = [":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/media:audio_playlist"],
+)
+
+cc_test(
+    name = "va_program_bridge_test",
+    srcs = ["VaProgramBridgeTest.cpp"],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "moderate",
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_program_bridge", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/media:mp4_video_track", "//src/libs/media:test_mp4"],
+)
