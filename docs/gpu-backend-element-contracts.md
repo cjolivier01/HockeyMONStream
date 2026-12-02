@@ -872,10 +872,11 @@ Pause, seek and abort:
   none of this, because it services commands between frame submissions.
 - The interruption has to reach the bridge wherever it is. Waiting for a
   buffer, it is woken through the handoff. `Acquire` and `PushAudio` wait on
-  the sink's own pool and queues and see no flush in the graph, so the sink
-  gains a wake that is not permanent and makes them return. `Cancel` cannot
-  serve: it is permanent. Without a wake those waits run to their deadline,
-  which retires the sink.
+  the sink's own pool and queues and see no flush in the graph.
+  `VaProgramSink::InterruptTimeline` wakes both immediately on preview and
+  discard. Submissions return `Aborted` until the owning thread resets the
+  timeline. `va_program_sink_test` covers a full pool, a stalled audio queue
+  and a fresh timeline after each interruption. `Cancel` remains permanent.
 - Once woken, the bridge drops what it holds, calls `ResetTimeline` on its own
   thread, which clears the wake, and acknowledges.
 - A buffer's generation is the one that was current when the bridge took it,

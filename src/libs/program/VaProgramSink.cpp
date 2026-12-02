@@ -13,7 +13,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <thread>
+#include <condition_variable>
+#include <mutex>
 
 #include "hstream/src/libs/common/PacedPlayback.h"
 #include "hstream/src/libs/gpu/vaapi/VaElement.h"
@@ -94,6 +95,9 @@ struct VaProgramSink::Impl {
   std::shared_ptr<hm::gst::PacedPlayback> paced_playback;
   gulong preview_draw_handler{};
   std::atomic<bool> cancelled{false};
+  std::atomic<bool> timeline_interrupted{false};
+  std::mutex wait_mutex;
+  std::condition_variable wait_changed;
   ~Impl() {
     if (paced_playback)
       paced_playback->Cancel();
@@ -118,11 +122,13 @@ struct VaProgramSink::Impl {
     retired = true;
     return status;
   }
-  absl::Status Poll() {
+  absl::Status Poll(bool submitting = false) {
     if (cancelled.load(std::memory_order_relaxed))
       return absl::CancelledError("Program output cancelled");
     if (retired)
       return absl::FailedPreconditionError("Program output retired after failure");
+    if (submitting && timeline_interrupted.load(std::memory_order_relaxed))
+      return absl::AbortedError("Program submission interrupted for timeline reset");
     while (auto* message = gst_bus_pop_filtered(
                bus, static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_EOS | GST_MESSAGE_LATENCY))) {
       if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_LATENCY) {
@@ -150,13 +156,21 @@ struct VaProgramSink::Impl {
     }
     return absl::OkStatus();
   }
-  void PauseUntil(Clock::time_point deadline) const {
-    const auto remaining = deadline - Clock::now();
-    if (remaining > Clock::duration::zero())
-      std::this_thread::sleep_for(
-          std::min(
-              remaining,
-              std::chrono::duration_cast<Clock::duration>(std::chrono::nanoseconds(config.cancellation_poll))));
+  void PauseUntil(Clock::time_point deadline, bool submitting = false) {
+    std::unique_lock<std::mutex> lock(wait_mutex);
+    // The pool and appsrc don't notify us when they have capacity. Recheck
+    // them at the configured interval; seek and cancellation wake immediately.
+    wait_changed.wait_until(lock, std::min(deadline, Deadline(config.cancellation_poll)), [&] {
+      return cancelled.load(std::memory_order_relaxed) ||
+          (submitting && timeline_interrupted.load(std::memory_order_relaxed));
+    });
+  }
+  void Signal(std::atomic<bool>& flag) {
+    {
+      std::lock_guard<std::mutex> lock(wait_mutex);
+      flag.store(true, std::memory_order_relaxed);
+    }
+    wait_changed.notify_one();
   }
 };
 VaProgramSink::VaProgramSink(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -402,14 +416,14 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
 }
 absl::StatusOr<GstBuffer*> VaProgramSink::Acquire() {
   auto& impl = *impl_;
-  const auto status = impl.Poll();
+  const auto status = impl.Poll(true);
   if (!status.ok())
     return status;
   if (impl.paused)
     return absl::FailedPreconditionError("Cannot acquire Program output while paused");
   const auto deadline = Deadline(impl.config.operation_timeout);
   for (;;) {
-    const auto status = impl.Poll();
+    const auto status = impl.Poll(true);
     if (!status.ok())
       return status;
     if (impl.eos_sent)
@@ -421,13 +435,13 @@ absl::StatusOr<GstBuffer*> VaProgramSink::Acquire() {
       return impl.Retire(buffer.status());
     if (Clock::now() >= deadline)
       return impl.Retire(absl::DeadlineExceededError("Program output pool stalled"));
-    impl.PauseUntil(deadline);
+    impl.PauseUntil(deadline, true);
   }
 }
 absl::Status VaProgramSink::Push(GstBuffer* buffer, GstClockTime time, GstClockTime duration) {
   std::unique_ptr<GstBuffer, decltype(&gst_buffer_unref)> owner(buffer, gst_buffer_unref);
   auto& impl = *impl_;
-  const auto status = impl.Poll();
+  const auto status = impl.Poll(true);
   if (!status.ok())
     return status;
   if (impl.paused)
@@ -484,7 +498,7 @@ absl::Status VaProgramSink::Finish() {
 }
 absl::Status VaProgramSink::PushAudio(const media::AudioFrame& frame) {
   auto& impl = *impl_;
-  auto status = impl.Poll();
+  auto status = impl.Poll(true);
   if (!status.ok())
     return status;
   if (impl.paused)
@@ -503,12 +517,14 @@ absl::Status VaProgramSink::PushAudio(const media::AudioFrame& frame) {
   const auto deadline = Deadline(impl.config.operation_timeout);
   const bool observational = impl.config.kind == VaProgramSinkKind::kPreview && !impl.config.realtime;
   while (!observational && gst_app_src_get_current_level_bytes(GST_APP_SRC(impl.audio_input)) > maximum - bytes) {
-    status = impl.Poll();
-    if (!status.ok())
-      return status;
     if (Clock::now() >= deadline)
       return impl.Retire(absl::DeadlineExceededError("Program audio output stalled"));
-    impl.PauseUntil(deadline);
+    impl.PauseUntil(deadline, true);
+    // A seek can wake this wait after the consumer freed space. Observe it
+    // before testing capacity again or submitting the old timeline's audio.
+    status = impl.Poll(true);
+    if (!status.ok())
+      return status;
   }
   const auto end = impl.audio_samples + frame.samples();
   const auto time = gst_util_uint64_scale(impl.audio_samples, GST_SECOND, config.format.rate);
@@ -612,6 +628,9 @@ absl::Status VaProgramSink::ResetTimeline() {
     return status;
   if (Encoded(impl.config.kind) || impl.paused || impl.eos_sent)
     return absl::FailedPreconditionError("Timeline reset requires unpaused local Program output before EOS");
+  // Consume the pending seek before restarting. An interrupt that arrives
+  // during this restart belongs to the next reset and must remain pending.
+  impl.timeline_interrupted.store(false, std::memory_order_relaxed);
   if (gst_element_set_state(impl.pipeline, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE)
     return impl.Retire(absl::UnavailableError("Program output could not flush its timeline"));
   if (impl.preview) {
@@ -624,8 +643,14 @@ absl::Status VaProgramSink::ResetTimeline() {
     return impl.Retire(absl::UnavailableError("Program output could not restart its timeline"));
   return impl.Poll();
 }
+bool VaProgramSink::InterruptTimeline() noexcept {
+  if (Encoded(impl_->config.kind))
+    return false;
+  impl_->Signal(impl_->timeline_interrupted);
+  return true;
+}
 void VaProgramSink::Cancel() noexcept {
-  impl_->cancelled.store(true, std::memory_order_relaxed);
+  impl_->Signal(impl_->cancelled);
   if (impl_->paced_playback)
     impl_->paced_playback->Cancel();
 }
