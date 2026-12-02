@@ -41,7 +41,14 @@ __device__ Taps ChromaTaps(int at, int count, bool cosited) {
 constexpr int kMostBlocksDown = 65535;
 
 // One pixel of the output.
-__device__ void RgbPixel(const Image& input, ChromaSiting siting, const PackedRgb& output, int x, int y) {
+__device__ void RgbPixel(
+    const Image& input,
+    ChromaSiting siting,
+    const PackedRgb& output,
+    int x,
+    int y,
+    int dx,
+    int dy) {
   const bool ten_bit = input.format == PixelFormat::kP010;
   const Taps across = ChromaTaps(x, input.width / 2, siting.horizontal_cosited);
   const Taps down = ChromaTaps(y, input.height / 2, siting.vertical_cosited);
@@ -60,9 +67,9 @@ __device__ void RgbPixel(const Image& input, ChromaSiting siting, const PackedRg
       luma + input.g_u * chroma[0] + input.g_v * chroma[1],
       luma + input.b_u * chroma[0],
   };
-  auto* row = static_cast<uint8_t*>(output.data) + static_cast<size_t>(y) * output.pitch;
+  auto* row = static_cast<uint8_t*>(output.data) + static_cast<size_t>(dy) * output.pitch;
   if (output.format == PixelFormat::kRgba8) {
-    auto* pixel = row + static_cast<size_t>(x) * 4;
+    auto* pixel = row + static_cast<size_t>(dx) * 4;
     for (int component = 0; component < 3; ++component)
       pixel[component] = static_cast<uint8_t>(Clamp(rgb[component] + .5f, 0, 255));
     pixel[3] = 255;
@@ -70,7 +77,7 @@ __device__ void RgbPixel(const Image& input, ChromaSiting siting, const PackedRg
     uint32_t packed = 3u << 30;
     for (int component = 0; component < 3; ++component)
       packed |= static_cast<uint32_t>(Clamp(rgb[component] * (1023.f / 255) + .5f, 0, 1023)) << (10 * component);
-    reinterpret_cast<uint32_t*>(row)[x] = packed;
+    reinterpret_cast<uint32_t*>(row)[dx] = packed;
   }
 }
 
@@ -79,8 +86,21 @@ __global__ void ToRgb(Image input, ChromaSiting siting, PackedRgb output) {
   if (x >= input.width)
     return;
   for (int y = blockIdx.y * blockDim.y + threadIdx.y; y < input.height; y += gridDim.y * blockDim.y)
-    RgbPixel(input, siting, output, x, y);
+    RgbPixel(input, siting, output, x, y, x, y);
 }
+
+#ifdef HSTREAM_USE_HIP
+__global__ void ToOrientedRgb(Image input, ChromaSiting siting, PackedRgb output, media::DisplayTransform display) {
+  const int dx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (dx >= output.width)
+    return;
+  const int u = display.flip.horizontal ? output.width - 1 - dx : dx;
+  for (int dy = blockIdx.y * blockDim.y + threadIdx.y; dy < output.height; dy += gridDim.y * blockDim.y) {
+    const int v = display.flip.vertical ? output.height - 1 - dy : dy;
+    RgbPixel(input, siting, output, display.transpose ? v : u, display.transpose ? u : v, dx, dy);
+  }
+}
+#endif
 
 // The colour of an input pixel, each component from 0 to 1.
 __device__ float3 Rgb(const Image& input, int x, int y) {
@@ -279,6 +299,26 @@ cudaError_t ConvertYuv420ToRgb(const Image& input, ChromaSiting siting, const Pa
   ToRgb<<<grid, block, 0, stream>>>(input, siting, output);
   return cudaGetLastError();
 }
+
+#ifdef HSTREAM_USE_HIP
+cudaError_t ConvertOrientedYuv420ToRgb(
+    const Image& input,
+    ChromaSiting siting,
+    const PackedRgb& output,
+    media::DisplayTransform display,
+    cudaStream_t stream) {
+  if (!display.transpose && !display.flip.enabled())
+    return ConvertYuv420ToRgb(input, siting, output, stream);
+  const Image destination{output.data, nullptr, output.pitch, 0, output.width, output.height, output.format};
+  if (!Subsampled(input.format) || !Packed(output.format) || !ValidateImage(input) || !ValidateImage(destination) ||
+      output.width != (display.transpose ? input.height : input.width) ||
+      output.height != (display.transpose ? input.width : input.height) || Overlap(destination, input))
+    return cudaErrorInvalidValue;
+  const dim3 block(16, 16), grid((output.width + 15) / 16, std::min((output.height + 15) / 16, kMostBlocksDown));
+  ToOrientedRgb<<<grid, block, 0, stream>>>(input, siting, output, display);
+  return cudaGetLastError();
+}
+#endif
 
 cudaError_t ConvertRgbToYuv420(const Image& input, const Yuv420& output, ChromaSiting siting, cudaStream_t stream) {
   const Image destination{

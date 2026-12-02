@@ -4,6 +4,7 @@
 
 #include "hstream/src/libs/common/GstVideoColorValidation.h"
 #include "hstream/src/libs/gpu/vaapi/PackedHipSurface.h"
+#include "hstream/src/libs/gpu/vaapi/VaCameraOrientation.h"
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/YuvDecodeColor.h"
 
@@ -20,7 +21,12 @@ absl::StatusOr<VaDecodeConversion> VaDecodeConversion::FromCaps(const GstCaps* c
       dma.vinfo.interlace_mode != GST_VIDEO_INTERLACE_MODE_PROGRESSIVE || dma.vinfo.width <= 0 ||
       dma.vinfo.height <= 0 || ((dma.vinfo.width | dma.vinfo.height) & 1))
     return absl::InvalidArgumentError("Expected progressive even-sized linear DMA_DRM input");
+  gboolean transposed = FALSE;
+  if (gst_structure_has_field(fields, kDisplayTransposed) &&
+      !gst_structure_get_boolean(fields, kDisplayTransposed, &transposed))
+    return absl::InvalidArgumentError("Invalid camera transposition in fixed input caps");
   VaDecodeConversion result;
+  result.transposed_ = transposed;
   const auto format = GST_VIDEO_INFO_FORMAT(&dma.vinfo);
   if (format != GST_VIDEO_FORMAT_NV12 && format != GST_VIDEO_FORMAT_P010_10LE)
     return absl::InvalidArgumentError("VA conversion supports NV12 and P010");
@@ -60,7 +66,10 @@ absl::Status VaDecodeConversion::Convert(GstBuffer* input, NvBufSurface& output,
   const auto packed = DescribePackedHipSurface(output);
   if (!packed.ok())
     return packed.status();
-  if (packed->width != image_.width || packed->height != image_.height)
+  const auto display = CameraOrientation(input);
+  if (!display || display->transpose != transposed_)
+    return absl::InvalidArgumentError("Camera matrix is invalid or differs from the negotiated display axes");
+  if (packed->width != output_width() || packed->height != output_height())
     return absl::InvalidArgumentError("Output size differs from the negotiated image");
   auto imported = VaHipFrame::Import(input, stream, VaHipFrame::Access::kRead);
   if (!imported.ok())
@@ -76,7 +85,7 @@ absl::Status VaDecodeConversion::Convert(GstBuffer* input, NvBufSurface& output,
   image.plane1 = frame.plane(1).data;
   image.pitch0 = frame.plane(0).pitch;
   image.pitch1 = frame.plane(1).pitch;
-  const auto submitted = ConvertYuv420ToRgb(image, siting_, *packed, stream);
+  const auto submitted = ConvertOrientedYuv420ToRgb(image, siting_, *packed, *display, stream);
   if (submitted != hipSuccess)
     return absl::InternalError(hipGetErrorString(submitted));
   const auto finished = frame.Complete();

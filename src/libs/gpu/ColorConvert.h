@@ -4,6 +4,9 @@
 
 #include "hstream/src/libs/gpu/Image.h"
 #include "hstream/src/libs/gpu/Runtime.h"
+#ifdef HSTREAM_USE_HIP
+#include "hstream/src/libs/media/DisplayTransform.h"
+#endif
 
 namespace hm::gpu {
 
@@ -42,6 +45,17 @@ struct Yuv420 {
 // This is a matrix conversion and not one between transfer functions or
 // primaries.
 cudaError_t ConvertYuv420ToRgb(const Image& input, ChromaSiting siting, const PackedRgb& output, cudaStream_t stream);
+
+#ifdef HSTREAM_USE_HIP
+// Apply the camera's display orientation while reconstructing chroma on the
+// original coded axes. A transpose exchanges the output dimensions.
+cudaError_t ConvertOrientedYuv420ToRgb(
+    const Image& input,
+    ChromaSiting siting,
+    const PackedRgb& output,
+    media::DisplayTransform display,
+    cudaStream_t stream);
+#endif
 
 // kRgba8 or kRgb10A2 to a 4:2:0 image of the same size, which has to be even
 // in both directions. Luma is computed at each pixel. Each chroma sample is

@@ -678,8 +678,11 @@ product path on Jetson, where it handles packed 10-bit input.
 What is shared and what is new:
 
 - On NVIDIA the element keeps calling its existing backend class, unchanged.
-- The decode-position mode is new element code: pad templates, caps handling
-  and pools are NVMM-or-raw today.
+- The HIP decode-position mode reads the per-buffer camera matrix from section
+  5. It samples 4:2:0 in coded coordinates, writes RGB directly in display
+  order and consumes the matrix. Its caps use the displayed dimensions and
+  pixel aspect ratio. The hardware element test checks all eight matrices in
+  consecutive chapters with explicit nonsquare pixel aspect ratios.
 - The in-graph mode calls `NvBufSurfTransform`, which is written here on AMD.
 - The library conversion writes into a surface it is given, and scales as it
   converts, so the 4K and mobile branches need no intermediate frame. It

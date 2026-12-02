@@ -9,10 +9,20 @@
 namespace hm::gpu {
 
 // Negotiated conversion of a single progressive, linear VA NV12 or P010
-// surface into a dsbase allocation of the same size.
+// surface into a dsbase allocation in the camera's display coordinates.
 class VaDecodeConversion {
  public:
   static absl::StatusOr<VaDecodeConversion> FromCaps(const GstCaps* caps);
+
+  bool transposed() const {
+    return transposed_;
+  }
+  int output_width() const {
+    return transposed_ ? image_.height : image_.width;
+  }
+  int output_height() const {
+    return transposed_ ? image_.width : image_.height;
+  }
 
   // Publish these values in the RGB output caps. RGBA surface format enums
   // alone cannot represent all input primaries and transfer functions.
@@ -28,6 +38,7 @@ class VaDecodeConversion {
  private:
   VaDecodeConversion() = default;
   Image image_{};
+  bool transposed_{};
   ChromaSiting siting_{};
   GstVideoColorimetry rgb_colorimetry_{};
 };

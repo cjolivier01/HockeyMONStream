@@ -4,11 +4,14 @@
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 
+#include <gst/video/gstvideoaffinetransformationmeta.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -75,6 +78,9 @@ void CheckCaps(GstCaps* caps) {
     gst_caps_unref(changed);
   }
   auto* changed = gst_caps_copy(caps);
+  gst_caps_set_simple(changed, "hstream-display-transposed", G_TYPE_STRING, "true", nullptr);
+  Check(!VaDecodeConversion::FromCaps(changed).ok(), "reject non-boolean display axes");
+  gst_structure_remove_field(gst_caps_get_structure(changed, 0), "hstream-display-transposed");
   for (const char* color : {"2:3:99:99", "2:3:-44:4", "2:3:5:99", "99:3:5:4", "2:-44:5:4"}) {
     gst_caps_set_simple(changed, "colorimetry", G_TYPE_STRING, color, nullptr);
     Check(!VaDecodeConversion::FromCaps(changed).ok(), std::string("reject invalid colorimetry ") + color);
@@ -95,6 +101,35 @@ void CheckCaps(GstCaps* caps) {
       changed, "chroma-site", G_TYPE_STRING, "mpeg2", "drm-format", G_TYPE_STRING, "NV12:0x0100000000000001", nullptr);
   Check(!VaDecodeConversion::FromCaps(changed).ok(), "reject nonlinear surface");
   gst_caps_unref(changed);
+}
+
+void CheckInvalidMatrices(
+    GstBuffer* input,
+    const VaDecodeConversion& conversion,
+    NvBufSurface& output,
+    hipStream_t stream) {
+  const auto rejected = [&] {
+    const auto status = conversion.Convert(input, output, stream);
+    Check(absl::IsInvalidArgument(status) && !output.numFilled, "reject unsupported camera matrix");
+  };
+  auto* meta = gst_buffer_add_video_affine_transformation_meta(input);
+  Check(meta != nullptr, "add test camera transform");
+  meta->matrix[0] = .5f;
+  rejected();
+  meta->matrix[0] = 1.f;
+  meta->matrix[12] = std::numeric_limits<float>::quiet_NaN();
+  rejected();
+  meta->matrix[12] = 1.f;
+  rejected();
+  meta->matrix[12] = 0.f;
+  auto* duplicate = gst_buffer_add_video_affine_transformation_meta(input);
+  Check(duplicate != nullptr, "add a second camera transform");
+  rejected();
+  Check(gst_buffer_remove_meta(input, &duplicate->meta), "remove duplicate camera transform");
+  meta->matrix[0] = meta->matrix[5] = 0.f;
+  meta->matrix[1] = meta->matrix[4] = -1.f;
+  rejected(); // Valid transpose, while the caps announce ordinary display axes.
+  Check(gst_buffer_remove_meta(input, &meta->meta), "remove test camera transform");
 }
 
 void Test(bool ten_in) {
@@ -175,6 +210,7 @@ void Test(bool ten_in) {
     Check(
         !other_format->Convert(input.get(), *out, stream.value).ok() && !out->numFilled,
         "reject VA layout different from negotiated DRM format");
+    CheckInvalidMatrices(input.get(), *conversion, *out, stream.value);
     --out->surfaceList[0].planeParams.pitch[0];
     Check(
         !conversion->Convert(input.get(), *out, stream.value).ok() && !out->numFilled,

@@ -218,7 +218,7 @@ cc_library(
     include_prefix = "hstream/src/libs/gpu/vaapi",
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
-    deps = [":packed_hip_surface", "//src/libs/common:gst_video_color_validation", ":va_hip_frame", ":yuv_decode_color", "//src/libs/dsbase:deepstream", "//src/libs/gpu:color_convert"],
+    deps = [":va_camera_orientation", ":packed_hip_surface", "//src/libs/common:gst_video_color_validation", ":va_hip_frame", ":yuv_decode_color", "//src/libs/dsbase:deepstream", "//src/libs/gpu:color_convert"],
 )
 
 cc_test(
@@ -241,6 +241,8 @@ cc_library(
 
 cc_library(
     name = "va_camera_orientation",
+    srcs = ["VaCameraOrientation.cpp"],
+    deps = ["//src/libs/media:display_transform_headers", "@gstreamer"],
     hdrs = ["VaCameraOrientation.h"],
     include_prefix = "hstream/src/libs/gpu/vaapi",
 )
