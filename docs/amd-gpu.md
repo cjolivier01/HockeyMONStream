@@ -1120,9 +1120,10 @@ has no chapter transitions, audio, user configuration mapping, seek commands,
 archive publication, or desktop integration.
 
 `ConfigureStitchingCore` exposes the shared CPU control plane without NVIDIA
-surfaces. `ConfigureStitchingNv` adapts the existing NVIDIA entry points through
-lazy, bounded calibration image readers/writers, preserving validation before
-readback. The artifact locking, generation and publication algorithms are shared.
+surfaces. The shared `ConfigureStitching` surface adapter reads and writes
+lazy, bounded calibration snapshots on CUDA and HIP after validation. Its
+GPU test checks tight and padded RGBA8 and RGB10A2 rows, including BT.709
+and BT.2020. Both backends share artifact locking, generation and publication.
 `StatusMacros` and `utils_base` no longer pull GPU headers into CPU callers.
 On AMD, optional scoreboard still suggestions use the installed ONNX CPU
 provider; that path is separate from production video inference.
