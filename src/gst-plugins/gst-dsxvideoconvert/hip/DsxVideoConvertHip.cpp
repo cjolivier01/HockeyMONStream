@@ -120,6 +120,7 @@ bool DsxVideoConvertBackend::configure(
     guint batch_size,
     const DsxBackendOptions& options,
     gchar** error_message) {
+  decode_.reset();
   const auto format = GST_VIDEO_INFO_FORMAT(&input);
   if (!input_nvmm || !output_nvmm || format != GST_VIDEO_INFO_FORMAT(&output) ||
       (format != GST_VIDEO_FORMAT_RGBA && format != GST_VIDEO_FORMAT_RGB10A2_LE))
@@ -142,15 +143,26 @@ bool DsxVideoConvertBackend::configure(
   return true;
 }
 
+void DsxVideoConvertBackend::configure_decode(const hm::gpu::VaDecodeConversion& decode) {
+  decode_ = decode;
+}
+
 bool DsxVideoConvertBackend::transform(
     GstBuffer* input,
     GstBuffer* output,
     const DsxCropRect& source_crop,
     const DsxCropRect& destination_crop,
     gchar** error_message) {
-  Descriptor input_map(input, GST_MAP_READ), output_map(output, GST_MAP_READWRITE);
-  auto* in = input_map.get();
+  Descriptor output_map(output, GST_MAP_READWRITE);
   auto* out = output_map.get();
+  if (decode_) {
+    if (!out || source_crop.enabled() || destination_crop.enabled() || hipSetDevice(gpu_id_) != hipSuccess)
+      return fail(error_message, "invalid VA decode crop, output or device");
+    const auto status = decode_->Convert(input, *out, stream_);
+    return status.ok() || fail(error_message, status.ToString().c_str());
+  }
+  Descriptor input_map(input, GST_MAP_READ);
+  auto* in = input_map.get();
   if (!on_device(in, gpu_id_) || !on_device(out, gpu_id_) || !in->numFilled || in->numFilled > in->batchSize ||
       in->numFilled > batch_size_ || in->numFilled > out->batchSize)
     return fail(error_message, "invalid HIP surface descriptor or filled count");

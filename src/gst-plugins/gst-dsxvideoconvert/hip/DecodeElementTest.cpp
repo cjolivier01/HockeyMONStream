@@ -1,0 +1,158 @@
+#include <gst/app/gstappsink.h>
+#include <gst/app/gstappsrc.h>
+#include <gst/video/video.h>
+
+#include <cstdint>
+#include <vector>
+
+#include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
+#include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
+#include "nvbufsurface.h"
+
+namespace {
+void fill(GstBuffer* input, hipStream_t stream, bool ten) {
+  auto imported = hm::gpu::VaHipFrame::Import(input, stream, hm::gpu::VaHipFrame::Access::kWrite);
+  g_assert_true(imported.ok());
+  for (unsigned i = 0; i < 2; ++i) {
+    const auto& plane = (*imported)->plane(i);
+    if (ten) {
+      const uint16_t sample = (i == 0 ? 940 : 512) << 6;
+      std::vector<uint16_t> data(plane.row_bytes / 2 * plane.height, sample);
+      g_assert_cmpint(
+          hipMemcpy2D(
+              plane.data,
+              plane.pitch,
+              data.data(),
+              plane.row_bytes,
+              plane.row_bytes,
+              plane.height,
+              hipMemcpyHostToDevice),
+          ==,
+          hipSuccess);
+    } else {
+      g_assert_cmpint(
+          hipMemset2DAsync(plane.data, plane.pitch, i == 0 ? 16 : 128, plane.row_bytes, plane.height, stream),
+          ==,
+          hipSuccess);
+    }
+  }
+  g_assert_true((*imported)->Complete().ok());
+}
+
+void verify(GstSample* sample, const GstVideoInfo& source, bool ten) {
+  const auto* caps = gst_sample_get_caps(sample);
+  g_assert_true(gst_caps_features_contains(gst_caps_get_features(caps, 0), "memory:NVMM"));
+  GstVideoInfo result{};
+  g_assert_true(gst_video_info_from_caps(&result, caps));
+  g_assert_cmpint(GST_VIDEO_INFO_FORMAT(&result), ==, ten ? GST_VIDEO_FORMAT_RGB10A2_LE : GST_VIDEO_FORMAT_RGBA);
+  g_assert_cmpint(result.colorimetry.transfer, ==, source.colorimetry.transfer);
+  g_assert_cmpint(result.colorimetry.primaries, ==, source.colorimetry.primaries);
+  g_assert_cmpint(result.colorimetry.matrix, ==, GST_VIDEO_COLOR_MATRIX_RGB);
+  g_assert_cmpint(result.colorimetry.range, ==, GST_VIDEO_COLOR_RANGE_0_255);
+  g_assert_false(gst_structure_has_field(gst_caps_get_structure(caps, 0), "chroma-site"));
+  auto* buffer = gst_sample_get_buffer(sample);
+  g_assert_null(gst_buffer_get_parent_buffer_meta(buffer));
+  auto sequence = hm::decoded_frame_sequence(buffer);
+  g_assert_true(sequence.has_value());
+  g_assert_cmpuint(sequence->sequence, ==, ten ? 12 : 11);
+  GstMapInfo map = GST_MAP_INFO_INIT;
+  g_assert_true(gst_buffer_map(buffer, &map, GST_MAP_READ));
+  g_assert_cmpuint(map.size, ==, sizeof(NvBufSurface));
+  const auto* surface = reinterpret_cast<const NvBufSurface*>(map.data);
+  g_assert_cmpuint(surface->batchSize, ==, 1);
+  g_assert_cmpuint(surface->numFilled, ==, 1);
+  const auto& out = surface->surfaceList[0];
+  g_assert_cmpuint(out.width, ==, source.width);
+  g_assert_cmpuint(out.height, ==, source.height);
+  std::vector<uint32_t> pixels(out.width * out.height);
+  g_assert_cmpint(
+      hipMemcpy2D(
+          pixels.data(), out.width * 4, out.dataPtr, out.pitch, out.width * 4, out.height, hipMemcpyDeviceToHost),
+      ==,
+      hipSuccess);
+  for (const auto p : pixels)
+    g_assert_cmphex(p, ==, ten ? 0xffffffffu : 0xff000000u);
+  gst_buffer_unmap(buffer, &map);
+}
+
+int run() {
+  GstElement* pipeline = gst_pipeline_new(nullptr);
+  GstElement* source = gst_element_factory_make("appsrc", nullptr);
+  GstElement* conv = gst_element_factory_make("dsxvideoconvert", nullptr);
+  GstElement* sink = gst_element_factory_make("appsink", nullptr);
+  g_assert_nonnull(conv);
+  g_object_set(source, "format", GST_FORMAT_TIME, nullptr);
+  g_object_set(conv, "output-buffers", 2U, nullptr);
+  g_object_set(sink, "sync", FALSE, "enable-last-sample", FALSE, "wait-on-eos", FALSE, nullptr);
+  gst_bin_add_many(GST_BIN(pipeline), source, conv, sink, nullptr);
+  g_assert_true(gst_element_link_many(source, conv, sink, nullptr));
+  g_assert_cmpint(gst_element_set_state(pipeline, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  hipStream_t stream = nullptr;
+  g_assert_cmpint(hipStreamCreateWithFlags(&stream, hipStreamNonBlocking), ==, hipSuccess);
+  GstSample* retained = nullptr;
+  GstVideoInfo first{};
+  for (bool ten : {false, true}) {
+    GstVideoInfo info{};
+    g_assert_true(gst_video_info_set_format(
+        &info, ten ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12, ten ? 100 : 66, ten ? 32 : 16));
+    info.fps_n = 30;
+    info.fps_d = 1;
+    info.chroma_site = ten ? GST_VIDEO_CHROMA_SITE_MPEG2 : GST_VIDEO_CHROMA_SITE_JPEG;
+    g_assert_true(gst_video_colorimetry_from_string(&info.colorimetry, ten ? "bt2020" : "bt601"));
+    auto pool = hm::gpu::VaOutputPool::Create(0, info, 1);
+    g_assert_true(pool.ok());
+    gst_app_src_set_caps(GST_APP_SRC(source), (*pool)->caps());
+    const auto input = (*pool)->Acquire();
+    g_assert_true(input.ok());
+    fill(*input, stream, ten);
+    GST_BUFFER_PTS(*input) = ten ? GST_SECOND : 0;
+    g_assert_true(hm::add_decoded_frame_sequence_meta(*input, 0, ten ? 12 : 11));
+    auto* parent = gst_buffer_new();
+    gst_buffer_add_parent_buffer_meta(*input, parent);
+    gst_buffer_unref(parent);
+    g_assert_cmpint(gst_app_src_push_buffer(GST_APP_SRC(source), *input), ==, GST_FLOW_OK);
+    GstSample* sample = gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 5 * GST_SECOND);
+    if (!sample) {
+      GstBus* bus = gst_element_get_bus(pipeline);
+      GstMessage* message = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR);
+      if (message) {
+        GError* error = nullptr;
+        gchar* debug = nullptr;
+        gst_message_parse_error(message, &error, &debug);
+        g_error("VA converter: %s (%s)", error->message, debug);
+      }
+      g_error("timed out pulling converted VA frame");
+    }
+    verify(sample, info, ten);
+    // Conversion released the input before publishing the HIP surface.
+    const auto reused = (*pool)->Acquire();
+    g_assert_true(reused.ok());
+    gst_buffer_unref(*reused);
+    if (!ten) {
+      retained = sample;
+      first = info;
+    } else {
+      gst_sample_unref(sample);
+      verify(retained, first, false);
+      gst_sample_unref(retained);
+    }
+  }
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(pipeline);
+  g_assert_cmpint(hipStreamDestroy(stream), ==, hipSuccess);
+  return 0;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+  gst_init(&argc, &argv);
+  g_assert_cmpint(argc, ==, 2);
+  GError* error = nullptr;
+  auto* plugin = gst_plugin_load_file(argv[1], &error);
+  g_assert_no_error(error);
+  g_assert_nonnull(plugin);
+  const int rc = hm::gpu::va_import_testing::UnderEachMode(run);
+  gst_object_unref(plugin);
+  return rc;
+}

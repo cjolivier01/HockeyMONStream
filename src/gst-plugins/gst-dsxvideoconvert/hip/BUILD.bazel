@@ -6,9 +6,12 @@ PARENT = "//src/gst-plugins/gst-dsxvideoconvert:"
 gst_cc_plugin(
     name = "gstdsxvideoconvert",
     portable = True,
-    srcs = [PARENT + "gstdsxvideoconvert.cpp", "DsxVideoConvertHip.cpp"],
+    srcs = [PARENT + "gstdsxvideoconvert.cpp", "DsxVideoConvertHip.cpp", "DecodeCaps.cpp"],
     hdrs = [PARENT + "gstdsxvideoconvert.h", PARENT + "dsxvideoconvert_backend.h"],
-    deps = ["//src/libs/common:gst_video_color_validation"],
+    deps = [
+        "//src/libs/common:gst_video_color_validation",
+        "//src/libs/gpu/vaapi:va_decode_conversion",
+    ],
     additional_linker_inputs = [PARENT + "exports.map"],
     copts = ["-fvisibility=hidden", "-Wall", "-Wextra", "-Werror"],
     linkopts = ["-Wl,--version-script=$(location " + PARENT + "exports.map)"],
@@ -35,6 +38,23 @@ cc_test(
         "//src/libs/common:decoded_frame_sequence_meta",
         "//src/libs/dsbase:deepstream",
         "//src/libs/gpu:runtime",
+        "@gstreamer",
+    ],
+)
+
+cc_test(
+    name = "decode_element_test",
+    size = "medium",
+    srcs = ["DecodeElementTest.cpp"],
+    args = ["$(location :libgstdsxvideoconvert.so)"],
+    data = [":libgstdsxvideoconvert.so"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        "//src/libs/common:decoded_frame_sequence_meta",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu/vaapi:va_import_test_modes",
+        "//src/libs/gpu/vaapi:va_output_pool",
         "@gstreamer",
     ],
 )
