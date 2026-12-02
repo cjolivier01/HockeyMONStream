@@ -58,14 +58,39 @@ struct Footprint {
   }
 };
 
-template <bool TenBit>
-__global__ void area(TransformImage source, TransformRect from, TransformImage target, TransformRect to) {
+struct SamplingPoint {
+  int x, y;
+  int width, height;
+};
+
+template <bool Oriented>
+__device__ SamplingPoint sample_point(int x, int y, int width, int height, TransformOrientation orientation) {
+  SamplingPoint p{x, y, width, height};
+  if constexpr (Oriented) {
+    if (orientation.transpose)
+      p = {y, x, height, width};
+    if (orientation.reverse_x)
+      p.x = p.width - 1 - p.x;
+    if (orientation.reverse_y)
+      p.y = p.height - 1 - p.y;
+  }
+  return p;
+}
+
+template <bool TenBit, bool Oriented>
+__global__ void area(
+    TransformImage source,
+    TransformRect from,
+    TransformImage target,
+    TransformRect to,
+    TransformOrientation orientation) {
   const unsigned x = blockIdx.x * blockDim.x + threadIdx.x;
   const unsigned y = blockIdx.y * blockDim.y + threadIdx.y;
   if (x >= to.width || y >= to.height)
     return;
-  const Footprint horizontal(x, from.width, to.width);
-  const Footprint vertical(y, from.height, to.height);
+  const auto p = sample_point<Oriented>(x, y, to.width, to.height, orientation);
+  const Footprint horizontal(p.x, from.width, p.width);
+  const Footprint vertical(p.y, from.height, p.height);
   const auto* base = static_cast<const unsigned char*>(source.data);
   uint64_t sums[4]{};
   constexpr unsigned bits = TenBit ? 10 : 8;
@@ -90,6 +115,7 @@ __global__ void area(TransformImage source, TransformRect from, TransformImage t
   reinterpret_cast<uint32_t*>(row)[to.left + x] = result;
 }
 
+template <bool Oriented>
 __global__ void resample(
     const unsigned char* source,
     uint32_t source_pitch,
@@ -104,14 +130,16 @@ __global__ void resample(
     int to_width,
     int to_height,
     bool bilinear,
-    bool ten_bit) {
+    bool ten_bit,
+    TransformOrientation orientation) {
   const int x = blockIdx.x * blockDim.x + threadIdx.x;
   const int y = blockIdx.y * blockDim.y + threadIdx.y;
   if (x >= to_width || y >= to_height)
     return;
   // Pixel centres: target (x + 0.5) maps to source (x + 0.5) * scale.
-  const float sx = (x + 0.5f) * from_width / to_width - 0.5f;
-  const float sy = (y + 0.5f) * from_height / to_height - 0.5f;
+  const auto p = sample_point<Oriented>(x, y, to_width, to_height, orientation);
+  const float sx = (p.x + 0.5f) * from_width / p.width - 0.5f;
+  const float sy = (p.y + 0.5f) * from_height / p.height - 0.5f;
   Pixel result;
   if (bilinear) {
     const int x0 = static_cast<int>(floorf(sx));
@@ -138,14 +166,14 @@ __global__ void resample(
       target + static_cast<size_t>(to_top + y) * target_pitch + static_cast<size_t>(to_left + x) * 4) =
       store(result, ten_bit);
 }
-} // namespace
-
-cudaError_t ResamplePacked4(
+template <bool Oriented>
+cudaError_t launch(
     const TransformImage& source,
     const TransformRect& from,
     const TransformImage& target,
     const TransformRect& to,
     TransformFilter filter,
+    TransformOrientation orientation,
     bool ten_bit,
     cudaStream_t stream) {
   if (!source.data || !target.data || from.width == 0 || from.height == 0 || to.width == 0 || to.height == 0 ||
@@ -160,12 +188,12 @@ cudaError_t ResamplePacked4(
   (void)cudaGetLastError();
   if (filter == TransformFilter::kArea) {
     if (ten_bit)
-      area<true><<<grid, block, 0, stream>>>(source, from, target, to);
+      area<true, Oriented><<<grid, block, 0, stream>>>(source, from, target, to, orientation);
     else
-      area<false><<<grid, block, 0, stream>>>(source, from, target, to);
+      area<false, Oriented><<<grid, block, 0, stream>>>(source, from, target, to, orientation);
     return cudaGetLastError();
   }
-  resample<<<grid, block, 0, stream>>>(
+  resample<Oriented><<<grid, block, 0, stream>>>(
       static_cast<const unsigned char*>(source.data),
       source.pitch,
       from.left,
@@ -179,8 +207,25 @@ cudaError_t ResamplePacked4(
       to.width,
       to.height,
       filter == TransformFilter::kBilinear,
-      ten_bit);
+      ten_bit,
+      orientation);
   return cudaGetLastError();
+}
+} // namespace
+
+cudaError_t ResamplePacked4(
+    const TransformImage& source,
+    const TransformRect& from,
+    const TransformImage& target,
+    const TransformRect& to,
+    TransformFilter filter,
+    TransformOrientation orientation,
+    bool ten_bit,
+    cudaStream_t stream) {
+  // The usual no-flip kernel has no orientation tests in its pixel loop.
+  if (orientation.transpose || orientation.reverse_x || orientation.reverse_y)
+    return launch<true>(source, from, target, to, filter, orientation, ten_bit, stream);
+  return launch<false>(source, from, target, to, filter, orientation, ten_bit, stream);
 }
 
 } // namespace hm::dsbase

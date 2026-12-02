@@ -3,13 +3,17 @@
 // NVIDIA publishes their declarations in nvbufsurftransform.h and not the
 // library. This is the part first-party code uses: one four-byte-per-pixel
 // surface scaled into another of the same format, with source and destination
-// rectangles, using nearest, bilinear or area sampling. Anything else returns Unsupported, so a
+// rectangles and orthogonal orientations, using nearest, bilinear or area
+// sampling. Anything else returns Unsupported, so a
 // caller that needs more fails loudly instead of getting something else.
 //
 // The work has completed when NvBufSurfTransform returns. Session parameters
 // belong to the calling thread; NvBufSurfTransformGetSessionParams is here so
 // that the behaviour suite can show that on both backends, and no product
 // code calls it.
+
+#include <cstring>
+#include <type_traits>
 
 #include "hstream/src/libs/dsbase/SurfaceTransform.h"
 #include "hstream/src/libs/gpu/Runtime.h"
@@ -57,6 +61,14 @@ bool PackedRowsFit(const NvBufSurfaceParams& surface) {
   const uint64_t last_row = static_cast<uint64_t>(surface.height - 1) * surface.pitch;
   return last_row + static_cast<uint64_t>(surface.width) * sizeof(uint32_t) <= surface.dataSize;
 }
+// A rotated output may overwrite a source pixel another thread (or a later
+// batch entry) has yet to read. Compare the storage described by each entry.
+// Subtraction also handles an address near the end of uintptr_t without wrap.
+bool Overlaps(const NvBufSurfaceParams& a, const NvBufSurfaceParams& b) {
+  const auto first = reinterpret_cast<uintptr_t>(a.dataPtr);
+  const auto second = reinterpret_cast<uintptr_t>(b.dataPtr);
+  return a.dataSize && b.dataSize && (first <= second ? second - first < a.dataSize : first - second < b.dataSize);
+}
 } // namespace
 
 extern "C" NvBufSurfTransform_Error NvBufSurfTransformSetSessionParams(NvBufSurfTransformConfigParams* config_params) {
@@ -98,8 +110,47 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
       NVBUFSURF_TRANSFORM_FILTER | NVBUFSURF_TRANSFORM_FLIP | NVBUFSURF_TRANSFORM_ALLOW_ODD_CROP;
   if (flags & ~kImplemented)
     return NvBufSurfTransformError_Unsupported;
-  if ((flags & NVBUFSURF_TRANSFORM_FLIP) && transform_params->transform_flip != NvBufSurfTransform_None)
-    return NvBufSurfTransformError_Unsupported;
+  hm::dsbase::TransformOrientation orientation{};
+  if (flags & NVBUFSURF_TRANSFORM_FLIP) {
+    // External C callers can supply any bit pattern in this enum field.
+    std::underlying_type_t<NvBufSurfTransform_Flip> code;
+    std::memcpy(&code, &transform_params->transform_flip, sizeof(code));
+    switch (code) {
+      case NvBufSurfTransform_None:
+        break;
+      case NvBufSurfTransform_Rotate90:
+        orientation = {true, true, false};
+        break;
+      case NvBufSurfTransform_Rotate180:
+        orientation = {false, true, true};
+        break;
+      case NvBufSurfTransform_Rotate270:
+        orientation = {true, false, true};
+        break;
+      case NvBufSurfTransform_FlipX:
+        orientation.reverse_x = true;
+        break;
+      case NvBufSurfTransform_FlipY:
+        orientation.reverse_y = true;
+        break;
+      case NvBufSurfTransform_Transpose:
+        orientation.transpose = true;
+        break;
+      case NvBufSurfTransform_InvTranspose:
+        orientation = {true, true, true};
+        break;
+      default:
+        return NvBufSurfTransformError_Unsupported;
+    }
+  }
+  if (orientation.transpose || orientation.reverse_x || orientation.reverse_y) {
+    for (uint32_t out = 0; out < src->numFilled; ++out) {
+      for (uint32_t in = 0; in < src->numFilled; ++in) {
+        if (Overlaps(src->surfaceList[in], dst->surfaceList[out]))
+          return NvBufSurfTransformError_Invalid_Params;
+      }
+    }
+  }
   hm::dsbase::TransformFilter filter = hm::dsbase::TransformFilter::kNearest;
   if (flags & NVBUFSURF_TRANSFORM_FILTER) {
     switch (transform_params->transform_filter) {
@@ -158,6 +209,7 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
             {out.dataPtr, out.pitch, out.width, out.height},
             to,
             filter,
+            orientation,
             depth == Depth::kTen,
             session.cuda_stream) != cudaSuccess)
       result = NvBufSurfTransformError_Execution_Error;
