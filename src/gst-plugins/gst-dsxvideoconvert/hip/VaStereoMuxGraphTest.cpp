@@ -4,13 +4,12 @@
 
 #include <future>
 
-#include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
 #include "hstream/src/libs/dsbase/PoolCounters.h"
 #include "hstream/src/libs/gpu/vaapi/VaCameraTestFile.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
-#include "hstream/src/libs/gpu/vaapi/VaStereoSourcePump.h"
 #include "hstream/src/libs/media/TestMp4.h"
+#include "hstream/src/libs/program/VaStereoSourceBin.h"
 
 namespace {
 using hm::media::test::Check;
@@ -33,6 +32,7 @@ GQuark Uri(const std::filesystem::path& file) {
 struct Generation {
   const std::array<GQuark, 3> chapters;
   const unsigned start;
+  const NvBufSurfaceColorFormat packed_format;
   unsigned pairs = 0;
   std::array<void*, 2> storage{};
   GstPad* left;
@@ -92,6 +92,7 @@ struct Generation {
       const auto& image = surface->surfaceList[frame->batch_id];
       g_assert_cmpuint(image.width, ==, id == 0 ? 384 : 256);
       g_assert_cmpuint(image.height, ==, id == 0 ? 192 : 128);
+      g_assert_cmpint(image.colorFormat, ==, self.packed_format);
       g_assert_nonnull(image.dataPtr);
       if (!self.storage[id])
         self.storage[id] = image.dataPtr;
@@ -114,27 +115,32 @@ struct Generation {
   }
 };
 
-void RunGeneration(hm::gpu::VaStereoVideo& reader, const std::array<GQuark, 3>& chapters, unsigned start) {
-  GError* error{};
-  auto* graph = gst_parse_launch(
-      "appsrc name=left ! dsxvideoconvert output-buffers=1 ! mux.sink_0 "
-      "appsrc name=right ! dsxvideoconvert output-buffers=1 ! mux.sink_1 "
-      "hstreamlosslessmux name=mux batch-size=2 sync-inputs=false ! fakesink sync=false enable-last-sample=false",
-      &error);
-  g_assert_no_error(error);
-  auto* mux = gst_bin_get_by_name(GST_BIN(graph), "mux");
-  std::array<GstElement*, 2> sources{
-      gst_bin_get_by_name(GST_BIN(graph), "left"), gst_bin_get_by_name(GST_BIN(graph), "right")};
+void RunGeneration(
+    hm::gpu::VaStereoVideo& reader,
+    const std::array<GQuark, 3>& chapters,
+    unsigned start,
+    GstVideoFormat decoded_format) {
+  const hm::program::VaStereoSourceConfig config{{{{{}, 384, 192}, {{}, 256, 128}}}, 0, 1, 1};
+  auto source = Take(hm::program::VaStereoSourceBin::Create(config));
+  auto* graph = gst_pipeline_new(nullptr);
+  auto* sink = gst_element_factory_make("fakesink", nullptr);
+  g_object_set(sink, "sync", FALSE, "enable-last-sample", FALSE, nullptr);
+  gst_bin_add_many(GST_BIN(graph), source->element(), sink, nullptr);
+  g_assert_true(gst_element_link(source->element(), sink));
+  auto* mux = gst_bin_get_by_name(GST_BIN(source->element()), "mux");
   auto* left = gst_element_get_static_pad(mux, "sink_0");
   auto* right = gst_element_get_static_pad(mux, "sink_1");
   auto* batch = gst_element_get_static_pad(mux, "src");
-  Generation observed{chapters, start, 0, {}, left};
+  Generation observed{
+      chapters,
+      start,
+      decoded_format == GST_VIDEO_FORMAT_NV12 ? NVBUF_COLOR_FORMAT_RGBA : NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709,
+      0,
+      {},
+      left};
   gst_pad_add_probe(left, GST_PAD_PROBE_TYPE_BUFFER, Generation::FirstLeft, &observed, nullptr);
   gst_pad_add_probe(right, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, Generation::RightEvent, &observed, nullptr);
   gst_pad_add_probe(batch, GST_PAD_PROBE_TYPE_BUFFER, Generation::Batch, &observed, nullptr);
-  std::array<hm::gpu::VaCameraSourceInput, 2> inputs{
-      hm::gpu::VaCameraSourceInput(0, {}, 384, 192), hm::gpu::VaCameraSourceInput(1, {}, 256, 128)};
-  auto pump = Take(hm::gpu::VaStereoSourcePump::Create(sources, left, std::move(inputs), 1));
   auto status = reader.Seek(start * kFrame);
   Check(status.ok(), status.ToString());
   auto* bus = gst_element_get_bus(graph);
@@ -143,12 +149,12 @@ void RunGeneration(hm::gpu::VaStereoVideo& reader, const std::array<GQuark, 3>& 
     auto* message =
         gst_bus_timed_pop_filtered(bus, 10 * GST_SECOND, GstMessageType(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
     if (!message || GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR)
-      pump->Interrupt();
+      source->pump().Interrupt();
     return message;
   });
   unsigned issued = 0;
   while (true) {
-    const auto next = pump->PushNext(reader);
+    const auto next = source->pump().PushNext(reader);
     if (!next.ok()) {
       status = next.status();
       break;
@@ -169,21 +175,20 @@ void RunGeneration(hm::gpu::VaStereoVideo& reader, const std::array<GQuark, 3>& 
   g_assert_cmpuint(observed.pairs, ==, 8 - start);
   g_assert_cmpuint(issued, ==, observed.pairs);
   gst_element_set_state(graph, GST_STATE_NULL);
-  pump.reset();
+  source.reset();
   gst_message_unref(message);
   for (GstObject* object :
-       {GST_OBJECT(bus),
-        GST_OBJECT(batch),
-        GST_OBJECT(left),
-        GST_OBJECT(right),
-        GST_OBJECT(mux),
-        GST_OBJECT(sources[0]),
-        GST_OBJECT(sources[1]),
-        GST_OBJECT(graph)})
+       {GST_OBJECT(bus), GST_OBJECT(batch), GST_OBJECT(left), GST_OBJECT(right), GST_OBJECT(mux), GST_OBJECT(graph)})
     gst_object_unref(object);
 }
 
 int Run() {
+  hm::program::VaStereoSourceConfig invalid{{{{{}, 384, 192}, {{}, 256, 128}}}, 0, 1, 1};
+  invalid.cameras[1].display_width = 0;
+  g_assert_true(absl::IsInvalidArgument(hm::program::VaStereoSourceBin::Create(invalid).status()));
+  invalid.cameras[1].display_width = 256;
+  invalid.converter_buffers = 0;
+  g_assert_true(absl::IsInvalidArgument(hm::program::VaStereoSourceBin::Create(invalid).status()));
   hm::media::test::Directory dir;
   const auto a = dir.path / "left 1.mp4", b = dir.path / "left 2.mp4", c = dir.path / "right.mp4";
   hm::gpu::test::WriteMain10Camera(a, 384, 192, 25, 3, 96);
@@ -191,7 +196,7 @@ int Run() {
   hm::gpu::test::WriteMain10Camera(c, 256, 128, 50, 16, 120);
   char pci[32]{};
   g_assert_cmpint(hipDeviceGetPCIBusId(pci, sizeof(pci), 0), ==, hipSuccess);
-  const hm::gpu::VaVideoReaderConfig config{
+  hm::gpu::VaVideoReaderConfig config{
       hm::gpu::VaVideoCodec::kHevc,
       GST_VIDEO_FORMAT_P010_10LE,
       std::string("/dev/dri/by-path/pci-") + pci + "-render",
@@ -199,15 +204,18 @@ int Run() {
       5 * GST_SECOND,
       GST_MSECOND,
       8};
-  auto reader = Take(hm::gpu::VaStereoVideo::Create({{config, config}, {{{a, b}, {c}}}, {0, 0}}, {}));
   const std::array<GQuark, 3> chapters{Uri(a), Uri(b), Uri(c)};
-  for (unsigned start : {0u, 3u, 1u}) {
-    const auto live = hm_dsbase_live_surfaces(), copies = hm_dsbase_descriptor_copies(),
-               discarded = hm_dsbase_pool_discards();
-    RunGeneration(*reader, chapters, start);
-    g_assert_cmpuint(hm_dsbase_live_surfaces(), ==, live);
-    g_assert_cmpuint(hm_dsbase_descriptor_copies(), ==, copies);
-    g_assert_cmpuint(hm_dsbase_pool_discards(), ==, discarded);
+  for (auto format : {GST_VIDEO_FORMAT_P010_10LE, GST_VIDEO_FORMAT_NV12}) {
+    config.format = format;
+    auto reader = Take(hm::gpu::VaStereoVideo::Create({{config, config}, {{{a, b}, {c}}}, {0, 0}}, {}));
+    for (unsigned start : {0u, 3u, 1u}) {
+      const auto live = hm_dsbase_live_surfaces(), copies = hm_dsbase_descriptor_copies(),
+                 discarded = hm_dsbase_pool_discards();
+      RunGeneration(*reader, chapters, start, format);
+      g_assert_cmpuint(hm_dsbase_live_surfaces(), ==, live);
+      g_assert_cmpuint(hm_dsbase_descriptor_copies(), ==, copies);
+      g_assert_cmpuint(hm_dsbase_pool_discards(), ==, discarded);
+    }
   }
   return 0;
 }
@@ -220,7 +228,6 @@ int main(int argc, char** argv) {
   auto* plugin = gst_plugin_load_file(argv[1], &error);
   g_assert_no_error(error);
   g_assert_nonnull(plugin);
-  g_assert_true(register_hstream_lossless_nvstreammux());
   try {
     const int result = hm::gpu::va_import_testing::UnderEachMode(Run);
     gst_object_unref(plugin);
