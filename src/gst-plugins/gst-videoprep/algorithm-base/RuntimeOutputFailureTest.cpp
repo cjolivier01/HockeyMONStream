@@ -208,11 +208,11 @@ int main(int argc, char** argv) {
   ok &= expect_cancellable_pool_wait();
   int devices = 0;
   if (cudaGetDeviceCount(&devices) != cudaSuccess || devices == 0) {
-    std::cout << "SKIP: the actual output-worker regression requires CUDA device initialization\n";
+    std::cout << "SKIP: the actual output-worker regression requires GPU device initialization\n";
     return ok ? 0 : 1;
   }
   cudaStream_t stream = nullptr;
-  if (!expect(cudaStreamCreate(&stream) == cudaSuccess, "cannot initialize the worker's CUDA stream"))
+  if (!expect(cudaStreamCreate(&stream) == cudaSuccess, "cannot initialize the worker's GPU stream"))
     return 1;
   GstElement* pipeline = gst_pipeline_new("runtime-output-failure-test");
   GstElement* element = gst_element_factory_make("identity", "runtime-sized-algorithm");

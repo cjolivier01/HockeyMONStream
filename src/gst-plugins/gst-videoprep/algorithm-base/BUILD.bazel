@@ -1,6 +1,6 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
-load("//bazel:backend.bzl", "NVIDIA_ONLY")
+load("//bazel:backend.bzl", "AMD_ONLY", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-videoprep/algorithm-base"
 
@@ -97,6 +97,35 @@ cc_library (
   ]),
 )
 
+# The shared output worker has no dependency on the cropper's NPP helpers.
+alias(
+    name = "algorithm_worker",
+    actual = select({
+        "//:use_hip": ":algorithm_worker_hip",
+        "//conditions:default": ":algorithm-base",
+    }),
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "algorithm_worker_hip",
+    tags = ["amd-only"],
+    srcs = ["CustomAlgorithmBase.cpp", "gst_utils.cpp"],
+    hdrs = ["CustomAlgorithmBase.h", "CudaStreamCompletionFence.h", "VideoPrepPriv.h", "gst_utils.h"],
+    include_prefix = INCLUDE_PREFIX,
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":custom_library_api",
+        ":fatal-output-error",
+        ":output-buffer-pool",
+        ":runtime-output-caps",
+        "//src/libs/common:application_payload",
+        "//src/libs/common:render_set",
+        "//src/libs/common:surface",
+        "@com_google_absl//absl/strings:cord",
+    ],
+)
+
 cc_library(
     name = "output-buffer-pool",
     srcs = ["OutputBufferPool.cpp"],
@@ -136,16 +165,17 @@ cc_test(
 
 cc_test(
     name = "runtime_output_failure_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["RuntimeOutputFailureTest.cpp"],
-    linkopts = ["-lnvdsbufferpool"],
-    deps = cuda_dependencies("runtime_output_failure_test", [
-        ":algorithm-base",
-        "//toolchains/jetson:cuda_runtime",
-        "@com_google_absl//absl/status",
-        "@gstreamer",
-        "@local_cuda//:nppc",
-        "@local_cuda//:nppig",
-    ], testonly = True),
+    linkopts = select({"//:use_hip": [], "//conditions:default": ["-lnvdsbufferpool"]}),
+    deps = select({
+        "//:use_hip": [":algorithm_worker"],
+        "//conditions:default": cuda_dependencies("runtime_output_failure_test", [
+            ":algorithm-base",
+            "//toolchains/jetson:cuda_runtime",
+            "@com_google_absl//absl/status",
+            "@gstreamer",
+            "@local_cuda//:nppc",
+            "@local_cuda//:nppig",
+        ], testonly = True),
+    }),
 )

@@ -688,6 +688,10 @@ The videoprep custom algorithm interface, base and factory also build on AMD.
 The same factory opens a test algorithm DSO on each backend. Its negotiated
 RGBA pool allocates a native GPU buffer, and the test calls the algorithm's
 buffer and event handlers before releasing the pool and unloading the module.
+The asynchronous videoprep output worker also builds on AMD. It uses the same
+runtime-size decisions, output-pool wait, flush generation and shutdown code.
+The regression starts a real worker on the selected GPU and checks deferred
+and fatal sizing, EOS restart, returned buffers and cancelled pool waits.
 The production videoprep shell and built-in algorithms still require NVIDIA.
 
 Plugins are written against DeepStream's batched surface, `NvBufSurface`, and

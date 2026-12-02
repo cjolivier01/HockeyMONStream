@@ -1,7 +1,6 @@
 #pragma once
 
-#include <cuda.h>
-#include <cuda_runtime.h>
+#include "VideoPrepPriv.h"
 #include <gstreamer-1.0/gst/gstpad.h>
 #include <string.h>
 #include <atomic>
@@ -12,7 +11,6 @@
 #include <queue>
 #include <stdexcept>
 #include <thread>
-#include "VideoPrepPriv.h"
 #include "gst-nvevent.h"
 #include "gstnvdsmeta.h"
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/RuntimeOutputCaps.h"

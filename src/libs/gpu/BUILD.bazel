@@ -82,6 +82,7 @@ test_suite(
         "//src/libs/highlights:texture_blend_test",
         "//src/libs/scoreboard:scoreboard_alpha_kernel_test",
         "//src/gst-plugins/gst-videoprep/algorithm-base:custom_library_factory_test",
+        "//src/gst-plugins/gst-videoprep/algorithm-base:runtime_output_failure_test",
         "//src/gst-plugins/gst-videoprep/stitcher:high_bit_stitch_kernel_test",
         "//src/gst-plugins/gst-videoprep/playcropper:play_cropper_kernel_test",
         "//src/libs/player_analytics/runtime:pose_gpu_test",
