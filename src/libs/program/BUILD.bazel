@@ -533,3 +533,13 @@ cc_library(
         "//src/libs/gpu/vaapi:va_stereo_source_pump",
     ],
 )
+
+cc_library(
+    name = "va_stereo_graph_source",
+    srcs = ["VaStereoGraphSource.cpp"],
+    hdrs = ["VaStereoGraphSource.h"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    include_prefix = "hstream/src/libs/program",
+    deps = [":va_stereo_source_bin", "//src/libs/common:paced_playback"],
+)

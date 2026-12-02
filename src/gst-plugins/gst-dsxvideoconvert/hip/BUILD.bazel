@@ -81,7 +81,7 @@ cc_test(
         "//src/libs/dsbase:deepstream",
         "//src/libs/gpu/vaapi:va_camera_test_file",
         "//src/libs/gpu/vaapi:va_import_test_modes",
-        "//src/libs/program:va_stereo_source_bin",
+        "//src/libs/program:va_stereo_graph_source",
         "//src/libs/media:test_mp4",
     ],
 )
