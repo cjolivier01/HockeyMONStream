@@ -86,8 +86,25 @@ build --@rules_cuda//cuda:archs=sm_86;sm_89;sm_120;compute_75
 build:blackwell --@rules_cuda//cuda:archs=sm_86;sm_89;sm_120;compute_75
 
 # Debian artifacts use the same native/JIT policy with a pinned toolkit.
+# Bazel's auto-configured Linux toolchain forces --no-as-needed before every
+# link.  That retains every transitive shared library in DT_NEEDED, even where
+# the final ELF uses none of its symbols.  Debian's GCC toolchain defaults to
+# --as-needed; keep that default for the desktop package builds so their
+# dependency metadata reflects the actual ELF imports.  Restore the remaining
+# default-link-flags behavior explicitly, including the optimized-link
+# section garbage collection package builds normally receive.
+build:deb_ubuntu24 --features=-default_link_flags
+build:deb_ubuntu24 --linkopt=-Wl,-z,relro,-z,now
+build:deb_ubuntu24 --linkopt=-B/usr/bin
+build:deb_ubuntu24 --linkopt=-pass-exit-codes
+build:deb_ubuntu24 --linkopt=-Wl,--gc-sections
 build:deb_ubuntu24 --repo_env=CUDA_PATH=/usr/local/cuda-13.2
 build:deb_ubuntu24 --@rules_cuda//cuda:archs=sm_86;sm_89;sm_120;compute_75
+build:deb_ubuntu26 --features=-default_link_flags
+build:deb_ubuntu26 --linkopt=-Wl,-z,relro,-z,now
+build:deb_ubuntu26 --linkopt=-B/usr/bin
+build:deb_ubuntu26 --linkopt=-pass-exit-codes
+build:deb_ubuntu26 --linkopt=-Wl,--gc-sections
 build:deb_ubuntu26 --repo_env=CUDA_PATH=/usr/local/cuda-13.2
 build:deb_ubuntu26 --@rules_cuda//cuda:archs=sm_86;sm_89;sm_120;compute_75
 
@@ -114,7 +131,6 @@ build:jetson --copt=-DIS_TEGRA=1
 build:jetson --copt=-DABSL_NO_XPACLRI
 build:jetson --copt=-mbranch-protection=none
 build:jetson --linkopt=-l:libstdc++.so.6
-build:jetson --linkopt=-l:libsystemd.so.0
 build:jetson --linkopt=-lm
 build:jetson --repo_env=OPENCV_ROOT=/opt/jetson-sysroot/usr
 build:jetson --repo_env=CUDA_PATH=/opt/jetson-sysroot/usr/local/cuda

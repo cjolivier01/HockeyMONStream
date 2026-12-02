@@ -69,6 +69,11 @@ cc_toolchain_config(
     "-fPIC",
   ],
   link_flags = [
+    # Keep only libraries that satisfy symbols in the final ELF.  This is the
+    # cross-toolchain equivalent of Debian GCC's default and prevents each
+    # package executable/plugin from inheriting all DeepStream transitive
+    # dependencies in DT_NEEDED.
+    "-Wl,--as-needed",
     "--sysroot=" + JETSON_SYSROOT,
     "-no-canonical-prefixes",
     "-L" + JETSON_SYSROOT + "/usr/lib/gcc/aarch64-linux-gnu/13",
