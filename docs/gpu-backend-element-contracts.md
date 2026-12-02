@@ -1080,7 +1080,8 @@ on AMD, and includes the SDK's packed-byte bilinear boundary behavior.
 The decoder mode derives a single packed format and geometry from negotiated
 VA input. A real two-input mux test establishes camera zero in 8-bit, then
 adds a differently sized 10-bit camera and inspects both batch entries.
-Another case holds the old output through a resolution and depth change.
+Another case holds the old output through a resolution and depth change and
+checks that each frame retains its own negotiated RGB color metadata.
 
 The branch handoff sink passes the original buffer to one reader from
 `render`. Its test runs a pool of one through pause/resume, flush, EOS and

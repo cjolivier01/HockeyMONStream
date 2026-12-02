@@ -7,6 +7,7 @@
 
 #include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
+#include "hstream/src/libs/common/PackedFrameColor.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #include "nvbufsurface.h"
@@ -53,6 +54,9 @@ void verify(GstSample* sample, const GstVideoInfo& source, bool ten) {
   g_assert_cmpint(result.colorimetry.range, ==, GST_VIDEO_COLOR_RANGE_0_255);
   g_assert_false(gst_structure_has_field(gst_caps_get_structure(caps, 0), "chroma-site"));
   auto* buffer = gst_sample_get_buffer(sample);
+  const auto color = hm::packed_frame_color(buffer);
+  g_assert_true(color.has_value());
+  g_assert_true(gst_video_colorimetry_is_equal(&*color, &result.colorimetry));
   g_assert_null(gst_buffer_get_parent_buffer_meta(buffer));
   auto sequence = hm::decoded_frame_sequence(buffer);
   g_assert_true(sequence.has_value());

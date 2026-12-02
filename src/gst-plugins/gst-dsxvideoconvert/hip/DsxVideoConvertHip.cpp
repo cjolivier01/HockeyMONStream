@@ -4,6 +4,7 @@
 #include <new>
 
 #include "hstream/src/libs/common/GstVideoColorValidation.h"
+#include "hstream/src/libs/common/PackedFrameColor.h"
 
 namespace {
 bool fail(gchar** message, const char* detail) {
@@ -159,7 +160,11 @@ bool DsxVideoConvertBackend::transform(
     if (!out || source_crop.enabled() || destination_crop.enabled() || hipSetDevice(gpu_id_) != hipSuccess)
       return fail(error_message, "invalid VA decode crop, output or device");
     const auto status = decode_->Convert(input, *out, stream_);
-    return status.ok() || fail(error_message, status.ToString().c_str());
+    if (!status.ok())
+      return fail(error_message, status.ToString().c_str());
+    if (!hm::set_packed_frame_color(output, decode_->rgb_colorimetry()))
+      return fail(error_message, "cannot attach negotiated colorimetry to the decoded frame");
+    return true;
   }
   Descriptor input_map(input, GST_MAP_READ);
   auto* in = input_map.get();
