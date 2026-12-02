@@ -253,6 +253,37 @@ the medians were 59.076 source frames/s continuously and 46.795 with seeks.
 Both used 3,154 MiB peak above idle. The full Program reference above adds
 the stitcher, detector, tracker, cropper, audio and encoder.
 
+The same driver accepts an optional final argument with the portable `hmstitcher`
+plugin. It uses both packed cameras, the frozen Laplacian calibration, fused
+RGB10A2 input conversion, compact workspaces and one RGBA output buffer.
+The progress record then counts stitched panoramas. The sink verifies the
+12,348×3,258 device allocation, retained address, saved Hugin generation and
+the frame clock and both physical frame identities on every panorama. Both source changes also
+check that only the retained stitcher output surface remains.
+
+Use a private copy of the game's `_hockeymon` calibration and the two
+chapters in that copy's recording root. Verify their hashes and pass the
+extra plugin argument to the same measurement command for both modes.
+
+```sh
+bazelisk build --config=opt --config=rocm //src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so
+stitcher="$bin/src/gst-plugins/gst-videoprep/libgsthstreamvideoprep.so"
+grep -E '  (_hockeymon/|GX01010[67]\.MP4$)' scripts/reference_run_inputs.sha256 > "$out/stitched-inputs.sha256"
+(cd "$game" && sha256sum -c "$out/stitched-inputs.sha256")
+for mode in continuous seek; do
+  scripts/reference_run.py measure --runs 3 --source-fps 59.94005994 \
+    --sample-seconds 0.01 --vram-file "$vram" --env G_DEBUG=fatal-criticals \
+    --output "$out/stitched-$mode.json" --log-prefix "$out/stitched-$mode-" \
+    -- "$va/run" "$app" "$converter" "$game" "$mode" "$stitcher"
+done
+```
+
+On the same 8 GiB RX 9060 XT, the three continuous runs delivered a median
+30.425 stitched frames/s. The three seek runs delivered 26.945 frames/s.
+Both medians used 4,484 MiB above idle. One continuous run peaked at 4,735 MiB
+above idle. These runs cover the stitch output through the headless sink;
+inference, tracking, cropping, audio and encoding use the full Program gate.
+
 ## Limits
 
 - Whoever does not hold the recording and its calibration cannot run this.

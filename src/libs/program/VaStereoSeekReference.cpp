@@ -1,4 +1,4 @@
-// Source-only 8K workload from docs/reference-run.md. reference_run.py samples
+// Source and stitched 8K workloads from docs/reference-run.md. reference_run.py samples
 // VRAM outside this process. Progress counts actual downstream stereo batches.
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
@@ -13,10 +13,12 @@
 #include <string_view>
 
 #include "absl/cleanup/cleanup.h"
-#include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
+#include "hstream/src/libs/common/StitchingFramePairMeta.h"
 #include "hstream/src/libs/dsbase/PoolCounters.h"
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 
 namespace {
 constexpr unsigned kPairs = 120, kWidth = 7680, kHeight = 4320;
@@ -59,17 +61,85 @@ struct Progress {
   std::array<GstClockTime, 2> first_physical{};
   std::mutex mutex;
   std::condition_variable changed;
-  unsigned delivered = 0, generation_start = 0;
+  unsigned received = 0, delivered = 0, generation_start = 0;
   unsigned target_seconds = 60;
   unsigned long baseline_surfaces = hm_dsbase_live_surfaces();
   VaStereoGraphSource* source = nullptr;
   bool failed = false;
 
+  std::string hugin_generation;
+  void* output_allocation = nullptr;
+
+  void Report() {
+    ++delivered;
+    if (delivered == 1 || delivered % 30 == 0)
+      std::cout << "HSTREAM_PROGRESS processed_ns=" << gst_util_uint64_scale(delivered, GST_SECOND * kRateD, kRateN)
+                << std::endl;
+    changed.notify_one();
+  }
+
+  static GstPadProbeReturn Panorama(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    auto& self = *static_cast<Progress*>(data);
+    std::lock_guard lock(self.mutex);
+    auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    const auto* batch = gst_buffer_get_nvds_batch_meta(buffer);
+    g_assert_nonnull(batch);
+    g_assert_cmpuint(batch->num_frames_in_batch, ==, 1);
+    const auto* frame = static_cast<const NvDsFrameMeta*>(batch->frame_meta_list->data);
+    g_assert_cmpuint(frame->source_id, ==, 0);
+    g_assert_cmpuint(frame->batch_id, ==, 0);
+    const auto pair = hm::stitching_frame_pair(frame);
+    g_assert_true(pair.has_value());
+    const auto index = self.delivered - self.generation_start;
+    const auto elapsed = gst_util_uint64_scale(index, GST_SECOND * kRateD, kRateN);
+    g_assert_cmpuint(frame->frame_num, ==, index);
+    g_assert_cmpuint(pair->timeline_pts, ==, frame->buf_pts);
+    // Before demux the batch's outer GstBuffer may have no PTS. The frame owns its clock.
+    const auto pts = frame->buf_pts;
+    g_assert_cmpuint(
+        pts > elapsed ? pts - elapsed : elapsed - pts, <=, gst_util_uint64_scale_ceil(1, GST_SECOND, kRateN));
+    for (const auto* camera : {&pair->left, &pair->right}) {
+      g_assert_cmpuint(camera->source_id, ==, camera == &pair->left ? 0 : 1);
+      g_assert_cmpuint(camera->source_uri, ==, self.chapters[camera->source_id]);
+      g_assert_cmpuint(camera->sequence, ==, index);
+      const auto expected = self.first_physical[camera->source_id] + elapsed;
+      const auto delta = camera->source_pts > expected ? camera->source_pts - expected : expected - camera->source_pts;
+      g_assert_cmpuint(delta, <=, gst_util_uint64_scale_ceil(1, GST_SECOND, kRateN));
+    }
+    const auto* generation = hm::stitching::find_stitched_output_generation_meta(frame);
+    g_assert_nonnull(generation);
+    g_assert_cmpstr(generation->hugin_generation().c_str(), ==, self.hugin_generation.c_str());
+    g_assert_false(generation->generation().empty());
+    GstMapInfo descriptor = GST_MAP_INFO_INIT;
+    g_assert_true(gst_buffer_map(buffer, &descriptor, GST_MAP_READ));
+    g_assert_cmpuint(descriptor.size, ==, sizeof(NvBufSurface));
+    const auto* surface = reinterpret_cast<const NvBufSurface*>(descriptor.data);
+    g_assert_nonnull(surface->surfaceList);
+    g_assert_cmpint(surface->memType, ==, NVBUF_MEM_CUDA_DEVICE);
+    g_assert_cmpuint(surface->numFilled, ==, 1);
+    g_assert_cmpuint(surface->batchSize, >=, surface->numFilled);
+    g_assert_cmpuint(frame->batch_id, <, surface->numFilled);
+    const auto& packed = surface->surfaceList[frame->batch_id];
+    g_assert_cmpint(packed.colorFormat, ==, NVBUF_COLOR_FORMAT_RGBA);
+    g_assert_cmpint(packed.layout, ==, NVBUF_LAYOUT_PITCH);
+    g_assert_cmpuint(packed.width, ==, 12348);
+    g_assert_cmpuint(packed.height, ==, 3258);
+    g_assert_cmpuint(packed.pitch, >=, packed.width * 4);
+    g_assert_nonnull(packed.dataPtr);
+    if (!self.output_allocation)
+      self.output_allocation = packed.dataPtr;
+    g_assert_true(self.output_allocation == packed.dataPtr);
+    gst_buffer_unmap(buffer, &descriptor);
+    self.Report();
+    return GST_PAD_PROBE_OK;
+  }
+
   static GstPadProbeReturn Observe(GstPad*, GstPadProbeInfo* info, gpointer data) {
     auto& self = *static_cast<Progress*>(data);
     if (!(GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_BUFFER)) {
       if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_FLUSH_STOP)
-        g_assert_cmpuint(hm_dsbase_live_surfaces(), ==, self.baseline_surfaces);
+        g_assert_cmpuint(
+            hm_dsbase_live_surfaces(), ==, self.baseline_surfaces + (self.hugin_generation.empty() ? 0 : 1));
       return GST_PAD_PROBE_OK;
     }
     std::lock_guard lock(self.mutex);
@@ -77,7 +147,7 @@ struct Progress {
     const auto* batch = gst_buffer_get_nvds_batch_meta(buffer);
     g_assert_nonnull(batch);
     g_assert_cmpuint(batch->num_frames_in_batch, ==, 2);
-    const auto index = self.delivered - self.generation_start;
+    const auto index = self.received++ - self.generation_start;
     if (index == 0)
       CheckPackedEntries(buffer, *batch);
     std::array<bool, 2> seen{};
@@ -115,11 +185,8 @@ struct Progress {
       }
     }
     g_assert_true(seen[0] && seen[1]);
-    ++self.delivered;
-    if (self.delivered == 1 || self.delivered % 30 == 0)
-      std::cout << "HSTREAM_PROGRESS processed_ns="
-                << gst_util_uint64_scale(self.delivered, GST_SECOND * kRateD, kRateN) << std::endl;
-    self.changed.notify_one();
+    if (self.hugin_generation.empty())
+      self.Report();
     return GST_PAD_PROBE_OK;
   }
 
@@ -142,7 +209,7 @@ struct Progress {
   }
 };
 
-int Run(const std::filesystem::path& game, bool seek) {
+int Run(const std::filesystem::path& game, bool seek, bool stitch) {
   const auto mode = hm::gpu::SetVaImportMode(hm::gpu::VaImportMode::kKept);
   if (!mode.ok()) {
     std::cerr << mode << '\n';
@@ -170,10 +237,45 @@ int Run(const std::filesystem::path& game, bool seek) {
   auto* sink = gst_element_factory_make("fakesink", nullptr);
   g_object_set(sink, "sync", FALSE, "enable-last-sample", FALSE, nullptr);
   g_assert_true(gst_bin_add(GST_BIN(graph), sink));
-  auto* pad = gst_element_get_static_pad(sink, "sink");
-  auto free_pad = absl::MakeCleanup([&] { gst_object_unref(pad); });
   auto observer = std::make_shared<Progress>();
   auto& progress = *observer;
+  auto* entry = sink;
+  if (stitch) {
+    auto calibration = hm::stitching::lock_stitching_artifacts_for_load(game.string(), 0);
+    if (!calibration.ok() || !calibration->artifact_lock || calibration->generation_id.empty()) {
+      std::cerr << "Could not load the reference game's saved calibration: " << calibration.status() << '\n';
+      return 1;
+    }
+    progress.hugin_generation = calibration->generation_id;
+    entry = gst_element_factory_make("hmstitcher", nullptr);
+    g_assert_nonnull(entry);
+    g_object_set(
+        entry,
+        "plugin-type",
+        "hmstitcher",
+        "config-file",
+        game.c_str(),
+        "num-output-buffers",
+        1u,
+        "output-pool-extra-buffers",
+        0u,
+        "plugin-private-config",
+        "one-pass-mode=0;emit-frame-pair-meta=1;blend-mode=laplacian;compact-workspace=1;"
+        "fused-rgb10-remap=1;high-bit-depth=1",
+        nullptr);
+    g_assert_true(gst_bin_add(GST_BIN(graph), entry));
+    g_assert_true(gst_element_link(entry, sink));
+  }
+  auto* output = gst_element_get_static_pad(sink, "sink");
+  auto free_output = absl::MakeCleanup([&] { gst_object_unref(output); });
+  const auto panorama =
+      stitch ? gst_pad_add_probe(output, GST_PAD_PROBE_TYPE_BUFFER, Progress::Panorama, &progress, nullptr) : 0;
+  auto remove_panorama = absl::MakeCleanup([&] {
+    if (panorama)
+      gst_pad_remove_probe(output, panorama);
+  });
+  auto* pad = gst_element_get_static_pad(entry, "sink");
+  auto free_pad = absl::MakeCleanup([&] { gst_object_unref(pad); });
   for (size_t camera = 0; camera < chapters.size(); ++camera) {
     gchar* uri = gst_filename_to_uri(chapters[camera].c_str(), nullptr);
     g_assert_nonnull(uri);
@@ -241,6 +343,13 @@ int Run(const std::filesystem::path& game, bool seek) {
     g_assert_false(progress.failed);
   }
   std::move(stop).Invoke();
+  std::move(remove_probe).Invoke();
+  std::move(remove_panorama).Invoke();
+  std::move(free_pad).Invoke();
+  std::move(free_output).Invoke();
+  // The retained stitcher keeps its single output slot through NULL for
+  // post-stop inspection. Release the actual element before counting leaks.
+  std::move(free_graph).Invoke();
   g_assert_cmpuint(hm_dsbase_live_surfaces(), ==, progress.baseline_surfaces);
   g_assert_cmpuint(hm_dsbase_descriptor_copies(), ==, copies);
   return 0;
@@ -249,15 +358,23 @@ int Run(const std::filesystem::path& game, bool seek) {
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
-  if (argc != 4 || (std::string_view(argv[3]) != "continuous" && std::string_view(argv[3]) != "seek")) {
-    std::cerr << "Usage: va_stereo_seek_reference CONVERTER_SO REFERENCE_GAME continuous|seek\n";
+  if ((argc != 4 && argc != 5) || (std::string_view(argv[3]) != "continuous" && std::string_view(argv[3]) != "seek")) {
+    std::cerr << "Usage: va_stereo_seek_reference CONVERTER_SO REFERENCE_GAME continuous|seek [STITCHER_SO]\n";
     return 2;
   }
   GError* error = nullptr;
   auto* plugin = gst_plugin_load_file(argv[1], &error);
   g_assert_no_error(error);
   g_assert_nonnull(plugin);
-  const int result = Run(argv[2], std::string_view(argv[3]) == "seek");
+  GstPlugin* stitcher = nullptr;
+  if (argc == 5) {
+    stitcher = gst_plugin_load_file(argv[4], &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(stitcher);
+  }
+  const int result = Run(argv[2], std::string_view(argv[3]) == "seek", stitcher != nullptr);
+  if (stitcher)
+    gst_object_unref(stitcher);
   gst_object_unref(plugin);
   return result;
 }
