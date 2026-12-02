@@ -209,7 +209,35 @@ struct Progress {
   }
 };
 
-int Run(const std::filesystem::path& game, bool seek, bool stitch) {
+using Factory = std::unique_ptr<GstElementFactory, decltype(&gst_object_unref)>;
+Factory LoadFactory(const char* path, const char* name) {
+  Factory factory(nullptr, gst_object_unref);
+  GError* error = nullptr;
+  GstPlugin* plugin = gst_plugin_load_file(path, &error);
+  if (!plugin) {
+    std::cerr << "Cannot load " << path << ": " << (error ? error->message : "unknown error") << '\n';
+    g_clear_error(&error);
+    return factory;
+  }
+  factory.reset(gst_element_factory_find(name));
+  GstPlugin* owner = factory ? gst_plugin_feature_get_plugin(GST_PLUGIN_FEATURE(factory.get())) : nullptr;
+  // A registry may already contain another element with the requested name.
+  std::error_code ec;
+  const char* filename = gst_plugin_get_filename(plugin);
+  if (!owner) {
+    std::cerr << "No active provider for the " << name << " factory\n";
+    factory.reset();
+  } else if (owner != plugin || !filename || !std::filesystem::equivalent(path, filename, ec)) {
+    std::cerr << path << " does not provide the active " << name << " factory\n";
+    factory.reset();
+  }
+  if (owner)
+    gst_object_unref(owner);
+  gst_object_unref(plugin);
+  return factory;
+}
+
+int Run(const std::filesystem::path& game, bool seek, GstElementFactory* stitcher_factory) {
   const auto mode = hm::gpu::SetVaImportMode(hm::gpu::VaImportMode::kKept);
   if (!mode.ok()) {
     std::cerr << mode << '\n';
@@ -240,14 +268,14 @@ int Run(const std::filesystem::path& game, bool seek, bool stitch) {
   auto observer = std::make_shared<Progress>();
   auto& progress = *observer;
   auto* entry = sink;
-  if (stitch) {
+  if (stitcher_factory) {
     auto calibration = hm::stitching::lock_stitching_artifacts_for_load(game.string(), 0);
     if (!calibration.ok() || !calibration->artifact_lock || calibration->generation_id.empty()) {
       std::cerr << "Could not load the reference game's saved calibration: " << calibration.status() << '\n';
       return 1;
     }
     progress.hugin_generation = calibration->generation_id;
-    entry = gst_element_factory_make("hmstitcher", nullptr);
+    entry = gst_element_factory_create(stitcher_factory, nullptr);
     g_assert_nonnull(entry);
     g_object_set(
         entry,
@@ -268,8 +296,9 @@ int Run(const std::filesystem::path& game, bool seek, bool stitch) {
   }
   auto* output = gst_element_get_static_pad(sink, "sink");
   auto free_output = absl::MakeCleanup([&] { gst_object_unref(output); });
-  const auto panorama =
-      stitch ? gst_pad_add_probe(output, GST_PAD_PROBE_TYPE_BUFFER, Progress::Panorama, &progress, nullptr) : 0;
+  const auto panorama = stitcher_factory
+      ? gst_pad_add_probe(output, GST_PAD_PROBE_TYPE_BUFFER, Progress::Panorama, &progress, nullptr)
+      : 0;
   auto remove_panorama = absl::MakeCleanup([&] {
     if (panorama)
       gst_pad_remove_probe(output, panorama);
@@ -362,19 +391,14 @@ int main(int argc, char** argv) {
     std::cerr << "Usage: va_stereo_seek_reference CONVERTER_SO REFERENCE_GAME continuous|seek [STITCHER_SO]\n";
     return 2;
   }
-  GError* error = nullptr;
-  auto* plugin = gst_plugin_load_file(argv[1], &error);
-  g_assert_no_error(error);
-  g_assert_nonnull(plugin);
-  GstPlugin* stitcher = nullptr;
+  auto converter = LoadFactory(argv[1], "dsxvideoconvert");
+  if (!converter)
+    return 1;
+  Factory stitcher(nullptr, gst_object_unref);
   if (argc == 5) {
-    stitcher = gst_plugin_load_file(argv[4], &error);
-    g_assert_no_error(error);
-    g_assert_nonnull(stitcher);
+    stitcher = LoadFactory(argv[4], "hmstitcher");
+    if (!stitcher)
+      return 1;
   }
-  const int result = Run(argv[2], std::string_view(argv[3]) == "seek", stitcher != nullptr);
-  if (stitcher)
-    gst_object_unref(stitcher);
-  gst_object_unref(plugin);
-  return result;
+  return Run(argv[2], std::string_view(argv[3]) == "seek", stitcher.get());
 }

@@ -571,6 +571,23 @@ cc_binary(
     ],
 )
 
+sh_test(
+    name = "va_stereo_reference_provider_test",
+    srcs = ["VaStereoReferenceProviderTest.sh"],
+    args = [
+        "$(location :va_stereo_seek_reference)",
+        "$(location //src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so)",
+        "$(location //src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so)",
+    ],
+    data = [
+        ":va_stereo_seek_reference",
+        "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    tags = ["manual", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
 cc_test(
     name = "saved_stitcher_graph_test",
     size = "medium",
