@@ -662,6 +662,11 @@ Ten videoprep and common files may be ported using their DeepStream 7.1 and
 field-mask shells remain NVIDIA-only. The [file list and notice](../LICENSING.md#deepstream-mit-sample-material)
 and [audit](gpu-backend-provenance-audit.md) record the scope.
 
+`//src/libs/common:application_payload` provides the first of these files
+on ROCm. The payload uses the pinned batch metadata pool and the same
+copy and release callbacks as NVIDIA. Its field-mask and play-tracker
+consumers still use the NVIDIA graph.
+
 Plugins are written against DeepStream's batched surface, `NvBufSurface`, and
 its batch metadata, `NvDsBatchMeta`. The ROCm build provides both under the
 same names, so the same plugin source can build for either backend. The

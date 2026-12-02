@@ -144,6 +144,37 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# NVIDIA already exports the payload from :utils. Keep its existing consumers
+# on that archive. AMD needs only the pinned batch metadata ABI.
+alias(
+    name = "application_payload",
+    actual = select({
+        "//:use_hip": ":application_payload_hip",
+        "//conditions:default": ":utils",
+    }),
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "application_payload_hip",
+    srcs = ["ApplicationPayload.cpp"],
+    hdrs = ["ApplicationPayload.h"],
+    include_prefix = INCLUDE_PREFIX,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        "//src/libs/dsbase:deepstream",
+        "@gstreamer",
+    ],
+)
+
+cc_test(
+    name = "application_payload_test",
+    size = "small",
+    srcs = ["ApplicationPayloadTest.cpp"],
+    deps = [":application_payload"],
+)
+
 cc_library(
     name = "utils",
     tags = ["nvidia-only"],
