@@ -428,6 +428,15 @@ scripts/build_amd_gstreamer.sh /tmp/hstream-private-gstva 8
    `${XDG_CACHE_HOME:-$HOME/.cache}/hstream` that was built for the running
    GStreamer core. That is where `make private-amd-gstreamer` puts it.
 
+The private VA decoder publishes the active H.264 or HEVC sequence's 4:2:0
+chroma sample location on raw caps, including the codec-defined left position
+when the VUI omits that field. The reader preserves it on the linear DMA-BUF
+through VA post-processing. Centre, left, top and top-left have GStreamer
+representations. Bottom positions and differing field locations have none;
+the packed converter rejects those inputs. The reader hardware test remuxes
+each of the six VUI codes into real H.264 and Main10 HEVC recordings and
+checks the final DMA-BUF caps after chapter changes.
+
 A prefix anywhere else, such as the `/tmp/hstream-private-gstva` above, is not
 discovered: name it in `HSTREAM_AMD_VA_RUNTIME` or launch through its `run`.
 

@@ -11,6 +11,7 @@
 
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
+#include "hstream/src/libs/media/TestMp4.h"
 
 namespace {
 void Check(bool value, const std::string& message) {
@@ -96,6 +97,27 @@ size_t Descriptors() {
     (void)entry, ++count;
   return count;
 }
+// The MP4 container has no equivalent field. Change only the encoded SPS.
+void ChromaSites(hm::gpu::VaVideoReader& reader, const std::filesystem::path& source, bool hevc) {
+  const GstVideoChromaSite sites[] = {GST_VIDEO_CHROMA_SITE_H_COSITED, GST_VIDEO_CHROMA_SITE_NONE,
+                                      GST_VIDEO_CHROMA_SITE_COSITED, GST_VIDEO_CHROMA_SITE_V_COSITED,
+                                      GST_VIDEO_CHROMA_SITE_UNKNOWN, GST_VIDEO_CHROMA_SITE_UNKNOWN};
+  for (unsigned code = 0; code < G_N_ELEMENTS(sites); ++code) {
+    const auto file = source.parent_path() / (source.stem().string() + "-" + std::to_string(code) + ".mp4");
+    const auto filter = std::string(hevc ? "hevc_metadata" : "h264_metadata") +
+        "=chroma_sample_loc_type=" + std::to_string(code);
+    hm::media::test::Ffmpeg({"-y", "-i", source.string(), "-c", "copy", "-bsf:v", filter, file.string()});
+    Status(reader.OpenFile(file, 0));
+    auto frame = Frame(reader, 0);
+    const auto* fields = gst_caps_get_structure(gst_sample_get_caps(frame.sample.get()), 0);
+    const auto* site = gst_structure_get_string(fields, "chroma-site");
+    if (sites[code] == GST_VIDEO_CHROMA_SITE_UNKNOWN)
+      Check(!site, "Decoder mislabelled unsupported bottom-aligned chroma");
+    else
+      Check(site && gst_video_chroma_site_from_string(site) == sites[code], "Wrong VA chroma site for " + filter);
+  }
+}
+
 void Exercise(const std::filesystem::path& root, bool hevc, const std::string& render) {
   std::cout << (hevc ? "HEVC" : "H264") << " creating inputs\n";
   const auto black = root / (hevc ? "black-hevc.mp4" : "black-h264.mp4");
@@ -125,9 +147,11 @@ void Exercise(const std::filesystem::path& root, bool hevc, const std::string& r
   auto reader = Take(hm::gpu::VaVideoReader::Create(config));
   g_signal_remove_emission_hook(added, hook);
   Check(input != nullptr, "could not locate VA reader's appsink");
+  ChromaSites(*reader, black, hevc);
   std::cout << "Opening black\n";
   Status(reader->OpenFile(black, 0));
   auto retained = Frame(*reader, 0);
+  Check(retained.info.chroma_site == GST_VIDEO_CHROMA_SITE_H_COSITED, "Missing codec-defined default chroma site");
   for (int i = 1; i != 20; ++i)
     (void)Frame(*reader, i);
   Check(!Take(reader->Read()).has_value(), "Missing clean EOS");

@@ -1,0 +1,85 @@
+--- a/sys/va/gstvabasedec.h
++++ b/sys/va/gstvabasedec.h
+@@ -143,6 +143,10 @@
+                                                            GstVideoBufferFlags buffer_flags);
+ GstFlowReturn         gst_va_base_dec_prepare_output_frame (GstVaBaseDec * base,
+                                                             GstVideoCodecFrame * frame);
++gboolean              gst_va_base_dec_set_chroma_site     (GstVaBaseDec * base,
++                                                           guint chroma_format_idc,
++                                                           guint top, guint bottom);
++
+ gboolean              gst_va_base_dec_set_output_state    (GstVaBaseDec * base);
+ 
+ G_END_DECLS
+--- a/sys/va/gstvabasedec.c
++++ b/sys/va/gstvabasedec.c
+@@ -1125,6 +1125,26 @@
+   return GST_FLOW_OK;
+ }
+ 
++/* H.264 and H.265 VUI use the same 4:2:0 sample positions. Sites
++ * 4/5 are below the centre and cannot be expressed by GstVideoChromaSite. */
++gboolean
++gst_va_base_dec_set_chroma_site (GstVaBaseDec * base, guint chroma_format_idc,
++    guint top, guint bottom)
++{
++  static const GstVideoChromaSite sites[] = {
++    GST_VIDEO_CHROMA_SITE_H_COSITED, GST_VIDEO_CHROMA_SITE_NONE,
++    GST_VIDEO_CHROMA_SITE_COSITED, GST_VIDEO_CHROMA_SITE_V_COSITED
++  };
++  GstVideoChromaSite site = GST_VIDEO_CHROMA_SITE_UNKNOWN;
++
++  if (chroma_format_idc == 1 && top == bottom && top < G_N_ELEMENTS (sites))
++    site = sites[top];
++  if (base->output_info.chroma_site == site)
++    return FALSE;
++  base->output_info.chroma_site = site;
++  return TRUE;
++}
++
+ gboolean
+ gst_va_base_dec_set_output_state (GstVaBaseDec * base)
+ {
+@@ -1146,6 +1166,10 @@
+       gst_video_decoder_set_interlaced_output_state (decoder, format,
+       GST_VIDEO_INFO_INTERLACE_MODE (info), GST_VIDEO_INFO_WIDTH (info),
+       GST_VIDEO_INFO_HEIGHT (info), base->input_state);
++
++  GstVaCodecs codec = GST_VA_BASE_DEC_GET_CLASS (base)->codec;
++  if (codec == H264 || codec == HEVC)
++    base->output_state->info.chroma_site = info->chroma_site;
+ 
+   /* set caps feature */
+   if (capsfeatures && gst_caps_features_contains (capsfeatures,
+--- a/sys/va/gstvah264dec.c
++++ b/sys/va/gstvah264dec.c
+@@ -735,6 +735,13 @@
+   }
+ 
+   base->min_buffers = self->dpb_size + 4;       /* dpb size + scratch surfaces */
++  /* Both codecs infer location type zero when the VUI syntax is absent. */
++  gboolean has_location = sps->vui_parameters_present_flag &&
++      sps->vui_parameters.chroma_loc_info_present_flag;
++  negotiation_needed |= gst_va_base_dec_set_chroma_site (base,
++      sps->chroma_format_idc,
++      has_location ? sps->vui_parameters.chroma_sample_loc_type_top_field : 0,
++      has_location ? sps->vui_parameters.chroma_sample_loc_type_bottom_field : 0);
+   base->need_negotiation = negotiation_needed;
+   g_clear_pointer (&base->input_state, gst_video_codec_state_unref);
+   base->input_state = gst_video_codec_state_ref (decoder->input_state);
+--- a/sys/va/gstvah265dec.c
++++ b/sys/va/gstvah265dec.c
+@@ -1118,6 +1118,13 @@
+   }
+ 
+   base->min_buffers = self->dpb_size + 4;       /* dpb size + scratch surfaces */
++  /* Both codecs infer location type zero when the VUI syntax is absent. */
++  gboolean has_location = sps->vui_parameters_present_flag &&
++      sps->vui_params.chroma_loc_info_present_flag;
++  negotiation_needed |= gst_va_base_dec_set_chroma_site (base,
++      sps->chroma_format_idc,
++      has_location ? sps->vui_params.chroma_sample_loc_type_top_field : 0,
++      has_location ? sps->vui_params.chroma_sample_loc_type_bottom_field : 0);
+   base->need_negotiation = negotiation_needed;
+   g_clear_pointer (&base->input_state, gst_video_codec_state_unref);
+   base->input_state = gst_video_codec_state_ref (decoder->input_state);

@@ -45,7 +45,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_video_reader", ":va_hip_frame", ":va_import_test_modes"],
+    deps = [":va_video_reader", ":va_hip_frame", ":va_import_test_modes", "//src/libs/media:test_mp4"],
 )
 
 cc_test(
