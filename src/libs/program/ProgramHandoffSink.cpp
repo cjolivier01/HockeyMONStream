@@ -10,6 +10,7 @@ struct ProgramHandoffSink {
   GQueue events;
   guint max_pending_events;
   bool failed;
+  GstFlowReturn reader_terminal;
   // Render owns this reference until Take takes its own or unlock parks it.
   GstBuffer* offered;
   guint64 interrupts;
@@ -57,18 +58,25 @@ GstFlowReturn Render(GstBaseSink* base, GstBuffer* buffer) {
   auto* sink = reinterpret_cast<ProgramHandoffSink*>(base);
   for (;;) {
     g_mutex_lock(&sink->mutex);
-    if (sink->failed) {
+    if (sink->failed || sink->reader_terminal != GST_FLOW_OK) {
+      const auto end = sink->reader_terminal != GST_FLOW_OK ? sink->reader_terminal : GST_FLOW_ERROR;
       g_mutex_unlock(&sink->mutex);
-      return GST_FLOW_ERROR;
+      return end;
     }
     if (!sink->unlocking) {
       sink->offered = buffer;
       g_cond_broadcast(&sink->changed);
-      while (sink->offered && !sink->unlocking)
+      while (sink->offered && !sink->unlocking && sink->reader_terminal == GST_FLOW_OK)
         g_cond_wait(&sink->changed, &sink->mutex);
       if (!sink->offered) {
         g_mutex_unlock(&sink->mutex);
         return GST_FLOW_OK;
+      }
+      if (sink->reader_terminal != GST_FLOW_OK) {
+        sink->offered = nullptr;
+        const auto end = sink->reader_terminal;
+        g_mutex_unlock(&sink->mutex);
+        return end;
       }
       sink->offered = nullptr;
     }
@@ -93,14 +101,14 @@ gboolean Event(GstBaseSink* base, GstEvent* event) {
     // Serialized events share the pad stream lock and cannot overtake a
     // buffer. Waiting for the reader here would deadlock control callbacks.
     g_mutex_lock(&sink->mutex);
-    const bool overflow =
-        !sink->failed && sink->active && !sink->flushing && sink->events.length >= sink->max_pending_events;
+    const bool overflow = !sink->failed && sink->reader_terminal == GST_FLOW_OK && sink->active && !sink->flushing &&
+        sink->events.length >= sink->max_pending_events;
     if (overflow) {
       sink->failed = true;
       ClearEvents(sink);
       Interrupt(sink);
     }
-    const bool failed = sink->failed;
+    const bool failed = sink->failed || sink->reader_terminal != GST_FLOW_OK;
     g_mutex_unlock(&sink->mutex);
     if (failed) {
       if (overflow)
@@ -123,7 +131,7 @@ gboolean Event(GstBaseSink* base, GstEvent* event) {
       ClearEvents(sink);
       sink->flushing = false;
     }
-    if (accepted && sink->active && !sink->flushing && !sink->failed) {
+    if (accepted && sink->active && !sink->flushing && !sink->failed && sink->reader_terminal == GST_FLOW_OK) {
       g_queue_push_tail(&sink->events, serialized);
       g_cond_broadcast(&sink->changed);
     } else {
@@ -204,7 +212,7 @@ GstFlowReturn Read(GstElement* element, bool wait_for_activity, GstMiniObject** 
   g_mutex_lock(&sink->mutex);
   const auto before = sink->interrupts;
   *item = nullptr;
-  while (!sink->failed && before == sink->interrupts && !sink->wake_pending) {
+  while (!sink->failed && sink->reader_terminal == GST_FLOW_OK && before == sink->interrupts && !sink->wake_pending) {
     if (sink->active && !sink->flushing && !sink->unlocking) {
       if (auto* event = static_cast<GstEvent*>(g_queue_pop_head(&sink->events))) {
         *item = GST_MINI_OBJECT_CAST(event);
@@ -221,7 +229,10 @@ GstFlowReturn Read(GstElement* element, bool wait_for_activity, GstMiniObject** 
     g_cond_wait(&sink->changed, &sink->mutex);
   }
   sink->wake_pending = false;
-  const auto result = sink->failed ? GST_FLOW_ERROR : *item ? GST_FLOW_OK : GST_FLOW_FLUSHING;
+  const auto result = sink->reader_terminal != GST_FLOW_OK ? sink->reader_terminal
+      : sink->failed                                       ? GST_FLOW_ERROR
+      : *item                                              ? GST_FLOW_OK
+                                                           : GST_FLOW_FLUSHING;
   g_mutex_unlock(&sink->mutex);
   return result;
 }
@@ -235,6 +246,22 @@ GstMiniObject* TakeProgramHandoff(GstElement* element) {
 
 GstFlowReturn WaitProgramHandoff(GstElement* element, GstMiniObject** item) {
   return Read(element, true, item);
+}
+
+void EndProgramHandoff(GstElement* element, GstFlowReturn terminal, const char* error) {
+  g_return_if_fail(terminal == GST_FLOW_ERROR || terminal == GST_FLOW_FLUSHING || terminal == GST_FLOW_EOS);
+  auto* sink = reinterpret_cast<ProgramHandoffSink*>(element);
+  g_mutex_lock(&sink->mutex);
+  const bool first = sink->reader_terminal == GST_FLOW_OK;
+  if (first) {
+    sink->reader_terminal = terminal;
+    ClearEvents(sink);
+    Interrupt(sink);
+  }
+  g_mutex_unlock(&sink->mutex);
+  // A synchronous bus handler may perform arbitrary controller work.
+  if (first && terminal == GST_FLOW_ERROR)
+    GST_ELEMENT_ERROR(element, STREAM, FAILED, ("Program output branch failed"), ("%s", error ? error : ""));
 }
 
 void WakeProgramHandoff(GstElement* element) {

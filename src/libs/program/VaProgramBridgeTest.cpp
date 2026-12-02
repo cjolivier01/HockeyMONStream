@@ -154,6 +154,40 @@ void SeekAndAbort() {
     Check(absl::IsCancelled(abort->Wait()), "abort did not release the inactive read");
   }
 }
+void TerminalProducer() {
+  for (const bool abort : {false, true}) {
+    Graph graph;
+    auto bridge =
+        Take(VaProgramBridge::Create(graph.branch, Config(), hm::gpu::RgbResizeFilter::kNearest, std::nullopt));
+    graph.Play();
+    if (abort)
+      Ok(bridge->SetPaused(true));
+    else
+      graph.Push(gst_buffer_new()); // No batch metadata.
+    auto next = std::async(std::launch::async, [&] { return gst_pad_push(graph.output, Frame(0)); });
+    if (abort) {
+      Check(next.wait_for(30ms) == std::future_status::timeout, "frame was not parked");
+      bridge->Cancel();
+    }
+    if (next.wait_for(1s) != std::future_status::ready) {
+      gst_element_set_state(graph.graph, GST_STATE_NULL);
+      throw std::runtime_error("terminal bridge left the streaming thread waiting");
+    }
+    Check(next.get() == (abort ? GST_FLOW_FLUSHING : GST_FLOW_ERROR), "incorrect terminal producer flow");
+    const auto status = bridge->Wait();
+    if (abort) {
+      Check(absl::IsCancelled(status), "bridge did not acknowledge abort");
+    } else {
+      Check(absl::IsInvalidArgument(status), "missing frame metadata did not fail the branch");
+      auto* bus = gst_element_get_bus(graph.graph);
+      auto* message = gst_bus_timed_pop_filtered(bus, GST_SECOND, GST_MESSAGE_ERROR);
+      Check(message && GST_MESSAGE_SRC(message) == GST_OBJECT(graph.branch), "missing worker error on upstream bus");
+      gst_message_unref(message);
+      gst_object_unref(bus);
+    }
+  }
+}
+
 void Archive() {
   hm::media::test::Directory dir;
   const auto chapter = dir.path / "camera.mp4", file = dir.path / "program.mp4";
@@ -208,6 +242,7 @@ int main(int argc, char** argv) {
   try {
     return hm::gpu::va_import_testing::UnderEachMode([] {
       SeekAndAbort();
+      TerminalProducer();
       Archive();
       return 0;
     });

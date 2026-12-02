@@ -289,6 +289,12 @@ struct VaProgramBridge::Impl {
       }
       result = Run();
     }
+    EndProgramHandoff(
+        handoff,
+        result.ok()                     ? GST_FLOW_EOS
+            : absl::IsCancelled(result) ? GST_FLOW_FLUSHING
+                                        : GST_FLOW_ERROR,
+        result.ToString().c_str());
     {
       std::lock_guard<std::mutex> lock(mutex);
       sink = nullptr;
@@ -365,16 +371,18 @@ VaProgramBridge::~VaProgramBridge() {
 }
 void VaProgramBridge::Cancel() {
   auto& impl = *impl_;
-  std::lock_guard<std::mutex> lock(impl.mutex);
-  if (impl.ended || impl.cancelled)
-    return;
-  impl.cancelled = true;
-  if (impl.sink)
-    impl.sink->Cancel();
-  if (impl.audio)
-    impl.audio->Cancel();
-  WakeProgramHandoff(impl.handoff);
-  impl.changed.notify_all();
+  {
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    if (impl.ended || impl.cancelled)
+      return;
+    impl.cancelled = true;
+    if (impl.sink)
+      impl.sink->Cancel();
+    if (impl.audio)
+      impl.audio->Cancel();
+    impl.changed.notify_all();
+  }
+  EndProgramHandoff(impl.handoff, GST_FLOW_FLUSHING);
 }
 absl::Status VaProgramBridge::Wait() {
   std::unique_lock<std::mutex> lock(impl_->mutex);
