@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cuda_runtime.h>
+#include "hstream/src/libs/gpu/VectorTypes.h"
 
 namespace hm {
 namespace draw_display {
