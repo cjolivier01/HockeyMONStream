@@ -1,24 +1,52 @@
 # One pipeline for NVIDIA and AMD
 
-**Status: proposed, and begun.** Milestones 1, 1b and 2 are implemented. The
-owner accepted the MIT provenance of ten files in the milestone 1b audit.
-Their paths and notice are in [LICENSING.md](../LICENSING.md#deepstream-mit-sample-material).
-Of milestone 3, the HIP kernels
-compile in the sandbox, all four kernels are moved, the conversion
-kernels and the NPP equivalents are written, and `common:status`,
-`common:surface` and the libraries that use the batch metadata and nothing
-else of the SDK build for both backends. `gst_cc_plugin` has an opt-in portable
-mode, exercised by a loadable test plugin. Both backends also load a videoprep
-custom algorithm DSO through the shared factory and acquire its GPU output
-buffer. The common videoprep shell and built-in algorithm ports remain open.
-The cases that
-`docs/gpu-backend-element-contracts.md` carries into milestone 3 remain owed.
-Milestone 4 includes the VA import facility and a loadable converter with two
-modes. The decoder mode imports linear NV12/P010 into packed HIP RGB at native
-depth and applies the physical camera orientation in the same GPU pass. The in-graph mode resamples RGBA and RGB10A2 device
-batches at either packed depth.
-Wiring the shared application graph remains proposed.
-`docs/amd-gpu.md` describes what the ROCm build does today.
+## Status on December 2, 2026
+
+The shipped ROCm CLI and desktop still run the saved-calibration AMD Program
+pipeline. In the shared graph, two VA camera inputs can now reach the same
+`hmstitcher` used by NVIDIA. The assembled graph has passed source, seek,
+stitch and fitted archive tests. The application cutover is still ahead.
+[Shipped AMD capabilities](amd-gpu.md) · [Element contracts and suites](gpu-backend-element-contracts.md)
+
+| Milestones | Merged and exercised | Still open |
+| --- | --- | --- |
+| 1, 1b, 2 — runtime and batch layer | Private runtime discovery, build isolation, audited sources, the pinned metadata and batching libraries, HIP surfaces and pools. The ten admitted sample-derived files ship with their MIT notice. | Remaining conformance cases are tracked under the [element contracts](gpu-backend-element-contracts.md#carried-into-the-milestones). |
+| 3, 4 — plugins and GPU video edges | The shared videoprep element, algorithm factory, output worker and GPU pool run on HIP. The VA decoder imports NV12/P010. Packed conversion, resize, batching, demux and the VA HEVC handoff have hardware tests. | Several built-in algorithms still need their full element port. Mixed-camera colour policy and the native high-bit BGR10A2 stitched archive remain open. |
+| 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The application still needs to supply the shared graph's structural configuration. |
+| 6 — Program elements | The opt-in `hminfer` writes raw detector objects and interval snapshots. The play cropper's batch box reader and diagnostic resize build on both backends. | The pinned FP16 detector misses its accuracy gate in both modes. The shared field-mask, tracker, camera policy, telemetry and complete cropper still need an integrated Program run. |
+| 7, 8 — outputs and CLI cutover | A fitted HEVC branch preserves the full panorama on a sibling branch. GPU watermark and recorded-audio handoff have hardware coverage. | CLI routing, archive publication, package and installed-run checks, and full streaming Program performance on the 8 GiB card. The application-route decision remains open. |
+| 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Automatic calibration, streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
+
+The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
+on 1.30.0. Jetson stays on 1.32.0 for Orin, with a checksum-verified source
+fallback when the release header archive is unavailable.
+[ARM64 runtime pins](../WORKSPACE.bazel)
+
+The RX 9060 XT delivered 59.076 stereo pairs/s at the source and 30.425
+panoramas/s after stitching. With two seeks those medians were 46.795 and
+26.945. Median peak VRAM above idle was 3,154 MiB at the source and 4,484 MiB
+through stitching in both modes. The full legacy AMD 4K archive reference
+measured 5.284 fps. The full shared-graph Program reference still needs the
+downstream stages. [Workloads and measurements](reference-run.md)
+
+The RTX 4090 cropper comparison recorded 57.118 fps on the base and 57.117
+on the candidate, with 8,316 MiB peak above idle in both. All six outputs
+contained 4K HEVC Main video and stereo AAC-LC audio.
+[https://github.com/cjolivier01/HockeyMONStream/pull/527](https://github.com/cjolivier01/HockeyMONStream/pull/527)
+
+The detector change measured 57.120 fps before and 57.065 fps after on the
+same RTX 4090 workload (−0.096%). Median peak VRAM above idle was 8,316 and
+8,242 MiB, respectively. All six timed archives contained 4K HEVC Main and
+stereo AAC-LC. [https://github.com/cjolivier01/HockeyMONStream/pull/531](https://github.com/cjolivier01/HockeyMONStream/pull/531)
+
+On the 32 pinned single-camera hockey frames, 97.84% of matched full-frame detections and
+96.34% of matched two-tile detections met both the confidence and IoU limits.
+The gate requires 99%, and both modes also had unmatched boxes outside the
+allowed confidence band. The appearance candidate matched the NVIDIA reference
+on team retrieval (117/128 on each) and identified 5/49 returning same-team
+players, compared with 7/49 for the reference. [Detector comparison](panorama-detector-qualification.md) ·
+[Appearance results](appearance-backend-qualification.md) ·
+[Sample licence and file list](../LICENSING.md#deepstream-mit-sample-material)
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
@@ -124,7 +152,7 @@ ROCm 10.2, GCC 15 and no NVIDIA SDK:
 - Five first-party sources that use the metadata API compiled unchanged
   against those headers, `PreviewOverlayMeta.cpp` with its 40 uses among them.
 
-Since then milestone 2 exists on a branch:
+The following milestone 2 changes are on master:
 
 - The metadata library, glue and helpers build under Bazel from the pinned
   files, into one shared library. The pinned files equal what DeepStream 9.2
@@ -212,10 +240,12 @@ and [Open questions](#open-questions-for-the-owner).
 
 ## Where we are
 
+The counts below describe the original design baseline. The [December status](#status-on-december-2-2026) records subsequent merges.
+
 Measured on master at `cd0633469` against DeepStream 9.2. Lines are `wc -l`
 over C, C++ and CUDA sources and headers, tests excluded.
 
-| | NVIDIA | AMD today |
+| | NVIDIA at the design baseline | AMD at the design baseline |
 | --- | --- | --- |
 | Application | `PipelineApp.cpp` (10,555 lines), `configurator.cpp` (10,580), `deepstream_app.cpp` (2,990), plus `apps-common` | `AmdPipelineApp.cpp` (886) over first-party source, sink and config libraries |
 | Graph | One streaming GStreamer pipeline with tees, preview routes, WebRTC and calibration graphs | A loop that pushes one stereo pair at a time through six thin elements (`gst-amd-program`, 861 lines) |
@@ -229,7 +259,7 @@ a backlog that was never ported, sitting behind a second application that
 rejects it in `AmdProgramAdmission`. What would close it structurally is having
 the feature code compile for both backends instead of being written twice.
 
-How fast the AMD path is today, on [the reference run](reference-run.md):
+The legacy AMD application measured the following on [the reference run](reference-run.md):
 **5.28 frames per second** on ripper's RX 9060 XT. Three runs gave 5.284,
 5.271 and 5.285. Memory peaked at 6,308 MiB of the card's 8 GB, 5,550 MiB
 above its idle reading. The GPU was about a
@@ -820,7 +850,9 @@ qualified before it replaces the old.
   centered NV12 or P010 output with nearest, bilinear or area filtering.
   Its HIP adapter returns the active VA import for overlays and completion
   before the frame reaches the sink. `VaProgramBridge` calls it from the VA
-  sink's owner thread. The milestone 4 combined edge graph is still pending.
+  sink's owner thread. The one-camera `va_camera_encode_graph_test` carries
+  BT.2020 through conversion, mux, demux and HEVC encoding. The saved stereo
+  graph also checks the fitted archive after stitching.
   `color_convert_test` holds them to a reference worked from the standards'
   definitions, within one code, for three matrices, both ranges, the four
   sitings and every pair of formats, and to results worked out by hand.
@@ -869,8 +901,10 @@ qualified before it replaces the old.
 
 ### 6. Inference, tracking and analytics runtimes
 
-- **Detector.** MIGraphX through `HipDetector` and `MigraphxCache`. FP32 and
-  FP16 are qualified. BF16 and INT8 fail startup by name until qualified.
+- **Detector.** The shipped AMD pipeline supports MIGraphX FP32 and FP16
+  through `HipDetector` and `MigraphxCache`. The new shared primary element
+  missed its FP16 comparison against NVIDIA. BF16 and INT8 fail startup by
+  name until qualified. [FP16 measurements](panorama-detector-qualification.md)
 - **Model preparation.** NVIDIA prepares TensorRT engines before graph
   construction (`TensorRtModelCache`, `PlayerModelCache`). The AMD equivalent
   compiles and caches MIGraphX programs at the same point.
@@ -1013,9 +1047,9 @@ hosts:
 | Resize, affine | The two NPP functions: the kernels against NPP's output, at most 1 on at least 99.9% of samples, no sample over 2. NPP runs on NVIDIA alone, so that comparison is of the kernels built for CUDA; the build for AMD is held byte for byte to the arithmetic on the host that the build for CUDA is held to as well. The interpolation names: against a CPU reference of the definition in Decision 5, since on CUDA `default` and `algo2` are the SDK's own filters and not NPP's |
 | Detector | A pinned model and 32 pinned frames. The reference is the boxes `nvinfer` attaches with TensorRT FP16; the AMD side is the boxes `hminfer` attaches with MIGraphX FP16, both after the same parser threshold. Within a class, candidate pairs with IoU of at least 0.5 are sorted by IoU, highest first, ties by reference index then candidate index, and taken greedily. Over all 32 frames pooled, 99% of matched pairs have IoU of at least 0.95 and confidence within 0.02. An unmatched box on either side must be within 0.05 of the threshold, and unmatched boxes may number at most 1% of the reference's. A frame with no reference boxes must have none. `DetectorGpuTest` is synthetic and does not serve for this; the comparison is a new test |
 | Tracker | Not comparable box for box with NvDCF. `NativeTracker` is deterministic on metadata, so AMD is gated on exact equality with its own recorded track ids and boxes for a fixed detection sequence. Nothing gates track quality or the camera trajectory across backends at cutover; that needs labelled sequences and stated metrics, which is separate work |
-| Analytics | Defined in milestone 10's manifest before that work starts: real model execution through padded batches of one to eight, the temporal outputs, and the appearance and team model that replaces NVIDIA's. Today's tests cover preprocessing only |
+| Analytics | Defined in milestone 10's manifest before that work starts: real model execution through padded batches of one to eight, the temporal outputs, and the appearance and team model that replaces NVIDIA's. The DINOv2-S/14 candidate has [standalone batch and hockey retrieval results](appearance-backend-qualification.md). Temporal analytics and streaming identity remain open |
 | Telemetry | Identical schema. Replay through `playtracker_replay` within the 0.02 pixels `ReplaySession` already accepts; extends `ReplaySessionTest` and `PlayTrackerTelemetryDbTest` with AMD recordings |
-| Archives | The MP4s a named run produces on each backend, read with `media/Mp4VideoTrack` and the audio reader. Equal frame count, dimensions and colour tags. First PTS zero, and frame n within one container tick of n divided by the frame rate. Audio length within one AAC frame of the video's, and audio starting within one AAC frame of the video after the priming edit. The existing output tests read no container and no audio |
+| Archives | The MP4s a named run produces on each backend, read with `media/Mp4VideoTrack` and the audio reader. Equal frame count, dimensions and colour tags. First PTS zero, and frame n within one container tick of n divided by the frame rate. Audio length within one AAC frame of the video's, and audio starting within one AAC frame of the video after the priming edit. The AMD bridge and graph tests reopen HEVC archives, and the bridge test verifies decoded audio. The named full Program comparison across backends remains open |
 
 **The reference run** for budgets is one frozen manifest: the recording by
 hash, the calibration generation, the model and precision, the overlays, the
@@ -1266,8 +1300,9 @@ Configuration that asks for one on AMD is refused by name.
 
 ## Milestones
 
-Stacked PRs. The legacy AMD CLI stays the ROCm CLI and stays tested until
-cutover.
+The following entries define the scope and acceptance criteria of each milestone.
+The [December status](#status-on-december-2-2026) records delivered subsets.
+The legacy AMD CLI stays tested through cutover.
 
 1. **Runtime discovery.** The CLI and the desktop select the private VA
    runtime and MIGraphX core themselves. Done.
@@ -1406,11 +1441,11 @@ refusal is removed, and the shared application code is what runs it.
 - **Colour information does not all travel in the surface.** The mux drops
   colorimetry and chroma siting from its caps, the pool names packed 10-bit
   RGB as 709 whatever the caps say, and videoprep writes `bt709` on its
-  high-bit output. An RGBA surface cannot say which primaries and transfer it
-  holds, and today's AMD renderer requires them. NVIDIA gets by because its
-  inputs are all one kind. Milestone 4 names the one source that is
-  authoritative across the graph, caps, metadata or frozen configuration, and
-  tests an input that is not BT.709.
+  high-bit output on the SDK path. An RGBA surface cannot say which primaries
+  and transfer it holds. The AMD converter attaches per-frame colour metadata
+  that survives mux and demux. The camera-to-HEVC test checks BT.2020, and
+  equal-colour stereo inputs retain their colour through stitching.
+  Mixed-colour stitched output still needs a policy.
 - **The metadata library is less thread-safe than its lock suggests.** Adding
   to a frame from two threads at once can lose an entry, and a deep copy does
   not keep an object's parent in the usual order. Both are DeepStream's own
@@ -1433,10 +1468,12 @@ refusal is removed, and the shared application code is what runs it.
 - **Videoprep shares code with the MIT dewarper.** 19% of
   `gstvideoprep.cpp`'s token runs occur in `gstnvdewarper.cpp` and comprise
   29% of the dewarper's runs. The owner accepted the 7.1 and 8.0 dewarper
-  as provenance. Porting the shell still needs the plugin gate.
-- **Completion has three contingencies.** Appearance tracking and team
-  affiliation need a model AMD may use; today both use NVIDIA's. BF16 and INT8
-  depend on what MIGraphX can do. And the licensing answers decide the route.
+  as provenance. The portable shell now loads the shared stitcher on AMD.
+- **Appearance, precision and application ownership.** The redistributable
+  DINOv2-S/14 candidate has standalone hockey retrieval results. Streaming
+  appearance tracking and team affiliation still need qualification. BF16
+  and INT8 require MIGraphX validation. The application-source licensing
+  decision determines the route for milestone 7.
 - **MIGraphX and Mesa.** On ROCm 6.4.1 the GPU module's LLVM collides with
   Mesa's; the private core fixes it and milestone 1 selects it. MIGraphX 2.19
   built without MLIR exports no LLVM symbols and passes the interop tests

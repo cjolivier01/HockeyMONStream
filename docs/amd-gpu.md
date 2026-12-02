@@ -1,21 +1,21 @@
 # AMD GPU port
 
-Program batch submission currently uses compute installations that advertise the NVIDIA native Program archive task. An AMD desktop can submit to those pools. ROCm Program has no qualified batch worker or hardware WebRTC archive branch yet.
+The shipped ROCm CLI and desktop support saved-calibration Program playback
+with stereo VA decode, HIP stitching, MIGraphX detection, rink filtering,
+geometric tracking, camera crop, saved scoreboard, GL preview and HEVC/AAC
+file output. Optional [two-tile detection](tiled-inference.md) uses one
+MIGraphX batch for the two crops. An AMD desktop can submit a batch Program
+job to an eligible NVIDIA worker. AMD compute-side Program jobs and the
+hardware WebRTC archive branch still need qualification.
 
-
-Optional [two-tile detection](tiled-inference.md) uses the shared native
-`pipeline.primary-gie.tiled-inference` settings. HIP preprocesses both crops into
-one batch-two tensor and submits MIGraphX once; shared cross-tile suppression
-returns stitched coordinates before tracking. The default full-frame path is
-unchanged. The same GPU sampling tests cover both modes on CUDA and HIP.
-
-Status: native HIP kernels, VA/HIP video interoperability and MIGraphX inference
-work on AMD. A ROCm build of `hstream-cli` now owns the saved-calibration Program
-video path: stereo decode, stitching, detection, rink filtering, geometric
-tracking, camera crop, saved scoreboard, GL preview and HEVC/AAC MP4 output. Desktop Program
-launch uses the same pipeline; additional preview channels, live controls
-and other optional application features remain unfinished. This is
-not yet a complete AMD application release.
+As of December 2, the separate shared-graph harness runs the portable
+`hmstitcher` through mixed-camera input and flushing seeks. It also exercises
+the fitted, watermarked VA archive branch. The new primary detector is opt-in.
+Its 32-frame FP16 comparison missed the acceptance limits, and the shared
+Program graph still needs tracking, cropping and application wiring.
+[Milestone status](gpu-backend-parity-design.md#status-on-december-2-2026) ·
+[Detector results](panorama-detector-qualification.md) ·
+[8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)
 
 AMD CLI and desktop launches select a private GStreamer registry under
 `HSTREAM_RUNTIME_CACHE_DIR/gstreamer-1.0` or the per-user HStream cache.
