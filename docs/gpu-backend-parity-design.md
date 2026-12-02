@@ -870,8 +870,9 @@ qualified before it replaces the old.
 - **Tracking.** `NativeTracker` on AMD, NvDCF on NVIDIA. They are different
   algorithms; see [Risks](#risks-and-known-limits).
 - **Appearance tracking** is new tracker code on AMD: `NativeTracker` is
-  metadata-only, and `tracker_reid` only writes NvDCF configuration. Which
-  model it may use is an open question for the owner.
+  metadata-only, and `tracker_reid` only writes NvDCF configuration. The
+  owner selected a redistributable alternative for both backends. DINOv2-S/14
+  is under [qualification](appearance-backend-qualification.md).
 - **Calibration models** (feature matchers, rink segmentation, scoreboard
   proposals, landmarks) run through ONNX Runtime, which here has CPU and CUDA
   providers. On AMD they run on CPU, as they already do. The default matcher,
@@ -1493,8 +1494,9 @@ refusal is removed, and the shared application code is what runs it.
 
 ## Open questions for the owner
 
-Question 2 records the decision for milestone 3. The application-layer
-decision applies to milestone 7 and the appearance model to milestone 10.
+The owner accepted the source provenance in question 2 and requested a
+redistributable model for question 3. The application-layer decision in
+question 1 applies to milestone 7.
 
 1. **One application or two?** That is: may the tagged files be replaced by,
    or rebuilt on, the Apache-2.0 files DeepStream 9.2 ships, and then compiled
@@ -1505,10 +1507,10 @@ decision applies to milestone 7 and the appearance model to milestone 10.
    [LICENSING.md](../LICENSING.md#deepstream-mit-sample-material) lists
    them with their bundled notice. The audit records which other files
    stay NVIDIA-only or require replacement.
-3. **Which appearance model may AMD use?** The ReID model is NVIDIA's
-   ReIdentificationNet under NVIDIA's terms, and team affiliation uses it too.
-   Either answer leaves work: qualifying that model on MIGraphX, or selecting
-   and qualifying another.
+3. **Appearance model selection.** The owner requested a redistributable
+   alternative qualified on both backends. The first candidate is Meta's
+   DINOv2-S/14. [Qualification results](appearance-backend-qualification.md)
+   record the graph conversion, hardware and hockey measurements.
 
 Revision 5 made one assumption that is the owner's to overrule, and it is two
 permissions. That NVIDIA's Apache-2.0 sources may be compiled for AMD: without
