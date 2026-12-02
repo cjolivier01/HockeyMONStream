@@ -741,3 +741,10 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = ["@gstreamer"],
 )
+
+cc_test(
+    name = "packed_frame_color_test",
+    srcs = ["PackedFrameColorTest.cpp"],
+    size = "small",
+    deps = [":packed_frame_color"],
+)
