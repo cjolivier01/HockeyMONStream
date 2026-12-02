@@ -291,8 +291,12 @@ Create, destroy, copy, transform:
   and a pitch that cannot hold a row. A descriptor built elsewhere is taken at
   its word, so these fail here and not in the kernel.
 - Shared: the transform writes nothing outside the destination rectangle.
+  All seven rotations and reflections map the cropped source into that
+  rectangle; the common test compares every word under both packed depths.
+  The HIP area and nearest tests combine each orientation with unequal scaling
+  on the two axes and compare against a forward-rotated CPU result.
 - AMD-only: the transform implements what its callers use and refuses the
-  rest by returning `Unsupported`: a flip, a format change, another filter,
+  rest by returning `Unsupported`: a format change, another filter,
   or a flag it does not implement, normalisation among them. The milestone
   that needs one adds it.
 
@@ -1079,7 +1083,7 @@ Milestone 4, still owed:
   comes with each buffer. A chapter that changes orientation changes the
   output size; the case is in section 5 and the mechanism is owed here.
 - If the AMD backend shares the NVIDIA backend's surface-to-surface code, it
-  also needs `NvBufSurfaceMemSet`, the seven flip values and the three
+  also needs `NvBufSurfaceMemSet` and the three
   `compute-hw` values.
 - Both VA pools are full again once pair k's batch is released while a buffer
   made from it downstream is still alive. Milestone 4 shows it with a buffer

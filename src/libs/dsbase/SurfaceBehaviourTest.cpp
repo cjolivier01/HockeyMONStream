@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "gstnvdsbufferpool.h"
@@ -955,6 +956,102 @@ void transform_threads() {
   require(cudaStreamDestroy(mine) == cudaSuccess, "stream teardown failed");
 }
 
+constexpr NvBufSurfTransform_Flip kOrientations[] = {
+    NvBufSurfTransform_None,
+    NvBufSurfTransform_Rotate90,
+    NvBufSurfTransform_Rotate180,
+    NvBufSurfTransform_Rotate270,
+    NvBufSurfTransform_FlipX,
+    NvBufSurfTransform_FlipY,
+    NvBufSurfTransform_Transpose,
+    NvBufSurfTransform_InvTranspose};
+
+bool swaps_axes(NvBufSurfTransform_Flip flip) {
+  return flip == NvBufSurfTransform_Rotate90 || flip == NvBufSurfTransform_Rotate270 ||
+      flip == NvBufSurfTransform_Transpose || flip == NvBufSurfTransform_InvTranspose;
+}
+
+// Map a source pixel's center forward into the output. This is independent
+// of the HIP kernels, which run at output pixels and sample backwards.
+std::pair<unsigned, unsigned> rotate_forward(
+    NvBufSurfTransform_Flip flip,
+    unsigned x,
+    unsigned y,
+    unsigned width,
+    unsigned height) {
+  switch (flip) {
+    case NvBufSurfTransform_None:
+      return {x, y};
+    case NvBufSurfTransform_Rotate90:
+      return {y, width - 1 - x};
+    case NvBufSurfTransform_Rotate180:
+      return {width - 1 - x, height - 1 - y};
+    case NvBufSurfTransform_Rotate270:
+      return {height - 1 - y, x};
+    case NvBufSurfTransform_FlipX:
+      return {width - 1 - x, y};
+    case NvBufSurfTransform_FlipY:
+      return {x, height - 1 - y};
+    case NvBufSurfTransform_Transpose:
+      return {y, x};
+    case NvBufSurfTransform_InvTranspose:
+      return {height - 1 - y, width - 1 - x};
+  }
+  throw std::runtime_error("unknown orientation");
+}
+
+void transform_orientations() {
+  constexpr unsigned width = 64, height = 48;
+  for (const auto& format : {kFormats[0], kFormats[1]}) {
+    NvBufSurface* source = create(format, 1, NVBUF_MEM_CUDA_DEVICE, width, height);
+    source->numFilled = 1;
+    const auto& in = source->surfaceList[0];
+    const auto input = pattern(in, 213);
+    require(
+        cudaMemcpy(in.dataPtr, input.data(), input.size(), cudaMemcpyHostToDevice) == cudaSuccess,
+        "orientation upload failed");
+    NvBufSurfTransformConfigParams session{};
+    session.compute_mode = NvBufSurfTransformCompute_GPU;
+    require(NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success, "configure flip session");
+    for (const auto flip : kOrientations) {
+      const bool swapped = swaps_axes(flip);
+      NvBufSurface* target = create(format, 1, NVBUF_MEM_CUDA_DEVICE, width, height);
+      target->numFilled = 1;
+      const auto& out = target->surfaceList[0];
+      NvBufSurfTransformRect from{6, 8, 24, 16};
+      NvBufSurfTransformRect to{4, 12, swapped ? from.height : from.width, swapped ? from.width : from.height};
+      NvBufSurfTransformParams params{};
+      params.transform_flag = NVBUFSURF_TRANSFORM_FILTER | NVBUFSURF_TRANSFORM_FLIP | NVBUFSURF_TRANSFORM_CROP_SRC |
+          NVBUFSURF_TRANSFORM_CROP_DST;
+      params.transform_filter = NvBufSurfTransformInter_Nearest;
+      params.transform_flip = flip;
+      params.src_rect = &from;
+      params.dst_rect = &to;
+      require(
+          cudaMemset(out.dataPtr, 0xa5, out.dataSize) == cudaSuccess && cudaDeviceSynchronize() == cudaSuccess,
+          "initialize orientation output");
+      require(NvBufSurfTransform(source, target, &params) == NvBufSurfTransformError_Success, "orient packed image");
+      const auto actual = download(out);
+      std::vector<uint8_t> expected(out.dataSize, 0xa5);
+      for (unsigned y = 0; y < from.height; ++y) {
+        for (unsigned x = 0; x < from.width; ++x) {
+          auto [u, v] = rotate_forward(flip, x, y, from.width, from.height);
+          std::memcpy(
+              expected.data() + (to.top + v) * out.pitch + (to.left + u) * 4,
+              input.data() + (from.top + y) * in.pitch + (from.left + x) * 4,
+              4);
+        }
+      }
+      require(
+          expected == actual,
+          "orientation or crop differs for " + std::string(format.name) +
+              " flip=" + std::to_string(static_cast<unsigned>(flip)));
+      require(NvBufSurfaceDestroy(target) == 0, "destroy orientation output");
+    }
+    require(NvBufSurfaceDestroy(source) == 0, "destroy orientation source");
+  }
+}
+
 #if defined(HSTREAM_USE_HIP)
 // Reference area average on a fine integer grid. Each destination pixel
 // covers exactly from.width by from.height grid cells. Enumerating those
@@ -1011,6 +1108,32 @@ void amd_interpolation() {
           }
         }
         require(download(out) == expected, "interpolation result or destination padding differed");
+        // Rotate the independently computed, scaled reference forward. The
+        // kernel instead locates each destination pixel in the source crop.
+        for (const auto flip : kOrientations) {
+          if (flip == NvBufSurfTransform_None)
+            continue;
+          params.transform_flag |= NVBUFSURF_TRANSFORM_FLIP;
+          params.transform_flip = flip;
+          dest_rect = to;
+          if (swaps_axes(flip))
+            std::swap(dest_rect.width, dest_rect.height);
+          require(
+              cudaMemset(out.dataPtr, 0xa5, out.dataSize) == cudaSuccess && cudaDeviceSynchronize() == cudaSuccess,
+              "clear oriented interpolation output");
+          require(NvBufSurfTransform(src, dst, &params) == NvBufSurfTransformError_Success, "orient resampled crop");
+          std::vector<uint8_t> rotated(out.dataSize, 0xa5);
+          for (unsigned y = 0; y < to.height; ++y) {
+            for (unsigned x = 0; x < to.width; ++x) {
+              const auto [u, v] = rotate_forward(flip, x, y, to.width, to.height);
+              std::memcpy(
+                  rotated.data() + (to.top + v) * out.pitch + (to.left + u) * 4,
+                  expected.data() + (to.top + y) * out.pitch + (to.left + x) * 4,
+                  4);
+            }
+          }
+          require(download(out) == rotated, "oriented interpolation differs from rotated CPU result");
+        }
       }
     }
     require(NvBufSurfaceDestroy(src) == 0 && NvBufSurfaceDestroy(dst) == 0, "destroy failed");
@@ -1083,6 +1206,15 @@ void amd_only() {
   NvBufSurface* target = create(kFormats[0], 1, NVBUF_MEM_CUDA_DEVICE, 320, 180);
   source->numFilled = target->numFilled = 1;
   NvBufSurfTransformParams whole = bilinear();
+  whole.transform_flip = static_cast<NvBufSurfTransform_Flip>(-1);
+  require(
+      NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Success,
+      "used transform_flip without the flip flag");
+  whole.transform_flag |= NVBUFSURF_TRANSFORM_FLIP;
+  require(
+      NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Unsupported,
+      "accepted unknown orientation");
+  whole = bilinear();
   source->gpuId = 1;
   require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Invalid_Params,
       "the transform took a surface of another GPU than its session's");
@@ -1163,6 +1295,7 @@ int main(int argc, char** argv) {
     std::cout << "copy: " << copies << " of 20 returns came before the copy was done\n";
     require(copies == 0, "the copy returned before it was complete");
     transform_threads();
+    transform_orientations();
 #if defined(HSTREAM_USE_HIP)
     amd_only();
     amd_interpolation();

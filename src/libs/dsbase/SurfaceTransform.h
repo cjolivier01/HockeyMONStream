@@ -23,6 +23,14 @@ struct TransformRect {
   uint32_t height;
 };
 
+// Maps a destination pixel to the unrotated destination grid. The flips
+// apply to its axes after the optional transpose.
+struct TransformOrientation {
+  bool transpose;
+  bool reverse_x;
+  bool reverse_y;
+};
+
 enum class TransformFilter { kNearest, kBilinear, kArea };
 
 // Packed 10:10:10:2 pixels are interpolated per channel, eight-bit ones per
@@ -34,6 +42,7 @@ cudaError_t ResamplePacked4(
     const TransformImage& target,
     const TransformRect& to,
     TransformFilter filter,
+    TransformOrientation orientation,
     bool ten_bit,
     cudaStream_t stream);
 

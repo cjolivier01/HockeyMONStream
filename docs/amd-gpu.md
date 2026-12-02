@@ -667,8 +667,11 @@ What the names mean on AMD:
   pixel's footprint, rounded to the nearest code. The same rule handles
   enlargement and reduction on each axis. The HIP surface test compares all
   four channels and padding to a CPU reference. The legacy archive renderer
-  still uses its own crop and resampling path. A flip, a format change or another filter returns
-  `Unsupported` until an element needs it.
+  still uses its own crop and resampling path. All seven SDK rotations and
+  reflections act on the source crop, writing within the destination crop.
+  The shared surface test checks the complete image, including untouched
+  padding, against a forward-mapped CPU reference on both backends. A format
+  change or another filter returns `Unsupported`.
 - The copy and the transform have completed when they return. The transform
   runs on the stream its session names, behind the work queued there, and
   waits for that stream. The copy does not read the session. It uses the

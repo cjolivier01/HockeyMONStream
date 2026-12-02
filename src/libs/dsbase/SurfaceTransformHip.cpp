@@ -3,7 +3,8 @@
 // NVIDIA publishes their declarations in nvbufsurftransform.h and not the
 // library. This is the part first-party code uses: one four-byte-per-pixel
 // surface scaled into another of the same format, with source and destination
-// rectangles, using nearest, bilinear or area sampling. Anything else returns Unsupported, so a
+// rectangles and orthogonal orientations, using nearest, bilinear or area
+// sampling. Anything else returns Unsupported, so a
 // caller that needs more fails loudly instead of getting something else.
 //
 // The work has completed when NvBufSurfTransform returns. Session parameters
@@ -98,8 +99,36 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
       NVBUFSURF_TRANSFORM_FILTER | NVBUFSURF_TRANSFORM_FLIP | NVBUFSURF_TRANSFORM_ALLOW_ODD_CROP;
   if (flags & ~kImplemented)
     return NvBufSurfTransformError_Unsupported;
-  if ((flags & NVBUFSURF_TRANSFORM_FLIP) && transform_params->transform_flip != NvBufSurfTransform_None)
-    return NvBufSurfTransformError_Unsupported;
+  hm::dsbase::TransformOrientation orientation{};
+  if (flags & NVBUFSURF_TRANSFORM_FLIP) {
+    switch (transform_params->transform_flip) {
+      case NvBufSurfTransform_None:
+        break;
+      case NvBufSurfTransform_Rotate90:
+        orientation = {true, true, false};
+        break;
+      case NvBufSurfTransform_Rotate180:
+        orientation = {false, true, true};
+        break;
+      case NvBufSurfTransform_Rotate270:
+        orientation = {true, false, true};
+        break;
+      case NvBufSurfTransform_FlipX:
+        orientation.reverse_x = true;
+        break;
+      case NvBufSurfTransform_FlipY:
+        orientation.reverse_y = true;
+        break;
+      case NvBufSurfTransform_Transpose:
+        orientation.transpose = true;
+        break;
+      case NvBufSurfTransform_InvTranspose:
+        orientation = {true, true, true};
+        break;
+      default:
+        return NvBufSurfTransformError_Unsupported;
+    }
+  }
   hm::dsbase::TransformFilter filter = hm::dsbase::TransformFilter::kNearest;
   if (flags & NVBUFSURF_TRANSFORM_FILTER) {
     switch (transform_params->transform_filter) {
@@ -158,6 +187,7 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
             {out.dataPtr, out.pitch, out.width, out.height},
             to,
             filter,
+            orientation,
             depth == Depth::kTen,
             session.cuda_stream) != cudaSuccess)
       result = NvBufSurfTransformError_Execution_Error;
