@@ -17,6 +17,15 @@ launch uses the same pipeline; additional preview channels, live controls
 and other optional application features remain unfinished. This is
 not yet a complete AMD application release.
 
+AMD CLI and desktop launches select a private GStreamer registry under
+`HSTREAM_RUNTIME_CACHE_DIR/gstreamer-1.0` or the per-user HStream cache.
+The default filename identifies the host, architecture and GStreamer version.
+Caller-selected `GST_REGISTRY_1_0` and `GST_REGISTRY` retain GStreamer's
+normal precedence. On startup the CLI checks the plugin for its selected
+VA runtime, the video readers and the selected output routes. If a dependency
+was repaired after the scanner blacklisted its plugin, an empty private
+registry lets the scanner inspect it again.
+
 Desktop Stop sends the shared `q` finish command once native playback is ready,
 including with Render off. The AMD control parser accepts both `q` and `@quit`;
 portable control tests cover both commands while playing and paused. The AMD

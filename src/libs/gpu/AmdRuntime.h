@@ -110,10 +110,21 @@ AmdLoadedLibraries LoadedAmdLibraries();
 // no stated reason. On failure the environment is left as it was found, except
 // that the re-execution marker is always removed. `notes` receives
 // AmdRuntimeSelection::notes.
-absl::Status ApplyAmdRuntime(const AmdRuntimeQuery& query, char** argv, std::vector<std::string>* notes);
+absl::Status ApplyAmdRuntime(
+    const AmdRuntimeQuery& query,
+    char** argv,
+    std::vector<std::string>* notes,
+    std::filesystem::path* selected_va_plugin = nullptr);
 
 // ApplyAmdRuntime for this process. Call first in main(), before any thread
 // exists.
-absl::Status UseAmdRuntime(char** argv, std::vector<std::string>* notes);
+absl::Status UseAmdRuntime(
+    char** argv,
+    std::vector<std::string>* notes,
+    std::filesystem::path* selected_va_plugin = nullptr);
+
+// Check the plugin registry after gst_init. A selected private plugin must load
+// from that exact file, even if the registry also contains a system copy.
+absl::Status RequireAmdGstPlugin(const char* name, const std::filesystem::path& expected = {});
 
 } // namespace hm::gpu

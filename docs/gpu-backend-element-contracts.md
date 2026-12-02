@@ -1035,10 +1035,12 @@ Milestone 3, when plugins first link the base library:
 - The NVIDIA application fails startup with the base library mapped. Until
   plugins link it, nothing can bring it into an NVIDIA process: it does not
   build outside the ROCm configuration.
-- The AMD application has a registry file of its own, as the NVIDIA CLI has.
-  A plugin the scanner could not load is recorded as blacklisted and not
-  rescanned while its file is unchanged, so after `gst_init` the application
-  fails by name if a plugin it needs is missing or blacklisted.
+- AMD launches choose a host- and GStreamer-version-specific registry or use
+  the parent process's explicit registry. The CLI checks the required VA and
+  reader plugins after `gst_init` and adds the plugins for its selected sinks.
+  A missing or blacklisted module fails startup by name. The runtime exec
+  test repairs a plugin while preserving its size and mtime and checks both
+  the stale blacklist and a fresh registry.
 - `.bazelrc` gives every binary a run path into the NVIDIA SDK's directory,
   ROCm ones included. It comes off AMD binaries.
 
