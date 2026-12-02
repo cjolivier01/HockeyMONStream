@@ -173,7 +173,8 @@ void TerminalProducer() {
       gst_element_set_state(graph.graph, GST_STATE_NULL);
       throw std::runtime_error("terminal bridge left the streaming thread waiting");
     }
-    Check(next.get() == (abort ? GST_FLOW_FLUSHING : GST_FLOW_ERROR), "incorrect terminal producer flow");
+    const auto flow = next.get();
+    Check(flow == GST_FLOW_FLUSHING || (!abort && flow == GST_FLOW_ERROR), "incorrect terminal producer flow");
     const auto status = bridge->Wait();
     if (abort) {
       Check(absl::IsCancelled(status), "bridge did not acknowledge abort");
@@ -186,6 +187,26 @@ void TerminalProducer() {
       gst_object_unref(bus);
     }
   }
+}
+
+void CancelPreroll() {
+  Graph graph;
+  auto bridge = Take(VaProgramBridge::Create(graph.branch, Config(), hm::gpu::RgbResizeFilter::kNearest, std::nullopt));
+  graph.Play();
+  graph.Push(Frame(0));
+  Check(gst_element_set_state(graph.graph, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE, "pause upstream graph");
+  auto pending = std::async(std::launch::async, [&] { return gst_pad_push(graph.output, Frame(40 * GST_MSECOND)); });
+  Check(
+      gst_element_get_state(graph.graph, nullptr, nullptr, GST_SECOND) == GST_STATE_CHANGE_SUCCESS,
+      "reach base-sink preroll");
+  Check(pending.wait_for(30ms) == std::future_status::timeout, "base-sink preroll did not hold frame");
+  bridge->Cancel();
+  if (pending.wait_for(1s) != std::future_status::ready) {
+    gst_element_set_state(graph.graph, GST_STATE_NULL);
+    throw std::runtime_error("terminal bridge left GstBaseSink parked in PAUSED");
+  }
+  Check(pending.get() == GST_FLOW_FLUSHING, "terminal base-sink preroll flow");
+  Check(absl::IsCancelled(bridge->Wait()), "cancelled preroll branch did not exit");
 }
 
 void Archive() {
@@ -243,6 +264,7 @@ int main(int argc, char** argv) {
     return hm::gpu::va_import_testing::UnderEachMode([] {
       SeekAndAbort();
       TerminalProducer();
+      CancelPreroll();
       Archive();
       return 0;
     });

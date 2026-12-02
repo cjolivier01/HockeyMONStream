@@ -54,6 +54,14 @@ gboolean UnlockStop(GstBaseSink* base) {
   return TRUE;
 }
 
+GstFlowReturn Preroll(GstBaseSink* base, GstBuffer*) {
+  auto* sink = reinterpret_cast<ProgramHandoffSink*>(base);
+  g_mutex_lock(&sink->mutex);
+  const auto result = sink->reader_terminal;
+  g_mutex_unlock(&sink->mutex);
+  return result;
+}
+
 GstFlowReturn Render(GstBaseSink* base, GstBuffer* buffer) {
   auto* sink = reinterpret_cast<ProgramHandoffSink*>(base);
   for (;;) {
@@ -180,6 +188,7 @@ void program_handoff_sink_class_init(ProgramHandoffSinkClass* klass) {
   gst_element_class_add_static_pad_template(element, &pad);
   element->change_state = ChangeState;
   auto* base = GST_BASE_SINK_CLASS(klass);
+  base->preroll = Preroll;
   base->render = Render;
   base->event = Event;
   base->unlock = Unlock;
@@ -259,7 +268,12 @@ void EndProgramHandoff(GstElement* element, GstFlowReturn terminal, const char* 
     Interrupt(sink);
   }
   g_mutex_unlock(&sink->mutex);
-  // A synchronous bus handler may perform arbitrary controller work.
+  // PAUSED may park a producer in GstBaseSink's preroll wait before
+  // Render is ever called. A downstream flush wakes the base-class wait,
+  // including when terminal state is recorded during the preroll callback.
+  // Both event delivery and synchronous bus handlers may re-enter the sink.
+  if (first && terminal != GST_FLOW_EOS)
+    gst_pad_send_event(GST_BASE_SINK_PAD(sink), gst_event_new_flush_start());
   if (first && terminal == GST_FLOW_ERROR)
     GST_ELEMENT_ERROR(element, STREAM, FAILED, ("Program output branch failed"), ("%s", error ? error : ""));
 }
