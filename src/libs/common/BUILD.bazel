@@ -732,3 +732,12 @@ cc_test(
     srcs = ["RuntimeControlConfigTest.cpp"],
     deps = [":runtime_control_config", ":config_layers", ":config_path"],
 )
+
+cc_library(
+    name = "packed_frame_color",
+    srcs = ["PackedFrameColor.cpp"],
+    hdrs = ["PackedFrameColor.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = ["@gstreamer"],
+)
