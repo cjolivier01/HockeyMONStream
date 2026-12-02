@@ -768,6 +768,22 @@ bazelisk run --config=opt --config=rocm \
 bazelisk test --config=opt --config=rocm //src/apps/apps-common:hstream_mux_metadata_test
 ```
 
+The HIP build of `dsxvideoconvert` accepts pitch-linear device batches in
+RGBA or RGB10A2. It scales within the negotiated format, crops and clears
+the pixels outside a destination crop. Nearest, GPU default and bilinear
+are implemented. The caller supplies the output pool bound and full-range
+RGB colorimetry. The caps retain the primaries and transfer across the
+resample. The SDK-compatible pool labels packed 10-bit surfaces 709 even
+when the caps carry other primaries. A downstream consumer of this element
+needs the caps to recover the complete colorimetry.
+
+`//src/gst-plugins/gst-dsxvideoconvert/hip:packed_resample_test` loads the
+selected backend's actual module and checks both depths, partial batches,
+metadata, pixels outside the crop and color tags. It also runs under
+`make test-amd-video`. The ROCm CLI still uses its existing pipeline. Decode,
+orientation, changing format and heterogeneous batch sizes/geometries are
+outside the current graph-mode converter.
+
 The batching test feeds raw frames through a test-only element,
 `TestSurfaceUploadHip.cpp`, where the NVIDIA run uses `nvvideoconvert`: AMD has
 no converter that takes raw input.

@@ -1,0 +1,200 @@
+#include "../gstdsxvideoconvert.h"
+
+#include <algorithm>
+#include <new>
+
+#include "hstream/src/libs/common/GstVideoColorValidation.h"
+
+namespace {
+bool fail(gchar** message, const char* detail) {
+  *message = g_strdup(detail);
+  return false;
+}
+
+// Only the descriptor is mapped. The pool and the mux retain the GPU planes
+// for the lifetime of the corresponding buffer.
+class Descriptor {
+ public:
+  Descriptor(GstBuffer* buffer, GstMapFlags flags) : buffer_(buffer) {
+    if (gst_buffer_n_memory(buffer) == 1 && gst_buffer_get_size(buffer) == sizeof(NvBufSurface))
+      mapped_ = gst_buffer_map(buffer_, &map_, flags);
+  }
+  Descriptor(const Descriptor&) = delete;
+  Descriptor& operator=(const Descriptor&) = delete;
+  ~Descriptor() {
+    if (mapped_)
+      gst_buffer_unmap(buffer_, &map_);
+  }
+  NvBufSurface* get() const {
+    return mapped_ ? reinterpret_cast<NvBufSurface*>(map_.data) : nullptr;
+  }
+
+ private:
+  GstBuffer* buffer_;
+  GstMapInfo map_ = GST_MAP_INFO_INIT;
+  bool mapped_ = false;
+};
+
+bool on_device(const NvBufSurface* surface, guint gpu_id) {
+  return surface && surface->surfaceList && surface->gpuId == gpu_id && surface->memType == NVBUF_MEM_CUDA_DEVICE;
+}
+
+bool matches(const NvBufSurfaceParams& entry, const GstVideoInfo& info) {
+  const auto format = GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGBA ? NVBUF_COLOR_FORMAT_RGBA
+                                                                            : NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709;
+  return entry.dataPtr && entry.layout == NVBUF_LAYOUT_PITCH && entry.colorFormat == format &&
+      entry.width == static_cast<guint>(info.width) && entry.height == static_cast<guint>(info.height) &&
+      reinterpret_cast<uintptr_t>(entry.dataPtr) % alignof(uint32_t) == 0 && entry.pitch % sizeof(uint32_t) == 0 &&
+      entry.pitch / sizeof(uint32_t) >= entry.width &&
+      entry.dataSize >= static_cast<guint64>(entry.pitch) * (entry.height - 1) + entry.width * sizeof(uint32_t);
+}
+
+} // namespace
+
+bool dsx_hip_validate_caps(const GstDsxVideoConvert* self, const GstStructure* input, gchar** error_message) {
+  GstVideoColorimetry color{};
+  const gchar* color_name = gst_structure_get_string(input, "colorimetry");
+  if (!color_name || !gst_video_colorimetry_from_string(&color, color_name) ||
+      !hm::valid_video_colorimetry(color) || color.matrix != GST_VIDEO_COLOR_MATRIX_RGB ||
+      color.range != GST_VIDEO_COLOR_RANGE_0_255)
+    return fail(error_message, "HIP resampling requires explicit full-range RGB colorimetry");
+  if (self->input_info.interlace_mode != GST_VIDEO_INTERLACE_MODE_PROGRESSIVE ||
+      self->output_info.interlace_mode != GST_VIDEO_INTERLACE_MODE_PROGRESSIVE)
+    return fail(error_message, "HIP resampling requires progressive video");
+  if (!self->output_buffers || self->block_linear_output ||
+      (self->nvbuf_memory_type != NVBUF_MEM_DEFAULT && self->nvbuf_memory_type != NVBUF_MEM_CUDA_DEVICE))
+    return fail(error_message, "HIP resampling requires configured output-buffers and pitch-linear device memory");
+  return true;
+}
+
+DsxCropRect dsx_resolve_crop(const DsxCropRect& requested, const GstVideoInfo& info, bool allow_odd) {
+  DsxCropRect rect{};
+  rect.left = requested.enabled() ? std::min(requested.left, static_cast<guint>(info.width - 1)) : 0;
+  rect.top = requested.enabled() ? std::min(requested.top, static_cast<guint>(info.height - 1)) : 0;
+  rect.width = info.width - rect.left;
+  rect.height = info.height - rect.top;
+  if (requested.enabled()) {
+    rect.width = std::min(rect.width, requested.width);
+    rect.height = std::min(rect.height, requested.height);
+  }
+  if (!allow_odd) {
+    rect.width &= ~1U;
+    rect.height &= ~1U;
+  }
+  return rect;
+}
+
+DsxVideoConvertBackend::DsxVideoConvertBackend() = default;
+DsxVideoConvertBackend::~DsxVideoConvertBackend() {
+  stop();
+}
+
+bool DsxVideoConvertBackend::start(guint gpu_id, gchar** error_message) {
+  if (started_ && gpu_id == gpu_id_)
+    return true;
+  stop();
+  hipError_t error = hipSetDevice(gpu_id);
+  if (error == hipSuccess)
+    error = hipStreamCreateWithFlags(&stream_, hipStreamNonBlocking);
+  if (error != hipSuccess)
+    return fail(error_message, hipGetErrorString(error));
+  gpu_id_ = gpu_id;
+  started_ = true;
+  return true;
+}
+
+void DsxVideoConvertBackend::stop() {
+  if (started_) {
+    (void)hipSetDevice(gpu_id_);
+    (void)hipStreamDestroy(stream_);
+  }
+  stream_ = nullptr;
+  started_ = false;
+}
+
+bool DsxVideoConvertBackend::configure(
+    const GstVideoInfo& input,
+    const GstVideoInfo& output,
+    bool input_nvmm,
+    bool output_nvmm,
+    guint batch_size,
+    const DsxBackendOptions& options,
+    gchar** error_message) {
+  const auto format = GST_VIDEO_INFO_FORMAT(&input);
+  if (!input_nvmm || !output_nvmm || format != GST_VIDEO_INFO_FORMAT(&output) ||
+      (format != GST_VIDEO_FORMAT_RGBA && format != GST_VIDEO_FORMAT_RGB10A2_LE))
+    return fail(error_message, "HIP resampling requires matching RGBA or RGB10A2 device formats");
+  if (options.flip_method || options.compute_hw > 1 || options.copy_hw > 1 || options.contiguous_buffers ||
+      (options.interpolation_method != NvBufSurfTransformInter_Default &&
+       options.interpolation_method != NvBufSurfTransformInter_Nearest &&
+       options.interpolation_method != NvBufSurfTransformInter_Bilinear))
+    return fail(error_message, "unsupported HIP resampling, flip, memory or compute options");
+  if (!start(options.gpu_id, error_message))
+    return false;
+  source_rects_.reset(new (std::nothrow) NvBufSurfTransformRect[batch_size]);
+  destination_rects_.reset(new (std::nothrow) NvBufSurfTransformRect[batch_size]);
+  if (!batch_size || !source_rects_ || !destination_rects_)
+    return fail(error_message, "cannot allocate crop descriptors for the negotiated batch");
+  options_ = options;
+  input_info_ = input;
+  output_info_ = output;
+  batch_size_ = batch_size;
+  return true;
+}
+
+bool DsxVideoConvertBackend::transform(
+    GstBuffer* input,
+    GstBuffer* output,
+    const DsxCropRect& source_crop,
+    const DsxCropRect& destination_crop,
+    gchar** error_message) {
+  Descriptor input_map(input, GST_MAP_READ), output_map(output, GST_MAP_READWRITE);
+  auto* in = input_map.get();
+  auto* out = output_map.get();
+  if (!on_device(in, gpu_id_) || !on_device(out, gpu_id_) || !in->numFilled || in->numFilled > in->batchSize ||
+      in->numFilled > batch_size_ || in->numFilled > out->batchSize)
+    return fail(error_message, "invalid HIP surface descriptor or filled count");
+  const auto from = dsx_resolve_crop(source_crop, input_info_, options_.allow_odd_crop);
+  const auto to = dsx_resolve_crop(destination_crop, output_info_, options_.allow_odd_crop);
+  if (!from.width || !from.height || !to.width || !to.height)
+    return fail(error_message, "crop rectangle resolves to zero area");
+  for (guint i = 0; i < in->numFilled; ++i) {
+    if (!matches(in->surfaceList[i], input_info_) || !matches(out->surfaceList[i], output_info_))
+      return fail(error_message, "surface geometry or format differs from negotiated caps");
+    source_rects_[i] = {from.top, from.left, from.width, from.height, {}};
+    destination_rects_[i] = {to.top, to.left, to.width, to.height, {}};
+  }
+
+  if (hipSetDevice(gpu_id_) != hipSuccess)
+    return fail(error_message, "cannot select the configured HIP device");
+  NvBufSurfTransformConfigParams session{};
+  session.compute_mode = NvBufSurfTransformCompute_GPU;
+  session.gpu_id = gpu_id_;
+  session.cuda_stream = stream_;
+  if (NvBufSurfTransformSetSessionParams(&session) != NvBufSurfTransformError_Success)
+    return fail(error_message, "cannot configure the HIP transform stream");
+  if (to.width != static_cast<guint>(output_info_.width) || to.height != static_cast<guint>(output_info_.height)) {
+    for (guint i = 0; i < in->numFilled; ++i) {
+      const auto& entry = out->surfaceList[i];
+      const auto error =
+          hipMemset2DAsync(entry.dataPtr, entry.pitch, 0, entry.width * sizeof(uint32_t), entry.height, stream_);
+      if (error != hipSuccess) {
+        (void)hipStreamSynchronize(stream_);
+        return fail(error_message, hipGetErrorString(error));
+      }
+    }
+  }
+  NvBufSurfTransformParams params{};
+  params.transform_flag = NVBUFSURF_TRANSFORM_FILTER | NVBUFSURF_TRANSFORM_CROP_SRC | NVBUFSURF_TRANSFORM_CROP_DST;
+  params.transform_filter = static_cast<NvBufSurfTransform_Inter>(options_.interpolation_method);
+  params.src_rect = source_rects_.get();
+  params.dst_rect = destination_rects_.get();
+  const auto result = NvBufSurfTransform(in, out, &params);
+  if (result != NvBufSurfTransformError_Success) {
+    (void)hipStreamSynchronize(stream_);
+    *error_message = g_strdup_printf("HIP surface transform failed (%d)", static_cast<int>(result));
+    return false;
+  }
+  out->numFilled = in->numFilled;
+  return true;
+}

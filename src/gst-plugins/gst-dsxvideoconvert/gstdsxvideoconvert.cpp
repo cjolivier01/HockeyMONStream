@@ -49,9 +49,18 @@
   "{ I420, NV12, P010_10LE, BGRx, RGBA, Y444, GRAY8, GRAY16_LE, GBR, " \
   "RGB, BGR, BGR10A2_LE, RGB10A2_LE, UYVP, UYVY, BGRA64_LE }"
 #endif
+#ifdef HSTREAM_USE_HIP
+#define DSX_CAPS GST_VIDEO_CAPS_MAKE_WITH_FEATURES(GST_CAPS_FEATURE_MEMORY_NVMM, "{ RGBA, RGB10A2_LE }") \
+    ", interlace-mode=(string)progressive"
+constexpr guint kMinimumBuffers = 0;
+constexpr guint kInitialBuffers = 0; // The caller supplies the configured pool bound.
+#else
+constexpr guint kMinimumBuffers = 1;
+constexpr guint kInitialBuffers = 4;
 #define DSX_CAPS                                                                    \
   GST_VIDEO_CAPS_MAKE_WITH_FEATURES(GST_CAPS_FEATURE_MEMORY_NVMM, DSX_NVMM_FORMATS) \
   ";" GST_VIDEO_CAPS_MAKE(DSX_RAW_FORMATS)
+#endif
 
 GST_DEBUG_CATEGORY_STATIC(gst_dsx_video_convert_debug);
 #define GST_CAT_DEFAULT gst_dsx_video_convert_debug
@@ -331,6 +340,12 @@ MetadataTransform metadata_transform(const GstDsxVideoConvert* self) {
   transform.output_height = GST_VIDEO_INFO_HEIGHT(&self->output_info);
   transform.source_crop = self->source_crop;
   transform.destination_crop = self->destination_crop;
+#ifdef HSTREAM_USE_HIP
+  if (!self->allow_odd_crop) {
+    transform.source_crop = dsx_resolve_crop(transform.source_crop, self->input_info, false);
+    transform.destination_crop = dsx_resolve_crop(transform.destination_crop, self->output_info, false);
+  }
+#endif
   transform.flip_method = self->flip_method;
   return transform;
 }
@@ -778,7 +793,11 @@ static gboolean gst_dsx_video_convert_set_caps(GstBaseTransform* transform, GstC
   gst_caps_replace(&self->output_caps, effective_output_caps);
   const gboolean needs_transform = self->disable_passthrough || self->source_crop.enabled() ||
       self->destination_crop.enabled() || self->flip_method != 0 || !same_caps;
+#ifdef HSTREAM_USE_HIP
+  const bool configured = dsx_hip_validate_caps(self, input_structure, &error_message) &&
+#else
   const bool configured = !needs_transform ||
+#endif
       self->backend->configure(
           self->input_info,
           self->output_info,
@@ -824,6 +843,10 @@ static GstCaps* gst_dsx_video_convert_transform_caps(
     result = gst_caps_make_writable(result);
     for (guint index = 0; index < gst_caps_get_size(result); ++index) {
       GstStructure* destination = gst_caps_get_structure(result, index);
+#ifdef HSTREAM_USE_HIP
+      // This backend resamples in the negotiated packed format.
+      copy_fixed_field(destination, source, "format");
+#endif
       copy_fixed_field(destination, source, "framerate");
       copy_fixed_field(destination, source, "pixel-aspect-ratio");
       copy_fixed_field(destination, source, "interlace-mode");
@@ -967,6 +990,12 @@ static gboolean gst_dsx_video_convert_decide_allocation(GstBaseTransform* transf
   const gboolean block_linear_output = self->block_linear_output;
   const gboolean contiguous_buffers = self->contiguous_buffers;
   g_mutex_unlock(&self->lock);
+#ifdef HSTREAM_USE_HIP
+  if (!output_buffers) {
+    GST_ERROR_OBJECT(self, "HIP output pool requires a configured output-buffers bound");
+    return FALSE;
+  }
+#endif
   if (!output_nvmm) {
     return GST_BASE_TRANSFORM_CLASS(gst_dsx_video_convert_parent_class)->decide_allocation(transform, query);
   }
@@ -1115,9 +1144,9 @@ static void gst_dsx_video_convert_class_init(GstDsxVideoConvertClass* klass) {
           "output-buffers",
           "Output-Buffers",
           "number of output buffers",
-          1,
+          kMinimumBuffers,
           G_MAXUINT,
-          4,
+          kInitialBuffers,
           static_cast<GParamFlags>(G_PARAM_READWRITE | GST_PARAM_MUTABLE_PLAYING | G_PARAM_STATIC_STRINGS)));
   g_object_class_install_property(
       object_class,
@@ -1262,7 +1291,7 @@ static void gst_dsx_video_convert_init(GstDsxVideoConvert* self) {
   self->batch_size = 1;
   self->silent = FALSE;
   self->gpu_id = 0;
-  self->output_buffers = 4;
+  self->output_buffers = kInitialBuffers;
   self->source_crop_string = g_strdup("0:0:0:0");
   self->destination_crop_string = g_strdup("0:0:0:0");
   self->source_crop = {};

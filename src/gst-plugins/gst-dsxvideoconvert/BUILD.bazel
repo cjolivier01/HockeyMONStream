@@ -204,3 +204,10 @@ sh_binary(
         "@deepstream//:nvvideoconvert_plugin",
     ],
 )
+
+exports_files([
+    "dsxvideoconvert_backend.h",
+    "exports.map",
+    "gstdsxvideoconvert.cpp",
+    "gstdsxvideoconvert.h",
+], visibility = ["//src/gst-plugins/gst-dsxvideoconvert/hip:__pkg__"])

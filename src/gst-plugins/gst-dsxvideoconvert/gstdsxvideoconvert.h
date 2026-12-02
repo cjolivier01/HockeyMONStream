@@ -52,4 +52,8 @@ struct _GstDsxVideoConvert {
   GMutex lock;
 };
 
+#ifdef HSTREAM_USE_HIP
+bool dsx_hip_validate_caps(const GstDsxVideoConvert* self, const GstStructure* input, gchar** error_message);
+#endif
+
 #endif // GST_DSX_VIDEO_CONVERT_H_

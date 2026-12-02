@@ -9,7 +9,13 @@
 #include <gst/gst.h>
 #include <gst/video/video.h>
 
+#ifdef HSTREAM_USE_HIP
+#include <memory>
+
+#include "hstream/src/libs/gpu/Runtime.h"
+#else
 #include <cuda_runtime_api.h>
+#endif
 
 #include "nvbufsurface.h"
 #include "nvbufsurftransform.h"
@@ -24,6 +30,10 @@ struct DsxCropRect {
     return width != 0 && height != 0;
   }
 };
+
+#ifdef HSTREAM_USE_HIP
+DsxCropRect dsx_resolve_crop(const DsxCropRect& requested, const GstVideoInfo& info, bool allow_odd);
+#endif
 
 struct DsxBackendOptions {
   guint gpu_id = 0;
@@ -63,11 +73,16 @@ class DsxVideoConvertBackend {
       gchar** error_message);
 
  private:
+#ifdef HSTREAM_USE_HIP
+  std::unique_ptr<NvBufSurfTransformRect[]> source_rects_;
+  std::unique_ptr<NvBufSurfTransformRect[]> destination_rects_;
+#else
   bool ensure_staging_surfaces(guint batch_size, gchar** error_message);
   bool upload_raw(GstBuffer* buffer, NvBufSurface* surface, guint batch_size, gchar** error_message) const;
   bool download_raw(const NvBufSurface* surface, GstBuffer* buffer, guint batch_size, gchar** error_message) const;
   bool copy_staging_surface(NvBufSurface* source, NvBufSurface* destination, guint batch_size, gchar** error_message)
       const;
+#endif
 
   GstVideoInfo input_info_{};
   GstVideoInfo output_info_{};
