@@ -36,7 +36,10 @@ class VaStereoVideo {
   // Seek must precede Read. A successful seek restarts sequence at zero.
   // Seeking exactly duration selects EOS; backward seeks after EOS are valid.
   absl::Status Seek(GstClockTime time);
-  absl::StatusOr<std::optional<VaStereoFrame>> Read();
+  // The predicate can request a seek while either camera is pulling a frame
+  // or opening its next chapter. Aborted discards the entire pair and requires
+  // a successful seek before Read can deliver another.
+  absl::StatusOr<std::optional<VaStereoFrame>> Read(const std::function<bool()>& interrupt = {});
   void Cancel() noexcept;
   GstClockTime duration() const;
   const media::Mp4VideoTrack& video_info(size_t camera) const;

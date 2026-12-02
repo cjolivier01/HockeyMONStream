@@ -637,9 +637,11 @@ the whole graph (`PipelineApp.cpp:10257`); AMD's equivalent is to stop with an
 error, as the next paragraph says, until a feature needs more.
 
 A failed seek leaves the graph stopped with an error. It never resumes on old
-sources. `VaVideoReader::Cancel()` is permanent today, so a seek cannot
-interrupt a read and waits up to the operation timeout; the reader gains an
-interruption that a seek can use.
+sources. `VaStereoVideo::Read` accepts a seek predicate. The VA reader checks
+it around each bounded pull and while advancing to the next chapter.
+Interruption discards a partial pair and requires a fresh seek. Permanent
+cancellation still retires the reader. The source pump must signal the seek
+and wait for this read to return before it flushes the old generation.
 
 Source taps for the Source preview channels sit on the VA side, before the
 converter, as NVIDIA's sit on decoder surfaces. They never pin a HIP pool.
@@ -1084,7 +1086,9 @@ Milestone 4, still owed:
   of its own small graph; milestone 6 repeats it with the Program buffer.
 - A bounded reader pool must not hang a flushing seek: the count has to cover
   what the flush holds.
-- Interrupting a reader for a seek must not retire it or leave half a pair.
+- The reader and stereo suites interrupt a stalled decoder pull and the
+  individual polls of a right-camera chapter change. Both cameras restart
+  together at the requested position.
 
 Milestone 5:
 

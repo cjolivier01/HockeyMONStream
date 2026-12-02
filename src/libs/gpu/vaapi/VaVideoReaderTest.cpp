@@ -1,5 +1,6 @@
 #include "hstream/src/libs/gpu/vaapi/VaVideoReader.h"
 
+#include <gst/app/gstappsink.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -109,7 +110,21 @@ void Exercise(const std::filesystem::path& root, bool hevc, const std::string& r
       10 * GST_SECOND,
       10 * GST_MSECOND};
   Stream stream;
+  // Capture the real sink's pad during construction so the test can stop
+  // decoded frames upstream of the bounded appsink queue, without changing
+  // the production decoder or its timeout.
+  GstPad* input = nullptr;
+  const guint added = g_signal_lookup("element-added", GST_TYPE_BIN);
+  const auto hook = g_signal_add_emission_hook(added, 0, [](GSignalInvocationHint*, guint, const GValue* args,
+                                                            gpointer data) -> gboolean {
+    auto* element = GST_ELEMENT(g_value_get_object(&args[1]));
+    if (GST_IS_APP_SINK(element))
+      *static_cast<GstPad**>(data) = gst_element_get_static_pad(element, "sink");
+    return TRUE;
+  }, &input, nullptr);
   auto reader = Take(hm::gpu::VaVideoReader::Create(config));
+  g_signal_remove_emission_hook(added, hook);
+  Check(input != nullptr, "could not locate VA reader's appsink");
   std::cout << "Opening black\n";
   Status(reader->OpenFile(black, 0));
   auto retained = Frame(*reader, 0);
@@ -134,6 +149,25 @@ void Exercise(const std::filesystem::path& root, bool hevc, const std::string& r
   Status(reader->Seek(400 * GST_MSECOND));
   (void)Frame(*reader, 10);
   const auto before = Descriptors();
+  const auto block = gst_pad_add_probe(input, GST_PAD_PROBE_TYPE_BLOCK_DOWNSTREAM,
+      [](GstPad*, GstPadProbeInfo*, gpointer) { return GST_PAD_PROBE_OK; }, nullptr, nullptr);
+  const auto start = std::chrono::steady_clock::now();
+  const auto requested = [&] { return std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(100); };
+  for (;;) {
+    auto interrupted = reader->Read(requested);
+    if (!interrupted.ok()) {
+      Check(absl::IsAborted(interrupted.status()), "stalled pull must return a seek interruption");
+      break;
+    }
+    Check(interrupted->has_value(), "EOS bypassed the blocked decoder pad");
+  }
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  Check(elapsed < std::chrono::seconds(2), "interrupted pull waited for the ten-second deadline");
+  gst_pad_remove_probe(input, block);
+  gst_object_unref(input);
+  Check(absl::IsFailedPrecondition(reader->Read().status()), "interrupted pull requires repositioning");
+  Status(reader->Seek(80 * GST_MSECOND));
+  Pixel(Frame(*reader, 2), true, stream.value);
   std::cout << "Repeated seek\n";
   for (int i = 0; i != 16; ++i) {
     Status(reader->Seek((i % 10) * 40 * GST_MSECOND));

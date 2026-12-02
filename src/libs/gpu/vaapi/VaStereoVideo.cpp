@@ -26,6 +26,12 @@ struct VaStereoVideo::Impl {
       return absl::FailedPreconditionError("Stereo video retired after failure");
     return absl::OkStatus();
   }
+  absl::Status ReadFailure(absl::Status status) {
+    positioned = false;
+    if (absl::IsAborted(status))
+      return status;
+    return Retire(std::move(status));
+  }
   absl::Status Retire(absl::Status status) {
     retired = true;
     for (auto& reader : readers)
@@ -143,7 +149,7 @@ absl::Status VaStereoVideo::Seek(GstClockTime time) {
   return absl::OkStatus();
 }
 
-absl::StatusOr<std::optional<VaStereoFrame>> VaStereoVideo::Read() {
+absl::StatusOr<std::optional<VaStereoFrame>> VaStereoVideo::Read(const std::function<bool()>& interrupt) {
   auto& impl = *impl_;
   const auto check = impl.Check();
   if (!check.ok())
@@ -158,9 +164,9 @@ absl::StatusOr<std::optional<VaStereoFrame>> VaStereoVideo::Read() {
     for (size_t camera = 0; camera < 2; ++camera) {
       if (impl.next[camera] < impl.readers[camera]->frame_count())
         continue;
-      const auto extra = impl.readers[camera]->Read();
+      const auto extra = impl.readers[camera]->Read(interrupt);
       if (!extra.ok())
-        return impl.Retire(extra.status());
+        return impl.ReadFailure(extra.status());
       if (*extra)
         return impl.Retire(absl::DataLossError("Stereo camera exceeded its prepared frame count"));
     }
@@ -169,24 +175,26 @@ absl::StatusOr<std::optional<VaStereoFrame>> VaStereoVideo::Read() {
   }
   VaStereoFrame pair;
   for (size_t camera = 0; camera < 2; ++camera) {
-    auto frame = impl.readers[camera]->Read();
+    auto frame = impl.readers[camera]->Read(interrupt);
     if (!frame.ok())
-      return impl.Retire(frame.status());
+      return impl.ReadFailure(frame.status());
     if (!*frame)
       return impl.Retire(absl::DataLossError("Stereo camera ended before its prepared frame count"));
     pair.cameras[camera] = std::move(**frame);
     for (uint64_t skip = 1;
          skip < uint64_t(impl.rates.step[camera]) && skip < impl.readers[camera]->frame_count() - impl.next[camera];
          ++skip) {
-      auto discarded = impl.readers[camera]->Read();
+      auto discarded = impl.readers[camera]->Read(interrupt);
       if (!discarded.ok())
-        return impl.Retire(discarded.status());
+        return impl.ReadFailure(discarded.status());
       if (!*discarded)
         return impl.Retire(absl::DataLossError("Stereo camera ended inside a decimation group"));
     }
     if (impl.rates.step[camera] > 1)
       pair.cameras[camera].SetFrameRate(impl.rates.fps_n, impl.rates.fps_d);
   }
+  if (interrupt && interrupt())
+    return impl.ReadFailure(absl::AbortedError("Stereo pair interrupted for seek"));
   const auto time = impl.Time(impl.next[0]), next_time = impl.Time(impl.next[0] + impl.rates.step[0]);
   if (!time.ok())
     return impl.Retire(time.status());

@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -57,11 +58,16 @@ class VaVideoReader {
   VaVideoReader(const VaVideoReader&) = delete;
   VaVideoReader& operator=(const VaVideoReader&) = delete;
 
-  absl::Status OpenFile(const std::filesystem::path& path, GstClockTime start);
+  absl::Status OpenFile(
+      const std::filesystem::path& path,
+      GstClockTime start,
+      const std::function<bool()>& interrupt = {});
   absl::Status Seek(GstClockTime time);
   // An empty optional is clean EOS. Cancellation, decoding failures and stalls
   // remain distinct errors. EOS may be followed by Seek or OpenFile.
-  absl::StatusOr<std::optional<VaVideoFrame>> Read();
+  // The owner can interrupt a pending pull to reposition. Aborted requires
+  // Seek or OpenFile before reading again. An interrupted OpenFile must reopen.
+  absl::StatusOr<std::optional<VaVideoFrame>> Read(const std::function<bool()>& interrupt = {});
   void Cancel() noexcept;
 
  private:

@@ -39,6 +39,7 @@ struct VaVideoReader::Impl {
   std::atomic<bool> cancelled{false};
   absl::Status failure;
   bool opened = false;
+  bool needs_seek = false;
   GstClockTime previous = GST_CLOCK_TIME_NONE;
   GstClockTime seek_start = GST_CLOCK_TIME_NONE;
   explicit Impl(const VaVideoReaderConfig& value) : config(value) {}
@@ -105,14 +106,19 @@ struct VaVideoReader::Impl {
       failure = std::move(status);
     return failure;
   }
-  absl::Status Check() {
+  absl::Status Check(const std::function<bool()>& interrupt = {}) {
     if (!failure.ok())
       return failure;
     if (cancelled.load(std::memory_order_relaxed))
       return Retire(absl::CancelledError("VA video reader cancelled"));
     auto* message = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR);
-    if (!message)
+    if (!message) {
+      if (interrupt && interrupt()) {
+        needs_seek = true;
+        return absl::AbortedError("VA read interrupted for seek");
+      }
       return absl::OkStatus();
+    }
     GError* error = nullptr;
     gchar* debug = nullptr;
     gst_message_parse_error(message, &error, &debug);
@@ -132,9 +138,9 @@ struct VaVideoReader::Impl {
     const auto remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - Clock::now()).count();
     return remaining <= 0 ? 0 : std::min<GstClockTime>(remaining, config.cancellation_poll_interval);
   }
-  absl::Status WaitState(Clock::time_point deadline) {
+  absl::Status WaitState(Clock::time_point deadline, const std::function<bool()>& interrupt) {
     for (;;) {
-      auto status = Check();
+      auto status = Check(interrupt);
       if (!status.ok())
         return status;
       const auto wait = Poll(deadline);
@@ -142,36 +148,39 @@ struct VaVideoReader::Impl {
         return Retire(absl::DeadlineExceededError("VA video state transition timed out"));
       const auto result = gst_element_get_state(pipeline, nullptr, nullptr, wait);
       if (result == GST_STATE_CHANGE_SUCCESS)
-        return Check();
+        return Check(interrupt);
       if (result != GST_STATE_CHANGE_ASYNC) {
         status = Check();
         return status.ok() ? Retire(absl::UnavailableError("VA video state transition failed")) : status;
       }
     }
   }
-  absl::Status State(GstState state, Clock::time_point deadline) {
-    auto status = Check();
+  absl::Status State(GstState state, Clock::time_point deadline, const std::function<bool()>& interrupt) {
+    auto status = Check(interrupt);
     if (!status.ok())
       return status;
     if (gst_element_set_state(pipeline, state) == GST_STATE_CHANGE_FAILURE) {
       status = Check();
       return status.ok() ? Retire(absl::UnavailableError("Cannot change VA video state")) : status;
     }
-    return WaitState(deadline);
+    return WaitState(deadline, interrupt);
   }
-  absl::Status Seek(GstClockTime time, Clock::time_point deadline) {
-    auto status = State(GST_STATE_PAUSED, deadline);
+  absl::Status Seek(GstClockTime time, Clock::time_point deadline, const std::function<bool()>& interrupt) {
+    auto status = State(GST_STATE_PAUSED, deadline, interrupt);
     if (!status.ok())
       return status;
     if (!gst_element_seek_simple(
             pipeline, GST_FORMAT_TIME, static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), time))
       return Retire(absl::UnavailableError("VA video seek refused"));
-    status = WaitState(deadline);
+    status = WaitState(deadline, interrupt);
     if (!status.ok())
       return status;
     previous = GST_CLOCK_TIME_NONE;
     seek_start = time;
-    return State(GST_STATE_PLAYING, deadline);
+    status = State(GST_STATE_PLAYING, deadline, interrupt);
+    if (status.ok())
+      needs_seek = false;
+    return status;
   }
 };
 
@@ -249,8 +258,12 @@ absl::StatusOr<std::unique_ptr<VaVideoReader>> VaVideoReader::Create(const VaVid
   return std::unique_ptr<VaVideoReader>(new VaVideoReader(std::move(impl)));
 }
 
-absl::Status VaVideoReader::OpenFile(const std::filesystem::path& path, GstClockTime start) {
-  auto status = impl_->Check();
+absl::Status VaVideoReader::OpenFile(
+    const std::filesystem::path& path,
+    GstClockTime start,
+    const std::function<bool()>& interrupt) {
+  impl_->opened = false;
+  auto status = impl_->Check(interrupt);
   if (!status.ok())
     return status;
   std::error_code error;
@@ -260,17 +273,17 @@ absl::Status VaVideoReader::OpenFile(const std::filesystem::path& path, GstClock
   // GStreamer 1.24's VA transform closes its filter on PAUSED -> READY but
   // opens it only on NULL -> READY. READY alone cannot renegotiate a chapter.
   // Keep the elements, but fully reset their driver state before changing files.
-  status = impl_->State(GST_STATE_NULL, deadline);
+  status = impl_->State(GST_STATE_NULL, deadline, interrupt);
   if (!status.ok())
     return status;
   for (auto* discard : impl_->discards)
     gst_bin_remove(GST_BIN(impl_->pipeline), discard);
   impl_->discards.clear();
   g_object_set(impl_->file, "location", path.c_str(), nullptr);
-  status = impl_->State(GST_STATE_PAUSED, deadline);
+  status = impl_->State(GST_STATE_PAUSED, deadline, interrupt);
   if (!status.ok())
     return status;
-  status = impl_->Seek(start, deadline);
+  status = impl_->Seek(start, deadline, interrupt);
   if (status.ok())
     impl_->opened = true;
   return status;
@@ -282,18 +295,20 @@ absl::Status VaVideoReader::Seek(GstClockTime time) {
     return status;
   if (!impl_->opened || time > G_MAXINT64)
     return impl_->Retire(absl::FailedPreconditionError("Seek requires an open video and finite time"));
-  return impl_->Seek(time, impl_->Deadline());
+  return impl_->Seek(time, impl_->Deadline(), {});
 }
 
-absl::StatusOr<std::optional<VaVideoFrame>> VaVideoReader::Read() {
-  auto status = impl_->Check();
+absl::StatusOr<std::optional<VaVideoFrame>> VaVideoReader::Read(const std::function<bool()>& interrupt) {
+  auto status = impl_->Check(interrupt);
   if (!status.ok())
     return status;
   if (!impl_->opened)
     return impl_->Retire(absl::FailedPreconditionError("Open a video before reading"));
+  if (impl_->needs_seek)
+    return absl::FailedPreconditionError("Seek the interrupted VA reader before reading");
   const auto deadline = impl_->Deadline();
   for (;;) {
-    status = impl_->Check();
+    status = impl_->Check(interrupt);
     if (!status.ok())
       return status;
     const auto wait = impl_->Poll(deadline);
@@ -301,7 +316,7 @@ absl::StatusOr<std::optional<VaVideoFrame>> VaVideoReader::Read() {
       return impl_->Retire(absl::DeadlineExceededError("VA video frame timed out"));
     VaVideoFrame frame;
     frame.sample.reset(gst_app_sink_try_pull_sample(GST_APP_SINK(impl_->sink), wait));
-    status = impl_->Check();
+    status = impl_->Check(interrupt);
     if (!status.ok())
       return status;
     if (!frame.sample) {
