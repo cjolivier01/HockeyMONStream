@@ -1,0 +1,39 @@
+load("//bazel:backend.bzl", "AMD_ONLY")
+load("//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
+
+PARENT = "//src/gst-plugins/gst-dsxvideoconvert:"
+
+gst_cc_plugin(
+    name = "gstdsxvideoconvert",
+    portable = True,
+    srcs = [PARENT + "gstdsxvideoconvert.cpp", "DsxVideoConvertHip.cpp"],
+    hdrs = [PARENT + "gstdsxvideoconvert.h", PARENT + "dsxvideoconvert_backend.h"],
+    additional_linker_inputs = [PARENT + "exports.map"],
+    copts = ["-fvisibility=hidden", "-Wall", "-Wextra", "-Werror"],
+    linkopts = ["-Wl,--version-script=$(location " + PARENT + "exports.map)"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+ELEMENT = select({
+    "//:use_hip": [":libgstdsxvideoconvert.so"],
+    "//conditions:default": [PARENT + "libgstdsxvideoconvert.so"],
+})
+
+cc_test(
+    name = "packed_resample_test",
+    size = "medium",
+    srcs = ["PackedResampleTest.cpp"],
+    args = select({
+        "//:use_hip": ["$(location :libgstdsxvideoconvert.so)"],
+        "//conditions:default": ["$(location " + PARENT + "libgstdsxvideoconvert.so)"],
+    }),
+    data = ELEMENT,
+    tags = ["manual", "requires-gpu"],
+    deps = [
+        "//src/libs/common:decoded_frame_sequence_meta",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu:runtime",
+        "@gstreamer",
+    ],
+)

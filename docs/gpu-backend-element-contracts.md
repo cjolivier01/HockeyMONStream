@@ -1071,6 +1071,12 @@ and the legacy renderer moved together, since a process imports one way; the
 checking mode's default and what it cannot detect, in section 4; and
 `make test-amd-import` for the manual AMD hardware tests that import.
 
+The in-graph converter resamples and crops homogeneous RGBA and RGB10A2
+batches. It clears the destination crop exterior on the transform stream and
+keeps explicit, full-range RGB colorimetry in caps. The packed-resample test
+loads the real element, checks the SDK-backed path on NVIDIA and the HIP path
+on AMD, and includes the SDK's packed-byte bilinear boundary behavior.
+
 The branch handoff sink passes the original buffer to one reader from
 `render`. Its test runs a pool of one through pause/resume, flush, EOS and
 READY, including mux-counter timestamps outside the camera segment. The
@@ -1083,9 +1089,6 @@ Milestone 4, still owed:
   input caps, and section 7 sends consumers to the surface's enumerator after
   the mux has dropped colorimetry from its caps. Those two are replaced by one
   rule here, with its case on an input that is not BT.709.
-- The pool accepts `clear-chroma` and ignores it, and an allocation is not
-  cleared. NVIDIA's backend clears before a destination crop itself. The
-  in-graph mode does the same, or the pool honours the key once at allocation.
 - The converter fixes its output caps from its input caps and does not ask the
   mux. The mux answers a caps query from its template before it has caps, and
   from its current caps, `batch-size` included, afterwards. The case is the
