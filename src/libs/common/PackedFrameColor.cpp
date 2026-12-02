@@ -20,14 +20,13 @@ const GstMetaInfo* ColorInfo() {
   return info;
 }
 
-bool Valid(const GstVideoColorimetry& color) {
+bool Known(int transfer, int primary) {
   // These built-in enum types are process-wide and static. Pin each class
   // once, instead of taking and dropping a type-class reference per frame.
   static auto* transfers = G_ENUM_CLASS(g_type_class_ref(GST_TYPE_VIDEO_TRANSFER_FUNCTION));
   static auto* primaries = G_ENUM_CLASS(g_type_class_ref(GST_TYPE_VIDEO_COLOR_PRIMARIES));
-  return color.range == GST_VIDEO_COLOR_RANGE_0_255 && color.matrix == GST_VIDEO_COLOR_MATRIX_RGB &&
-      color.transfer != GST_VIDEO_TRANSFER_UNKNOWN && color.primaries != GST_VIDEO_COLOR_PRIMARIES_UNKNOWN &&
-      g_enum_get_value(transfers, color.transfer) && g_enum_get_value(primaries, color.primaries);
+  return transfer != GST_VIDEO_TRANSFER_UNKNOWN && primary != GST_VIDEO_COLOR_PRIMARIES_UNKNOWN &&
+      g_enum_get_value(transfers, transfer) && g_enum_get_value(primaries, primary);
 }
 } // namespace
 
@@ -41,18 +40,20 @@ std::optional<GstVideoColorimetry> packed_frame_color(GstBuffer* buffer) {
     return std::nullopt;
   const auto* fields = gst_custom_meta_get_structure(reinterpret_cast<GstCustomMeta*>(meta));
   gint transfer, primaries;
-  if (!gst_structure_get_int(fields, "transfer", &transfer) || !gst_structure_get_int(fields, "primaries", &primaries))
+  if (!gst_structure_get_int(fields, "transfer", &transfer) ||
+      !gst_structure_get_int(fields, "primaries", &primaries) || !Known(transfer, primaries))
     return std::nullopt;
   GstVideoColorimetry color{
       GST_VIDEO_COLOR_RANGE_0_255,
       GST_VIDEO_COLOR_MATRIX_RGB,
       static_cast<GstVideoTransferFunction>(transfer),
       static_cast<GstVideoColorPrimaries>(primaries)};
-  return Valid(color) ? std::optional<GstVideoColorimetry>(color) : std::nullopt;
+  return color;
 }
 
 bool set_packed_frame_color(GstBuffer* buffer, const GstVideoColorimetry& color) {
-  if (!buffer || !gst_buffer_is_writable(buffer) || !Valid(color))
+  if (!buffer || !gst_buffer_is_writable(buffer) || color.range != GST_VIDEO_COLOR_RANGE_0_255 ||
+      color.matrix != GST_VIDEO_COLOR_MATRIX_RGB || !Known(color.transfer, color.primaries))
     return false;
   const auto* info = ColorInfo();
   if (!info)

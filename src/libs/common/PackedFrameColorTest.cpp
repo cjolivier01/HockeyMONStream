@@ -32,6 +32,16 @@ int main(int argc, char** argv) {
   auto* source = gst_buffer_get_custom_meta(carrier.get(), "GstHmPackedFrameColorV1");
   gst_structure_set(gst_custom_meta_get_structure(source), "transfer", G_TYPE_INT, 9999, nullptr);
   g_assert_false(hm::packed_frame_color(carrier.get()).has_value());
+  gst_structure_set(
+      gst_custom_meta_get_structure(source),
+      "transfer",
+      G_TYPE_INT,
+      int(rgb.transfer),
+      "primaries",
+      G_TYPE_INT,
+      -99,
+      nullptr);
+  g_assert_false(hm::packed_frame_color(carrier.get()).has_value());
   carrier.reset();
   auto color = hm::packed_frame_color(demuxed.get());
   g_assert_true(color && gst_video_colorimetry_is_equal(&*color, &rgb));
