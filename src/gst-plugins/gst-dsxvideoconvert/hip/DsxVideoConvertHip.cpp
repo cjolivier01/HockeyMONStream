@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <new>
 
+#include "hstream/src/libs/common/GstVideoColorValidation.h"
+
 namespace {
 bool fail(gchar** message, const char* detail) {
   *message = g_strdup(detail);
@@ -47,21 +49,14 @@ bool matches(const NvBufSurfaceParams& entry, const GstVideoInfo& info) {
       entry.dataSize >= static_cast<guint64>(entry.pitch) * (entry.height - 1) + entry.width * sizeof(uint32_t);
 }
 
-bool known_value(GType type, int value) {
-  auto* values = G_ENUM_CLASS(g_type_class_ref(type));
-  const bool known = value != 0 && g_enum_get_value(values, value);
-  g_type_class_unref(values);
-  return known;
-}
 } // namespace
 
 bool dsx_hip_validate_caps(const GstDsxVideoConvert* self, const GstStructure* input, gchar** error_message) {
   GstVideoColorimetry color{};
   const gchar* color_name = gst_structure_get_string(input, "colorimetry");
   if (!color_name || !gst_video_colorimetry_from_string(&color, color_name) ||
-      color.matrix != GST_VIDEO_COLOR_MATRIX_RGB || color.range != GST_VIDEO_COLOR_RANGE_0_255 ||
-      !known_value(GST_TYPE_VIDEO_COLOR_PRIMARIES, color.primaries) ||
-      !known_value(GST_TYPE_VIDEO_TRANSFER_FUNCTION, color.transfer))
+      !hm::valid_video_colorimetry(color) || color.matrix != GST_VIDEO_COLOR_MATRIX_RGB ||
+      color.range != GST_VIDEO_COLOR_RANGE_0_255)
     return fail(error_message, "HIP resampling requires explicit full-range RGB colorimetry");
   if (self->input_info.interlace_mode != GST_VIDEO_INTERLACE_MODE_PROGRESSIVE ||
       self->output_info.interlace_mode != GST_VIDEO_INTERLACE_MODE_PROGRESSIVE)

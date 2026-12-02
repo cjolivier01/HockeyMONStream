@@ -8,6 +8,7 @@ gst_cc_plugin(
     portable = True,
     srcs = [PARENT + "gstdsxvideoconvert.cpp", "DsxVideoConvertHip.cpp"],
     hdrs = [PARENT + "gstdsxvideoconvert.h", PARENT + "dsxvideoconvert_backend.h"],
+    deps = ["//src/libs/common:gst_video_color_validation"],
     additional_linker_inputs = [PARENT + "exports.map"],
     copts = ["-fvisibility=hidden", "-Wall", "-Wextra", "-Werror"],
     linkopts = ["-Wl,--version-script=$(location " + PARENT + "exports.map)"],

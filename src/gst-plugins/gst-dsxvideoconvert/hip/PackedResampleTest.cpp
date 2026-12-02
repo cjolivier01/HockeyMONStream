@@ -254,6 +254,8 @@ int main(int argc, char** argv) {
   run(false, 1, 0, nullptr, 2, false);
   run(false, 1, 1, "sRGB", 2, false, "interleaved");
   run(false, 1, 0, "1:1:99:1", 2, false);
+  run(false, 1, 0, "-44:1:5:1", 2, false);
+  run(false, 1, 0, "1:99:5:1", 2, false);
   run(true, 1, 0, "1:1:13:99", 2, false);
   run(false, 1, 0, "sRGB", 0, false);
   run(true, 1, 0, "1:1:13:7", 2, true); // Caps retain BT.2020 primaries across this packed resample.
