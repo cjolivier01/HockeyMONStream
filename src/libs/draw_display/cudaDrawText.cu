@@ -1,4 +1,4 @@
-#include <cuda_runtime.h>
+#include "hstream/src/libs/gpu/Runtime.h"
 
 namespace hm {
 namespace draw_display {

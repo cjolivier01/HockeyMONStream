@@ -4,10 +4,10 @@
 audit that ends 1b keeps ten files only provisionally: whether the releases
 it read may stand for the one their code was taken from, and the notice they
 should carry, are the owner's to answer. Of milestone 3, the HIP kernels
-compile in the sandbox, three of its four kernels are moved, the conversion
+compile in the sandbox, all four kernels are moved, the conversion
 kernels and the NPP equivalents are written, and `common:status`,
 `common:surface` and the libraries that use the batch metadata and nothing
-else of the SDK build for both backends. Its text kernel, `gst_cc_plugin`'s
+else of the SDK build for both backends. `gst_cc_plugin`'s
 portable mode and what `docs/gpu-backend-element-contracts.md` carries into
 it are not done. Milestone 4 has its first piece, the VA import facility. The
 rest is proposed. `docs/amd-gpu.md` describes what the ROCm build does today.
@@ -782,10 +782,10 @@ qualified before it replaces the old.
 ### 5. Kernels
 
 - Move four CUDA-only kernels to `gpu_library`: `cudaHighBitStitch`,
-  `cudaPlayCropper`, `ScoreboardCuda`, `cudaDrawText`. The first three are
+  `cudaPlayCropper`, `ScoreboardCuda`, `cudaDrawText`. All four are
   moved. Each kernel's header is in a header library among its dependencies,
-  as the other shared kernels' are: the scoreboard's became one, and the
-  other two had theirs, which are for both backends now. `ScoreboardCuda`
+  as the other shared kernels' are: the scoreboard's and text kernel's became
+  separate header targets, and the other two had theirs. `ScoreboardCuda`
   needed nothing new of `gpu_library`: the one option its rule set changed
   nothing in what nvcc made. The other two needed one thing. Their rules
   asked the host compiler for position-independent code, without which the
@@ -794,8 +794,8 @@ qualified before it replaces the old.
   `nvcc_copts`, and the two kernels keep the options they had.
   `cudaPlayCropper` has no kernel of its own: it hands a surface of the batch
   layer to the Program kernel, and is compiled as a kernel source so that
-  NVIDIA's object stays what it was. `gpu_library` gains `hdrs` only if
-  `cudaDrawText` needs it. An earlier draft also gave its HIP objects a
+  NVIDIA's object stays what it was. The text kernel keeps its existing nvcc
+  options too. An earlier draft also gave the HIP objects a
   dependency file, to hold a kernel to the files its target declares. The
   kernels are compiled in the sandbox for that instead; [Per-PR
   gates](#per-pr-gates) says why.
@@ -1114,7 +1114,12 @@ nvcc, as these rules run it, does not make the same object twice. It names the
 temporary file of its host pass after its own process, and the name stays in
 the object's symbols and in whatever is linked from it, whose build ID then
 differs too. Told to keep its intermediate files, nvcc names them after the
-source instead, and the same kernel then compiles to the same object. Two
+source instead, and the same kernel then compiles to the same object. For
+kernels in an anonymous namespace, nvcc also hashes the resolved source path
+into its symbols. Compare base and head from the same source path, compiling
+each revision there in turn with its own recorded arguments; separate
+worktrees alone do not satisfy that condition. Compare the untouched objects
+and their complete fat binary sections, without rewriting symbol names. Two
 rules ask for that, with `-keep`: the play cropper's and the one for drawn
 text. No other does yet. So the comparison gives the option to both builds,
 with `--@rules_cuda//cuda:copts=-keep`, and is then of whole files by SHA-256
@@ -1278,7 +1283,7 @@ cutover.
 3. **Portable foundations.** The libraries plugins sit on lose their fences,
    bottom-up, and their tests run on AMD: `common:status` and
    `common:surface` have lost theirs; `gst_cc_plugin`'s portable mode; the
-   four kernels, of which three are moved; the conversion kernels and the NPP
+   four kernels, which are moved; the conversion kernels and the NPP
    equivalents, which are written; the HIP kernel compilations in the
    sandbox, which is done.
 4. **AMD edge elements,** each with its conformance suite: the import facility
