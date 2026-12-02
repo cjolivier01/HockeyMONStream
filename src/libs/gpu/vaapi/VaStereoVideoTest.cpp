@@ -77,6 +77,27 @@ static int Exercise() {
         "Stereo seek did not atomically reset pairing and sequence");
     Pixel(pair->cameras[0], false);
     Pixel(pair->cameras[1], true);
+    // Interrupt at successive poll points across a pair. This boundary makes
+    // the right camera open its white chapter while the left is still black.
+    // Even if a surface was already pulled, the next seek must restore both.
+    for (int trigger = 1; trigger <= 40; ++trigger) {
+      Status(source->Seek(110 * GST_MSECOND));
+      Check(Take(source->Read())->source_indices[1] == 4, "prepare right-camera chapter boundary");
+      int polls = 0;
+      auto partial = source->Read([&] { return ++polls == trigger; });
+      if (partial.ok()) {
+        Check(polls < trigger, "interruption went unnoticed");
+        break;
+      }
+      Check(absl::IsAborted(partial.status()), "seek interruption retired the pair");
+      Check(absl::IsFailedPrecondition(source->Read().status()), "continued with a partial pair");
+      Status(source->Seek(0));
+      auto restarted = Take(source->Read());
+      Check(restarted && restarted->sequence == 0 && restarted->source_indices[0] == 1 &&
+                restarted->source_indices[1] == 2, "seek after interrupted chapter returned stale indices");
+      Pixel(restarted->cameras[0], false);
+      Pixel(restarted->cameras[1], false);
+    }
     Status(source->Seek(source->duration()));
     Check(!Take(source->Read()), "Seek to paired end did not select EOS");
     Check(absl::IsOutOfRange(source->Seek(GST_CLOCK_TIME_NONE)), "Invalid stereo seek accepted");

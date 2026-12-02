@@ -32,7 +32,7 @@ class VaVideoPlaylist {
   absl::Status SeekFrame(uint64_t frame);
   // Returned frame.time is global video time. The sample's segment/PTS remain
   // file-relative and unmodified. Returned samples outlive transitions/owner.
-  absl::StatusOr<std::optional<VaVideoFrame>> Read();
+  absl::StatusOr<std::optional<VaVideoFrame>> Read(const std::function<bool()>& interrupt = {});
   void Cancel() noexcept;
   GstClockTime duration() const;
   uint64_t frame_count() const;

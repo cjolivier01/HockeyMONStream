@@ -49,18 +49,29 @@ struct VaVideoPlaylist::Impl {
       return absl::FailedPreconditionError("VA playlist retired after failure");
     return absl::OkStatus();
   }
+  absl::Status ReadFailure(absl::Status status) {
+    positioned = false;
+    if (absl::IsAborted(status))
+      return status;
+    return Retire(std::move(status));
+  }
   absl::Status Retire(absl::Status status) {
     retired = true;
     return status;
   }
-  absl::Status Open(size_t index, GstClockTime position) {
+  absl::Status Open(size_t index, GstClockTime position, const std::function<bool()>& interrupt = {}) {
     const auto& target = chapters[index];
     struct stat current {};
     if (stat(target.file.c_str(), &current) || !SameFile(target.identity, current))
       return Retire(absl::FailedPreconditionError("Playlist chapter changed after discovery: " + target.file.string()));
-    const auto status = opened && chapter == index ? reader->Seek(position) : reader->OpenFile(target.file, position);
-    if (!status.ok())
-      return Retire(status);
+    const auto status =
+        opened && chapter == index ? reader->Seek(position) : reader->OpenFile(target.file, position, interrupt);
+    if (!status.ok()) {
+      // An interrupted chapter transition can already have replaced the
+      // decoder's location. Reopen even if the next seek names the old index.
+      opened = false;
+      return ReadFailure(status);
+    }
     chapter = index;
     opened = true;
     return absl::OkStatus();
@@ -169,7 +180,7 @@ absl::Status VaVideoPlaylist::SeekFrame(uint64_t frame) {
   return absl::OkStatus();
 }
 
-absl::StatusOr<std::optional<VaVideoFrame>> VaVideoPlaylist::Read() {
+absl::StatusOr<std::optional<VaVideoFrame>> VaVideoPlaylist::Read(const std::function<bool()>& interrupt) {
   auto& impl = *impl_;
   for (;;) {
     const auto status = impl.Check();
@@ -179,9 +190,9 @@ absl::StatusOr<std::optional<VaVideoFrame>> VaVideoPlaylist::Read() {
       return absl::FailedPreconditionError("Seek the playlist before reading");
     if (impl.eos)
       return std::nullopt;
-    auto read = impl.reader->Read();
+    auto read = impl.reader->Read(interrupt);
     if (!read.ok())
-      return impl.Retire(read.status());
+      return impl.ReadFailure(read.status());
     if (!read->has_value()) {
       if (impl.expected_frame && *impl.expected_frame != impl.chapters[impl.chapter].video.frames)
         return impl.Retire(absl::DataLossError("Chapter ended before its advertised frame count"));
@@ -190,7 +201,7 @@ absl::StatusOr<std::optional<VaVideoFrame>> VaVideoPlaylist::Read() {
         return std::nullopt;
       }
       const auto next = impl.chapter + 1;
-      const auto opened = impl.Open(next, impl.chapters[next].video.start_ns);
+      const auto opened = impl.Open(next, impl.chapters[next].video.start_ns, interrupt);
       if (!opened.ok())
         return opened;
       if (impl.expected_frame)
