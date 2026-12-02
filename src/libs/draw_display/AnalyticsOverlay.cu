@@ -114,7 +114,7 @@ __global__ void Draw(
 // Encoder outputs use 4:2:0 chroma. One thread owns a 2x2 luma group and its
 // chroma sample, avoiding concurrent UV writes at glyph edges. Only active
 // watermark tiles launch; there is no full-frame pass or readback.
-template <bool TenBit>
+template <bool TenBit, bool Nv12 = false>
 __global__ void Draw420(
     ImageView image,
     const Command* commands,
@@ -149,6 +149,10 @@ __global__ void Draw420(
         reinterpret_cast<const uint16_t*>(static_cast<const uint8_t*>(image.chroma) + (y / 2) * image.chroma_pitch) + x;
     u = uv[0] / storage_scale;
     v = uv[1] / storage_scale;
+  } else if constexpr (Nv12) {
+    const auto* uv = static_cast<const uint8_t*>(image.chroma) + (y / 2) * image.chroma_pitch + x;
+    u = uv[0];
+    v = uv[1];
   } else {
     u = (static_cast<const uint8_t*>(image.chroma) + (y / 2) * image.chroma_pitch)[x / 2];
     v = (static_cast<const uint8_t*>(image.chroma_v) + (y / 2) * image.chroma_v_pitch)[x / 2];
@@ -191,6 +195,10 @@ __global__ void Draw420(
     auto* uv = reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(image.chroma) + (y / 2) * image.chroma_pitch) + x;
     uv[0] = static_cast<uint16_t>(fminf(1023.0F, fmaxf(0.0F, floorf(u + 0.5F)))) << 6;
     uv[1] = static_cast<uint16_t>(fminf(1023.0F, fmaxf(0.0F, floorf(v + 0.5F)))) << 6;
+  } else if constexpr (Nv12) {
+    auto* uv = static_cast<uint8_t*>(image.chroma) + (y / 2) * image.chroma_pitch + x;
+    uv[0] = static_cast<uint8_t>(fminf(255.0F, fmaxf(0.0F, floorf(u + 0.5F))));
+    uv[1] = static_cast<uint8_t>(fminf(255.0F, fmaxf(0.0F, floorf(v + 0.5F))));
   } else {
     (static_cast<uint8_t*>(image.chroma) + (y / 2) * image.chroma_pitch)[x / 2] =
         static_cast<uint8_t>(fminf(255.0F, fmaxf(0.0F, floorf(u + 0.5F))));
@@ -216,6 +224,9 @@ cudaError_t Raster(
         image, commands, tiles, references, atlas, units_x, units_y);
   else if (image.format == PixelFormat::kI420)
     Draw420<false><<<tile_count, dim3(kTileSize / 2, kTileSize / 2), 0, stream>>>(
+        image, commands, tiles, references, atlas, units_x, units_y);
+  else if (image.format == PixelFormat::kNv12)
+    Draw420<false, true><<<tile_count, dim3(kTileSize / 2, kTileSize / 2), 0, stream>>>(
         image, commands, tiles, references, atlas, units_x, units_y);
   else if (image.format == PixelFormat::kRgb10A2)
     Draw<true><<<tile_count, threads, 0, stream>>>(image, commands, tiles, references, atlas, units_x, units_y);

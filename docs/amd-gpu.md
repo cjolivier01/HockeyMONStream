@@ -857,6 +857,13 @@ probe's horizontal mirror places the object at x=53 while its pixels start
 at x=73. Display primitives also retain the SDK's scale and translation.
 The test runs under `make test-amd-video`.
 
+The stitched archive bridge draws the shared SportsAI and HockeyMON mark
+on the private VA output before encoding. NV12 and P010 carry the negotiated
+matrix and range through the sparse draw. A missing font or failed GPU draw
+stops the branch. The ordinary Program archive bridge leaves its input mark
+to the full-resolution cropper, as NVIDIA does. These bridges have not replaced
+the limited CLI output loop.
+
 The archive bridge’s cubic and Lanczos modes use the same reconstruction
 when resizing RGB directly into the sink’s NV12 or P010 surface. The cubic
 kernel uses the four-point Lagrange basis and Lanczos uses a normalized

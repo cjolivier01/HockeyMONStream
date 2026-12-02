@@ -24,15 +24,15 @@ struct Color {
   float red{0}, green{0}, blue{0}, alpha{1};
 };
 enum class TextWeight { kRegular, kBold };
-enum class PixelFormat { kRgba8, kRgb10A2, kI420, kP010 };
+enum class PixelFormat { kRgba8, kRgb10A2, kI420, kP010, kNv12 };
 struct ImageView {
   void* data{nullptr};
   size_t pitch{0};
   uint32_t width{0}, height{0};
   // Packed R is bits 0..9, G 10..19, B 20..29, A 30..31.
   PixelFormat format{PixelFormat::kRgba8};
-  // Planar encoder outputs. I420 uses two 8-bit chroma planes; P010 uses one
-  // interleaved 16-bit UV plane with 10-bit samples in the high bits.
+  // I420 has separate U and V planes. NV12 and P010 interleave U and V
+  // in one plane. P010 stores ten-bit samples in the high bits of uint16_t.
   void* chroma{nullptr};
   size_t chroma_pitch{0};
   void* chroma_v{nullptr};

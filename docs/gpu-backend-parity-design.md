@@ -1191,7 +1191,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Program crop, tone, scoreboard camera | Have | 6 |
 | Saved scoreboard overlay with bilinear filtering | Have | 6 |
 | Scoreboard overlay with other filtering or sharpening | Refused | 6 |
-| Watermark on Program and on the stitched archive | Missing | 6 and 7 |
+| Watermark on Program and on the stitched archive | Stitched VA bridge draws it at encoder resolution. Program awaits the shared cropper. The limited CLI still lacks both routes | 6 and 7 |
 | Watermark on the stitched preview | Missing | 8, with the preview sink that draws it |
 | Program and 4K Main10 HEVC; mobile 8-bit H.264 in MP4; managed publication | Have | 7 |
 | Other codecs, containers and profiles | Refused | 7, for what `VaProgramSink` can be taught. It has three kinds today: discard, HEVC in MP4, and preview |

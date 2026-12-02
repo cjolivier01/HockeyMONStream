@@ -1,6 +1,7 @@
 #include "hstream/src/libs/program/VaSinkConversion.h"
 
 #include "hstream/src/libs/common/GstVideoColorValidation.h"
+#include "hstream/src/libs/draw_display/Watermark.h"
 #include "hstream/src/libs/gpu/vaapi/PackedHipSurface.h"
 #include "hstream/src/libs/program/VaProgramOutput.h"
 
@@ -27,13 +28,45 @@ absl::StatusOr<gpu::RgbResizeFilter> VaArchiveFilter(program::ArchiveInterpolati
   return absl::InvalidArgumentError("Unknown archive interpolation method");
 }
 
+absl::Status VaArchiveWatermark::Draw(const YuvOutput& output, hipStream_t stream) {
+  namespace overlay = draw_display::analytics;
+  if (output.width <= 0 || output.height <= 0 ||
+      (output.format != gpu::PixelFormat::kNv12 && output.format != gpu::PixelFormat::kP010))
+    return absl::InvalidArgumentError("Stitched archive watermark requires NV12 or P010");
+  if (output.width != width_ || output.height != height_) {
+    draw_display::analytics::CommandList commands;
+    if (!draw_display::AppendWatermark(&commands, output.width, output.height))
+      return absl::ResourceExhaustedError("Stitched archive watermark command capacity exhausted");
+    commands_ = std::move(commands);
+    width_ = output.width;
+    height_ = output.height;
+  }
+  overlay::ImageView image{
+      output.y,
+      output.y_pitch,
+      static_cast<uint32_t>(output.width),
+      static_cast<uint32_t>(output.height),
+      output.format == gpu::PixelFormat::kP010 ? overlay::PixelFormat::kP010 : overlay::PixelFormat::kNv12};
+  image.chroma = output.uv;
+  image.chroma_pitch = output.uv_pitch;
+  image.explicit_yuv_encoding = true;
+  image.yuv_encoding = output.color;
+  const auto rendered = compositor_.Render(image, commands_, stream);
+  if (rendered.status != overlay::RenderStatus::kOk || !rendered.launched)
+    return absl::InternalError(
+        std::string("Stitched archive watermark render failed: ") + overlay::ToString(rendered.status) +
+        overlay::Remedy(rendered.status) + " (" + hipGetErrorString(rendered.cuda_error) + ")");
+  return absl::OkStatus();
+}
+
 absl::StatusOr<std::unique_ptr<gpu::VaHipFrame>> ConvertToVaSinkSurface(
     const NvBufSurface& input,
     const GstVideoColorimetry& rgb,
     GstBuffer* output,
     const GstVideoInfo& info,
     gpu::RgbResizeFilter filter,
-    hipStream_t stream) {
+    hipStream_t stream,
+    VaArchiveWatermark* stitched_watermark) {
   if (input.numFilled != 1)
     return absl::InvalidArgumentError("Expected one filled HIP surface");
   if (!valid_video_colorimetry(rgb) || !valid_video_colorimetry(info.colorimetry) ||
@@ -57,6 +90,11 @@ absl::StatusOr<std::unique_ptr<gpu::VaHipFrame>> ConvertToVaSinkSurface(
   const auto status = gpu::ScaleRgbToCenteredYuv420(source, target, filter, stream);
   if (status != hipSuccess)
     return absl::InternalError(hipGetErrorString(status));
+  if (stitched_watermark) {
+    const auto marked = stitched_watermark->Draw(*yuv, stream);
+    if (!marked.ok())
+      return marked;
+  }
   return frame;
 }
 } // namespace hm::playcropper

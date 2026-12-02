@@ -749,7 +749,13 @@ Cases: output colorimetry per mode; dimensions under each orientation;
 metadata carried; a buffer held across a renegotiation.
 
 The archive watermark draws on the encoder input, as on NVIDIA. On AMD that is
-the VA surface, through the import facility in section 4.
+the VA surface, through the import facility in section 4. The stitched archive
+bridge draws the shared glyph commands into its private NV12 or P010 surface
+after conversion, on the same stream and before the encoder fence. Both GPUs
+check NV12 UV ordering and padding. On AMD, the camera-to-archive test decodes
+the marked HEVC file and checks the red glyph region. The Program archive
+bridge takes the mark already drawn on the full-sized Program by the cropper.
+Its 4K and mobile copies resize that mark with the rest of the image.
 
 The HIP graph converter and the archive sink share four-point Lagrange
 cubic and normalized Lanczos-3 reconstruction. Source coordinates are

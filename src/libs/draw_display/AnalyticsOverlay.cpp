@@ -334,7 +334,8 @@ RenderResult Compositor::RenderMapped(
     result.cuda_error = error;
     return result;
   };
-  const bool planar = image.format == PixelFormat::kI420 || image.format == PixelFormat::kP010;
+  const bool planar =
+      image.format == PixelFormat::kI420 || image.format == PixelFormat::kP010 || image.format == PixelFormat::kNv12;
   if (!Finite(coordinate_width) || !Finite(coordinate_height) || coordinate_width <= 0 || coordinate_height <= 0)
     return invalid();
   if (image.explicit_yuv_encoding) {
@@ -354,7 +355,9 @@ RenderResult Compositor::RenderMapped(
       (image.format != PixelFormat::kRgba8 && image.format != PixelFormat::kRgb10A2 && !planar) ||
       (planar &&
        ((image.width % 2) || (image.height % 2) || !image.chroma ||
-        image.chroma_pitch < (image.format == PixelFormat::kP010 ? size_t(image.width) * 2 : image.width / 2) ||
+        image.chroma_pitch < (image.format == PixelFormat::kI420 ? image.width / 2 : image.width * luma_bytes) ||
+        (image.format == PixelFormat::kNv12 &&
+         image.chroma_pitch > std::numeric_limits<size_t>::max() / (image.height / 2)) ||
         (image.format == PixelFormat::kI420 && (!image.chroma_v || image.chroma_v_pitch < image.width / 2)))) ||
       !limits_.active_tiles || limits_.active_tiles > kMaximumActiveTiles || !limits_.tile_references ||
       limits_.tile_references > kMaximumTileReferences || !limits_.upload_bytes ||
