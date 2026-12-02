@@ -5,6 +5,7 @@
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 
+#include <dlfcn.h>
 #include <gst/va/gstva.h>
 #include <gst/video/video.h>
 #include <va/va_drmcommon.h>
@@ -1382,7 +1383,7 @@ void LaterExports() {
 // ---------------------------------------------------------------------------
 // The mode itself. This runs first, in a process that has set none.
 
-void ModeRules() {
+void ModeRules(const char* consumer_path) {
   using hm::gpu::SetVaImportMode;
   Check(hm::gpu::ParseVaImportMode("kept") == VaImportMode::kKept, "kept");
   Check(hm::gpu::ParseVaImportMode("kept-checked") == VaImportMode::kKeptChecked, "kept-checked");
@@ -1402,7 +1403,14 @@ void ModeRules() {
   Refused(use().status(), absl::StatusCode::kFailedPrecondition, "No VA import mode was set", "an import before any mode");
   Check(VaImportCountsNow().uses == 0 && VaImportCountsNow().made == 0, "a refused import left something");
 
-  Ok(SetVaImportMode(VaImportMode::kPerUse), "the first mode");
+  // An independently loaded element must contend for the same import mode.
+  // Prefer the module's own definitions to catch a statically linked copy
+  // even if the host happens to export the same symbols.
+  void* consumer = dlopen(consumer_path, RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+  Setup(consumer != nullptr, "loading the VA import consumer fixture");
+  const auto change_to_per_use = reinterpret_cast<bool (*)()>(dlsym(consumer, "change_to_per_use"));
+  Setup(change_to_per_use != nullptr, "loading the fixture's mode setter");
+  Check(change_to_per_use(), "the consumer sets the first import mode for the host");
   {
     auto frame = use();
     Ok(frame.status(), "a use under the first mode");
@@ -1422,9 +1430,12 @@ void ModeRules() {
   refused(SetVaImportMode(VaImportMode::kPerUse), "another mode while an import is kept");
   refused(SetVaImportMode(VaImportMode::kKeptChecked), "the checking mode while an import is kept");
   Ok(SetVaImportMode(VaImportMode::kKept), "the same mode while an import is kept");
+  Check(!change_to_per_use(), "another module changed mode while an import was kept");
   gst_buffer_unref(buffer);
   pool.reset();
   Check(VaImportCountsNow().kept == 0, "the kept import outlived its pool");
+  Check(change_to_per_use(), "the other module can change mode once the pool drains");
+  dlclose(consumer);
   Ok(SetVaImportMode(VaImportMode::kKeptChecked), "another mode once nothing is kept");
   Ok(SetVaImportMode(VaImportMode::kPerUse), "and another");
   std::cout << "the mode: none until it is set, and no other while anything is imported" << std::endl;
@@ -1434,7 +1445,8 @@ void ModeRules() {
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   HipSetup(hipSetDevice(0), "hipSetDevice");
-  ModeRules();
+  Setup(argc == 2, "expected the VA import consumer fixture path");
+  ModeRules(argv[1]);
   const auto ten_bit = Make("h265", 1920, 1080, 120);
   const auto eight_bit = Make("h264", 640, 360, 120);
   const auto small = Make("h265", 1280, 720, 120);

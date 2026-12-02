@@ -771,6 +771,13 @@ passes on `rocky` with ROCm and no NVIDIA SDK, on `meshy` with CUDA, and on
 `stubby` with the native Jetson configuration. This checks the build and loader
 boundary; it adds no AMD processing or preview feature.
 
+The AMD executable and loadable elements link the same
+`libhstream_va_import.so.1`. It owns the process's VA import mode, active
+uses and kept imports. Bazel supplies it through each consumer's runfiles.
+A relocated runtime must put this SONAME on the loader path. The staging
+test checks the mapped file's identity and the hardware import test checks
+that a loaded module and the host enforce the same admission rules.
+
 ## Application work still required
 
 | Boundary | Current implementation | Remaining AMD work |
