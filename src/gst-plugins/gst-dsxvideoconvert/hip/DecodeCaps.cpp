@@ -109,8 +109,21 @@ GstCaps* dsx_hip_transform_caps(
       derived = gst_caps_copy(packed);
       auto* out = gst_caps_get_structure(derived, 0);
       copy_timing(out, input);
-      for (const char* field : {"format", "colorimetry", "chroma-site", "batch-size", "num-surfaces-per-frame"})
+      for (const char* field : {"colorimetry", "chroma-site", "batch-size", "num-surfaces-per-frame"})
         copy_field(out, input, field);
+      // Offer native precision first when the other pad has no preference.
+      // Each side can also request an explicit packed depth conversion.
+      if (const char* native_format = gst_structure_get_string(input, "format")) {
+        auto* changed = gst_caps_copy(derived);
+        gst_structure_set(out, "format", G_TYPE_STRING, native_format, nullptr);
+        gst_structure_set(
+            gst_caps_get_structure(changed, 0),
+            "format",
+            G_TYPE_STRING,
+            g_str_equal(native_format, "RGBA") ? "RGB10A2_LE" : "RGBA",
+            nullptr);
+        gst_caps_append(derived, changed);
+      }
       int batch = 1, surfaces = 1;
       gst_structure_get_int(input, "batch-size", &batch);
       gst_structure_get_int(input, "num-surfaces-per-frame", &surfaces);

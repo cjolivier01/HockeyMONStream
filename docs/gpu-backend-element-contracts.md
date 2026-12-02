@@ -298,7 +298,7 @@ Create, destroy, copy, transform:
   kernel requires disjoint source and destination storage for a rotation or
   reflection. It rejects aliased entries before writing to any batch slot.
 - AMD-only: the transform implements what its callers use and refuses the
-  rest by returning `Unsupported`: a format change, another filter,
+  rest by returning `Unsupported`: a format change outside RGBA/RGB10A2, another filter,
   or a flag it does not implement, normalisation among them. The milestone
   that needs one adds it.
 
@@ -1075,7 +1075,9 @@ checking mode's default and what it cannot detect, in section 4; and
 `make test-amd-import` for the manual AMD hardware tests that import.
 
 The in-graph converter resamples and crops homogeneous RGBA and RGB10A2
-batches. It clears the destination crop exterior on the transform stream and
+batches, including RGB8/10 conversion in the resampling kernel. The
+shared surface test compares every channel code, including the SDK’s low-bit
+alpha behavior, on NVIDIA and AMD. It clears the destination crop exterior on the transform stream and
 keeps explicit, full-range RGB colorimetry in caps. The packed-resample test
 loads the real element, checks the SDK-backed path on NVIDIA and the HIP path
 on AMD, and includes the SDK's packed-byte bilinear boundary behavior. It

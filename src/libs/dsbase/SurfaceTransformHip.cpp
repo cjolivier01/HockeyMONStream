@@ -2,7 +2,7 @@
 //
 // NVIDIA publishes their declarations in nvbufsurftransform.h and not the
 // library. This is the part first-party code uses: one four-byte-per-pixel
-// surface scaled into another of the same format, with source and destination
+// surface scaled into another, with optional RGBA8 ↔ RGB10A2 repacking, source and destination
 // rectangles and orthogonal orientations, using nearest, bilinear or area
 // sampling. Anything else returns Unsupported, so a
 // caller that needs more fails loudly instead of getting something else.
@@ -45,6 +45,15 @@ Depth DepthOf(NvBufSurfaceColorFormat format) {
     default:
       return Depth::kNone;
   }
+}
+
+bool PackedRgba10(NvBufSurfaceColorFormat format) {
+  return format == NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709 || format == NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_2020;
+}
+
+bool ChangesRgbaDepth(NvBufSurfaceColorFormat input, NvBufSurfaceColorFormat output) {
+  return (input == NVBUF_COLOR_FORMAT_RGBA && PackedRgba10(output)) ||
+      (PackedRgba10(input) && output == NVBUF_COLOR_FORMAT_RGBA);
 }
 
 bool Inside(const hm::dsbase::TransformRect& rect, const NvBufSurfaceParams& surface) {
@@ -143,7 +152,10 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
         return NvBufSurfTransformError_Unsupported;
     }
   }
-  if (orientation.transpose || orientation.reverse_x || orientation.reverse_y) {
+  bool needs_disjoint_storage = orientation.transpose || orientation.reverse_x || orientation.reverse_y;
+  for (uint32_t i = 0; !needs_disjoint_storage && i < src->numFilled; ++i)
+    needs_disjoint_storage = src->surfaceList[i].colorFormat != dst->surfaceList[i].colorFormat;
+  if (needs_disjoint_storage) {
     for (uint32_t out = 0; out < src->numFilled; ++out) {
       for (uint32_t in = 0; in < src->numFilled; ++in) {
         if (Overlaps(src->surfaceList[in], dst->surfaceList[out]))
@@ -181,7 +193,8 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
     const NvBufSurfaceParams& in = src->surfaceList[index];
     const NvBufSurfaceParams& out = dst->surfaceList[index];
     const Depth depth = DepthOf(in.colorFormat);
-    if (depth == Depth::kNone || in.colorFormat != out.colorFormat) {
+    if (depth == Depth::kNone ||
+        (in.colorFormat != out.colorFormat && !ChangesRgbaDepth(in.colorFormat, out.colorFormat))) {
       result = NvBufSurfTransformError_Unsupported;
       break;
     }
@@ -211,6 +224,7 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
             filter,
             orientation,
             depth == Depth::kTen,
+            DepthOf(out.colorFormat) == Depth::kTen,
             session.cuda_stream) != cudaSuccess)
       result = NvBufSurfTransformError_Execution_Error;
   }

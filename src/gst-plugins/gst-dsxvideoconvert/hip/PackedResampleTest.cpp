@@ -46,8 +46,9 @@ GstCaps* caps(bool ten_bit, guint width, guint height, const char* color) {
 
 uint32_t pixel(bool ten_bit, guint slot, bool right, bool bottom = false) {
   const uint32_t code = 17 + slot * 60 + right * 37 + bottom * 13;
-  return ten_bit ? (3U << 30) | ((code + 159) << 20) | ((code + 61) << 10) | (code + 517)
-                 : (255U << 24) | ((code + 123) << 16) | ((code + 25) << 8) | code;
+  const uint32_t alpha = (slot + right + 2 * bottom) & 3;
+  return ten_bit ? (alpha << 30) | ((code + 159) << 20) | ((code + 61) << 10) | (code + 517)
+                 : ((252U + alpha) << 24) | ((code + 123) << 16) | ((code + 25) << 8) | code;
 }
 
 GstBuffer* input(bool ten_bit, guint filled, bool quadrants) {
@@ -106,9 +107,28 @@ GstBuffer* input(bool ten_bit, guint filled, bool quadrants) {
   return buffer;
 }
 
-void check_output(GstSample* sample, bool ten_bit, guint filled, int method, const char* color, guint flip) {
+uint32_t change_depth(uint32_t word, bool ten_bit) {
+  const unsigned bits = ten_bit ? 10 : 8, to_bits = ten_bit ? 8 : 10;
+  uint32_t result = ((word >> (3 * bits)) & 3) << (3 * to_bits);
+  for (unsigned c = 0; c < 3; ++c) {
+    const unsigned value = (word >> (c * bits)) & ((1u << bits) - 1);
+    result |= (ten_bit ? value / 4 : value * 4) << (c * to_bits);
+  }
+  return result;
+}
+
+void check_output(
+    GstSample* sample,
+    bool ten_bit,
+    guint filled,
+    int method,
+    const char* color,
+    guint flip,
+    bool repack) {
   const auto* negotiated = gst_caps_get_structure(gst_sample_get_caps(sample), 0);
   g_assert_cmpstr(gst_structure_get_string(negotiated, "colorimetry"), ==, color);
+  const bool ten_out = ten_bit != repack;
+  g_assert_cmpstr(gst_structure_get_string(negotiated, "format"), ==, ten_out ? "RGB10A2_LE" : "RGBA");
   GstBuffer* buffer = gst_sample_get_buffer(sample);
   g_assert_null(gst_buffer_get_parent_buffer_meta(buffer));
   auto sequence = hm::decoded_frame_sequence(buffer);
@@ -153,7 +173,7 @@ void check_output(GstSample* sample, bool ten_bit, guint filled, int method, con
     const auto& entry = surface->surfaceList[i];
     g_assert_cmpuint(entry.width, ==, kOutWidth);
     g_assert_cmpuint(entry.height, ==, kOutHeight);
-    g_assert_cmpuint(entry.colorFormat, ==, ten_bit ? NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709 : NVBUF_COLOR_FORMAT_RGBA);
+    g_assert_cmpuint(entry.colorFormat, ==, ten_out ? NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709 : NVBUF_COLOR_FORMAT_RGBA);
     std::vector<uint32_t> pixels(kOutWidth * kOutHeight);
     g_assert_cmpint(
         cudaMemcpy2D(
@@ -186,6 +206,8 @@ void check_output(GstSample* sample, bool ten_bit, guint filled, int method, con
           expected = (left & right) + (((left ^ right) & 0xfefefefeU) >> 1);
         }
 #endif
+        if (repack)
+          expected = change_depth(expected, ten_bit);
         if (pixels[y * kOutWidth + x] != expected)
           g_error(
               "format=%s method=%d slot=%u (%u,%u) expected 0x%08x, got 0x%08x",
@@ -201,6 +223,8 @@ void check_output(GstSample* sample, bool ten_bit, guint filled, int method, con
   gst_buffer_unmap(buffer, &map);
 }
 
+enum class DepthRequest { kNative, kChange, kEither };
+
 void run(
     bool ten_bit,
     guint filled,
@@ -208,14 +232,19 @@ void run(
     const char* color,
     guint bound,
     bool succeeds,
-    const char* interlace = "progressive", guint flip = 0) {
+    const char* interlace = "progressive",
+    guint flip = 0,
+    DepthRequest depth = DepthRequest::kNative) {
   GstElement* pipe = gst_pipeline_new(nullptr);
   GstElement* source = gst_element_factory_make("appsrc", nullptr);
   GstElement* conv = gst_element_factory_make("dsxvideoconvert", nullptr);
   GstElement* sink = gst_element_factory_make("appsink", nullptr);
   g_assert_nonnull(conv);
+  const bool repack = depth == DepthRequest::kChange;
   GstCaps* in = caps(ten_bit, kWidth, kHeight, color);
-  GstCaps* out = caps(ten_bit, kOutWidth, kOutHeight, color);
+  GstCaps* out = caps(ten_bit != repack, kOutWidth, kOutHeight, color);
+  if (depth == DepthRequest::kEither)
+    gst_structure_remove_field(gst_caps_get_structure(out, 0), "format");
   gst_caps_set_simple(in, "interlace-mode", G_TYPE_STRING, interlace, nullptr);
   g_object_set(source, "caps", in, "format", GST_FORMAT_TIME, nullptr);
   g_object_set(
@@ -244,7 +273,7 @@ void run(
   GstSample* sample = gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 5 * GST_SECOND);
   if (succeeds) {
     g_assert_nonnull(sample);
-    check_output(sample, ten_bit, filled, method, color, flip);
+    check_output(sample, ten_bit, filled, method, color, flip, repack);
     gst_sample_unref(sample);
   } else {
     g_assert_null(sample);
@@ -270,6 +299,13 @@ int main(int argc, char** argv) {
     run(ten_bit, 2, 0, "sRGB", 2, true);
     run(ten_bit, 1, 1, "sRGB", 2, true);
     run(ten_bit, 1, 6, "sRGB", 2, true);
+    run(ten_bit, 1, 0, "sRGB", 2, true, "progressive", 0, DepthRequest::kEither);
+    run(ten_bit, 2, NvBufSurfTransformInter_Nearest, "sRGB", 2, true, "progressive", 0, DepthRequest::kChange);
+    run(ten_bit, 1, NvBufSurfTransformInter_Bilinear, "sRGB", 2, true, "progressive", 0, DepthRequest::kChange);
+    run(ten_bit, 2, NvBufSurfTransformInter_Nearest, "sRGB", 2, true, "progressive", 3, DepthRequest::kChange);
+#ifdef HSTREAM_USE_HIP
+    run(ten_bit, 2, NvBufSurfTransformInter_Algo2, "sRGB", 2, true, "progressive", 3, DepthRequest::kChange);
+#endif
     for (guint flip = 1; flip <= 7; ++flip) {
       run(ten_bit, 1, NvBufSurfTransformInter_Nearest, "sRGB", 2, true, "progressive", flip);
 #ifdef HSTREAM_USE_HIP

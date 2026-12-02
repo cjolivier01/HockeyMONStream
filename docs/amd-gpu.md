@@ -790,11 +790,15 @@ or nonorthogonal matrices and axes inconsistent with negotiated caps fail
 the conversion.
 
 The same element also accepts pitch-linear device batches in
-RGBA or RGB10A2. It scales within the negotiated format, crops and clears
+RGBA or RGB10A2. It scales, changes packed precision, crops and clears
 the pixels outside a destination crop. Nearest, GPU default, bilinear and
 area sampling support each of the seven orthogonal orientations. The caller
 supplies the output pool bound and full-range RGB colorimetry. The caps retain the primaries and transfer across the
-resample. The SDK-compatible pool labels packed 10-bit surfaces 709 even
+resample. With unrestricted downstream formats it prefers the input depth.
+A depth change matches the SDK's integer packing: RGB gains or drops two low
+bits, while alpha carries its low two bits numerically in either direction.
+For example, opaque RGB10A2 alpha code 3 becomes RGBA alpha byte 3.
+The SDK-compatible pool labels packed 10-bit surfaces 709 even
 when the caps carry other primaries. A downstream consumer of this element
 needs the caps to recover the complete colorimetry.
 
@@ -815,8 +819,7 @@ caps from the first NV12 camera and verifies both packed surface entries.
 It passes consecutive coded camera chapters through all eight display
 orientations, with nonsquare pixels, nonuniform chroma and a CPU reference for
 each output component. The test exercises all three VA import modes. The ROCm
-CLI still selects its existing graph. In-graph packed format changes and
-heterogeneous batch geometries remain open.
+CLI still selects its existing graph. Heterogeneous in-graph batch geometries remain open.
 
 The batching test feeds raw frames through a test-only element,
 `TestSurfaceUploadHip.cpp`, where the NVIDIA run uses `nvvideoconvert`: AMD has

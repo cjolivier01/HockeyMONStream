@@ -122,10 +122,12 @@ bool DsxVideoConvertBackend::configure(
     const DsxBackendOptions& options,
     gchar** error_message) {
   decode_.reset();
-  const auto format = GST_VIDEO_INFO_FORMAT(&input);
-  if (!input_nvmm || !output_nvmm || format != GST_VIDEO_INFO_FORMAT(&output) ||
-      (format != GST_VIDEO_FORMAT_RGBA && format != GST_VIDEO_FORMAT_RGB10A2_LE))
-    return fail(error_message, "HIP resampling requires matching RGBA or RGB10A2 device formats");
+  const auto packed = [](const GstVideoInfo& info) {
+    return GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGBA ||
+        GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGB10A2_LE;
+  };
+  if (!input_nvmm || !output_nvmm || !packed(input) || !packed(output))
+    return fail(error_message, "HIP resampling requires packed RGBA or RGB10A2 device formats");
   if (options.flip_method > 7 || options.compute_hw > 1 || options.copy_hw > 1 || options.contiguous_buffers ||
       (options.interpolation_method != NvBufSurfTransformInter_Default &&
        options.interpolation_method != NvBufSurfTransformInter_Nearest &&
