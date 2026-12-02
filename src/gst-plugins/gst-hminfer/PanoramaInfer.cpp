@@ -6,6 +6,7 @@
 
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/libs/detection/PanoramaDetectionMeta.h"
+#include "hstream/src/libs/gpu/Image.h"
 #include "hstream/src/libs/gpu/vaapi/PackedHipSurface.h"
 #include "hstream/src/libs/program/AmdVideoStages.h"
 #include "hstream/src/libs/program/HipDetectorConfig.h"
@@ -45,11 +46,13 @@ struct State {
                                                                                     : hm::gpu::PixelFormat::kRgb10A2;
     if (rgb->width != negotiated.width || rgb->height != negotiated.height || rgb->format != format)
       return absl::InvalidArgumentError("Panorama surface disagrees with negotiated geometry or format");
+    const hm::gpu::Image image{rgb->data, nullptr, rgb->pitch, 0, rgb->width, rgb->height, rgb->format};
+    if (!hm::gpu::ValidateImage(image))
+      return absl::InvalidArgumentError("Invalid packed panorama alignment or address extent");
     if (remaining) {
       --remaining;
       return hm::detection::AddPanoramaDetections(batch, settings.component_id, settings.labels, {}, false);
     }
-    const hm::gpu::Image image{rgb->data, nullptr, rgb->pitch, 0, rgb->width, rgb->height, rgb->format};
     auto detections = detector->Process(image, device);
     if (!detections.ok())
       return detections.status();

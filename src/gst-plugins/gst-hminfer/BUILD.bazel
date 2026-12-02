@@ -9,6 +9,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         "//src/libs/detection:panorama_detection_meta",
+        "//src/libs/gpu:image",
         "//src/libs/gpu/vaapi:packed_hip_surface",
         "//src/libs/program:amd_video_stages",
         "//src/libs/program:hip_detector_config",

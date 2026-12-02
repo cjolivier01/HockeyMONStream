@@ -44,8 +44,8 @@ confidence threshold to 0.25. On NVIDIA, build
 `//src/libs/nvdsinfer_custom_impl_Yolo:nvdsinfer_custom_impl_Yolo`.
 Set `parser_so` to the built parser's absolute path. On the NVIDIA host,
 create a fresh directory for each mode and write a private DeepStream YAML
-with absolute asset paths. The fixture checks that the selected engine path
-is vacant before it builds from the identified ONNX. Expose the DeepStream
+with a copy of the ONNX beside it. DeepStream serializes the rebuilt engine
+alongside the ONNX. The fixture requires that output path to be vacant. Expose the DeepStream
 plugins and libraries as for the NVIDIA CLI.
 
 ```sh
@@ -54,7 +54,7 @@ run_dir=$(mktemp -d)
 native_yaml="$run_dir/infer.yaml"
 native_report="$run_dir/native.tsv"
 python3 - "$native_yaml" "$parser_so" "$mode" <<'PYCONFIG'
-import os, sys
+import hashlib, os, shutil, sys
 from pathlib import Path
 import yaml
 
@@ -62,10 +62,16 @@ path, parser, mode = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
 config = yaml.safe_load(Path("configs/config_infer_yolov8_hockey_fp16.yaml").read_text())
 prop = config["property"]
 for key in ("onnx-file", "labelfile-path"):
-    prop[key] = str(Path(os.path.expandvars(prop[key])).resolve(strict=True))
+    source = Path(os.path.expandvars(prop[key])).resolve(strict=True)
+    local = path.resolve().parent / source.name
+    shutil.copyfile(source, local)
+    pin = next(a["sha256"] for a in config["pretrained-assets"] if a["property"] == key)
+    if hashlib.sha256(local.read_bytes()).hexdigest() != pin:
+        raise ValueError(f"Unexpected {key} contents")
+    prop[key] = str(local)
 prop["custom-lib-path"] = str(parser.resolve(strict=True))
-prop["model-engine-file"] = str(path.resolve().with_suffix(".engine"))
 prop["batch-size"] = 2 if mode else 1
+prop["model-engine-file"] = f"{prop['onnx-file']}_b{prop['batch-size']}_gpu{prop['gpu-id']}_fp16.engine"
 path.write_text(yaml.safe_dump({"property": prop, "class-attrs-all": config["class-attrs-all"]}))
 PYCONFIG
 "$native_bin/tiled_inference_fixture" "$native_yaml" "$frames" "$mode" \

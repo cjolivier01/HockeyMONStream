@@ -148,7 +148,18 @@ int main(int argc, char** argv) {
         Check(path.is_absolute(), std::string("Use an absolute native path for ") + key);
         return path;
       };
+      const auto onnx = native_path("onnx-file");
       const auto engine = native_path("model-engine-file");
+      const auto gpu = property["gpu-id"].as<unsigned>();
+      Check(property["network-mode"].as<int>() == 2, "The pinned detector comparison requires FP16");
+      // DeepStream writes rebuilt engines next to the ONNX. Check that name
+      // as well as the load path so an existing engine cannot be overwritten.
+      const auto rebuilt = onnx.string() + "_b" + std::to_string(owner.config.batch_size) + "_gpu" +
+          std::to_string(gpu) + "_fp16.engine";
+      Check(
+          std::filesystem::equivalent(onnx.parent_path(), std::filesystem::absolute(argv[1]).parent_path()) &&
+              engine == rebuilt,
+          "Copy the ONNX beside the private detector YAML and select its generated engine path");
       Check(
           !std::filesystem::exists(std::filesystem::symlink_status(engine)),
           "Use a fresh TensorRT engine path so the reference is built from the reported ONNX");
@@ -156,7 +167,7 @@ int main(int argc, char** argv) {
           report,
           "tensorrt",
           config,
-          native_path("onnx-file"),
+          onnx,
           property["labelfile-path"] ? native_path("labelfile-path") : std::filesystem::path{},
           owner.config.interval,
           owner.config.tiled_inference,

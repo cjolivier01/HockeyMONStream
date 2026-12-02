@@ -110,6 +110,11 @@ int main(int argc, char** argv) {
   g_assert_true(Negotiate(element, "RGBA", 2));
   Submit(element, surface, 2, 2, GST_FLOW_OK, true);
   // Bad skipped frames still need a valid device, descriptor and frame geometry.
+  auto& entry = surface->surfaceList[0];
+  auto* aligned = entry.dataPtr;
+  entry.dataPtr = static_cast<unsigned char*>(aligned) + 1;
+  Submit(element, surface, 2, 2, GST_FLOW_ERROR);
+  entry.dataPtr = aligned;
   ++surface->gpuId;
   Submit(element, surface, 2, 2, GST_FLOW_ERROR);
   --surface->gpuId;
