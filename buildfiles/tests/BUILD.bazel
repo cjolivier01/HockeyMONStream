@@ -23,3 +23,27 @@ py_test(
     args = ["$(location //buildfiles:gst_plugin.bzl)"],
     data = ["//buildfiles:gst_plugin.bzl"],
 )
+
+cc_binary(
+    name = "staged_plugin_host",
+    testonly = True,
+    srcs = ["StagedPluginHost.cpp"],
+    deps = ["@gstreamer"],
+)
+
+py_test(
+    name = "staged_plugin_test",
+    srcs = ["StagedPluginTest.py"],
+    main = "StagedPluginTest.py",
+    args = [
+        "$(location :staged_plugin_host)",
+        "$(location :libgstportablefixture.so)",
+    ] + select({
+        "//:use_hip": ["$(location //src/libs/dsbase:shared_library)"],
+        "//conditions:default": [],
+    }),
+    data = [":staged_plugin_host", ":libgstportablefixture.so"] + select({
+        "//:use_hip": ["//src/libs/dsbase:shared_library"],
+        "//conditions:default": [],
+    }),
+)

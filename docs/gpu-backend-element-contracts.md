@@ -1019,7 +1019,10 @@ untouched neighbouring entry.
 
 Milestone 3, when plugins first link the base library:
 
-- A staged plugin loads in a process that does not itself link the library.
+- `//buildfiles/tests:staged_plugin_test` loads a relocated plugin in a fresh
+  GStreamer process. Its initializer registers the batch metadata type. On
+  ROCm the test also verifies that the loader mapped exactly one base library
+  and that its device and inode match the staged copy.
 - The versioned name makes a plugin built against another pin fail to load
   only when that other library is not on the path. If both are found, both
   are mapped and the process has two copies of the state. Section 10's walk of
