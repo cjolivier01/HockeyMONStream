@@ -352,21 +352,23 @@ int main(int argc, char** argv) {
     return 1;
   }
   const QString source10 = dir.filePath("source10.mp4");
-  if (!run(
-          "ffmpeg",
-          {"-v",
-           "error",
-           "-f",
-           "lavfi",
-           "-i",
-           "color=c=blue:s=640x360:r=30:d=2",
-           "-vf",
-           "format=p010le",
-           "-c:v",
-           "hevc_nvenc",
-           "-pix_fmt",
-           "p010le",
-           source10}))
+  // Jetson uses V4L2 rather than desktop NVENC. Keep its portable CPU
+  // fixture, while also supporting desktop FFmpeg builds without libx265.
+  bool nvenc_fixture = false;
+#if !defined(__aarch64__) || defined(AARCH64_IS_SBSA)
+  QByteArray fixture_encoders;
+  if (!run("ffmpeg", {"-hide_banner", "-encoders"}, &fixture_encoders))
+    return 1;
+  nvenc_fixture = ParseFfmpegEncoderList(QString::fromUtf8(fixture_encoders)).contains("hevc_nvenc");
+#endif
+  const QString fixture_pixels = nvenc_fixture ? "p010le" : "yuv420p10le";
+  QStringList fixture_args{"-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=640x360:r=30:d=2",
+                           "-vf", "format=" + fixture_pixels, "-c:v", nvenc_fixture ? "hevc_nvenc" : "libx265",
+                           "-pix_fmt", fixture_pixels};
+  if (!nvenc_fixture)
+    fixture_args << "-x265-params" << "pools=1:frame-threads=1:log-level=error";
+  fixture_args << source10;
+  if (!run("ffmpeg", fixture_args))
     return 1;
   auto high = r;
   high.archive_path = source10;

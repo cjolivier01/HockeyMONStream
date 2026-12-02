@@ -7780,22 +7780,32 @@ absl::Status Configurator::configure_archive_codecs(YAML::Node& pipeline) const 
       continue;
     auto sink = entry.second;
     const auto type = static_cast<NvDsSinkType>(get_node_value<int>(sink, "type", 0));
+    if (type == NV_DS_SINK_ENCODE_STITCHED_FILE) {
+      // Panoramas retain HEVC, including 10-bit output when resolved above.
+      const bool main10 = get_node_value<int>(sink, "codec", 0) == NV_DS_ENCODER_H265 &&
+          get_node_value<int>(sink, "profile", 0) == 1;
+      sink["codec"] = static_cast<int>(NV_DS_ENCODER_H265);
+      sink["enc-type"] = static_cast<int>(NV_DS_ENCODER_TYPE_HW);
+      sink["profile"] = main10 ? 1 : 0;
+      continue;
+    }
     const bool mobile = type == NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE;
     if (!mobile && (!prefer_h264 || !is_enabled(sink)))
       continue;
-    if (!mobile && type != NV_DS_SINK_ENCODE_FILE && type != NV_DS_SINK_ENCODE_PROGRAM_4K_FILE &&
-        type != NV_DS_SINK_ENCODE_STITCHED_FILE)
+    if (!mobile && type != NV_DS_SINK_ENCODE_FILE && type != NV_DS_SINK_ENCODE_PROGRAM_4K_FILE)
       continue;
     bool h264 = mobile;
     if (!mobile) {
-      const bool stitched = type == NV_DS_SINK_ENCODE_STITCHED_FILE;
-      const auto geometry = pipeline[stitched ? "hmstitcher" : "hmplaycropper"];
+      const auto geometry = pipeline["hmplaycropper"];
       guint width = get_node_value<guint>(geometry, "output-width", 0);
       guint height = get_node_value<guint>(geometry, "output-height", 0);
       if (type == NV_DS_SINK_ENCODE_PROGRAM_4K_FILE) {
         // This route already promises a UHD bound regardless of the canvas.
-        width = 3840;
-        height = 2160;
+        // Use its actual fitted aspect when known, so a small output is not
+        // rejected just because the full UHD box exceeds an older GPU's limit.
+        const auto uhd = hm::fit_encoder_dimensions(width, height, {2, 2, 3840, 2160});
+        width = uhd ? uhd->first : 3840;
+        height = uhd ? uhd->second : 2160;
       }
       const int global_gpu_id = get_node_value<int>(pipeline, "application.global-gpu-id", -1);
       const guint gpu_id = get_node_value<guint>(sink, "gpu-id", global_gpu_id < 0 ? 0U : guint(global_gpu_id));
@@ -7822,7 +7832,7 @@ absl::Status Configurator::configure_archive_codecs(YAML::Node& pipeline) const 
     sink["enc-type"] = static_cast<int>(NV_DS_ENCODER_TYPE_HW);
     if (h264)
       sink["profile"] = 4;
-    else if (type != NV_DS_SINK_ENCODE_STITCHED_FILE)
+    else
       sink["profile"] = 0;
   }
   return absl::OkStatus();

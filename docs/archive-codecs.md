@@ -7,8 +7,9 @@ archives retain their existing HEVC settings.
 
 The web service sets `video_out.prefer_h264: true` in each private runtime
 configuration after saved controls. NVIDIA archive admission queries the selected
-GPU's H.264 dimensions and macroblock budget. Program and stitched outputs use
-H.264 only when their resolved geometry fits without resizing. The 4K route
+GPU's H.264 dimensions and macroblock budget. Program outputs use
+H.264 only when their resolved geometry fits without resizing. Stitched panoramas
+always use HEVC, retaining their resolved 8-bit or Main10 profile. The 4K route
 already promises a UHD bound. Oversized or unresolved one-pass canvases retain
 HEVC; an unavailable GPU capability query fails admission rather than assuming a
 limit. This preference does not alter network or preview codecs.

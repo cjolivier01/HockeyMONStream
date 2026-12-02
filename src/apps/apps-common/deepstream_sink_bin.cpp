@@ -1368,14 +1368,6 @@ static gboolean create_encode_file_bin(
     }
   }
 
-#if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
-  // The stitcher may still supply BGR10A2 even when this archive requests
-  // 8-bit H.264. VIC is required for that input conversion independently of
-  // the encoder's output depth; CUDA cannot read these surface arrays.
-  if (stitched_output)
-    g_object_set(bin->transform, "compute-hw", 2, nullptr);
-#endif
-
   switch (config->codec) {
     case NV_DS_ENCODER_H264:
       bin->codecparse = gst_element_factory_make("h264parse", "h264-parser");
@@ -2245,11 +2237,7 @@ gboolean create_sink_bin(guint num_sub_bins, NvDsSinkSubBinConfig* config_array,
       case NV_DS_SINK_ENCODE_STITCHED_FILE:
         config_array[i].encoder_config.sync = config_array[i].sync;
         if (!create_encode_file_bin(
-                &config_array[i].encoder_config,
-                &bin->sub_bins[i],
-                TRUE,
-                config_array[i].encoder_config.codec == NV_DS_ENCODER_H265 &&
-                    config_array[i].encoder_config.profile == 1))
+                &config_array[i].encoder_config, &bin->sub_bins[i], TRUE, config_array[i].encoder_config.profile == 1))
           goto done;
         break;
       case NV_DS_SINK_UDPSINK:

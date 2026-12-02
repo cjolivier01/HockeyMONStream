@@ -375,7 +375,7 @@ Ownership recovery fences delayed CLI admission and helper permits against durab
 - Web archive policy is `video_out.prefer_h264`, applied by the outer service.
   `Configurator::configure_archive_codecs` queries the selected NVIDIA GPU and
   keeps HEVC for oversized or unresolved canvases without shrinking them to fit
-  H.264. Native desktop archives retain their existing policy. Mobile is always
+  H.264. Stitched panoramas always use HEVC. Native desktop archives retain their existing policy. Mobile is always
   H.264 8-bit on NVIDIA and AMD; VA publication records the selected codec.
   `WebJobMain` requests the same full-size H.264 preference for highlights through
   `HighlightReelPipeline`; Qt highlight exports retain their existing policy.
