@@ -8,6 +8,7 @@
 #include "gstnvdsmeta.h"
 #include "hstream/src/libs/common/GstVideoColorValidation.h"
 #include "hstream/src/libs/common/PackedFrameColor.h"
+#include "hstream/src/libs/dsbase/SdkEnumCode.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
 
@@ -91,7 +92,7 @@ struct VaProgramBridge::Impl {
         source->surfaceList[0].width != static_cast<unsigned>(input_info.width) ||
         source->surfaceList[0].height != static_cast<unsigned>(input_info.height))
       return absl::InvalidArgumentError("Program surface disagrees with its negotiated caps");
-    const auto format = source->surfaceList[0].colorFormat;
+    const auto format = dsbase::SdkEnumCode(source->surfaceList[0].colorFormat);
     const auto expected = GST_VIDEO_INFO_FORMAT(&input_info);
     if ((expected == GST_VIDEO_FORMAT_RGBA && format != NVBUF_COLOR_FORMAT_RGBA) ||
         (expected == GST_VIDEO_FORMAT_RGB10A2_LE && format != NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709 &&
@@ -366,19 +367,24 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitched
     GstElement* handoff,
     const VaProgramSinkConfig& sink,
     std::optional<VaBridgeAudio> audio) {
-  return CreateStitchedArchive(handoff, sink, std::move(audio), {sink.video.width, sink.video.height});
+  return CreateStitchedArchive(
+      handoff, sink, std::move(audio), {sink.video.width, sink.video.height}, ArchiveInterpolation::kDefault);
 }
 
 absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitchedArchive(
     GstElement* handoff,
     const VaProgramSinkConfig& sink,
     std::optional<VaBridgeAudio> audio,
-    std::pair<int, int> panorama) {
+    std::pair<int, int> panorama,
+    ArchiveInterpolation interpolation) {
   if (panorama.first < sink.video.width || panorama.second < sink.video.height)
     return absl::InvalidArgumentError("Stitched archives cannot upscale the panorama");
   if (sink.kind != VaProgramSinkKind::kHevcMp4)
     return absl::InvalidArgumentError("Stitched archive requires a hardware HEVC output");
-  return Open(handoff, sink, gpu::RgbResizeFilter::kNearest, std::move(audio), panorama);
+  const auto filter = playcropper::VaArchiveFilter(interpolation);
+  if (!filter.ok())
+    return filter.status();
+  return Open(handoff, sink, *filter, std::move(audio), panorama);
 }
 
 absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Open(

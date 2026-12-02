@@ -493,7 +493,7 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":archive_interpolation", ":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/media:audio_playlist"],
+    deps = [":archive_interpolation", ":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/dsbase:sdk_enum_code", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/media:audio_playlist"],
 )
 
 cc_test(

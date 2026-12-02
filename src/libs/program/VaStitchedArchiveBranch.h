@@ -15,7 +15,8 @@ class VaStitchedArchiveBranch {
       const VaProgramSinkConfig& panorama,
       std::optional<VaBridgeAudio> audio,
       guint queue_frames,
-      guint max_pending_events);
+      guint max_pending_events,
+      ArchiveInterpolation interpolation);
   static absl::StatusOr<std::pair<int, int>> OutputSize(int device, GstVideoFormat format, int width, int height);
 
   GstElement* element() const {

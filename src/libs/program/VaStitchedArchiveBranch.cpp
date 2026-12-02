@@ -79,7 +79,8 @@ absl::StatusOr<std::unique_ptr<VaStitchedArchiveBranch>> VaStitchedArchiveBranch
     const VaProgramSinkConfig& panorama,
     std::optional<VaBridgeAudio> audio,
     guint queue_frames,
-    guint max_pending_events) {
+    guint max_pending_events,
+    ArchiveInterpolation interpolation) {
   if (!queue_frames || !max_pending_events || !panorama.video.finfo || panorama.kind != VaProgramSinkKind::kHevcMp4)
     return absl::InvalidArgumentError("The stitched archive needs a hardware HEVC sink and positive queue bounds");
   const auto format = GST_VIDEO_INFO_FORMAT(&panorama.video);
@@ -119,7 +120,7 @@ absl::StatusOr<std::unique_ptr<VaStitchedArchiveBranch>> VaStitchedArchiveBranch
       !gst_element_add_pad(bin.get(), gst_ghost_pad_new("sink", entry.get())))
     return absl::FailedPreconditionError("Cannot link the stitched archive branch");
   auto bridge = VaProgramBridge::CreateStitchedArchive(
-      handoff, output, std::move(audio), {panorama.video.width, panorama.video.height});
+      handoff, output, std::move(audio), {panorama.video.width, panorama.video.height}, interpolation);
   if (!bridge.ok())
     return bridge.status();
   return std::unique_ptr<VaStitchedArchiveBranch>(new VaStitchedArchiveBranch(std::move(bin), std::move(*bridge)));

@@ -221,7 +221,8 @@ void RunGenerations(
         0,
         nullptr,
         std::nullopt};
-    auto created = hm::program::VaStitchedArchiveBranch::Create(params, std::nullopt, 1, 24);
+    auto created = hm::program::VaStitchedArchiveBranch::Create(
+        params, std::nullopt, 1, 24, hm::program::ArchiveInterpolation::kLanczos);
     close(fd);
     branch = Take(std::move(created));
     g_assert_true(gst_bin_add(GST_BIN(graph), branch->element()));

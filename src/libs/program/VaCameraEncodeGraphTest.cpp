@@ -183,7 +183,7 @@ void CameraToArchive(const std::filesystem::path& recording, const std::filesyst
   std::unique_ptr<VaStitchedArchiveBranch> archive_branch;
   std::unique_ptr<VaProgramBridge> program_bridge;
   if (stitched) {
-    archive_branch = Take(VaStitchedArchiveBranch::Create(config, std::nullopt, 1, 24));
+    archive_branch = Take(VaStitchedArchiveBranch::Create(config, std::nullopt, 1, 24, ArchiveInterpolation::kDefault));
     auto* panorama = gst_bin_get_by_name(GST_BIN(graph), "panorama");
     g_assert_true(gst_bin_add(GST_BIN(graph), archive_branch->element()));
     g_assert_true(gst_element_link(panorama, archive_branch->element()));

@@ -869,7 +869,7 @@ tee. A zero-copy demux restores the stitched frame's packed color metadata and
 the bridge timestamps HEVC from its frame PTS. The selected VA device's NV12
 or P010 encoder bounds determine the fitted even dimensions. On both AMD cards
 the saved stereo graph keeps its 449×192 RGBA panorama on the sibling branch
-and decodes both cameras from the 448×192 HEVC archive. The native high-bit
+and decodes both cameras from the Lanczos-fitted 448×192 HEVC archive. The native high-bit
 stitcher's BGR10A2 output, mixed camera colorimetry and CLI route selection
 remain open. The packed RGB10A2-to-P010 archive is tested separately.
 
