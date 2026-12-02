@@ -162,6 +162,42 @@ void Test(bool ten) {
     }
     Check((*read)->Complete().ok(), "finish filtered VA check");
   }
+  hm::playcropper::VaArchiveWatermark mark;
+  for (int reuse = 0; reuse < 2; ++reuse) {
+    auto marked = hm::playcropper::ConvertToVaSinkSurface(
+        *src, rgb, dest.get(), info, RgbResizeFilter::kArea, worker.stream, &mark);
+    Check(marked.ok(), marked.status().ToString());
+    Check((*marked)->Complete().ok(), "complete stitched archive mark");
+    marked->reset();
+    auto read = hm::gpu::VaHipFrame::Import(dest.get(), worker.stream, hm::gpu::VaHipFrame::Access::kRead);
+    Check(read.ok(), read.status().ToString());
+    const auto& uv = (*read)->plane(1);
+    const size_t row = info.width * (ten ? 2u : 1u);
+    std::vector<uint8_t> pixels(row * uv.height);
+    Hip(hipMemcpy2D(pixels.data(), row, uv.data, uv.pitch, row, uv.height, hipMemcpyDeviceToHost));
+    int colored = 0;
+    for (unsigned y = 0; y < uv.height; ++y) {
+      const auto code = [&](int x) {
+        const size_t offset = y * row + x * (ten ? 2u : 1u);
+        return ten ? (pixels[offset] | (pixels[offset + 1] << 8)) >> 6 : int(pixels[offset]);
+      };
+      for (int x = 0; x < info.width; x += 2) {
+        const int u = code(x), v = code(x + 1);
+        if (y < 2)
+          Check(u == int(128 * scale) && v == int(128 * scale), "mark escaped its bottom-right rectangle");
+        if (u < int(128 * scale) && v > int(129 * scale))
+          ++colored;
+      }
+    }
+    Check(colored > 2, "no red archive glyph pixels on VA surface");
+    Check((*read)->Complete().ok(), "complete marked VA readback");
+  }
+  hm::playcropper::VaArchiveWatermark missing("/no-such-hstream-watermark-font.ttf");
+  const auto failed = hm::playcropper::ConvertToVaSinkSurface(
+      *src, rgb, dest.get(), info, RgbResizeFilter::kArea, worker.stream, &missing);
+  Check(
+      !failed.ok() && failed.status().message().find("font") != std::string::npos,
+      "an archive with a missing mark reached the encoder");
 }
 } // namespace
 

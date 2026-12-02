@@ -28,6 +28,12 @@ class VaProgramBridge {
       const VaProgramSinkConfig& sink,
       ArchiveInterpolation archive_method,
       std::optional<VaBridgeAudio> audio);
+  // The stitched tee carries an unmarked panorama. Draw the mandatory mark on
+  // its private encoder surface. Program copies inherit theirs from the cropper.
+  static absl::StatusOr<std::unique_ptr<VaProgramBridge>> CreateStitchedArchive(
+      GstElement* handoff,
+      const VaProgramSinkConfig& sink,
+      std::optional<VaBridgeAudio> audio);
   ~VaProgramBridge();
   VaProgramBridge(const VaProgramBridge&) = delete;
   VaProgramBridge& operator=(const VaProgramBridge&) = delete;
@@ -48,6 +54,12 @@ class VaProgramBridge {
   void Cancel();
 
  private:
+  static absl::StatusOr<std::unique_ptr<VaProgramBridge>> Open(
+      GstElement* handoff,
+      const VaProgramSinkConfig& sink,
+      gpu::RgbResizeFilter filter,
+      std::optional<VaBridgeAudio> audio,
+      bool stitched_archive);
   struct Impl;
   explicit VaProgramBridge(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;

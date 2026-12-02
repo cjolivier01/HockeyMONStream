@@ -124,7 +124,7 @@ struct Probe {
   }
 };
 
-void CameraToArchive(const std::filesystem::path& recording, const std::filesystem::path& archive) {
+void CameraToArchive(const std::filesystem::path& recording, const std::filesystem::path& archive, bool stitched) {
   GError* parse_error = nullptr;
   GstElement* graph = gst_parse_launch(
       "appsrc name=camera format=time block=true max-buffers=1 ! dsxvideoconvert output-buffers=1 ! mux.sink_0 "
@@ -175,7 +175,8 @@ void CameraToArchive(const std::filesystem::path& recording, const std::filesyst
       0,
       nullptr,
       std::nullopt};
-  auto opened = VaProgramBridge::Create(handoff, config, hm::gpu::RgbResizeFilter::kNearest, std::nullopt);
+  auto opened = stitched ? VaProgramBridge::CreateStitchedArchive(handoff, config, std::nullopt)
+                         : VaProgramBridge::Create(handoff, config, hm::gpu::RgbResizeFilter::kNearest, std::nullopt);
   close(fd);
   auto bridge = Take(std::move(opened));
   auto* bus = gst_element_get_bus(graph);
@@ -221,14 +222,10 @@ void CameraToArchive(const std::filesystem::path& recording, const std::filesyst
     gst_object_unref(object);
 }
 
-int Run() {
-  hm::media::test::Directory dir;
-  auto recording = dir.path / "camera.mp4";
-  auto archive = dir.path / "program.mp4";
-  hm::gpu::test::WriteMain10Camera(recording, 384, 192, 25, kFrames, 96);
+void CheckArchive(const std::filesystem::path& recording, const std::filesystem::path& archive, bool stitched) {
   const auto copies = hm_dsbase_descriptor_copies(), discards = hm_dsbase_pool_discards(),
              live = hm_dsbase_live_surfaces();
-  CameraToArchive(recording, archive);
+  CameraToArchive(recording, archive, stitched);
   g_assert_cmpuint(hm_dsbase_descriptor_copies(), ==, copies);
   g_assert_cmpuint(hm_dsbase_pool_discards(), ==, discards);
   g_assert_cmpuint(hm_dsbase_live_surfaces(), ==, live);
@@ -252,6 +249,23 @@ int Run() {
     uint16_t codes[3]{};
     g_assert_cmpint(hipMemcpyAsync(codes, image->plane(0).data, 2, hipMemcpyDeviceToHost, stream), ==, hipSuccess);
     g_assert_cmpint(hipMemcpyAsync(codes + 1, image->plane(1).data, 4, hipMemcpyDeviceToHost, stream), ==, hipSuccess);
+    // The source is uniform. Compare the first encoded chroma plane for the
+    // stitched mark, and verify that the Program bridge leaves this input alone.
+    if (decoded == 0) {
+      const auto& uv = image->plane(1);
+      std::vector<uint16_t> pixels(384 * 96);
+      g_assert_cmpint(
+          hipMemcpy2D(pixels.data(), 384 * 2, uv.data, uv.pitch, 384 * 2, 96, hipMemcpyDeviceToHost), ==, hipSuccess);
+      unsigned marked = 0;
+      for (unsigned y = 0; y < 96; ++y)
+        for (unsigned x = 1; x < 384; x += 2) {
+          if ((pixels[y * 384 + x] >> 6) < 4 * (192 + 5))
+            continue;
+          Check(stitched && x >= 32 && y >= 40, "unexpected red mark outside the stitched watermark region");
+          ++marked;
+        }
+      Check(stitched ? marked > 100 : marked == 0, "wrong watermark in re-decoded archive");
+    }
     const auto complete = image->Complete();
     Check(complete.ok(), complete.ToString());
     const int expected[] = {4 * (96 + 6 * static_cast<int>(decoded)), 4 * 97, 4 * 192};
@@ -261,6 +275,14 @@ int Run() {
   }
   g_assert_cmpint(hipStreamDestroy(stream), ==, hipSuccess);
   Check(decoded == kFrames, "Re-decoded archive frame count");
+}
+
+int Run() {
+  hm::media::test::Directory dir;
+  auto recording = dir.path / "camera.mp4";
+  hm::gpu::test::WriteMain10Camera(recording, 384, 192, 25, kFrames, 96);
+  CheckArchive(recording, dir.path / "program.mp4", false);
+  CheckArchive(recording, dir.path / "stitched.mp4", true);
   return 0;
 }
 } // namespace

@@ -236,13 +236,16 @@ void PixelTests() {
 }
 void EncoderFormatTests() {
   Stream stream;
-  for (const bool ten_bit : {false, true}) {
+  for (auto format : {a::PixelFormat::kI420, a::PixelFormat::kP010, a::PixelFormat::kNv12}) {
+    const bool ten_bit = format == a::PixelFormat::kP010;
+    const bool split_uv = format == a::PixelFormat::kI420;
     constexpr unsigned width = 64, height = 32;
     const size_t y_pitch = width * (ten_bit ? 2U : 1U) + 16;
-    const size_t uv_pitch = (ten_bit ? width * 2U : width / 2U) + 16;
+    const size_t uv_width = split_uv ? width / 2U : width * (ten_bit ? 2U : 1U);
+    const size_t uv_pitch = uv_width + 16;
     const size_t y_bytes = y_pitch * height;
     const size_t uv_bytes = uv_pitch * (height / 2);
-    const size_t bytes = y_bytes + uv_bytes * (ten_bit ? 1U : 2U);
+    const size_t bytes = y_bytes + uv_bytes * (split_uv ? 2U : 1U);
     std::vector<uint8_t> original(bytes, 0xa5);
     for (unsigned y = 0; y < height; ++y)
       for (unsigned x = 0; x < width; ++x) {
@@ -259,6 +262,9 @@ void EncoderFormatTests() {
           const uint16_t value = 512U << 6;
           std::memcpy(original.data() + y_bytes + y * uv_pitch + x * 4, &value, 2);
           std::memcpy(original.data() + y_bytes + y * uv_pitch + x * 4 + 2, &value, 2);
+        } else if (!split_uv) {
+          original[y_bytes + y * uv_pitch + 2 * x] = 128;
+          original[y_bytes + y * uv_pitch + 2 * x + 1] = 128;
         } else {
           original[y_bytes + y * uv_pitch + x] = 128;
           original[y_bytes + uv_bytes + y * uv_pitch + x] = 128;
@@ -267,16 +273,23 @@ void EncoderFormatTests() {
     uint8_t* device = nullptr;
     Cuda(cudaMalloc(reinterpret_cast<void**>(&device), bytes));
     Cuda(cudaMemcpyAsync(device, original.data(), bytes, cudaMemcpyHostToDevice, stream.value));
-    a::ImageView image{device, y_pitch, width, height, ten_bit ? a::PixelFormat::kP010 : a::PixelFormat::kI420};
+    a::ImageView image{device, y_pitch, width, height, format};
     image.chroma = device + y_bytes;
     image.chroma_pitch = uv_pitch;
-    if (!ten_bit) {
+    if (split_uv) {
       image.chroma_v = device + y_bytes + uv_bytes;
       image.chroma_v_pitch = uv_pitch;
     }
     a::CommandList commands;
     Check(commands.AddFill(4, 4, 20, 12, {1, 0, 0, 1}), "encoder mark fixture failed");
     a::Compositor compositor;
+    if (format == a::PixelFormat::kNv12) {
+      auto truncated = image;
+      truncated.chroma_pitch = width - 1;
+      Check(
+          compositor.Render(truncated, commands, stream.value).status == a::RenderStatus::kInvalidArgument,
+          "NV12 UV row must contain both components");
+    }
     Check(
         compositor.Render(image, commands, stream.value).status == a::RenderStatus::kOk,
         "encoder format watermark render failed");
@@ -289,9 +302,27 @@ void EncoderFormatTests() {
         actual[4 * y_pitch + 4 * (ten_bit ? 2U : 1U)] != original[4 * y_pitch + 4 * (ten_bit ? 2U : 1U)],
         "encoder watermark did not modify luma");
     Check(
-        actual[y_bytes + 2 * uv_pitch + 2 * (ten_bit ? 4U : 1U)] !=
-            original[y_bytes + 2 * uv_pitch + 2 * (ten_bit ? 4U : 1U)],
+        actual
+                [y_bytes + 2 * uv_pitch +
+                 (split_uv      ? 2U
+                      : ten_bit ? 8U
+                                : 4U)] !=
+            original
+                [y_bytes + 2 * uv_pitch +
+                 (split_uv      ? 2U
+                      : ten_bit ? 8U
+                                : 4U)],
         "encoder watermark did not modify chroma");
+    if (format == a::PixelFormat::kNv12) {
+      for (unsigned y = 0; y < height / 2; ++y)
+        for (size_t x = 0; x < uv_pitch; ++x) {
+          const size_t index = y_bytes + y * uv_pitch + x;
+          const bool marked = y >= 2 && y < 6 && x >= 4 && x < 20;
+          Check(
+              actual[index] == (marked ? (x % 2 ? 240 : 102) : original[index]),
+              "Incorrect interleaved NV12 chroma or row padding");
+        }
+    }
     for (unsigned y = 0; y < height; ++y)
       Check(
           std::equal(
@@ -300,7 +331,7 @@ void EncoderFormatTests() {
               original.begin() + y * y_pitch + width * (ten_bit ? 2U : 1U)),
           "encoder watermark overwrote row padding");
   }
-  std::cout << "encoder_formats i420/p010 sparse watermark passed\n";
+  std::cout << "encoder_formats i420/nv12/p010 sparse watermark passed\n";
 }
 // Independent code-value checks on explicit P010 matrix/range. Readback is
 // confined to this small synthetic test, never the preview implementation.
