@@ -100,6 +100,9 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
       case NvBufSurfTransformInter_Bilinear:
         filter = hm::dsbase::TransformFilter::kBilinear;
         break;
+      case NvBufSurfTransformInter_Algo2:
+        filter = hm::dsbase::TransformFilter::kArea;
+        break;
       default:
         return NvBufSurfTransformError_Unsupported;
     }

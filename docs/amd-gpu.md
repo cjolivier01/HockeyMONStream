@@ -648,8 +648,13 @@ What the names mean on AMD:
   of it. The pool gives a surface the colour format the SDK's pool gives it
   for the same caps and colorimetry.
 - The transform scales one four-byte-per-pixel surface into another of the
-  same format, 8-bit or packed 10-bit, nearest or bilinear, with source and
-  destination rectangles. A flip, a format change or another filter returns
+  same format, 8-bit or packed 10-bit, with source and destination rectangles.
+  It supports nearest, bilinear and area sampling. For `algo2` each channel
+  is the mean of the source pixels weighted by their area within the output
+  pixel's footprint, rounded to the nearest code. The same rule handles
+  enlargement and reduction on each axis. The HIP surface test compares all
+  four channels and padding to a CPU reference. The legacy archive renderer
+  still uses its own crop and resampling path. A flip, a format change or another filter returns
   `Unsupported` until an element needs it.
 - The copy and the transform have completed when they return. The transform
   runs on the stream its session names, behind the work queued there, and

@@ -956,6 +956,67 @@ void transform_threads() {
 }
 
 #if defined(HSTREAM_USE_HIP)
+// Reference area average on a fine integer grid. Each destination pixel
+// covers exactly from.width by from.height grid cells. Enumerating those
+// cells independently checks the kernel's analytic overlap weights.
+void amd_interpolation() {
+  for (unsigned bits : {8u, 10u}) {
+    const auto& format = kFormats[bits == 8 ? 0 : 1];
+    NvBufSurface* src = create(format, 1, NVBUF_MEM_CUDA_DEVICE, 32, 24);
+    NvBufSurface* dst = create(format, 1, NVBUF_MEM_CUDA_DEVICE, 32, 24);
+    src->numFilled = dst->numFilled = 1;
+    const auto& in = src->surfaceList[0];
+    const auto& out = dst->surfaceList[0];
+    const auto bytes = pattern(in, 42);
+    require(cudaMemcpy(in.dataPtr, bytes.data(), bytes.size(), cudaMemcpyHostToDevice) == cudaSuccess, "upload failed");
+    const NvBufSurfTransformRect from{3, 4, 17, 13};
+    for (const auto to : {NvBufSurfTransformRect{1, 2, 7, 5}, NvBufSurfTransformRect{1, 2, 21, 17},
+                          NvBufSurfTransformRect{1, 2, 5, 17}, NvBufSurfTransformRect{1, 2, 1, 1}}) {
+      for (const auto filter : {NvBufSurfTransformInter_Algo2, NvBufSurfTransformInter_Default}) {
+        require(cudaMemset(out.dataPtr, 0xa5, out.dataSize) == cudaSuccess &&
+                cudaDeviceSynchronize() == cudaSuccess, "clear failed");
+        auto source_rect = from;
+        auto dest_rect = to;
+        NvBufSurfTransformParams params{};
+        params.transform_flag = NVBUFSURF_TRANSFORM_CROP_SRC | NVBUFSURF_TRANSFORM_CROP_DST | NVBUFSURF_TRANSFORM_FILTER;
+        params.transform_filter = filter;
+        params.src_rect = &source_rect;
+        params.dst_rect = &dest_rect;
+        require(NvBufSurfTransform(src, dst, &params) == NvBufSurfTransformError_Success, "interpolation failed");
+        std::vector<uint8_t> expected(out.dataSize, 0xa5);
+        const auto word_at = [&](unsigned x, unsigned y) {
+          uint32_t pixel;
+          std::memcpy(&pixel, bytes.data() + (from.top + y) * in.pitch + (from.left + x) * 4, sizeof(pixel));
+          return pixel;
+        };
+        for (unsigned y = 0; y < to.height; ++y) {
+          for (unsigned x = 0; x < to.width; ++x) {
+            uint32_t pixel = 0;
+            if (filter == NvBufSurfTransformInter_Default) {
+              pixel = word_at((2 * x + 1) * from.width / (2 * to.width), (2 * y + 1) * from.height / (2 * to.height));
+            } else {
+              unsigned sum[4]{};
+              const unsigned count = from.width * from.height;
+              for (unsigned j = 0; j < from.height; ++j) {
+                for (unsigned i = 0; i < from.width; ++i) {
+                  const auto sample = word_at((x * from.width + i) / to.width, (y * from.height + j) / to.height);
+                  for (unsigned c = 0; c < 4; ++c)
+                    sum[c] += (sample >> (c * bits)) & ((1u << bits) - 1);
+                }
+              }
+              for (unsigned c = 0; c < 4; ++c)
+                pixel |= ((sum[c] + count / 2) / count) << (bits * c);
+            }
+            std::memcpy(expected.data() + (to.top + y) * out.pitch + (to.left + x) * 4, &pixel, sizeof(pixel));
+          }
+        }
+        require(download(out) == expected, "interpolation result or destination padding differed");
+      }
+    }
+    require(NvBufSurfaceDestroy(src) == 0 && NvBufSurfaceDestroy(dst) == 0, "destroy failed");
+  }
+}
+
 // What the AMD implementation guarantees where nothing relies on the SDK's
 // behaviour, so that a mistake fails here and not as a fault on the device.
 void amd_only() {
@@ -1088,6 +1149,7 @@ int main(int argc, char** argv) {
     transform_threads();
 #if defined(HSTREAM_USE_HIP)
     amd_only();
+    amd_interpolation();
 #endif
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
