@@ -16,19 +16,9 @@
 #include "absl/strings/str_split.h"
 // #include "absl/cleanup/cleanup.h"
 
-#define CHECK_MESSAGE_TYPE(message, type)                      \
-  do {                                                         \
-    const GstStructure* str;                                   \
-    if (GST_MESSAGE_TYPE(message) != GST_MESSAGE_ELEMENT)      \
-      return FALSE;                                            \
-    str = gst_message_get_structure(message);                  \
-    return (str != NULL) && gst_structure_has_name(str, type); \
-  } while (0)
-
 namespace hm {
 
 namespace {
-constexpr const char* kHM_PIPELINE_EOS_STRUCT_NAME = "force-pipeline-eos";
 
 #undef gst_element_get_parent
 
@@ -407,39 +397,6 @@ GstReferencedObject<GstElement*> get_pipeline_element(GstElement* element) {
   return get_pipeline_element_raw(element);
 }
 
-//
-// Force EOS messages
-//
-GstMessage* gst_nvmessage_force_pipeline_eos(GstObject* obj, bool force_eos) {
-  GstStructure* str = gst_structure_new(kHM_PIPELINE_EOS_STRUCT_NAME, "force_eos", G_TYPE_BOOLEAN, force_eos, NULL);
-
-  GstMessage* message = gst_message_new_custom(GST_MESSAGE_ELEMENT, obj, str);
-
-  return message;
-}
-
-bool gst_message_is_force_pipeline_eos(GstMessage* message) {
-  CHECK_MESSAGE_TYPE(message, kHM_PIPELINE_EOS_STRUCT_NAME);
-}
-
-bool gst_message_parse_force_pipeline_eos(GstMessage* message, bool* force_eos) {
-  const GstStructure* str;
-
-  if (!gst_message_is_force_pipeline_eos(message)) {
-    return false;
-  }
-
-  str = gst_message_get_structure(message);
-
-  gboolean b = FALSE;
-  if (!gst_structure_get_boolean(str, "force_eos", &b)) {
-    *force_eos = !!b;
-    return false;
-  }
-  *force_eos = !!b;
-  return true;
-}
-
 gint64 parse_watchdog_budget_us(const char* configured, gint64 fallback_us) {
   if (!configured || !*configured) {
     return fallback_us;
@@ -451,19 +408,6 @@ gint64 parse_watchdog_budget_us(const char* configured, gint64 fallback_us) {
     return fallback_us;
   }
   return seconds * G_USEC_PER_SEC;
-}
-
-bool post_force_pipeline_eos(GstElement* element) {
-  GstReferencedObject<GstElement*> pipeline = get_pipeline_element(element);
-  // absl::Cleanup cl([&pipeline]() { pipeline.release(); });
-  GstBus* bus = gst_pipeline_get_bus(GST_PIPELINE(pipeline.get()));
-  assert(bus);
-  if (bus) {
-    gst_bus_post(bus, gst_nvmessage_force_pipeline_eos(GST_OBJECT(pipeline.get()), true));
-    gst_object_unref(bus);
-    return true;
-  }
-  return false;
 }
 
 bool getCapsDimensions(GstCaps* caps, int& width, int& height) {
