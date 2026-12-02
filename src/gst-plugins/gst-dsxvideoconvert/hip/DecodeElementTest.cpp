@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
@@ -76,6 +77,75 @@ void verify(GstSample* sample, const GstVideoInfo& source, bool ten) {
   gst_buffer_unmap(buffer, &map);
 }
 
+GstVideoInfo video_info(bool ten) {
+  GstVideoInfo info{};
+  g_assert_true(gst_video_info_set_format(
+      &info, ten ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12, ten ? 100 : 66, ten ? 32 : 16));
+  info.fps_n = 30;
+  info.fps_d = 1;
+  info.chroma_site = ten ? GST_VIDEO_CHROMA_SITE_MPEG2 : GST_VIDEO_CHROMA_SITE_JPEG;
+  g_assert_true(gst_video_colorimetry_from_string(&info.colorimetry, ten ? "bt2020" : "bt601"));
+  return info;
+}
+
+void check_mux(hipStream_t stream) {
+  GError* error = nullptr;
+  GstElement* pipe = gst_parse_launch(
+      "appsrc name=left format=time ! dsxvideoconvert output-buffers=2 ! mux.sink_0 "
+      "appsrc name=right format=time ! dsxvideoconvert output-buffers=2 ! mux.sink_1 "
+      "hstreamlosslessmux name=mux batch-size=2 sync-inputs=false ! appsink name=sink sync=false enable-last-sample=false",
+      &error);
+  g_assert_no_error(error);
+  GstElement* mux = gst_bin_get_by_name(GST_BIN(pipe), "mux");
+  GstPad* mux_src = gst_element_get_static_pad(mux, "src");
+  GstElement* sink = gst_bin_get_by_name(GST_BIN(pipe), "sink");
+  g_assert_cmpint(gst_element_set_state(pipe, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  for (bool ten : {false, true}) {
+    auto info = video_info(ten);
+    auto pool = hm::gpu::VaOutputPool::Create(0, info, 1);
+    g_assert_true(pool.ok());
+    GstElement* source = gst_bin_get_by_name(GST_BIN(pipe), ten ? "right" : "left");
+    gst_app_src_set_caps(GST_APP_SRC(source), (*pool)->caps());
+    auto buffer = (*pool)->Acquire();
+    g_assert_true(buffer.ok());
+    fill(*buffer, stream, ten);
+    GST_BUFFER_PTS(*buffer) = 0;
+    g_assert_cmpint(gst_app_src_push_buffer(GST_APP_SRC(source), *buffer), ==, GST_FLOW_OK);
+    if (!ten) {
+      // Start the second camera only after the mux advertises camera zero's
+      // negotiated caps (including its different dimensions and batch size).
+      const auto until = g_get_monotonic_time() + 3 * G_TIME_SPAN_SECOND;
+      while (!gst_pad_has_current_caps(mux_src) && g_get_monotonic_time() < until)
+        g_usleep(1000);
+      g_assert_true(gst_pad_has_current_caps(mux_src));
+    }
+    gst_object_unref(source);
+  }
+  GstSample* sample = gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 5 * GST_SECOND);
+  g_assert_nonnull(sample);
+  GstMapInfo map = GST_MAP_INFO_INIT;
+  auto* buffer = gst_sample_get_buffer(sample);
+  g_assert_true(gst_buffer_map(buffer, &map, GST_MAP_READ));
+  const auto* batch = reinterpret_cast<const NvBufSurface*>(map.data);
+  g_assert_cmpuint(batch->numFilled, ==, 2);
+  bool saw_rgba = false, saw_rgb10 = false;
+  for (guint i = 0; i < batch->numFilled; ++i) {
+    const auto& entry = batch->surfaceList[i];
+    if (entry.colorFormat == NVBUF_COLOR_FORMAT_RGBA && entry.width == 66 && entry.height == 16)
+      saw_rgba = true;
+    if (entry.colorFormat == NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709 && entry.width == 100 && entry.height == 32)
+      saw_rgb10 = true;
+  }
+  g_assert_true(saw_rgba && saw_rgb10);
+  gst_buffer_unmap(buffer, &map);
+  gst_sample_unref(sample);
+  gst_element_set_state(pipe, GST_STATE_NULL);
+  gst_object_unref(mux_src);
+  gst_object_unref(mux);
+  gst_object_unref(sink);
+  gst_object_unref(pipe);
+}
+
 int run() {
   GstElement* pipeline = gst_pipeline_new(nullptr);
   GstElement* source = gst_element_factory_make("appsrc", nullptr);
@@ -93,13 +163,7 @@ int run() {
   GstSample* retained = nullptr;
   GstVideoInfo first{};
   for (bool ten : {false, true}) {
-    GstVideoInfo info{};
-    g_assert_true(gst_video_info_set_format(
-        &info, ten ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12, ten ? 100 : 66, ten ? 32 : 16));
-    info.fps_n = 30;
-    info.fps_d = 1;
-    info.chroma_site = ten ? GST_VIDEO_CHROMA_SITE_MPEG2 : GST_VIDEO_CHROMA_SITE_JPEG;
-    g_assert_true(gst_video_colorimetry_from_string(&info.colorimetry, ten ? "bt2020" : "bt601"));
+    const auto info = video_info(ten);
     auto pool = hm::gpu::VaOutputPool::Create(0, info, 1);
     g_assert_true(pool.ok());
     gst_app_src_set_caps(GST_APP_SRC(source), (*pool)->caps());
@@ -140,6 +204,7 @@ int run() {
   }
   gst_element_set_state(pipeline, GST_STATE_NULL);
   gst_object_unref(pipeline);
+  check_mux(stream);
   g_assert_cmpint(hipStreamDestroy(stream), ==, hipSuccess);
   return 0;
 }
@@ -152,6 +217,7 @@ int main(int argc, char** argv) {
   auto* plugin = gst_plugin_load_file(argv[1], &error);
   g_assert_no_error(error);
   g_assert_nonnull(plugin);
+  g_assert_true(register_hstream_lossless_nvstreammux());
   const int rc = hm::gpu::va_import_testing::UnderEachMode(run);
   gst_object_unref(plugin);
   return rc;

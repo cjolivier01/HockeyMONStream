@@ -1284,9 +1284,7 @@ static void gst_dsx_video_convert_class_init(GstDsxVideoConvertClass* klass) {
     return dsx_hip_transform_caps(GST_DSX_VIDEO_CONVERT(transform), dir, caps, filter, add_output_caps_fields);
   };
   transform_class->fixate_caps = [](GstBaseTransform* transform, GstPadDirection dir, GstCaps* caps, GstCaps* other) {
-    if (dir == GST_PAD_SINK && dsx_is_dma_caps(caps))
-      return dsx_fixate_decode_caps(caps, other);
-    if (dsx_is_dma_caps(other))
+    if (dsx_is_dma_caps(caps) || dsx_is_dma_caps(other))
       return gst_caps_fixate(other);
     return gst_dsx_video_convert_fixate_caps(transform, dir, caps, other);
   };

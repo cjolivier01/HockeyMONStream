@@ -51,6 +51,7 @@ cc_test(
     tags = ["manual", "local", "gpu", "amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [
+        "//src/apps/apps-common:hstream_lossless_nvstreammux",
         "//src/libs/common:decoded_frame_sequence_meta",
         "//src/libs/dsbase:deepstream",
         "//src/libs/gpu/vaapi:va_import_test_modes",

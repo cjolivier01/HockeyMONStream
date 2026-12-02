@@ -25,6 +25,10 @@ GstCaps* decode_outputs(const GstStructure* input, const GstCaps* packed_templat
   GstCaps* result = gst_caps_copy(packed_template);
   auto* out = gst_caps_get_structure(result, 0);
   copy_timing(out, input);
+  // Once the decoder negotiates, its input fixes size, precision and color.
+  // A mux's downstream query can report another camera's caps at this point.
+  if (const auto* drm = gst_structure_get_string(input, "drm-format"))
+    gst_structure_set(out, "format", G_TYPE_STRING, g_str_equal(drm, "P010") ? "RGB10A2_LE" : "RGBA", nullptr);
   copy_field(out, input, "width");
   copy_field(out, input, "height");
   gst_structure_set(out, "batch-size", G_TYPE_INT, 1, "num-surfaces-per-frame", G_TYPE_INT, 1, nullptr);
@@ -81,6 +85,9 @@ GstCaps* dsx_hip_transform_caps(
         auto* decode = gst_caps_from_string(DSX_DECODE_CAPS);
         auto* dma = gst_caps_get_structure(decode, 0);
         copy_timing(dma, input);
+        if (const auto* packed_format = gst_structure_get_string(input, "format"))
+          gst_structure_set(
+              dma, "drm-format", G_TYPE_STRING, g_str_equal(packed_format, "RGB10A2_LE") ? "P010" : "NV12", nullptr);
         copy_field(dma, input, "width");
         copy_field(dma, input, "height");
         gst_structure_set(dma, "batch-size", G_TYPE_INT, 1, "num-surfaces-per-frame", G_TYPE_INT, 1, nullptr);
@@ -105,22 +112,6 @@ GstCaps* dsx_hip_transform_caps(
   return result;
 }
 
-// Preserve the source precision when downstream accepts either packed depth.
-GstCaps* dsx_fixate_decode_caps(const GstCaps* input, GstCaps* output) {
-  const auto* source = gst_caps_get_structure(input, 0);
-  const char* drm = gst_structure_get_string(source, "drm-format");
-  GstCaps* wanted = gst_caps_from_string("video/x-raw(memory:NVMM)");
-  gst_caps_set_simple(wanted, "format", G_TYPE_STRING, g_strcmp0(drm, "P010") == 0 ? "RGB10A2_LE" : "RGBA", nullptr);
-  GstCaps* preferred = gst_caps_intersect_full(output, wanted, GST_CAPS_INTERSECT_FIRST);
-  gst_caps_unref(wanted);
-  if (gst_caps_is_empty(preferred)) {
-    gst_caps_unref(preferred);
-    return gst_caps_fixate(output);
-  }
-  gst_caps_unref(output);
-  return gst_caps_fixate(preferred);
-}
-
 gboolean dsx_set_decode_caps(GstDsxVideoConvert* self, GstCaps* input, GstCaps* output) {
   auto decode = hm::gpu::VaDecodeConversion::FromCaps(input);
   if (!decode.ok()) {
@@ -136,9 +127,10 @@ gboolean dsx_set_decode_caps(GstDsxVideoConvert* self, GstCaps* input, GstCaps* 
   const GstStructure* fields = gst_caps_get_structure(output, 0);
   const char* output_color = gst_structure_get_string(fields, "colorimetry");
   GstVideoColorimetry tagged{};
-  const auto format = GST_VIDEO_INFO_FORMAT(&rgb);
-  if ((format != GST_VIDEO_FORMAT_RGBA && format != GST_VIDEO_FORMAT_RGB10A2_LE) || rgb.width != dma.vinfo.width ||
-      rgb.height != dma.vinfo.height || !output_color || !gst_video_colorimetry_from_string(&tagged, output_color) ||
+  const auto expected = GST_VIDEO_INFO_FORMAT(&dma.vinfo) == GST_VIDEO_FORMAT_P010_10LE ? GST_VIDEO_FORMAT_RGB10A2_LE
+                                                                                        : GST_VIDEO_FORMAT_RGBA;
+  if (GST_VIDEO_INFO_FORMAT(&rgb) != expected || rgb.width != dma.vinfo.width || rgb.height != dma.vinfo.height ||
+      !output_color || !gst_video_colorimetry_from_string(&tagged, output_color) ||
       !gst_video_colorimetry_is_equal(&color, &tagged))
     return FALSE;
   g_mutex_lock(&self->lock);

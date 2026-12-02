@@ -59,7 +59,6 @@ struct _GstDsxVideoConvert {
 bool dsx_is_dma_caps(const GstCaps* caps);
 GstCaps* dsx_hip_transform_caps(GstDsxVideoConvert* self, GstPadDirection direction, GstCaps* caps, GstCaps* filter,
                                void (*output_fields)(GstStructure*, const GstDsxVideoConvert*));
-GstCaps* dsx_fixate_decode_caps(const GstCaps* input, GstCaps* output);
 gboolean dsx_set_decode_caps(GstDsxVideoConvert* self, GstCaps* input, GstCaps* output);
 bool dsx_hip_validate_caps(const GstDsxVideoConvert* self, const GstStructure* input, gchar** error_message);
 #else
