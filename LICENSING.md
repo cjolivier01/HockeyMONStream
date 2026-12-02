@@ -36,3 +36,23 @@ use those copies under the terms they received.
   `configs/player-models/licenses/`. Current Debian and Jetson packages
   depend on the distribution's Hugin tools. Consult the notices accompanying
   older releases that bundled Hugin.
+
+## DeepStream MIT sample material
+
+The following files incorporate material from NVIDIA's MIT-licensed
+DeepStream 7.1 and 8.0 samples. The sample paths are relative to the SDK's
+`sources/gst-plugins/` directory. The [upstream MIT notice](third_party/DeepStream-samples-MIT.txt)
+applies to the incorporated sample material.
+
+| HockeyMONStream file | DeepStream sample |
+| --- | --- |
+| `src/gst-plugins/gst-videoprep/customlib_impl/customlib_impl.cpp` | `gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_factory.hpp` | `gst-nvdsaudiotemplate/common/nvdscustomlib_factory.hpp` |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | `gst-nvdsvideotemplate/includes/nvdscustomlib_base.hpp` |
+| `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.cpp` | `gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` |
+| `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | `gst-nvdsvideotemplate/includes/nvdscustomlib_interface.hpp` |
+| `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.h` | `gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` |
+| `src/gst-plugins/gst-videoprep/gstvideoprep.cpp` | `gst-nvdewarper/gstnvdewarper.cpp` |
+| `src/gst-plugins/gst-videoprep/gstvideoprep.h` | `gst-nvdewarper/gstnvdewarper.h` |
+| `src/gst-plugins/gst-videoprep/algorithm-base/preputils.h` | `gst-nvdewarper/nvdewarper.h` |
+| `src/libs/common/ApplicationPayload.cpp` | `gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` |

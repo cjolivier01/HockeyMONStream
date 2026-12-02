@@ -559,6 +559,8 @@ install -m 0644 "${TOPDIR}/LICENSING.md" "${package_doc}/copyright"
 install -m 0644 "${TOPDIR}/LICENSE.md" "${package_doc}/LICENSE.md"
 install -D -m 0644 "${TOPDIR}/third_party/DeepStream-Yolo-LICENSE.txt" \
   "${package_doc}/third_party/DeepStream-Yolo-LICENSE.txt"
+install -D -m 0644 "${TOPDIR}/third_party/DeepStream-samples-MIT.txt" \
+  "${package_doc}/third_party/DeepStream-samples-MIT.txt"
 
 # ---------- HStream GStreamer plugins ----------
 echo "[make_deb] Staging GStreamer plugins..."

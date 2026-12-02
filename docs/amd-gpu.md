@@ -648,6 +648,11 @@ still needs to incorporate this qualified runtime.
 
 ## DeepStream's batch types on AMD
 
+Ten videoprep and common files may be ported using their DeepStream 7.1 and
+8.0 MIT sample provenance. The tagged sources and the playtracker and
+field-mask shells remain NVIDIA-only. The [file list and notice](../LICENSING.md#deepstream-mit-sample-material)
+and [audit](gpu-backend-provenance-audit.md) record the scope.
+
 Plugins are written against DeepStream's batched surface, `NvBufSurface`, and
 its batch metadata, `NvDsBatchMeta`. The ROCm build provides both under the
 same names, so the same plugin source can build for either backend. The

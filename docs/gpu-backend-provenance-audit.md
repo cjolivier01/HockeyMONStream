@@ -4,13 +4,8 @@
 with NVIDIA's DeepStream samples. `docs/gpu-backend-parity-design.md` keeps a
 file the report lists out of the AMD build until it has been audited: its
 closest sample, what that sample states today, and what it stated when the
-code was taken. This is that audit. It records what was read and what follows
-from it under the design's conservative rule. For ten files the rule asks for
-something that could not be read, and their outcome is provisional. It
-decides nothing that is the owner's to decide; those questions are at the
-end.
-
-Nothing here changes a file or a notice.
+code was taken. The owner accepted the MIT-licensed DeepStream 7.1 and 8.0 samples as provenance
+for ten files. Their paths and bundled notice are in [LICENSING.md](../LICENSING.md#deepstream-mit-sample-material).
 
 ## What was read
 
@@ -78,10 +73,10 @@ video template and the dewarper, are MIT in 7.1 and in 8.0, and
 carries a notice: MIT, "Copyright (c) 2020-2022", word for word what 7.1's
 copy of that sample carries.
 
-## What a ROCm build compiles today
+## What the ROCm build compiled at the time of the audit
 
-Of the 94 files the report lists, a ROCm build of `//...` names two. The list
-of what it names is every file the licence checks are given:
+Of the 94 files the report listed, a ROCm build of `//...` named two at the
+time of the audit. To list the files given to the licence checks in a checkout:
 
 ```bash
 bazelisk aquery --config=rocm 'mnemonic("LicenceCheck", deps(//...))' --output=jsonproto
@@ -106,32 +101,30 @@ otherwise.
 
 | File | Closest file | Share | In 7.1 and 8.0 | Today | Outcome |
 | --- | --- | ---: | --- | --- | --- |
-| `gst-videoprep/customlib_impl/customlib_impl.cpp` | The video template's `customlib_impl.cpp` | 93% | MIT | Apache-2.0 | Kept provisionally. Carries the MIT notice |
-| `gst-videoprep/algorithm-base/hmcustomlib_factory.hpp` | `nvdscustomlib_factory.hpp` | 80% | MIT in the audio template, at the same share as the proprietary copy in the A2V template | Apache-2.0 | Kept provisionally |
-| `gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | The video template's `nvdscustomlib_base.hpp` | 57% | MIT | Apache-2.0 | Kept provisionally |
-| `gst-videoprep/algorithm-base/CustomAlgorithmBase.cpp` | The video template's `customlib_impl.cpp` | 46% | MIT | Apache-2.0 | Kept provisionally |
-| `libs/common/ApplicationPayload.cpp` | The video template's `customlib_impl.cpp` | 36% | MIT | Apache-2.0 | Kept provisionally |
-| `gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | The video template's `nvdscustomlib_interface.hpp` | 34% | MIT | Apache-2.0 | Kept provisionally |
-| `gst-videoprep/algorithm-base/CustomAlgorithmBase.h` | The video template's `customlib_impl.cpp` | 27% | MIT | Apache-2.0 | Kept provisionally |
-| `gst-videoprep/gstvideoprep.cpp` | `gst-nvdewarper/gstnvdewarper.cpp` | 19% | MIT | Apache-2.0 | Kept provisionally |
-| `gst-videoprep/gstvideoprep.h` | `gst-nvdewarper/gstnvdewarper.h` | 18% | MIT | Apache-2.0 | Kept provisionally |
-| `gst-videoprep/algorithm-base/preputils.h` | `gst-nvdewarper/nvdewarper.h`; in 9.1 and 9.2 `gst-nvofvisual/gstnvofvisual.cpp` is closer, at 17% | 15% | MIT | Apache-2.0 | Kept provisionally |
+| `gst-videoprep/customlib_impl/customlib_impl.cpp` | The video template's `customlib_impl.cpp` | 93% | MIT | Apache-2.0 | Admitted under MIT. Retains its original notice |
+| `gst-videoprep/algorithm-base/hmcustomlib_factory.hpp` | `nvdscustomlib_factory.hpp` | 80% | MIT in the audio template, at the same share as the proprietary copy in the A2V template | Apache-2.0 | Admitted under MIT |
+| `gst-videoprep/algorithm-base/hmcustomlib_base.hpp` | The video template's `nvdscustomlib_base.hpp` | 57% | MIT | Apache-2.0 | Admitted under MIT |
+| `gst-videoprep/algorithm-base/CustomAlgorithmBase.cpp` | The video template's `customlib_impl.cpp` | 46% | MIT | Apache-2.0 | Admitted under MIT |
+| `libs/common/ApplicationPayload.cpp` | The video template's `customlib_impl.cpp` | 36% | MIT | Apache-2.0 | Admitted under MIT |
+| `gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | The video template's `nvdscustomlib_interface.hpp` | 34% | MIT | Apache-2.0 | Admitted under MIT |
+| `gst-videoprep/algorithm-base/CustomAlgorithmBase.h` | The video template's `customlib_impl.cpp` | 27% | MIT | Apache-2.0 | Admitted under MIT |
+| `gst-videoprep/gstvideoprep.cpp` | `gst-nvdewarper/gstnvdewarper.cpp` | 19% | MIT | Apache-2.0 | Admitted under MIT |
+| `gst-videoprep/gstvideoprep.h` | `gst-nvdewarper/gstnvdewarper.h` | 18% | MIT | Apache-2.0 | Admitted under MIT |
+| `gst-videoprep/algorithm-base/preputils.h` | `gst-nvdewarper/nvdewarper.h`; in 9.1 and 9.2 `gst-nvofvisual/gstnvofvisual.cpp` is closer, at 17% | 15% | MIT | Apache-2.0 | Admitted under MIT |
 | `gst-playtracker/gstplaytracker.cpp` | `gst-dsexample/gstdsexample_optimized.cpp` | 19% | Proprietary | Apache-2.0 | Held out |
 | `gst-playtracker/gstplaytracker.h` | `gst-dsexample/gstdsexample_optimized.h` | 28% | Proprietary | Apache-2.0 | Held out |
 | `gst-fieldmask/gstdsfieldmask.h` | `gst-dsexample/gstdsexample.h`; from 8.0 on `gst-dsexample-cuda/gstdsexample_cuda.h`, the same share | 28% | Proprietary | Apache-2.0 | Held out |
 | `libs/common/pipeline_utils.cpp` | `libs/gstnvdscustomhelper/gst-nvdscustommessage.c`; in 9.2 also `libs/gstnvdshelper/gst-nvmessage.c` | 2% | Proprietary | Apache-2.0 | One macro and three functions replaced |
 | `libs/draw_display/cudaDrawText.cu` | A different kernel file in each release | 3% in 7.1, 15% in 9.2 | | | Kept. Not a descendant |
 
-**Kept provisionally** is the outcome of the ten that descend from the video
-template and the dewarper. The design's rule keeps a file where the licence
-its sample carried in the release the code was taken from allows it. That
-release is not established for these files. What was read is that the code
-they share is in samples that were MIT in 7.1 and in 8.0, the two releases
-from before the relicensing, and are Apache-2.0 now; of
-`hmcustomlib_factory.hpp` a proprietary sample had the same code as well, as
-its row says. Whether that may stand for the release the rule asks for is
-the owner's to say, and so is the notice. Until both are answered an AMD
-build compiles none of the ten.
+**Admitted under MIT** covers the ten rows above. The owner accepted the video
+and audio template and dewarper samples from DeepStream 7.1 and 8.0 as the
+provenance of their shared material. The exact release originally imported
+remains unknown. The factory header has an equally close proprietary A2V
+match; the accepted source is the MIT audio template. The project distributes
+the upstream copyright and permission notice alongside these files. Source
+headers retain their existing notices. These files may now be made portable;
+their dependencies still undergo the normal ROCm licence checks.
 
 - They share real code with those samples. `ApplicationPayload.cpp` is the
   template's user-metadata copy, release and attach functions, 23 of its 64
@@ -187,29 +180,14 @@ build under the design's route 2, which gives AMD an application of its own:
 
 Route 1 would bring some of them in. That is the design's first open question.
 
-## What is asked of the owner
+## Decision and remaining scope
 
-1. **The notice for the nine provisionally kept files without one.** Each
-   shares between 15% and 82% of its runs with a file that was MIT in 7.1,
-   and the MIT notice says it "shall be included in all copies or
-   substantial portions of the Software". Whether what a file shares is such
-   a portion, and so what it should carry, is the owner's to say. If the
-   notice is to go with them, there are two ways: restore it in each file,
-   or keep one copy of it under `third_party/`, as the material from
-   DeepStream-Yolo has, and name the files in `LICENSING.md`. The second
-   changes no source line. The first shifts every line of nine files, and
-   with them the line numbers compiled into NVIDIA's objects.
-2. **Whether 7.1 and 8.0 may stand for the release the code was taken
-   from.** The design's rule asks for the licence the sample carried in that
-   release. The ten kept provisionally state no release, and what they share
-   was MIT in 7.1 and in 8.0. For the tagged files, what was observed points
-   to 7.1 as their baseline and does not establish it. If that is not enough,
-   an older release has to be found and read first.
-3. **The files held out.** If Apache-2.0 from 9.1 on may be relied on for
-   code that was proprietary when it was taken, `gstplaytracker.cpp` and the
-   application layer are no longer held out, and that is the design's first
-   open question again. Nothing in the plan needs that answer before
-   milestone 7.
+The owner chose a single bundled MIT notice for the ten named files.
+[LICENSING.md](../LICENSING.md#deepstream-mit-sample-material) identifies
+each file and its sample. The Debian package and its Windows WSL installer
+include the same [notice](../third_party/DeepStream-samples-MIT.txt).
 
-Until the first two are answered, none of the ten kept provisionally is
-compiled for AMD.
+The three files marked **Held out**, the tagged files, and the other
+NVIDIA-only sources above retain their separate status. Relying on the 9.1+
+relicensing for material that was proprietary in 7.1 and 8.0 would require a
+separate decision before the design's application-layer route 1.

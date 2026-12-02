@@ -137,6 +137,7 @@ FunctionEnd
 Section "HStream WSL environment" SEC_MAIN
   SetOutPath "$INSTDIR\third_party"
   File "${PROJECT_ROOT}/third_party/DeepStream-Yolo-LICENSE.txt"
+  File "${PROJECT_ROOT}/third_party/DeepStream-samples-MIT.txt"
   SetOutPath "$INSTDIR"
   File "${PROJECT_ROOT}/LICENSE.md"
   File "${PROJECT_ROOT}/LICENSING.md"
@@ -222,6 +223,7 @@ PreserveDistro:
   Delete "$INSTDIR\hstream-wsl.ps1"
   Delete "$INSTDIR\install-hstream-deb"
   Delete "$INSTDIR\third_party\DeepStream-Yolo-LICENSE.txt"
+  Delete "$INSTDIR\third_party\DeepStream-samples-MIT.txt"
   RMDir "$INSTDIR\third_party"
   Delete "$INSTDIR\LICENSE.md"
   Delete "$INSTDIR\LICENSING.md"
