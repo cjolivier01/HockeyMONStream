@@ -1,6 +1,10 @@
 #include "hstream/src/libs/gpu/vaapi/VaVideoPlaylist.h"
 
 #include <fstream>
+#include <gst/video/gstvideoaffinetransformationmeta.h>
+
+#include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
+#include "hstream/src/libs/gpu/vaapi/VaCameraSourceInput.h"
 
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
@@ -46,11 +50,60 @@ hm::gpu::VaVideoFrame Frame(hm::gpu::VaVideoPlaylist& playlist, unsigned index) 
       "Playlist must report the MP4 video track rate in both caps and frame info");
   return std::move(*frame);
 }
+void CameraInput(hm::gpu::VaVideoFrame& frame) {
+  auto* original = gst_sample_get_buffer(frame.sample.get());
+  const auto physical_pts = GST_BUFFER_PTS(original);
+  const auto original_display = frame.display;
+  for (const bool transpose : {false, true}) {
+    for (const bool horizontal : {false, true}) {
+      for (const bool vertical : {false, true}) {
+        frame.display = {transpose, {horizontal, false}};
+        hm::gpu::VaCameraSourceInput input(1, {false, vertical}, transpose ? frame.info.height : frame.info.width,
+                                           transpose ? frame.info.width : frame.info.height);
+        auto sample = Take(input.Prepare(frame, 17, 80 * GST_MSECOND, 40 * GST_MSECOND));
+        auto* buffer = gst_sample_get_buffer(sample.get());
+        const auto sequence = hm::decoded_frame_sequence(buffer);
+        Check(buffer != original && GST_BUFFER_PTS(original) == physical_pts &&
+                  !hm::decoded_frame_sequence(original) && GST_BUFFER_PTS(buffer) == 80 * GST_MSECOND &&
+                  GST_BUFFER_DURATION(buffer) == 40 * GST_MSECOND && GST_BUFFER_DTS(buffer) == GST_CLOCK_TIME_NONE &&
+                  sequence && sequence->source_id == 1 && sequence->sequence == 17 &&
+                  sequence->source_uri == frame.source_uri && sequence->source_pts == frame.source_pts,
+              "pair header overwrote the original video or its physical provenance");
+        Check(gst_buffer_n_memory(original) == gst_buffer_n_memory(buffer), "changed number of VA memories");
+        for (guint i = 0; i < gst_buffer_n_memory(original); ++i)
+          Check(gst_buffer_peek_memory(original, i) == gst_buffer_peek_memory(buffer, i), "copied VA memory");
+        const auto* parent = gst_buffer_get_parent_buffer_meta(buffer);
+        Check(parent && parent->buffer == original, "missing producer pool ownership");
+        gboolean advertised = FALSE;
+        Check(gst_structure_get_boolean(gst_caps_get_structure(gst_sample_get_caps(sample.get()), 0),
+                                        hm::gpu::kDisplayTransposed, &advertised) && bool(advertised) == transpose,
+              "caps cannot negotiate the displayed dimensions before the buffer");
+        const auto* affine = gst_buffer_get_video_affine_transformation_meta(buffer);
+        Check(affine, "no per-buffer orientation");
+        // The top-left corner is (-0.5, +0.5) in the centred GStreamer
+        // coordinate system. Test both axes with off-diagonal points too.
+        for (const float x : {-0.5f, 0.5f}) {
+          for (const float y : {-0.5f, 0.5f}) {
+            Check(affine->matrix[0] * x + affine->matrix[4] * y == (horizontal ? -1 : 1) * (transpose ? -y : x) &&
+                      affine->matrix[1] * x + affine->matrix[5] * y == (vertical ? -1 : 1) * (transpose ? -x : y),
+                  "per-buffer orientation disagrees with corrected camera geometry");
+          }
+        }
+        hm::gpu::VaVideoFrame wrapped;
+        wrapped.sample = std::move(sample);
+        Pixel(wrapped, false);
+      }
+    }
+  }
+  frame.display = original_display;
+  hm::gpu::VaCameraSourceInput wrong(1, {}, frame.info.width + 1, frame.info.height);
+  Check(!wrong.Prepare(frame, 0, 0, GST_SECOND).ok(), "accepted geometry that differs from calibration");
+}
 } // namespace
 static int Exercise() {
   try {
     hm::media::test::Directory root;
-    const auto black = root.path / "black.mp4", white = root.path / "white.mp4", offset = root.path / "offset.mp4";
+    const auto black = root.path / "black.mp4", white = root.path / "white.mp4", offset = root.path / "offset #1.mp4";
     hm::media::test::Chapter(black, "black", "0");
     hm::media::test::Chapter(white, "white", "0");
     hm::media::test::Chapter(offset, "black", "0.4");
@@ -97,8 +150,16 @@ static int Exercise() {
     std::cout << "Initial seek" << std::endl;
     Status(playlist->Seek(0));
     auto retained = Frame(*playlist, 0);
-    for (unsigned i = 1; i < 15; ++i)
-      Pixel(Frame(*playlist, i), i >= 5 && i < 10);
+    CameraInput(retained);
+    for (unsigned i = 1; i < 15; ++i) {
+      const auto frame = Frame(*playlist, i);
+      Pixel(frame, i >= 5 && i < 10);
+      const auto chapter = i < 5 ? black : i < 10 ? white : offset;
+      std::unique_ptr<gchar, decltype(&g_free)> uri(gst_filename_to_uri(chapter.c_str(), nullptr), g_free);
+      Check(uri && frame.source_uri == g_quark_try_string(uri.get()), "incorrect physical chapter URI");
+      const GstClockTime origin = i >= 10 ? 400 * GST_MSECOND : 0;
+      Check(frame.source_pts == origin + (i % 5) * 40 * GST_MSECOND, "physical PTS changed to playlist time");
+    }
     Check(!Take(playlist->Read()).has_value(), "Playlist missing EOS");
     std::cout << "Chapter-boundary seek" << std::endl;
     Status(playlist->Seek(200 * GST_MSECOND));
@@ -146,6 +207,9 @@ static int Exercise() {
         "Playlist cancellation was not sticky");
     playlist.reset();
     Pixel(retained, false);
+    Check(retained.source_uri && retained.source_pts == 0 &&
+              std::string(g_quark_to_string(retained.source_uri)).find("black.mp4") != std::string::npos,
+          "retained input lost its chapter and physical PTS");
     {
       const auto chapter = [&](const char* name, const char* color, const char* origin = "0") {
         const auto path = root.path / name;

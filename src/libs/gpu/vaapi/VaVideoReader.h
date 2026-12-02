@@ -34,6 +34,10 @@ struct VaVideoFrame {
   // File-relative stream time, independent of the seek's running-time origin.
   GstClockTime time = GST_CLOCK_TIME_NONE;
   GstClockTime duration = GST_CLOCK_TIME_NONE;
+  // The playlist sets the physical chapter URI and its original video clock
+  // before rebasing time. The interned URI survives a chapter change or seek.
+  GQuark source_uri{};
+  GstClockTime source_pts = GST_CLOCK_TIME_NONE;
   // The VA surface is in coded coordinates. The following HIP color conversion
   // applies the chapter matrix in the same pass that writes stitcher inputs.
   media::DisplayTransform display{};

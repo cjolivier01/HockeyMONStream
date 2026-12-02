@@ -199,7 +199,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_video_playlist", ":va_hip_frame", ":va_import_test_modes", "//src/libs/media:test_mp4", "//src/libs/media:stereo_frame_plan"],
+    deps = [":va_camera_source_input", ":va_video_playlist", ":va_hip_frame", ":va_import_test_modes", "//src/libs/common:decoded_frame_sequence_meta", "//src/libs/media:test_mp4", "//src/libs/media:stereo_frame_plan"],
 )
 
 cc_library(
@@ -246,4 +246,14 @@ cc_library(
     include_prefix = "hstream/src/libs/gpu/vaapi",
     target_compatible_with = AMD_ONLY,
     deps = ["@gstreamer"],
+)
+
+cc_library(
+    name = "va_camera_source_input",
+    tags = ["amd-only"],
+    srcs = ["VaCameraSourceInput.cpp"],
+    hdrs = ["VaCameraSourceInput.h"],
+    include_prefix = "hstream/src/libs/gpu/vaapi",
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_video_reader", "//src/libs/common:decoded_frame_sequence_meta"],
 )
