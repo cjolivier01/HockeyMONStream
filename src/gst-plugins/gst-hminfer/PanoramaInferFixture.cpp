@@ -153,8 +153,8 @@ int Run(char** args, unsigned restart) {
     GST_BUFFER_PTS(buffer) = gst_util_uint64_scale(sequence, GST_SECOND, 30);
     auto* metadata = nvds_create_batch_meta(1);
     auto* frame = nvds_acquire_frame_meta_from_pool(metadata);
-    frame->source_frame_width = rgba.cols;
-    frame->source_frame_height = rgba.rows;
+    frame->pipeline_width = frame->source_frame_width = rgba.cols;
+    frame->pipeline_height = frame->source_frame_height = rgba.rows;
     frame->frame_num = sequence;
     frame->buf_pts = GST_BUFFER_PTS(buffer);
     nvds_add_frame_meta_to_batch(metadata, frame);

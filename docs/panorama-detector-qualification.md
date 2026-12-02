@@ -7,6 +7,12 @@ interval counts from startup and resets on flush-stop. Skipped frames carry an
 empty snapshot. The existing ROCm Program CLI still uses its own detector.
 The NVIDIA reference uses the production primary GIE bin.
 
+Place `hminfer` before a tee whose sibling demux reads panorama metadata. The
+detector updates the shared batch in place. The demux copies object and user
+metadata while traversing their source lists, and a lock held by the detector
+alone cannot serialize those reads. The retained-reference fixture checks
+that inference preserves the input buffer's identity.
+
 ## Inputs and reproduction
 
 Use the first left chapter from the [reference run](reference-run.md).

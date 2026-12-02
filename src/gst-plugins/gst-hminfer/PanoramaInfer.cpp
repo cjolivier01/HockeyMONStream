@@ -1,6 +1,7 @@
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 
 #include <gst/base/gstbasetransform.h>
+#include <gst/video/video.h>
 #include <gstnvdsmeta.h>
 
 #include "absl/cleanup/cleanup.h"
@@ -15,28 +16,39 @@ struct State {
   hm::program::StreamingDetectorSettings settings;
   int device;
   unsigned remaining = 0;
+  GstVideoInfo negotiated{};
 
   absl::Status Process(GstBuffer* input) {
     auto* batch = gst_buffer_get_nvds_batch_meta(input);
-    if (!batch || batch->num_frames_in_batch != 1 || !batch->frame_meta_list || !batch->frame_meta_list->data ||
-        static_cast<NvDsFrameMeta*>(batch->frame_meta_list->data)->batch_id != 0)
-      return absl::InvalidArgumentError("hminfer requires a stitched panorama batch with frame index zero");
-    if (remaining) {
-      --remaining;
-      return hm::detection::AddPanoramaDetections(batch, settings.component_id, settings.labels, {}, false);
-    }
+    if (!batch || batch->num_frames_in_batch != 1 || !batch->frame_meta_list || batch->frame_meta_list->next ||
+        !batch->frame_meta_list->data)
+      return absl::InvalidArgumentError("hminfer requires a single stitched panorama frame");
+    const auto* frame = static_cast<const NvDsFrameMeta*>(batch->frame_meta_list->data);
+    if (!negotiated.finfo || frame->batch_id != 0 ||
+        frame->source_frame_width != static_cast<unsigned>(negotiated.width) ||
+        frame->source_frame_height != static_cast<unsigned>(negotiated.height) ||
+        frame->pipeline_width != frame->source_frame_width || frame->pipeline_height != frame->source_frame_height)
+      return absl::InvalidArgumentError("Panorama frame metadata disagrees with negotiated geometry");
+    if (gst_buffer_n_memory(input) != 1 || gst_buffer_get_size(input) != sizeof(NvBufSurface))
+      return absl::InvalidArgumentError("Invalid panorama surface descriptor size");
     GstMapInfo descriptor = GST_MAP_INFO_INIT;
     if (!gst_buffer_map(input, &descriptor, GST_MAP_READ))
       return absl::InvalidArgumentError("Cannot map the panorama surface descriptor");
     auto unmap = absl::MakeCleanup([&] { gst_buffer_unmap(input, &descriptor); });
-    if (descriptor.size != sizeof(NvBufSurface))
-      return absl::InvalidArgumentError("Invalid panorama surface descriptor size");
     const auto& surface = *reinterpret_cast<const NvBufSurface*>(descriptor.data);
     if (surface.gpuId != static_cast<unsigned>(device) || surface.numFilled != 1)
       return absl::InvalidArgumentError("Panorama requires one filled surface on the detector GPU");
     auto rgb = hm::gpu::DescribePackedHipSurface(surface);
     if (!rgb.ok())
       return rgb.status();
+    const auto format = GST_VIDEO_INFO_FORMAT(&negotiated) == GST_VIDEO_FORMAT_RGBA ? hm::gpu::PixelFormat::kRgba8
+                                                                                    : hm::gpu::PixelFormat::kRgb10A2;
+    if (rgb->width != negotiated.width || rgb->height != negotiated.height || rgb->format != format)
+      return absl::InvalidArgumentError("Panorama surface disagrees with negotiated geometry or format");
+    if (remaining) {
+      --remaining;
+      return hm::detection::AddPanoramaDetections(batch, settings.component_id, settings.labels, {}, false);
+    }
     const hm::gpu::Image image{rgb->data, nullptr, rgb->pitch, 0, rgb->width, rgb->height, rgb->format};
     auto detections = detector->Process(image, device);
     if (!detections.ok())
@@ -89,6 +101,19 @@ void hm_infer_class_init(HmInferClass* klass) {
       return FALSE;
     }
     self->state->remaining = 0;
+    gst_video_info_init(&self->state->negotiated);
+    return TRUE;
+  };
+  transform->set_caps = [](GstBaseTransform* base, GstCaps* input, GstCaps* output) -> gboolean {
+    auto* state = reinterpret_cast<HmInfer*>(base)->state;
+    GstVideoInfo info{};
+    if (!state || !gst_caps_is_equal(input, output) || !gst_caps_is_fixed(input) ||
+        !gst_caps_features_contains(gst_caps_get_features(input, 0), "memory:NVMM") ||
+        !gst_video_info_from_caps(&info, input) || info.interlace_mode != GST_VIDEO_INTERLACE_MODE_PROGRESSIVE ||
+        (GST_VIDEO_INFO_FORMAT(&info) != GST_VIDEO_FORMAT_RGBA &&
+         GST_VIDEO_INFO_FORMAT(&info) != GST_VIDEO_FORMAT_RGB10A2_LE))
+      return FALSE;
+    state->negotiated = info;
     return TRUE;
   };
   transform->sink_event = [](GstBaseTransform* base, GstEvent* event) -> gboolean {

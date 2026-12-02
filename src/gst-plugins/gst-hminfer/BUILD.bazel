@@ -33,3 +33,19 @@ cc_binary(
         "@opencv_linux//:opencv",
     ],
 )
+
+cc_test(
+    name = "panorama_input_test",
+    srcs = ["PanoramaInputTest.cpp"],
+    args = ["$(location //configs:config_infer_yolov8_hockey_fp16.yaml)"],
+    data = ["//configs:config_infer_yolov8_hockey_fp16.yaml"],
+    tags = ["manual", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":hminfer",
+        "//src/libs/common:detection_snapshot_meta",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu:runtime",
+        "@com_google_absl//absl/cleanup",
+    ],
+)
