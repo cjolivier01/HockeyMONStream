@@ -215,6 +215,44 @@ GPUs are of different classes, and the table under
 [Configuration](#configuration) lists what the two applications do
 differently with the same inputs.
 
+## Stereo source memory during a seek
+
+`//src/libs/program:va_stereo_seek_reference` measures the streaming AMD
+camera source through the lossless mux, using the first chapter from each
+camera above. A headless sink checks both packed 7680×4320 entries, their
+physical chapter and timestamps, and the zero-based frame clock after a seek.
+Each camera has eight VA reader surfaces, one queued frame and one packed
+converter buffer. It checks the old packed pools have drained before the next
+generation starts. The sink only inspects metadata.
+
+Build and run on the AMD host. Set `game` to the absolute directory holding
+the two local chapters, `va` to the private VA runtime directory, `vram` to
+the selected GPU's `mem_info_vram_used` sysfs file and `out` to an empty
+results directory with an absolute path. Run on an otherwise idle GPU.
+
+```sh
+bazelisk build --config=opt --config=rocm //src/libs/program:va_stereo_seek_reference
+bin=$(bazelisk info --config=opt --config=rocm bazel-bin)
+app="$bin/src/libs/program/va_stereo_seek_reference"
+converter="$bin/src/gst-plugins/gst-dsxvideoconvert/hip/libgstdsxvideoconvert.so"
+grep -E '  GX01010[67]\.MP4$' scripts/reference_run_inputs.sha256 > "$out/chapters.sha256"
+(cd "$game" && sha256sum -c "$out/chapters.sha256")
+"$va/run" "$app" "$converter" "$game" seek
+for mode in continuous seek; do
+  scripts/reference_run.py measure --runs 3 --source-fps 59.94005994 \
+    --sample-seconds 0.01 --vram-file "$vram" --env G_DEBUG=fatal-criticals \
+    --output "$out/$mode.json" --log-prefix "$out/$mode-" \
+    -- "$va/run" "$app" "$converter" "$game" "$mode"
+done
+```
+
+Each run delivers 360 pairs. Continuous playback starts 60 seconds in.
+The seek run plays 120 pairs each from 60, 90 and 30 seconds. Its measured
+interval includes both source replacements. On ripper's 8 GiB RX 9060 XT
+the medians were 59.076 source frames/s continuously and 46.795 with seeks.
+Both used 3,154 MiB peak above idle. The full Program reference above adds
+the stitcher, detector, tracker, cropper, audio and encoder.
+
 ## Limits
 
 - Whoever does not hold the recording and its calibration cannot run this.
