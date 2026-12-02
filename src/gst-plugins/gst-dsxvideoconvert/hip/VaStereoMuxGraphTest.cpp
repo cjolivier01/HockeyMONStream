@@ -45,7 +45,7 @@ struct Generation {
 
   static GstPadProbeReturn FirstLeft(GstPad*, GstPadProbeInfo*, gpointer data) {
     static_cast<Generation*>(data)->left_buffer = true;
-    return GST_PAD_PROBE_OK;
+    return GST_PAD_PROBE_REMOVE;
   }
 
   static GstPadProbeReturn RightEvent(GstPad*, GstPadProbeInfo* info, gpointer data) {
@@ -143,7 +143,14 @@ void RunGeneration(
       0,
       {},
       left};
-  gst_pad_add_probe(left, GST_PAD_PROBE_TYPE_BUFFER, Generation::FirstLeft, &observed, nullptr);
+  // Observe arrival before the pump's data probe wakes the right camera.
+  // A later data probe can run after that camera has already negotiated caps.
+  gst_pad_add_probe(
+      left,
+      GstPadProbeType(GST_PAD_PROBE_TYPE_BLOCK | GST_PAD_PROBE_TYPE_BUFFER),
+      Generation::FirstLeft,
+      &observed,
+      nullptr);
   gst_pad_add_probe(right, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, Generation::RightEvent, &observed, nullptr);
   gst_pad_add_probe(batch, GST_PAD_PROBE_TYPE_BUFFER, Generation::Batch, &observed, nullptr);
   auto status = reader.Seek(start * kFrame);
