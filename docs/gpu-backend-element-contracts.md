@@ -1043,8 +1043,10 @@ Milestone 3:
 
 - Whether the compile definition for the stream type reaches a kernel that
   includes the transform header, through `gpu_library`'s HIP compile.
-- The gate for `default` and `algo2` is a CPU reference of the definition the
-  design states, not NPP's output.
+- The AMD surface suite checks `default` against nearest pixel centres and
+  `algo2` against a CPU area average. It covers fractional and mixed-axis
+  scales, crops, packed 8- and 10-bit values, alpha and padding. The archive
+  branch's end-to-end check belongs with the output graph.
 
 Milestone 4, done with the import facility: `hmrinkmap`, the scoreboard camera
 and the legacy renderer moved together, since a process imports one way; the

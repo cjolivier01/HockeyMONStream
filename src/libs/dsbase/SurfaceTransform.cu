@@ -35,6 +35,61 @@ __device__ uint32_t store(const Pixel& pixel, bool ten_bit) {
                  : value[0] | (value[1] << 8) | (value[2] << 16) | (value[3] << 24);
 }
 
+// Express source-pixel edges in units of 1 / destination_extent. All
+// boundary and weight arithmetic is exact even for non-integral scale ratios.
+struct Footprint {
+  uint64_t begin;
+  uint64_t end;
+  uint32_t units;
+  uint32_t first;
+  uint32_t last;
+
+  __device__ Footprint(uint32_t coordinate, uint32_t source_extent, uint32_t destination_extent)
+      : begin(static_cast<uint64_t>(coordinate) * source_extent),
+        end(begin + source_extent),
+        units(destination_extent),
+        first(begin / units),
+        last((end - 1) / units) {}
+
+  __device__ uint64_t overlap(uint32_t index) const {
+    const uint64_t low = static_cast<uint64_t>(index) * units;
+    const uint64_t high = low + units;
+    return (end < high ? end : high) - (begin > low ? begin : low);
+  }
+};
+
+template <bool TenBit>
+__global__ void area(TransformImage source, TransformRect from, TransformImage target, TransformRect to) {
+  const unsigned x = blockIdx.x * blockDim.x + threadIdx.x;
+  const unsigned y = blockIdx.y * blockDim.y + threadIdx.y;
+  if (x >= to.width || y >= to.height)
+    return;
+  const Footprint horizontal(x, from.width, to.width);
+  const Footprint vertical(y, from.height, to.height);
+  const auto* base = static_cast<const unsigned char*>(source.data);
+  uint64_t sums[4]{};
+  constexpr unsigned bits = TenBit ? 10 : 8;
+  constexpr unsigned mask = (1u << bits) - 1;
+  for (unsigned sy = vertical.first; sy <= vertical.last; ++sy) {
+    const auto* row = reinterpret_cast<const uint32_t*>(base + static_cast<size_t>(from.top + sy) * source.pitch);
+    const uint64_t height = vertical.overlap(sy);
+    for (unsigned sx = horizontal.first; sx <= horizontal.last; ++sx) {
+      const auto weight = height * horizontal.overlap(sx);
+      const uint32_t word = row[from.left + sx];
+      for (unsigned c = 0; c < 4; ++c)
+        sums[c] += ((word >> (bits * c)) & mask) * weight;
+    }
+  }
+  // One output footprint has width from.width and height from.height in
+  // these units. A valid packed surface fits the SDK's 32-bit dataSize.
+  const uint64_t total = static_cast<uint64_t>(from.width) * from.height;
+  uint32_t result = 0;
+  for (unsigned c = 0; c < 4; ++c)
+    result |= static_cast<uint32_t>((sums[c] + total / 2) / total) << (bits * c);
+  auto* row = static_cast<unsigned char*>(target.data) + static_cast<size_t>(to.top + y) * target.pitch;
+  reinterpret_cast<uint32_t*>(row)[to.left + x] = result;
+}
+
 __global__ void resample(
     const unsigned char* source,
     uint32_t source_pitch,
@@ -103,6 +158,13 @@ cudaError_t ResamplePacked4(
   // whatever failed before this call, an allocation for example. Clear it, or
   // that failure would be reported as this launch's.
   (void)cudaGetLastError();
+  if (filter == TransformFilter::kArea) {
+    if (ten_bit)
+      area<true><<<grid, block, 0, stream>>>(source, from, target, to);
+    else
+      area<false><<<grid, block, 0, stream>>>(source, from, target, to);
+    return cudaGetLastError();
+  }
   resample<<<grid, block, 0, stream>>>(
       static_cast<const unsigned char*>(source.data),
       source.pitch,

@@ -3,7 +3,7 @@
 // NVIDIA publishes their declarations in nvbufsurftransform.h and not the
 // library. This is the part first-party code uses: one four-byte-per-pixel
 // surface scaled into another of the same format, with source and destination
-// rectangles, nearest or bilinear. Anything else returns Unsupported, so a
+// rectangles, using nearest, bilinear or area sampling. Anything else returns Unsupported, so a
 // caller that needs more fails loudly instead of getting something else.
 //
 // The work has completed when NvBufSurfTransform returns. Session parameters
@@ -46,6 +46,16 @@ Depth DepthOf(NvBufSurfaceColorFormat format) {
 bool Inside(const hm::dsbase::TransformRect& rect, const NvBufSurfaceParams& surface) {
   return rect.width > 0 && rect.height > 0 && rect.left <= surface.width && rect.top <= surface.height &&
       rect.width <= surface.width - rect.left && rect.height <= surface.height - rect.top;
+}
+// The descriptor can borrow storage from another allocator. The packed
+// kernels read and write aligned words and need the final visible row to fit.
+bool PackedRowsFit(const NvBufSurfaceParams& surface) {
+  if (!surface.dataPtr || reinterpret_cast<uintptr_t>(surface.dataPtr) % alignof(uint32_t) ||
+      surface.pitch % sizeof(uint32_t) || !surface.width || !surface.height ||
+      surface.width > surface.pitch / sizeof(uint32_t))
+    return false;
+  const uint64_t last_row = static_cast<uint64_t>(surface.height - 1) * surface.pitch;
+  return last_row + static_cast<uint64_t>(surface.width) * sizeof(uint32_t) <= surface.dataSize;
 }
 } // namespace
 
@@ -100,6 +110,9 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
       case NvBufSurfTransformInter_Bilinear:
         filter = hm::dsbase::TransformFilter::kBilinear;
         break;
+      case NvBufSurfTransformInter_Algo2:
+        filter = hm::dsbase::TransformFilter::kArea;
+        break;
       default:
         return NvBufSurfTransformError_Unsupported;
     }
@@ -135,9 +148,7 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
       result = NvBufSurfTransformError_ROI_Error;
       break;
     }
-    // A descriptor built elsewhere is taken at its word, so a pitch that
-    // cannot hold a row is refused here and not found by the kernel.
-    if (in.pitch / 4 < in.width || out.pitch / 4 < out.width || !in.dataPtr || !out.dataPtr) {
+    if (!PackedRowsFit(in) || !PackedRowsFit(out)) {
       result = NvBufSurfTransformError_Invalid_Params;
       break;
     }
