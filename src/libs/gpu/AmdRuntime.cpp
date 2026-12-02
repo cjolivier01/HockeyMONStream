@@ -2,6 +2,7 @@
 
 #include <gst/gst.h>
 #include <link.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -482,7 +484,11 @@ absl::Status Apply(const AmdRuntimeSelection& selection, bool reexecuted, char**
 }
 } // namespace
 
-absl::Status ApplyAmdRuntime(const AmdRuntimeQuery& query, char** argv, std::vector<std::string>* notes) {
+absl::Status ApplyAmdRuntime(
+    const AmdRuntimeQuery& query,
+    char** argv,
+    std::vector<std::string>* notes,
+    fs::path* selected_va_plugin) {
   notes->clear();
   // First, so that no path out of here leaves the marker set.
   const bool reexecuted = TakeMarker();
@@ -490,10 +496,39 @@ absl::Status ApplyAmdRuntime(const AmdRuntimeQuery& query, char** argv, std::vec
   if (!selection.ok())
     return selection.status();
   *notes = selection->notes;
-  return Apply(*selection, reexecuted, argv);
+  const auto status = Apply(*selection, reexecuted, argv);
+  if (status.ok() && selected_va_plugin)
+    *selected_va_plugin = selection->va.empty() ? fs::path() : selection->va / "plugins/libgstva.so";
+  return status;
 }
 
-absl::Status UseAmdRuntime(char** argv, std::vector<std::string>* notes) {
+absl::Status RequireAmdGstPlugin(const char* name, const fs::path& expected) {
+  using Plugin = std::unique_ptr<GstPlugin, decltype(&gst_object_unref)>;
+  auto* registry = gst_registry_get();
+  Plugin plugin(gst_registry_find_plugin(registry, name), gst_object_unref);
+  const char* filename = plugin ? gst_plugin_get_filename(plugin.get()) : nullptr;
+  const std::string detail = std::string("GStreamer plugin ") + name;
+  if (!plugin || (!expected.empty() && (!filename || !SameFile(filename, expected)))) {
+    // A failed scan is indexed under the module basename, not its plugin name.
+    const std::string basename = expected.empty() ? "libgst" + std::string(name) + ".so" : expected.filename().string();
+    Plugin rejected(gst_registry_find_plugin(registry, basename.c_str()), gst_object_unref);
+    const char* failed = rejected ? gst_plugin_get_filename(rejected.get()) : nullptr;
+    if (failed && GST_OBJECT_FLAG_IS_SET(rejected.get(), GST_PLUGIN_FLAG_BLACKLISTED) &&
+        (expected.empty() || SameFile(failed, expected)))
+      return absl::FailedPreconditionError(detail + " is blacklisted: " + failed);
+    if (!expected.empty())
+      return absl::FailedPreconditionError(
+          detail + " requires " + expected.string() +
+          (filename ? ". Registry selected " + std::string(filename) : ". Missing from registry"));
+    return absl::NotFoundError(detail + " is missing from the registry");
+  }
+  Plugin loaded(gst_plugin_load(plugin.get()), gst_object_unref);
+  if (!loaded)
+    return absl::FailedPreconditionError(detail + " failed to load" + (filename ? ": " + std::string(filename) : ""));
+  return absl::OkStatus();
+}
+
+absl::Status UseAmdRuntime(char** argv, std::vector<std::string>* notes, fs::path* selected_va_plugin) {
   guint major = 0, minor = 0, micro = 0, nano = 0;
   gst_version(&major, &minor, &micro, &nano);
   AmdRuntimeQuery query;
@@ -504,7 +539,28 @@ absl::Status UseAmdRuntime(char** argv, std::vector<std::string>* notes) {
   query.gstreamer_core = std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(micro);
   query.library_path = Variable("LD_LIBRARY_PATH").value_or("");
   query.loaded = LoadedAmdLibraries();
-  return ApplyAmdRuntime(query, argv, notes);
+  const auto status = ApplyAmdRuntime(query, argv, notes, selected_va_plugin);
+  if (!status.ok() || Variable("GST_REGISTRY_1_0") || Variable("GST_REGISTRY"))
+    return status;
+  // A managed run or parent UI can provide its own root. Otherwise isolate
+  // this backend's scanner cache from desktop GStreamer and other hosts
+  // sharing HOME (VA factories are bound to the host's render nodes).
+  const auto managed = Variable("HSTREAM_RUNTIME_CACHE_DIR");
+  const fs::path root = managed && !managed->empty() ? fs::path(*managed) : fs::path(g_get_user_cache_dir()) / "hstream";
+  const fs::path directory = root / "gstreamer-1.0";
+  std::error_code error;
+  fs::create_directories(directory, error);
+  if (error)
+    return absl::FailedPreconditionError(
+        "Cannot create AMD GStreamer registry directory " + directory.string() + ": " + error.message());
+  struct utsname host{};
+  if (uname(&host) != 0)
+    return absl::InternalError("Cannot identify AMD GStreamer registry host");
+  const std::string name =
+      std::string("registry.hstream.amd.") + host.machine + "." + host.nodename + "." + query.gstreamer_core + ".bin";
+  if (setenv("GST_REGISTRY", (directory / name).c_str(), 0) != 0)
+    return absl::InternalError("Cannot select the AMD GStreamer registry");
+  return absl::OkStatus();
 }
 
 } // namespace hm::gpu

@@ -74,7 +74,18 @@ int Child(char** argv) {
   std::vector<std::string> notes;
   absl::Status status;
   if (std::strcmp(argv[1], "--process") == 0) {
-    status = hm::gpu::UseAmdRuntime(argv, &notes);
+    fs::path va_plugin;
+    status = hm::gpu::UseAmdRuntime(argv, &notes, &va_plugin);
+    if (status.ok() && !Value("TEST_CHECK_PLUGIN").empty()) {
+      gst_init(nullptr, nullptr);
+      const std::string name = Value("TEST_CHECK_PLUGIN");
+      status = hm::gpu::RequireAmdGstPlugin(name.c_str(), name == "va" ? va_plugin : fs::path());
+      if (status.ok()) {
+        auto* plugin = gst_registry_find_plugin(gst_registry_get(), name.c_str());
+        std::cout << "module=" << gst_plugin_get_filename(plugin) << '\n';
+        gst_object_unref(plugin);
+      }
+    }
   } else {
     hm::gpu::AmdRuntimeQuery query;
     query.explicit_va = Value("HSTREAM_AMD_VA_RUNTIME");
@@ -88,6 +99,7 @@ int Child(char** argv) {
     query.loaded.migraphx_core = Loaded(kCore, Value("TEST_INSTALLED_CORE"));
     status = hm::gpu::ApplyAmdRuntime(query, argv, &notes);
   }
+  std::cout << "registry=" << Value("GST_REGISTRY") << "\nversioned=" << Value("GST_REGISTRY_1_0") << "\n";
   std::cout << "ok=" << status.ok() << "\nmarker=" << Value(kMarker) << "\nlibrary=" << Value("LD_LIBRARY_PATH")
             << "\nplugins=" << Value("GST_PLUGIN_PATH_1_0") << "\nlegacy=" << Value("GST_PLUGIN_PATH")
             << "\nargument=" << argv[2] << "\nnotes=";
@@ -111,6 +123,7 @@ Report Run(
   const auto entries = root / "entries";
   fs::remove(entries);
   environment.push_back("TEST_ENTRIES=" + entries.string());
+  environment.push_back("HOME=" + root.string());
   std::array<int, 2> output{};
   Check(::pipe(output.data()) == 0, "pipe failed");
   const pid_t child = ::fork();
@@ -189,6 +202,20 @@ void TestProcess(const std::string& executable, const fs::path& root) {
   auto report = Run(executable, root, "--process", {select}, 2);
   Check(report["library"] == library && report["plugins"] == plugins, "the runtime is not first on both paths");
 
+  Check(
+      fs::path(report["registry"]).parent_path() == root / ".cache/hstream/gstreamer-1.0",
+      "standalone AMD launch used the wrong registry directory");
+  Check(
+      fs::path(report["registry"]).filename().string().find("registry.hstream.amd.") == 0,
+      "standalone AMD launch used a shared registry");
+  report = Run(executable, root, "--process", {select, "HSTREAM_RUNTIME_CACHE_DIR=" + (root / "managed").string()}, 2);
+  Check(fs::path(report["registry"]).parent_path() == root / "managed/gstreamer-1.0", "ignored managed cache root");
+  for (const char* key : {"GST_REGISTRY", "GST_REGISTRY_1_0"}) {
+    const auto override = (root / key).string();
+    report = Run(executable, root, "--process", {select, std::string(key) + "=" + override}, 2);
+    Check(report[std::string(key) == "GST_REGISTRY" ? "registry" : "versioned"] == override, "lost registry override");
+  }
+
   // Existing entries follow the runtime. The legacy plugin variable is carried
   // over because GStreamer ignores it once the versioned one is set.
   report = Run(executable, root, "--process", {select, "LD_LIBRARY_PATH=/opt/a:/opt/b", "GST_PLUGIN_PATH=/legacy"}, 2);
@@ -243,6 +270,64 @@ void TestProcess(const std::string& executable, const fs::path& root) {
           2);
   Check(report["plugins"] == plugins + ":/other", "the runtime's plugins must be moved ahead of other plugins");
   Check(report["library"] == library, "a library path that needs no change must be left alone");
+
+  // The scanner records this invalid private module under its basename. The
+  // next process reads the same blacklist without rescanning the unchanged
+  // file. Both report the exact private copy, even on hosts with a system VA.
+  const auto registry = (root / "scanner.bin").string();
+  const std::vector<std::string> scanner{
+      select, "GST_REGISTRY_1_0=" + registry, "GST_PLUGIN_SYSTEM_PATH_1_0=", "TEST_CHECK_PLUGIN=va"};
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    report = Run(executable, root, "--process", scanner, 2, false);
+    Check(fs::is_regular_file(registry), "scanner failed to write the registry");
+    Check(
+        report["error"].find("va is blacklisted: " + plugins + "/libgstva.so") != std::string::npos,
+        "blacklisted private VA plugin was not diagnosed: " + report["error"]);
+  }
+  report =
+      Run(executable,
+          root,
+          "--process",
+          {"GST_REGISTRY_1_0=" + registry, "GST_PLUGIN_SYSTEM_PATH_1_0=", "TEST_CHECK_PLUGIN=vacant"},
+          1,
+          false);
+  Check(report["error"].find("vacant is missing") != std::string::npos, "missing plugin was not named");
+
+  // An installed dependency can be repaired without changing the plugin's
+  // stat data. Reproduce the same cache key by repairing the ELF magic and
+  // restoring its modification time. A fresh registry proves the repair.
+  const auto probe =
+      Run(executable,
+          root,
+          "--process",
+          {"GST_REGISTRY_1_0=" + (root / "discover.bin").string(), "TEST_CHECK_PLUGIN=coreelements"},
+          1);
+  const auto stage = root / "stale";
+  fs::create_directories(stage);
+  const fs::path module = stage / "libgstcoreelements.so";
+  fs::copy_file(probe.at("module"), module);
+  const auto mtime = fs::last_write_time(module);
+  const auto magic = [&](char byte) {
+    std::fstream file(module, std::ios::binary | std::ios::in | std::ios::out);
+    Check(static_cast<bool>(file.put(byte)), "could not change staged ELF magic");
+    file.close();
+    fs::last_write_time(module, mtime);
+  };
+  auto isolated = [&](const char* registry_file) {
+    return std::vector<std::string>{
+        "GST_PLUGIN_PATH_1_0=" + stage.string(),
+        "GST_PLUGIN_SYSTEM_PATH_1_0=",
+        "GST_REGISTRY_1_0=" + (root / registry_file).string(),
+        "TEST_CHECK_PLUGIN=coreelements"};
+  };
+  magic('x');
+  report = Run(executable, root, "--process", isolated("stale.bin"), 1, false);
+  Check(report["error"].find("coreelements is blacklisted") != std::string::npos, "scanner missed broken module");
+  magic('\x7f');
+  report = Run(executable, root, "--process", isolated("stale.bin"), 1, false);
+  Check(report["error"].find("coreelements is blacklisted") != std::string::npos, "stale entry must fail by name");
+  report = Run(executable, root, "--process", isolated("repaired.bin"), 1);
+  Check(fs::equivalent(report["module"], module), "fresh registry did not load repaired staged file");
 
   // The marker names one process. A child that inherits it, or a program
   // started later with a different runtime, still selects for itself.

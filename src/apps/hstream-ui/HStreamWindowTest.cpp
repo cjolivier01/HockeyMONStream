@@ -18448,6 +18448,17 @@ bool test_telemetry_only_admission() {
     else
       qputenv("HSTREAM_UI_TEST_STARTUP_HOLD_DIR", original_hold);
   });
+#ifdef HSTREAM_USE_HIP
+  const QByteArray inherited_registry = qgetenv("GST_REGISTRY");
+  const QByteArray registry = (output_root.path() + "/parent-gst-registry.bin").toLocal8Bit();
+  qputenv("GST_REGISTRY", registry);
+  auto restore_registry = absl::MakeCleanup([&] {
+    if (inherited_registry.isNull())
+      qunsetenv("GST_REGISTRY");
+    else
+      qputenv("GST_REGISTRY", inherited_registry);
+  });
+#endif
   qputenv("HM_OUTPUT_WORK_DIR", output_root.path().toLocal8Bit());
   qputenv("HSTREAM_UI_TEST_STARTUP_HOLD_DIR", startup_hold.path().toLocal8Bit());
   HStreamWindow window;
@@ -18501,6 +18512,12 @@ bool test_telemetry_only_admission() {
   const QString log = HStreamWindowTestAccess::managedRunLog(&window);
   if (!expect(!manifest.isEmpty() && QFileInfo(manifest).isFile(), "Telemetry-only Play must create a manifest"))
     return false;
+#ifdef HSTREAM_USE_HIP
+  if (!expect(
+          HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "GST_REGISTRY") == QString::fromLocal8Bit(registry),
+          "The managed AMD child must inherit the parent GStreamer registry selection"))
+    return false;
+#endif
   const auto run = YAML::LoadFile(manifest.toStdString());
   const QString work = QString::fromStdString(run["work"].as<std::string>());
   const auto arguments = HStreamWindowTestAccess::launchedArguments(&window);

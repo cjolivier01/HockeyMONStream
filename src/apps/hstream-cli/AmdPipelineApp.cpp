@@ -311,6 +311,13 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     trim_seconds[camera] = launch.frame_offsets[camera] * info.fps_d / info.fps_n;
   }
   const auto audio_config = Take(hm::program::ResolveProgramAudioConfig(launch.configuration, trim_seconds));
+  if (audio_config && !archives.empty()) {
+    Status(hm::gpu::RequireAmdGstPlugin("libav"));
+    Status(hm::gpu::RequireAmdGstPlugin("audioparsers"));
+  }
+  if (audio_config && args.sinks.count("RENDER"))
+    for (const char* name : {"audioconvert", "audioresample", "volume", "alsa"})
+      Status(hm::gpu::RequireAmdGstPlugin(name));
   GstClockTime audio_source_offset = 0;
   if (audio_config) {
     const auto camera = audio_config->camera;
@@ -826,7 +833,8 @@ int main(int argc, char** argv) {
   }
   // Before diagnostics, so the re-executed process owns the only report.
   std::vector<std::string> runtime_notes;
-  if (const auto runtime = hm::gpu::UseAmdRuntime(argv, &runtime_notes); !runtime.ok()) {
+  std::filesystem::path selected_va_plugin;
+  if (const auto runtime = hm::gpu::UseAmdRuntime(argv, &runtime_notes, &selected_va_plugin); !runtime.ok()) {
     std::cerr << "hstream-cli runtime setup failed: " << runtime << '\n';
     return 78;
   }
@@ -881,6 +889,11 @@ int main(int argc, char** argv) {
     }
     XInitThreads();
     gst_init(&argc, &argv);
+    Status(hm::gpu::RequireAmdGstPlugin("va", selected_va_plugin));
+    for (const char* name : {"coreelements", "app", "isomp4", "videoparsersbad"})
+      Status(hm::gpu::RequireAmdGstPlugin(name));
+    if (args.sinks.count("RENDER"))
+      Status(hm::gpu::RequireAmdGstPlugin("opengl"));
     Run(args, owned_game, owned_token);
   } catch (const std::exception& error) {
     hm::diagnostics::Log("amd-error", error.what());
