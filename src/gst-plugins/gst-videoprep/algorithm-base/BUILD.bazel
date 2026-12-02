@@ -25,6 +25,48 @@ cc_library(
     ],
 )
 
+# A custom DSO and its loader share this interface. The concrete NVIDIA
+# algorithms continue to use their existing library and dependency graph.
+cc_library(
+    name = "custom_library_api",
+    hdrs = [
+        "hmcustomlib_base.hpp",
+        "hmcustomlib_factory.hpp",
+        "hmcustomlib_interface.hpp",
+    ],
+    linkopts = select({
+        "//:use_hip": [],
+        "//conditions:default": ["-l:libnvdsbufferpool.so"],
+    }),
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":output-buffer-pool",
+        "//src/libs/common:utils_base",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu:runtime",
+        "@com_google_absl//absl/status",
+        "@gstreamer",
+    ],
+)
+
+cc_binary(
+    name = "libvideoprep_test_algorithm.so",
+    testonly = True,
+    srcs = ["CustomLibraryFixture.cpp"],
+    linkshared = True,
+    deps = [":custom_library_api"],
+)
+
+cc_test(
+    name = "custom_library_factory_test",
+    srcs = ["CustomLibraryFactoryTest.cpp"],
+    args = ["$(location :libvideoprep_test_algorithm.so)"],
+    data = [":libvideoprep_test_algorithm.so"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":custom_library_api"],
+)
+
 cc_library (
   name = "algorithm-base",
   tags = ["nvidia-only"],
@@ -40,13 +82,11 @@ cc_library (
         "CustomAlgorithmBase.h",
         "VideoPrepPriv.h",
         "gst_utils.h",
-        "hmcustomlib_interface.hpp",
-        "hmcustomlib_factory.hpp",
-        "hmcustomlib_base.hpp",
     ],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
   deps = cuda_dependencies("algorithm-base", [
+        ":custom_library_api",
         ":fatal-output-error",
         ":output-buffer-pool",
         ":runtime-output-caps",

@@ -684,6 +684,12 @@ A copied frame retains the camera arena bounds and shares the immutable
 calibration mask pixels until the last payload is released. The ROCm
 application still uses its own graph.
 
+The videoprep custom algorithm interface, base and factory also build on AMD.
+The same factory opens a test algorithm DSO on each backend. Its negotiated
+RGBA pool allocates a native GPU buffer, and the test calls the algorithm's
+buffer and event handlers before releasing the pool and unloading the module.
+The production videoprep shell and built-in algorithms still require NVIDIA.
+
 Plugins are written against DeepStream's batched surface, `NvBufSurface`, and
 its batch metadata, `NvDsBatchMeta`. The ROCm build provides both under the
 same names, so the same plugin source can build for either backend. The

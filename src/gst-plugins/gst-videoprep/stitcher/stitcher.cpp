@@ -1,5 +1,6 @@
 #include "hstream/src/gst-plugins/gst-videoprep/stitcher/stitcher.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/pipeline_utils.h"
 #include "hstream/src/libs/stitching/CalibrationReferenceFrames.h"
 
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/CudaStreamCompletionFence.h"
@@ -18,7 +19,6 @@
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 #include "hstream/src/libs/stitching/StitchingReframe.h"
-
 #include "absl/status/status.h"
 #include "absl/strings/str_format.h"
 #include "cupano/cuda/cudaStatus.h"

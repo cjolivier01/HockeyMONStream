@@ -2,7 +2,7 @@
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp"
 
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/OutputBufferPool.h"
-#include "hstream/src/libs/common/pipeline_utils.h"
+#include "hstream/src/libs/common/utils.h"
 
 // #include "deepstream/sources/includes/nvbufsurface.h"
 #include "nvbufsurface.h"
@@ -204,11 +204,10 @@ inline GstBufferPool* DSCustomLibraryBase::CreateBufferPool(BufferPoolConfig* po
 
   config = gst_buffer_pool_get_config(m_buf_pool);
 
-  // Debug-only sanity check on the caps; the pool is sized from pool_config,
-  // not from these dimensions, so nothing downstream reads ww/hh.
-  int ww = 0, hh = 0;
-  [[maybe_unused]] const bool ok = getCapsDimensions(outcaps, ww, hh);
-  assert(ok);
+  // Dimensions come from the negotiated caps, while the pool capacity
+  // comes from the caller. Only debug builds need this sanity check.
+  assert(outcaps && !gst_caps_is_empty(outcaps) && !gst_caps_is_any(outcaps));
+  assert(extract_width_height(outcaps).has_value());
 
   GST_INFO_OBJECT(m_element, "in videoconvert caps = %" GST_PTR_FORMAT "\n", outcaps);
   gst_buffer_pool_config_set_params(
