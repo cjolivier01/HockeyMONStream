@@ -14,6 +14,7 @@ gst_cc_plugin(
         "//src/libs/gpu/vaapi:va_camera_orientation",
         "//src/libs/gpu/vaapi:va_decode_conversion",
     ],
+    visibility = ["//src/libs/program:__pkg__"],
     additional_linker_inputs = [PARENT + "exports.map"],
     copts = ["-fvisibility=hidden", "-Wall", "-Wextra", "-Werror"],
     linkopts = ["-Wl,--version-script=$(location " + PARENT + "exports.map)"],

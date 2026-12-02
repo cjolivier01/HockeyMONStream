@@ -1,4 +1,5 @@
 #include "hstream/src/libs/program/VaProgramBridge.h"
+#include "hstream/src/libs/common/PackedFrameColor.h"
 #include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
@@ -25,7 +26,12 @@ T Take(absl::StatusOr<T> result) {
   return std::move(*result);
 }
 
-GstBuffer* Frame(GstClockTime pts) {
+const GstVideoColorimetry kRgb709{
+    GST_VIDEO_COLOR_RANGE_0_255,
+    GST_VIDEO_COLOR_MATRIX_RGB,
+    GST_VIDEO_TRANSFER_BT709,
+    GST_VIDEO_COLOR_PRIMARIES_BT709};
+GstBuffer* Frame(GstClockTime pts, const GstVideoColorimetry* color = &kRgb709) {
   NvBufSurfaceCreateParams params{};
   params.width = 72;
   params.height = 48;
@@ -52,6 +58,8 @@ GstBuffer* Frame(GstClockTime pts) {
   frame->batch_id = 0;
   frame->buf_pts = pts;
   nvds_add_frame_meta_to_batch(batch, frame);
+  if (color)
+    Check(hm::set_packed_frame_color(buffer, *color), "attach negotiated RGB color");
   return buffer;
 }
 
@@ -189,6 +197,23 @@ void TerminalProducer() {
   }
 }
 
+void RejectFrameColor() {
+  const GstVideoColorimetry disagree{
+      GST_VIDEO_COLOR_RANGE_0_255,
+      GST_VIDEO_COLOR_MATRIX_RGB,
+      GST_VIDEO_TRANSFER_BT2020_10,
+      GST_VIDEO_COLOR_PRIMARIES_BT2020};
+  for (const auto* carried : {static_cast<const GstVideoColorimetry*>(nullptr), &disagree}) {
+    Graph graph;
+    auto bridge =
+        Take(VaProgramBridge::Create(graph.branch, Config(), hm::gpu::RgbResizeFilter::kNearest, std::nullopt));
+    graph.Play();
+    graph.Push(Frame(0, carried));
+    const auto status = bridge->Wait();
+    Check(absl::IsInvalidArgument(status), "Program accepted missing or contradictory carried color");
+  }
+}
+
 void CancelPreroll() {
   Graph graph;
   auto bridge = Take(VaProgramBridge::Create(graph.branch, Config(), hm::gpu::RgbResizeFilter::kNearest, std::nullopt));
@@ -264,6 +289,7 @@ int main(int argc, char** argv) {
     return hm::gpu::va_import_testing::UnderEachMode([] {
       SeekAndAbort();
       TerminalProducer();
+      RejectFrameColor();
       CancelPreroll();
       Archive();
       return 0;

@@ -764,8 +764,10 @@ Output:
   its inputs' entries, pointing at their device memory.
 - Shared: sizes may differ between inputs, and consumers read each entry's
   size from the surface.
-- Shared: the mux's caps do not carry colorimetry. Consumers read it from each
-  entry's colour format.
+- Shared: the mux's caps do not carry colorimetry. A surface's colour format
+  identifies its storage. AMD packed camera frames also carry the negotiated
+  RGB transfer and primaries in the per-frame metadata. A post-demux VA
+  encoder uses that value and checks any explicit branch colour caps against it.
 
 The surface descriptor carries `numFilled` and `batchSize`. With adaptive
 batching `batchSize` is the number of inputs that had not ended when the
@@ -1090,18 +1092,27 @@ Another case holds the old output through a resolution and depth change and
 checks that each frame retains its own negotiated RGB color metadata. The
 per-buffer affine and caps carry each chapter’s display axes as in section 6.
 
+The one-camera `va_camera_encode_graph_test` runs an eight-frame Main10
+BT.2020 file through the VA playlist and camera header, the decode converter,
+the lossless mux, the batch demux, the branch handoff and the VA encoder.
+The mux stores transfer/primaries on the frame and the demux restores them
+to its outgoing buffer. The bridge reads that value and rejects a missing
+value or disagreement with explicit branch caps. The descriptor's packed
+format remains the SDK's 709-labelled storage enumeration. Every frame
+reuses the same one-slot HIP pool across mux and demux. The gate checks that
+the pool releases its allocation with zero discards or descriptor copies.
+It reopens the resulting HEVC file and checks all eight PTS, luma/chroma
+samples, bit depth and BT.2020 signalling. Stereo pool bounds, oriented
+inputs, the stitcher and the production Program graph have separate gates.
+
 The branch handoff sink passes the original buffer to one reader from
 `render`. Its test runs a pool of one through pause/resume, flush, EOS and
 READY, including mux-counter timestamps outside the camera segment. The
-thread that feeds `VaProgramSink`, its nonpermanent seek interruption, and
-the integration with video and audio remain open.
+`VaProgramBridge` test covers pause and flushing interrupts and muxes
+recorded audio into the VA archive.
 
 Milestone 4, still owed:
 
-- Which source of colour information is authoritative. Section 6 takes it from
-  input caps, and section 7 sends consumers to the surface's enumerator after
-  the mux has dropped colorimetry from its caps. Those two are replaced by one
-  rule here, with its case on an input that is not BT.709.
 - If the AMD backend shares the NVIDIA backend's surface-to-surface code, it
   also needs `NvBufSurfaceMemSet` and the three
   `compute-hw` values.

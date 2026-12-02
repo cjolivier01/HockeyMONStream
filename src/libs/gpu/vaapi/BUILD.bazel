@@ -256,3 +256,13 @@ cc_library(
     target_compatible_with = AMD_ONLY,
     deps = [":va_camera_orientation", ":va_video_reader", "//src/libs/common:decoded_frame_sequence_meta"],
 )
+
+cc_library(
+    name = "va_camera_test_file",
+    testonly = True,
+    hdrs = ["VaCameraTestFile.h"],
+    include_prefix = "hstream/src/libs/gpu/vaapi",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = ["@gstreamer"],
+)
