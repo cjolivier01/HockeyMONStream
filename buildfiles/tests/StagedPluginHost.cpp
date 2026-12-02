@@ -12,14 +12,22 @@ namespace {
 struct Libraries {
   const char* staged_path;
   unsigned count{};
+  unsigned sdk_count{};
   bool from_stage{};
 };
+
+bool is_library(const char* name, const char* soname) {
+  const size_t len = std::strlen(soname);
+  return std::strncmp(name, soname, len) == 0 && (name[len] == '\0' || name[len] == '.');
+}
 
 int inspect(dl_phdr_info* info, size_t, void* data) {
   auto& loaded = *static_cast<Libraries*>(data);
   const char* path = info->dlpi_name;
   const char* slash = std::strrchr(path, '/');
   const char* name = slash ? slash + 1 : path;
+  if (is_library(name, "libnvdsgst_meta.so") || is_library(name, "libnvds_meta.so"))
+    ++loaded.sdk_count;
   if (std::strncmp(name, "libhstream_dsbase_", sizeof("libhstream_dsbase_") - 1) != 0)
     return 0;
   ++loaded.count;
@@ -33,10 +41,10 @@ int inspect(dl_phdr_info* info, size_t, void* data) {
 int main(int argc, char** argv) {
   if (argc != 2 && argc != 3)
     return 1;
+  gst_init(nullptr, nullptr);
   Libraries before{};
   dl_iterate_phdr(inspect, &before);
-  gst_init(nullptr, nullptr);
-  if (before.count || g_type_from_name("NvDsMetaAPI")) {
+  if (before.count || before.sdk_count || g_type_from_name("NvDsMetaAPI")) {
     std::fprintf(stderr, "batch library or metadata type present before loading plugin\n");
     return 1;
   }
@@ -50,9 +58,11 @@ int main(int argc, char** argv) {
   Libraries after{argc == 3 ? argv[2] : nullptr};
   dl_iterate_phdr(inspect, &after);
   const bool ok = g_type_from_name("NvDsMetaAPI") &&
-      (after.staged_path ? after.count == 1 && after.from_stage : after.count == 0);
+      (after.staged_path ? after.count == 1 && after.from_stage && after.sdk_count == 0 :
+                           after.count == 0 && after.sdk_count > 0);
   if (!ok)
-    std::fprintf(stderr, "expected metadata registration from the staged backend; saw %u ROCm batch libraries\n", after.count);
+    std::fprintf(stderr, "expected metadata registration from the staged backend, saw %u ROCm and %u SDK libraries\n",
+                 after.count, after.sdk_count);
   gst_object_unref(plugin);
   return ok ? 0 : 1;
 }
