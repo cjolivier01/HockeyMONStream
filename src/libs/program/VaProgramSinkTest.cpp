@@ -9,6 +9,7 @@
 #include <gst/gl/gl.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cmath>
 #include <fstream>
 #include <future>
@@ -272,19 +273,30 @@ static int Exercise() {
       local.cancellation_poll = 3 * GST_SECOND;
       local.audio = hm::program::VaProgramAudioConfig{{48000, 2}, 4096, 192000, "", false};
       auto blocked = Take(hm::program::VaProgramSink::Create(local));
+      // Supply video preroll so the running consumer can free audio space
+      // while PushAudio is asleep on its three-second capacity poll.
+      Buffer video(Take(blocked->Acquire()), gst_buffer_unref);
+      Status(blocked->Push(video.release(), 0, 40 * GST_MSECOND));
+      std::atomic<unsigned> submitted{0};
       auto pending = std::async(std::launch::async, [&] {
         for (int64_t i = 0; i < 1000; ++i) {
           const auto status = blocked->PushAudio({i * 1024, {48000, 2}, std::vector<float>(2048)});
           if (!status.ok())
             return status;
+          ++submitted;
         }
         return absl::OkStatus();
       });
       Check(pending.wait_for(std::chrono::milliseconds(40)) == std::future_status::timeout, "audio should be blocked");
+      const auto before_wake = submitted.load();
+      Check(before_wake > 0, "audio consumer did not start");
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      Check(submitted.load() == before_wake, "producer should still be in the capacity wait");
       Check(blocked->InterruptTimeline(), "local audio supports seek");
       Check(
           pending.wait_for(std::chrono::seconds(1)) == std::future_status::ready && absl::IsAborted(pending.get()),
           "audio wait ignored seek");
+      Check(submitted.load() == before_wake, "old audio was admitted when capacity and the seek arrived together");
       Status(blocked->ResetTimeline());
       Status(blocked->PushAudio({0, {48000, 2}, std::vector<float>(2048)}));
     }

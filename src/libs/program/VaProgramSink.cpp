@@ -517,12 +517,14 @@ absl::Status VaProgramSink::PushAudio(const media::AudioFrame& frame) {
   const auto deadline = Deadline(impl.config.operation_timeout);
   const bool observational = impl.config.kind == VaProgramSinkKind::kPreview && !impl.config.realtime;
   while (!observational && gst_app_src_get_current_level_bytes(GST_APP_SRC(impl.audio_input)) > maximum - bytes) {
-    status = impl.Poll(true);
-    if (!status.ok())
-      return status;
     if (Clock::now() >= deadline)
       return impl.Retire(absl::DeadlineExceededError("Program audio output stalled"));
     impl.PauseUntil(deadline, true);
+    // A seek can wake this wait after the consumer freed space. Observe it
+    // before testing capacity again or submitting the old timeline's audio.
+    status = impl.Poll(true);
+    if (!status.ok())
+      return status;
   }
   const auto end = impl.audio_samples + frame.samples();
   const auto time = gst_util_uint64_scale(impl.audio_samples, GST_SECOND, config.format.rate);
