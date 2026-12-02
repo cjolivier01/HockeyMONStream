@@ -276,6 +276,12 @@ int main(int argc, char** argv) {
     auto* plugin = gst_plugin_load_file(argv[i], &error);
     g_assert_no_error(error);
     g_assert_nonnull(plugin);
+    if (i == 2) {
+      g_assert_cmpstr(gst_plugin_get_name(plugin), ==, "hstreamvideoprep");
+      g_assert_cmpstr(gst_plugin_get_package(plugin), ==, "HockeyMONStream");
+      g_assert_cmpstr(gst_plugin_get_license(plugin), ==, "GPL");
+      g_assert_cmpstr(gst_plugin_get_origin(plugin), ==, "https://github.com/cjolivier01/HockeyMONStream");
+    }
     gst_object_unref(plugin);
   }
   try {

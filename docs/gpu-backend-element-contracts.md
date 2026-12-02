@@ -1216,8 +1216,8 @@ to the shared element and both camera bins. With 384×192/25 and 256×128/50
 inputs, it checks each camera's independently predicted BT.2020 pixel in the
 448×192 GPU panorama, both physical frame identities and the saved Hugin
 generation. Equal-color cameras retain BT.2020 transfer and primaries on
-the single output frame’s metadata buffer for demux. Forward and backward flushing seeks keep the same stitcher
-and one-slot output allocation. Both input depths run under all three
+the single output frame’s metadata buffer for demux. Forward and backward
+flushing seeks keep the same stitcher and one-slot output allocation. Both input depths run under all three
 VA import modes. The reference game's memory and throughput gate is separate.
 
 - The camera branches start in a fixed order. Which camera's caps reach the

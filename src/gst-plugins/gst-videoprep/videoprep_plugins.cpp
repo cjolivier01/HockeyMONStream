@@ -64,6 +64,21 @@ static gboolean videoprep_init(GstPlugin* plugin) {
 } // namespace videoprep
 } // namespace hm
 
+#ifdef HSTREAM_USE_HIP
+#ifndef PACKAGE
+#define PACKAGE "hstream"
+#endif
+GST_PLUGIN_DEFINE(
+    GST_VERSION_MAJOR,
+    GST_VERSION_MINOR,
+    hstreamvideoprep,
+    "HockeyMONStream GPU video preparation and stitching",
+    hm::videoprep::videoprep_init,
+    "1.0",
+    "GPL",
+    "HockeyMONStream",
+    "https://github.com/cjolivier01/HockeyMONStream")
+#else
 #ifndef PACKAGE
 #define PACKAGE "videoprep"
 #endif
@@ -76,14 +91,11 @@ static gboolean videoprep_init(GstPlugin* plugin) {
 GST_PLUGIN_DEFINE(
     GST_VERSION_MAJOR,
     GST_VERSION_MINOR,
-#ifdef HSTREAM_USE_HIP
-    hstreamvideoprep,
-#else
     nvdsgst_videoprep,
-#endif
     PACKAGE_DESCRIPTION,
     hm::videoprep::videoprep_init,
     "7.1",
     PACKAGE_LICENSE,
     PACKAGE_NAME,
     PACKAGE_URL)
+#endif
