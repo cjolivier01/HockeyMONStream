@@ -1005,12 +1005,15 @@ notice, with the build applying the patches from it, a check of the build
 file and a comparison of the copies the build made; the re-pin steps, the
 NOTICE audit among them.
 
+The shared metadata suite exercises classifier labels, cross-frame parent
+links, parent removal and both destruction orders for each copy operation in
+section 1. `hstream_mux_metadata_test` stamps a uploaded input's decoded sequence
+at the mux pad, follows the batch into both branches of a tee, and checks
+that releasing the source or its metadata-only copy destroys that owner's
+nested buffer while the other still carries the sequence.
+
 Milestone 2, still owed:
 
-- The metadata suite is not complete with its first test. Still owed from
-  section 1: a metadata-only `copy_into`, classifier copies, a parent in
-  another frame, removing a parent, the lifetime cases behind `tee` and the
-  mux, and the mux's carried input metadata.
 - The surface suite adds a wait at the pool's maximum and its wake, and
   borrowed descriptors through the copy and the transform.
 
