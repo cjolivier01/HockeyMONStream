@@ -1,10 +1,13 @@
 # Contracts for the AMD base library and elements
 
-**Status: proposed, and begun.** This is the testable detail behind
-`docs/gpu-backend-parity-design.md`. Sections 1 and 2 and the batching cases
-of section 7 are implemented, with tests for most of their statements; the
-cases covered by the suites are listed under milestone 2 at the end. The rest is not
-started.
+As of December 2, 2026 the pinned batch layer, HIP surfaces and pools, shared
+mux and demux, VA imports, packed converters, saved-calibration stereo stitcher
+and fitted archive branch all have hardware coverage. The primary detector
+runs in isolation and misses the 32-frame accuracy gate. The tracker and
+complete shared Program pipeline are still pending. Sections 1–10 state the
+required behaviour, including cases that remain open. The suites and milestone
+notes below identify what has actually run.
+[Milestone status](gpu-backend-parity-design.md#status-on-december-2-2026)
 
 Each contract is stated from what first-party code relies on today, not from
 the SDK's full behaviour. On NVIDIA the SDK provides it and does not change.
@@ -995,7 +998,10 @@ preview at milestone 11 is the first that is.
 
 ## 9. Inference and tracking elements
 
-`hminfer` stands where `nvinfer` does.
+The opt-in AMD `hminfer` occupies the primary detector position. The
+[32-frame comparison](panorama-detector-qualification.md) exercises its raw
+objects in isolation against NVIDIA's primary GIE. The full-frame and
+two-tile results both miss the cutover limits.
 
 - Reads the same inference YAML through `ProgramDetectorSettings`.
 - Writes one object per detection through the SDK's metadata functions:
@@ -1004,9 +1010,9 @@ preview at milestone 11 is the first that is.
   `object_id` set to `UNTRACKED_OBJECT_ID`. Sets `bInferDone` on the frame.
 - With tiling enabled, submits the two tiles as one batch-two tensor, merges
   them with the shared `detection::MergeTileProposals`, and writes ordinary
-  detections. The region objects and the merge probe in `TiledInference.cpp`
-  exist because `nvinfer` is closed, and stay NVIDIA-only.
-- Honors `interval`. A frame it skips gets no detections, and the tracker's
+  detections. NVIDIA's primary bin uses the region objects and merge probe in
+  `TiledInference.cpp`. Two-tile mode requires `interval=0`.
+- Full-frame inference honors `interval`. A frame it skips gets no detections, and the tracker's
   behaviour on such a frame is part of `hmtracker`'s contract below.
 - Attaches the detection snapshot to every frame, an empty one where it found
   or ran nothing. Telemetry fails a frame that has none.
@@ -1060,18 +1066,21 @@ A host with both SDKs must not run NVIDIA code in an AMD pipeline unnoticed.
 | Converter conformance | Section 6 | AMD for the decode-position mode and the library conversion; both for surface to surface |
 | Mux and demux | Section 7: the repository's existing tests | Both |
 | Sink bridge | Section 8, with a producer pool of one and a seek in each of the bridge's waits | AMD |
+| Saved stereo graph | `saved_stitcher_graph_test` checks mixed camera input, retained output and the fitted HEVC branch. `va_stereo_seek_reference` measures the frozen 8K input with and without seeks. | AMD |
+| Primary detector | The [raw object reports](panorama-detector-qualification.md) bind each input to its PNG digest and compare full-frame and two-tile inference against the published thresholds. | TensorRT and MIGraphX |
 
-Three existing tests need a change to run on AMD.
+The batching tests select inputs according to the backend.
 `hstream_lossless_nvstreammux_inputs_test` uploads raw frames through
 `nvvideoconvert`; on AMD it uses a test-only element that uploads into
-surfaces, because the AMD converter arrives later and takes no raw input.
+surfaces. The production AMD converter consumes device-backed video.
 `uri_multiple_mux_inputs_test` links the tagged source bin and stays an NVIDIA
-test. `HStreamBatchDemuxTest` checks only P010 caps and runs as it is.
+test. `HStreamBatchDemuxTest` checks P010 and RGB10A2 caps and verifies the
+stitched dimensions and batch size after camera caps change.
 
 ## Carried into the milestones
 
-Points raised in review that no contract above settles. Each is owed by a PR
-of the milestone it stands under.
+The notes below record the tests delivered for each milestone and the
+acceptance criteria that still need coverage.
 
 Milestone 1b:
 
@@ -1080,7 +1089,7 @@ Milestone 1b:
   out is on a list the check reads, since it has no tag to find.
 - The ROCm test set asserts that it is not empty and names what it skipped.
 
-Milestone 2, done on its branches: the library's limited exports and the
+Milestone 2, merged: the library's limited exports and the
 symbol test over its consumers; the counts of descriptor copies and of pool
 discards; completion shown without a waiting read, for the transform and the
 copy; the stream a transform waits for; session parameters per thread, through
@@ -1212,7 +1221,7 @@ READY, including mux-counter timestamps outside the camera segment. The
 `VaProgramBridge` test covers pause and flushing interrupts and muxes
 recorded audio into the VA archive.
 
-Milestone 4, still owed:
+Additional milestone 4 cases:
 
 - If the AMD backend shares the NVIDIA backend's surface-to-surface code, it
   also needs `NvBufSurfaceMemSet` and the three
@@ -1237,7 +1246,9 @@ inputs, it checks each camera's independently predicted BT.2020 pixel in the
 generation. Equal-color cameras retain BT.2020 transfer and primaries on
 the single output frame’s metadata buffer for demux. Forward and backward
 flushing seeks keep the same stitcher and one-slot output allocation. Both input depths run under all three
-VA import modes. The reference game's memory and throughput gate is separate.
+VA import modes. The [8K reference](reference-run.md#stereo-source-memory-during-a-seek)
+also checks every stitched frame's saved generation, physical camera clocks,
+device allocation and reuse across seeks. Its measurement ends at the stitcher.
 
 - The camera branches start in a fixed order. Which camera's caps reach the
   mux first decides the mux's own caps, and two `appsrc` threads race for it;
@@ -1246,17 +1257,19 @@ VA import modes. The reference game's memory and throughput gate is separate.
 - The harness sets the buffer counts the low-memory profile selects. The AMD
   CLI does not read `gpu_memory_profile` today.
 - At a seek, the pools of the chain that is retired are freed before the
-  replacement allocates. Peak memory across a seek is a case on the 8 GB card.
+  replacement allocates. Peak memory was measured across two retained seeks on the 8 GiB card.
 
 Milestone 6:
 
-- The detector's drift test, which re-records NVIDIA's reference, compares
-  exactly. It needs a tolerance of its own or a pinned driver and SDK, or it
-  fails on every driver update.
-- `hmtracker` carrying a track through a frame the detector skipped is new
-  behaviour for `NativeTracker` and has its own fixture.
-- `hminfer`, `hmtracker` and the field-mask shell write metadata in
-  passthrough, as `nvinfer` and the NVIDIA shell do. An in-place element that
+- The full-frame and two-tile FP16 comparison uses 32 pinned hockey frames.
+  Both runs missed the design's 99% matched-box tolerance and its confidence
+  band for unmatched boxes. The qualification fixture keeps the same input
+  buffer through the detector and checks snapshots on skipped frames.
+  [Inputs, protocol and results](panorama-detector-qualification.md)
+- The shared `hmtracker` still needs a fixture that carries a track through a
+  frame the detector skipped.
+- `hminfer` writes metadata in passthrough. The shared tracker and field-mask
+  shell must preserve this behaviour when ported. An in-place element that
   is not passthrough copies a shared input buffer: a deep copy of the batch
   metadata for every frame, and a parent reference on pooled input.
 
