@@ -1,5 +1,7 @@
 #include "PlayerFrameScanMask.h"
 
+#include "hstream/src/gst-plugins/gst-videoprep/playtracker/playtracker_payload.h"
+
 #include <gst/gst.h>
 
 #include <iostream>
@@ -108,13 +110,30 @@ int main(int argc, char** argv) {
         "matching empty authorization remains a valid offline generation");
   }
   {
+    using hm::fieldmask::FieldMaskPayload;
+    using hm::playtracker::PlayTrackerPayload;
     Frame destination;
     {
       Frame source;
       ok &= source.output();
       source.mask();
+      auto* arena =
+          hm::UserApplicationPayload::create_and_add<PlayTrackerPayload>(source.frame, hm::BBox(3, 5, 29, 31));
       nvds_copy_frame_user_meta_list(source.frame->frame_user_meta_list, destination.frame);
+      const auto* source_mask = hm::UserApplicationPayload::get_payload<FieldMaskPayload>(source.frame);
+      const auto* copied_mask = hm::UserApplicationPayload::get_payload<FieldMaskPayload>(destination.frame);
+      const auto* copied_arena = hm::UserApplicationPayload::get_payload<PlayTrackerPayload>(destination.frame);
+      ok &= expect(
+          source_mask && copied_mask && source_mask != copied_mask &&
+              source_mask->mask().data == copied_mask->mask().data,
+          "frame copies must share immutable calibration pixels through separate mask payloads");
+      ok &= expect(copied_arena && arena != copied_arena, "the copied frame must own its own arena payload");
     }
+    const auto* arena = hm::UserApplicationPayload::get_payload<PlayTrackerPayload>(destination.frame);
+    ok &= expect(
+        arena && arena->arena_box().left == 3 && arena->arena_box().top == 5 && arena->arena_box().right == 29 &&
+            arena->arena_box().bottom == 31,
+        "the copied camera arena must survive release of the source frame");
     ok &= expect(
         ValidatePlayerFrameScanMask(destination.frame).ok(),
         "copied mask/generation metadata remains valid after original batch destruction");

@@ -664,8 +664,12 @@ and [audit](gpu-backend-provenance-audit.md) record the scope.
 
 `//src/libs/common:application_payload` provides the first of these files
 on ROCm. The payload uses the pinned batch metadata pool and the same
-copy and release callbacks as NVIDIA. Its field-mask and play-tracker
-consumers still use the NVIDIA graph.
+copy and release callbacks as NVIDIA. Both backends also compile the real
+field-mask and play-tracker payload types. The shared player frame-scan
+mask check runs against AMD's pinned metadata pool and the NVIDIA SDK.
+A copied frame retains the camera arena bounds and shares the immutable
+calibration mask pixels until the last payload is released. The ROCm
+application still uses its own graph.
 
 Plugins are written against DeepStream's batched surface, `NvBufSurface`, and
 its batch metadata, `NvDsBatchMeta`. The ROCm build provides both under the
