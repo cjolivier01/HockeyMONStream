@@ -1146,6 +1146,16 @@ geometry and flips, the device and the queue/pool bounds. Each converter
 negotiates packed RGBA from NV12 or RGB10A2 from P010.
 The mixed-camera test links the bin’s output pad into a real pipeline.
 
+`VaStereoGraphSource` drives seeks with that bin and the same stereo reader.
+It interrupts the old pump, cancels any paced mapping, flushes the retained
+downstream pad, retires the old bin and drops its pending messages and EOS.
+Other queued messages reach the controller's handler before the replacement
+starts. A matching flush-stop resets running time and preserves play-tracker
+state. The hardware case holds a batch downstream through forward and backward
+seek requests, checks both old pools have retired at flush-stop, and verifies
+new source PTS and zero-based pair clocks. Failed positioning stops the graph.
+Tracker events, telemetry and scoreboard rebinding belong to their consumers.
+
 The real stereo pump/mux gate uses a 384×192 left camera at 25 fps and a
 256×128 right camera at 50 fps. The left recording spans two chapters.
 The first left buffer reaches the mux before right caps on each new graph.
