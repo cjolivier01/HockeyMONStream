@@ -363,8 +363,15 @@ QJsonObject render(
     // Auto and the ice overlay use the same hard seam as calibration,
     // including when the operator asks to see blended pixels underneath.
     const auto analysis_image = blend ? "crop-analysis.png" : "preview.png";
-    if (blend)
-      render_seam(false, analysis_image);
+    if (blend) {
+      try {
+        render_seam(false, analysis_image);
+      } catch (const std::runtime_error&) {
+        if (cancelled && cancelled())
+          throw;
+        return result; // The requested blended view is already available.
+      }
+    }
     const auto automatic =
         readProjectionCropPreview(request.game, work / "framed.pto", work / analysis_image, cancelled);
     require(!absl::IsCancelled(automatic.status()), "Crop preview cancelled");
