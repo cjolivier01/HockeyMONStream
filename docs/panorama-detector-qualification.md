@@ -116,3 +116,42 @@ Both modes missed the matched-box limit and produced unmatched boxes outside
 the allowed confidence band. The comparison returned exit status 1 in both
 cases. The shared pipeline's primary detector therefore remains a qualification
 target. The production AMD path retains its existing preprocessing and geometry.
+
+## December 3 comparison by stage
+
+Two runs of the NVIDIA fixture with the same serialized TensorRT engines
+produced identical metadata on all 32 frames. Replaying the captured input
+bindings through those engines also reproduced every raw network output byte.
+The SHA-256 of the full-frame engine was
+`3f5fc38d9dc075e10ce0fb87928eec4436136086f3dad4383f565f7542b9ba56`
+and the two-tile engine was
+`0067a2b85e3a1f54a600c40ba8ed46dc3705322102f9bb0d395c7627c97631b3`.
+Independently rebuilt NVIDIA engines matched all reference objects and kept
+1,573/1,582 full-frame and 1,566/1,566 tiled boxes within tolerance.
+
+- **Input.** Every full-frame AMD tensor already matched its NVIDIA counterpart
+  byte for byte. After matching the two tile slots by source rectangle, only
+  column 1,354 differed in the tiled inputs. The native GPU RGB transform leaves
+  an incomplete pair of destination rows or columns unwritten, as verified
+  with a prefilled destination. That edge was black in the native fixture.
+  Filling it with the same black as the padding matched all 32 tiled tensors.
+  Sampling and projection still use the nominal resize dimensions.
+- **Inference.** With the same full-frame input tensors, 112 output rows across
+  the 32 frames fell on different sides of the parser's 0.2 confidence cutoff
+  between TensorRT and MIGraphX, before either backend ran NMS. With the
+  frozen two-tile TensorRT engine and the AMD parser, changing only the
+  input edge brought the result from 1,527/1,563 within tolerance (three
+  missing, one extra) to 1,566/1,566 (none missing or extra).
+- **Output.** Passing the frozen NVIDIA raw outputs through the AMD parser,
+  NMS and projection reproduced all 1,582 full-frame boxes exactly. All
+  1,566 tiled boxes matched with identical confidence and minimum IoU 0.9999925.
+
+Ordinary MIGraphX FP16 runs with the corrected padding still missed the
+99% matched-box limit on both AMD GPUs. Neither mode had empty-frame mismatches.
+
+| AMD GPU | Mode | Within tolerance / matched | Missing / extra | Unmatched outside the threshold band |
+| --- | --- | ---: | ---: | ---: |
+| RX 9060 XT | Full frame | 1,535 / 1,572 (97.65%) | 10 / 2 | 3 |
+| RX 9060 XT | Two tiles | 1,521 / 1,559 (97.56%) | 7 / 2 | 0 |
+| Radeon 780M | Full frame | 1,545 / 1,577 (97.97%) | 5 / 3 | 2 |
+| Radeon 780M | Two tiles | 1,540 / 1,564 (98.47%) | 2 / 2 | 0 |
