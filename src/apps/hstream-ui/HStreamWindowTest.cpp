@@ -23249,7 +23249,8 @@ bool test_realtime_playback_selection() {
   HStreamWindow window;
   auto* render = require_child<QCheckBox>(&window, "renderVideoCheck");
   auto* realtime = require_child<QCheckBox>(&window, "realtimePlaybackCheck");
-  if (!render || !realtime)
+  auto* mode = require_child<QComboBox>(&window, "runModeCombo");
+  if (!render || !realtime || !mode)
     return false;
   auto original = HStreamWindowTestAccess::pipelineArguments(&window);
   if (!expect(
@@ -23278,6 +23279,16 @@ bool test_realtime_playback_selection() {
           realtime->isEnabled() && HStreamWindowTestAccess::pipelineArguments(&window).contains("--render-realtime"),
           "Restoring rendering must restore the chosen playback pacing"))
     return false;
+  mode->setCurrentIndex(mode->findData("stitch-calibration"));
+  for (bool enabled : {false, true}) {
+    realtime->setChecked(enabled);
+    const auto args = HStreamWindowTestAccess::pipelineArguments(&window);
+    if (!expect(
+            args.contains("--stitching-calibration-only") && args.contains("--render-realtime") == enabled &&
+                args.contains(enabled ? "--options=playback.realtime=true" : "--options=playback.realtime=false"),
+            "Main Stitching Calibration must follow the playback checkbox"))
+      return false;
+  }
   if (!HStreamWindowTestAccess::startStubPipelineProcess(&window))
     return false;
   HStreamWindowTestAccess::refreshRunControls(&window);

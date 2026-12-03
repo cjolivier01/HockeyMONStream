@@ -1516,10 +1516,6 @@ absl::Status PipelineApplication::configureInstances(
               time_limit_seconds_ = static_cast<gint>(watchdog_seconds);
             }
           }
-          set_embedded_gpu_preview_video_mode(
-              headless_render_video_ || !ui_preview_window_ids_.empty(),
-              (stitching_calibration_only_ || ui_preview_realtime_) && !headless_render_video_ &&
-                  !ui_preview_window_ids_.empty());
           playback_defaults_resolved_ = true;
         } catch (const YAML::Exception& error) {
           return absl::InvalidArgumentError(std::string("Invalid playback settings: ") + error.what());
@@ -4156,10 +4152,11 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
   }
   if (ui_preview_realtime_ && headless_render_video_)
     return absl::InvalidArgumentError("--render-realtime cannot be combined with --headless-render-video");
-  set_embedded_gpu_preview_video_mode(
-      headless_render_video_ || !ui_preview_window_ids_.empty(),
-      (stitching_calibration_only_ || ui_preview_realtime_) && !headless_render_video_ &&
-          !ui_preview_window_ids_.empty());
+  if (headless_render_video_ || !ui_preview_window_ids_.empty())
+    set_local_render_video(LocalRenderVideo::kEmbedded);
+  else
+    set_local_render_video(
+        stitching_calibration_only_ ? LocalRenderVideo::kCalibrationWindow : LocalRenderVideo::kConfigured);
 
   constexpr const char* kCalibrationInvalidationEnvironment = "HSTREAM_CALIBRATION_INVALIDATION_ID";
   if (clean_stitching_expected_invalidation_id_ != nullptr) {

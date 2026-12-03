@@ -774,9 +774,9 @@ int run_headless_render_video_sink() {
     sink_config.render_config.qos = TRUE;
 
     NvDsSinkBin sink_bin{};
-    set_embedded_gpu_preview_video_mode(TRUE);
+    set_local_render_video(LocalRenderVideo::kEmbedded);
     const bool created = create_sink_bin(1, &sink_config, &sink_bin, 0);
-    set_embedded_gpu_preview_video_mode(FALSE);
+    set_local_render_video(LocalRenderVideo::kConfigured);
     if (!created || !sink_bin.sub_bins[0].sink) {
       std::cerr << "Failed to construct a headless render-video sink for type " << render_type << '\n';
       if (sink_bin.bin) {
@@ -798,22 +798,24 @@ int run_headless_render_video_sink() {
     }
     gst_object_unref(GST_OBJECT(sink_bin.bin));
     sink_bin = {};
-    set_embedded_gpu_preview_video_mode(TRUE, TRUE);
+    set_local_render_video(LocalRenderVideo::kEmbedded);
+    set_render_playback_realtime(TRUE);
     const bool paced_created = create_sink_bin(1, &sink_config, &sink_bin, 0);
-    set_embedded_gpu_preview_video_mode(FALSE);
+    set_render_playback_realtime(FALSE);
+    set_local_render_video(LocalRenderVideo::kConfigured);
     if (!paced_created || !sink_bin.sub_bins[0].sink)
       return 4;
     g_object_get(G_OBJECT(sink_bin.sub_bins[0].sink), "sync", &sync, "qos", &qos, NULL);
     gst_object_unref(GST_OBJECT(sink_bin.bin));
     if (!sync || qos) {
-      std::cerr << "Calibration-only embedded render must preserve sync without QoS\n";
+      std::cerr << "Normal-speed embedded render must enable sync without QoS\n";
       return 5;
     }
   }
   return 0;
 }
 
-int run_scaled_render_sink_caps() {
+int run_scaled_render_sink_caps(bool realtime) {
   const auto vegas_size = hm::deepstream_sink_internal::fit_render_size_to_aspect(1600, 900, 15287, 6958);
   const auto native_size = hm::deepstream_sink_internal::fit_render_size_to_aspect(1600, 900, 16, 9);
   if (vegas_size.first != 1600 || vegas_size.second != 728 || native_size.first != 1600 || native_size.second != 900) {
@@ -829,21 +831,29 @@ int run_scaled_render_sink_caps() {
   g_setenv("HM_RENDER_SINK", "nv3dsink", TRUE);
 #endif
 
-  NvDsSinkSubBinConfig sink_config{};
-  sink_config.enable = TRUE;
-  sink_config.source_id = 0;
+  NvDsSinkSubBinConfig sink_configs[2]{};
+  auto& display = sink_configs[0];
+  display.enable = TRUE;
 #ifndef IS_TEGRA
-  sink_config.type = NV_DS_SINK_RENDER_EGL;
+  display.type = NV_DS_SINK_RENDER_EGL;
 #else
-  sink_config.type = NV_DS_SINK_RENDER_3D;
+  display.type = NV_DS_SINK_RENDER_3D;
 #endif
-  sink_config.sync = FALSE;
-  sink_config.render_config.gpu_id = 0;
-  sink_config.render_config.width = 1600;
-  sink_config.render_config.height = 900;
+  display.sync = !realtime;
+  display.render_config.width = 1600;
+  display.render_config.height = 900;
+  auto& fake = sink_configs[1];
+  fake.enable = TRUE;
+  fake.sink_id = 1;
+  fake.type = NV_DS_SINK_FAKE;
+  fake.sync = !realtime;
 
   NvDsSinkBin sink_bin{};
-  const bool created = create_sink_bin(1, &sink_config, &sink_bin, 0);
+  set_local_render_video(LocalRenderVideo::kCalibrationWindow);
+  set_render_playback_realtime(realtime);
+  const bool created = create_sink_bin(2, sink_configs, &sink_bin, 0);
+  set_render_playback_realtime(FALSE);
+  set_local_render_video(LocalRenderVideo::kConfigured);
 
 #ifndef IS_TEGRA
   if (restore_render_sink) {
@@ -862,6 +872,10 @@ int run_scaled_render_sink_caps() {
   }
 
   GstCaps* caps = nullptr;
+  gboolean synchronized = FALSE;
+  gboolean fake_sync = FALSE;
+  g_object_get(sink_bin.sub_bins[0].sink, "sync", &synchronized, nullptr);
+  g_object_get(sink_bin.sub_bins[1].sink, "sync", &fake_sync, nullptr);
   g_object_get(G_OBJECT(sink_bin.sub_bins[0].cap_filter), "caps", &caps, NULL);
   const GstStructure* structure = caps && gst_caps_get_size(caps) == 1 ? gst_caps_get_structure(caps, 0) : nullptr;
   const GstCapsFeatures* features = caps && gst_caps_get_size(caps) == 1 ? gst_caps_get_features(caps, 0) : nullptr;
@@ -874,6 +888,14 @@ int run_scaled_render_sink_caps() {
     gst_caps_unref(caps);
   }
   gst_object_unref(GST_OBJECT(sink_bin.bin));
+  if (fake_sync != fake.sync) {
+    std::cerr << "Calibration changed the explicitly configured FAKE sink clock\n";
+    return 5;
+  }
+  if (synchronized != realtime) {
+    std::cerr << "External calibration window did not follow playback pacing\n";
+    return 4;
+  }
   if (!scaled || !nvmm) {
     std::cerr << "Scaled render sink caps did not carry the requested dimensions; width=" << width
               << " height=" << height << " nvmm=" << nvmm << '\n';
@@ -898,10 +920,10 @@ int run_realtime_render_pacing(bool slow, bool realtime, bool preparing_calibrat
   NvDsSinkSubBinConfig config{};
   config.enable = TRUE;
   config.type = NV_DS_SINK_RENDER_DRM; // Substituted with the UI's fakesink on every platform.
-  config.sync = FALSE; // Explicit playback must override the configured render policy.
+  config.sync = !realtime || preparing_calibration; // Exercise sink settings opposite to the requested clock.
   config.render_config.qos = TRUE;
   NvDsSinkBin render{};
-  set_embedded_gpu_preview_video_mode(TRUE);
+  set_local_render_video(LocalRenderVideo::kEmbedded);
   set_render_playback_realtime(realtime, preparing_calibration);
   const gboolean paced = render_playback_realtime();
   GstElement* preview_queue = gst_bin_get_by_name(GST_BIN(pipeline), "preview_queue");
@@ -911,13 +933,21 @@ int run_realtime_render_pacing(bool slow, bool realtime, bool preparing_calibrat
   g_object_set(preview, "sync", paced, "max-lateness", gint64{-1}, "qos", FALSE, nullptr);
   const bool created = create_sink_bin(1, &config, &render, 0);
   set_render_playback_realtime(FALSE);
-  set_embedded_gpu_preview_video_mode(FALSE);
+  set_local_render_video(LocalRenderVideo::kConfigured);
   if (!created) {
     gst_object_unref(preview);
     gst_object_unref(pipeline);
     return 2;
   }
   gst_bin_add(GST_BIN(pipeline), render.bin);
+  gboolean synchronized = FALSE;
+  g_object_get(render.sub_bins[0].sink, "sync", &synchronized, nullptr);
+  if (synchronized != (realtime && !preparing_calibration)) {
+    std::cerr << "Embedded render clock does not match the requested playback phase\n";
+    gst_object_unref(preview);
+    gst_object_unref(pipeline);
+    return 3;
+  }
   GstElement* outputs = gst_bin_get_by_name(GST_BIN(pipeline), "outputs");
   const bool linked = gst_element_link(outputs, render.bin);
   gst_object_unref(outputs);
@@ -2028,6 +2058,8 @@ int run_realtime_render_tests() {
   if (const int rc = run_render_audio_initial_mute("/tmp/unused-render-audio-test.wav", false, true, true))
     return rc;
   for (bool realtime : {false, true}) {
+    if (const int rc = run_scaled_render_sink_caps(realtime))
+      return rc;
     for (bool slow : {false, true}) {
       const int rc = run_realtime_render_pacing(slow, realtime);
       if (rc)
@@ -2543,12 +2575,6 @@ int main(int argc, char** argv) {
   }
 
   rc = run_headless_render_video_sink();
-  if (rc != 0) {
-    fs::remove_all(tmpdir);
-    return rc;
-  }
-
-  rc = run_scaled_render_sink_caps();
   if (rc != 0) {
     fs::remove_all(tmpdir);
     return rc;

@@ -203,11 +203,10 @@ gboolean create_demux_sink_bin(guint num_sub_bins, NvDsSinkSubBinConfig* config_
 
 void set_rtsp_udp_port_num(guint rtsp_port_num, guint udp_port_num);
 void set_rtsp_audio_sink_ids(const gint* sink_ids, guint num_sink_ids);
-// Preserve render-type audio routing while replacing only the render video
-// sink with a non-rendering terminator for the GPU-native hstream-ui preview.
-// Calibration-only playback can retain the configured render clock to make
-// moving seam comparisons run at playback speed.
-void set_embedded_gpu_preview_video_mode(gboolean enabled, gboolean preserve_render_timing = FALSE);
+// Embedded previews replace the local video sink while retaining its audio route.
+// Both embedded previews and external calibration windows use the launch's playback clock.
+enum class LocalRenderVideo { kConfigured, kEmbedded, kCalibrationWindow };
+void set_local_render_video(LocalRenderVideo mode);
 // Next-run local playback policy. Does not change encoder sinks or media timestamps.
 // Construction policy: calibration must reach PLAYING without output preroll
 // so it can collect multiple frames and advance URI chapters. Its replacement
