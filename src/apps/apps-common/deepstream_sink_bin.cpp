@@ -685,8 +685,10 @@ static gboolean create_render_bin(NvDsSinkRenderConfig* config, NvDsSinkBinSubBi
 #endif
   const auto mode = local_render_video.load();
   const bool gpu_preview_fake = mode == LocalRenderVideo::kEmbedded;
-  const gboolean configured_sync = mode == LocalRenderVideo::kConfigured && config->sync;
-  const bool realtime = render_playback_realtime() && config->type != NV_DS_SINK_FAKE;
+  const bool display = config->type != NV_DS_SINK_FAKE;
+  const bool calibration_window = mode == LocalRenderVideo::kCalibrationWindow && display;
+  const gboolean configured_sync = !gpu_preview_fake && !calibration_window && config->sync;
+  const bool realtime = display && render_playback_realtime();
 #ifdef IS_TEGRA
   const bool scaled_nv3d_render =
       !gpu_preview_fake && config->type == NV_DS_SINK_RENDER_3D && config->width > 0 && config->height > 0;

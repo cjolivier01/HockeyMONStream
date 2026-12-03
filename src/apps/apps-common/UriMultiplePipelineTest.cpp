@@ -831,23 +831,27 @@ int run_scaled_render_sink_caps(bool realtime) {
   g_setenv("HM_RENDER_SINK", "nv3dsink", TRUE);
 #endif
 
-  NvDsSinkSubBinConfig sink_config{};
-  sink_config.enable = TRUE;
-  sink_config.source_id = 0;
+  NvDsSinkSubBinConfig sink_configs[2]{};
+  auto& display = sink_configs[0];
+  display.enable = TRUE;
 #ifndef IS_TEGRA
-  sink_config.type = NV_DS_SINK_RENDER_EGL;
+  display.type = NV_DS_SINK_RENDER_EGL;
 #else
-  sink_config.type = NV_DS_SINK_RENDER_3D;
+  display.type = NV_DS_SINK_RENDER_3D;
 #endif
-  sink_config.sync = !realtime;
-  sink_config.render_config.gpu_id = 0;
-  sink_config.render_config.width = 1600;
-  sink_config.render_config.height = 900;
+  display.sync = !realtime;
+  display.render_config.width = 1600;
+  display.render_config.height = 900;
+  auto& fake = sink_configs[1];
+  fake.enable = TRUE;
+  fake.sink_id = 1;
+  fake.type = NV_DS_SINK_FAKE;
+  fake.sync = !realtime;
 
   NvDsSinkBin sink_bin{};
   set_local_render_video(LocalRenderVideo::kCalibrationWindow);
   set_render_playback_realtime(realtime);
-  const bool created = create_sink_bin(1, &sink_config, &sink_bin, 0);
+  const bool created = create_sink_bin(2, sink_configs, &sink_bin, 0);
   set_render_playback_realtime(FALSE);
   set_local_render_video(LocalRenderVideo::kConfigured);
 
@@ -869,7 +873,9 @@ int run_scaled_render_sink_caps(bool realtime) {
 
   GstCaps* caps = nullptr;
   gboolean synchronized = FALSE;
+  gboolean fake_sync = FALSE;
   g_object_get(sink_bin.sub_bins[0].sink, "sync", &synchronized, nullptr);
+  g_object_get(sink_bin.sub_bins[1].sink, "sync", &fake_sync, nullptr);
   g_object_get(G_OBJECT(sink_bin.sub_bins[0].cap_filter), "caps", &caps, NULL);
   const GstStructure* structure = caps && gst_caps_get_size(caps) == 1 ? gst_caps_get_structure(caps, 0) : nullptr;
   const GstCapsFeatures* features = caps && gst_caps_get_size(caps) == 1 ? gst_caps_get_features(caps, 0) : nullptr;
@@ -882,6 +888,10 @@ int run_scaled_render_sink_caps(bool realtime) {
     gst_caps_unref(caps);
   }
   gst_object_unref(GST_OBJECT(sink_bin.bin));
+  if (fake_sync != fake.sync) {
+    std::cerr << "Calibration changed the explicitly configured FAKE sink clock\n";
+    return 5;
+  }
   if (synchronized != realtime) {
     std::cerr << "External calibration window did not follow playback pacing\n";
     return 4;
