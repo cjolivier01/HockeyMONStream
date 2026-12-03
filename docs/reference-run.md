@@ -400,15 +400,18 @@ these checks pass. `scripts/reference_run.py measure` can repeat the command wit
 a fresh per-run directory and the selected card's VRAM counter, as in the stereo
 source measurement above.
 
-On the RX 9060 XT all three development runs had 205,814 detections, 87,582
+On the RX 9060 XT all three qualification runs had 205,814 detections, 87,582
 track observations and 3,596 camera rectangles in 3,597 frames. All four coordinates
 of every in-memory Program rectangle agreed with the direct AMD policy on the same
 inputs. Each 218,169,165-byte archive had 3,597 HEVC packets and 2,814 AAC packets.
 The respective video and audio durations were 60.009950 and 60.009958 s. Three
-runs measured 21.099, 21.203 and 22.032 source fps. Peak VRAM above idle was
+runs measured 21.133, 21.149 and 21.086 source fps. Peak VRAM above idle was
 4,951, 4,950 and 4,950 MiB at 10 ms sampling. These measurements include lossless
 telemetry and the independent policy evaluation. The shipped CLI workload above
 uses its separate Program runner, different detector precision and no telemetry.
+The archives, SQLite telemetry, per-run probes, raw memory samples and timing
+report are on ripper under
+`~/.cache/hstream/qualification/amd-program/dec3-production-graph-bc013a567/`.
 
 The earlier direct AMD camera loaded the same base camera YAML but omitted the
 configured fixed-edge angle that the native camera applies to every living box.
