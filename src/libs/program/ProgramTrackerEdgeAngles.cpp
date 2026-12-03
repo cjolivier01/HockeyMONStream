@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <cerrno>
 #include <cmath>
+#include <cstdlib>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -77,18 +80,37 @@ YAML::Node TrackerStage(const config::ProgramConfiguration& config) {
   }
   return stage;
 }
-using Entry = std::pair<size_t, float>;
-std::optional<Entry> Angle(const std::string& key, const YAML::Node& value) {
-  auto where = std::find(kAngle.begin(), kAngle.end(), key);
+struct AngleProperty {
+  size_t index;
+  float degrees;
+  bool exact_key;
+};
+std::optional<AngleProperty> Angle(std::string key, const YAML::Node& value, bool typed_property) {
+  const bool exact_key = key.find('_') == std::string::npos;
+  std::replace(key.begin(), key.end(), '_', '-');
+  const auto where = std::find(kAngle.begin(), kAngle.end(), key);
   if (where == kAngle.end())
     return {};
-  return Entry{static_cast<size_t>(where - kAngle.begin()), Degrees(value)};
+  const std::string raw = value.as<std::string>();
+  char* end;
+  errno = 0;
+  // Gst's properties bag checks a double against the GParamSpec before
+  // narrowing it. PlayTrackerPriv parses private strings directly as floats.
+  const double degrees = typed_property ? std::strtod(raw.c_str(), &end) : std::strtof(raw.c_str(), &end);
+  if (end == raw.c_str() || errno == ERANGE || !std::isfinite(degrees) ||
+      (typed_property && (degrees < -180 || degrees > 180)))
+    throw std::invalid_argument("Invalid rotation for " + key + ": " + raw);
+  while (end != raw.data() + raw.size() && std::isspace(static_cast<unsigned char>(*end)))
+    ++end;
+  if (end != raw.data() + raw.size())
+    throw std::invalid_argument("Trailing characters in " + key + ": " + raw);
+  return AngleProperty{static_cast<size_t>(where - kAngle.begin()), static_cast<float>(degrees), exact_key};
 }
-void Apply(std::pair<float, float>& angles, const Entry& value) {
-  if (value.first != 2)
-    angles.first = value.second;
-  if (value.first != 1)
-    angles.second = value.second;
+void Apply(std::pair<float, float>& angles, size_t index, float degrees) {
+  if (index != 2)
+    angles.first = degrees;
+  if (index != 1)
+    angles.second = degrees;
 }
 } // namespace
 
@@ -127,17 +149,17 @@ absl::StatusOr<std::pair<float, float>> ResolveProgramTrackerEdgeAngles(
         : std::make_pair(Degrees(*fallback), Degrees(*fallback));
     std::array<std::optional<float>, 3> typed{};
     std::array<bool, 3> typed_after_private{};
-    std::vector<Entry> private_values;
+    std::vector<AngleProperty> private_values;
     for (size_t i = 0; i < kAngle.size(); ++i) {
       const auto dashed = stage[kAngle[i]];
       const auto node = dashed.IsDefined() ? dashed : stage[Underscored(kAngle[i])];
       if (node.IsDefined()) {
         typed[i] = Degrees(node);
-        private_values.emplace_back(i, *typed[i]);
+        private_values.push_back({i, *typed[i], true});
       }
     }
     for (const auto item : stage["private-properties"]) {
-      if (auto entry = Angle(item.first.as<std::string>(), item.second))
+      if (auto entry = Angle(item.first.as<std::string>(), item.second, false))
         private_values.push_back(*entry);
     }
     // create_dsplaytracker_bin sets the serialized private configuration before
@@ -157,26 +179,29 @@ absl::StatusOr<std::pair<float, float>> ResolveProgramTrackerEdgeAngles(
           if (!pair.empty() && (equal == pair.npos || pair.find('=', equal + 1) != pair.npos))
             return absl::InvalidArgumentError("Malformed camera plugin-private-config");
           if (!pair.empty()) {
-            if (auto entry = Angle(std::string(pair.substr(0, equal)), YAML::Node(std::string(pair.substr(equal + 1)))))
+            if (auto entry =
+                    Angle(std::string(pair.substr(0, equal)), YAML::Node(std::string(pair.substr(equal + 1))), false))
               private_values.push_back(*entry);
           }
           if (end == properties.npos)
             break;
           properties.remove_prefix(end + 1);
         }
-      } else if (auto entry = Angle(name, item.second)) {
-        typed[entry->first] = entry->second;
-        typed_after_private[entry->first] = true;
+      } else if (auto entry = Angle(name, item.second, true)) {
+        typed[entry->index] = entry->degrees;
+        typed_after_private[entry->index] = true;
       }
     }
     std::array<bool, 3> private_keys{};
     for (auto value : private_values) {
-      Apply(angles, value);
-      private_keys[value.first] = true;
+      Apply(angles, value.index, value.degrees);
+      // Gst checks the literal private string before reapplying a typed key.
+      if (value.exact_key)
+        private_keys[value.index] = true;
     }
     for (size_t i = 0; i < kAngle.size(); ++i)
       if (typed[i] && (typed_after_private[i] || !private_keys[i]))
-        Apply(angles, {i, *typed[i]});
+        Apply(angles, i, *typed[i]);
     return angles;
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Invalid Program tracker edge rotation: ") + error.what());

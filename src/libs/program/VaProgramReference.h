@@ -32,6 +32,7 @@ class VaProgramReference final : public StereoReferenceOutput {
   static GstPadProbeReturn Camera(GstPad*, GstPadProbeInfo*, gpointer);
   std::filesystem::path output_;
   YAML::Node camera_settings_;
+  media::Mp4AudioReaderConfig audio_reader_{};
   GstElement* camera_ = nullptr;
   GstElement* handoff_ = nullptr;
   std::unique_ptr<VaProgramBridge> bridge_;

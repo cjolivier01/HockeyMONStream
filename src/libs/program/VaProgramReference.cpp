@@ -26,6 +26,7 @@
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/ProgramReferenceAudio.h"
 #include "hstream/src/libs/program/RotationControls.h"
 #include "hstream/src/libs/recording/Database.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
@@ -170,6 +171,7 @@ VaProgramReference::VaProgramReference(
   const auto audio = Take(ResolveProgramAudioConfig(launch.configuration, offsets));
   Check(audio.has_value(), "Reference requires the saved camera audio track");
   Check(!launch.chapters[audio->camera].empty(), "Reference audio has no recording");
+  audio_reader_ = audio->reader;
   VaBridgeAudio track{
       audio->reader,
       {launch.chapters[audio->camera].front()},
@@ -256,7 +258,10 @@ GstPadProbeReturn VaProgramReference::Camera(GstPad*, GstPadProbeInfo* info, gpo
 void VaProgramReference::CheckArchive(unsigned expected) {
   const auto done = bridge_->Wait();
   Check(done.ok(), done.ToString());
-  const auto video = Take(media::ReadMp4VideoTrack(output_ / "program.partial.mp4", 10 * GST_SECOND, {}));
+  const auto partial = output_ / "program.partial.mp4";
+  const auto video = Take(media::ReadMp4VideoTrack(partial, audio_reader_.operation_timeout_ns, {}));
+  const auto audio = CheckProgramReferenceAudio(partial, audio_reader_, video.duration_ns);
+  Check(audio.ok(), audio.ToString());
   std::cout << "HSTREAM_PROGRAM_REFERENCE frames=" << samples_.size() << " detections=" << detections_
             << " tracks=" << tracks_ << " tracked_frames=" << active_ << " camera_boxes=" << rectangles_
             << " max_camera_delta_px=" << maximum_delta_ << std::endl;

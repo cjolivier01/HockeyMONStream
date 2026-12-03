@@ -603,6 +603,25 @@ cc_binary(
     deps = [":va_stereo_reference"],
 )
 
+cc_library(
+    name = "program_reference_audio",
+    testonly = True,
+    srcs = ["ProgramReferenceAudio.cpp"],
+    hdrs = ["ProgramReferenceAudio.h"],
+    include_prefix = "hstream/src/libs/program",
+    target_compatible_with = AMD_ONLY,
+    deps = ["//src/libs/media:mp4_audio_reader"],
+)
+
+cc_test(
+    name = "program_reference_audio_test",
+    size = "small",
+    srcs = ["ProgramReferenceAudioTest.cpp"],
+    target_compatible_with = AMD_ONLY,
+    tags = ["amd-only"],
+    deps = [":program_reference_audio", "//src/libs/media:test_mp4"],
+)
+
 cc_binary(
     name = "va_program_reference",
     testonly = True,
@@ -619,6 +638,7 @@ cc_binary(
         ":output_config",
         ":rotation_controls",
         ":program_handoff_sink",
+        ":program_reference_audio",
         ":va_program_bridge",
         ":va_stereo_reference",
         "//src/apps/apps-common:hstream_batch_demux",

@@ -116,6 +116,34 @@ int main(int argc, char** argv) {
         20);
     expect_camera_angles(
         YAML::Load(
+            "pipeline: {ds-playtracker: {properties: {plugin-private-config: "
+            "'fixed-edge-rotation-angle=20;fixed_edge_rotation_angle_left=-5'}}}"),
+        {},
+        -5,
+        20);
+    expect_camera_angles(
+        YAML::Load(
+            "pipeline: {ds-playtracker: {properties: {plugin-private-config: "
+            "'fixed_edge_rotation_angle=20'}}}"),
+        {},
+        10,
+        10);
+    expect_camera_angles(
+        YAML::Load("pipeline: {ds-playtracker: {private-properties: {fixed_edge_rotation_angle_left: 181}}}"),
+        {},
+        181,
+        10);
+    expect_camera_angles(
+        YAML::Load(
+            "pipeline: {ds-playtracker: {properties: {fixed_edge_rotation_angle_left: -180,"
+            " fixed-edge-rotation-angle-right: 180}}}"),
+        {},
+        -180,
+        180);
+    expect_camera_angles(
+        YAML::Load("pipeline: {ds-playtracker: {properties: {fixed_edge_rotation_angle: ' 0x1p+3 '}}}"), {}, 8, 8);
+    expect_camera_angles(
+        YAML::Load(
             "stitching: {projection_framing: {rotation_degrees: [0, 4, 0]}}\n"
             "pipeline: {ds-playtracker: {properties: {fixed-edge-rotation-angle-right: 81}}}"),
         {},
@@ -123,6 +151,13 @@ int main(int argc, char** argv) {
         0);
     Write(game_dir / "_hockeymon" / "config.yaml", game);
     Check(!load({"rink.camera.fixed_edge_rotation_angle=invalid"}).ok(), "Malformed fixed-edge angle accepted");
+
+    for (const char* value : {"181", "-181", "180.0000001", "-180.0000001", "1suffix", "nan", "1e500"}) {
+      auto invalid = YAML::Clone(game);
+      invalid["pipeline"]["ds-playtracker"]["properties"]["fixed_edge_rotation_angle_right"] = value;
+      Write(game_dir / "_hockeymon" / "config.yaml", invalid);
+      Check(!load().ok(), std::string("Invalid typed tracker angle accepted: ") + value);
+    }
 
     auto flipped_game = YAML::Clone(game);
     flipped_game["stitching"]["input_cameras"]["left1.mp4"] =

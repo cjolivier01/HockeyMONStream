@@ -354,7 +354,9 @@ The driver checks the source pair, calibration identity, original detector snaps
 unique track IDs and Program rectangle against an independent instance of the direct AMD
 camera on the actual tracks. After encoder EOS and node shutdown it reopens the
 database, checks the committed outcome, frame IDs, PTS, detections, tracks, replay
-samples and each persisted Program rectangle. It publishes `program.mp4` only after
+samples and each persisted Program rectangle. It reopens the candidate archive and
+reads the complete 48 kHz stereo AAC-LC track, checking sample continuity and
+duration against video within one AAC frame. It publishes `program.mp4` after
 these checks pass. `scripts/reference_run.py measure` can repeat the command with
 a fresh per-run directory and the selected card's VRAM counter, as in the stereo
 source measurement above.
