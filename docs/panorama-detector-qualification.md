@@ -136,9 +136,9 @@ Independently rebuilt NVIDIA engines matched all reference objects and kept
   with a prefilled destination. That edge was black in the native fixture.
   Filling it with the same black as the padding matched all 32 tiled tensors.
   Sampling and projection still use the nominal resize dimensions.
-- **Inference.** With the same full-frame input tensors, 112 output rows across
-  the 32 frames fell on different sides of the parser's 0.2 confidence cutoff
-  between TensorRT and MIGraphX, before either backend ran NMS. With the
+- **Inference.** With identical full-frame inputs, 14,230 output rows reached
+  the configured 0.25 confidence cutoff on at least one backend. Before NMS,
+  82 reached it only on TensorRT and 30 only on MIGraphX. With the
   frozen two-tile TensorRT engine and the AMD parser, changing only the
   input edge brought the result from 1,527/1,563 within tolerance (three
   missing, one extra) to 1,566/1,566 (none missing or extra).
