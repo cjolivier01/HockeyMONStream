@@ -1,5 +1,8 @@
 #pragma once
 
+#ifdef HSTREAM_USE_HIP
+#include "hstream/src/libs/common/Status.h"
+#endif
 #include "cupano/pano/cudaMat.h"
 #include "hstream/src/libs/common/Surface.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"

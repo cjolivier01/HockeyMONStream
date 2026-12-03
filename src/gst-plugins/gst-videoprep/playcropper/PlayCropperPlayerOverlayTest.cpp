@@ -35,7 +35,7 @@ class Surface {
     params.gpuId = 0;
     params.layout = NVBUF_LAYOUT_PITCH;
     params.colorFormat = NVBUF_COLOR_FORMAT_RGBA;
-#if defined(__aarch64__)
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
     params.memType = NVBUF_MEM_SURFACE_ARRAY;
 #else
     params.memType = NVBUF_MEM_CUDA_DEVICE;
@@ -47,7 +47,7 @@ class Surface {
     NvBufSurfaceDestroy(value);
   }
   std::vector<unsigned char> Pixels(const std::vector<unsigned char>* upload = nullptr) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
     hm::surface::EglSurfaceMapper mapper(value, 0, upload == nullptr);
     Cuda(mapper.status());
     auto view = mapper.get_surface();
@@ -79,6 +79,18 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
     Check(SetProperty({"fixed-edge-rotation-angle-right", "9"}), "right rotation rejected");
     Check(SetProperty({"transform-object-meta", "1"}), "metadata transform rejected");
   }
+#ifdef HSTREAM_USE_HIP
+  void CheckDebugImage(Surface& input, const NvDsFrameMeta* frame) {
+    render_scale_ = 0.5;
+    const auto status = RenderDisplayMeta(&input.value->surfaceList[0], frame, cuda_stream_);
+    Check(status.ok(), "GPU debug resize failed");
+    Cuda(cudaStreamSynchronize(cuda_stream_));
+    const auto image = display_surface_->download();
+    Check(image.cols == int(input.width / 2) && image.rows == int(input.height / 2) &&
+              image.at<cv::Vec4b>(0, 0) == cv::Vec4b(32, 32, 32, 255),
+          "GPU debug resize returned the wrong geometry or pixels");
+  }
+#endif
   bool allocated() const {
     return player_overlay_compositor_ != nullptr;
   }
@@ -290,6 +302,35 @@ int main(int argc, char** argv) {
     for (size_t i = 3; i < original.size(); i += 4)
       original[i] = 255;
     input.Pixels(&original);
+#ifdef HSTREAM_USE_HIP
+    {
+      Metadata meta;
+      Cropper cropper(stream);
+      cropper.CheckDebugImage(input, meta.output);
+      const auto pristine = output.Pixels();
+      auto desc = *output.value;
+      auto entry = desc.surfaceList[0];
+      desc.surfaceList = &entry;
+      const auto rejected = [&] {
+        desc.numFilled = 1;
+        Check(!cropper.GenerateOutput(meta.program, input.value, &desc).ok() && !desc.numFilled &&
+                  cudaStreamQuery(stream) == cudaSuccess && output.Pixels() == pristine,
+              "Malformed crop wrote or published an output");
+      };
+      entry.dataPtr = static_cast<unsigned char*>(input.value->surfaceList[0].dataPtr) + 4;
+      rejected();
+      entry = output.value->surfaceList[0];
+      entry.planeParams.psize[0] = entry.pitch;
+      rejected();
+      entry = output.value->surfaceList[0];
+      entry.dataPtr = static_cast<unsigned char*>(entry.dataPtr) + 1;
+      rejected();
+      entry = output.value->surfaceList[0];
+      desc.gpuId = input.value->gpuId + 1;
+      rejected();
+      Check(input.Pixels() == original, "Aliased crop changed its input pixels");
+    }
+#endif
     CheckRotationWithoutOverlays(stream, input, output);
     const auto off = Run(stream, input, output, 0, false, 0.3F);
     const auto empty = Run(stream, input, output, pa::kDrawPose, false, 1.0F);
@@ -314,7 +355,7 @@ int main(int argc, char** argv) {
     }
     Check(label_pixels > 10, "actual Program GPU output omitted the IGNORED label above the box");
     Run(stream, input, output, pa::kDrawPose, true, 0.3F);
-#if !defined(__aarch64__)
+#if !defined(__aarch64__) || defined(HSTREAM_USE_HIP)
     // Backing allocation remains RGBA-sized. Only its declared output format
     // changes, forcing the real caller's failure after transform submission.
     Run(stream, input, output, pa::kDrawPose, false, 0.3F, true);

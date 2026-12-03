@@ -644,6 +644,7 @@ cc_test(
         "@com_google_absl//absl/cleanup",
         "//src/libs/common:stitching_frame_pair_meta",
         "//src/libs/common:packed_frame_color",
+        "//src/libs/common:preview_overlay_meta",
         "//src/libs/dsbase:deepstream",
         "//src/libs/gpu/vaapi:va_camera_test_file",
         "//src/libs/gpu/vaapi:va_import_test_modes",

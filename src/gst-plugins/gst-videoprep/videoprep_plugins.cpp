@@ -3,9 +3,7 @@
 #include "videoprep_plugins.h"
 #include "gstvideoprep.h"
 
-#ifndef HSTREAM_USE_HIP
 #include "hstream/src/gst-plugins/gst-videoprep/playcropper/playcropper.h"
-#endif
 #include "hstream/src/gst-plugins/gst-videoprep/playtracker/playtracker.h"
 
 namespace hm {
@@ -20,11 +18,9 @@ IDSCustomLibrary* VideoPrepLibrary_Factory::CreateCustomAlgoCtx(
     GObject* object,
     int gpu_id,
     size_t batch_size) {
-#ifndef HSTREAM_USE_HIP
   if (libName == "playcropper") {
     return new playcropper::PlayCropperPriv(gpu_id, batch_size);
   }
-#endif
   if (libName == "vpplaytracker") {
     return new playtracker::PlayTrackerPriv(gpu_id, batch_size);
   }
@@ -51,6 +47,7 @@ static gboolean videoprep_init(GstPlugin* plugin) {
 
 #ifdef HSTREAM_USE_HIP
   return gst_element_register(plugin, "videoprep", GST_RANK_NONE, GST_TYPE_VIDEOPREP) &&
+      gst_element_register(plugin, "playcropper", GST_RANK_NONE, GST_TYPE_VIDEOPREP) &&
       gst_element_register(plugin, "vpplaytracker", GST_RANK_NONE, GST_TYPE_VIDEOPREP) &&
       gst_element_register(plugin, "hmstitcher", GST_RANK_NONE, GST_TYPE_VIDEOPREP);
 #else

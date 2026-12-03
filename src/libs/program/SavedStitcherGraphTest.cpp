@@ -17,6 +17,7 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/DetectionSnapshotMeta.h"
 #include "hstream/src/libs/common/PackedFrameColor.h"
+#include "hstream/src/libs/common/PreviewOverlayMeta.h"
 #include "hstream/src/libs/common/StitchingFramePairMeta.h"
 #include "hstream/src/libs/detection/PanoramaDetectionMeta.h"
 #include "hstream/src/libs/dsbase/PoolCounters.h"
@@ -65,6 +66,7 @@ struct Output {
   std::string generation;
   unsigned start;
   unsigned frames = 0;
+  std::vector<GstClockTime> camera_pts;
   int width;
   bool render_camera;
   void* address = nullptr;
@@ -102,7 +104,7 @@ struct Output {
     g_assert_cmpuint(frame->batch_id, ==, 0);
     g_assert_cmpuint(frame->source_frame_width, ==, self.width);
     g_assert_cmpuint(frame->source_frame_height, ==, 192);
-    g_assert_cmpuint(frame->buf_pts, ==, self.frames * kPeriod);
+    g_assert_cmpuint(frame->buf_pts, ==, self.camera_pts.size() * kPeriod);
     // The mux carries custom GstMeta on the frame's metadata-only buffer.
     std::optional<GstVideoColorimetry> color;
     for (auto* item = frame->frame_user_meta_list; item && !color; item = item->next) {
@@ -121,14 +123,14 @@ struct Output {
     g_assert_cmpuint(pair->left_height, ==, 192);
     g_assert_cmpuint(pair->right_width, ==, 256);
     g_assert_cmpuint(pair->right_height, ==, 128);
-    const unsigned physical = self.start + self.frames;
+    const unsigned physical = self.start + self.camera_pts.size();
     g_assert_cmpuint(pair->left.source_uri, ==, self.uri[0]);
     g_assert_cmpuint(pair->right.source_uri, ==, self.uri[1]);
     g_assert_cmpuint(pair->left.source_pts, ==, physical * kPeriod);
     g_assert_cmpuint(pair->right.source_pts, ==, physical * kPeriod);
-    g_assert_cmpuint(pair->left.sequence, ==, self.frames);
-    g_assert_cmpuint(pair->right.sequence, ==, self.frames);
-    g_assert_cmpuint(pair->timeline_pts, ==, self.frames * kPeriod);
+    g_assert_cmpuint(pair->left.sequence, ==, self.camera_pts.size());
+    g_assert_cmpuint(pair->right.sequence, ==, self.camera_pts.size());
+    g_assert_cmpuint(pair->timeline_pts, ==, self.camera_pts.size() * kPeriod);
     const auto* id = hm::stitching::find_stitched_output_generation_meta(frame);
     g_assert_nonnull(id);
     g_assert_cmpstr(id->hugin_generation().c_str(), ==, self.generation.c_str());
@@ -154,7 +156,7 @@ struct Output {
     }
     // Two measured frames confirm the player, then the predicted frames must
     // continue to drive both camera boxes.
-    g_assert_cmpuint(people, ==, self.frames >= 2 ? 1 : 0);
+    g_assert_cmpuint(people, ==, self.camera_pts.size() >= 2 ? 1 : 0);
     g_assert_cmpuint(boxes, ==, people * 2);
 
     GstCaps* caps = gst_pad_get_current_caps(pad);
@@ -195,6 +197,53 @@ struct Output {
       g_assert_cmpuint(border[1], ==, 64);
       g_assert_cmpuint(border[2], ==, 64);
     }
+    gst_buffer_unmap(buffer, &descriptor);
+    self.camera_pts.push_back(GST_BUFFER_PTS(buffer));
+    return GST_PAD_PROBE_OK;
+  }
+
+  static GstPadProbeReturn InspectCrop(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
+    auto& self = *static_cast<Output*>(data);
+    std::lock_guard lock(self.mutex);
+    auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    auto* caps = gst_pad_get_current_caps(pad);
+    GstVideoInfo video{};
+    g_assert_true(gst_video_info_from_caps(&video, caps));
+    gst_caps_unref(caps);
+    g_assert_cmpint(video.width, ==, 224);
+    g_assert_cmpint(video.height, ==, 128);
+    g_assert_cmpuint(self.frames, <, self.camera_pts.size());
+    g_assert_cmpuint(GST_BUFFER_PTS(buffer), ==, self.camera_pts[self.frames]);
+    auto* batch = gst_buffer_get_nvds_batch_meta(buffer);
+    g_assert_nonnull(batch);
+    const auto* frame = static_cast<const NvDsFrameMeta*>(batch->frame_meta_list->data);
+    g_assert_cmpuint(frame->buf_pts, ==, self.frames * kPeriod);
+    const auto* crop = hm::preview_overlay::find_playcropper_transform_meta(frame);
+    g_assert_nonnull(crop);
+    g_assert_true(crop->object_meta_transformed);
+    g_assert_cmpfloat(crop->input_width, ==, self.width);
+    g_assert_cmpfloat(crop->output_width, ==, 224);
+    g_assert_cmpfloat(crop->output_height, ==, 128);
+    g_assert_nonnull(hm::stitching::find_stitched_output_generation_meta(frame));
+    const auto* snapshot = hm::detection_snapshot::find_meta(batch, frame);
+    g_assert_nonnull(snapshot);
+    GstMapInfo descriptor = GST_MAP_INFO_INIT;
+    g_assert_true(gst_buffer_map(buffer, &descriptor, GST_MAP_READ));
+    g_assert_cmpuint(descriptor.size, ==, sizeof(NvBufSurface));
+    const auto& surface = *reinterpret_cast<const NvBufSurface*>(descriptor.data);
+    g_assert_cmpuint(surface.numFilled, ==, 1);
+    const auto& image = surface.surfaceList[0];
+    g_assert_cmpuint(image.width, ==, 224);
+    g_assert_cmpuint(image.height, ==, 128);
+    g_assert_true(image.dataPtr != self.address);
+    // The scoreboard inset samples the far right camera into the upper-left
+    // corner of the Program crop. Production never reads this surface back.
+    std::array<uint8_t, 4> pixel{};
+    const auto* sample = static_cast<const uint8_t*>(image.dataPtr) + image.pitch * 8 + 12 * 4;
+    g_assert_cmpint(hipMemcpy(pixel.data(), sample, pixel.size(), hipMemcpyDeviceToHost), ==, hipSuccess);
+    g_assert_cmpuint(pixel[1], >=, ExpectedGreen(135) - 4);
+    g_assert_cmpuint(pixel[1], <=, ExpectedGreen(135 + 6 * 7) + 4);
+    g_assert_cmpuint(pixel[3], ==, 255);
     gst_buffer_unmap(buffer, &descriptor);
     ++self.frames;
     self.ready.notify_one();
@@ -304,7 +353,13 @@ void RunGenerations(
   g_object_set(camera, "plugin-type", "vpplaytracker", "config-file", camera_config.c_str(), nullptr);
   if (!archive.empty())
     g_object_set(camera, "plugin-private-config", "draw=1;show=1", nullptr);
-  gst_bin_add_many(GST_BIN(graph), stitcher, mask, tracker, camera, sink, nullptr);
+  auto* crop = gst_element_factory_make("playcropper", nullptr);
+  g_assert_nonnull(crop);
+  g_object_set(crop, "plugin-type", "playcropper", "config-file", game.c_str(), "output-width", 224u, "output-height",
+      128u, "num-output-buffers", 1u, "plugin-private-config",
+      "transform-object-meta=1;show-scoreboard=1;scoreboard-projected-width=32;scoreboard-projected-height=24;"
+      "scoreboard-scale=1;scoreboard-perspective-polygon=400,48,431,48,431,71,400,71", nullptr);
+  gst_bin_add_many(GST_BIN(graph), stitcher, mask, tracker, camera, crop, sink, nullptr);
   g_assert_true(gst_element_link_many(stitcher, mask, tracker, camera, nullptr));
   MaskProbes mask_probes;
   auto* mask_input = gst_element_get_static_pad(mask, "sink");
@@ -315,13 +370,13 @@ void RunGenerations(
   gst_object_unref(mask_output);
   std::unique_ptr<hm::program::VaStitchedArchiveBranch> branch;
   if (archive.empty()) {
-    g_assert_true(gst_element_link(camera, sink));
+    g_assert_true(gst_element_link_many(camera, crop, sink, nullptr));
   } else {
     auto* tee = gst_element_factory_make("tee", nullptr);
     auto* queue = gst_element_factory_make("queue", nullptr);
     gst_bin_add_many(GST_BIN(graph), tee, queue, nullptr);
     g_object_set(queue, "max-size-buffers", 1U, "max-size-bytes", 0U, "max-size-time", guint64(0), nullptr);
-    g_assert_true(gst_element_link_many(camera, tee, queue, sink, nullptr));
+    g_assert_true(gst_element_link_many(camera, tee, queue, crop, sink, nullptr));
     GstVideoInfo encoded{};
     g_assert_true(gst_video_info_set_format(&encoded, GST_VIDEO_FORMAT_NV12, 449, 192));
     encoded.fps_n = 25;
@@ -360,7 +415,10 @@ void RunGenerations(
   observed.start = 0;
   observed.width = archive.empty() ? 448 : 449;
   observed.render_camera = !archive.empty();
-  gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, Output::Inspect, &observed, nullptr);
+  auto* camera_output = gst_element_get_static_pad(camera, "src");
+  gst_pad_add_probe(camera_output, GST_PAD_PROBE_TYPE_BUFFER, Output::Inspect, &observed, nullptr);
+  gst_object_unref(camera_output);
+  gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, Output::InspectCrop, &observed, nullptr);
   const hm::program::VaStereoSourceConfig config{{{{{}, 384, 192}, {{}, 256, 128}}}, 0, 1, 1};
   auto* entry = gst_element_get_static_pad(stitcher, "sink");
   auto source = Take(hm::program::VaStereoGraphSource::Create(graph, entry, config, reader, 0));
@@ -390,6 +448,7 @@ void RunGenerations(
       Check(status.ok(), status.ToString());
       std::lock_guard lock(observed.mutex);
       observed.start = start;
+      observed.camera_pts.clear();
       observed.frames = 0;
     }
     const unsigned expected = branch ? 6 : start == 1 ? 5 : 2;
