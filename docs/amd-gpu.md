@@ -11,8 +11,9 @@ hardware WebRTC archive branch still need qualification.
 As of December 2, the separate shared-graph harness runs the portable
 `hmstitcher` through mixed-camera input and flushing seeks. It also exercises
 the fitted, watermarked VA archive branch. The new primary detector is opt-in.
-Its 32-frame FP16 comparison missed the acceptance limits, and the shared
-Program graph still needs integrated tracking, cropping and application wiring.
+The December 3 comparison matched its input tensors to NVIDIA's on all 32
+pinned frames. MIGraphX FP16 box agreement still missed 99% on both AMD GPUs.
+The shared Program graph still needs integrated tracking, cropping and application wiring.
 [Milestone status](gpu-backend-parity-design.md#status-on-december-2-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)

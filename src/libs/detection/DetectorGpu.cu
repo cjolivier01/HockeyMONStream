@@ -16,7 +16,12 @@ __global__ void Preprocess(Image image, DetectionTile tile, Letterbox box, float
   if (x >= static_cast<unsigned>(box.width) || y >= static_cast<unsigned>(box.height))
     return;
   float3 rgb = make_float3(0, 0, 0);
-  if (x >= box.left && y >= box.top && x < box.left + box.resized_width && y < box.top + box.resized_height) {
+  // The native RGB conversion leaves an incomplete trailing pair unwritten.
+  // Fill that edge with the same black as the padding. Sampling and box
+  // projection still use the nominal resize dimensions.
+  const int sampled_width = NativeNearest ? (box.resized_width & ~1) : box.resized_width;
+  const int sampled_height = NativeNearest ? (box.resized_height & ~1) : box.resized_height;
+  if (x >= box.left && y >= box.top && x < box.left + sampled_width && y < box.top + sampled_height) {
     if constexpr (NativeNearest) {
       // nvinfer's GPU RGB preprocessing samples from the origin of the
       // resized region. Its coordinate step is rounded to float first.

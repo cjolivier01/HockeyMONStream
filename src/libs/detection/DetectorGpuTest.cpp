@@ -152,8 +152,10 @@ void TestImage(PixelFormat format, cudaStream_t stream, bool cropped, bool odd =
     for (int y = 0; y < primary_box->height; ++y)
       for (int x = 0; x < primary_box->width; ++x) {
         unsigned word = 0;
-        if (x >= primary_box->left && x < primary_box->left + primary_box->resized_width && y >= primary_box->top &&
-            y < primary_box->top + primary_box->resized_height) {
+        // The 6x4 image requests 13x8 at (0,1), and the 4x4 tile requests
+        // 11x11 at (1,0). Each incomplete pair belongs to the padding.
+        const bool sampled = cropped ? (x >= 1 && x < 11 && y < 10) : (x < 12 && y >= 1 && y < 9);
+        if (sampled) {
           const int sx = primary_crop.left +
               int((x - primary_box->left) * (float(primary_crop.width) / primary_box->resized_width));
           const int sy = primary_crop.top +
