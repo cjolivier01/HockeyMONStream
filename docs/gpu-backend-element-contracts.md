@@ -1,14 +1,14 @@
 # Contracts for the AMD base library and elements
 
-As of December 2, 2026 the pinned batch layer, HIP surfaces and pools, shared
+As of December 3, 2026 the pinned batch layer, HIP surfaces and pools, shared
 mux and demux, VA imports, packed converters, saved-calibration stereo stitcher
-and fitted archive branch all have hardware coverage. The primary detector
-runs in isolation and misses the 32-frame accuracy gate. On December 3 the
+with its saved field mask, and the fitted archive branch have hardware coverage. The primary detector
+runs in isolation and misses the 32-frame accuracy gate. The
 metadata-only tracker passed its interval and reset replay. The complete shared
 Program pipeline is still pending. Sections 1–10 state the
 required behaviour, including cases that remain open. The suites and milestone
 notes below identify what has actually run.
-[Milestone status](gpu-backend-parity-design.md#status-on-december-2-2026)
+[Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026)
 
 Each contract is stated from what first-party code relies on today, not from
 the SDK's full behaviour. On NVIDIA the SDK provides it and does not change.
@@ -150,7 +150,7 @@ Application payloads:
   `//src/apps/hstream-cli:player_frame_scan_mask_test` runs the real scan
   mask validator on both libraries. It copies field-mask, stitched generation
   and play-tracker arena payloads between batches and releases the source.
-  The field-mask and play-tracker plugin shells remain separate work.
+  The shared AMD `hmfieldmask` exercises the saved mask on a stitched batch. The SDK sample plugin shells remain NVIDIA-only.
 - Shared: the stitched-output-generation payload is its own metadata type with
   a heap copy (`StitchedOutputGenerationPayload.h:46-66`).
 
@@ -1263,16 +1263,19 @@ device allocation and reuse across seeks. Its measurement ends at the stitcher.
 Milestone 6:
 
 - The full-frame and two-tile FP16 comparison uses 32 pinned hockey frames.
-  Both runs missed the design's 99% matched-box tolerance and its confidence
-  band for unmatched boxes. The qualification fixture keeps the same input
+  On the RX 9060 XT and Radeon 780M, both modes missed the design's 99%
+  matched-box tolerance. Only the full-frame runs had unmatched boxes outside
+  the confidence band. The qualification fixture keeps the same input
   buffer through the detector and checks snapshots on skipped frames.
   [Inputs, protocol and results](panorama-detector-qualification.md)
 - The AMD `panorama_tracker_test` checks box geometry, confidence, the raw
   snapshot, buffer identity and increasing IDs across a source reset. The
   NVIDIA `nvdcf_panorama_test` runs the same skip and reset sequence against
   the SDK's visual tracker. [Fixture and measured ID behavior](amd-gpu.md#tracking-and-shared-program-policy)
-- `hminfer` and `hmtracker` write metadata in passthrough. The field-mask
-  shell must preserve this behaviour when ported. An in-place element that
+- `hminfer`, `hmfieldmask` and `hmtracker` write metadata in passthrough.
+  The saved stereo graph checks the field mask with a second reference to
+  the same buffer. It verifies pruned and retained objects, the detector
+  snapshot and the arena metadata across seeks. An in-place element that
   is not passthrough copies a shared input buffer: a deep copy of the batch
   metadata for every frame, and a parent reference on pooled input.
 
