@@ -2,19 +2,21 @@
 
 ## Status on December 3, 2026
 
-The shipped ROCm CLI and desktop still run the saved-calibration AMD Program
-pipeline. In the shared graph, two VA camera inputs can now reach the same
-`hmstitcher` used by NVIDIA. The assembled graph has passed source, seek,
-stitch, saved rink mask and fitted archive tests. The application cutover is still ahead.
+The shipped ROCm CLI and desktop use the saved-calibration AMD Program
+pipeline. On the shared graph, two VA camera streams reach the same
+`hmstitcher` implementation used on NVIDIA, compiled for HIP. The saved-game fixture follows
+alternating detected and skipped frames through rink filtering, tracking,
+the Program camera and the cropper. A separate archive branch preserves
+the uncropped 10-bit panorama. The shared graph's CLI cutover is still open.
 [Shipped AMD capabilities](amd-gpu.md) · [Element contracts and suites](gpu-backend-element-contracts.md)
 
 | Milestones | Merged and exercised | Still open |
 | --- | --- | --- |
-| 1, 1b, 2 — runtime and batch layer | Private runtime discovery, build isolation, audited sources, the pinned metadata and batching libraries, HIP surfaces and pools. The ten admitted sample-derived files ship with their MIT notice. | Remaining conformance cases are tracked under the [element contracts](gpu-backend-element-contracts.md#carried-into-the-milestones). |
-| 3, 4 — plugins and GPU video edges | The shared videoprep element, algorithm factory, output worker and GPU pool run on HIP. The VA decoder imports NV12/P010. Packed conversion, resize, batching, demux and the VA HEVC handoff have hardware tests. | Several built-in algorithms still need their full element port. Mixed-camera colour policy and the native high-bit BGR10A2 stitched archive remain open. |
+| 1, 1b, 2 — runtime and batch layer | GPU inference and GLES shader draws in both runtime startup orders on both AMD devices, build isolation, audited sources, the pinned metadata and batching libraries, HIP surfaces and pools. The ten admitted sample-derived files ship with their MIT notice. | Remaining conformance cases are tracked under the [element contracts](gpu-backend-element-contracts.md#carried-into-the-milestones). |
+| 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The application still needs to supply the shared graph's structural configuration. |
-| 6 — Program elements | The opt-in `hminfer` writes detector objects and interval snapshots. The saved stereo graph prunes objects through `hmfieldmask`. The AMD `hmtracker` has an interval and reset replay against a corresponding NVIDIA fixture. The cropper’s batch box reader and diagnostic resize build on both backends. | The pinned FP16 detector misses its accuracy gate in both modes. A complete Program run still needs to connect the detector, tracker, camera policy, telemetry and cropper. |
-| 7, 8 — outputs and CLI cutover | A fitted HEVC branch preserves the full panorama on a sibling branch. GPU watermark and recorded-audio handoff have hardware coverage. | CLI routing, archive publication, package and installed-run checks, and full streaming Program performance on the 8 GiB card. The application-route decision remains open. |
+| 6 — Program elements | The saved stereo fixture connects `hmfieldmask`, `hmtracker`, `vpplaytracker` and `playcropper` using injected detections. The real detector, camera telemetry recording and replay, scoreboard inputs and overlay pixels have dedicated tests. | The shipped FP16 model misses the 99% gate in both inference modes. The 4K hardware experiment below exposed a camera configuration difference. Its production correction and end-to-end regression are in progress. |
+| 7, 8 — outputs and CLI cutover | A fitted HEVC branch preserves the full panorama on a sibling branch. GPU watermark and recorded-audio handoff have hardware coverage. Both CLIs report the absolute clip-end boundary. | Exact archive lengths for timed clips, CLI routing, archive publication, package and installed-run checks, and performance qualification through the installed streaming CLI on the 8 GiB card. Milestone 7 is proceeding with the existing first-party AMD application (route 2). |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Automatic calibration, streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
@@ -26,8 +28,18 @@ The RX 9060 XT delivered 59.076 stereo pairs/s at the source and 30.425
 panoramas/s after stitching. With two seeks those medians were 46.795 and
 26.945. Median peak VRAM above idle was 3,154 MiB at the source and 4,484 MiB
 through stitching in both modes. The full legacy AMD 4K archive reference
-measured 5.284 fps. The full shared-graph Program reference still needs the
-downstream stages. [Workloads and measurements](reference-run.md)
+measured 5.284 fps. [Workloads and measurements](reference-run.md)
+
+A development build on the same RX 9060 XT ran the full detector, tracker,
+camera, 4K crop, watermark, telemetry and HEVC/AAC archive. Three runs of
+3,597 frames measured 21.099, 21.203 and 22.032 source fps, with a median
+peak of 4,950 MiB above idle. The first comparison diverged on the 110th frame (source frame 109)
+because the direct AMD camera omitted the configured 10° fixed-edge rotation.
+With the same effective setting, all 3,596 camera rectangles matched in
+each run. Integration
+of the production configuration correction and comparison fixture is tracked
+separately from the shipped CLI. The timing report and three logs are under
+`~/.cache/hstream/qualification/amd-program/dec3-camera-reference` on ripper.
 
 The RTX 4090 cropper comparison recorded 57.118 fps on the base and 57.117
 on the candidate, with 8,316 MiB peak above idle in both. All six outputs
@@ -46,6 +58,30 @@ timed 4K HEVC Main runs per revision, with stereo AAC-LC in every archive.
 [https://github.com/cjolivier01/HockeyMONStream/pull/534](https://github.com/cjolivier01/HockeyMONStream/pull/534) ·
 [https://github.com/cjolivier01/HockeyMONStream/pull/535](https://github.com/cjolivier01/HockeyMONStream/pull/535)
 
+The RTX 4090 ran the same pinned 4K Program export three times per revision.
+The baseline median was 57.101 fps, the high-bit archive change measured
+57.100 fps and the camera-policy change measured 57.096 fps. All three
+medians peaked at 8,316 MiB above idle. The forced low-memory runs for both
+changes produced 3840×2160 HEVC Main and 48 kHz stereo AAC-LC.
+[https://github.com/cjolivier01/HockeyMONStream/pull/540](https://github.com/cjolivier01/HockeyMONStream/pull/540) ·
+[https://github.com/cjolivier01/HockeyMONStream/pull/539](https://github.com/cjolivier01/HockeyMONStream/pull/539)
+
+The independent-output change measured 57.117 fps at 8,316 MiB on the same
+RTX 4090. On the final cropper comparison the base and candidate delivered
+57.080 and 57.067 fps (−0.023%). Their median peaks above idle were 8,242
+and 8,316 MiB (+0.90%). The forced low-memory run produced 187 packets of
+3840×2160 HEVC Main and 146 of 48 kHz stereo AAC-LC. A separate Jetson
+camera test covered repeated scoreboard seeks into the first, middle and
+final GOPs.
+[https://github.com/cjolivier01/HockeyMONStream/pull/544](https://github.com/cjolivier01/HockeyMONStream/pull/544) ·
+[https://github.com/cjolivier01/HockeyMONStream/pull/541](https://github.com/cjolivier01/HockeyMONStream/pull/541)
+
+For the same absolute clip-end request, AMD published 16 frames and the
+NVIDIA encoder drained 27 video packets. Both reported `end-boundary`.
+The RTX 4090 reference measured 57.097 fps before the AMD clip change and
+57.100 fps after, with 8,316 MiB peak above idle on both revisions.
+[https://github.com/cjolivier01/HockeyMONStream/pull/546](https://github.com/cjolivier01/HockeyMONStream/pull/546)
+
 The corrected resize produces byte-identical AMD and NVIDIA inputs on all 32
 pinned frames in full-frame and two-tile mode. Using the frozen NVIDIA engine's
 outputs, the AMD parser reproduced all 1,582 full-frame and 1,566 tiled boxes
@@ -54,6 +90,13 @@ within tolerance. With native MIGraphX inference, the RX 9060 XT reached
 98.47%. All four runs missed the 99% gate. Both full-frame runs also had
 unmatched boxes outside the confidence band.
 [https://github.com/cjolivier01/HockeyMONStream/pull/536](https://github.com/cjolivier01/HockeyMONStream/pull/536)
+
+A fresh TensorRT FP32 engine with TF32 disabled matched MIGraphX FP32 on both
+AMD devices. All 1,585 full-frame and 1,563 tiled boxes were within tolerance,
+with zero missing or extra. On the RX 9060 XT, median inference alone took
+152.7 ms per full frame in FP32 and 11.4 ms in FP16. The shipping precision
+and its 99% acceptance threshold are unchanged.
+[Detector qualification](panorama-detector-qualification.md#december-3-fp32-qualification)
 
 The appearance candidate matched the NVIDIA reference
 on team retrieval (117/128 on each) and identified 5/49 returning same-team
@@ -661,15 +704,16 @@ Feature logic moves out of `PipelineApp.cpp` into first-party libraries both
 applications call. It needs no decision. It costs more, and two graph builders
 can drift.
 
-**The plan does not need the answer until milestone 7.** Milestones 2 to 6
+**Milestone 7 is following route 2.** The owner has authorized the ten MIT
+files listed in the provenance audit. Extending that authorization to the
+tagged application layer is a separate decision. Milestones 2 to 6
 build the base library, the portable libraries and plugins, the AMD elements
 and the streaming graph, and test that graph in a harness that is not an
 application. Both routes keep the first-party source and sink owners, so both
 use all of it. What milestones 5 and 6 write to drive the graph, the source
 pump, the seek driver and the configuration of each element, is written as
 libraries, not as harness code, so that the application of either route calls
-it and no third implementation is qualified. If there is no answer when
-milestone 7 starts, the plan takes route 2.
+it and no third implementation is qualified.
 
 #### Route 1, if chosen
 
@@ -695,7 +739,7 @@ milestone 7 starts, the plan takes route 2.
   seam available on AMD and removing its refusal, with the NVIDIA budget and
   session comparison as the gate for every change to shared application code.
 
-#### Route 2, as planned without an answer
+#### Route 2, the current application plan
 
 **The AMD streaming application is today's AMD application with its frame loop
 replaced by a graph.** It is not a new program and not a port of
@@ -1104,8 +1148,9 @@ does not infer: the driver, 580.196.11, does not load the preprocessing
 kernel of DeepStream 9.2's inference library, so the detector does not start.
 NVIDIA runs of the pipeline, the reference run among them, are on `monster`,
 whose RTX 4090 selects the standard memory profile; `mini` and `meshy` have
-RTX 5090s. Until ripper's driver loads it, nothing here runs NVIDIA's
-low-memory profile end to end.
+RTX 5090s. The RTX 4090 also produces a 4K HEVC/AAC file when the
+low-memory profile is explicitly selected. The 8 GB NVIDIA card still
+needs an end-to-end run on a compatible driver.
 `rocky` has ROCm 10.2 and no NVIDIA SDK, which makes it the check that AMD
 targets build without one. `stubby` is the Jetson. Validation runs use a
 private copy of a game's calibration state, so an aborted run cannot leave a
@@ -1265,8 +1310,8 @@ survives, which differs between NativeTracker and NvDCF; see
 | Rink map editor's mask assistance | Missing | 9b |
 | Stitching experiments, player frame scan, match editor | Refused | 9c |
 | Interactive scoreboard selection and proposals | Missing | 9d |
-| Player analytics: pose, jersey, action, team, and their overlays † | Refused | 10. Team affiliation needs a model AMD may use |
-| Appearance tracking | Refused | 10, if there is a model AMD may use |
+| Player analytics: pose, jersey, action, team, and their overlays † | Refused | 10. DINOv2-S/14 has standalone team results on both GPUs. Streaming team assignment is open. |
+| Appearance tracking | Refused | 10. DINOv2-S/14 has hockey retrieval measurements. Reassociation through occlusions is open. |
 | Browser preview and WebRTC | Missing | 11. Its target is an H.264 RTP encoder inside the graph, the first place AMD needs one |
 | Exported jobs, `hstream-job`, `hstream-web-job`, distributed GPU stages, Stitched-only jobs | Missing or fenced | 11 |
 | Cluster setup and node qualification, which require the NVIDIA runtime | NVIDIA only | 11 |
@@ -1385,7 +1430,7 @@ The legacy AMD CLI stays tested through cutover.
    sink, with the harness timing frames itself, since the progress records are
    the application's. That is an early reading of the frame-rate floor, not
    the gate, which stays at cutover.
-7. **The application, and outputs.** The route is decided here. Under route 2:
+7. **The application, and outputs.** Under route 2:
    the AMD application hosts the graph; the configurator split with its guard,
    the first-party reader and both first-party structural files; then
    archives, audio, publication including the telemetry database and
@@ -1556,8 +1601,8 @@ refusal is removed, and the shared application code is what runs it.
 ## Open questions for the owner
 
 The owner accepted the source provenance in question 2 and requested a
-redistributable model for question 3. The application-layer decision in
-question 1 applies to milestone 7.
+redistributable model for question 3. Milestone 7 uses route 2. Question
+1 is relevant if the owner wants to use route 1 instead.
 
 1. **One application or two?** That is: may the tagged files be replaced by,
    or rebuilt on, the Apache-2.0 files DeepStream 9.2 ships, and then compiled
