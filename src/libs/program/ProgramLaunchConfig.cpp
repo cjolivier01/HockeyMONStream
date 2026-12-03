@@ -1,5 +1,6 @@
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/program/ProgramTrackerEdgeAngles.h"
 #include "hstream/src/libs/stitching/CameraSourceStart.h"
 
 #include <cmath>
@@ -96,6 +97,13 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     if (!camera.ok())
       return camera.status();
     result.camera = (*camera)["play-tracker"];
+    auto angle = ResolveProgramTrackerEdgeAngles(result.configuration, baseline->values);
+    if (!angle.ok())
+      return angle.status();
+    result.tracker_edge_angles = *angle;
+    const float representative = 0.5f * (angle->first + angle->second);
+    for (auto box : result.camera["live-boxes"])
+      box["arena-angle-from-vertical"] = std::to_string(representative);
     const auto inference_file = Reference(result.configuration, roots, "pipeline.primary-gie.config-file");
     if (!inference_file.ok())
       return inference_file.status();

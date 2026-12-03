@@ -4,6 +4,7 @@
 #include <nvbufsurface.h>
 
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -12,6 +13,8 @@
 #include <mutex>
 #include <string_view>
 
+#include <gst/video/video.h>
+#include "VaStereoReference.h"
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/libs/common/StitchingFramePairMeta.h"
 #include "hstream/src/libs/dsbase/PoolCounters.h"
@@ -66,13 +69,15 @@ struct Progress {
   unsigned long baseline_surfaces = hm_dsbase_live_surfaces();
   VaStereoGraphSource* source = nullptr;
   bool failed = false;
+  bool program = false;
+  unsigned panoramas = 0, program_goal = 0;
 
   std::string hugin_generation;
   void* output_allocation = nullptr;
 
   void Report() {
     ++delivered;
-    if (delivered == 1 || delivered % 30 == 0)
+    if (delivered == 1 || delivered % 30 == 0 || delivered == program_goal)
       std::cout << "HSTREAM_PROGRESS processed_ns=" << gst_util_uint64_scale(delivered, GST_SECOND * kRateD, kRateN)
                 << std::endl;
     changed.notify_one();
@@ -90,7 +95,7 @@ struct Progress {
     g_assert_cmpuint(frame->batch_id, ==, 0);
     const auto pair = hm::stitching_frame_pair(frame);
     g_assert_true(pair.has_value());
-    const auto index = self.delivered - self.generation_start;
+    const auto index = self.panoramas++ - self.generation_start;
     const auto elapsed = gst_util_uint64_scale(index, GST_SECOND * kRateD, kRateN);
     g_assert_cmpuint(frame->frame_num, ==, index);
     g_assert_cmpuint(pair->timeline_pts, ==, frame->buf_pts);
@@ -130,6 +135,31 @@ struct Progress {
       self.output_allocation = packed.dataPtr;
     g_assert_true(self.output_allocation == packed.dataPtr);
     gst_buffer_unmap(buffer, &descriptor);
+    if (!self.program)
+      self.Report();
+    return GST_PAD_PROBE_OK;
+  }
+
+  static GstPadProbeReturn ProgramOutput(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
+    auto& self = *static_cast<Progress*>(data);
+    std::lock_guard lock(self.mutex);
+    auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    const auto* batch = gst_buffer_get_nvds_batch_meta(buffer);
+    g_assert_nonnull(batch);
+    g_assert_cmpuint(batch->num_frames_in_batch, ==, 1);
+    const auto* frame = static_cast<const NvDsFrameMeta*>(batch->frame_meta_list->data);
+    g_assert_cmpuint(frame->batch_id, ==, 0);
+    g_assert_cmpuint(frame->frame_num, ==, self.delivered);
+    g_assert_cmpuint(GST_BUFFER_PTS(buffer), ==, frame->buf_pts);
+    if (!self.delivered) {
+      auto* caps = gst_pad_get_current_caps(pad);
+      GstVideoInfo video{};
+      g_assert_true(caps && gst_video_info_from_caps(&video, caps));
+      g_assert_cmpint(GST_VIDEO_INFO_FORMAT(&video), ==, GST_VIDEO_FORMAT_RGBA);
+      g_assert_cmpint(video.width, ==, 3840);
+      g_assert_cmpint(video.height, ==, 2160);
+      gst_caps_unref(caps);
+    }
     self.Report();
     return GST_PAD_PROBE_OK;
   }
@@ -237,7 +267,14 @@ Factory LoadFactory(const char* path, const char* name) {
   return factory;
 }
 
-int Run(const std::filesystem::path& game, bool seek, GstElementFactory* stitcher_factory) {
+int Run(
+    const std::filesystem::path& game,
+    bool seek,
+    GstElementFactory* stitcher_factory,
+    const char* application,
+    const char* output_dir,
+    unsigned program_pairs,
+    hm::program::StereoReferenceFactory make_program) {
   const auto mode = hm::gpu::SetVaImportMode(hm::gpu::VaImportMode::kKept);
   if (!mode.ok()) {
     std::cerr << mode << '\n';
@@ -262,9 +299,13 @@ int Run(const std::filesystem::path& game, bool seek, GstElementFactory* stitche
   }
   auto* graph = gst_pipeline_new(nullptr);
   auto free_graph = absl::MakeCleanup([&] { gst_object_unref(graph); });
-  auto* sink = gst_element_factory_make("fakesink", nullptr);
-  g_object_set(sink, "sync", FALSE, "enable-last-sample", FALSE, nullptr);
-  g_assert_true(gst_bin_add(GST_BIN(graph), sink));
+  std::unique_ptr<hm::program::StereoReferenceOutput> program;
+  auto* sink = application ? nullptr : gst_element_factory_make("fakesink", nullptr);
+  if (sink) {
+    g_object_set(sink, "sync", FALSE, "enable-last-sample", FALSE, nullptr);
+    g_assert_true(gst_bin_add(GST_BIN(graph), sink));
+  }
+
   auto observer = std::make_shared<Progress>();
   auto& progress = *observer;
   auto* entry = sink;
@@ -292,17 +333,29 @@ int Run(const std::filesystem::path& game, bool seek, GstElementFactory* stitche
         "fused-rgb10-remap=1;high-bit-depth=1",
         nullptr);
     g_assert_true(gst_bin_add(GST_BIN(graph), entry));
-    g_assert_true(gst_element_link(entry, sink));
+    if (application) {
+      progress.program = true;
+      progress.program_goal = program_pairs;
+      program = make_program(graph, entry, game, application, output_dir, 60 * GST_SECOND);
+      sink = program->handoff();
+    } else {
+      g_assert_true(gst_element_link(entry, sink));
+    }
   }
   auto* output = gst_element_get_static_pad(sink, "sink");
   auto free_output = absl::MakeCleanup([&] { gst_object_unref(output); });
+  auto* stitched = stitcher_factory ? gst_element_get_static_pad(entry, "src") : nullptr;
   const auto panorama = stitcher_factory
-      ? gst_pad_add_probe(output, GST_PAD_PROBE_TYPE_BUFFER, Progress::Panorama, &progress, nullptr)
+      ? gst_pad_add_probe(stitched, GST_PAD_PROBE_TYPE_BUFFER, Progress::Panorama, &progress, nullptr)
       : 0;
   auto remove_panorama = absl::MakeCleanup([&] {
-    if (panorama)
-      gst_pad_remove_probe(output, panorama);
+    if (panorama) {
+      gst_pad_remove_probe(stitched, panorama);
+      gst_object_unref(stitched);
+    }
   });
+  if (program)
+    gst_pad_add_probe(output, GST_PAD_PROBE_TYPE_BUFFER, Progress::ProgramOutput, &progress, nullptr);
   auto* pad = gst_element_get_static_pad(entry, "sink");
   auto free_pad = absl::MakeCleanup([&] { gst_object_unref(pad); });
   for (size_t camera = 0; camera < chapters.size(); ++camera) {
@@ -340,13 +393,18 @@ int Run(const std::filesystem::path& game, bool seek, GstElementFactory* stitche
     source->reset();
     gst_object_unref(bus);
   });
+  auto fail_run = absl::MakeCleanup([&] {
+    if (program)
+      program->MarkTelemetry(false);
+  });
   g_assert_cmpint(gst_element_set_state(graph, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
   const auto copies = hm_dsbase_descriptor_copies();
+  const unsigned per_segment = program ? program_pairs : kPairs;
   for (auto seconds : {60u, 90u, 30u}) {
     unsigned goal;
     {
       std::lock_guard lock(progress.mutex);
-      goal = progress.delivered + kPairs;
+      goal = progress.delivered + per_segment;
       if (seek) {
         progress.generation_start = progress.delivered;
         progress.target_seconds = seconds;
@@ -359,7 +417,7 @@ int Run(const std::filesystem::path& game, bool seek, GstElementFactory* stitche
         return 1;
       }
     }
-    for (unsigned i = 0; i < kPairs; ++i) {
+    for (unsigned i = 0; i < per_segment; ++i) {
       const auto issued = (*source)->PushNext();
       if (!issued.ok() || !*issued) {
         std::cerr << "Unexpected end of the stereo source: " << issued.status() << '\n';
@@ -367,11 +425,38 @@ int Run(const std::filesystem::path& game, bool seek, GstElementFactory* stitche
       }
     }
     std::unique_lock lock(progress.mutex);
-    g_assert_true(progress.changed.wait_for(
-        lock, std::chrono::seconds(30), [&] { return progress.failed || progress.delivered == goal; }));
-    g_assert_false(progress.failed);
+    if (!progress.changed.wait_for(
+            lock, std::chrono::seconds(30), [&] { return progress.failed || progress.delivered == goal; }) ||
+        progress.failed)
+      throw std::runtime_error("Stereo graph failed or timed out waiting for the requested frames");
+    if (program)
+      break;
   }
+  if (program) {
+    if (!gst_element_send_event(graph, gst_event_new_eos()))
+      throw std::runtime_error("Program graph refused end of stream");
+    auto* message =
+        gst_bus_timed_pop_filtered(bus, 60 * GST_SECOND, GstMessageType(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
+    if (!message)
+      throw std::runtime_error("Program graph timed out draining the requested frames");
+    const bool eos = GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS;
+    gst_message_unref(message);
+    if (!eos) {
+      return 1;
+    }
+    program->CheckArchive(program_pairs);
+    program->MarkTelemetry(true);
+  }
+  std::move(fail_run).Cancel();
   std::move(stop).Invoke();
+  if (program) {
+    GstState state;
+    if (gst_element_get_state(graph, &state, nullptr, 10 * GST_SECOND) == GST_STATE_CHANGE_FAILURE ||
+        state != GST_STATE_NULL)
+      throw std::runtime_error("Program graph did not finish shutting down");
+    program->FinalizeTelemetry();
+  }
+
   std::move(remove_probe).Invoke();
   std::move(remove_panorama).Invoke();
   std::move(free_pad).Invoke();
@@ -385,9 +470,16 @@ int Run(const std::filesystem::path& game, bool seek, GstElementFactory* stitche
 }
 } // namespace
 
-int main(int argc, char** argv) {
+int hm::program::RunVaStereoReference(int argc, char** argv, StereoReferenceFactory make_program) {
   gst_init(&argc, &argv);
-  if ((argc != 4 && argc != 5) || (std::string_view(argv[3]) != "continuous" && std::string_view(argv[3]) != "seek")) {
+  if (make_program) {
+    if (argc != 7) {
+      std::cerr
+          << "Usage: va_program_reference CONVERTER_SO REFERENCE_GAME STITCHER_SO APP_YAML NEW_OUTPUT_DIR FRAMES\n";
+      return 2;
+    }
+  } else if (
+      (argc != 4 && argc != 5) || (std::string_view(argv[3]) != "continuous" && std::string_view(argv[3]) != "seek")) {
     std::cerr << "Usage: va_stereo_seek_reference CONVERTER_SO REFERENCE_GAME continuous|seek [STITCHER_SO]\n";
     return 2;
   }
@@ -395,10 +487,30 @@ int main(int argc, char** argv) {
   if (!converter)
     return 1;
   Factory stitcher(nullptr, gst_object_unref);
-  if (argc == 5) {
-    stitcher = LoadFactory(argv[4], "hmstitcher");
-    if (!stitcher)
+  if (argc == 5 || make_program) {
+    const auto* plugin = make_program ? argv[3] : argv[4];
+    stitcher = LoadFactory(plugin, "hmstitcher");
+    if (!stitcher || (make_program && (!LoadFactory(plugin, "vpplaytracker") || !LoadFactory(plugin, "playcropper"))))
       return 1;
   }
-  return Run(argv[2], std::string_view(argv[3]) == "seek", stitcher.get());
+  unsigned pairs = 0;
+  if (make_program) {
+    const std::string_view text = argv[6];
+    auto parsed = std::from_chars(text.data(), text.data() + text.size(), pairs);
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !pairs)
+      return 2;
+  }
+  try {
+    return Run(
+        argv[2],
+        std::string_view(argv[3]) == "seek",
+        stitcher.get(),
+        make_program ? argv[4] : nullptr,
+        make_program ? argv[5] : nullptr,
+        pairs,
+        make_program);
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
 }

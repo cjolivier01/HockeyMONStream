@@ -15,7 +15,7 @@ the uncropped 10-bit panorama. The shared graph's CLI cutover is still open.
 | 1, 1b, 2 — runtime and batch layer | GPU inference and GLES shader draws in both runtime startup orders on both AMD devices, build isolation, audited sources, the pinned metadata and batching libraries, HIP surfaces and pools. The ten admitted sample-derived files ship with their MIT notice. | Remaining conformance cases are tracked under the [element contracts](gpu-backend-element-contracts.md#carried-into-the-milestones). |
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The application still needs to supply the shared graph's structural configuration. |
-| 6 — Program elements | The saved stereo fixture connects `hmfieldmask`, `hmtracker`, `vpplaytracker` and `playcropper` using injected detections. The real detector, camera telemetry recording and replay, scoreboard inputs and overlay pixels have dedicated tests. | The shipped FP16 model misses the 99% gate in both inference modes. The 4K hardware experiment below exposed a camera configuration difference. Its production correction and end-to-end regression are in progress. |
+| 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | The shipped FP16 model misses the 99% detector gate in both inference modes. |
 | 7, 8 — outputs and CLI cutover | A fitted HEVC branch preserves the full panorama on a sibling branch. GPU watermark and recorded-audio handoff have hardware coverage. Both CLIs report the absolute clip-end boundary. | Exact archive lengths for timed clips, CLI routing, archive publication, package and installed-run checks, and performance qualification through the installed streaming CLI on the 8 GiB card. Milestone 7 is proceeding with the existing first-party AMD application (route 2). |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Automatic calibration, streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
@@ -30,16 +30,14 @@ panoramas/s after stitching. With two seeks those medians were 46.795 and
 through stitching in both modes. The full legacy AMD 4K archive reference
 measured 5.284 fps. [Workloads and measurements](reference-run.md)
 
-A development build on the same RX 9060 XT ran the full detector, tracker,
-camera, 4K crop, watermark, telemetry and HEVC/AAC archive. Three runs of
-3,597 frames measured 21.099, 21.203 and 22.032 source fps, with a median
-peak of 4,950 MiB above idle. The first comparison diverged on the 110th frame (source frame 109)
-because the direct AMD camera omitted the configured 10° fixed-edge rotation.
-With the same effective setting, all 3,596 camera rectangles matched in
-each run. Integration
-of the production configuration correction and comparison fixture is tracked
-separately from the shipped CLI. The timing report and three logs are under
-`~/.cache/hstream/qualification/amd-program/dec3-camera-reference` on ripper.
+On the RX 9060 XT, the real-model reference ran 3,597 frames through 4K
+crop, watermark, telemetry and HEVC/AAC publication. Three runs measured
+21.133, 21.149 and 21.086 source fps with a median peak of 4,950 MiB above idle.
+Every camera rectangle matched the direct AMD policy. Previously, the
+direct AMD camera omitted the configured 10° fixed-edge rotation and first
+differed by more than half a pixel on source frame 109. The shipped AMD CLI
+uses the corrected camera settings and its existing Program runner.
+[Workload and archive checks](reference-run.md#recorded-stereo-through-the-shared-program-graph)
 
 The RTX 4090 cropper comparison recorded 57.118 fps on the base and 57.117
 on the candidate, with 8,316 MiB peak above idle in both. All six outputs

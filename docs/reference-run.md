@@ -351,3 +351,73 @@ of the resulting YAML, generated configs and ordered `HSTREAM_*` records,
 plus the exit status and an inventory of the private game and output trees.
 It runs the base twice before running the candidate. Omit both candidate
 arguments for a base-only repeatability check. Full logs are kept for diagnosis.
+
+## Recorded stereo through the shared Program graph
+
+`//src/libs/program:va_program_reference` runs the first two camera chapters through the
+VA source, lossless mux, shared stitcher, full-frame FP16 `hminfer`, saved rink mask,
+tracker, Program camera, cropper, single-frame demux and VA HEVC encoder. It also
+reads the selected camera’s audio at its synchronized source position. The
+source/stitch-only driver retains its existing arguments and dependencies.
+
+Use a private copy of the pinned game and calibration described above. Verify the
+SHA-256 values for both first chapters and all listed private inputs. Keep the saved
+stitching generation file with its calibrated artifacts. Set `game` and `results`
+to absolute paths on local storage, `va` to the current private GStreamer VA runtime
+and `migraphx` to its matching MIGraphX runtime directory.
+
+```sh
+bazelisk build --config=opt --config=rocm //src/libs/program:va_program_reference
+bin=$(bazelisk info --config=opt --config=rocm bazel-bin)
+repo=$PWD
+mkdir -p "$results"
+awk '$2 ~ /^_hockeymon\// || $2 ~ /^GX01010[67]\.MP4$/' \
+  scripts/reference_run_inputs.sha256 > "$results/inputs.sha256"
+(cd "$game" && sha256sum -c "$results/inputs.sha256")
+export HSTREAM_USER_CONFIG_SNAPSHOT="$repo/scripts/reference_run_user_config.yaml"
+export HM_CONFIG_ROOT="$repo/configs"
+"$va/run" "$migraphx/run" "$bin/src/libs/program/va_program_reference" \
+  "$bin/src/gst-plugins/gst-dsxvideoconvert/hip/libgstdsxvideoconvert.so" "$game" \
+  "$bin/src/gst-plugins/gst-videoprep/libgsthstreamvideoprep.so" \
+  "$repo/configs/ds_hockey_app_config.yaml" "$results/run-1" 3597
+```
+
+Use a new output directory for each run. The 3,597 synchronized pairs begin at 60 s.
+Inference runs on the 12,348×3,258 RGBA panorama. The cropper produces a 3840×2160
+RGBA Program picture with its watermark. The demux restores packed color metadata
+before conversion to full-range Rec.709 P010. The bridge encodes HEVC Main 10
+and muxes the right camera’s 48 kHz stereo AAC. The reference samples surface
+descriptors, metadata and the saved SQLite database. It does not download video pixels.
+
+The driver checks the source pair, calibration identity, original detector snapshot,
+unique track IDs and Program rectangle against an independent instance of the direct AMD
+camera on the actual tracks. After encoder EOS and node shutdown it reopens the
+database, checks the committed outcome, frame IDs, PTS, detections, tracks, replay
+samples and each persisted Program rectangle. It reopens the candidate archive and
+reads the complete 48 kHz stereo AAC-LC track, checking sample continuity and
+duration against video within one AAC frame. It publishes `program.mp4` after
+these checks pass. `scripts/reference_run.py measure` can repeat the command with
+a fresh per-run directory and the selected card's VRAM counter, as in the stereo
+source measurement above.
+
+On the RX 9060 XT all three qualification runs had 205,814 detections, 87,582
+track observations and 3,596 camera rectangles in 3,597 frames. All four coordinates
+of every in-memory Program rectangle agreed with the direct AMD policy on the same
+inputs. Each 218,169,165-byte archive had 3,597 HEVC packets and 2,814 AAC packets.
+The respective video and audio durations were 60.009950 and 60.009958 s. Three
+runs measured 21.133, 21.149 and 21.086 source fps. Peak VRAM above idle was
+4,951, 4,950 and 4,950 MiB at 10 ms sampling. These measurements include lossless
+telemetry and the independent policy evaluation. The shipped CLI workload above
+uses its separate Program runner, different detector precision and no telemetry.
+The archives, SQLite telemetry, per-run probes, raw memory samples and timing
+report are on ripper under
+`~/.cache/hstream/qualification/amd-program/dec3-production-graph-bc013a567/`.
+
+The earlier direct AMD camera loaded the same base camera YAML but omitted the
+configured fixed-edge angle that the native camera applies to every living box.
+Replaying the frozen tracks from before the correction first exceeded half a pixel at
+telemetry sample 110 (source frame 109). Of 3,596 rectangles, 3,386 exceeded half a
+pixel, with a maximum edge error of 259.77 pixels. With the configuration used by the
+native element, the same offline replay stayed within 0.000245 pixels. The live check
+reads the production resolved camera configuration and compares each emitted rectangle
+before reading the database.
