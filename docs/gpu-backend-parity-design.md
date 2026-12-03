@@ -3,8 +3,8 @@
 ## Status on December 3, 2026
 
 The shipped ROCm CLI and desktop use the saved-calibration AMD Program
-pipeline. On the shared graph, two VA camera streams reach NVIDIA's
-`hmstitcher` source compiled for HIP. The saved-game fixture follows
+pipeline. On the shared graph, two VA camera streams reach the same
+`hmstitcher` implementation used on NVIDIA, compiled for HIP. The saved-game fixture follows
 alternating detected and skipped frames through rink filtering, tracking,
 the Program camera and the cropper. A separate archive branch preserves
 the uncropped 10-bit panorama. The shared graph's CLI cutover is still open.
@@ -33,7 +33,7 @@ measured 5.284 fps. [Workloads and measurements](reference-run.md)
 A development build on the same RX 9060 XT ran the full detector, tracker,
 camera, 4K crop, watermark, telemetry and HEVC/AAC archive. Three runs of
 3,597 frames measured 21.099, 21.203 and 22.032 source fps, with a median
-peak of 4,950 MiB above idle. The first comparison diverged at frame 110
+peak of 4,950 MiB above idle. The first comparison diverged on the 110th frame (source frame 109)
 because the direct AMD camera omitted the configured 10° fixed-edge rotation.
 With the same effective setting, all 3,596 camera rectangles matched in
 each run. Integration
