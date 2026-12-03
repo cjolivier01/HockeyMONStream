@@ -286,9 +286,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     std::filesystem::create_directories(archive.path.parent_path());
     files.emplace(name, Take(hm::program::ProgramFileOutput::Create(archive.path)));
     g_print(
-        "HSTREAM_OUTPUT type=archive sink=%d kind=%s existed=0 size=-1 mtime-ms=-1 codec=hevc path=%s\n",
+        "HSTREAM_OUTPUT type=archive sink=%d kind=%s existed=0 size=-1 mtime-ms=-1 codec=%s path=%s\n",
         archive.sink_id,
         archive.kind.c_str(),
+        archive.hevc ? "hevc" : "h264",
         archive.path.c_str());
     g_print(
         "HSTREAM_AMD_ARCHIVE sink=%d width=%d height=%d bitrate-kbps=%u\n",

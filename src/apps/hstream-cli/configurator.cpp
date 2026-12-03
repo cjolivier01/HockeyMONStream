@@ -63,7 +63,6 @@
 #include "absl/strings/str_split.h"
 #include "deepstream_app.h"
 #include "hstream/src/apps/apps-common/deepstream_config.h"
-#include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigYaml.h"
@@ -78,8 +77,10 @@
 #include "hstream/src/libs/common/pipeline_utils.h"
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/player_analytics/Config.h"
-#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/program/ArchiveInterpolation.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/program/VideoConverter.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
@@ -768,13 +769,7 @@ absl::StatusOr<bool> get_yaml_bool_value(const YAML::Node& node, const std::stri
 }
 
 bool is_render_sink_type(int sink_type) {
-  const int kRenderSinkType =
-#if defined(IS_TEGRA)
-      static_cast<int>(NV_DS_SINK_RENDER_3D);
-#else
-      static_cast<int>(NV_DS_SINK_RENDER_EGL);
-#endif
-  return sink_type == kRenderSinkType || sink_type == static_cast<int>(NV_DS_SINK_RENDER_DRM);
+  return sink_type == sink_schema::kRender || sink_type == sink_schema::kRenderDrm;
 }
 
 absl::StatusOr<std::string> validated_video_converter_element(const YAML::Node& value, const std::string& path) {
@@ -792,14 +787,6 @@ bool is_video_converter_config_option(const std::string& key) {
   std::string normalized = key;
   std::replace(normalized.begin(), normalized.end(), '-', '_');
   return normalized == "runtime.video_converter" || normalized == "pipeline.application.video_converter";
-}
-
-int get_render_sink_type() {
-#if defined(IS_TEGRA)
-  return static_cast<int>(NV_DS_SINK_RENDER_3D);
-#else
-  return static_cast<int>(NV_DS_SINK_RENDER_EGL);
-#endif
 }
 
 std::optional<size_t> get_sink_index(const std::string& key) {
@@ -947,7 +934,7 @@ absl::Status ensure_render_sink_with_scale(YAML::Node& pipeline, double show_ren
 
   render_sink[kEnableFlagField] = "1";
   render_sink["sink-id"] = std::to_string(std::max<int>(max_sink_id, 0) + 1);
-  render_sink["type"] = get_render_sink_type();
+  render_sink["type"] = sink_schema::kRender;
   render_sink["sync"] = "1";
   if (has_render_scale && scaled_size.has_value()) {
     render_sink["width"] = std::to_string(scaled_size->width);
@@ -978,9 +965,9 @@ std::string add_audio_suffix_to_output_path(const std::string& output_path) {
 void set_container_from_output_extension(YAML::Node& sink_node, const fs::path& output_path) {
   const std::string ext = to_lower_ascii(output_path.extension().string());
   if (ext == ".mp4") {
-    sink_node["container"] = static_cast<int>(NV_DS_CONTAINER_MP4);
+    sink_node["container"] = sink_schema::kContainerMp4;
   } else if (ext == ".mkv") {
-    sink_node["container"] = static_cast<int>(NV_DS_CONTAINER_MKV);
+    sink_node["container"] = sink_schema::kContainerMkv;
   }
 }
 
@@ -5964,8 +5951,8 @@ absl::Status Configurator::map_common_config_keys() {
     const std::string sink_path = "pipeline." + section_name + ".";
     // Both derived Program copies resize inside their own branch, so both
     // select a scaling filter the same way; only the canonical key differs.
-    if (sink_type == NV_DS_SINK_ENCODE_PROGRAM_4K_FILE || sink_type == NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE) {
-      const char* const kCanonicalPath = sink_type == NV_DS_SINK_ENCODE_PROGRAM_4K_FILE
+    if (sink_type == sink_schema::kEncodeProgram4KFile || sink_type == sink_schema::kEncodeProgramMobileFile) {
+      const char* const kCanonicalPath = sink_type == sink_schema::kEncodeProgram4KFile
           ? "video_out.program_4k_interpolation"
           : "video_out.program_mobile.interpolation";
       constexpr const char* kNativeKey = "interpolation-method";
@@ -5991,10 +5978,10 @@ absl::Status Configurator::map_common_config_keys() {
           explicit_value_ranks_[destination_path] = source_rank;
       }
     }
-    if (sink_type == NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE) {
+    if (sink_type == sink_schema::kEncodeProgramMobileFile) {
       // Mobile is a distribution format, including when an older preset says HEVC.
-      sink["codec"] = static_cast<int>(NV_DS_ENCODER_H264);
-      sink["enc-type"] = static_cast<int>(NV_DS_ENCODER_TYPE_HW);
+      sink["codec"] = sink_schema::kCodecH264;
+      sink["enc-type"] = sink_schema::kHardwareEncoder;
       sink["profile"] = 4; // H.264 High, 8-bit 4:2:0.
       // Size and bitrate are the whole point of this route, so unlike the
       // other archives it takes none of them from the camera or from a
@@ -6028,7 +6015,7 @@ absl::Status Configurator::map_common_config_keys() {
           explicit_value_ranks_[destination_path] = source_rank;
       }
     }
-    if (sink_type != NV_DS_SINK_ENCODE_FILE)
+    if (sink_type != sink_schema::kEncodeFile)
       continue;
 
     std::optional<YAML::Node> bitrate;
@@ -7262,7 +7249,7 @@ absl::Status Configurator::configure_stitching_calibration_archive_name(YAML::No
     const std::string key = entry.first.as<std::string>();
     YAML::Node sink = entry.second;
     if (!absl::StartsWith(key, "sink") ||
-        static_cast<NvDsSinkType>(get_node_value<int>(sink, "type", 0)) != NV_DS_SINK_ENCODE_FILE) {
+        get_node_value<int>(sink, "type", 0) != sink_schema::kEncodeFile) {
       continue;
     }
     const std::string sink_path = "pipeline." + key + ".";
@@ -7287,7 +7274,7 @@ absl::Status Configurator::configure_stitching_calibration_archive_name(YAML::No
     const std::string key = entry.first.as<std::string>();
     YAML::Node sink = entry.second;
     if (!absl::StartsWith(key, "sink") || !is_enabled(sink) ||
-        static_cast<NvDsSinkType>(get_node_value<int>(sink, "type", 0)) != NV_DS_SINK_ENCODE_STITCHED_FILE) {
+        get_node_value<int>(sink, "type", 0) != sink_schema::kEncodeStitchedFile) {
       continue;
     }
     const std::string sink_path = "pipeline." + key + ".";
@@ -7438,11 +7425,11 @@ absl::Status Configurator::configure_source_bit_depth(
       continue;
     YAML::Node sink = entry.second;
     if (!absl::StartsWith(entry.first.as<std::string>(), "sink") ||
-        static_cast<NvDsSinkType>(get_node_value<int>(sink, "type", 0)) != NV_DS_SINK_ENCODE_STITCHED_FILE) {
+        get_node_value<int>(sink, "type", 0) != sink_schema::kEncodeStitchedFile) {
       continue;
     }
-    sink["codec"] = static_cast<int>(NV_DS_ENCODER_H265);
-    sink["enc-type"] = static_cast<int>(NV_DS_ENCODER_TYPE_HW);
+    sink["codec"] = sink_schema::kCodecH265;
+    sink["enc-type"] = sink_schema::kHardwareEncoder;
     sink["profile"] = high_bit_depth ? 1 : 0;
   }
 
@@ -7561,7 +7548,7 @@ absl::Status Configurator::configure_program_watch(YAML::Node& pipeline) {
     const auto section = entry.first.as<std::string>();
     auto sink = entry.second;
     if (!absl::StartsWith(section, "sink") || !is_enabled(sink) ||
-        get_node_value<int>(sink, "type", 0) != NV_DS_SINK_WEBRTC)
+        get_node_value<int>(sink, "type", 0) != sink_schema::kWebRtc)
       continue;
     auto video = YAML::Clone(config_["web_preview"]);
     const auto overlay = [&](const char* field, const char* canonical) {
@@ -7601,9 +7588,9 @@ absl::Status Configurator::configure_encode_job(YAML::Node& pipeline, bool stitc
       continue;
     auto sink = entry.second;
     const int type = get_node_value<int>(sink, "type", 0);
-    const bool encoder = type == NV_DS_SINK_ENCODE_FILE || type == NV_DS_SINK_ENCODE_STITCHED_FILE ||
-        type == NV_DS_SINK_ENCODE_PROGRAM_4K_FILE || type == NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE;
-    if (watch && type == NV_DS_SINK_WEBRTC) {
+    const bool encoder = type == sink_schema::kEncodeFile || type == sink_schema::kEncodeStitchedFile ||
+        type == sink_schema::kEncodeProgram4KFile || type == sink_schema::kEncodeProgramMobileFile;
+    if (watch && type == sink_schema::kWebRtc) {
       if (stitching_calibration_only || have_preview)
         return absl::InvalidArgumentError("Watch Program needs one Program preview output");
       sink["enable"] = 1;
@@ -7612,7 +7599,7 @@ absl::Status Configurator::configure_encode_job(YAML::Node& pipeline, bool stitc
     } else if (!encoder)
       sink["enable"] = 0;
     else {
-      if (stitching_calibration_only && is_enabled(sink) && type != NV_DS_SINK_ENCODE_STITCHED_FILE)
+      if (stitching_calibration_only && is_enabled(sink) && type != sink_schema::kEncodeStitchedFile)
         return absl::InvalidArgumentError("Stitching Calibration encoding jobs can only save Archive Stitched");
       have_encoder |= is_enabled(sink);
     }
@@ -7740,27 +7727,27 @@ absl::Status Configurator::configure_archive_codecs(YAML::Node& pipeline) const 
     if (!entry.first.IsScalar() || !absl::StartsWith(entry.first.Scalar(), "sink") || !entry.second.IsMap())
       continue;
     auto sink = entry.second;
-    const auto type = static_cast<NvDsSinkType>(get_node_value<int>(sink, "type", 0));
-    if (type == NV_DS_SINK_ENCODE_STITCHED_FILE) {
+    const auto type = get_node_value<int>(sink, "type", 0);
+    if (type == sink_schema::kEncodeStitchedFile) {
       // Panoramas retain HEVC, including 10-bit output when resolved above.
-      const bool main10 = get_node_value<int>(sink, "codec", 0) == NV_DS_ENCODER_H265 &&
+      const bool main10 = get_node_value<int>(sink, "codec", 0) == sink_schema::kCodecH265 &&
           get_node_value<int>(sink, "profile", 0) == 1;
-      sink["codec"] = static_cast<int>(NV_DS_ENCODER_H265);
-      sink["enc-type"] = static_cast<int>(NV_DS_ENCODER_TYPE_HW);
+      sink["codec"] = sink_schema::kCodecH265;
+      sink["enc-type"] = sink_schema::kHardwareEncoder;
       sink["profile"] = main10 ? 1 : 0;
       continue;
     }
-    const bool mobile = type == NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE;
+    const bool mobile = type == sink_schema::kEncodeProgramMobileFile;
     if (!mobile && (!prefer_h264 || !is_enabled(sink)))
       continue;
-    if (!mobile && type != NV_DS_SINK_ENCODE_FILE && type != NV_DS_SINK_ENCODE_PROGRAM_4K_FILE)
+    if (!mobile && type != sink_schema::kEncodeFile && type != sink_schema::kEncodeProgram4KFile)
       continue;
     bool h264 = mobile;
     if (!mobile) {
       const auto geometry = pipeline["hmplaycropper"];
       guint width = get_node_value<guint>(geometry, "output-width", 0);
       guint height = get_node_value<guint>(geometry, "output-height", 0);
-      if (type == NV_DS_SINK_ENCODE_PROGRAM_4K_FILE) {
+      if (type == sink_schema::kEncodeProgram4KFile) {
         // This route already promises a UHD bound regardless of the canvas.
         // Use its actual fitted aspect when known, so a small output is not
         // rejected just because the full UHD box exceeds an older GPU's limit.
@@ -7789,8 +7776,8 @@ absl::Status Configurator::configure_archive_codecs(YAML::Node& pipeline) const 
           height,
           h264 ? "h264" : "hevc");
     }
-    sink["codec"] = static_cast<int>(h264 ? NV_DS_ENCODER_H264 : NV_DS_ENCODER_H265);
-    sink["enc-type"] = static_cast<int>(NV_DS_ENCODER_TYPE_HW);
+    sink["codec"] = h264 ? sink_schema::kCodecH264 : sink_schema::kCodecH265;
+    sink["enc-type"] = sink_schema::kHardwareEncoder;
     if (h264)
       sink["profile"] = 4;
     else
@@ -7874,9 +7861,9 @@ absl::Status Configurator::configure_encode_file_outputs(
     if (!is_enabled(sink_node)) {
       continue;
     }
-    const NvDsSinkType sink_type = static_cast<NvDsSinkType>(get_node_value<int>(sink_node, "type", 0));
-    if (sink_type != NV_DS_SINK_ENCODE_FILE && sink_type != NV_DS_SINK_ENCODE_STITCHED_FILE &&
-        sink_type != NV_DS_SINK_ENCODE_PROGRAM_4K_FILE && sink_type != NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE) {
+    const int sink_type = get_node_value<int>(sink_node, "type", 0);
+    if (sink_type != sink_schema::kEncodeFile && sink_type != sink_schema::kEncodeStitchedFile &&
+        sink_type != sink_schema::kEncodeProgram4KFile && sink_type != sink_schema::kEncodeProgramMobileFile) {
       continue;
     }
 
@@ -7895,9 +7882,9 @@ absl::Status Configurator::configure_encode_file_outputs(
     if (!is_valid_yaml_value_string(output_file) || output_file == kLegacyDefaultOutputName) {
       // Each route falls back to its own name. Handing them all the Program
       // master's would resolve two archives to one file.
-      output_file = sink_type == NV_DS_SINK_ENCODE_PROGRAM_4K_FILE ? "program_4k_output.mkv"
-          : sink_type == NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE     ? "program_mobile_output.mkv"
-          : sink_type == NV_DS_SINK_ENCODE_STITCHED_FILE           ? "stitched_output.mkv"
+      output_file = sink_type == sink_schema::kEncodeProgram4KFile ? "program_4k_output.mkv"
+          : sink_type == sink_schema::kEncodeProgramMobileFile     ? "program_mobile_output.mkv"
+          : sink_type == sink_schema::kEncodeStitchedFile           ? "stitched_output.mkv"
                                                                    : kDefaultOutputVideoName;
     }
 
@@ -7930,16 +7917,16 @@ absl::Status Configurator::configure_encode_file_outputs(
     // The mobile copy always carries its own resolved bitrate. Letting it fall
     // through to source-bits-per-pixel would hand a phone the camera's
     // acquisition rate, which is the thing this route exists to not do.
-    const bool mobile = sink_type == NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE;
+    const bool mobile = sink_type == sink_schema::kEncodeProgramMobileFile;
     archive_outputs.push_back(
         {sink_node,
          key,
          sink_id,
          codec,
          std::move(output_path),
-         mobile || (sink_type == NV_DS_SINK_ENCODE_FILE && canonical_bitrate_is_fixed) || native_bitrate_is_fixed,
-         sink_type == NV_DS_SINK_ENCODE_STITCHED_FILE,
-         sink_type == NV_DS_SINK_ENCODE_PROGRAM_4K_FILE,
+         mobile || (sink_type == sink_schema::kEncodeFile && canonical_bitrate_is_fixed) || native_bitrate_is_fixed,
+         sink_type == sink_schema::kEncodeStitchedFile,
+         sink_type == sink_schema::kEncodeProgram4KFile,
          mobile});
   }
 
@@ -8182,7 +8169,7 @@ absl::Status Configurator::configure_encode_file_outputs(
         output_existed,
         previous_size,
         previous_mtime_ms,
-        codec == 2 ? "hevc" : (codec == 1 ? "h264" : "unknown"),
+        codec == sink_schema::kCodecH265 ? "hevc" : (codec == sink_schema::kCodecH264 ? "h264" : "unknown"),
         normalized_output_path.c_str());
     std::fflush(stdout);
   }

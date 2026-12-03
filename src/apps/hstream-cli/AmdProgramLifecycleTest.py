@@ -36,6 +36,7 @@ def verify_clip(path, frames):
         ["ffmpeg", "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"],
         stdout=subprocess.DEVNULL, check=True, timeout=30,
     )
+    return video["codec_name"]
 
 
 def run_case(cli, game, start, directory, case):
@@ -46,13 +47,22 @@ def run_case(cli, game, start, directory, case):
     boundary = case in ("clip_boundary", "clip_settings_overlay")
     review_directory = None
     original_mask = None
+    sinks = "FAKE" if seek or review else "ENCODE_FILE"
+    archives = {}
+    if case == "archive_codecs":
+        sinks += ",ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE"
+        archives = {"program": (path, "hevc"), "program-4k": (directory / "4k.mp4", "hevc"),
+                    "program-mobile": (directory / "mobile.mp4", "h264")}
     args = [
         cli, "-g", game, "--enable-sources=URI-MULTIPLE",
-        "--enable-sinks=" + ("FAKE" if seek or review else "ENCODE_FILE"),
+        "--enable-sinks=" + sinks,
         "--start-time=" + start,
         "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
         "--options=video_out.output_video_path=" + str(path),
     ]
+    if archives:
+        args.extend(["-t=0.251", "--options=pipeline.sink6.output-file=" + str(archives["program-4k"][0]),
+                     "--options=pipeline.sink7.output-file=" + str(archives["program-mobile"][0])])
     if clip:
         # Start is the synchronized source time, including when supplied by the game.
         endpoint = Decimal(start) + (Decimal("0.251") if boundary else 86400)
@@ -167,7 +177,7 @@ def run_case(cli, game, start, directory, case):
         if review:
             expected = 130 if case == "review_sigint" else 143
         assert code == expected, (case, code, expected)
-        if not boundary and case not in ("queued_quit", "queued_end_seek", "limit_one", "clip_source_eos", "clip_queued_quit"):
+        if not archives and not boundary and case not in ("queued_quit", "queued_end_seek", "limit_one", "clip_source_eos", "clip_queued_quit"):
             assert acted, (case, "control request was never sent")
         if review:
             assert frames == 0 and review_directory and not review_directory.exists()
@@ -188,7 +198,21 @@ def run_case(cli, game, start, directory, case):
             assert frames > 0, (case, "no completed frames")
             if case == "limit_one":
                 assert frames == 1, (case, frames)
-            verify_clip(path, frames)
+            if archives:
+                announced = []
+                for line in log:
+                    if line.startswith("HSTREAM_OUTPUT type=archive "):
+                        fields, _, filename = line.rstrip("\n").partition(" path=")
+                        record = dict(word.split("=", 1) for word in fields.split()[1:])
+                        announced.append((record["kind"], Path(filename), record["codec"]))
+                expected = []
+                for kind, (filename, codec) in archives.items():
+                    observed = verify_clip(filename, frames)
+                    assert observed == codec, (kind, observed, codec)
+                    expected.append((kind, filename, observed))
+                assert sorted(announced) == sorted(expected), (announced, expected)
+            else:
+                verify_clip(path, frames)
         if case in ("queued_quit", "queued_end_seek", "clip_queued_quit", "clip_source_eos"):
             assert frames == 0, (case, "consumed a frame", frames)
         if seek:
@@ -220,6 +244,6 @@ if __name__ == "__main__":
         for case in sys.argv[2:] or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
-            "paused_sigint", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
+            "paused_sigint", "sigterm", "abort_then_stop", "paused_eof", "queued_quit", "archive_codecs",
         ]:
             run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
