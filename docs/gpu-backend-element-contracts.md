@@ -3,8 +3,9 @@
 As of December 2, 2026 the pinned batch layer, HIP surfaces and pools, shared
 mux and demux, VA imports, packed converters, saved-calibration stereo stitcher
 and fitted archive branch all have hardware coverage. The primary detector
-runs in isolation and misses the 32-frame accuracy gate. The tracker and
-complete shared Program pipeline are still pending. Sections 1–10 state the
+runs in isolation and misses the 32-frame accuracy gate. On December 3 the
+metadata-only tracker passed its interval and reset replay. The complete shared
+Program pipeline is still pending. Sections 1–10 state the
 required behaviour, including cases that remain open. The suites and milestone
 notes below identify what has actually run.
 [Milestone status](gpu-backend-parity-design.md#status-on-december-2-2026)
@@ -1266,9 +1267,11 @@ Milestone 6:
   band for unmatched boxes. The qualification fixture keeps the same input
   buffer through the detector and checks snapshots on skipped frames.
   [Inputs, protocol and results](panorama-detector-qualification.md)
-- The shared `hmtracker` still needs a fixture that carries a track through a
-  frame the detector skipped.
-- `hminfer` writes metadata in passthrough. The shared tracker and field-mask
+- The AMD `panorama_tracker_test` checks box geometry, confidence, the raw
+  snapshot, buffer identity and increasing IDs across a source reset. The
+  NVIDIA `nvdcf_panorama_test` runs the same skip and reset sequence against
+  the SDK's visual tracker. [Fixture and measured ID behavior](amd-gpu.md#tracking-and-shared-program-policy)
+- `hminfer` and `hmtracker` write metadata in passthrough. The field-mask
   shell must preserve this behaviour when ported. An in-place element that
   is not passthrough copies a shared input buffer: a deep copy of the batch
   metadata for every frame, and a parent reference on pooled input.
