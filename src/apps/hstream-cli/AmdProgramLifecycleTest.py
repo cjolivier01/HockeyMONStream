@@ -36,6 +36,7 @@ def verify_clip(path, frames):
         ["ffmpeg", "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"],
         stdout=subprocess.DEVNULL, check=True, timeout=30,
     )
+    return video
     return video["codec_name"]
 
 
@@ -147,7 +148,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
                 if case == "clip_drain_abort" and not acted and frame_times[-1] >= int(endpoint * 10**9):
                     acted = True
                     process.terminate()
-                if not acted and frames >= (1 if case in ("quit_one", "archive_controls") else 20):
+                if case != "clip_drain_abort" and not acted and frames >= (1 if case in ("quit_one", "archive_controls") else 20):
                     acted = True
                     if case == "archive_controls":
                         for command in ["@seek 0 1", "@reset-progress-rate 2", "@set-preview-active program 3",
@@ -238,7 +239,11 @@ def run_case(cli, game, start, directory, case, streaming=False):
                     expected.append((kind, filename, observed))
                 assert sorted(announced) == sorted(expected), (announced, expected)
             else:
-                verify_clip(path, frames)
+                video = verify_clip(path, frames)
+            if case == "archive_controls":
+                numerator, denominator = map(int, video["avg_frame_rate"].split("/"))
+                # The command sequence must leave the requested 0.6 s intact at this source rate.
+                assert 0.6 - 1e-6 <= float(video["duration"]) <= 0.6 + denominator / numerator + 1e-6, video
         if case in ("queued_quit", "queued_end_seek", "clip_queued_quit", "clip_source_eos"):
             assert frames == 0, (case, "consumed a frame", frames)
         if seek:
