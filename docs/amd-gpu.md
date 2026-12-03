@@ -656,9 +656,9 @@ an explicit tone-mapping stage is supplied.
 On the RX 9060 XT, 120 frames of an 8192×2356 Main10 hockey archive produced
 1,200 confirmed observations across 15 IDs, with strictly increasing timestamps.
 After model preparation, the measured loop took 1.1–1.7 seconds. This fixture
-uses explicit test tracker settings and does not yet run mask pruning, camera
-cropping, original-camera stitching, preview or output encoding. The composed
-Program metadata path is currently qualified by separate CPU tests.
+uses explicit tracker settings in an isolated detector/tracker graph. The
+saved stereo fixture exercises mask pruning, camera framing, cropping and
+archive encoding in a separate graph.
 
 ## MIGraphX and Mesa library isolation
 

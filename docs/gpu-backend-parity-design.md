@@ -16,7 +16,7 @@ the uncropped 10-bit panorama. The shared graph's CLI cutover is still open.
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The application still needs to supply the shared graph's structural configuration. |
 | 6 — Program elements | The saved stereo fixture connects `hmfieldmask`, `hmtracker`, `vpplaytracker` and `playcropper` using injected detections. The real detector, camera telemetry recording and replay, scoreboard inputs and overlay pixels have dedicated tests. | The shipped FP16 model misses the 99% gate in both inference modes. The real-model 4K Program reference, its camera trajectory and telemetry publication still need end-to-end qualification. |
-| 7, 8 — outputs and CLI cutover | A fitted HEVC branch preserves the full panorama on a sibling branch. GPU watermark and recorded-audio handoff have hardware coverage. | CLI routing, archive publication, package and installed-run checks, and full streaming Program performance on the 8 GiB card. The application-route decision remains open. |
+| 7, 8 — outputs and CLI cutover | A fitted HEVC branch preserves the full panorama on a sibling branch. GPU watermark and recorded-audio handoff have hardware coverage. | CLI routing, archive publication, package and installed-run checks, and full streaming Program performance on the 8 GiB card. Milestone 7 is proceeding with the existing first-party AMD application (route 2). |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Automatic calibration, streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
@@ -686,15 +686,16 @@ Feature logic moves out of `PipelineApp.cpp` into first-party libraries both
 applications call. It needs no decision. It costs more, and two graph builders
 can drift.
 
-**The plan does not need the answer until milestone 7.** Milestones 2 to 6
+**Milestone 7 is following route 2.** The owner has authorized the ten MIT
+files listed in the provenance audit. Extending that authorization to the
+tagged application layer is a separate decision. Milestones 2 to 6
 build the base library, the portable libraries and plugins, the AMD elements
 and the streaming graph, and test that graph in a harness that is not an
 application. Both routes keep the first-party source and sink owners, so both
 use all of it. What milestones 5 and 6 write to drive the graph, the source
 pump, the seek driver and the configuration of each element, is written as
 libraries, not as harness code, so that the application of either route calls
-it and no third implementation is qualified. If there is no answer when
-milestone 7 starts, the plan takes route 2.
+it and no third implementation is qualified.
 
 #### Route 1, if chosen
 
@@ -720,7 +721,7 @@ milestone 7 starts, the plan takes route 2.
   seam available on AMD and removing its refusal, with the NVIDIA budget and
   session comparison as the gate for every change to shared application code.
 
-#### Route 2, as planned without an answer
+#### Route 2, the current application plan
 
 **The AMD streaming application is today's AMD application with its frame loop
 replaced by a graph.** It is not a new program and not a port of
@@ -1410,7 +1411,7 @@ The legacy AMD CLI stays tested through cutover.
    sink, with the harness timing frames itself, since the progress records are
    the application's. That is an early reading of the frame-rate floor, not
    the gate, which stays at cutover.
-7. **The application, and outputs.** The route is decided here. Under route 2:
+7. **The application, and outputs.** Under route 2:
    the AMD application hosts the graph; the configurator split with its guard,
    the first-party reader and both first-party structural files; then
    archives, audio, publication including the telemetry database and
@@ -1581,8 +1582,8 @@ refusal is removed, and the shared application code is what runs it.
 ## Open questions for the owner
 
 The owner accepted the source provenance in question 2 and requested a
-redistributable model for question 3. The application-layer decision in
-question 1 applies to milestone 7.
+redistributable model for question 3. Milestone 7 uses route 2. Question
+1 is relevant if the owner wants to use route 1 instead.
 
 1. **One application or two?** That is: may the tagged files be replaced by,
    or rebuilt on, the Apache-2.0 files DeepStream 9.2 ships, and then compiled
