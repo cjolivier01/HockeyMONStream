@@ -23,6 +23,12 @@ namespace hm {
 
 namespace {
 
+// Each transform output already owns its storage. DEEP without COPY_MEMORY
+// skips metadata tied to the input allocation, including GstParentBufferMeta,
+// while letting GStreamer and the SDK copy the remaining metadata normally.
+constexpr auto kIndependentOutputMetadata =
+    static_cast<GstBufferCopyFlags>(GST_BUFFER_COPY_META | GST_BUFFER_COPY_DEEP);
+
 constexpr char kRuntimeOutputPoolDeferredPayload[] = "runtime-output-pool-deferred";
 
 } // namespace
@@ -1028,7 +1034,7 @@ void CustomAlgorithmBase::OutputThread(void) {
           continue;
         }
         // Copy meta and transform if required
-        if (!gst_buffer_copy_into(newGstOutBuf, packetInfo.inbuf, GST_BUFFER_COPY_META, 0, -1)) {
+        if (!gst_buffer_copy_into(newGstOutBuf, packetInfo.inbuf, kIndependentOutputMetadata, 0, -1)) {
           GST_DEBUG_OBJECT(m_element, "Buffer metadata copy failed \n");
         }
 
@@ -1140,7 +1146,7 @@ void CustomAlgorithmBase::OutputThread(void) {
 
         outBuffer = swGstOutBuf;
         GST_BUFFER_PTS(outBuffer) = GST_BUFFER_PTS(packetInfo.inbuf);
-        if (!gst_buffer_copy_into(swGstOutBuf, packetInfo.inbuf, GST_BUFFER_COPY_META, 0, -1)) {
+        if (!gst_buffer_copy_into(swGstOutBuf, packetInfo.inbuf, kIndependentOutputMetadata, 0, -1)) {
           GST_DEBUG_OBJECT(m_element, "Buffer metadata copy failed \n");
         }
         // Unref the input buffer
@@ -1217,9 +1223,9 @@ absl::Status CustomAlgorithmBase::InsertCustomFrame(PacketInfo* packetInfo) {
     GST_ERROR_OBJECT(m_element, "InsertCustomFrame failed error = %d, exiting...", result);
     return OutputBufferFailureStatus(result);
   }
-  // TODO: Copy meta and transform if required
-  if (!gst_buffer_copy_into(newGstOutBuf, packetInfo->inbuf, GST_BUFFER_COPY_META, 0, -1)) {
+  if (!gst_buffer_copy_into(newGstOutBuf, packetInfo->inbuf, kIndependentOutputMetadata, 0, -1)) {
     GST_DEBUG_OBJECT(m_element, "Buffer metadata copy failed\n");
+    gst_buffer_unref(newGstOutBuf);
     return absl::InternalError("Buffer metadata copy failed");
   }
 
@@ -1228,6 +1234,7 @@ absl::Status CustomAlgorithmBase::InsertCustomFrame(PacketInfo* packetInfo) {
   NvBufSurface* out_surf = getNvBufSurface(newGstOutBuf);
   if (!in_surf || !out_surf) {
     GST_DEBUG_OBJECT(m_element, "CustomLib: NvBufSurface not found in the buffer...exiting...\n");
+    gst_buffer_unref(newGstOutBuf);
     return absl::InternalError("CustomLib: NvBufSurface not found in the buffer");
   }
   // Enable below code to copy the frame, else it will insert GREEN frame

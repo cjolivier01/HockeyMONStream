@@ -371,15 +371,13 @@ Sharing and retention:
   suite shows all three on a pool of one, on both backends. The AMD pool
   counts the buffers it frees this way, and steady-state playback must show
   none.
-- A planned change, not today's behaviour: videoprep's metadata copy onto a new
-  output buffer carries a `GstParentBufferMeta` across
-  (`CustomAlgorithmBase.cpp:1030`, `:1142`, `:1219`), so a Program buffer pins
-  the stitched buffer it came from, and with pools of one the stitcher waits
-  on the sinks. No reader uses the inherited entry:
-  `SelectedPreviewStream.cpp:287` skips it and resolves through the one it
-  attaches itself. Stopping the copy changes buffer lifetime and backpressure
-  in an element NVIDIA ships. It is its own PR in milestone 6, under the
-  plugin gate with both NVIDIA memory profiles and a Jetson hardware run.
+- Videoprep copies frame and batch metadata onto independent hardware,
+  software and inserted outputs. GStreamer's metadata-only deep-copy flags
+  skip input memory owners without copying any pixel memory. An in-place
+  frame keeps its parent references. The shared `independent_output_test`
+  retains both the inserted and ordinary hardware outputs while it reacquires
+  the upstream pool's sole allocation. With an in-place output, the same
+  acquisition waits for the downstream reference.
 - A tap never holds a producer's only buffer. A tap holds up to two: one in
   its leaky queue and one in the element behind it. The graph builder sizes a
   tapped pool for its consumer plus two per tap, and where the profile fixes a
