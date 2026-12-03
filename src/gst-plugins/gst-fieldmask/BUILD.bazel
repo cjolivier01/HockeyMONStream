@@ -131,6 +131,7 @@ cc_test(
 
 cc_library(
     name = "saved_field_mask",
+    tags = ["amd-only"],
     srcs = ["SavedFieldMask.cpp"],
     hdrs = ["SavedFieldMask.h"],
     include_prefix = INCLUDE_PREFIX,

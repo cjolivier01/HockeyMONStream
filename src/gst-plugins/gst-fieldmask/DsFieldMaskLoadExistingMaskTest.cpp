@@ -257,6 +257,52 @@ int main() {
       return 29;
     }
   }
+  // Hold the Hugin artifact lock across a reauthorization of the exact same
+  // output geometry. The first mask read must observe the new owner under
+  // the transaction that reads its pixels, even if the old token was valid
+  // when the worker entered the library.
+  {
+    const fs::path config_path = tmpdir / "_hockeymon/config.yaml";
+    const auto config = YAML::LoadFile(config_path.string());
+    auto artifacts = hm::stitching::HuginProject::RecoverAndLock(tmpdir);
+    const auto owner = hm::stitching::current_live_stitched_output_owner_process();
+    if (!artifacts.ok() || !owner.ok())
+      return 30;
+    auto fresh_ctx = std::unique_ptr<DsFieldMaskCtx, decltype(&DsFieldMaskCtxDeinit)>(
+        DsFieldMaskCtxInit(&required_params), DsFieldMaskCtxDeinit);
+    std::promise<void> started;
+    auto read = std::async(std::launch::async, [&] {
+      started.set_value();
+      return DsFieldMaskProcessSavedFrame(frame_meta, fresh_ctx.get());
+    });
+    started.get_future().wait();
+    const bool blocked = read.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout;
+    {
+      auto locked = hm::stitching::GameConfigTransactionLock::Acquire(tmpdir);
+      if (!locked.ok())
+        std::abort();
+      auto next = YAML::Clone(config);
+      next["rink"]["stitched_output_pending_generation"] = initial_output_generation;
+      next["rink"]["stitched_output_pending_authorization_id"] = "replacement-authorization";
+      next["rink"]["stitched_output_pending_owner_process"] = *owner;
+      std::ofstream(config_path) << next << '\n';
+    }
+    artifacts->reset();
+    const auto superseded = read.get();
+    std::ofstream(config_path) << config << '\n';
+    if (!blocked || !absl::IsAborted(superseded)) {
+      std::cerr << "Playback accepted a mask read under a superseding authorization: " << superseded << '\n';
+      return 31;
+    }
+    setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", "superseded-calibration", 1);
+    auto stale = std::unique_ptr<DsFieldMaskCtx, decltype(&DsFieldMaskCtxDeinit)>(
+        DsFieldMaskCtxInit(&required_params), DsFieldMaskCtxDeinit);
+    unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
+    if (!absl::IsAborted(DsFieldMaskProcessSavedFrame(frame_meta, stale.get()))) {
+      std::cerr << "Playback accepted a mask from a superseded calibration\n";
+      return 32;
+    }
+  }
   // The runner's cancellation poll and UI ownership reads take this same lock.
   // Contention must retain the sampled frame until authority can be checked,
   // both before the first mask load and after its pixels have been cached.
@@ -398,7 +444,7 @@ int main() {
       DsFieldMaskCtxInit(&required_params), DsFieldMaskCtxDeinit);
   const auto saved_missing = DsFieldMaskProcessSavedFrame(frame_meta, missing_ctx.get());
   fs::rename(tmpdir / "saved-mask.png", mask_path);
-  if (!absl::IsFailedPrecondition(required_missing) || !absl::IsFailedPrecondition(saved_missing)) {
+  if (!absl::IsFailedPrecondition(required_missing) || !absl::IsNotFound(saved_missing)) {
     std::cerr << "Required mask must reject removal after loading\n";
     return 21;
   }

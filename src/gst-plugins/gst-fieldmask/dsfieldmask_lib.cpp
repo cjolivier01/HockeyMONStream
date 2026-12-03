@@ -312,13 +312,28 @@ absl::Status DsFieldMaskProcessSavedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* 
   // generation; an immutable analysis scan independently rechecks each sample.
   if (ctx->detection_u8_mask.empty() || id->generation() != ctx->loaded_output_generation ||
       id->authorization_id() != ctx->loaded_output_authorization_id || id->hugin_generation() != ctx->saved_hugin_generation) {
-    DsFieldMaskCtx next;
-    next.initParams = ctx->initParams;
-    next.calibration_invalidation_id = ctx->calibration_invalidation_id;
-    HM_RETURN_IF_ERROR(DsFieldMaskProcessFrame(nullptr, 0, frame, &next, false));
-    next.saved_hugin_generation = id->hugin_generation();
-    *ctx = std::move(next);
-    return absl::OkStatus();
+    const fs::path path(ctx->initParams.detection_mask_file);
+    if (path.filename() != "rink_mask_0.png" || path.parent_path().filename() != "_hockeymon")
+      return absl::InvalidArgumentError("Saved rink pruning requires the game-private rink_mask_0.png");
+    cv::Mat mask;
+    HM_ASSIGN_OR_RETURN(mask, hm::stitching::load_authorized_field_mask_for_loaded_generation(
+        path.parent_path().parent_path().string(), id->generation(), id->hugin_generation(),
+        ctx->calibration_invalidation_id, id->authorization_id()));
+    if (mask.empty() || mask.type() != CV_8UC1 || cv::countNonZero(mask) == 0)
+      return absl::FailedPreconditionError("Saved rink mask must contain ice pixels");
+    if (frame->source_frame_width != static_cast<guint>(mask.cols) ||
+        frame->source_frame_height != static_cast<guint>(mask.rows))
+      return absl::FailedPreconditionError("Saved rink-mask dimensions do not match the stitched frame");
+    cv::Rect field_box;
+    const auto centroid = hm::detection::compute_centroid(mask, field_box);
+    auto packed = hm::detection::convert_to_bit_mask(mask);
+    ctx->detection_mask_centroid = centroid;
+    ctx->field_box = field_box;
+    ctx->detection_bit_mask = std::move(packed);
+    ctx->detection_u8_mask = std::move(mask);
+    ctx->loaded_output_generation = id->generation();
+    ctx->loaded_output_authorization_id = id->authorization_id();
+    ctx->saved_hugin_generation = id->hugin_generation();
   }
   if (frame->source_frame_width != static_cast<guint>(ctx->detection_u8_mask.cols) ||
       frame->source_frame_height != static_cast<guint>(ctx->detection_u8_mask.rows) ||
