@@ -272,7 +272,11 @@ void CheckTwoSlotsInOneBuffer(cudaStream_t stream) {
     input.Pixels(&pixels, slot);
     auto* frame = nvds_acquire_frame_meta_from_pool(batch.get());
     Check(frame != nullptr, "two-slot frame allocation failed");
+#ifdef HSTREAM_USE_HIP
+    frame->source_id = frame->batch_id = 1 - slot;
+#else
     frame->source_id = frame->batch_id = slot;
+#endif
     frame->source_frame_width = input.width;
     frame->source_frame_height = input.height;
     nvds_add_frame_meta_to_batch(batch.get(), frame);
@@ -354,6 +358,13 @@ int main(int argc, char** argv) {
       rejected();
       entry = output.value->surfaceList[0];
       entry.dataPtr = static_cast<unsigned char*>(entry.dataPtr) + 1;
+      rejected();
+      entry = output.value->surfaceList[0];
+      std::vector<unsigned char> host(entry.dataSize);
+      entry.dataPtr = host.data();
+      rejected();
+      entry = output.value->surfaceList[0];
+      entry.dataSize = G_MAXUINT;
       rejected();
       entry = output.value->surfaceList[0];
       desc.gpuId = input.value->gpuId + 1;
