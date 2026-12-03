@@ -1,6 +1,7 @@
 #include "hstream/src/gst-plugins/gst-videoprep/playtracker/playtracker.h"
 #if defined(HSTREAM_USE_HIP)
 #include "hstream/src/libs/gpu/Runtime.h"
+#include "hstream/src/libs/gpu/vaapi/PackedHipSurface.h"
 #else
 #include <cuda_runtime.h>
 #endif
@@ -40,6 +41,53 @@
 namespace hm {
 namespace playtracker {
 namespace {
+
+#ifdef HSTREAM_USE_HIP
+absl::Status ValidateCameraBatch(const NvDsBatchMeta* batch, const NvBufSurface* surface, guint gpu_id, bool draw) {
+  if (!batch || !surface || !surface->surfaceList || surface->gpuId != gpu_id ||
+      dsbase::SdkEnumCode(surface->memType) != NVBUF_MEM_CUDA_DEVICE || !surface->numFilled ||
+      surface->numFilled > surface->batchSize || surface->numFilled != batch->num_frames_in_batch ||
+      (batch->max_frames_in_batch && surface->numFilled > batch->max_frames_in_batch))
+    return absl::InvalidArgumentError("Camera policy requires a filled batch on the configured HIP device");
+
+  // Single-panorama playback needs no allocation. Validate the entire list before
+  // advancing any camera or writing display pixels, also for multi-frame batches.
+  std::vector<bool> visited(surface->numFilled > 1 ? surface->numFilled : 0);
+  unsigned count = 0;
+  for (auto* node = batch->frame_meta_list; node; node = node->next) {
+    const auto* frame = static_cast<const NvDsFrameMeta*>(node->data);
+    if (++count > surface->numFilled || !frame || frame->base_meta.batch_meta != batch ||
+        frame->batch_id >= surface->numFilled || (!visited.empty() && visited[frame->batch_id]))
+      return absl::InvalidArgumentError("Missing, duplicate or foreign camera frame slot");
+    if (!visited.empty())
+      visited[frame->batch_id] = true;
+    const auto& entry = surface->surfaceList[frame->batch_id];
+    if (!entry.width || !entry.height || entry.width >= (1u << 24) || entry.height >= (1u << 24) ||
+        !frame->source_frame_width || !frame->source_frame_height)
+      return absl::InvalidArgumentError("Invalid camera frame dimensions");
+    if (draw) {
+      const auto packed = gpu::DescribePackedHipEntry(entry);
+      if (!packed.ok() || packed->format != gpu::PixelFormat::kRgba8 ||
+          !gpu::ValidateImage({entry.dataPtr, nullptr, entry.pitch, 0, packed->width, packed->height, packed->format}))
+        return absl::InvalidArgumentError("Camera drawing requires an aligned pitched RGBA surface");
+      hipPointerAttribute_t attrs{};
+      if (hipPointerGetAttributes(&attrs, entry.dataPtr) != hipSuccess || attrs.type != hipMemoryTypeDevice ||
+          attrs.device != static_cast<int>(gpu_id))
+        return absl::InvalidArgumentError("Camera drawing requires pixels on the configured HIP device");
+      hipDeviceptr_t base{};
+      size_t bytes = 0;
+      if (hipMemGetAddressRange(&base, &bytes, entry.dataPtr) != hipSuccess)
+        return absl::InvalidArgumentError("Cannot determine the bounds of camera drawing storage");
+      const auto offset = reinterpret_cast<uintptr_t>(entry.dataPtr) - reinterpret_cast<uintptr_t>(base);
+      if (offset > bytes || entry.dataSize > bytes - offset)
+        return absl::InvalidArgumentError("Camera pixel descriptor exceeds its HIP allocation");
+    }
+  }
+  if (count != surface->numFilled)
+    return absl::InvalidArgumentError("Missing camera frame metadata");
+  return absl::OkStatus();
+}
+#endif
 
 absl::Status rearm_camera_seek_state(GstBaseTransform* element, DsPlayTrackerCtx* context) {
   // The app retains this immutable handoff until the first post-seek output.
@@ -683,6 +731,9 @@ absl::Status PlayTrackerPriv::GenerateOutput(
   if (!pt_context_) {
     return absl::FailedPreconditionError("vpplaytracker context is not initialized");
   }
+#ifdef HSTREAM_USE_HIP
+  HM_RETURN_IF_ERROR(ValidateCameraBatch(batch_meta, in_surface, m_gpuId, show_));
+#endif
   videoprep::CudaStreamCompletionFence completion_fence(cuda_stream_);
   GstDsPlayTrackerFrame frame;
   // Building the cache forks fc-list, so acquire it once, and only when we draw.
@@ -691,8 +742,12 @@ absl::Status PlayTrackerPriv::GenerateOutput(
   }
   NvDsFrameMetaList* fl = batch_meta->frame_meta_list;
   while (fl) {
+    frame.frame_meta = static_cast<NvDsFrameMeta*>(fl->data);
+#ifdef HSTREAM_USE_HIP
+    frame.batch_index = frame.frame_meta->batch_id;
+#else
     assert(frame.batch_index < in_surface->numFilled);
-    frame.frame_meta = (NvDsFrameMeta*)fl->data;
+#endif
     frame.input_surf_params = &in_surface->surfaceList[frame.batch_index];
     TelemetrySample telemetry_sample;
     if (telemetry_csv_.failed())

@@ -7,12 +7,7 @@
 #include "hstream/src/libs/gpu/Image.h"
 
 namespace hm::gpu {
-// A single packed device entry on the AMD batch layer. Its owner determines
-// whether it is an exclusively owned output or an already filled input.
-inline absl::StatusOr<PackedRgb> DescribePackedHipSurface(const NvBufSurface& surface) {
-  if (surface.batchSize != 1 || !surface.surfaceList || dsbase::SdkEnumCode(surface.memType) != NVBUF_MEM_CUDA_DEVICE)
-    return absl::InvalidArgumentError("Expected one HIP device surface");
-  const auto& entry = surface.surfaceList[0];
+inline absl::StatusOr<PackedRgb> DescribePackedHipEntry(const NvBufSurfaceParams& entry) {
   const auto& planes = entry.planeParams;
   const uint64_t row_bytes = static_cast<uint64_t>(entry.width) * 4;
   const uint64_t extent = static_cast<uint64_t>(entry.pitch) * (entry.height - 1) + row_bytes;
@@ -35,5 +30,11 @@ inline absl::StatusOr<PackedRgb> DescribePackedHipSurface(const NvBufSurface& su
       return absl::InvalidArgumentError("Packed surface must be RGBA or packed RGB10A2");
   }
   return PackedRgb{entry.dataPtr, entry.pitch, static_cast<int>(entry.width), static_cast<int>(entry.height), format};
+}
+// The owner determines whether the entry is an exclusively owned output or an already filled input.
+inline absl::StatusOr<PackedRgb> DescribePackedHipSurface(const NvBufSurface& surface) {
+  if (surface.batchSize != 1 || !surface.surfaceList || dsbase::SdkEnumCode(surface.memType) != NVBUF_MEM_CUDA_DEVICE)
+    return absl::InvalidArgumentError("Expected one HIP device surface");
+  return DescribePackedHipEntry(surface.surfaceList[0]);
 }
 } // namespace hm::gpu
