@@ -13,7 +13,7 @@ As of December 2, the separate shared-graph harness runs the portable
 the fitted, watermarked VA archive branch. The new primary detector is opt-in.
 The December 3 comparison matched its input tensors to NVIDIA's on all 32
 pinned frames. MIGraphX FP16 box agreement still missed 99% on both AMD GPUs.
-The shared Program graph still needs tracking, cropping and application wiring.
+The shared Program graph still needs integrated tracking, cropping and application wiring.
 [Milestone status](gpu-backend-parity-design.md#status-on-december-2-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)
@@ -577,8 +577,39 @@ compact detection metadata, using HockeyMON's native Kalman filter without its
 Torch/CUDA wrapper. High-score observations can recover retained tracks;
 low-score observations maintain only previously observed tracks. Assignment
 memory, track counts, confirmation and retention are explicit caller settings.
-Only current measured boxes are published. Seeks require reset, and reset never
-reuses a track ID.
+The shipped Program runner calls `Update` on each measured frame. A measured
+miss removes the track from that frame's output while retaining its association
+state for the configured recovery period.
+
+The opt-in shared-graph `hmtracker` also accepts intentionally skipped
+inference frames. Its confirmed active tracks advance by a Kalman prediction
+on each skip. Tentative tracks survive a skip without gaining a confirmation
+hit. A track lost on a measured frame reappears only after association with a
+new detection. Detector confidence, original boxes and the pre-tracker snapshot
+stay distinct from the predicted tracker boxes. The tracker confidence on AMD
+uses the most recent detection score. Place the element before any tee whose
+sibling reads batch metadata. The element edits the same batch and never maps
+video memory.
+
+`make test-amd-tracking` includes the metadata replay and the moving-track
+Kalman regression. The matching NVIDIA hardware fixture runs the installed
+NvDCF performance profile with a textured surface. Both keep an active object
+through skipped inference and flush-stop, then discard its history on the
+application's pad-deleted/pad-added pair. AMD continues its ID counter across
+the seek (1 then 2 in the fixture). A panorama resize also retires the old
+pixel-space tracks. Repeated caps at the same dimensions preserve them.
+DeepStream 9.2 on both the RTX 5090 and Jetson reused 0 under this profile and
+reset mode 0. The shared-graph tracker remains separate from the shipped
+Program runner.
+
+```sh
+export HSTREAM_TEST_DEEPSTREAM_ROOT=/opt/nvidia/deepstream/deepstream
+export GST_PLUGIN_PATH_1_0="$HSTREAM_TEST_DEEPSTREAM_ROOT/lib/gst-plugins"
+export LD_LIBRARY_PATH="$HSTREAM_TEST_DEEPSTREAM_ROOT/lib:${LD_LIBRARY_PATH:-}"
+bazelisk test --config=opt --test_env=HSTREAM_TEST_DEEPSTREAM_ROOT \
+  --test_env=GST_PLUGIN_PATH_1_0 --test_env=LD_LIBRARY_PATH \
+  //src/gst-plugins/gst-hmtracker:nvdcf_panorama_test
+```
 
 `ProgramTracking.*` composes the shared rink filter, this tracker and the existing
 native camera policy. It requires an identity-validated mask in the same geometry

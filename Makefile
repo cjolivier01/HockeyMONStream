@@ -111,7 +111,7 @@ test-amd-inference:
 	$(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_output=errors //src/libs/gpu/migraphx:session_test //src/libs/detection:gpu_test //src/libs/detection:postprocess_test //src/libs/detection:hip_detector_failure_test
 
 test-amd-tracking:
-	$(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --test_output=errors //src/libs/tracking:native_tracker_test //src/libs/tracking:program_tracking_test //src/libs/detection:rink_detection_mask_test
+	$(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --test_output=errors //src/libs/tracking:native_tracker_test //src/libs/tracking:program_tracking_test //src/libs/detection:rink_detection_mask_test //src/gst-plugins/gst-hmtracker:panorama_tracker_test
 
 test-amd-driver-interop:
 	$(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_env=GST_PLUGIN_PATH_1_0 --test_output=errors //src/libs/gpu/migraphx:mesa_inference_first_test //src/libs/gpu/migraphx:mesa_graphics_first_test

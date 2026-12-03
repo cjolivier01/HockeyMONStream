@@ -44,9 +44,17 @@ class NativeTracker {
   absl::StatusOr<std::vector<Observation>> Update(
       uint64_t sequence,
       const std::vector<detection::Proposal>& detections);
+  // Advance the Kalman state across an intentional inference gap. A confirmed
+  // active track emits its prediction. Tentative tracks survive, without a
+  // confirmation hit, and tracks lost on a measured frame remain invisible.
+  absl::StatusOr<std::vector<Observation>> PredictSkipped(uint64_t sequence);
   void Reset();
 
  private:
+  absl::StatusOr<std::vector<Observation>> Advance(
+      uint64_t sequence,
+      const std::vector<detection::Proposal>& detections,
+      bool inferred);
   struct Impl;
   explicit NativeTracker(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;

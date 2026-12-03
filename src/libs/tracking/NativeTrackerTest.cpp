@@ -54,6 +54,33 @@ void Lifecycle() {
   frame = Step(*tracker, 101, {Box(11, .9f)});
   Check(frame.size() == 1 && frame.front().id > second_id, "reset cannot reuse an earlier track ID");
 }
+void SkippedInference() {
+  auto tracker = Tracker(Config());
+  Check(Step(*tracker, 0, {Box(20, .9f)}).empty(), "initial tentative track");
+  auto skip = [&](uint64_t sequence) {
+    auto result = tracker->PredictSkipped(sequence);
+    if (!result.ok())
+      throw std::runtime_error(result.status().ToString());
+    return *result;
+  };
+  Check(skip(1).empty() && skip(2).empty(), "skips do not count as confirmation hits");
+  const auto first = Step(*tracker, 3, {Box(23, .9f)});
+  Check(first.size() == 1 && first[0].id == 1, "tentative association survives skipped inference");
+  const auto observed = Step(*tracker, 4, {Box(25, .9f)});
+  Check(observed.size() == 1 && observed[0].id == 1, "establish motion before skips");
+  const auto a = skip(5), b = skip(6);
+  Check(
+      a.size() == 1 && b.size() == 1 && a[0].id == 1 && b[0].id == 1 && b[0].box.left > a[0].box.left &&
+          a[0].box.left != observed[0].box.left,
+      "successive skipped frames advance the Kalman position");
+  const auto continued = Step(*tracker, 7, {Box(30, .3f)});
+  Check(continued.size() == 1 && continued[0].id == 1, "low-confidence association maintains active prediction");
+  Check(Step(*tracker, 8, {}).empty() && skip(9).empty(), "a measured miss is never emitted as an active prediction");
+  Check(Step(*tracker, 10, {Box(32, .3f)}).empty(), "a skip cannot promote a lost track");
+  Check(!tracker->PredictSkipped(12).ok(), "skip respects frame continuity");
+  tracker->Reset();
+  Check(skip(0).empty(), "reset drops predictions");
+}
 void Association() {
   auto config = Config();
   config.confirmation_frames = 1;
@@ -116,6 +143,7 @@ void InvalidAndBounded() {
 int main() {
   try {
     Lifecycle();
+    SkippedInference();
     Association();
     GlobalAssignment();
     InvalidAndBounded();

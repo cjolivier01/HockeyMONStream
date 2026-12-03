@@ -187,6 +187,15 @@ void NativeTracker::Reset() {
 absl::StatusOr<std::vector<Observation>> NativeTracker::Update(
     uint64_t sequence,
     const std::vector<Proposal>& detections) {
+  return Advance(sequence, detections, true);
+}
+absl::StatusOr<std::vector<Observation>> NativeTracker::PredictSkipped(uint64_t sequence) {
+  return Advance(sequence, {}, false);
+}
+absl::StatusOr<std::vector<Observation>> NativeTracker::Advance(
+    uint64_t sequence,
+    const std::vector<Proposal>& detections,
+    bool inferred) {
   auto& impl = *impl_;
   const auto& config = impl.config;
   if (impl.retired)
@@ -208,6 +217,19 @@ absl::StatusOr<std::vector<Observation>> NativeTracker::Update(
               return sequence - t.last_sequence - 1 > config.keep_lost_frames;
             }),
         impl.tracks.end());
+    if (!inferred) {
+      std::vector<Observation> predicted;
+      for (auto& track : impl.tracks) {
+        impl.Predict(track, sequence);
+        if (track.last_sequence + 1 == sequence) {
+          track.last_sequence = sequence;
+          if (track.confirmed)
+            predicted.push_back({track.id, track.box});
+        }
+      }
+      impl.last_sequence = sequence;
+      return predicted;
+    }
     std::vector<size_t> confirmed, tentative, high, low;
     for (size_t t = 0; t < impl.tracks.size(); ++t) {
       impl.Predict(impl.tracks[t], sequence);

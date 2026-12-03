@@ -1,0 +1,42 @@
+load("//bazel:backend.bzl", "AMD_ONLY", "NVIDIA_ONLY")
+
+cc_library(
+    name = "hmtracker",
+    srcs = ["PanoramaTracker.cpp"],
+    tags = ["amd-only"],
+    hdrs = ["PanoramaTracker.h"],
+    include_prefix = "hstream/src/gst-plugins/gst-hmtracker",
+    target_compatible_with = AMD_ONLY,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/tracking:native_tracker",
+        "@com_google_absl//absl/cleanup",
+        "@gstreamer",
+    ],
+)
+
+TRACKER_FIXTURE_DEPS = [
+    "//src/libs/common:detection_snapshot_meta",
+    "//src/libs/detection:panorama_detection_meta",
+    "//src/libs/dsbase:deepstream",
+    "@com_google_absl//absl/cleanup",
+    "@gstreamer",
+]
+
+cc_test(
+    name = "panorama_tracker_test",
+    srcs = ["PanoramaTrackerTest.cpp"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":hmtracker"] + TRACKER_FIXTURE_DEPS,
+)
+
+cc_test(
+    name = "nvdcf_panorama_test",
+    srcs = ["PanoramaTrackerTest.cpp"],
+    local_defines = ["HM_TEST_NVDCF"],
+    tags = ["manual", "gpu", "nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = ["//src/libs/gpu:runtime"] + TRACKER_FIXTURE_DEPS,
+)
