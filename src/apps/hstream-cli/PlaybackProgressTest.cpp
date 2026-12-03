@@ -230,6 +230,13 @@ int main() {
     ok &=
         expect(tiny.speed_x > 0 && tiny.eta_ns == hm::kUnknownPlaybackTime, "unrepresentable ETA must remain unknown");
   }
+  constexpr uint64_t second = 1000000000ULL;
+  const auto clip = hm::ClipEndWatchdogSeconds(4 * second, 5 * second + 1, second + 1);
+  ok &= expect(clip.ok() && *clip == 4, "Fractional clip endpoint or equal explicit limit rejected");
+  ok &= expect(!hm::ClipEndWatchdogSeconds(4, 4, 0).ok(), "Empty absolute clip accepted");
+  ok &= expect(!hm::ClipEndWatchdogSeconds(5, 4, 0).ok(), "Clip before saved start accepted");
+  ok &= expect(!hm::ClipEndWatchdogSeconds(4, 6, 1).ok(), "Short explicit time limit accepted");
+  ok &= expect(!hm::ClipEndWatchdogSeconds(0, uint64_t(INT32_MAX) * second, 0).ok(), "Watchdog overflow accepted");
   ok &= test_timed_progress_requires_completed_output();
   ok &= test_timed_progress_instances_and_generations_are_independent();
   ok &= test_timed_progress_keeps_frame_count_fallback();

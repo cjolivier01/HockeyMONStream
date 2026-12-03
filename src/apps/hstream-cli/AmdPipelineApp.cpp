@@ -19,6 +19,7 @@
 
 #include "AmdPipelineOptions.h"
 #include "PlaybackProgress.h"
+#include "absl/cleanup/cleanup.h"
 #include "hstream/src/gst-plugins/gst-amd-program/AmdProgramGraph.h"
 #include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
@@ -167,6 +168,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           args.game,
           args.application.empty() ? root / "ds_hockey_app_config.yaml" : std::filesystem::path(args.application),
           args.options));
+  auto output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
+  const auto start = args.start.value_or(output_config.start_ns);
+  const auto limit = args.limit;
+  if (args.clip_end)
+    Take(hm::ClipEndWatchdogSeconds(start, *args.clip_end, limit.value_or(0)));
   {
     auto admission = Take(hm::game_operation::Mutation(launch.game));
     const auto current = Take(admission->Read());
@@ -223,9 +229,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
   if (interrupted.load(std::memory_order_relaxed) != 0)
     throw Failure(absl::CancelledError("Ice mask review cancelled"));
-  auto output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
-  const auto start = args.start.value_or(output_config.start_ns);
-  const auto limit = args.limit;
   std::optional<hm::BitratePerPixel> source_bitrate;
   // A stitched archive uses the slower camera clock.
   std::optional<std::pair<int, int>> source_frame_rate;
@@ -458,7 +461,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   auto first_audio_sample =
       audio ? gst_util_uint64_scale_round(first + audio_source_offset, audio->format().rate, GST_SECOND) : 0;
   uint64_t frames = 0, tracks = 0, completed_video = 0, previous_segments = 0, progress_generation = 0;
-  const uint64_t horizon = std::min(source->duration() - start, limit.value_or(source->duration() - start));
+  const uint64_t remaining_source = source->duration() - start;
+  const uint64_t horizon =
+      std::min(remaining_source, args.clip_end ? *args.clip_end - start : limit.value_or(remaining_source));
   uint64_t playback_position = 0;
   bool repositioned = false;
   uint64_t preview_generation = 0;
@@ -679,6 +684,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       Status(status);
     return !DrainRequested();
   };
+  const char* clip_reason = "interrupted";
+  auto report_clip_result = absl::MakeCleanup([&] {
+    if (args.clip_end)
+      g_print("HSTREAM_CLIP_RESULT reason=%s\n", clip_reason);
+  });
   // A quit command queued during model preparation must not consume a first frame.
   if (!service_control())
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
@@ -768,7 +778,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
              << " fraction=" << static_cast<double>(position) / horizon
              << " stage=0 instance=aggregate instances=1 generation=" << progress_generation;
     g_print("%s\n", progress.str().c_str());
-    if (limit && completed_video >= *limit)
+    if (args.clip_end && pair->time >= *args.clip_end) {
+      clip_reason = "end-boundary";
+      break;
+    }
+    if (!args.clip_end && limit && completed_video >= *limit)
       break;
     // No source, audio or output operation is waiting when a pause is
     // acknowledged. SIGSTOP can therefore never consume their stall budgets.
@@ -780,6 +794,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (!pair)
       break;
   }
+  if (!pair && !DrainRequested() && !AbortRequested())
+    clip_reason = "source-eos";
+  std::move(report_clip_result).Invoke();
   if (DrainRequested())
     g_print("HSTREAM_AMD_STOP status=draining frames=%" G_GUINT64_FORMAT "\n", frames);
   for (const auto& output : outputs) {

@@ -14,7 +14,7 @@ struct AmdPipelineOptions {
   std::string game, application;
   std::vector<std::string> options;
   std::set<std::string> sinks;
-  std::optional<uint64_t> start, limit;
+  std::optional<uint64_t> start, limit, clip_end;
   bool realtime;
   uintptr_t window;
   std::map<std::string, uintptr_t> preview_windows;

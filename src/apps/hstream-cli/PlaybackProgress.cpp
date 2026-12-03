@@ -5,6 +5,18 @@
 
 namespace hm {
 
+absl::StatusOr<int> ClipEndWatchdogSeconds(uint64_t start_ns, uint64_t end_ns, uint64_t time_limit_ns) {
+  if (end_ns <= start_ns)
+    return absl::InvalidArgumentError("--clip-end-time must be later than --start-time");
+  const uint64_t duration_ns = end_ns - start_ns;
+  const uint64_t watchdog_seconds = duration_ns / 1000000000ULL + 3;
+  if (watchdog_seconds > std::numeric_limits<int>::max())
+    return absl::InvalidArgumentError("--clip-end-time exceeds the supported timed-run duration");
+  if (time_limit_ns && time_limit_ns < duration_ns)
+    return absl::InvalidArgumentError("--time-limit ends before --clip-end-time");
+  return static_cast<int>(watchdog_seconds);
+}
+
 void ObservedPlaybackProgress::observe_pts(uint64_t pts_ns) {
   if (pts_ns == kUnknownPlaybackTime) {
     return;

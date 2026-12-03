@@ -30,6 +30,13 @@ VA runtime, the video readers and the selected output routes. If a dependency
 was repaired after the scanner blacklisted its plugin, an empty private
 registry lets the scanner inspect it again.
 
+AMD Program accepts `--clip-end-time` in seconds or `HH:MM:SS[.fraction]`.
+It resolves the absolute boundary against the explicit start or saved Playback
+start and includes the first completed frame whose timestamp reaches it.
+A bounded run reports `HSTREAM_CLIP_RESULT` with `end-boundary`, `source-eos`
+or `interrupted`. If both limits are present, `--time-limit` must cover the
+requested clip. Sources that end earlier drain the available audio and video.
+
 Desktop Stop sends the shared `q` finish command once native playback is ready,
 including with Render off. The AMD control parser accepts both `q` and `@quit`;
 portable control tests cover both commands while playing and paused. The AMD

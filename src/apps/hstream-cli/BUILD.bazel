@@ -220,7 +220,7 @@ cc_binary(
     visibility = ["//visibility:public"],
     deps = select({
         "//:use_hip": [
-            ":amd_pipeline_options", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
+            "@com_google_absl//absl/cleanup", ":amd_pipeline_options", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
             "//src/libs/program:hip_detector_config",
             "//src/libs/program:calibration", "//src/libs/program:preview_overlay_config",
             "//src/libs/program:archive_config", "//src/libs/publication", "//src/libs/common:user_config",
@@ -537,6 +537,7 @@ cc_test(
         "PlaybackProgressTest.cpp",
     ],
     copts = HSTREAM_CLI_COPTS,
+    deps = ["@com_google_absl//absl/status:statusor"],
 )
 
 cc_test(
