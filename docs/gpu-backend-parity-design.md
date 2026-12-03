@@ -712,32 +712,31 @@ What is shared, and what it costs:
   handles and callbacks. `WebPreviewTarget` names SDK elements and is fenced.
 - **Configuration.** `configurator.cpp` knows the layers and the
   canonical-to-native mapping, and its product is a resolved YAML document.
-  Making it the one producer for both backends means cutting eight ties:
+  The remaining native dependencies are:
   - enumerator values such as `NV_DS_SINK_ENCODE_FILE`, on 55 lines, and the
     enum types in its public header. They are numbers our YAML schema defines;
     a first-party header states them and an NVIDIA-only `static_assert` checks
     them against the SDK-derived ones;
   - a 300-line tail that works on `NvDsConfig`, which moves to an NVIDIA-only
     file;
-  - `interpolation_method_from_string` now comes from first-party
-    `program/ArchiveInterpolation`. `is_supported_video_converter_element_name`
-    still comes from a tagged header;
   - two `#if defined(IS_TEGRA)` blocks that pick the render sink, which would
     silently pick the other one if the defining header went away;
   - a query of CUDA for device memory, whose answer it writes into the
     document;
-  - an include of `ConfigureStitching.h`, from a fenced target, of which it
-    uses nothing that `ConfigureStitchingCore.h` does not declare;
   - its driver: dozens of ordered calls from `PipelineApp.cpp`. The driver
     becomes one shared function, or AMD writes a second one and drifts.
 
-  The file does more than produce a document. It saves private configuration,
-  claims archive paths and calibration, and writes a generated play-tracker
-  config. So the guard for that work compares, before and after, from
-  identical private game copies: the resolved document byte for byte, the
-  game's state tree afterwards, the generated files, the `HSTREAM_*` records,
-  and the outcome for inputs it rejects. Base against base must compare equal
-  first. It runs under both memory profiles and on Jetson. The AMD application
+  Converter-name validation and interpolation parsing now live in first-party
+  `program/VideoConverter` and `program/ArchiveInterpolation`. The configurator
+  uses the shared stitching declarations in `ConfigureStitchingCore.h`.
+  Its native runtime and graph driver still require the SDK.
+
+  The native configurator writes private state, claims archive paths and emits
+  the effective tracker and inference configuration. The [configuration
+  comparison](reference-run.md#native-configurator-comparison) runs the
+  production startup through configuration and checks these files, the
+  resolved YAML, ordered protocol records, and accepted and rejected outcomes
+  on desktop NVIDIA and Jetson under both memory profiles. The AMD application
   then reads the resolved document with a
   first-party reader. The `Program*Config` resolvers become that reader, and
   the rules they hold today, such as `runtime.amd.output` ranked against

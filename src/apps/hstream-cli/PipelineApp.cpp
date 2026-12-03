@@ -4388,7 +4388,34 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
       {
         auto cache_lock_cleanup = absl::MakeCleanup([] { hm::pipeline::ReleaseTensorRtModelCacheLocks(); });
         emit_ui_startup("stitching", "Discovering source chapters and validating saved stitching artifacts");
+#ifdef HSTREAM_CONFIGURATOR_GUARD
+        // Run the normal configuration, including its private game writes and failure
+        // records, then return its exact YAML before any graph or decoder is created.
+        const auto observed_contexts = app_contexts;
+        const auto status = configureInstances(stage_count, app_contexts);
+        const char* capture = std::getenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT");
+        if (!capture || !*capture)
+          return absl::InvalidArgumentError("Missing configurator guard output directory");
+        const fs::path directory(capture);
+        auto write = [&](const std::string& name, const std::string& value) {
+          std::ofstream output(directory / name, std::ios::binary);
+          output << value << '\n';
+          output.close();
+          return output.good();
+        };
+        const std::string stage = "stage-" + std::to_string(current_stage_);
+        for (size_t index = 0; index < observed_contexts.size(); ++index) {
+          if (!write(stage + "-" + std::to_string(index) + ".yaml",
+                     YAML::Dump(observed_contexts[index]->configurator().config())))
+            return absl::InternalError("Writing configurator guard YAML failed");
+        }
+        if (!write(stage + ".status", status.ToString()))
+          return absl::InternalError("Writing configurator guard status failed");
+        HM_RETURN_IF_ERROR(status);
+        break;
+#else
         HM_RETURN_IF_ERROR(configureInstances(stage_count, app_contexts));
+#endif
         if (!app_contexts.empty()) {
           CleanupStack stage_cleanup_stack;
           emit_ui_startup("pipeline", "Creating the GPU pipeline and loading plugins");
