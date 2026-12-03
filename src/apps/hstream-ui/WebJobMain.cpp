@@ -28,6 +28,7 @@
 #include "src/apps/hstream-ui/HighlightTracking.h"
 #include "src/apps/hstream-ui/HighlightWebPreview.h"
 #include "src/apps/hstream-ui/HighlightsEncodeSettings.h"
+#include "src/apps/hstream-ui/ProjectionCropDialog.h"
 #include "src/apps/hstream-ui/RuntimeOptions.h"
 #include "src/apps/hstream-ui/SourceCameraPlayer.h"
 #include "src/apps/hstream-ui/SourceCameraTrack.h"
@@ -1595,14 +1596,19 @@ QJsonObject execute(const Request& request, QJsonArray& artifacts) {
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc == 5 && std::string(argv[1]) == "--panorama-crop-preview") {
-    const auto estimate = hm::stitching::EstimatePanoramaCrop(argv[2], argv[3], argv[4]);
+  if ((argc == 5 || argc == 6) && std::string(argv[1]) == "--panorama-crop-preview") {
+    const auto estimate = readProjectionCropPreview(argv[2], argv[3], argv[4]);
     if (!estimate.ok()) {
       std::cerr << estimate.status() << '\n';
       return 1;
     }
     QJsonArray crop;
-    for (double edge : *estimate)
+    if (argc == 6 && !estimate->rink_mask.isNull()) {
+      QSaveFile mask(QString::fromLocal8Bit(argv[5]));
+      if (mask.open(QIODevice::WriteOnly) && estimate->rink_mask.save(&mask, "PNG"))
+        mask.commit();
+    }
+    for (double edge : estimate->crop)
       crop.append(edge);
     std::cout << QJsonDocument(crop).toJson(QJsonDocument::Compact).constData() << '\n';
     return 0;
