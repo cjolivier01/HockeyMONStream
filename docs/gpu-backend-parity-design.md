@@ -2,18 +2,20 @@
 
 ## Status on December 3, 2026
 
-The shipped ROCm CLI and desktop still run the saved-calibration AMD Program
-pipeline. In the shared graph, two VA camera inputs can now reach the same
-`hmstitcher` used by NVIDIA. The assembled graph has passed source, seek,
-stitch, saved rink mask and fitted archive tests. The application cutover is still ahead.
+The shipped ROCm CLI and desktop use the saved-calibration AMD Program
+pipeline. On the shared graph, two VA camera streams reach NVIDIA's
+`hmstitcher` source compiled for HIP. The saved-game fixture follows
+alternating detected and skipped frames through rink filtering, tracking,
+the Program camera and the cropper. A separate archive branch preserves
+the uncropped 10-bit panorama. The shared graph's CLI cutover is still open.
 [Shipped AMD capabilities](amd-gpu.md) · [Element contracts and suites](gpu-backend-element-contracts.md)
 
 | Milestones | Merged and exercised | Still open |
 | --- | --- | --- |
 | 1, 1b, 2 — runtime and batch layer | Private runtime discovery, build isolation, audited sources, the pinned metadata and batching libraries, HIP surfaces and pools. The ten admitted sample-derived files ship with their MIT notice. | Remaining conformance cases are tracked under the [element contracts](gpu-backend-element-contracts.md#carried-into-the-milestones). |
-| 3, 4 — plugins and GPU video edges | The shared videoprep element, algorithm factory, output worker and GPU pool run on HIP. The VA decoder imports NV12/P010. Packed conversion, resize, batching, demux and the VA HEVC handoff have hardware tests. | Several built-in algorithms still need their full element port. Mixed-camera colour policy and the native high-bit BGR10A2 stitched archive remain open. |
+| 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The application still needs to supply the shared graph's structural configuration. |
-| 6 — Program elements | The opt-in `hminfer` writes detector objects and interval snapshots. The saved stereo graph prunes objects through `hmfieldmask`. The AMD `hmtracker` has an interval and reset replay against a corresponding NVIDIA fixture. The cropper’s batch box reader and diagnostic resize build on both backends. | The pinned FP16 detector misses its accuracy gate in both modes. A complete Program run still needs to connect the detector, tracker, camera policy, telemetry and cropper. |
+| 6 — Program elements | The saved stereo fixture connects `hmfieldmask`, `hmtracker`, `vpplaytracker` and `playcropper` using injected detections. The real detector, camera telemetry recording and replay, scoreboard inputs and overlay pixels have dedicated tests. | The shipped FP16 model misses the 99% gate in both inference modes. The real-model 4K Program reference, its camera trajectory and telemetry publication still need end-to-end qualification. |
 | 7, 8 — outputs and CLI cutover | A fitted HEVC branch preserves the full panorama on a sibling branch. GPU watermark and recorded-audio handoff have hardware coverage. | CLI routing, archive publication, package and installed-run checks, and full streaming Program performance on the 8 GiB card. The application-route decision remains open. |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Automatic calibration, streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
@@ -46,6 +48,14 @@ timed 4K HEVC Main runs per revision, with stereo AAC-LC in every archive.
 [https://github.com/cjolivier01/HockeyMONStream/pull/534](https://github.com/cjolivier01/HockeyMONStream/pull/534) ·
 [https://github.com/cjolivier01/HockeyMONStream/pull/535](https://github.com/cjolivier01/HockeyMONStream/pull/535)
 
+The RTX 4090 ran the same pinned 4K Program export three times per revision.
+The baseline median was 57.101 fps, the high-bit archive change measured
+57.100 fps and the camera-policy change measured 57.096 fps. All three
+medians peaked at 8,316 MiB above idle. The forced low-memory runs for both
+changes produced 3840×2160 HEVC Main and 48 kHz stereo AAC-LC.
+[https://github.com/cjolivier01/HockeyMONStream/pull/540](https://github.com/cjolivier01/HockeyMONStream/pull/540) ·
+[https://github.com/cjolivier01/HockeyMONStream/pull/539](https://github.com/cjolivier01/HockeyMONStream/pull/539)
+
 The corrected resize produces byte-identical AMD and NVIDIA inputs on all 32
 pinned frames in full-frame and two-tile mode. Using the frozen NVIDIA engine's
 outputs, the AMD parser reproduced all 1,582 full-frame and 1,566 tiled boxes
@@ -54,6 +64,13 @@ within tolerance. With native MIGraphX inference, the RX 9060 XT reached
 98.47%. All four runs missed the 99% gate. Both full-frame runs also had
 unmatched boxes outside the confidence band.
 [https://github.com/cjolivier01/HockeyMONStream/pull/536](https://github.com/cjolivier01/HockeyMONStream/pull/536)
+
+A fresh TensorRT FP32 engine with TF32 disabled matched MIGraphX FP32 on both
+AMD devices. All 1,585 full-frame and 1,563 tiled boxes were within tolerance,
+with zero missing or extra. On the RX 9060 XT, median inference alone took
+152.7 ms per full frame in FP32 and 11.4 ms in FP16. The shipping precision
+and its 99% acceptance threshold are unchanged.
+[Detector qualification](panorama-detector-qualification.md#december-3-fp32-qualification)
 
 The appearance candidate matched the NVIDIA reference
 on team retrieval (117/128 on each) and identified 5/49 returning same-team
@@ -1105,8 +1122,9 @@ does not infer: the driver, 580.196.11, does not load the preprocessing
 kernel of DeepStream 9.2's inference library, so the detector does not start.
 NVIDIA runs of the pipeline, the reference run among them, are on `monster`,
 whose RTX 4090 selects the standard memory profile; `mini` and `meshy` have
-RTX 5090s. Until ripper's driver loads it, nothing here runs NVIDIA's
-low-memory profile end to end.
+RTX 5090s. The RTX 4090 also produces a 4K HEVC/AAC file when the
+low-memory profile is explicitly selected. The 8 GB NVIDIA card still
+needs an end-to-end run on a compatible driver.
 `rocky` has ROCm 10.2 and no NVIDIA SDK, which makes it the check that AMD
 targets build without one. `stubby` is the Jetson. Validation runs use a
 private copy of a game's calibration state, so an aborted run cannot leave a

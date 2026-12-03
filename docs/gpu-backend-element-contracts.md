@@ -1,13 +1,14 @@
 # Contracts for the AMD base library and elements
 
-As of December 3, 2026 the pinned batch layer, HIP surfaces and pools, shared
-mux and demux, VA imports, packed converters, saved-calibration stereo stitcher
-with its saved field mask, and the fitted archive branch have hardware coverage. The primary detector
-runs in isolation and misses the 32-frame accuracy gate. The
-metadata-only tracker passed its interval and reset replay. The complete shared
-Program pipeline is still pending. Sections 1–10 state the
-required behaviour, including cases that remain open. The suites and milestone
-notes below identify what has actually run.
+On December 3, 2026 the saved stereo fixture exercised VA decode, mux,
+stitching, saved rink filtering, tracking, camera framing and the Program
+crop on AMD. The fitted archive passed with 8-bit output and with native
+BGR10A2 converted to HEVC Main 10. The complete Program run with the live
+detector on the 8 GiB GPU still needs qualification. On the isolated
+32-frame detector corpus, strict FP32 met the numerical gate on both AMD
+devices. The shipping FP16 mode missed it. Sections 1–10 describe the
+required behaviour. The suite and milestone notes identify which cases
+have run.
 [Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026)
 
 Each contract is stated from what first-party code relies on today, not from
