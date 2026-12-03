@@ -16,7 +16,11 @@ Native MIGraphX FP16 missed the 99% box gate on both AMD GPUs. With explicit
 FP32 and TF32 disabled on the NVIDIA reference, both AMD GPUs passed.
 Three recorded 4K graph runs on the RX 9060 XT measured a median 21.133 fps.
 Their 3,596 camera rectangles per run matched the direct AMD policy using
-the production fixed-edge setting. The shipped CLI uses its own Program loop.
+the production fixed-edge setting. The default CLI uses its own Program loop.
+The separate `hstream-cli-streaming` executable can publish one finite
+saved-game HEVC/AAC archive through the shared graph. It has passed managed
+publication and cancellation on the RX 9060 XT.
+[Streaming archive command and limitations](#opt-in-streaming-program-archive-cli)
 [Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)
