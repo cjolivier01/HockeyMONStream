@@ -1,11 +1,11 @@
 # One pipeline for NVIDIA and AMD
 
-## Status on December 2, 2026
+## Status on December 3, 2026
 
 The shipped ROCm CLI and desktop still run the saved-calibration AMD Program
 pipeline. In the shared graph, two VA camera inputs can now reach the same
 `hmstitcher` used by NVIDIA. The assembled graph has passed source, seek,
-stitch and fitted archive tests. The application cutover is still ahead.
+stitch, saved rink mask and fitted archive tests. The application cutover is still ahead.
 [Shipped AMD capabilities](amd-gpu.md) · [Element contracts and suites](gpu-backend-element-contracts.md)
 
 | Milestones | Merged and exercised | Still open |
@@ -13,7 +13,7 @@ stitch and fitted archive tests. The application cutover is still ahead.
 | 1, 1b, 2 — runtime and batch layer | Private runtime discovery, build isolation, audited sources, the pinned metadata and batching libraries, HIP surfaces and pools. The ten admitted sample-derived files ship with their MIT notice. | Remaining conformance cases are tracked under the [element contracts](gpu-backend-element-contracts.md#carried-into-the-milestones). |
 | 3, 4 — plugins and GPU video edges | The shared videoprep element, algorithm factory, output worker and GPU pool run on HIP. The VA decoder imports NV12/P010. Packed conversion, resize, batching, demux and the VA HEVC handoff have hardware tests. | Several built-in algorithms still need their full element port. Mixed-camera colour policy and the native high-bit BGR10A2 stitched archive remain open. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The application still needs to supply the shared graph's structural configuration. |
-| 6 — Program elements | The opt-in `hminfer` writes raw detector objects and interval snapshots. The play cropper's batch box reader and diagnostic resize build on both backends. | The pinned FP16 detector misses its accuracy gate in both modes. The shared field-mask, tracker, camera policy, telemetry and complete cropper still need an integrated Program run. |
+| 6 — Program elements | The opt-in `hminfer` writes detector objects and interval snapshots. The saved stereo graph prunes objects through `hmfieldmask`. The AMD `hmtracker` has an interval and reset replay against a corresponding NVIDIA fixture. The cropper’s batch box reader and diagnostic resize build on both backends. | The pinned FP16 detector misses its accuracy gate in both modes. A complete Program run still needs to connect the detector, tracker, camera policy, telemetry and cropper. |
 | 7, 8 — outputs and CLI cutover | A fitted HEVC branch preserves the full panorama on a sibling branch. GPU watermark and recorded-audio handoff have hardware coverage. | CLI routing, archive publication, package and installed-run checks, and full streaming Program performance on the 8 GiB card. The application-route decision remains open. |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Automatic calibration, streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
@@ -39,10 +39,23 @@ same RTX 4090 workload (−0.096%). Median peak VRAM above idle was 8,316 and
 8,242 MiB, respectively. All six timed archives contained 4K HEVC Main and
 stereo AAC-LC. [https://github.com/cjolivier01/HockeyMONStream/pull/531](https://github.com/cjolivier01/HockeyMONStream/pull/531)
 
-On the 32 pinned single-camera hockey frames, 97.84% of matched full-frame detections and
-96.34% of matched two-tile detections met both the confidence and IoU limits.
-The gate requires 99%, and both modes also had unmatched boxes outside the
-allowed confidence band. The appearance candidate matched the NVIDIA reference
+The saved rink mask measured 57.070 fps on the RTX 4090 against a 57.076 fps
+baseline. The tracker measured 57.115 fps against the same baseline. All
+three revisions peaked at 8,316 MiB above idle. Each comparison used three
+timed 4K HEVC Main runs per revision, with stereo AAC-LC in every archive.
+[https://github.com/cjolivier01/HockeyMONStream/pull/534](https://github.com/cjolivier01/HockeyMONStream/pull/534) ·
+[https://github.com/cjolivier01/HockeyMONStream/pull/535](https://github.com/cjolivier01/HockeyMONStream/pull/535)
+
+The corrected resize produces byte-identical AMD and NVIDIA inputs on all 32
+pinned frames in full-frame and two-tile mode. Using the frozen NVIDIA engine's
+outputs, the AMD parser reproduced all 1,582 full-frame and 1,566 tiled boxes
+within tolerance. With native MIGraphX inference, the RX 9060 XT reached
+97.65% and 97.56% in the two modes. The Radeon 780M reached 97.97% and
+98.47%. All four runs missed the 99% gate. Both full-frame runs also had
+unmatched boxes outside the confidence band.
+[https://github.com/cjolivier01/HockeyMONStream/pull/536](https://github.com/cjolivier01/HockeyMONStream/pull/536)
+
+The appearance candidate matched the NVIDIA reference
 on team retrieval (117/128 on each) and identified 5/49 returning same-team
 players, compared with 7/49 for the reference. [Detector comparison](panorama-detector-qualification.md) ·
 [Appearance results](appearance-backend-qualification.md) ·
@@ -240,7 +253,7 @@ and [Open questions](#open-questions-for-the-owner).
 
 ## Where we are
 
-The counts below describe the original design baseline. The [December status](#status-on-december-2-2026) records subsequent merges.
+The counts below describe the original design baseline. The [December status](#status-on-december-3-2026) records subsequent merges.
 
 Measured on master at `cd0633469` against DeepStream 9.2. Lines are `wc -l`
 over C, C++ and CUDA sources and headers, tests excluded.
@@ -1301,7 +1314,7 @@ Configuration that asks for one on AMD is refused by name.
 ## Milestones
 
 The following entries define the scope and acceptance criteria of each milestone.
-The [December status](#status-on-december-2-2026) records delivered subsets.
+The [December status](#status-on-december-3-2026) records delivered subsets.
 The legacy AMD CLI stays tested through cutover.
 
 1. **Runtime discovery.** The CLI and the desktop select the private VA

@@ -8,13 +8,14 @@ MIGraphX batch for the two crops. An AMD desktop can submit a batch Program
 job to an eligible NVIDIA worker. AMD compute-side Program jobs and the
 hardware WebRTC archive branch still need qualification.
 
-As of December 2, the separate shared-graph harness runs the portable
-`hmstitcher` through mixed-camera input and flushing seeks. It also exercises
-the fitted, watermarked VA archive branch. The new primary detector is opt-in.
-The December 3 comparison matched its input tensors to NVIDIA's on all 32
-pinned frames. MIGraphX FP16 box agreement still missed 99% on both AMD GPUs.
-The shared Program graph still needs integrated tracking, cropping and application wiring.
-[Milestone status](gpu-backend-parity-design.md#status-on-december-2-2026) ·
+On December 3, the shared stereo graph ran the portable `hmstitcher` and
+`hmfieldmask` on mixed-camera recordings through flushing seeks and a fitted
+VA archive. The opt-in `hminfer` and `hmtracker` also passed their individual
+metadata and skipped-frame tests. The shared Program graph still needs to
+connect the detector, tracker, camera policy and cropper in the application.
+The detector input matched NVIDIA on all 32 pinned frames. The native
+MIGraphX FP16 box comparison missed the 99% gate on both AMD GPUs.
+[Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)
 
