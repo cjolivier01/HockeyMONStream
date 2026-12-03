@@ -52,6 +52,11 @@ int main(int argc, char** argv) {
           !contains(bazelrc, "build:jetson --linkopt=-l:libsystemd.so.0"),
       "desktop package linkers must omit unused transitive libraries and Jetson must not inject libsystemd into every ELF");
   ok &= expect(
+      contains(bazelrc, "build:deb_ubuntu24 --nostart_end_lib") &&
+          contains(bazelrc, "build:deb_ubuntu26 --nostart_end_lib"),
+      "desktop package configs turn off the toolchain's default link flags, which select gold on Ubuntu 24.04, so "
+      "both must pass --nostart_end_lib to keep --start-lib groups away from GNU ld");
+  ok &= expect(
       contains(dockerfile, "cuda-compiler-13-2") && !contains(dockerfile, "cuda-compiler-12") &&
           contains(dockerfile, "\"libnvinfer-headers-dev=${trt_version}\"") &&
           contains(dockerfile, "\"libnvinfer10=${trt_version}\"") && !contains(dockerfile, "Pin-Priority"),

@@ -93,7 +93,17 @@ build:blackwell --@rules_cuda//cuda:archs=sm_86;sm_89;sm_120;compute_75
 # dependency metadata reflects the actual ELF imports.  Restore the remaining
 # default-link-flags behavior explicitly, including the optimized-link
 # section garbage collection package builds normally receive.
+#
+# In the Ubuntu 24.04 builder those default flags also hold -fuse-ld=gold,
+# which is not restored: Bazel detects gold there, selects it, and can then
+# pass a static library's objects as a --start-lib/--end-lib group instead of
+# the archive.  With the default flags off GCC runs GNU ld, which stops at
+# "unrecognized option '--start-lib'".  --nostart_end_lib makes Bazel pass
+# archives, which GNU ld accepts.  In the Ubuntu 26.04 builder Bazel detects
+# no gold and uses no groups, so there the option changes nothing; it is set
+# so a builder that gains gold cannot fail this way.
 build:deb_ubuntu24 --features=-default_link_flags
+build:deb_ubuntu24 --nostart_end_lib
 build:deb_ubuntu24 --linkopt=-Wl,-z,relro,-z,now
 build:deb_ubuntu24 --linkopt=-B/usr/bin
 build:deb_ubuntu24 --linkopt=-pass-exit-codes
@@ -101,6 +111,7 @@ build:deb_ubuntu24 --linkopt=-Wl,--gc-sections
 build:deb_ubuntu24 --repo_env=CUDA_PATH=/usr/local/cuda-13.2
 build:deb_ubuntu24 --@rules_cuda//cuda:archs=sm_86;sm_89;sm_120;compute_75
 build:deb_ubuntu26 --features=-default_link_flags
+build:deb_ubuntu26 --nostart_end_lib
 build:deb_ubuntu26 --linkopt=-Wl,-z,relro,-z,now
 build:deb_ubuntu26 --linkopt=-B/usr/bin
 build:deb_ubuntu26 --linkopt=-pass-exit-codes
