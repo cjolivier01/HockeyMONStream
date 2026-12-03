@@ -1490,8 +1490,8 @@ refusal is removed, and the shared application code is what runs it.
 - **MIGraphX and Mesa.** On ROCm 6.4.1 the GPU module's LLVM collides with
   Mesa's; the private core fixes it and milestone 1 selects it. MIGraphX 2.19
   built without MLIR exports no LLVM symbols and passes the interop tests
-  unpatched. The interop test only creates the target; it should compile a
-  model.
+  unpatched. Both startup orders now compile and run a model, draw with a
+  GLES shader on the same device and check the inference and pixel results.
 - **The import facility is qualified on two drivers.** A driver that cannot
   keep an import across uses runs `per-use` and pays a device-wide wait per
   frame. A driver not yet seen runs the import suite before it is trusted.
