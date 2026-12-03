@@ -44,7 +44,9 @@ struct State {
     std::vector<NvDsObjectMeta*> objects;
     std::vector<NvDsObjectMeta*> children;
     std::vector<hm::detection::Proposal> boxes;
-    for (auto* node = frame->obj_meta_list; node; node = node->next) {
+    // nvds_add_obj_meta_to_frame prepends. Read the surviving detections in
+    // publication order so track creation and assignment ties match Update.
+    for (auto* node = g_list_last(frame->obj_meta_list); node; node = node->prev) {
       auto* obj = static_cast<NvDsObjectMeta*>(node->data);
       if (!obj)
         return absl::InvalidArgumentError("Missing object metadata");
@@ -147,12 +149,12 @@ void hm_tracker_class_init(HmTrackerClass* klass) {
       "sink",
       GST_PAD_SINK,
       GST_PAD_ALWAYS,
-      GST_STATIC_CAPS("video/x-raw(memory:NVMM), format=(string){RGBA, RGB10A2_LE}"));
+      GST_STATIC_CAPS("video/x-raw(memory:NVMM), format=(string){RGBA, RGB10A2_LE, BGR10A2_LE}"));
   static GstStaticPadTemplate src = GST_STATIC_PAD_TEMPLATE(
       "src",
       GST_PAD_SRC,
       GST_PAD_ALWAYS,
-      GST_STATIC_CAPS("video/x-raw(memory:NVMM), format=(string){RGBA, RGB10A2_LE}"));
+      GST_STATIC_CAPS("video/x-raw(memory:NVMM), format=(string){RGBA, RGB10A2_LE, BGR10A2_LE}"));
   gst_element_class_add_static_pad_template(element, &sink);
   gst_element_class_add_static_pad_template(element, &src);
   auto* transform = GST_BASE_TRANSFORM_CLASS(klass);
@@ -174,8 +176,11 @@ void hm_tracker_class_init(HmTrackerClass* klass) {
         !gst_caps_features_contains(gst_caps_get_features(input, 0), "memory:NVMM") ||
         !gst_video_info_from_caps(&info, input) || info.interlace_mode != GST_VIDEO_INTERLACE_MODE_PROGRESSIVE ||
         (GST_VIDEO_INFO_FORMAT(&info) != GST_VIDEO_FORMAT_RGBA &&
-         GST_VIDEO_INFO_FORMAT(&info) != GST_VIDEO_FORMAT_RGB10A2_LE))
+         GST_VIDEO_INFO_FORMAT(&info) != GST_VIDEO_FORMAT_RGB10A2_LE &&
+         GST_VIDEO_INFO_FORMAT(&info) != GST_VIDEO_FORMAT_BGR10A2_LE))
       return FALSE;
+    if (state->info.finfo && (state->info.width != info.width || state->info.height != info.height))
+      state->Reset();
     state->info = info;
     return TRUE;
   };

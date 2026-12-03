@@ -18,6 +18,7 @@
 #include <cuda_runtime_api.h>
 #include <nvbufsurface.h>
 #else
+#include <gst/base/gstbasetransform.h>
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
 #endif
 
@@ -68,6 +69,30 @@ GstBuffer* NewBuffer() {
 #endif
 }
 
+NvDsFrameMeta* AddFrame(GstBuffer* buffer, unsigned number, int width, int height) {
+  auto* batch = nvds_create_batch_meta(1);
+  auto* source = nvds_acquire_frame_meta_from_pool(batch);
+  source->batch_id = source->pad_index = 0;
+  // nvtracker addresses its stream events by mux pad index. The physical
+  // source ID used in the detector snapshot can be different.
+  source->source_id = 7;
+  source->frame_num = number;
+  source->buf_pts = GST_BUFFER_PTS(buffer);
+  source->num_surfaces_per_frame = 1;
+  source->pipeline_width = source->source_frame_width = width;
+  source->pipeline_height = source->source_frame_height = height;
+  nvds_add_frame_meta_to_batch(batch, source);
+  auto* meta =
+      gst_buffer_add_nvds_meta(buffer, batch, nullptr, nvds_batch_meta_copy_func, nvds_batch_meta_release_func);
+  g_assert_nonnull(meta);
+  meta->meta_type = NVDS_BATCH_GST_META;
+  return source;
+}
+
+#ifndef HM_TEST_NVDCF
+constexpr hm::tracking::TrackerConfig kConfig{.1f, .6f, .7f, .8f, .5f, .7f, true, 2, 2, 16, 4096};
+#endif
+
 GstElement* Tracker() {
 #ifdef HM_TEST_NVDCF
   auto* tracker = gst_element_factory_make("nvtracker", nullptr);
@@ -91,15 +116,76 @@ GstElement* Tracker() {
       nullptr);
   return tracker;
 #else
-  hm::tracking::TrackerConfig config{.1f, .6f, .7f, .8f, .5f, .7f, true, 2, 2, 16, 4096};
-  auto tracker = hm::program::CreatePanoramaTracker(config, kComponent);
+  auto tracker = hm::program::CreatePanoramaTracker(kConfig, kComponent);
   if (!tracker.ok())
     g_error("%s", tracker.status().ToString().c_str());
   return *tracker;
 #endif
 }
 
-void Run() {
+#ifndef HM_TEST_NVDCF
+void CompareProposalReplay() {
+  using hm::detection::Proposal;
+  auto native = hm::tracking::NativeTracker::Create(kConfig);
+  g_assert_true(native.ok());
+  auto* element = GST_BASE_TRANSFORM(Tracker());
+  auto release = absl::MakeCleanup([&] { gst_object_unref(element); });
+  auto* transform = GST_BASE_TRANSFORM_GET_CLASS(element);
+  g_assert_true(transform->start(element));
+  auto* caps = gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA,width=320,height=192,framerate=30/1");
+  g_assert_true(transform->set_caps(element, caps, caps));
+  auto release_caps = absl::MakeCleanup([&] { gst_caps_unref(caps); });
+  const std::vector<std::string> labels{"skater"};
+  for (unsigned number = 0; number < 4; ++number) {
+    auto* buffer = NewBuffer();
+    auto release_buffer = absl::MakeCleanup([&] { gst_buffer_unref(buffer); });
+    // A repeated negotiation at the same dimensions preserves association.
+    g_assert_true(transform->set_caps(element, caps, caps));
+    auto* frame = AddFrame(buffer, number, kWidth, kHeight);
+    const bool inferred = number != 2;
+    std::vector<Proposal> boxes;
+    if (inferred) {
+      const float left = 30 + 2 * number, right = 170 - 3 * number;
+      boxes = {
+          {left, 20, left + 20, 60, .9f, 0, 4}, {90, 20, 110, 60, .9f, 0, 18}, {right, 20, right + 20, 60, .9f, 0, 21}};
+      if (number == 3)
+        std::reverse(boxes.begin(), boxes.end());
+    }
+    g_assert_true(
+        hm::detection::AddPanoramaDetections(frame->base_meta.batch_meta, kComponent, labels, boxes, inferred).ok());
+    if (inferred) {
+      // A field-mask removal between inference and association must preserve
+      // the relative tensor order of the two surviving same-class detections.
+      boxes.erase(boxes.begin() + 1);
+      auto* node = frame->obj_meta_list;
+      while (node && static_cast<NvDsObjectMeta*>(node->data)->rect_params.left != 90)
+        node = node->next;
+      g_assert_nonnull(node);
+      nvds_remove_obj_meta_from_frame(frame, static_cast<NvDsObjectMeta*>(node->data));
+    }
+    const auto expected = inferred ? (*native)->Update(number, boxes) : (*native)->PredictSkipped(number);
+    g_assert_true(expected.ok());
+    g_assert_cmpint(transform->transform_ip(element, buffer), ==, GST_FLOW_OK);
+    g_assert_cmpuint(frame->num_obj_meta, ==, expected->size());
+    if (number)
+      g_assert_cmpuint(expected->size(), ==, 2);
+    for (const auto& track : *expected) {
+      auto* node = frame->obj_meta_list;
+      while (node && static_cast<NvDsObjectMeta*>(node->data)->object_id != track.id)
+        node = node->next;
+      g_assert_nonnull(node);
+      const auto* obj = static_cast<NvDsObjectMeta*>(node->data);
+      const auto& box = obj->tracker_bbox_info.org_bbox_coords;
+      g_assert_cmpfloat(box.left, ==, track.box.left);
+      g_assert_cmpfloat(box.top, ==, track.box.top);
+      g_assert_cmpfloat(box.width, ==, track.box.right - track.box.left);
+      g_assert_cmpfloat(box.height, ==, track.box.bottom - track.box.top);
+    }
+  }
+}
+#endif
+
+void Run(const char* format) {
   auto* graph = gst_pipeline_new(nullptr);
   auto* input = gst_element_factory_make("appsrc", nullptr);
   auto* output = gst_element_factory_make("appsink", nullptr);
@@ -125,31 +211,24 @@ void Run() {
   gst_object_unref(sinkpad);
   gst_bin_add_many(GST_BIN(graph), input, tracker, output, nullptr);
   g_assert_true(gst_element_link_many(input, tracker, output, nullptr));
-  auto* caps = gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA,width=320,height=192,framerate=30/1");
-  g_object_set(input, "format", GST_FORMAT_TIME, "caps", caps, nullptr);
-  gst_caps_unref(caps);
+  int width = kWidth, height = kHeight;
+  auto set_caps = [&] {
+    auto* caps = gst_caps_from_string("video/x-raw(memory:NVMM),framerate=30/1");
+    gst_caps_set_simple(
+        caps, "format", G_TYPE_STRING, format, "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, nullptr);
+    gst_app_src_set_caps(GST_APP_SRC(input), caps);
+    gst_caps_unref(caps);
+  };
+  set_caps();
+  g_object_set(input, "format", GST_FORMAT_TIME, nullptr);
   g_object_set(output, "sync", FALSE, "async", FALSE, "enable-last-sample", FALSE, nullptr);
   g_assert_cmpint(gst_element_set_state(graph, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
   unsigned ordinal = 0;
   auto frame = [&](unsigned number, bool inferred, bool detection, bool require_track, float left = kLeft) -> uint64_t {
     auto* buffer = NewBuffer();
     GST_BUFFER_PTS(buffer) = gst_util_uint64_scale(ordinal++, GST_SECOND, 30);
-    auto* batch = nvds_create_batch_meta(1);
-    auto* source = nvds_acquire_frame_meta_from_pool(batch);
-    source->batch_id = source->pad_index = 0;
-    // nvtracker addresses its stream events by mux pad index. The physical
-    // source ID used in the detector snapshot can be different.
-    source->source_id = 7;
-    source->frame_num = number;
-    source->buf_pts = GST_BUFFER_PTS(buffer);
-    source->num_surfaces_per_frame = 1;
-    source->pipeline_width = source->source_frame_width = kWidth;
-    source->pipeline_height = source->source_frame_height = kHeight;
-    nvds_add_frame_meta_to_batch(batch, source);
-    auto* meta =
-        gst_buffer_add_nvds_meta(buffer, batch, nullptr, nvds_batch_meta_copy_func, nvds_batch_meta_release_func);
-    g_assert_nonnull(meta);
-    meta->meta_type = NVDS_BATCH_GST_META;
+    auto* source = AddFrame(buffer, number, width, height);
+    auto* batch = source->base_meta.batch_meta;
     const std::vector<std::string> labels{"skater"};
     std::vector<hm::detection::Proposal> boxes;
     if (detection)
@@ -230,7 +309,7 @@ void Run() {
 #ifndef HM_TEST_NVDCF
     g_assert_cmpfloat(obj->tracker_confidence, ==, .9f);
     g_assert_cmpfloat(obj->rect_params.left, ==, left);
-    g_assert_cmpfloat(obj->rect_params.width, ==, std::min(kBoxWidth, kWidth - left));
+    g_assert_cmpfloat(obj->rect_params.width, ==, std::min(kBoxWidth, width - left));
     g_assert_cmpfloat(tracked.left, ==, left);
     g_assert_cmpfloat(tracked.top, ==, kTop);
     g_assert_cmpfloat(tracked.width, ==, kBoxWidth);
@@ -277,6 +356,13 @@ void Run() {
   g_assert_cmpuint(frame(0, true, true, false, kWidth - 10), ==, UNTRACKED_OBJECT_ID);
   g_assert_cmpuint(frame(1, true, true, true, kWidth - 10), ==, 3);
   g_assert_cmpuint(frame(2, false, false, true, kWidth - 10), ==, 3);
+  // The next skipped frame cannot project a track from the old pixel space.
+  width *= 2;
+  height *= 2;
+  set_caps();
+  g_assert_cmpuint(frame(3, false, false, false), ==, UNTRACKED_OBJECT_ID);
+  g_assert_cmpuint(frame(4, true, true, false), ==, UNTRACKED_OBJECT_ID);
+  g_assert_cmpuint(frame(5, true, true, true), ==, 4);
 #endif
   g_print("First tracked identity %" G_GUINT64_FORMAT ", after seek %" G_GUINT64_FORMAT "\n", initial, restarted);
 }
@@ -284,5 +370,10 @@ void Run() {
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
-  Run();
+#ifndef HM_TEST_NVDCF
+  CompareProposalReplay();
+  Run("BGR10A2_LE");
+  Run("RGB10A2_LE");
+#endif
+  Run("RGBA");
 }

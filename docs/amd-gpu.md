@@ -595,9 +595,11 @@ Kalman regression. The matching NVIDIA hardware fixture runs the installed
 NvDCF performance profile with a textured surface. Both keep an active object
 through skipped inference and flush-stop, then discard its history on the
 application's pad-deleted/pad-added pair. AMD continues its ID counter across
-the seek (1 then 2 in the fixture). DeepStream 9.2 on both the RTX 5090 and
-Jetson reused 0 under this profile and reset mode 0. The shared-graph tracker remains separate
-from the shipped Program runner.
+the seek (1 then 2 in the fixture). A panorama resize also retires the old
+pixel-space tracks. Repeated caps at the same dimensions preserve them.
+DeepStream 9.2 on both the RTX 5090 and Jetson reused 0 under this profile and
+reset mode 0. The shared-graph tracker remains separate from the shipped
+Program runner.
 
 ```sh
 export HSTREAM_TEST_DEEPSTREAM_ROOT=/opt/nvidia/deepstream/deepstream
