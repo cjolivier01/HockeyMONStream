@@ -426,11 +426,19 @@ absl::Status CameraDecoder::OpenFile(const std::filesystem::path& path, GstClock
     return impl_->Retire(
         absl::InvalidArgumentError("Scoreboard reader requires a regular local file and finite seek time"));
   const auto deadline = impl_->Deadline();
+  const auto cancelled = [this] { return impl_->cancelled.load(std::memory_order_relaxed); };
+  const auto now = [] { return CameraClock::now(); };
+#ifdef IS_TEGRA
+  media::Mp4SeekPoint seek{static_cast<int64_t>(start)};
   const auto track = media::ReadMp4VideoTrack(
       path,
       impl_->config.operation_timeout,
-      [this] { return impl_->cancelled.load(std::memory_order_relaxed); },
-      [] { return CameraClock::now(); });
+      cancelled,
+      now,
+      impl_->config.backend == CameraDecodeBackend::kNvidia && start ? &seek : nullptr);
+#else
+  const auto track = media::ReadMp4VideoTrack(path, impl_->config.operation_timeout, cancelled, now);
+#endif
   if (!track.ok())
     return impl_->Retire(track.status());
   impl_->time_base_n = track->time_base_n;
@@ -481,8 +489,15 @@ absl::Status CameraDecoder::OpenFile(const std::filesystem::path& path, GstClock
   // seek, and avoids racing a short file's demux task against its own preroll.
   impl_->previous = GST_CLOCK_TIME_NONE;
   impl_->requested_start = start;
-  status = relative_start ? impl_->Seek(impl_->stream_origin + relative_start, deadline)
-                          : impl_->State(GST_STATE_PLAYING, deadline);
+  bool needs_seek = relative_start != 0;
+#ifdef IS_TEGRA
+  // Jetson can return stale HEVC pixels or stall if a flushing seek restarts
+  // this freshly prerolled decoder at the same first sync sample. Read()
+  // already discards whole presentation intervals preceding requested_start.
+  needs_seek = needs_seek && !seek.starts_at_first_keyframe;
+#endif
+  status = needs_seek ? impl_->Seek(impl_->stream_origin + relative_start, deadline)
+                      : impl_->State(GST_STATE_PLAYING, deadline);
   if (status.ok())
     impl_->opened = true;
   return status;

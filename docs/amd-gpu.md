@@ -8,15 +8,14 @@ MIGraphX batch for the two crops. An AMD desktop can submit a batch Program
 job to an eligible NVIDIA worker. AMD compute-side Program jobs and the
 hardware WebRTC archive branch still need qualification.
 
-On December 3, the shared stereo graph ran the portable `hmstitcher` and
-`hmfieldmask` on mixed-camera recordings through flushing seeks and a fitted
-VA archive. The opt-in `hminfer` and `hmtracker` also passed their individual
-metadata and skipped-frame tests. The shared Program graph still needs to
-connect the detector, tracker, camera policy and cropper in the application.
-The detector input matched NVIDIA on all 32 pinned frames. The native
-MIGraphX FP16 box comparison missed the 99% gate on both AMD GPUs. With the
-separately selected FP32 configuration and an RTX 5090 reference built with
-TF32 disabled, both AMD GPUs passed in full-frame and tiled mode.
+The shared graph runs mixed-camera input through stitching, rink filtering,
+tracking, camera policy and the Program crop. It exercises flushing seeks
+and the fitted, watermarked VA archive branch. The opt-in primary detector
+matched the NVIDIA input tensors on all 32 pinned frames. Its native MIGraphX
+FP16 box comparison missed the 99% gate on both AMD GPUs. With explicit FP32
+and an RTX 5090 reference built with TF32 disabled, both AMD GPUs passed in
+full-frame and tiled modes. The application still needs to connect these
+elements. The shipped AMD CLI uses its separate Program runner.
 [Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)
@@ -147,31 +146,28 @@ accept `--expect-interop-unavailable` to explicitly check unchanged output. CUDA
 HIP graphics interop support, archived replay-mask ownership and full browser
 overlay qualification remain outstanding.
 
-The scoreboard overlay's two alpha kernels, `ScoreboardCuda.cu`, compile for
-both backends too. NVIDIA's `scoreboard` library is their only caller. On AMD
-they are built and tested and nothing calls them yet: the AMD Program path
-composites the saved scoreboard in `ProgramGpu`. `scoreboard_alpha_kernel_test`
-holds each kernel to exact pixels on either backend, and to leaving alone the
-bytes that follow each row. `scoreboard_cuda_alpha_test` stays NVIDIA-only: it
-runs the kernels with the `jetson-utils` overlay that follows them there.
+The shared play cropper runs the same scoreboard perspective warp, alpha
+kernels and pitched GPU overlay on CUDA and HIP. `scoreboard_warp_cuda_test`
+checks the composed RGBA pixels against OpenCV at three scales, every flip
+and three screen positions. `scoreboard_alpha_kernel_test` checks exact
+pixels and the padding beyond each row.
 
 The glyph kernel, `cudaDrawText.cu`, also compiles for both backends. Its
 existing threshold, clipping, RGBA replacement and caller-owned stream remain
 unchanged. `draw_text_kernel_test` checks exact pixels, all four clipping edges,
 threshold equality, fractional thresholds, untouched allocation guards and
-immutable glyph input on either backend. The NVIDIA `draw` and `draw_display`
-libraries remain its only production callers: their other dependencies are
-still NVIDIA-only. This does not add AMD diagnostic text or preview routes.
+immutable glyph input on either backend. The shared cropper also links the GPU drawing library for its
+tracking diagnostics.
 
 The stitcher's high-bit kernels, `cudaHighBitStitch.cu`, and the play
 cropper's surface adapter, `cudaPlayCropper.cu`, compile for both backends as
 well. The kernels unpack packed RGB10A2 to the half-float canvas and turn the
 canvas into 8-bit and 10-bit output, with rotation, shadow lift and exposure.
 The adapter has no kernel of its own: it hands a packed surface of the batch
-layer to the Program kernel. NVIDIA's `hmstitcher` and `playcropper` are their
-only callers. On AMD they are built and tested and nothing calls them yet: the
-AMD Program path converts with `gpu/ConvertImage` and renders with
-`ProgramGpu` itself. `high_bit_stitch_kernel_test` and
+layer to the Program kernel. The shared graph uses these kernels in
+`hmstitcher` and `playcropper` on both backends. The shipped AMD runner
+continues to use `gpu/ConvertImage` and `ProgramGpu` directly.
+`high_bit_stitch_kernel_test` and
 `play_cropper_kernel_test` run the sources of NVIDIA's two tests on either
 backend.
 
@@ -182,7 +178,7 @@ the existing NPP call on CUDA. `cropper_prep_test` checks the sample positions
 of HIP and desktop NPP 13.2, and Jetson NPP 13.1's earlier positioning. It
 checks all four channels and untouched pixels outside the destination rectangle
 and in row padding. The older three-step crop/warp helpers have no active caller
-and remain CUDA-only. The full play cropper still requires NVIDIA.
+and remain CUDA-only.
 
 `src/libs/gpu/ColorConvert.*` converts between 4:2:0 and packed RGB on both
 backends: NV12 and P010 to RGBA and RGB10A2, and back. The matrix and range
@@ -628,6 +624,17 @@ the native tracker to confirm a player, and checks both camera boxes on
 inferred and skipped frames. The same test seeks in both directions and
 reads a rendered arena-border pixel from the odd-width panorama before
 the fitted HEVC branch. The policy retains the stitched GPU surface.
+
+A one-buffer `playcropper` follows the camera policy in the saved graph.
+The test checks the independently allocated 224×128 Program output, the
+applied crop transform, the scoreboard inset from the far camera and every
+buffer and frame timestamp across seeks. Its archive branch still receives
+the panoramic frame. The cropper also supports an independent scoreboard
+camera. On AMD it decodes with VA on the render node of the configured HIP
+device. `scoreboard_camera_test` checks live RTSP hide/show and frame-exact
+recorded overlays at four camera/game rate pairs, with offsets and seeks.
+The player-overlay fixture checks the mandatory watermark, transformed
+joint and player label, completion fence and unmodified stitched input.
 
 The camera's recording writer, tuning, seek checkpoint and replay tests
 also run on both backends. They cover replaying the recorded camera

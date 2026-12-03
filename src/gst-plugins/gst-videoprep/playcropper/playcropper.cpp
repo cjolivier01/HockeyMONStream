@@ -1,11 +1,15 @@
 #include "hstream/src/gst-plugins/gst-videoprep/playcropper/playcropper.h"
 #include <assert.h>
+#ifndef HSTREAM_USE_HIP
 #include <cuda.h>
 #include <cuda_runtime.h>
+#include <npp.h>
+#else
+#include "hstream/src/libs/gpu/vaapi/PackedHipSurface.h"
+#endif
 #include <gst/base/gstbasetransform.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
-#include <npp.h>
 #include <opencv4/opencv2/core/types.hpp>
 #include <string.h>
 #include <unistd.h>
@@ -44,7 +48,7 @@
 #include "nvdsmeta.h"
 #include "yaml-cpp/yaml.h"
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include "cudaEGL.h"
@@ -641,6 +645,16 @@ absl::Status PlayCropperPriv::GenerateOutput(
 
   scoreboard_camera_images_.clear(); // Previous GenerateOutput completed its GPU fence.
 
+#ifdef HSTREAM_USE_HIP
+  if (out_surface && out_surface != in_surface)
+    out_surface->numFilled = 0;
+  if (!in_surface || !out_surface || in_surface == out_surface || !batch_meta || !in_surface->surfaceList ||
+      !out_surface->surfaceList ||
+      in_surface->gpuId != static_cast<unsigned>(m_gpuId) || out_surface->gpuId != in_surface->gpuId ||
+      dsbase::SdkEnumCode(in_surface->memType) != NVBUF_MEM_CUDA_DEVICE ||
+      dsbase::SdkEnumCode(out_surface->memType) != NVBUF_MEM_CUDA_DEVICE)
+    return absl::InvalidArgumentError("Program crop requires HIP device input and output on the configured GPU");
+#endif
   // Setup and initialization
   if (!in_surface->numFilled) {
     return absl::CancelledError("No surfaces were filled");
@@ -651,6 +665,45 @@ absl::Status PlayCropperPriv::GenerateOutput(
   if (in_surface->numFilled > out_surface->batchSize) {
     return absl::FailedPreconditionError("Playcropper output surface capacity is smaller than the filled input batch");
   }
+#ifdef HSTREAM_USE_HIP
+  // Inspect every filled slot before clearing or drawing into an output. The
+  // Program worker negotiates RGBA8; the high-bit stitched archive branches upstream.
+  const auto overlaps = [](const NvBufSurfaceParams& a, const NvBufSurfaceParams& b) {
+    const auto first = reinterpret_cast<uintptr_t>(a.dataPtr), second = reinterpret_cast<uintptr_t>(b.dataPtr);
+    return first <= second ? second - first < a.dataSize : first - second < b.dataSize;
+  };
+  if (batch_meta->num_frames_in_batch != in_surface->numFilled ||
+      (batch_meta->max_frames_in_batch && in_surface->numFilled > batch_meta->max_frames_in_batch))
+    return absl::InvalidArgumentError("Program crop frame count disagrees with filled device slots");
+  std::vector<bool> visited(in_surface->numFilled > 1 ? in_surface->numFilled : 0);
+  auto* frame_node = batch_meta->frame_meta_list;
+  for (unsigned i = 0; i < in_surface->numFilled; ++i) {
+    auto* frame = frame_node ? static_cast<NvDsFrameMeta*>(frame_node->data) : nullptr;
+    if (!frame || frame->base_meta.batch_meta != batch_meta || frame->batch_id >= in_surface->numFilled ||
+        !frame->source_frame_width || !frame->source_frame_height || (!visited.empty() && visited[frame->batch_id]))
+      return absl::InvalidArgumentError("Missing, duplicate or foreign Program frame slot");
+    if (!visited.empty())
+      visited[frame->batch_id] = true;
+    frame_node = frame_node->next;
+    const auto& source = in_surface->surfaceList[i];
+    const auto input = gpu::DescribePackedHipEntry(source);
+    const auto& dest = out_surface->surfaceList[i];
+    const auto output = gpu::DescribePackedHipEntry(dest);
+    if (!input.ok() || !output.ok() || input->format != gpu::PixelFormat::kRgba8 ||
+        output->format != gpu::PixelFormat::kRgba8 || reinterpret_cast<uintptr_t>(input->data) % 4 ||
+        reinterpret_cast<uintptr_t>(output->data) % 4 || input->pitch % 4 || output->pitch % 4 ||
+        uint64_t(dest.pitch) * dest.height > dest.planeParams.psize[0])
+      return absl::InvalidArgumentError("Program crop requires aligned, pitched RGBA device images");
+    HM_RETURN_IF_ERROR(gpu::ValidatePackedHipStorage(source, in_surface->gpuId));
+    HM_RETURN_IF_ERROR(gpu::ValidatePackedHipStorage(dest, in_surface->gpuId));
+    for (unsigned j = 0; j < in_surface->numFilled; ++j) {
+      if (overlaps(dest, in_surface->surfaceList[j]) || (j < i && overlaps(dest, out_surface->surfaceList[j])))
+        return absl::InvalidArgumentError("Program crop output must have independent device storage");
+    }
+  }
+  if (frame_node)
+    return absl::InvalidArgumentError("Program crop frame count disagrees with filled device slots");
+#endif
   assert(cuda_stream_);
 
   // NppStreamContext nppStreamContext;
@@ -660,7 +713,7 @@ absl::Status PlayCropperPriv::GenerateOutput(
   // nppStreamContext.nCudaDeviceId = m_gpuId;
 
   HM_RETURN_IF_ERROR(hm::to_status(cudaSetDevice(m_gpuId)));
-#ifndef __aarch64__
+#if !defined(__aarch64__) || defined(HSTREAM_USE_HIP)
   CudaStreamCompletionFence completion_fence(cuda_stream_);
 #endif
 
@@ -672,21 +725,25 @@ absl::Status PlayCropperPriv::GenerateOutput(
 
   out_surface->numFilled = 0;
 
-  size_t nr_surfaces_to_process = in_surface->numFilled;
-  assert(nr_surfaces_to_process <= m_buffer_pool_config.max_buffers);
+  const size_t nr_surfaces_to_process = in_surface->numFilled;
 
   NvDsFrameMetaList* frame_meta_list = batch_meta->frame_meta_list;
 
   std::unique_ptr<surface::Surface> display_surface;
 
   // Process each surface in the batch
-  for (size_t batch_nr = 0; batch_nr < nr_surfaces_to_process; ++batch_nr, frame_meta_list = frame_meta_list->next) {
+  for (size_t i = 0; i < nr_surfaces_to_process; ++i, frame_meta_list = frame_meta_list->next) {
     assert(frame_meta_list);
     NvDsFrameMeta* frame_meta = (NvDsFrameMeta*)frame_meta_list->data;
+#ifdef HSTREAM_USE_HIP
+    const auto batch_nr = frame_meta->batch_id;
+#else
+    const auto batch_nr = i;
+#endif
     HM_RETURN_IF_ERROR(ApplyScoreboardOutputEpoch(frame_meta));
 
     // Get input and output surfaces
-#ifdef __aarch64__
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
     hm::surface::EglSurfaceMapper incoming_elg_surface_mapper(in_surface, batch_nr, /*read_only=*/true);
     HM_RETURN_IF_ERROR(hm::to_status(incoming_elg_surface_mapper.status()));
     hm::surface::Surface incoming_surface = incoming_elg_surface_mapper.get_surface();
@@ -718,7 +775,7 @@ absl::Status PlayCropperPriv::GenerateOutput(
         frame_meta->source_frame_height,
         output_width,
         output_height,
-        tracking_boxes[batch_nr]);
+        tracking_boxes[i]);
     HM_RETURN_IF_ERROR(tracking_box.status());
     const BBox& tbox = *tracking_box;
     const FloatValue scale_w = FloatValue(input_width) / frame_meta->source_frame_width;
@@ -925,13 +982,13 @@ absl::Status PlayCropperPriv::GenerateOutput(
           transform.crop_box,
           output_rect);
     }
-#ifdef __aarch64__
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
     HM_RETURN_IF_ERROR(hm::to_status(completion_fence.Synchronize()));
 #endif
     ++frame_count_;
   }
 
-#ifndef __aarch64__
+#if !defined(__aarch64__) || defined(HSTREAM_USE_HIP)
   HM_RETURN_IF_ERROR(hm::to_status(completion_fence.Synchronize()));
 #endif
 
@@ -1168,6 +1225,15 @@ absl::Status PlayCropperPriv::RenderDisplayMeta(
     display_dest_params_.width = display_surface_->width();
     display_dest_params_.height = display_surface_->height();
     display_dest_params_.pitch = display_surface_->pitch();
+#ifdef HSTREAM_USE_HIP
+    const auto size = uint64_t(display_dest_params_.pitch) * display_dest_params_.height;
+    if (size > UINT32_MAX) {
+      display_surface_.reset();
+      return absl::OutOfRangeError("Play tracking display surface exceeds descriptor capacity");
+    }
+    display_dest_params_.dataSize = size;
+    display_dest_params_.layout = NVBUF_LAYOUT_PITCH;
+#endif
     display_dest_params_.colorFormat = surface->colorFormat;
     display_dest_params_.dataPtr = display_surface_->data();
   }

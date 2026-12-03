@@ -1260,6 +1260,14 @@ device allocation and reuse across seeks. Its measurement ends at the stitcher.
 
 Milestone 6:
 
+- The saved AMD stereo graph drives `hmfieldmask → hmtracker → vpplaytracker
+  → playcropper` across forward and backward seeks. Each Program frame
+  retains the camera timestamp, carries its applied transform and owns a
+  separate RGBA8 allocation. The pre-crop panorama still feeds the archive.
+  `scoreboard_camera_test`, `scoreboard_warp_cuda_test` and
+  `playcropper_player_overlay_test` exercise the same algorithms on both
+  backends, including live and recorded independent scoreboard video.
+
 - The full-frame and two-tile FP16 comparison uses 32 pinned hockey frames.
   On the RX 9060 XT and Radeon 780M, both modes missed the design's 99%
   matched-box tolerance. Only the full-frame runs had unmatched boxes outside
