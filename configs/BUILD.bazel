@@ -1,4 +1,5 @@
 exports_files([
+    "amd_streaming_archive.yaml",
     "baseline.yaml",
     "play_tracker_config.yaml",
     "config_infer_yolov8_hockey.yaml",

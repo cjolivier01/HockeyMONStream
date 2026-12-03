@@ -18,11 +18,20 @@ struct VaBridgeAudio {
 // audio playlist have opened on their owner thread.
 class VaProgramBridge {
  public:
+  // Delivered on the output owner thread after the encoder branch accepts both
+  // the picture and its recorded audio. pts uses the upstream generation clock.
+  using FrameCompleted = std::function<void(uint64_t sequence, GstClockTime pts, GstClockTime duration)>;
   static absl::StatusOr<std::unique_ptr<VaProgramBridge>> Create(
       GstElement* handoff,
       const VaProgramSinkConfig& sink,
       gpu::RgbResizeFilter filter,
       std::optional<VaBridgeAudio> audio);
+  static absl::StatusOr<std::unique_ptr<VaProgramBridge>> Create(
+      GstElement* handoff,
+      const VaProgramSinkConfig& sink,
+      gpu::RgbResizeFilter filter,
+      std::optional<VaBridgeAudio> audio,
+      FrameCompleted completed);
   static absl::StatusOr<std::unique_ptr<VaProgramBridge>> Create(
       GstElement* handoff,
       const VaProgramSinkConfig& sink,
@@ -68,7 +77,8 @@ class VaProgramBridge {
       const VaProgramSinkConfig& sink,
       gpu::RgbResizeFilter filter,
       std::optional<VaBridgeAudio> audio,
-      std::optional<std::pair<int, int>> panorama);
+      std::optional<std::pair<int, int>> panorama,
+      FrameCompleted completed = {});
   struct Impl;
   explicit VaProgramBridge(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;

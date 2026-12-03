@@ -19,6 +19,9 @@
 
 #include "AmdPipelineOptions.h"
 #include "PlaybackProgress.h"
+#ifdef HSTREAM_STREAMING_PROGRAM
+#include "hstream/src/libs/program/StreamingProgramArchive.h"
+#endif
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/gst-plugins/gst-amd-program/AmdProgramGraph.h"
 #include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
@@ -149,16 +152,29 @@ hm::gpu::VaVideoReaderConfig Reader(
     const std::filesystem::path& render_node) {
   const auto metadata =
       Take(hm::media::ReadMp4VideoTrack(launch.chapters[camera].at(0), launch.amd.operation_timeout_ns, {}));
-  return {
+  hm::gpu::VaVideoReaderConfig reader{
       metadata.codec == hm::media::VideoCodec::kHevc ? hm::gpu::VaVideoCodec::kHevc : hm::gpu::VaVideoCodec::kH264,
       GST_VIDEO_FORMAT_P010_10LE,
       render_node,
       launch.amd.reader_queue_frames,
       launch.amd.operation_timeout_ns,
       launch.amd.cancellation_poll_ns};
+#ifdef HSTREAM_STREAMING_PROGRAM
+  reader.maximum_output_surfaces = launch.amd.graph_reader_pool_frames;
+#endif
+  return reader;
 }
 void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& owned_game, std::string& owned_token) {
   hm::publication::ValidatePipelineStart(false);
+#ifdef HSTREAM_STREAMING_PROGRAM
+  Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
+  std::signal(SIGTERM, Stop);
+  std::signal(SIGINT, Stop);
+  Require(
+      args.sinks.size() == 1 && args.sinks.count("ENCODE_FILE"),
+      "Streaming Program requires the single ENCODE_FILE sink");
+  Require(args.limit || args.clip_end, "Streaming Program requires --time-limit or --clip-end-time");
+#endif
   const bool encoding = args.sinks.count("ENCODE_FILE") || args.sinks.count("ENCODE_PROGRAM_4K_FILE") ||
       args.sinks.count("ENCODE_PROGRAM_MOBILE_FILE");
   Require(hm::publication::EnvironmentManifest().empty() || encoding, "Managed Program runs require an archive sink");
@@ -166,10 +182,22 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   const auto launch = Take(
       hm::program::LoadProgramLaunchConfig(
           args.game,
+#ifdef HSTREAM_STREAMING_PROGRAM
+          root / "amd_streaming_archive.yaml",
+#else
           args.application.empty() ? root / "ds_hockey_app_config.yaml" : std::filesystem::path(args.application),
+#endif
           args.options,
           args.settings_overlay));
   auto output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
+#ifdef HSTREAM_STREAMING_PROGRAM
+  Require(
+      launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 || launch.blend.mode != "laplacian",
+      "Streaming Program supports eleven Laplacian blend levels");
+  Require(
+      !launch.configuration.values["telemetry"]["enabled"].as<bool>(),
+      "Streaming Program cannot record telemetry; set telemetry.enabled=false");
+#endif
   const auto start = args.start.value_or(output_config.start_ns);
   const auto limit = args.limit;
   if (args.clip_end)
@@ -211,6 +239,13 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   if (const auto roles = launch.inference["person-roles"])
     preview_boxes.SetRoles(roles["goalie"].as<int>(), roles["referee"].as<int>());
   auto rink_settings = Take(hm::rink_map::ResolveSettings(launch.configuration.values));
+#ifdef HSTREAM_STREAMING_PROGRAM
+  Require(!rink_settings.enabled, "Streaming Program cannot render the encoded rink map");
+  Require(
+      !Take(
+          hm::program::ResolveProgramScoreboardConfig(launch.configuration, output_config.width, output_config.height)),
+      "Streaming Program cannot render a scoreboard");
+#endif
   std::shared_ptr<const hm::stitching::PlaybackRinkMap> output_rink_map;
   if (rink_settings.enabled && encoding) {
     auto prepared = hm::stitching::LoadPlaybackRinkMap(launch.game);
@@ -298,6 +333,24 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         archive.output.height,
         archive.output.bitrate_kbps);
   }
+  const auto commit = [&](uint64_t frames, uint64_t tracks) {
+    if (AbortRequested())
+      throw Failure(absl::CancelledError("Program cancelled before publication"));
+    {
+      // The final timer poll can precede a durable Stop or force release. Fence
+      // standalone output links too, before the managed completion check below.
+      auto authority = Take(hm::game_operation::Completion(launch.game));
+      for (const auto& [name, file] : files) {
+        Status(file->Commit(AbortRequested, managed_work.empty() ? launch.game : std::filesystem::path{}));
+        const auto& archive = archives.at(name);
+        hm::publication::RegisterOutput(archive.path, archive.kind, archive.hevc, file->fd());
+      }
+    }
+    Require(!AbortRequested(), "Program cancelled before managed completion");
+    hm::publication::CompletePipeline(true, start / GST_MSECOND);
+    g_print(
+        "HSTREAM_AMD_COMPLETE frames=%" G_GUINT64_FORMAT " track-observations=%" G_GUINT64_FORMAT "\n", frames, tracks);
+  };
   char pci[32]{};
   const auto device = hipDeviceGetPCIBusId(pci, sizeof(pci), launch.amd.gpu_id);
   Require(device == hipSuccess, std::string("Cannot select AMD GPU: ") + hipGetErrorString(device));
@@ -313,10 +366,14 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           render_node));
   if (scoreboard_camera_config && scoreboard_camera_config->decoder.live)
     throw Failure(absl::InvalidArgumentError("Recorded game sources require a recorded scoreboard camera"));
+#ifndef HSTREAM_STREAMING_PROGRAM
   std::unique_ptr<hm::scoreboard::CameraSession> scoreboard_camera;
   uint64_t scoreboard_epoch = 0;
-  auto source = Take(hm::gpu::VaStereoVideo::Create(
-      {{Reader(launch, 0, render_node), Reader(launch, 1, render_node)}, launch.chapters, launch.frame_offsets}, {}));
+#endif
+  auto source = Take(
+      hm::gpu::VaStereoVideo::Create(
+          {{Reader(launch, 0, render_node), Reader(launch, 1, render_node)}, launch.chapters, launch.frame_offsets},
+          {}));
   std::array<double, 2> trim_seconds{};
   for (size_t camera = 0; camera < 2; ++camera) {
     const auto& info = source->video_info(camera);
@@ -339,6 +396,60 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     Require(offset >= 0 && offset < INT64_MAX / 2, "Audio camera start exceeds the supported clock");
     audio_source_offset = std::llround(offset);
   }
+#ifdef HSTREAM_STREAMING_PROGRAM
+  Require(
+      args.sinks.size() == 1 && archives.size() == 1 && archives.begin()->second.hevc,
+      "Streaming Program requires one HEVC Program archive sink");
+  Require(audio_config.has_value(), "Streaming Program requires recorded camera audio");
+  Require(!scoreboard_camera_config, "Streaming Program cannot render a scoreboard camera");
+  auto next_check = std::chrono::steady_clock::time_point{};
+  const auto interval =
+      std::chrono::milliseconds(launch.configuration.values["workflow"]["poll_interval_ms"].as<int64_t>());
+  const auto poll_owner = [&] {
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= next_check) {
+      next_check = now + interval;
+      if (hm::game_operation::CancellationRequested())
+        Stop(SIGTERM);
+    }
+  };
+  const auto& archive = archives.begin()->second;
+  const char* clip_reason = "interrupted";
+  auto report_clip = absl::MakeCleanup([&] {
+    if (args.clip_end)
+      g_print("HSTREAM_CLIP_RESULT reason=%s\n", clip_reason);
+  });
+  const auto completed = Take(
+      hm::program::RunStreamingProgramArchive(
+          {launch,
+           archive,
+           calibration,
+           *source,
+           files.begin()->second->fd(),
+           *audio_config,
+           audio_source_offset,
+           start,
+           limit,
+           args.clip_end,
+           AbortRequested,
+           DrainRequested,
+           [] { Stop(SIGINT); },
+           poll_owner}));
+  if (!completed.frames)
+    throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
+  const auto track = Take(
+      hm::media::ReadMp4VideoTrack(
+          "/proc/self/fd/" + std::to_string(files.begin()->second->fd()),
+          launch.amd.operation_timeout_ns,
+          AbortRequested));
+  Require(
+      track.frames == completed.frames && track.codec == hm::media::VideoCodec::kHevc &&
+          track.width == archive.output.width && track.height == archive.output.height,
+      "Streaming Program encoded archive does not match the completed graph (" + std::to_string(track.frames) + "/" +
+          std::to_string(completed.frames) + ")");
+  commit(completed.frames, completed.tracks);
+  clip_reason = DrainRequested() ? "interrupted" : completed.reason;
+#else
   Status(source->Seek(start));
   auto pair = Take(source->Read());
   Require(pair.has_value(), "The requested start has no complete stereo frame");
@@ -808,22 +919,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     Status(output->Finish());
   }
   publish_preview_ready();
-  if (AbortRequested())
-    throw Failure(absl::CancelledError("Program cancelled before publication"));
-  {
-    // The final timer poll can precede a durable Stop or force release. Fence
-    // standalone output links too, before the managed completion check below.
-    auto authority = Take(hm::game_operation::Completion(launch.game));
-    for (const auto& [name, file] : files) {
-      Status(file->Commit(AbortRequested, managed_work.empty() ? launch.game : std::filesystem::path{}));
-      const auto& archive = archives.at(name);
-      hm::publication::RegisterOutput(archive.path, archive.kind, archive.hevc, file->fd());
-    }
-  }
-  Require(!AbortRequested(), "Program cancelled before managed completion");
-  hm::publication::CompletePipeline(true, start / GST_MSECOND);
-  g_print(
-      "HSTREAM_AMD_COMPLETE frames=%" G_GUINT64_FORMAT " track-observations=%" G_GUINT64_FORMAT "\n", frames, tracks);
+  commit(frames, tracks);
+#endif
 }
 } // namespace
 

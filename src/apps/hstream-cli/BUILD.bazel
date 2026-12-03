@@ -212,6 +212,23 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+HSTREAM_AMD_CLI_DEPS = [
+    "@com_google_absl//absl/cleanup", ":amd_pipeline_options", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
+    "//src/libs/program:hip_detector_config",
+    "//src/libs/program:calibration", "//src/libs/program:preview_overlay_config",
+    "//src/libs/program:archive_config", "//src/libs/publication", "//src/libs/common:user_config",
+    "//src/gst-plugins/gst-amd-program:graph", "//src/libs/program:launch_config",
+    "//src/libs/program:detector_settings", "//src/libs/program:output_config",
+    "//src/libs/program:scoreboard_config", "//src/libs/program:runtime_control",
+    "//src/libs/program:audio_config", "//src/libs/media:audio_playlist",
+    "//src/libs/program:va_program_sink", "//src/libs/gpu:amd_runtime", "//src/libs/gpu/vaapi:va_stereo_video",
+    "//src/libs/common:baseline_config", "//src/libs/common:config_path", "//src/libs/common:game_storage", "//src/libs/common:game_operation_owner",
+    "//src/libs/common:runtime_console", "//src/libs/common:process_diagnostics", "//src/libs/common:utils_base",
+    "//src/libs/stitching:stitching_algorithms",
+    "//src/libs/stitching:stitching_core",
+    "//src/libs/scoreboard:camera_config", "//src/libs/scoreboard:camera_clock",
+]
+
 cc_binary(
     name = "hstream-cli",
     srcs = HSTREAM_CLI_BACKEND_SRCS,
@@ -225,22 +242,7 @@ cc_binary(
     linkopts = HSTREAM_CLI_LINKOPTS,
     visibility = ["//visibility:public"],
     deps = select({
-        "//:use_hip": [
-            "@com_google_absl//absl/cleanup", ":amd_pipeline_options", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
-            "//src/libs/program:hip_detector_config",
-            "//src/libs/program:calibration", "//src/libs/program:preview_overlay_config",
-            "//src/libs/program:archive_config", "//src/libs/publication", "//src/libs/common:user_config",
-            "//src/gst-plugins/gst-amd-program:graph", "//src/libs/program:launch_config",
-            "//src/libs/program:detector_settings", "//src/libs/program:output_config",
-            "//src/libs/program:scoreboard_config", "//src/libs/program:runtime_control",
-            "//src/libs/program:audio_config", "//src/libs/media:audio_playlist",
-            "//src/libs/program:va_program_sink", "//src/libs/gpu:amd_runtime", "//src/libs/gpu/vaapi:va_stereo_video",
-            "//src/libs/common:baseline_config", "//src/libs/common:config_path", "//src/libs/common:game_storage", "//src/libs/common:game_operation_owner",
-            "//src/libs/common:runtime_console", "//src/libs/common:process_diagnostics", "//src/libs/common:utils_base",
-            "//src/libs/stitching:stitching_algorithms",
-            "//src/libs/stitching:stitching_core",
-            "//src/libs/scoreboard:camera_config", "//src/libs/scoreboard:camera_clock",
-        ],
+        "//:use_hip": HSTREAM_AMD_CLI_DEPS,
         "//conditions:default": HSTREAM_CLI_DEPS,
     }),
 )
@@ -256,6 +258,21 @@ cc_binary(
     data = HSTREAM_CLI_RUNTIME_DATA,
     linkopts = HSTREAM_CLI_LINKOPTS,
     deps = HSTREAM_CLI_DEPS,
+)
+
+cc_binary(
+    name = "hstream-cli-streaming",
+    srcs = ["AmdPipelineApp.cpp", "PlaybackProgress.cpp", "PlaybackProgress.h"],
+    copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_STREAMING_PROGRAM"],
+    data = [
+        "//configs:baseline.yaml", "//configs:amd_streaming_archive.yaml",
+        "//configs:play_tracker_config.yaml", "//configs:config_infer_yolov8_hockey.yaml",
+        "//configs:config_infer_yolov8_hockey_fp16.yaml",
+    ],
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    tags = ["manual", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = HSTREAM_AMD_CLI_DEPS + ["//src/libs/program:streaming_program_archive"],
 )
 
 cc_test(
@@ -829,6 +846,18 @@ py_test(
     main = "AmdProgramLifecycleTest.py",
     args = ["$(location :hstream-cli)"],
     data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+py_test(
+    name = "streaming_program_archive_test",
+    srcs = ["AmdProgramLifecycleTest.py"],
+    main = "AmdProgramLifecycleTest.py",
+    args = ["$(location :hstream-cli-streaming)", "--streaming"],
+    data = [":hstream-cli-streaming"],
     env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
         "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
     tags = ["manual", "local", "gpu", "amd-only"],

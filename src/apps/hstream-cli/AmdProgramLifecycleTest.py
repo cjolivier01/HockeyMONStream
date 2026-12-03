@@ -36,10 +36,10 @@ def verify_clip(path, frames):
         ["ffmpeg", "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"],
         stdout=subprocess.DEVNULL, check=True, timeout=30,
     )
-    return video["codec_name"]
+    return video
 
 
-def run_case(cli, game, start, directory, case):
+def run_case(cli, game, start, directory, case, streaming=False):
     path = directory / (case + ".mp4")
     seek = case in ("queued_end_seek", "clip_source_eos")
     review = case in ("review_sigint", "review_sigterm")
@@ -63,9 +63,15 @@ def run_case(cli, game, start, directory, case):
     if archives:
         args.extend(["-t=0.251", "--options=pipeline.sink6.output-file=" + str(archives["program-4k"][0]),
                      "--options=pipeline.sink7.output-file=" + str(archives["program-mobile"][0])])
+    if streaming:
+        args.append("--options=telemetry.enabled=false")
+        if case == "archive_controls":
+            args.append("-t=.6")
+        elif not clip and case != "limit_one":
+            args.append("-t=20")
     if clip:
         # Start is the synchronized source time, including when supplied by the game.
-        endpoint = Decimal(start) + (Decimal("0.251") if boundary else 86400)
+        endpoint = Decimal(start) + (Decimal("0.251") if boundary or case == "clip_drain_abort" else 86400)
         args.append("--clip-end-time=" + str(endpoint))
         if case == "clip_boundary":
             args.remove("--start-time=" + start)
@@ -138,9 +144,16 @@ def run_case(cli, game, start, directory, case):
                 frames += 1
                 if clip:
                     frame_times.append(int(next(word[8:] for word in line.split() if word.startswith("time-ns="))))
-                if not acted and frames >= (1 if case == "quit_one" else 20):
+                if case == "clip_drain_abort" and not acted and frame_times[-1] >= int(endpoint * 10**9):
                     acted = True
-                    if case == "quit_one":
+                    process.terminate()
+                if case != "clip_drain_abort" and not acted and frames >= (1 if case in ("quit_one", "archive_controls") else 20):
+                    acted = True
+                    if case == "archive_controls":
+                        for command in ["@seek 0 1", "@reset-progress-rate 2", "@set-preview-active program 3",
+                                        "@set-preview-overlays 4 1 0 0", "@process-pause 5"]:
+                            send(command)
+                    elif case == "quit_one":
                         send("@quit")
                     elif case in ("desktop_quit", "clip_interrupted"):
                         send("q")
@@ -173,7 +186,7 @@ def run_case(cli, game, start, directory, case):
                     os.kill(process.pid, signal.SIGCONT)
                     process.send_signal(signal.SIGINT)
         code = process.wait(timeout=5)
-        expected = {"sigterm": 143, "abort_then_stop": 143, "paused_eof": 1, "queued_quit": 130, "clip_queued_quit": 130}.get(case, 0)
+        expected = {"clip_drain_abort": 143, "sigterm": 143, "abort_then_stop": 143, "paused_eof": 1, "queued_quit": 130, "clip_queued_quit": 130}.get(case, 0)
         if review:
             expected = 130 if case == "review_sigint" else 143
         assert code == expected, (case, code, expected)
@@ -194,6 +207,19 @@ def run_case(cli, game, start, directory, case):
                 assert len(frame_times) >= 2 and frame_times[-2] < boundary_ns <= frame_times[-1], frame_times
         published = code == 0 and not seek
         assert path.exists() == published, (case, "publication")
+        if case == "archive_controls":
+            for ack in ["HSTREAM_SEEK status=failed generation=1 reason=local-render-required",
+                        "HSTREAM_PROGRESS status=reset generation=2", "HSTREAM_PREVIEW channel=program status=unavailable generation=3",
+                        "HSTREAM_PREVIEW_OVERLAYS status=failed generation=4", "HSTREAM_PROCESS_PAUSE status=failed generation=5"]:
+                assert any(ack in line for line in log), (case, ack)
+            assert any(line.startswith("HSTREAM_PROGRESS processed_ns=") and "generation=2" in line for line in log)
+        if streaming:
+            game_root = Path(env.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+            assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists()
+            completed = [line for line in log if line.startswith("HSTREAM_AMD_COMPLETE ")]
+            assert bool(completed) == published, (case, completed)
+            if published:
+                assert ("frames=" + str(frames) + " ") in completed[0], completed
         if published:
             assert frames > 0, (case, "no completed frames")
             if case == "limit_one":
@@ -207,12 +233,16 @@ def run_case(cli, game, start, directory, case):
                         announced.append((record["kind"], Path(filename), record["codec"]))
                 expected = []
                 for kind, (filename, codec) in archives.items():
-                    observed = verify_clip(filename, frames)
+                    observed = verify_clip(filename, frames)["codec_name"]
                     assert observed == codec, (kind, observed, codec)
                     expected.append((kind, filename, observed))
                 assert sorted(announced) == sorted(expected), (announced, expected)
             else:
-                verify_clip(path, frames)
+                video = verify_clip(path, frames)
+            if case == "archive_controls":
+                numerator, denominator = map(int, video["avg_frame_rate"].split("/"))
+                # The command sequence must leave the requested 0.6 s intact at this source rate.
+                assert 0.6 - 1e-6 <= float(video["duration"]) <= 0.6 + denominator / numerator + 1e-6, video
         if case in ("queued_quit", "queued_end_seek", "clip_queued_quit", "clip_source_eos"):
             assert frames == 0, (case, "consumed a frame", frames)
         if seek:
@@ -241,9 +271,13 @@ if __name__ == "__main__":
     start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
     with tempfile.TemporaryDirectory(prefix="amd-program-lifecycle-") as directory:
         # Pass review_sigint and review_sigterm for a disposable, unreviewed saved mask.
-        for case in sys.argv[2:] or [
+        streaming = "--streaming" in sys.argv[2:]
+        requested = [arg for arg in sys.argv[2:] if arg != "--streaming"]
+        if streaming and not requested:
+            requested = ["limit_one", "clip_boundary", "clip_settings_overlay", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort"]
+        for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
             "paused_sigint", "sigterm", "abort_then_stop", "paused_eof", "queued_quit", "archive_codecs",
         ]:
-            run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)

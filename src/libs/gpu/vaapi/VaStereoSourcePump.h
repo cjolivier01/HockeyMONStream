@@ -4,6 +4,10 @@
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 
 namespace hm::gpu {
+struct StereoPairTiming {
+  GstClockTime time, duration;
+};
+
 // One fresh pair of appsrcs for one generation of the streaming graph. The
 // graph owns linking, bus handling, flush and retirement. The already-seeked
 // stereo reader may be reused only after a fresh Seek for the next generation.
@@ -19,8 +23,11 @@ class VaStereoSourcePump {
   ~VaStereoSourcePump();
 
   // Call serially on the reader's thread. Returns true for an enqueued pair
-  // and false after both EOS events have been queued. Errors retire the pump.
-  absl::StatusOr<bool> PushNext(VaStereoVideo& reader);
+  // and write its original synchronized time to accepted when supplied. Returns
+  // false after both EOS events have been queued. Errors retire the pump.
+  absl::StatusOr<bool> PushNext(VaStereoVideo& reader, StereoPairTiming* accepted = nullptr);
+  // Queue EOS behind all accepted pairs on both camera branches. Owner thread only.
+  absl::Status End();
 
   // Call on seek, graph error or cancellation before joining the owner thread.
   // Wakes the startup and queue waits and interrupts the stereo read.

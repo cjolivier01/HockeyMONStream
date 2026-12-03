@@ -137,6 +137,26 @@ void Test() {
           "One branch ended early or retained an unpaired frame");
     }
   }
+  Check(reader->Seek(40 * GST_MSECOND).ok(), "Cannot start finite archive");
+  {
+    Graph graph;
+    const auto* next = Take(reader->Peek());
+    Check(next && Take(reader->Peek()) == next, "Repeated peek did not retain the same pair");
+    hm::gpu::StereoPairTiming timing{};
+    Check(
+        Take(graph.pump->PushNext(*reader, &timing)) && timing.time == 40 * GST_MSECOND &&
+            timing.duration == 40 * GST_MSECOND,
+        "Finite source lost its physical clock");
+    Check(graph.pump->End().ok() && graph.pump->End().ok(), "Cannot close finite stereo source");
+    graph.Pair(0, 40 * GST_MSECOND, 440 * GST_MSECOND);
+    for (auto* sink : graph.sinks)
+      Check(
+          !gst_app_sink_try_pull_sample(GST_APP_SINK(sink), GST_SECOND) && gst_app_sink_is_eos(GST_APP_SINK(sink)),
+          "EOS overtook accepted camera frames");
+    Check(
+        !Take(graph.pump->PushNext(*reader)) && Take(reader->Peek())->time == 80 * GST_MSECOND,
+        "Closed pump consumed another stereo pair");
+  }
   Check(reader->Seek(0).ok(), "Cannot reset stereo reader");
   {
     Graph graph(true);

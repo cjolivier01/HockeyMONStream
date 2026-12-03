@@ -115,10 +115,14 @@ void VaStereoGraphSource::Interrupt() {
     source_->pump().Interrupt();
 }
 
-absl::StatusOr<bool> VaStereoGraphSource::PushNext() {
+absl::Status VaStereoGraphSource::End() {
+  return failed_.ok() ? source_->pump().End() : failed_;
+}
+
+absl::StatusOr<bool> VaStereoGraphSource::PushNext(gpu::StereoPairTiming* accepted) {
   if (!failed_.ok())
     return failed_;
-  return source_->pump().PushNext(reader_);
+  return source_->pump().PushNext(reader_, accepted);
 }
 
 absl::Status VaStereoGraphSource::Seek(GstClockTime time, guint32 sequence, const MessageHandler& dispatch) {

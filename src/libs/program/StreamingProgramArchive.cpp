@@ -1,0 +1,495 @@
+#include "hstream/src/libs/program/StreamingProgramArchive.h"
+
+#include <gstnvdsmeta.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <thread>
+
+#include "absl/cleanup/cleanup.h"
+#include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
+#include "hstream/src/gst-plugins/gst-fieldmask/SavedFieldMask.h"
+#include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
+#include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
+#include "hstream/src/libs/media/Mp4AudioReader.h"
+#include "hstream/src/libs/program/ProgramHandoffSink.h"
+#include "hstream/src/libs/program/ProgramRuntimeControl.h"
+#include "hstream/src/libs/program/RotationControls.h"
+#include "hstream/src/libs/program/VaProgramBridge.h"
+#include "hstream/src/libs/program/VaStereoGraphSource.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
+
+namespace hm::program {
+namespace {
+namespace fs = std::filesystem;
+using Object = std::unique_ptr<GstElement, decltype(&gst_object_unref)>;
+using Pad = std::unique_ptr<GstPad, decltype(&gst_object_unref)>;
+struct RunError {
+  absl::Status status;
+};
+void Check(absl::Status status) {
+  if (!status.ok())
+    throw RunError{std::move(status)};
+}
+template <class T>
+T Take(absl::StatusOr<T> result) {
+  Check(result.status());
+  return std::move(*result);
+}
+void Require(bool value, const std::string& message) {
+  if (!value)
+    throw RunError{absl::FailedPreconditionError(message)};
+}
+
+void LoadPlugin(const fs::path& file, std::initializer_list<const char*> factories) {
+  GError* error{};
+  auto* plugin = gst_plugin_load_file(file.c_str(), &error);
+  auto cleanup = absl::MakeCleanup([&] {
+    if (plugin)
+      gst_object_unref(plugin);
+    g_clear_error(&error);
+  });
+  Require(plugin, "Cannot load " + file.string() + ": " + (error ? error->message : "missing plugin"));
+  const char* filename = gst_plugin_get_filename(plugin);
+  Require(filename && fs::equivalent(file, filename), "Unexpected Program plugin file for " + file.string());
+  for (auto name : factories) {
+    auto* factory = gst_element_factory_find(name);
+    auto* owner = factory ? gst_plugin_feature_get_plugin(GST_PLUGIN_FEATURE(factory)) : nullptr;
+    const bool matches = owner == plugin;
+    if (owner)
+      gst_object_unref(owner);
+    if (factory)
+      gst_object_unref(factory);
+    Require(matches, file.string() + " does not own the active " + name + " factory");
+  }
+}
+GstElement* Add(GstElement* graph, GstElement* element, const char* name) {
+  Require(element, std::string("Missing Program element ") + name);
+  if (!gst_bin_add(GST_BIN(graph), element)) {
+    gst_object_unref(element);
+    throw RunError{absl::InternalError(std::string("Cannot attach ") + name)};
+  }
+  return element;
+}
+struct Observations {
+  std::string generation;
+  std::mutex mutex;
+  std::condition_variable changed;
+  uint64_t frames = 0, tracks = 0, progress_generation = 0;
+  static GstPadProbeReturn OnTracks(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
+    auto& self = *static_cast<Observations*>(data);
+    auto* batch = gst_buffer_get_nvds_batch_meta(GST_PAD_PROBE_INFO_BUFFER(info));
+    auto* frame = batch && batch->num_frames_in_batch == 1 && batch->frame_meta_list
+        ? static_cast<NvDsFrameMeta*>(batch->frame_meta_list->data)
+        : nullptr;
+    const auto* epoch = frame ? stitching::find_stitched_output_generation_meta(frame) : nullptr;
+    if (!epoch || epoch->hugin_generation() != self.generation) {
+      auto* element = gst_pad_get_parent_element(pad);
+      GST_ELEMENT_ERROR(element, STREAM, FAILED, ("Saved Hugin generation changed during Program playback"), (nullptr));
+      gst_object_unref(element);
+      return GST_PAD_PROBE_DROP;
+    }
+    self.tracks += frame->num_obj_meta;
+    return GST_PAD_PROBE_OK;
+  }
+};
+std::string CameraAngles(float left, float right) {
+  return ";fixed-edge-rotation-angle-left=" + SerializeFixedEdgeRotationAngle(left) +
+      ";fixed-edge-rotation-angle-right=" + SerializeFixedEdgeRotationAngle(right);
+}
+
+struct ProgramElements {
+  GstElement *stitch, *handoff;
+};
+
+ProgramElements AddProgramElements(
+    GstElement* graph,
+    const StreamingArchiveRequest& r,
+    const fs::path& camera_config,
+    Observations& observed) {
+  const auto& launch = r.launch;
+  const auto& amd = launch.amd;
+  const auto& out = r.archive.output;
+  const auto& cfg = launch.configuration.values;
+  auto* stitch = Add(graph, gst_element_factory_make("hmstitcher", nullptr), "hmstitcher");
+  auto* infer =
+      Add(graph,
+          Take(CreatePanoramaInfer(
+              launch.inference_file,
+              launch.inference,
+              amd.gpu_id,
+              amd.maximum_inference_io_bytes,
+              amd.model_cache,
+              launch.tiling,
+              r.abort)),
+          "hminfer");
+  auto bounds = cfg["ice_boundaries"];
+  auto* mask =
+      Add(graph,
+          Take(CreateSavedFieldMask(
+              launch.game,
+              bounds["raise_bbox_center_by_height_ratio"].as<float>(),
+              bounds["lower_bbox_bottom_by_height_ratio"].as<float>())),
+          "hmfieldmask");
+  auto* tracker = Add(graph, Take(CreatePanoramaTracker(amd.tracker, 1)), "hmtracker");
+  auto* camera = Add(graph, gst_element_factory_make("vpplaytracker", nullptr), "vpplaytracker");
+  auto* crop = Add(graph, gst_element_factory_make("playcropper", nullptr), "playcropper");
+  auto* demux = Add(graph, gst_element_factory_make("hstreambatchdemux", nullptr), "hstreambatchdemux");
+  // Budget serialized setup and per-camera stream events alongside queued frames.
+  auto* handoff = Add(graph, NewProgramHandoffSink(8 + amd.reader_queue_frames), "Program handoff");
+  std::ostringstream stitch_properties;
+  stitch_properties << "one-pass-mode=0;high-bit-depth=1;fused-rgb10-remap=1;blend-mode=" << launch.blend.mode
+                    << ";blend-feather-fraction=" << launch.blend.feather_fraction
+                    << ";minimize-blend=" << launch.minimize_blend
+                    << ";compact-workspace=" << amd.compact_stitch_workspace;
+  const auto stage = cfg["pipeline"];
+  g_object_set(
+      stitch,
+      "plugin-type",
+      "hmstitcher",
+      "gpu-id",
+      guint(amd.gpu_id),
+      "config-file",
+      launch.game.c_str(),
+      "num-output-buffers",
+      stage["hmstitcher"]["num-output-buffers"].as<guint>(),
+      "output-pool-extra-buffers",
+      0u,
+      "plugin-private-config",
+      stitch_properties.str().c_str(),
+      nullptr);
+  const auto camera_properties =
+      CameraAngles(launch.tracker_edge_angles.first, launch.tracker_edge_angles.second).substr(1);
+  g_object_set(
+      camera,
+      "plugin-type",
+      "vpplaytracker",
+      "config-file",
+      camera_config.c_str(),
+      "gpu-id",
+      guint(amd.gpu_id),
+      "plugin-private-config",
+      camera_properties.c_str(),
+      nullptr);
+  std::ostringstream crop_properties;
+  crop_properties << "transform-object-meta=1;show-scoreboard=0;no-crop=" << out.render.no_crop
+                  << ";shadow-lift=" << out.render.shadow_lift_percent
+                  << ";shadow-lift-black-point=" << out.render.lift_shadow_black_point
+                  << ";exposure=" << out.render.exposure
+                  << CameraAngles(
+                         out.render.fixed_edge_rotation_angle_left, out.render.fixed_edge_rotation_angle_right);
+  g_object_set(
+      crop,
+      "plugin-type",
+      "playcropper",
+      "config-file",
+      launch.game.c_str(),
+      "gpu-id",
+      guint(amd.gpu_id),
+      "output-width",
+      guint(out.width),
+      "output-height",
+      guint(out.height),
+      "num-output-buffers",
+      stage["hmplaycropper"]["num-output-buffers"].as<guint>(),
+      "output-pool-extra-buffers",
+      0u,
+      "plugin-private-config",
+      crop_properties.str().c_str(),
+      nullptr);
+  Require(
+      gst_element_link_many(stitch, infer, mask, tracker, camera, crop, demux, nullptr),
+      "Cannot link streaming Program elements");
+  Pad src(gst_element_request_pad_simple(demux, "src_0"), gst_object_unref),
+      input(gst_element_get_static_pad(handoff, "sink"), gst_object_unref);
+  Require(src && input && gst_pad_link(src.get(), input.get()) == GST_PAD_LINK_OK, "Cannot link demux and encoder");
+  Pad meta(gst_element_get_static_pad(tracker, "src"), gst_object_unref);
+  gst_pad_add_probe(meta.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnTracks, &observed, nullptr);
+
+  return {stitch, handoff};
+}
+
+StreamingArchiveResult Render(const StreamingArchiveRequest& r) {
+  const auto& launch = r.launch;
+  const auto& amd = launch.amd;
+  const auto& out = r.archive.output;
+  const auto runfiles = fs::path(fs::canonical("/proc/self/exe").string() + ".runfiles/kstream/src/gst-plugins");
+  LoadPlugin(runfiles / "gst-dsxvideoconvert/hip/libgstdsxvideoconvert.so", {"dsxvideoconvert"});
+  LoadPlugin(runfiles / "gst-videoprep/libgsthstreamvideoprep.so", {"hmstitcher", "vpplaytracker", "playcropper"});
+  Require(register_hstream_batch_demux(), "Cannot register Program demux");
+  Observations observed;
+  {
+    auto artifacts = Take(stitching::lock_stitching_artifacts_for_load(launch.game.string(), 0));
+    Require(
+        artifacts.artifact_lock && !artifacts.generation_id.empty(),
+        "Streaming Program requires saved Hugin calibration");
+    Check(ValidateLockedProgramCalibration(launch.game, r.calibration, *artifacts.artifact_lock));
+    observed.generation = artifacts.generation_id;
+  }
+  gchar* directory = g_dir_make_tmp("hstream-stream-camera-XXXXXX", nullptr);
+  Require(directory, "Could not create private Program camera directory");
+  const fs::path config_dir(directory);
+  g_free(directory);
+  auto remove_dir = absl::MakeCleanup([&] {
+    std::error_code ec;
+    fs::remove_all(config_dir, ec);
+  });
+  const auto camera_config = config_dir / "camera.yaml";
+  YAML::Node doc;
+  doc["play-tracker"] = launch.camera;
+  {
+    std::ofstream file(camera_config);
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+    file << doc;
+    file.close();
+  }
+
+  Object graph(gst_pipeline_new("streaming-program"), gst_object_unref);
+  Require(bool(graph), "Could not create Program graph");
+  const auto [stitch, handoff] = AddProgramElements(graph.get(), r, camera_config, observed);
+
+  VaStereoSourceConfig source_config{};
+  source_config.gpu_id = amd.gpu_id;
+  source_config.queued_pairs = amd.reader_queue_frames;
+  source_config.converter_buffers = amd.reader_queue_frames;
+  for (unsigned i = 0; i < 2; ++i) {
+    const auto& track = r.reader.video_info(i);
+    source_config.cameras[i] = {launch.flips[i], track.displayWidth(), track.displayHeight()};
+  }
+  Pad entry(gst_element_get_static_pad(stitch, "sink"), gst_object_unref);
+  auto source = Take(VaStereoGraphSource::Create(graph.get(), entry.get(), source_config, r.reader, r.start));
+  auto* first = Take(r.reader.Peek());
+  Require(first, "The requested start has no complete stereo frame");
+  const auto origin = first->time;
+  const auto& left = first->cameras[0].info;
+  const auto& right = first->cameras[1].info;
+  Require(gst_video_colorimetry_is_equal(&left.colorimetry, &right.colorimetry), "Camera colorimetry differs");
+  const auto& slower = int64_t(left.fps_n) * right.fps_d <= int64_t(right.fps_n) * left.fps_d ? left : right;
+  GstVideoInfo video{};
+  Require(gst_video_info_set_format(&video, GST_VIDEO_FORMAT_P010_10LE, out.width, out.height), "Invalid archive size");
+  video.fps_n = slower.fps_n;
+  video.fps_d = slower.fps_d;
+  video.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
+  video.colorimetry = left.colorimetry;
+  VaProgramSinkConfig sink{
+      VaProgramSinkKind::kHevcMp4,
+      amd.gpu_id,
+      video,
+      amd.output_pool_frames,
+      amd.operation_timeout_ns,
+      amd.cancellation_poll_ns,
+      false,
+      r.output_fd,
+      out.bitrate_kbps,
+      out.keyframe_interval,
+      amd.maximum_encoded_packet_bytes,
+      0,
+      nullptr,
+      std::nullopt};
+  const auto& settings = r.audio;
+  const auto& chapters = launch.chapters[settings.camera];
+  auto header = Take(media::Mp4AudioReader::Create(settings.reader));
+  Check(header->Open(chapters.front()));
+  VaBridgeAudio audio{settings.reader, chapters, origin + r.audio_offset};
+  sink.audio = VaProgramAudioConfig{
+      header->format(), settings.queue_samples, settings.bitrate, settings.alsa_device, false, settings.paced_playback};
+  header.reset();
+  const auto horizon = std::min(r.reader.duration() - r.start, r.clip_end ? *r.clip_end - r.start : *r.limit);
+  const auto delivered = [&](uint64_t sequence, GstClockTime pts, GstClockTime duration) {
+    const auto position = std::min(horizon, origin + pts + duration - r.start);
+    g_print("HSTREAM_AMD_FRAME sequence=%" G_GUINT64_FORMAT " time-ns=%" G_GUINT64_FORMAT "\n", sequence, origin + pts);
+    {
+      std::lock_guard lock(observed.mutex);
+      g_print(
+          "HSTREAM_PROGRESS processed_ns=%" G_GUINT64_FORMAT " total_ns=%" G_GUINT64_FORMAT
+          " remaining_ns=%" G_GUINT64_FORMAT " stage=0 instance=aggregate instances=1 generation=%" G_GUINT64_FORMAT
+          "\n",
+          position,
+          horizon,
+          horizon - position,
+          observed.progress_generation);
+      observed.frames = sequence + 1;
+    }
+    observed.changed.notify_all();
+  };
+  auto bridge =
+      Take(VaProgramBridge::Create(handoff, sink, gpu::RgbResizeFilter::kNearest, std::move(audio), delivered));
+  // A blocked producer must wake on downstream failure even when its bounded appsrc queues are full.
+  std::atomic<bool> done{false};
+  bool eos = false;
+  absl::Status pipeline_status;
+  auto& mutex = observed.mutex;
+  auto& changed = observed.changed;
+  auto* bus = gst_element_get_bus(graph.get());
+  std::thread monitor([&] {
+    while (!done.load()) {
+      r.poll_owner();
+      GstMessage* message = gst_bus_timed_pop_filtered(
+          bus, amd.cancellation_poll_ns, GstMessageType(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
+      if (!message && !r.abort())
+        continue;
+      absl::Status status;
+      if (message && GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
+        GError* error{};
+        gchar* debug{};
+        gst_message_parse_error(message, &error, &debug);
+        status = absl::InternalError(
+            std::string(GST_OBJECT_NAME(GST_MESSAGE_SRC(message))) + ": " + (error ? error->message : "stream error"));
+        g_clear_error(&error);
+        g_free(debug);
+      } else if (r.abort())
+        status = absl::CancelledError("Program aborted");
+      if (message)
+        gst_message_unref(message);
+      {
+        std::lock_guard lock(mutex);
+        pipeline_status = status;
+        eos = true;
+      }
+      changed.notify_all();
+      if (!status.ok()) {
+        source->Interrupt();
+        r.reader.Cancel();
+        bridge->Cancel();
+      }
+      if (!status.ok())
+        break;
+      // Keep checking for abort while the encoder finishes its own EOS.
+    }
+  });
+  auto shutdown = absl::MakeCleanup([&] {
+    done.store(true);
+    monitor.join();
+    gst_object_unref(bus);
+    bridge->Cancel();
+    source.reset();
+  });
+  Check(
+      gst_element_set_state(graph.get(), GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE
+          ? absl::InternalError("Program graph failed to enter PLAYING")
+          : absl::OkStatus());
+  auto control = Take(
+      ProgramRuntimeControl::Create(
+          STDIN_FILENO,
+          amd.maximum_runtime_command_bytes,
+          amd.cancellation_poll_ns,
+          {nullptr,
+           [](bool) -> absl::StatusOr<size_t> { return size_t{0}; },
+           [](const auto& line) { g_print("%s", line.c_str()); },
+           [&] { return r.abort() || r.drain(); },
+           [&](uint64_t generation) {
+             std::lock_guard lock(observed.mutex);
+             if (generation < observed.progress_generation) {
+               g_print(
+                   "HSTREAM_PROGRESS status=stale-reset generation=%" G_GUINT64_FORMAT
+                   " active_generation=%" G_GUINT64_FORMAT " stage=0 instance=aggregate instances=1\n",
+                   generation,
+                   observed.progress_generation);
+             } else {
+               observed.progress_generation = generation;
+               g_print(
+                   "HSTREAM_PROGRESS status=reset generation=%" G_GUINT64_FORMAT
+                   " stage=0 instance=aggregate instances=1\n",
+                   generation);
+             }
+             return absl::OkStatus();
+           },
+           [](int64_t, bool, uint64_t generation) {
+             g_print(
+                 "HSTREAM_SEEK status=failed generation=%" G_GUINT64_FORMAT " reason=local-render-required\n",
+                 generation);
+             return absl::OkStatus();
+           },
+           [](const std::string& channel, uint64_t generation) {
+             g_print(
+                 "HSTREAM_PREVIEW channel=%s status=unavailable generation=%" G_GUINT64_FORMAT
+                 " message=Archive has no preview\n",
+                 channel.c_str(),
+                 generation);
+             return absl::OkStatus();
+           },
+           [](const pipeline_internal::PreviewOverlayCommand& command) {
+             const auto& s = command.selection;
+             g_print(
+                 "HSTREAM_PREVIEW_OVERLAYS status=failed generation=%" G_GUINT64_FORMAT
+                 " players=%u play=%u rink=%u reason=preview-unavailable\n",
+                 command.generation,
+                 unsigned(s.players),
+                 unsigned(s.play),
+                 unsigned(s.rink));
+             return absl::OkStatus();
+           },
+           r.stop}));
+  g_print("HSTREAM_AMD_PREPARATION state=ready\n");
+  uint64_t submitted = 0;
+  const char* reason = "source-eos";
+  for (;;) {
+    const auto command = control->Service();
+    if (r.drain()) {
+      reason = "interrupted";
+      break;
+    }
+    Check(command);
+    gpu::StereoPairTiming timing{};
+    // Leave both camera pads active until the mux has delivered its last pair.
+    if (!Take(r.reader.Peek()))
+      break;
+    auto next = source->PushNext(&timing);
+    {
+      std::lock_guard lock(mutex);
+      Check(pipeline_status);
+    }
+    if (!Take(std::move(next)))
+      break;
+    const auto completed = timing.time - origin + timing.duration;
+    ++submitted;
+    if (r.clip_end && timing.time >= *r.clip_end) {
+      reason = "end-boundary";
+      break;
+    }
+    if (!r.clip_end && r.limit && completed >= *r.limit)
+      break;
+  }
+  if (!submitted)
+    return {0, 0, "interrupted"};
+  {
+    std::unique_lock lock(mutex);
+    Require(
+        changed.wait_for(
+            lock,
+            std::chrono::nanoseconds(amd.operation_timeout_ns),
+            [&] { return eos || observed.frames == submitted; }),
+        "Timed out waiting for final stereo pair (" + std::to_string(observed.frames) + "/" +
+            std::to_string(submitted) + ")");
+    Check(pipeline_status);
+  }
+  Check(source->End());
+  {
+    std::unique_lock lock(mutex);
+    Require(
+        changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos; }),
+        "Timed out draining streaming Program graph");
+    Check(pipeline_status);
+  }
+  Check(bridge->Wait());
+  Require(observed.frames == submitted, "Streaming Program frame count changed before publication");
+  return {submitted, observed.tracks, r.drain() ? "interrupted" : reason};
+}
+} // namespace
+
+absl::StatusOr<StreamingArchiveResult> RunStreamingProgramArchive(const StreamingArchiveRequest& request) {
+  try {
+    return Render(request);
+  } catch (const RunError& e) {
+    return e.status;
+  } catch (const std::exception& e) {
+    return absl::InvalidArgumentError(e.what());
+  }
+}
+} // namespace hm::program

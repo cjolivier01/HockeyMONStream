@@ -23,7 +23,7 @@ absl::StatusOr<std::unique_ptr<ProgramRuntimeControl>> ProgramRuntimeControl::Cr
     size_t maximum,
     uint64_t poll_ns,
     Callbacks callbacks) {
-  if (!maximum || !poll_ns || poll_ns > uint64_t(INT64_MAX) || !callbacks.pause || !callbacks.mute || !callbacks.emit ||
+  if (!maximum || !poll_ns || poll_ns > uint64_t(INT64_MAX) || !callbacks.mute || !callbacks.emit ||
       !callbacks.cancelled || !callbacks.reset_progress || !callbacks.seek || !callbacks.preview ||
       !callbacks.overlays || !callbacks.stop)
     return absl::InvalidArgumentError("Runtime control requires explicit bounds and callbacks");
@@ -94,6 +94,12 @@ absl::Status ProgramRuntimeControl::Command(const std::string& line) {
     if (number.ec == std::errc{} && number.ptr == value.data() + value.size() && generation) {
       const bool prepare = command == "@process-pause";
       if ((prepare && generation > generation_) || (!prepare && generation == generation_)) {
+        if (!callbacks_.pause) {
+          callbacks_.emit(
+              "HSTREAM_PROCESS_PAUSE status=failed generation=" + std::to_string(generation) +
+              " reason=archive-only\n");
+          return absl::OkStatus();
+        }
         const auto status = callbacks_.pause(prepare);
         if (!status.ok())
           return status;
