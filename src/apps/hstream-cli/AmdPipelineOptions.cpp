@@ -11,13 +11,14 @@
 namespace hm::program {
 namespace {
 struct RawOptions {
-  gchar *game{}, *sources{}, *sinks{}, *start{}, *limit{}, *preview_windows{}, *preview_active{};
+  gchar *game{}, *sources{}, *sinks{}, *start{}, *limit{}, *clip_end{}, *preview_windows{}, *preview_active{};
   gchar *stitch_time{}, *invalidation{};
   gchar **applications{}, **options{};
   gboolean realtime{false}, show{false};
   gint64 window{};
   ~RawOptions() {
-    for (auto* value : {game, sources, sinks, start, limit, preview_windows, preview_active, stitch_time, invalidation})
+    for (auto* value :
+         {game, sources, sinks, start, limit, clip_end, preview_windows, preview_active, stitch_time, invalidation})
       g_free(value);
     g_strfreev(applications);
     g_strfreev(options);
@@ -59,6 +60,7 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
          "FAKE,RENDER,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE"},
         {"options", 'o', 0, G_OPTION_ARG_STRING_ARRAY, &raw.options, "Configuration overrides", "KEY=VALUE,..."},
         {"start-time", 's', 0, G_OPTION_ARG_STRING, &raw.start, "Synchronized start time", "SECONDS|HH:MM:SS"},
+        {"clip-end-time", 0, 0, G_OPTION_ARG_STRING, &raw.clip_end, "Stop at this source time", "SECONDS|HH:MM:SS"},
         {"time-limit", 't', 0, G_OPTION_ARG_STRING, &raw.limit, "Completed video duration", "SECONDS|HH:MM:SS"},
         {"render-realtime", 0, 0, G_OPTION_ARG_NONE, &raw.realtime, "Pace preview to source time", nullptr},
         {"render-window-id", 0, 0, G_OPTION_ARG_INT64, &raw.window, "Native preview window", "XID"},
@@ -162,6 +164,10 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     }
     if (raw.start)
       result.start = Time(raw.start);
+    if (raw.clip_end) {
+      result.clip_end = Time(raw.clip_end);
+      Require(*result.clip_end > 0, "--clip-end-time must be positive");
+    }
     if (raw.limit) {
       result.limit = Time(raw.limit);
       Require(*result.limit > 0, "Time limit must be positive");

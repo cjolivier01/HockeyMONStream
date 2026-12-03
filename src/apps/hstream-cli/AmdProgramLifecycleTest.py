@@ -5,6 +5,7 @@ saved, unrotated calibrated game with at least two seconds remaining, plus
 ffprobe/ffmpeg. Video readback here is solely an offline output verifier.
 """
 
+from decimal import Decimal
 import hashlib
 import json
 import os
@@ -39,8 +40,9 @@ def verify_clip(path, frames):
 
 def run_case(cli, game, start, directory, case):
     path = directory / (case + ".mp4")
-    seek = case == "queued_end_seek"
+    seek = case in ("queued_end_seek", "clip_source_eos")
     review = case in ("review_sigint", "review_sigterm")
+    clip = case.startswith("clip_")
     review_directory = None
     original_mask = None
     args = [
@@ -50,6 +52,13 @@ def run_case(cli, game, start, directory, case):
         "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
         "--options=video_out.output_video_path=" + str(path),
     ]
+    if clip:
+        # Start is the synchronized source time, including when supplied by the game.
+        endpoint = Decimal(start) + (Decimal("0.251") if case == "clip_boundary" else 86400)
+        args.append("--clip-end-time=" + str(endpoint))
+        if case == "clip_boundary":
+            args.remove("--start-time=" + start)
+            args.extend(["--options=playback.start_seconds=" + start, "-t=0.251"])
     if case == "limit_one":
         args.append("-t=0.001")
     env = os.environ.copy()
@@ -76,6 +85,8 @@ def run_case(cli, game, start, directory, case):
         process.stdin.flush()
 
     frames = 0
+    frame_times = []
+    clip_result = []
     acted = False
     pause_acknowledged = False
     seek_ok = False
@@ -84,7 +95,7 @@ def run_case(cli, game, start, directory, case):
     try:
         if seek:
             send("@seek-relative 9223372036854775807 1")
-        elif case == "queued_quit":
+        elif case in ("queued_quit", "clip_queued_quit"):
             send("@quit")
         while time.monotonic() - started < 150:
             try:
@@ -102,13 +113,17 @@ def run_case(cli, game, start, directory, case):
                 original_mask = hashlib.sha256((review_directory.parent / "rink_mask_0.png").read_bytes()).digest()
                 process.send_signal(signal.SIGINT if case == "review_sigint" else signal.SIGTERM)
                 acted = True
+            if line.startswith("HSTREAM_CLIP_RESULT "):
+                clip_result.append(line.strip().split("reason=", 1)[1])
             if line.startswith("HSTREAM_AMD_FRAME "):
                 frames += 1
+                if clip:
+                    frame_times.append(int(next(word[8:] for word in line.split() if word.startswith("time-ns="))))
                 if not acted and frames >= (1 if case == "quit_one" else 20):
                     acted = True
                     if case == "quit_one":
                         send("@quit")
-                    elif case == "desktop_quit":
+                    elif case in ("desktop_quit", "clip_interrupted"):
                         send("q")
                     elif case == "sigint":
                         process.send_signal(signal.SIGINT)
@@ -139,11 +154,11 @@ def run_case(cli, game, start, directory, case):
                     os.kill(process.pid, signal.SIGCONT)
                     process.send_signal(signal.SIGINT)
         code = process.wait(timeout=5)
-        expected = {"sigterm": 143, "abort_then_stop": 143, "paused_eof": 1, "queued_quit": 130}.get(case, 0)
+        expected = {"sigterm": 143, "abort_then_stop": 143, "paused_eof": 1, "queued_quit": 130, "clip_queued_quit": 130}.get(case, 0)
         if review:
             expected = 130 if case == "review_sigint" else 143
         assert code == expected, (case, code, expected)
-        if case not in ("queued_quit", "queued_end_seek", "limit_one"):
+        if case not in ("queued_quit", "queued_end_seek", "limit_one", "clip_boundary", "clip_source_eos", "clip_queued_quit"):
             assert acted, (case, "control request was never sent")
         if review:
             assert frames == 0 and review_directory and not review_directory.exists()
@@ -152,6 +167,12 @@ def run_case(cli, game, start, directory, case):
             assert hashlib.sha256((review_directory.parent / "rink_mask_0.png").read_bytes()).digest() == original_mask
         if case.startswith("paused_"):
             assert pause_acknowledged, (case, "pause was never acknowledged")
+        if clip:
+            reason = {"clip_boundary": "end-boundary", "clip_source_eos": "source-eos"}.get(case, "interrupted")
+            assert clip_result == [reason], (case, clip_result)
+            if case == "clip_boundary":
+                boundary_ns = int(endpoint * 10**9)
+                assert len(frame_times) >= 2 and frame_times[-2] < boundary_ns <= frame_times[-1], frame_times
         published = code == 0 and not seek
         assert path.exists() == published, (case, "publication")
         if published:
@@ -159,7 +180,7 @@ def run_case(cli, game, start, directory, case):
             if case == "limit_one":
                 assert frames == 1, (case, frames)
             verify_clip(path, frames)
-        if case in ("queued_quit", "queued_end_seek"):
+        if case in ("queued_quit", "queued_end_seek", "clip_queued_quit", "clip_source_eos"):
             assert frames == 0, (case, "consumed a frame", frames)
         if seek:
             assert seek_ok, "Startup seek was not applied"
@@ -189,6 +210,7 @@ if __name__ == "__main__":
         # Pass review_sigint and review_sigterm for a disposable, unreviewed saved mask.
         for case in sys.argv[2:] or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
+            "clip_boundary", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
             "paused_sigint", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
         ]:
             run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)

@@ -20,7 +20,9 @@ int main() {
       auto result = parse(extra);
       Check(result.ok() && result->limit == 2000000000 && !result->start, "Duration forms differ");
     }
-    auto result = parse({"--start-time=01:02.5", "-c", "app.yaml", "--options=a=1", "-o", "b=2"});
+    auto result = parse({"--clip-end-time=01:02.5"});
+    Check(result.ok() && result->clip_end == 62500000000ULL, "Absolute clip end lost");
+    result = parse({"--start-time=01:02.5", "-c", "app.yaml", "--options=a=1", "-o", "b=2"});
     Check(
         result.ok() && result->start == 62500000000 && result->application == "app.yaml" &&
             result->options == std::vector<std::string>{"a=1", "b=2"},
@@ -92,6 +94,8 @@ int main() {
              {"--render-window-id=12"},
              {"--show"},
              {"--render-realtime"},
+             {"--clip-end-time=0"},
+             {"--clip-end-time=bad"},
              {"--start-time=-1"},
              {"--start-time=nan"},
              {"--start-time=123garbage"},
