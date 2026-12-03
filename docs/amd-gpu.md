@@ -8,14 +8,15 @@ MIGraphX batch for the two crops. An AMD desktop can submit a batch Program
 job to an eligible NVIDIA worker. AMD compute-side Program jobs and the
 hardware WebRTC archive branch still need qualification.
 
-The shared graph runs mixed-camera input through stitching, rink filtering,
-tracking, camera policy and the Program crop. It exercises flushing seeks
-and the fitted, watermarked VA archive branch. The opt-in primary detector
-matched the NVIDIA input tensors on all 32 pinned frames. Its native MIGraphX
-FP16 box comparison missed the 99% gate on both AMD GPUs. With explicit FP32
-and an RTX 5090 reference built with TF32 disabled, both AMD GPUs passed in
-full-frame and tiled modes. The application still needs to connect these
-elements. The shipped AMD CLI uses its separate Program runner.
+The saved-game graph fixture connects mixed-camera decode and stitching,
+saved rink filtering, tracking, camera policy and crop. It checks flushing
+seeks and a fitted, watermarked archive, including HEVC Main 10. The opt-in
+primary detector reproduced NVIDIA's inputs on all 32 pinned frames.
+Native MIGraphX FP16 missed the 99% box gate on both AMD GPUs. With explicit
+FP32 and TF32 disabled on the NVIDIA reference, both AMD GPUs passed.
+Three development runs of the complete 4K graph on the RX 9060 XT measured
+a median 21.203 fps after aligning the camera rotation setting. The shipped
+CLI still uses its own Program loop.
 [Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)
@@ -28,6 +29,13 @@ normal precedence. On startup the CLI checks the plugin for its selected
 VA runtime, the video readers and the selected output routes. If a dependency
 was repaired after the scanner blacklisted its plugin, an empty private
 registry lets the scanner inspect it again.
+
+AMD Program accepts `--clip-end-time` in seconds or `HH:MM:SS[.fraction]`.
+It resolves the absolute boundary against the explicit start or saved Playback
+start and includes the first completed frame whose timestamp reaches it.
+A bounded run reports `HSTREAM_CLIP_RESULT` with `end-boundary`, `source-eos`
+or `interrupted`. If both limits are present, `--time-limit` must cover the
+requested clip. Sources that end earlier drain the available audio and video.
 
 Desktop Stop sends the shared `q` finish command once native playback is ready,
 including with Render off. The AMD control parser accepts both `q` and `@quit`;
@@ -656,9 +664,9 @@ an explicit tone-mapping stage is supplied.
 On the RX 9060 XT, 120 frames of an 8192×2356 Main10 hockey archive produced
 1,200 confirmed observations across 15 IDs, with strictly increasing timestamps.
 After model preparation, the measured loop took 1.1–1.7 seconds. This fixture
-uses explicit test tracker settings and does not yet run mask pruning, camera
-cropping, original-camera stitching, preview or output encoding. The composed
-Program metadata path is currently qualified by separate CPU tests.
+uses explicit tracker settings in an isolated detector/tracker graph. The
+saved stereo fixture exercises mask pruning, camera framing, cropping and
+archive encoding in a separate graph.
 
 ## MIGraphX and Mesa library isolation
 

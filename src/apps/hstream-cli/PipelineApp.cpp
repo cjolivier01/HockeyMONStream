@@ -1501,20 +1501,14 @@ absl::Status PipelineApplication::configureInstances(
           const bool paced_default = playback["realtime"].as<bool>();
           ui_preview_realtime_ = ui_preview_realtime_ || (!encode_job_ && !headless_render_video_ && paced_default);
           if (clip_end_time_ns_ > 0) {
-            if (clip_end_time_ns_ <= start_time_ns_) {
-              return absl::InvalidArgumentError("--clip-end-time must be later than --start-time");
-            }
-            const uint64_t duration_ns = clip_end_time_ns_ - start_time_ns_;
-            const uint64_t watchdog_seconds = duration_ns / GST_SECOND + 3;
-            if (watchdog_seconds > G_MAXINT) {
-              return absl::InvalidArgumentError("--clip-end-time exceeds the supported timed-run duration");
-            }
-            if (time_limit_seconds_ > 0 && static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND < duration_ns) {
-              return absl::InvalidArgumentError("--time-limit ends before --clip-end-time");
-            }
-            if (time_limit_seconds_ <= 0) {
-              time_limit_seconds_ = static_cast<gint>(watchdog_seconds);
-            }
+            const auto watchdog = hm::ClipEndWatchdogSeconds(
+                start_time_ns_,
+                clip_end_time_ns_,
+                time_limit_seconds_ > 0 ? static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND : 0);
+            if (!watchdog.ok())
+              return watchdog.status();
+            if (time_limit_seconds_ <= 0)
+              time_limit_seconds_ = *watchdog;
           }
           playback_defaults_resolved_ = true;
         } catch (const YAML::Exception& error) {
@@ -4394,7 +4388,34 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
       {
         auto cache_lock_cleanup = absl::MakeCleanup([] { hm::pipeline::ReleaseTensorRtModelCacheLocks(); });
         emit_ui_startup("stitching", "Discovering source chapters and validating saved stitching artifacts");
+#ifdef HSTREAM_CONFIGURATOR_GUARD
+        // Run the normal configuration, including its private game writes and failure
+        // records, then return its exact YAML before any graph or decoder is created.
+        const auto observed_contexts = app_contexts;
+        const auto status = configureInstances(stage_count, app_contexts);
+        const char* capture = std::getenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT");
+        if (!capture || !*capture)
+          return absl::InvalidArgumentError("Missing configurator guard output directory");
+        const fs::path directory(capture);
+        auto write = [&](const std::string& name, const std::string& value) {
+          std::ofstream output(directory / name, std::ios::binary);
+          output << value << '\n';
+          output.close();
+          return output.good();
+        };
+        const std::string stage = "stage-" + std::to_string(current_stage_);
+        for (size_t index = 0; index < observed_contexts.size(); ++index) {
+          if (!write(stage + "-" + std::to_string(index) + ".yaml",
+                     YAML::Dump(observed_contexts[index]->configurator().config())))
+            return absl::InternalError("Writing configurator guard YAML failed");
+        }
+        if (!write(stage + ".status", status.ToString()))
+          return absl::InternalError("Writing configurator guard status failed");
+        HM_RETURN_IF_ERROR(status);
+        break;
+#else
         HM_RETURN_IF_ERROR(configureInstances(stage_count, app_contexts));
+#endif
         if (!app_contexts.empty()) {
           CleanupStack stage_cleanup_stack;
           emit_ui_startup("pipeline", "Creating the GPU pipeline and loading plugins");

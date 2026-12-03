@@ -35,6 +35,8 @@ HSTREAM_CLI_RUNTIME_DATA = [
 ]
 
 HSTREAM_CLI_DEPS = [
+    "//src/libs/program:video_converter",
+    "//src/libs/stitching:stitching_core",
     "//src/libs/scoreboard:camera_clock",
     "//src/libs/stitching:video_discovery",
     "//src/libs/media:stereo_frame_plan",
@@ -220,7 +222,7 @@ cc_binary(
     visibility = ["//visibility:public"],
     deps = select({
         "//:use_hip": [
-            ":amd_pipeline_options", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
+            "@com_google_absl//absl/cleanup", ":amd_pipeline_options", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
             "//src/libs/program:hip_detector_config",
             "//src/libs/program:calibration", "//src/libs/program:preview_overlay_config",
             "//src/libs/program:archive_config", "//src/libs/publication", "//src/libs/common:user_config",
@@ -237,6 +239,19 @@ cc_binary(
         ],
         "//conditions:default": HSTREAM_CLI_DEPS,
     }),
+)
+
+# Uses the production CLI entry point and configurator on an isolated game copy.
+cc_binary(
+    name = "configurator_guard",
+    testonly = True,
+    tags = ["manual", "nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = HSTREAM_CLI_SRCS,
+    copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_CONFIGURATOR_GUARD"],
+    data = HSTREAM_CLI_RUNTIME_DATA,
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    deps = HSTREAM_CLI_DEPS,
 )
 
 cc_test(
@@ -537,6 +552,7 @@ cc_test(
         "PlaybackProgressTest.cpp",
     ],
     copts = HSTREAM_CLI_COPTS,
+    deps = ["@com_google_absl//absl/status:statusor"],
 )
 
 cc_test(

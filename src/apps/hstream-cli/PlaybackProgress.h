@@ -6,7 +6,12 @@
 #include <map>
 #include <vector>
 
+#include "absl/status/statusor.h"
+
 namespace hm {
+
+// Validate an absolute clip end against the resolved start and optional time limit.
+absl::StatusOr<int> ClipEndWatchdogSeconds(uint64_t start_ns, uint64_t end_ns, uint64_t time_limit_ns);
 
 constexpr uint64_t kUnknownPlaybackTime = std::numeric_limits<uint64_t>::max();
 

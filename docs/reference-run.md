@@ -313,6 +313,45 @@ inference, tracking, cropping, audio and encoding use the full Program gate.
   to 3,610, so the two archives are not the same length, and NVIDIA's is not
   the same length each time.
 
+## Native configurator comparison
+
+Build `//src/apps/hstream-cli:configurator_guard` in the base and candidate
+checkouts using `--config=opt --cpu=k8` on desktop NVIDIA or `--config=jetson`
+on Jetson. This qualification executable runs the production CLI through its
+normal configuration calls and stops before creating a streaming pipeline.
+Keep each built binary together with its Bazel runfiles. To introduce the guard
+to an older base, apply the guard-only commit without the extraction being tested.
+
+Use the saved calibration and fourteen camera chapters listed under [Inputs](#inputs).
+The state fixture is an independent, clean `_hockeymon` directory containing
+the reference calibration, its generation token and no previous generated
+tracker configurations. Start with a new report directory.
+
+```sh
+scripts/configurator_guard.py \
+  --base "$base_bin/src/apps/hstream-cli/configurator_guard" --base-config "$base/configs" \
+  --candidate "$head_bin/src/apps/hstream-cli/configurator_guard" --candidate-config "$head/configs" \
+  --state "$seed/_hockeymon" --chapters "$recording"/GX????0[67].MP4 --report "$new_report"
+```
+
+The runner uses Python 3 and rsync. It makes a private game, links its read-only
+chapters and restores all writable state at the same logical paths for each
+launch. The standard profile requests `nvvideoconvert` and the low profile
+requests `dsxvideoconvert`. A second launch in each profile supplies an invalid
+converter name. Each accepted launch must generate tracker and inference files
+and resolve the expected profile and converter. Each rejected launch must
+reach the configurator and report the expected invalid setting.
+
+Build-tree startup stages the parser under a path containing the process ID.
+The fixture sets the native inference configs' `custom-lib-path` to a fixed
+private copy of the base binary's real parser in every run. The report records
+its SHA-256. TensorRT includes the full parser file in its engine identity,
+including build metadata that can differ across checkouts. The comparison retains every byte
+of the resulting YAML, generated configs and ordered `HSTREAM_*` records,
+plus the exit status and an inventory of the private game and output trees.
+It runs the base twice before running the candidate. Omit both candidate
+arguments for a base-only repeatability check. Full logs are kept for diagnosis.
+
 ## Recorded stereo through the shared Program graph
 
 `//src/libs/program:va_program_reference` runs the first two camera chapters through the
