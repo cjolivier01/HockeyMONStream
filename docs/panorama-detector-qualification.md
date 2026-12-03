@@ -37,9 +37,11 @@ done
 (cd "$frames" && sha256sum -c "$repo/scripts/reference_detector_frames.sha256")
 ```
 
-Use `configs/config_infer_yolov8_hockey_fp16.yaml` on both hosts. It pins
-the 1984×736 YOLOv8 ONNX and class labels, requests FP16 and sets the
-confidence threshold to 0.25. On NVIDIA, build
+Use the same inference YAML on both hosts. The shipped FP16 comparison uses
+`configs/config_infer_yolov8_hockey_fp16.yaml`. The explicit FP32 comparison
+uses `configs/config_infer_yolov8_hockey.yaml` and a fresh TensorRT engine
+built with TF32 disabled. Both YAMLs pin the same 1984×736 YOLOv8 model,
+class labels and 0.25 confidence threshold. On NVIDIA, build
 `//src/apps/apps-common:tiled_inference_fixture` and
 `//src/libs/nvdsinfer_custom_impl_Yolo:nvdsinfer_custom_impl_Yolo`.
 Set `parser_so` to the built parser's absolute path. On the NVIDIA host,
@@ -50,16 +52,23 @@ plugins and libraries as for the NVIDIA CLI.
 
 ```sh
 # Set mode to 0 for full frame or 1 for two tiles. Use that value on both hosts.
+# Select the same precision on AMD and NVIDIA.
+precision=fp16
+case "$precision" in
+  fp16) inference_yaml=configs/config_infer_yolov8_hockey_fp16.yaml ;;
+  fp32) inference_yaml=configs/config_infer_yolov8_hockey.yaml ;;
+  *) exit 2 ;;
+esac
 run_dir=$(mktemp -d)
 native_yaml="$run_dir/infer.yaml"
 native_report="$run_dir/native.tsv"
-python3 - "$native_yaml" "$parser_so" "$mode" <<'PYCONFIG'
+python3 - "$native_yaml" "$parser_so" "$mode" "$inference_yaml" <<'PYCONFIG'
 import hashlib, os, shutil, sys
 from pathlib import Path
 import yaml
 
 path, parser, mode = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
-config = yaml.safe_load(Path("configs/config_infer_yolov8_hockey_fp16.yaml").read_text())
+config = yaml.safe_load(Path(sys.argv[4]).read_text())
 prop = config["property"]
 for key in ("onnx-file", "labelfile-path"):
     source = Path(os.path.expandvars(prop[key])).resolve(strict=True)
@@ -71,11 +80,17 @@ for key in ("onnx-file", "labelfile-path"):
     prop[key] = str(local)
 prop["custom-lib-path"] = str(parser.resolve(strict=True))
 prop["batch-size"] = 2 if mode else 1
-prop["model-engine-file"] = f"{prop['onnx-file']}_b{prop['batch-size']}_gpu{prop['gpu-id']}_fp16.engine"
+precision = {0: "fp32", 2: "fp16"}[prop["network-mode"]]
+prop["model-engine-file"] = f"{prop['onnx-file']}_b{prop['batch-size']}_gpu{prop['gpu-id']}_{precision}.engine"
 path.write_text(yaml.safe_dump({"property": prop, "class-attrs-all": config["class-attrs-all"]}))
 PYCONFIG
-"$native_bin/tiled_inference_fixture" "$native_yaml" "$frames" "$mode" \
-  0.2 0.5 1 "$native_report"
+(
+  if [ "$precision" = fp32 ]; then
+    export NVIDIA_TF32_OVERRIDE=0
+  fi
+  "$native_bin/tiled_inference_fixture" "$native_yaml" "$frames" "$mode" \
+    0.2 0.5 1 "$native_report"
+)
 ```
 
 On AMD, build `//src/gst-plugins/gst-hminfer:panorama_infer_fixture` with
@@ -85,14 +100,14 @@ fixture sorts the corpus by filename, hashes the bytes it decodes, and
 uploads each still to the GPU once.
 
 ```sh
-"$amd_bin/panorama_infer_fixture" configs/config_infer_yolov8_hockey_fp16.yaml \
+"$amd_bin/panorama_infer_fixture" "$inference_yaml" \
   "$frames" "$amd_report" "$mode" 0.2 0.5 1073741824
 python3 scripts/compare_panorama_detections.py "$native_report" "$amd_report" \
-  configs/config_infer_yolov8_hockey_fp16.yaml --mode "$mode"
+  "$inference_yaml" --mode "$mode"
 ```
 
 The comparator checks the actual model and label SHA-256 against the pins
-in the inference YAML, then checks the backend, FP16 selection, inference
+in the inference YAML, then checks the backend, precision selection, inference
 interval, parser confidence, NMS threshold and top-k. It requires the
 selected full-frame or two-tile mode on both sides. The two-tile reference
 uses 0.2 overlap and 0.5 merge IoU. Both reports must account for every
@@ -155,3 +170,66 @@ Ordinary MIGraphX FP16 runs with the corrected padding still missed the
 | RX 9060 XT | Two tiles | 1,521 / 1,559 (97.56%) | 7 / 2 | 0 |
 | Radeon 780M | Full frame | 1,545 / 1,577 (97.97%) | 5 / 3 | 2 |
 | Radeon 780M | Two tiles | 1,540 / 1,564 (98.47%) | 2 / 2 | 0 |
+
+## December 3 FP32 qualification
+
+The explicit FP32 configuration passed the same 32-frame comparison using a
+fresh RTX 5090 TensorRT engine for each batch size. The fixture requires
+`NVIDIA_TF32_OVERRIDE=0` before process startup and records
+`tensorrt-fp32-no-tf32` in the report. The comparator rejects an ordinary
+TensorRT FP32 report as an explicit FP32 reference. On AMD the existing
+FP32 configuration runs the pinned ONNX directly in MIGraphX.
+
+| AMD GPU | Full frame within tolerance / matched | Two tiles within tolerance / matched | Missing / extra in either mode |
+| --- | ---: | ---: | ---: |
+| RX 9060 XT | 1,585 / 1,585 | 1,563 / 1,563 | 0 / 0 |
+| Radeon 780M | 1,585 / 1,585 | 1,563 / 1,563 | 0 / 0 |
+
+Both independent builds with TF32 disabled passed on both cards. The final
+full-frame TensorRT engine SHA-256 was
+`c7cf31f350b6ac4f32d3639d428d46ec79decacb89b064c07ab2df766e0bd744`.
+The two-tile SHA-256 was
+`4787d57664d1c7c922399f7d2bb524851998ebcb9773e8fbce3fd2e7c70f5bbc`.
+An ordinary RTX 5090 FP32 engine built with its default TF32 setting gave
+1,580/1,582 full-frame matches within tolerance on the 780M. One NVIDIA
+detection at confidence 0.450025 was missing, outside the 0.25 ± 0.05 band.
+The tiled control passed with 1,560/1,563 and zero missing or extra.
+These results apply to the explicit FP32 detector on the pinned stills.
+The shipped FP16 comparison and the AMD Program graph retain their separate
+qualification gates.
+
+### Engine latency and memory
+
+The measurements use one warm engine per mode, device-resident bindings, two
+warm-up submissions and 32 timed submissions from the pinned input corpus.
+CUDA and HIP events bracket inference on the model stream. Memory is the
+median decrease in free device memory from runtime initialization to the
+synchronized inference, including model, binding and retained runtime allocations. On the 780M
+the driver accounts for shared system memory. Image decoding, packing,
+output readback, parsing and tracking are outside the measured interval.
+
+| GPU | Precision | Full frame, ms / MiB | Two tiles, ms / MiB |
+| --- | --- | ---: | ---: |
+| RTX 5090 | FP16 | 1.7 / 280 | 11.5 / 262 |
+| RTX 5090 | FP32, TF32 disabled | 19.7 / 542 | 41.8 / 440 |
+| RX 9060 XT | FP16 | 11.4 / 633 | 21.8 / 722 |
+| RX 9060 XT | FP32 | 152.7 / 844 | 327.7 / 1004 |
+| Radeon 780M | FP16 | 76.3 / 615 | 136.6 / 643 |
+| Radeon 780M | FP32 | 146.6 / 687 | 265.3 / 751 |
+
+### FP16 precision controls
+
+With the frozen TensorRT FP16 reference, disabling MIGraphX fast math on the
+RX 9060 XT yielded 1,541/1,574 full-frame matches within tolerance. Promoting
+convolution, bias and SiLU blocks to FP32 yielded 1,546/1,575. Both had two
+unmatched boxes outside the confidence band. Using original FP32 weights
+and FP32 compute against that FP16 reference gave 1,519/1,578 with three
+outside the band. The mixed-precision experiments used offline graph copies.
+
+The ROCm 6.4.1 FP16 conversion rounded learned FP32 weights toward zero.
+Rounding the 83 convolutions' weights and biases to nearest-even before
+FP16 compilation changed 12,917,210 of 25,840,323 converted values. With
+this derived model the RX 9060 XT reached 1,542/1,575 full frame and
+1,524/1,561 tiled. The 780M reached 1,545/1,577 and 1,537/1,565. Neither
+device reached 99%. The derived file was used only for that control. Both
+FP32 qualification runs used the original model.
