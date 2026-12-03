@@ -37,7 +37,6 @@ def verify_clip(path, frames):
         stdout=subprocess.DEVNULL, check=True, timeout=30,
     )
     return video
-    return video["codec_name"]
 
 
 def run_case(cli, game, start, directory, case, streaming=False):
@@ -234,7 +233,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
                         announced.append((record["kind"], Path(filename), record["codec"]))
                 expected = []
                 for kind, (filename, codec) in archives.items():
-                    observed = verify_clip(filename, frames)
+                    observed = verify_clip(filename, frames)["codec_name"]
                     assert observed == codec, (kind, observed, codec)
                     expected.append((kind, filename, observed))
                 assert sorted(announced) == sorted(expected), (announced, expected)
