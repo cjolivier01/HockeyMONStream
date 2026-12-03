@@ -28,7 +28,7 @@ void Cuda(cudaError_t value) {
 // ordinary GPU surfaces; this test never substitutes its transform or renderer.
 class Surface {
  public:
-  Surface(unsigned width, unsigned height) : width(width), height(height) {
+  Surface(unsigned width, unsigned height, unsigned count = 1) : width(width), height(height) {
     NvBufSurfaceCreateParams params{};
     params.width = width;
     params.height = height;
@@ -40,19 +40,19 @@ class Surface {
 #else
     params.memType = NVBUF_MEM_CUDA_DEVICE;
 #endif
-    Check(NvBufSurfaceCreate(&value, 1, &params) == 0, "NvBufSurface fixture allocation failed");
-    value->numFilled = 1;
+    Check(NvBufSurfaceCreate(&value, count, &params) == 0, "NvBufSurface fixture allocation failed");
+    value->numFilled = count;
   }
   ~Surface() {
     NvBufSurfaceDestroy(value);
   }
-  std::vector<unsigned char> Pixels(const std::vector<unsigned char>* upload = nullptr) {
+  std::vector<unsigned char> Pixels(const std::vector<unsigned char>* upload = nullptr, unsigned slot = 0) {
 #if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
-    hm::surface::EglSurfaceMapper mapper(value, 0, upload == nullptr);
+    hm::surface::EglSurfaceMapper mapper(value, slot, upload == nullptr);
     Cuda(mapper.status());
     auto view = mapper.get_surface();
 #else
-    hm::surface::Surface view(&value->surfaceList[0]);
+    hm::surface::Surface view(&value->surfaceList[slot]);
 #endif
     std::vector<unsigned char> pixels(width * height * 4);
     if (upload) {
@@ -72,7 +72,7 @@ class Surface {
 
 class Cropper : public hm::playcropper::PlayCropperPriv {
  public:
-  explicit Cropper(cudaStream_t stream) : PlayCropperPriv(0, 1) {
+  explicit Cropper(cudaStream_t stream, unsigned slots = 1) : PlayCropperPriv(0, slots) {
     cuda_stream_ = stream;
     m_buffer_pool_config.max_buffers = 1;
     Check(SetProperty({"fixed-edge-rotation-angle-left", "17"}), "left rotation rejected");
@@ -258,6 +258,36 @@ std::vector<unsigned char> Run(
   return pixels;
 }
 
+void CheckTwoSlotsInOneBuffer(cudaStream_t stream) {
+  Cropper cropper(stream, 2);
+  Check(cropper.SetProperty({"no-crop", "1"}), "two-slot no-crop rejected");
+  Surface input(320, 240, 2), output(320, 240, 2);
+  const auto batch = std::unique_ptr<NvDsBatchMeta, decltype(&nvds_destroy_batch_meta)>(
+      nvds_create_batch_meta(2), nvds_destroy_batch_meta);
+  Check(batch != nullptr, "two-slot batch allocation failed");
+  for (unsigned slot = 0; slot < 2; ++slot) {
+    std::vector<unsigned char> pixels(input.width * input.height * 4, slot ? 137 : 31);
+    for (size_t i = 3; i < pixels.size(); i += 4)
+      pixels[i] = 255;
+    input.Pixels(&pixels, slot);
+    auto* frame = nvds_acquire_frame_meta_from_pool(batch.get());
+    Check(frame != nullptr, "two-slot frame allocation failed");
+    frame->source_id = frame->batch_id = slot;
+    frame->source_frame_width = input.width;
+    frame->source_frame_height = input.height;
+    nvds_add_frame_meta_to_batch(batch.get(), frame);
+  }
+  const auto status = cropper.GenerateOutput(batch.get(), input.value, output.value);
+  Check(status.ok() && output.value->numFilled == 2, "one pooled buffer did not process both surface slots");
+  Check(cudaStreamQuery(stream) == cudaSuccess, "two-slot batch returned with pending GPU work");
+  for (unsigned slot = 0; slot < 2; ++slot) {
+    const auto pixels = output.Pixels(nullptr, slot);
+    const unsigned char expected = slot ? 137 : 31;
+    Check(std::count(pixels.begin(), pixels.end(), expected) > int(output.width * output.height * 2),
+          "a Program output slot received the wrong camera pixels");
+  }
+}
+
 void CheckRotationWithoutOverlays(cudaStream_t stream, Surface& input, Surface& output) {
   Cropper cropper(stream);
   Check(cropper.SetProperty({"player-drawing-layers", "0"}), "all-off player drawing rejected");
@@ -331,6 +361,7 @@ int main(int argc, char** argv) {
       Check(input.Pixels() == original, "Aliased crop changed its input pixels");
     }
 #endif
+    CheckTwoSlotsInOneBuffer(stream);
     CheckRotationWithoutOverlays(stream, input, output);
     const auto off = Run(stream, input, output, 0, false, 0.3F);
     const auto empty = Run(stream, input, output, pa::kDrawPose, false, 1.0F);

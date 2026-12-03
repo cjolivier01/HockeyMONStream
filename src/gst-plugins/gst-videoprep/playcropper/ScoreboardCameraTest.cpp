@@ -475,22 +475,23 @@ void CheckMixedOverlay(
           Check(status.ok(), status.ToString());
           Check(cudaStreamQuery(stream) == cudaSuccess, "Cropper released scoreboard before GPU completion");
           expected.Pixels(&background);
-#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
-          hm::surface::EglSurfaceMapper mapper(expected.value, 0, false);
-          Cuda(mapper.status());
-          auto view = mapper.get_surface();
-#else
-          hm::surface::Surface view(&expected.value->surfaceList[0]);
-#endif
           const int source_frame = int(origin + i) + offset_frames;
-          if (source_frame >= 0)
-            Cuda(
-                hm::playcropper::CompositeScoreboard(
-                    *reference[source_frame * scoreboard_fps / game_fps],
-                    {view.dataptr(), view.pitch(), 320, 192, hm::gpu::PixelFormat::kRgba8},
-                    plan,
-                    stream));
-          Cuda(cudaStreamSynchronize(stream));
+          {
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
+            hm::surface::EglSurfaceMapper mapper(expected.value, 0, false);
+            Cuda(mapper.status());
+            auto view = mapper.get_surface();
+#else
+            hm::surface::Surface view(&expected.value->surfaceList[0]);
+#endif
+            if (source_frame >= 0)
+              Cuda(hm::playcropper::CompositeScoreboard(
+                  *reference[source_frame * scoreboard_fps / game_fps],
+                  {view.dataptr(), view.pitch(), 320, 192, hm::gpu::PixelFormat::kRgba8},
+                  plan,
+                  stream));
+            Cuda(cudaStreamSynchronize(stream));
+          } // Release the Jetson EGL write mapping before Pixels() acquires its read mapping.
           const auto actual = output.Pixels(), wanted = expected.Pixels();
           int max_difference = 0;
           size_t different = 0;

@@ -718,8 +718,7 @@ absl::Status PlayCropperPriv::GenerateOutput(
 
   out_surface->numFilled = 0;
 
-  size_t nr_surfaces_to_process = in_surface->numFilled;
-  assert(nr_surfaces_to_process <= m_buffer_pool_config.max_buffers);
+  const size_t nr_surfaces_to_process = in_surface->numFilled;
 
   NvDsFrameMetaList* frame_meta_list = batch_meta->frame_meta_list;
 
