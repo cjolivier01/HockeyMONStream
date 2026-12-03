@@ -755,19 +755,19 @@ What is shared, and what it costs:
 - **Configuration.** `configurator.cpp` knows the layers and the
   canonical-to-native mapping, and its product is a resolved YAML document.
   The remaining native dependencies are:
-  - enumerator values such as `NV_DS_SINK_ENCODE_FILE`, on 55 lines, and the
-    enum types in its public header. They are numbers our YAML schema defines;
-    a first-party header states them and an NVIDIA-only `static_assert` checks
-    them against the SDK-derived ones;
+  - the source selectors, including the two public methods that take
+    `std::set<NvDsSourceType>`;
   - a 300-line tail that works on `NvDsConfig`, which moves to an NVIDIA-only
     file;
-  - two `#if defined(IS_TEGRA)` blocks that pick the render sink, which would
-    silently pick the other one if the defining header went away;
   - a query of CUDA for device memory, whose answer it writes into the
     document;
   - its driver: dozens of ordered calls from `PipelineApp.cpp`. The driver
     becomes one shared function, or AMD writes a second one and drifts.
 
+  The native configurator and AMD Program archive reader use the saved sink
+  numbers in `program/SinkSchema.h`. NVIDIA builds check all ten sink types
+  and the container, codec and encoder selectors against the native enums.
+  Desktop EGL and Jetson 3D render both use type 2.
   Converter-name validation and interpolation parsing now live in first-party
   `program/VideoConverter` and `program/ArchiveInterpolation`. The configurator
   uses the shared stitching declarations in `ConfigureStitchingCore.h`.

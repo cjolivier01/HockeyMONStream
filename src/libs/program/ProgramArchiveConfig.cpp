@@ -7,6 +7,7 @@
 
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/KeyframeInterval.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 
 namespace hm::program {
 namespace {
@@ -43,7 +44,9 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
       const bool derived = four_k || mobile;
       if (!derived && name != "ENCODE_FILE")
         continue;
-      const int sink_type = four_k ? 9 : mobile ? 10 : 3;
+      const int sink_type = four_k ? sink_schema::kEncodeProgram4KFile
+          : mobile               ? sink_schema::kEncodeProgramMobileFile
+                                 : sink_schema::kEncodeFile;
       YAML::Node sink;
       std::string prefix, section;
       for (const auto& entry : config.values["pipeline"]) {
@@ -60,11 +63,12 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
       if (prefix.empty())
         return absl::InvalidArgumentError("Missing archive sink definition: " + name);
       const int id = sink["sink-id"].as<int>();
-      if (id < 0 || (!mobile && sink["codec"].as<int>() != 2) || sink["enc-type"].as<int>() != 0)
+      if (id < 0 || (!mobile && sink["codec"].as<int>() != sink_schema::kCodecH265) ||
+          sink["enc-type"].as<int>() != sink_schema::kHardwareEncoder)
         return absl::UnimplementedError("AMD archives require a nonnegative sink ID and hardware HEVC");
       if (!ids.insert(id).second)
         return absl::InvalidArgumentError("Program archive sink IDs must be unique");
-      if ((Rank(config, prefix + "container") > 0 && sink["container"].as<int>() != 1) ||
+      if ((Rank(config, prefix + "container") > 0 && sink["container"].as<int>() != sink_schema::kContainerMp4) ||
           (!mobile && Rank(config, prefix + "profile") > 0 && sink["profile"].as<int>() != 1))
         return absl::UnimplementedError("AMD archives currently require Main10 HEVC in MP4");
 

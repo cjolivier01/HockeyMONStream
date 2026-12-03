@@ -1561,6 +1561,9 @@ HM_CONFIG_ROOT="$PWD/configs" /tmp/hstream-private-gstva/run \
 Use `RENDER` for a GL preview, optionally with `--render-window-id=XID` and
 `--render-realtime`. Use `ENCODE_FILE` for the Program archive and
 `ENCODE_PROGRAM_4K_FILE` for an independent copy fitted within 3840×2160.
+Both use HEVC Main 10. `ENCODE_PROGRAM_MOBILE_FILE` writes H.264 High
+within the configured mobile size. Each `HSTREAM_OUTPUT` archive record
+reports the codec of its own stream.
 `--options=video_out.output_video_path=/path/to/new.mp4` selects an explicit
 Program filename. Sink names may be comma-separated. Rendering needs an available
 display; a headless host
