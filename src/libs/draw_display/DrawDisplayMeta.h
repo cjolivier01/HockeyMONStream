@@ -7,7 +7,9 @@
 #include "hstream/src/libs/common/Surface.h"
 #include "hstream/src/libs/draw_display/Fonts.h"
 
+#if !defined(HSTREAM_USE_HIP)
 #include <cuda_runtime.h>
+#endif
 
 #include "nvdsmeta.h"
 

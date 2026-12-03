@@ -1,9 +1,12 @@
 #include "hstream/src/gst-plugins/gst-videoprep/playtracker/playtracker.h"
+#if defined(HSTREAM_USE_HIP)
+#include "hstream/src/libs/gpu/Runtime.h"
+#else
 #include <cuda_runtime.h>
+#endif
 #include <gst/base/gstbasetransform.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
-#include <npp.h>
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -31,7 +34,6 @@
 #include "nvdsmeta.h"
 
 #include <assert.h>
-#include <cuda.h>
 #include <unistd.h>
 #include <yaml-cpp/node/parse.h>
 

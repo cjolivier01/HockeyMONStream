@@ -12,6 +12,9 @@
 #include "gstnvdsmeta.h"
 #include "hstream/src/gst-plugins/gst-fieldmask/SavedFieldMask.h"
 #include "hstream/src/gst-plugins/gst-fieldmask/fieldmask_payload.h"
+#include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
+#include "hstream/src/gst-plugins/gst-videoprep/playtracker/playtracker_payload.h"
+#include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/DetectionSnapshotMeta.h"
 #include "hstream/src/libs/common/PackedFrameColor.h"
 #include "hstream/src/libs/common/StitchingFramePairMeta.h"
@@ -21,11 +24,13 @@
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
 #include "hstream/src/libs/media/TestMp4.h"
+#include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
 #include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/RinkSegmentation.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
+#include "hstream/src/libs/tracking/ProgramCameraMapping.h"
 #include "nvbufsurface.h"
 
 namespace {
@@ -61,6 +66,7 @@ struct Output {
   unsigned start;
   unsigned frames = 0;
   int width;
+  bool render_camera;
   void* address = nullptr;
   std::mutex mutex;
   std::condition_variable ready;
@@ -128,6 +134,29 @@ struct Output {
     g_assert_cmpstr(id->hugin_generation().c_str(), ==, self.generation.c_str());
     g_assert_false(id->generation().empty());
 
+    using Camera = hm::playtracker::PlayTrackerPayload;
+    const auto* camera = Camera::get_payload<Camera>(frame);
+    g_assert_nonnull(camera);
+    const auto& arena = camera->arena_box();
+    g_assert_cmpfloat(arena.left, >, 0);
+    g_assert_cmpfloat(arena.right, <, self.width);
+    g_assert_cmpfloat(arena.bottom, ==, 192);
+    unsigned people = 0, boxes = 0;
+    for (auto* item = frame->obj_meta_list; item; item = item->next) {
+      const auto* object = static_cast<const NvDsObjectMeta*>(item->data);
+      if (object->object_id != UNTRACKED_OBJECT_ID)
+        ++people;
+      else {
+        g_assert_cmpfloat(object->rect_params.width, >, 0);
+        g_assert_cmpfloat(object->rect_params.height, >, 0);
+        ++boxes;
+      }
+    }
+    // Two measured frames confirm the player, then the predicted frames must
+    // continue to drive both camera boxes.
+    g_assert_cmpuint(people, ==, self.frames >= 2 ? 1 : 0);
+    g_assert_cmpuint(boxes, ==, people * 2);
+
     GstCaps* caps = gst_pad_get_current_caps(pad);
     GstVideoInfo video{};
     g_assert_true(gst_video_info_from_caps(&video, caps));
@@ -148,13 +177,23 @@ struct Output {
     if (!self.address)
       self.address = image.dataPtr;
     g_assert_true(image.dataPtr == self.address);
-    const auto* row = static_cast<const uint8_t*>(image.dataPtr) + 64 * image.pitch;
+    const auto* row = static_cast<const uint8_t*>(image.dataPtr) + 110 * image.pitch;
     const int native[] = {72 + 6 * int(physical % 8), 135 + 6 * int((2 * physical) % 8)};
     for (unsigned camera = 0; camera < 2; ++camera) {
       std::array<uint8_t, 4> rgba{};
-      const auto* sample = row + 4 * (camera ? 416 : 64);
+      const auto* sample = row + 4 * (camera ? 440 : 8);
       g_assert_cmpint(hipMemcpy(rgba.data(), sample, rgba.size(), hipMemcpyDeviceToHost), ==, hipSuccess);
       g_assert_cmpint(std::abs(int(rgba[1]) - ExpectedGreen(native[camera])), <=, 4);
+    }
+    if (self.render_camera && people) {
+      // The policy draws the saved ice arena in red. Read its left border on
+      // the odd-width panorama to exercise the actual HIP stride and fence.
+      std::array<uint8_t, 4> border{};
+      const auto* edge = static_cast<const uint8_t*>(image.dataPtr) + 80 * image.pitch + 4 * int(arena.left);
+      g_assert_cmpint(hipMemcpy(border.data(), edge, border.size(), hipMemcpyDeviceToHost), ==, hipSuccess);
+      g_assert_cmpuint(border[0], ==, 255);
+      g_assert_cmpuint(border[1], ==, 64);
+      g_assert_cmpuint(border[2], ==, 64);
     }
     gst_buffer_unmap(buffer, &descriptor);
     ++self.frames;
@@ -232,6 +271,8 @@ void RunGenerations(
     const std::array<std::filesystem::path, 2>& files,
     hm::gpu::VaStereoVideo& reader,
     bool ten_bit,
+    const std::filesystem::path& camera_config,
+    const hm::tracking::TrackerConfig& tracker_config,
     const std::filesystem::path& archive = {}) {
   GstElement* graph = gst_pipeline_new(nullptr);
   GstElement* stitcher = gst_element_factory_make("hmstitcher", nullptr);
@@ -257,8 +298,14 @@ void RunGenerations(
       nullptr);
   g_object_set(sink, "enable-last-sample", FALSE, "sync", FALSE, "async", FALSE, nullptr);
   auto* mask = Take(hm::program::CreateSavedFieldMask(game, -.1f, .1f));
-  gst_bin_add_many(GST_BIN(graph), stitcher, mask, sink, nullptr);
-  g_assert_true(gst_element_link(stitcher, mask));
+  auto* tracker = Take(hm::program::CreatePanoramaTracker(tracker_config, 1));
+  auto* camera = gst_element_factory_make("vpplaytracker", nullptr);
+  g_assert_nonnull(camera);
+  g_object_set(camera, "plugin-type", "vpplaytracker", "config-file", camera_config.c_str(), nullptr);
+  if (!archive.empty())
+    g_object_set(camera, "plugin-private-config", "draw=1;show=1", nullptr);
+  gst_bin_add_many(GST_BIN(graph), stitcher, mask, tracker, camera, sink, nullptr);
+  g_assert_true(gst_element_link_many(stitcher, mask, tracker, camera, nullptr));
   MaskProbes mask_probes;
   auto* mask_input = gst_element_get_static_pad(mask, "sink");
   auto* mask_output = gst_element_get_static_pad(mask, "src");
@@ -268,13 +315,13 @@ void RunGenerations(
   gst_object_unref(mask_output);
   std::unique_ptr<hm::program::VaStitchedArchiveBranch> branch;
   if (archive.empty()) {
-    g_assert_true(gst_element_link(mask, sink));
+    g_assert_true(gst_element_link(camera, sink));
   } else {
     auto* tee = gst_element_factory_make("tee", nullptr);
     auto* queue = gst_element_factory_make("queue", nullptr);
     gst_bin_add_many(GST_BIN(graph), tee, queue, nullptr);
     g_object_set(queue, "max-size-buffers", 1U, "max-size-bytes", 0U, "max-size-time", guint64(0), nullptr);
-    g_assert_true(gst_element_link_many(mask, tee, queue, sink, nullptr));
+    g_assert_true(gst_element_link_many(camera, tee, queue, sink, nullptr));
     GstVideoInfo encoded{};
     g_assert_true(gst_video_info_set_format(&encoded, GST_VIDEO_FORMAT_NV12, 449, 192));
     encoded.fps_n = 25;
@@ -312,6 +359,7 @@ void RunGenerations(
   observed.generation = calibration;
   observed.start = 0;
   observed.width = archive.empty() ? 448 : 449;
+  observed.render_camera = !archive.empty();
   gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, Output::Inspect, &observed, nullptr);
   const hm::program::VaStereoSourceConfig config{{{{{}, 384, 192}, {{}, 256, 128}}}, 0, 1, 1};
   auto* entry = gst_element_get_static_pad(stitcher, "sink");
@@ -363,8 +411,14 @@ void RunGenerations(
   }
 }
 
-int Run() {
+int Run(const std::filesystem::path& structural_camera) {
   hm::media::test::Directory dir;
+  const auto baseline = Take(hm::baseline_config::load_from_root(structural_camera.parent_path()));
+  g_assert_cmpint(setenv("XDG_CACHE_HOME", dir.path.c_str(), 1), ==, 0);
+  const auto tracker_config = Take(hm::program::ResolveAmdProgramSettings(baseline.values)).tracker;
+  const auto camera_config = dir.path / "effective-camera.yaml";
+  std::ofstream(camera_config) << Take(
+      hm::tracking::ResolveProgramCameraConfig(baseline.values, {}, 0, YAML::LoadFile(structural_camera.string())));
   hm::stitcher::test::WriteSavedGame(dir.path);
   SaveTestMask(dir.path, 448);
   std::string generation;
@@ -389,7 +443,8 @@ int Run() {
         8};
     auto reader = Take(hm::gpu::VaStereoVideo::Create({{cfg, cfg}, {{{files[0]}, {files[1]}}}, {0, 0}}, {}));
     const auto before = hm_dsbase_live_surfaces();
-    RunGenerations(dir.path, generation, files, *reader, format == GST_VIDEO_FORMAT_P010_10LE);
+    RunGenerations(
+        dir.path, generation, files, *reader, format == GST_VIDEO_FORMAT_P010_10LE, camera_config, tracker_config);
     if (format == GST_VIDEO_FORMAT_NV12) {
       auto archive = dir.path / "panorama.mp4";
       // The uncropped Program-side panorama stays 449 pixels wide. The archive
@@ -403,7 +458,7 @@ int Run() {
         Check(load.artifact_lock && !load.generation_id.empty(), "Odd calibration was not accepted");
         odd_generation = load.generation_id;
       }
-      RunGenerations(odd_game, odd_generation, files, *reader, false, archive);
+      RunGenerations(odd_game, odd_generation, files, *reader, false, camera_config, tracker_config, archive);
       const auto track = Take(hm::media::ReadMp4VideoTrack(archive, 5 * GST_SECOND, {}));
       Check(
           track.width == 448 && track.height == 192 && track.frames == 6 && track.duration_ns == 6 * kPeriod,
@@ -424,9 +479,9 @@ int Run() {
                 gst_sample_get_buffer(frame->sample.get()), stream, hm::gpu::VaHipFrame::Access::kRead));
         const auto& y = image->plane(0);
         uint8_t left{}, right{};
-        const auto* row = static_cast<const uint8_t*>(y.data) + 64 * y.pitch;
-        g_assert_cmpint(hipMemcpy(&left, row + 64, 1, hipMemcpyDeviceToHost), ==, hipSuccess);
-        g_assert_cmpint(hipMemcpy(&right, row + 416, 1, hipMemcpyDeviceToHost), ==, hipSuccess);
+        const auto* row = static_cast<const uint8_t*>(y.data) + 110 * y.pitch;
+        g_assert_cmpint(hipMemcpy(&left, row + 8, 1, hipMemcpyDeviceToHost), ==, hipSuccess);
+        g_assert_cmpint(hipMemcpy(&right, row + 440, 1, hipMemcpyDeviceToHost), ==, hipSuccess);
         g_assert_cmpint(right, >, left + 25);
         const auto done = image->Complete();
         Check(done.ok(), done.ToString());
@@ -442,8 +497,8 @@ int Run() {
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
-  g_assert_cmpint(argc, ==, 3);
-  for (int i = 1; i < argc; ++i) {
+  g_assert_cmpint(argc, ==, 4);
+  for (int i = 1; i <= 2; ++i) {
     GError* error{};
     auto* plugin = gst_plugin_load_file(argv[i], &error);
     g_assert_no_error(error);
@@ -457,7 +512,7 @@ int main(int argc, char** argv) {
     gst_object_unref(plugin);
   }
   try {
-    return hm::gpu::va_import_testing::UnderEachMode(Run);
+    return hm::gpu::va_import_testing::UnderEachMode([&] { return Run(argv[3]); });
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

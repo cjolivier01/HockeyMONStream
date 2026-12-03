@@ -1,6 +1,10 @@
 #include "hstream/src/libs/draw_display/Fonts.h"
 
+#if defined(HSTREAM_USE_HIP)
+#include "hstream/src/libs/gpu/Runtime.h"
+#else
 #include <cuda_runtime.h>
+#endif
 #include <cassert>
 #include <fstream>
 #include <iostream>

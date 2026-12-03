@@ -1,5 +1,7 @@
 #pragma once
 
+#include "hstream/src/libs/common/ManagedObject.h"
+
 #include <filesystem>
 #include <iostream>
 #include <random>

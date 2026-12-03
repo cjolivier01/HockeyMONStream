@@ -1,6 +1,10 @@
 #pragma once
 
+#if defined(HSTREAM_USE_HIP)
+#include "hstream/src/libs/common/Status.h"
+#else
 #include <cuda_runtime.h>
+#endif
 #include <nvdsmeta.h>
 
 #include <atomic>

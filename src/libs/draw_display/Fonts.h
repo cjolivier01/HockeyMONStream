@@ -1,6 +1,8 @@
 #pragma once
 
+#if !defined(HSTREAM_USE_HIP)
 #include <cuda_runtime.h>
+#endif
 
 #include <memory>
 #include <string>

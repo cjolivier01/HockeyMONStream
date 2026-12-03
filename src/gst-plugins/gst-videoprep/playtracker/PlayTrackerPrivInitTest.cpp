@@ -9,7 +9,11 @@
 #include "absl/status/status.h"
 #include "hockeymon/csrc/play_tracker/PlayTrackerSnapshot.h"
 
+#if defined(HSTREAM_USE_HIP)
+#include "hstream/src/libs/gpu/Runtime.h"
+#else
 #include <cuda_runtime.h>
+#endif
 #include <gst/gst.h>
 
 #include <algorithm>
