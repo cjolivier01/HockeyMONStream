@@ -7,16 +7,26 @@ pipeline. On the shared graph, two VA camera streams reach the same
 `hmstitcher` implementation used on NVIDIA, compiled for HIP. The saved-game fixture follows
 alternating detected and skipped frames through rink filtering, tracking,
 the Program camera and the cropper. A separate archive branch preserves
-the uncropped 10-bit panorama. The shared graph's CLI cutover is still open.
+the uncropped 10-bit panorama. The opt-in `hstream-cli-streaming` target
+runs the shared graph for a finite, saved stereo recording and produces one
+HEVC/AAC Program archive. Switching the installed CLI and desktop to this
+graph remains open.
 [Shipped AMD capabilities](amd-gpu.md) · [Element contracts and suites](gpu-backend-element-contracts.md)
+
+NVIDIA keeps its current launcher. AMD keeps its own launcher and connects it
+to the same video-processing elements. The two launchers now share the
+settings-overlay reader, stitcher blend rules and saved sink numbers. The
+provenance audit admits ten MIT sample files for the AMD port. The additional
+NVIDIA application sources stay outside the AMD build.
+[Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
 
 | Milestones | Merged and exercised | Still open |
 | --- | --- | --- |
 | 1, 1b, 2 — runtime and batch layer | GPU inference and GLES shader draws in both runtime startup orders on both AMD devices, build isolation, audited sources, the pinned metadata and batching libraries, HIP surfaces and pools. The ten admitted sample-derived files ship with their MIT notice. | Remaining conformance cases are tracked under the [element contracts](gpu-backend-element-contracts.md#carried-into-the-milestones). |
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
-| 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The application still needs to supply the shared graph's structural configuration. |
+| 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | The shipped FP16 model misses the 99% detector gate in both inference modes. |
-| 7, 8 — outputs and CLI cutover | A fitted HEVC branch preserves the full panorama on a sibling branch. GPU watermark and recorded-audio handoff have hardware coverage. Both CLIs report the absolute clip-end boundary. | Exact archive lengths for timed clips, CLI routing, archive publication, package and installed-run checks, and performance qualification through the installed streaming CLI on the 8 GiB card. Milestone 7 is proceeding with the existing first-party AMD application (route 2). |
+| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a finite HEVC archive with recorded audio. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | Other sinks, preview and control on the streaming CLI, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Automatic calibration, streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
@@ -74,11 +84,39 @@ final GOPs.
 [https://github.com/cjolivier01/HockeyMONStream/pull/544](https://github.com/cjolivier01/HockeyMONStream/pull/544) ·
 [https://github.com/cjolivier01/HockeyMONStream/pull/541](https://github.com/cjolivier01/HockeyMONStream/pull/541)
 
+The saved sink numbers matched on desktop NVIDIA and Jetson in 24 configuration
+runs covering both memory profiles and accepted and rejected settings. On the
+RX 9060 XT, the archive announcements matched the probed streams for the
+two HEVC outputs and the H.264 mobile output. The RTX 4090 median changed
+from 57.098 to 57.080 fps (−0.032%) with 8,316 MiB peak above idle on both.
+The Jetson archive capability test still fails its invalid GPU ordinal check
+on both base and candidate.
+[https://github.com/cjolivier01/HockeyMONStream/pull/552](https://github.com/cjolivier01/HockeyMONStream/pull/552)
+
+With the shared settings reader and blend resolver, the integrated RTX 4090
+build measured 57.082 fps against the same 57.098 fps base (−0.028%), with
+8,316 MiB median peak above idle in both. The low-memory archive contained
+187 packets of 4K HEVC Main and 146 of stereo AAC-LC. On AMD, a run-only
+overlay supplied the start and a filename containing both a comma and an
+equals sign. The resulting clip contained 16 frames and the saved game
+configuration retained its SHA-256.
+[https://github.com/cjolivier01/HockeyMONStream/pull/551](https://github.com/cjolivier01/HockeyMONStream/pull/551)
+
 For the same absolute clip-end request, AMD published 16 frames and the
 NVIDIA encoder drained 27 video packets. Both reported `end-boundary`.
 The RTX 4090 reference measured 57.097 fps before the AMD clip change and
 57.100 fps after, with 8,316 MiB peak above idle on both revisions.
 [https://github.com/cjolivier01/HockeyMONStream/pull/546](https://github.com/cjolivier01/HockeyMONStream/pull/546)
+
+The opt-in streaming CLI published a 16-frame HEVC archive with 14 AAC
+packets on the RX 9060 XT. Managed finalization produced the recording and
+sidecar and cleaned up the private work. When the CLI reported the boundary
+frame, sending SIGTERM produced an interrupted result and left no archive or
+recording claim. A separate 36-frame archive retained both tracks and its
+requested duration after the CLI rejected seek, preview and pause requests. The 21.133 fps measurement above belongs to the
+real-model graph fixture. Installed CLI performance remains a cutover check.
+[Archive invocation](amd-gpu.md#opt-in-streaming-program-archive-cli) ·
+[https://github.com/cjolivier01/HockeyMONStream/pull/553](https://github.com/cjolivier01/HockeyMONStream/pull/553)
 
 The corrected resize produces byte-identical AMD and NVIDIA inputs on all 32
 pinned frames in full-frame and two-tile mode. Using the frozen NVIDIA engine's
