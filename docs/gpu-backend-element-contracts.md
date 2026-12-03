@@ -378,7 +378,8 @@ Sharing and retention:
   frame keeps its parent references. The shared `independent_output_test`
   retains both the inserted and ordinary hardware outputs while it reacquires
   the upstream pool's sole allocation. With an in-place output, the same
-  acquisition waits for the downstream reference.
+  acquisition waits for the downstream reference. These cases
+  passed on both AMD cards, desktop CUDA and Jetson.
 - A tap never holds a producer's only buffer. A tap holds up to two: one in
   its leaky queue and one in the element behind it. The graph builder sizes a
   tapped pool for its consumer plus two per tap, and where the profile fixes a

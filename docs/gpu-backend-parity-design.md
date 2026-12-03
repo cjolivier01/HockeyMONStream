@@ -12,7 +12,7 @@ the uncropped 10-bit panorama. The shared graph's CLI cutover is still open.
 
 | Milestones | Merged and exercised | Still open |
 | --- | --- | --- |
-| 1, 1b, 2 — runtime and batch layer | Private runtime discovery, build isolation, audited sources, the pinned metadata and batching libraries, HIP surfaces and pools. The ten admitted sample-derived files ship with their MIT notice. | Remaining conformance cases are tracked under the [element contracts](gpu-backend-element-contracts.md#carried-into-the-milestones). |
+| 1, 1b, 2 — runtime and batch layer | GPU inference and GLES shader draws in both runtime startup orders on both AMD devices, build isolation, audited sources, the pinned metadata and batching libraries, HIP surfaces and pools. The ten admitted sample-derived files ship with their MIT notice. | Remaining conformance cases are tracked under the [element contracts](gpu-backend-element-contracts.md#carried-into-the-milestones). |
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The application still needs to supply the shared graph's structural configuration. |
 | 6 — Program elements | The saved stereo fixture connects `hmfieldmask`, `hmtracker`, `vpplaytracker` and `playcropper` using injected detections. The real detector, camera telemetry recording and replay, scoreboard inputs and overlay pixels have dedicated tests. | The shipped FP16 model misses the 99% gate in both inference modes. The real-model 4K Program reference, its camera trajectory and telemetry publication still need end-to-end qualification. |
@@ -55,6 +55,14 @@ medians peaked at 8,316 MiB above idle. The forced low-memory runs for both
 changes produced 3840×2160 HEVC Main and 48 kHz stereo AAC-LC.
 [https://github.com/cjolivier01/HockeyMONStream/pull/540](https://github.com/cjolivier01/HockeyMONStream/pull/540) ·
 [https://github.com/cjolivier01/HockeyMONStream/pull/539](https://github.com/cjolivier01/HockeyMONStream/pull/539)
+
+The independent-output change measured 57.117 fps at 8,316 MiB on the same
+RTX 4090. With the integrated Program cropper the median was 57.114 fps
+at 8,242 MiB. The forced low-memory cropper run produced 186 HEVC and 145
+AAC packets. A separate Jetson camera test covered repeated scoreboard
+seeks into the first, middle and final GOPs.
+[https://github.com/cjolivier01/HockeyMONStream/pull/544](https://github.com/cjolivier01/HockeyMONStream/pull/544) ·
+[https://github.com/cjolivier01/HockeyMONStream/pull/541](https://github.com/cjolivier01/HockeyMONStream/pull/541)
 
 The corrected resize produces byte-identical AMD and NVIDIA inputs on all 32
 pinned frames in full-frame and two-tile mode. Using the frozen NVIDIA engine's
