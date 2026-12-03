@@ -14,7 +14,9 @@ VA archive. The opt-in `hminfer` and `hmtracker` also passed their individual
 metadata and skipped-frame tests. The shared Program graph still needs to
 connect the detector, tracker, camera policy and cropper in the application.
 The detector input matched NVIDIA on all 32 pinned frames. The native
-MIGraphX FP16 box comparison missed the 99% gate on both AMD GPUs.
+MIGraphX FP16 box comparison missed the 99% gate on both AMD GPUs. With the
+separately selected FP32 configuration and an RTX 5090 reference built with
+TF32 disabled, both AMD GPUs passed in full-frame and tiled mode.
 [Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)

@@ -151,11 +151,17 @@ int main(int argc, char** argv) {
       const auto onnx = native_path("onnx-file");
       const auto engine = native_path("model-engine-file");
       const auto gpu = property["gpu-id"].as<unsigned>();
-      Check(property["network-mode"].as<int>() == 2, "The pinned detector comparison requires FP16");
+      const int precision = property["network-mode"].as<int>();
+      Check(precision == 0 || precision == 2, "The pinned detector comparison requires FP32 or FP16");
+      if (precision == 0) {
+        Check(
+            g_strcmp0(g_getenv("NVIDIA_TF32_OVERRIDE"), "0") == 0,
+            "Set NVIDIA_TF32_OVERRIDE=0 before starting the FP32 reference fixture");
+      }
       // DeepStream writes rebuilt engines next to the ONNX. Check that name
       // as well as the load path so an existing engine cannot be overwritten.
       const auto rebuilt = onnx.string() + "_b" + std::to_string(owner.config.batch_size) + "_gpu" +
-          std::to_string(gpu) + "_fp16.engine";
+          std::to_string(gpu) + (precision == 0 ? "_fp32.engine" : "_fp16.engine");
       Check(
           std::filesystem::equivalent(onnx.parent_path(), std::filesystem::absolute(argv[1]).parent_path()) &&
               engine == rebuilt,
@@ -165,7 +171,7 @@ int main(int argc, char** argv) {
           "Use a fresh TensorRT engine path so the reference is built from the reported ONNX");
       hm::detection::WriteDetectorFixtureRun(
           report,
-          "tensorrt",
+          precision == 0 ? "tensorrt-fp32-no-tf32" : "tensorrt",
           config,
           onnx,
           property["labelfile-path"] ? native_path("labelfile-path") : std::filesystem::path{},

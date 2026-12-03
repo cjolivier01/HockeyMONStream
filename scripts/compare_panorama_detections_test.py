@@ -49,6 +49,23 @@ class DetectorAcceptanceTest(unittest.TestCase):
                 path.write_text(bad)
                 with self.assertRaises(ValueError):
                     read_report(path, {0: "a" * 64}, expected)
+        config["property"]["network-mode"] = 0
+        fp32 = expected_run(config, 1, "tensorrt")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fp32.tsv"
+            fp32_header = header.replace("\t2\t0\t", "\t0\t0\t", 1)
+            path.write_text(fp32_header + frame)
+            with self.assertRaises(ValueError):
+                read_report(path, {0: "a" * 64}, fp32)
+            path.write_text(fp32_header.replace("tensorrt", "tensorrt-fp32-no-tf32") + frame)
+            self.assertEqual(read_report(path, {0: "a" * 64}, fp32), {0: []})
+            with self.assertRaises(ValueError):
+                read_report(path, {0: "a" * 64}, expected)
+        for mode in (1, 3):
+            config["property"]["network-mode"] = mode
+            with self.assertRaises(ValueError):
+                expected_run(config, 1, "tensorrt")
+        config["property"]["network-mode"] = 2
         del config["pretrained-assets"][0]
         with self.assertRaises(ValueError):
             expected_run(config, 1, "tensorrt")
