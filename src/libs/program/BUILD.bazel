@@ -354,6 +354,25 @@ cc_test(
 )
 
 cc_library(
+    name = "blend_settings",
+    srcs = ["ProgramBlendSettings.cpp"],
+    hdrs = ["ProgramBlendSettings.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        "//src/libs/common:config_path", "//src/libs/stitching:stitching_algorithms",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+cc_library(
+    name = "runtime_settings_overlay",
+    srcs = ["RuntimeSettingsOverlay.cpp"],
+    hdrs = ["RuntimeSettingsOverlay.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["//src/libs/stitching:transaction_state", "@com_google_absl//absl/status:statusor", "@yaml-cpp"],
+)
+
+cc_library(
     name = "launch_config",
     srcs = ["ProgramLaunchConfig.cpp", "ProgramTrackerEdgeAngles.cpp"],
     hdrs = ["ProgramLaunchConfig.h", "ProgramTrackerEdgeAngles.h"],
@@ -361,7 +380,7 @@ cc_library(
     deps = [
         "//src/libs/detection:tile_inference_config",
     "//src/libs/common:game_storage",
-        ":amd_program_settings", "//src/libs/common:config_layers",
+        ":amd_program_settings", ":blend_settings", ":runtime_settings_overlay", "//src/libs/common:config_layers",
         "//src/libs/common:baseline_config", "//src/libs/common:user_config",
         "//src/libs/stitching:game_config", "//src/libs/tracking:program_camera_mapping",
         "//src/libs/stitching:stitching_algorithms",

@@ -39,12 +39,13 @@ struct ProgramConfiguration {
   LeafRanks ranks;
   // Independent snapshots in precedence order for mappings with aliases.
   // Native structural defaults share the first layer with the baseline;
-  // all option groups form one launch layer, matching native alias precedence.
+  // the settings overlay and all option groups share one launch rank.
   std::vector<YAML::Node> layers;
 };
 
 // Immutable input snapshots. Baseline -> user -> game, then native application
-// structural underlay in pipeline, then CLI --options groups. Every group uses
+// structural underlay in pipeline, then the optional run-only settings overlay
+// followed by CLI --options groups. Every group uses
 // first-wins duplicate keys, while later groups override earlier groups, as in
 // the NVIDIA CLI. Native file resolution and canonical camera mapping follow
 // this merge and use the returned leaf ranks.
@@ -53,5 +54,6 @@ absl::StatusOr<ProgramConfiguration> ResolveProgramConfiguration(
     const YAML::Node& user,
     const YAML::Node& game,
     const YAML::Node& native_app,
-    const std::vector<std::string>& option_groups);
+    const std::vector<std::string>& option_groups,
+    const YAML::Node* settings_overlay = nullptr);
 } // namespace hm::config

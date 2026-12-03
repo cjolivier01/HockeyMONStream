@@ -167,7 +167,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       hm::program::LoadProgramLaunchConfig(
           args.game,
           args.application.empty() ? root / "ds_hockey_app_config.yaml" : std::filesystem::path(args.application),
-          args.options));
+          args.options,
+          args.settings_overlay));
   auto output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
   const auto start = args.start.value_or(output_config.start_ns);
   const auto limit = args.limit;
