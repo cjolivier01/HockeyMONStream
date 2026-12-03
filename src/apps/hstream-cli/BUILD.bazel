@@ -239,6 +239,19 @@ cc_binary(
     }),
 )
 
+# Uses the production CLI entry point and configurator on an isolated game copy.
+cc_binary(
+    name = "configurator_guard",
+    testonly = True,
+    tags = ["manual", "nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = HSTREAM_CLI_SRCS,
+    copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_CONFIGURATOR_GUARD"],
+    data = HSTREAM_CLI_RUNTIME_DATA,
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    deps = HSTREAM_CLI_DEPS,
+)
+
 cc_test(
     name = "int8_sample_plan_test",
     srcs = ["Int8SamplePlanTest.cpp", "Int8SamplePlan.h"],
