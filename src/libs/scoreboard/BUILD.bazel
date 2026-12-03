@@ -173,6 +173,21 @@ cc_library(
 )
 
 cc_test(
+    name = "camera_seek_test",
+    srcs = ["CameraSeekTest.cpp"],
+    tags = ["local", "manual", "requires-gpu"],
+    deps = [
+        ":camera_decoder",
+        ":camera_images",
+        "//src/libs/media:mp4_video_track",
+        "//src/libs/media:test_mp4",
+    ] + select({
+        "//:use_hip": ["//src/libs/gpu/vaapi:va_import_test_modes"],
+        "//conditions:default": [],
+    }),
+)
+
+cc_test(
     name = "camera_decoder_test",
     srcs = ["CameraDecoderTest.cpp"],
     tags = [

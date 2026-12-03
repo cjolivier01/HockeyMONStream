@@ -52,6 +52,17 @@ absl::StatusOr<Mp4VideoTrack> ReadMp4VideoTrack(
     int64_t timeout_ns,
     const std::function<bool()>& is_cancelled,
     const std::function<Clock::time_point()>& operation_now) {
+  return ReadMp4VideoTrack(file, timeout_ns, is_cancelled, operation_now, nullptr);
+}
+
+absl::StatusOr<Mp4VideoTrack> ReadMp4VideoTrack(
+    const std::filesystem::path& file,
+    int64_t timeout_ns,
+    const std::function<bool()>& is_cancelled,
+    const std::function<Clock::time_point()>& operation_now,
+    Mp4SeekPoint* seek) {
+  if (seek)
+    seek->starts_at_first_keyframe = false;
   if (timeout_ns <= 0)
     return absl::InvalidArgumentError("MP4 metadata requires a positive timeout");
   Clock::time_point now;
@@ -95,9 +106,9 @@ absl::StatusOr<Mp4VideoTrack> ReadMp4VideoTrack(
     av_strerror(opened, detail, sizeof(detail));
     return absl::DataLossError("Cannot read MP4 metadata: " + file.string() + ": " + detail);
   }
-  const AVStream* video = nullptr;
+  AVStream* video = nullptr;
   for (unsigned index = 0; index < context->nb_streams; ++index) {
-    const auto* stream = context->streams[index];
+    auto* stream = context->streams[index];
     if (stream->codecpar->codec_type != AVMEDIA_TYPE_VIDEO)
       continue;
     if (video || (stream->disposition & AV_DISPOSITION_ATTACHED_PIC))
@@ -127,6 +138,17 @@ absl::StatusOr<Mp4VideoTrack> ReadMp4VideoTrack(
   const auto display = StreamDisplayTransform(*video);
   if (!display.ok())
     return display.status();
+  if (seek && seek->time_ns > *start && seek->time_ns < *start + *length &&
+      avformat_index_get_entries_count(video) == video->nb_frames) {
+    // MP4 indexes sync samples on the decode clock. A reordered second GOP
+    // can be selected early here, in which case keep the normal decoder seek.
+    const auto ticks = av_rescale_q_rnd(seek->time_ns, {1, 1000000000}, video->time_base, AV_ROUND_DOWN);
+    if (ticks >= 0 && av_index_search_timestamp(video, ticks, AVSEEK_FLAG_BACKWARD) == 0) {
+      const auto* first = avformat_index_get_entry(video, 0);
+      seek->starts_at_first_keyframe =
+          first && (first->flags & (AVINDEX_KEYFRAME | AVINDEX_DISCARD_FRAME)) == AVINDEX_KEYFRAME;
+    }
+  }
   return Mp4VideoTrack{
       codec->codec_id == AV_CODEC_ID_H264 ? VideoCodec::kH264 : VideoCodec::kHevc,
       codec->width,

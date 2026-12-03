@@ -105,7 +105,7 @@ AMD_RENDER_NODE ?= $(shell for node in /sys/class/drm/renderD*; do if [ "$$(base
 test-amd-import: private-amd-gstreamer
 	@if [ -z "$(strip $(AMD_RENDER_NODE))" ]; then echo "No AMD render node found; set AMD_RENDER_NODE=/dev/dri/renderDN." >&2; exit 2; fi
 	"$(AMD_GSTREAMER_PREFIX)/run" $(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_env=GST_PLUGIN_PATH_1_0 --test_output=errors //src/libs/gpu/vaapi:va_import_test //src/gst-plugins/gst-rink-map:rink_map_gpu_test
-	"$(AMD_GSTREAMER_PREFIX)/run" $(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_env=GST_PLUGIN_PATH_1_0 --test_output=errors --test_arg=--va --test_arg=$(AMD_RENDER_NODE) //src/libs/scoreboard:camera_decoder_test
+	"$(AMD_GSTREAMER_PREFIX)/run" $(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_env=GST_PLUGIN_PATH_1_0 --test_output=errors --test_arg=--va --test_arg=$(AMD_RENDER_NODE) //src/libs/scoreboard:camera_decoder_test //src/libs/scoreboard:camera_seek_test
 
 test-amd-inference:
 	$(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_output=errors //src/libs/gpu/migraphx:session_test //src/libs/detection:gpu_test //src/libs/detection:postprocess_test //src/libs/detection:hip_detector_failure_test
