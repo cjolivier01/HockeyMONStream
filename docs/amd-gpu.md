@@ -927,7 +927,7 @@ or P010 encoder bounds determine the fitted even dimensions. On both AMD cards
 the saved stereo graph keeps its 449×192 RGBA panorama on the sibling branch
 and decodes both cameras from the Lanczos-fitted 448×192 HEVC archive.
 The same archive branch takes native BGR10A2 from the high-bit stitcher. With
-Rec.709 Main 10 inputs it converts the fitted panorama directly to the VA
+matched Rec.709 or BT.2020-10 camera inputs it converts the fitted panorama directly to the VA
 encoder's P010 surface. The hardware test reads the encoded profile and pixel
 format from the MP4, then verifies each decoded frame's timing, transfer,
 primaries, luma and chroma. The packed RGB10A2 input route also remains

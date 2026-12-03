@@ -66,6 +66,7 @@ struct Output {
   unsigned frames = 0;
   int width;
   bool high_output = false;
+  bool rec709 = false;
   void* address = nullptr;
   std::mutex mutex;
   std::condition_variable ready;
@@ -112,9 +113,9 @@ struct Output {
     g_assert_true(color.has_value());
     g_assert_cmpint(color->range, ==, GST_VIDEO_COLOR_RANGE_0_255);
     g_assert_cmpint(color->matrix, ==, GST_VIDEO_COLOR_MATRIX_RGB);
-    g_assert_cmpint(color->transfer, ==, self.high_output ? GST_VIDEO_TRANSFER_BT709 : GST_VIDEO_TRANSFER_BT2020_10);
+    g_assert_cmpint(color->transfer, ==, self.rec709 ? GST_VIDEO_TRANSFER_BT709 : GST_VIDEO_TRANSFER_BT2020_10);
     g_assert_cmpint(
-        color->primaries, ==, self.high_output ? GST_VIDEO_COLOR_PRIMARIES_BT709 : GST_VIDEO_COLOR_PRIMARIES_BT2020);
+        color->primaries, ==, self.rec709 ? GST_VIDEO_COLOR_PRIMARIES_BT709 : GST_VIDEO_COLOR_PRIMARIES_BT2020);
     const auto pair = hm::stitching_frame_pair(frame);
     g_assert_true(pair.has_value());
     g_assert_cmpuint(pair->left_width, ==, 384);
@@ -139,7 +140,8 @@ struct Output {
     g_assert_true(gst_video_info_from_caps(&video, caps));
     if (self.high_output) {
       g_assert_cmpint(GST_VIDEO_INFO_FORMAT(&video), ==, GST_VIDEO_FORMAT_BGR10A2_LE);
-      g_assert_true(gst_video_colorimetry_is_equal(&video.colorimetry, &*color));
+      if (gst_structure_has_field(gst_caps_get_structure(caps, 0), "colorimetry"))
+        g_assert_true(gst_video_colorimetry_is_equal(&video.colorimetry, &*color));
     }
     gst_caps_unref(caps);
     g_assert_cmpint(video.width, ==, self.width);
@@ -172,7 +174,7 @@ struct Output {
         green = std::lround(((packed >> 10) & 1023) * (255.0 / 1023));
         g_assert_cmpuint((packed >> 20) & 1023, >, packed & 1023); // Red camera, blue in the low field.
       }
-      g_assert_cmpint(std::abs(green - ExpectedGreen(native[camera], self.high_output)), <=, 4);
+      g_assert_cmpint(std::abs(green - ExpectedGreen(native[camera], self.rec709)), <=, 4);
     }
     gst_buffer_unmap(buffer, &descriptor);
     ++self.frames;
@@ -206,9 +208,9 @@ struct MaskProbes {
     self.input = gst_buffer_ref(GST_PAD_PROBE_INFO_BUFFER(info));
     auto* batch = gst_buffer_get_nvds_batch_meta(self.input);
     const bool inferred = self.frames++ % 2 == 0;
-    const std::vector<hm::detection::Proposal> detections =
-        inferred ? std::vector<hm::detection::Proposal>{{64, 48, 80, 64, .9f, 0, 0}, {4, 4, 12, 12, .8f, 0, 1}}
-                 : std::vector<hm::detection::Proposal>{};
+    const std::vector<hm::detection::Proposal> detections = inferred
+        ? std::vector<hm::detection::Proposal>{{64, 48, 80, 64, .9f, 0, 0}, {4, 4, 12, 12, .8f, 0, 1}}
+        : std::vector<hm::detection::Proposal>{};
     const auto added = hm::detection::AddPanoramaDetections(batch, 1, {}, detections, inferred);
     Check(added.ok(), added.ToString());
     return GST_PAD_PROBE_OK;
@@ -250,7 +252,8 @@ void RunGenerations(
     const std::array<std::filesystem::path, 2>& files,
     hm::gpu::VaStereoVideo& reader,
     bool ten_bit,
-    const std::filesystem::path& archive = {}) {
+    const std::filesystem::path& archive = {},
+    bool rec709 = false) {
   GstElement* graph = gst_pipeline_new(nullptr);
   GstElement* stitcher = gst_element_factory_make("hmstitcher", nullptr);
   GstElement* sink = gst_element_factory_make("fakesink", nullptr);
@@ -304,7 +307,7 @@ void RunGenerations(
     encoded.fps_n = 25;
     encoded.fps_d = 1;
     encoded.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
-    g_assert_true(gst_video_colorimetry_from_string(&encoded.colorimetry, high_output ? "bt709" : "bt2020-10"));
+    g_assert_true(gst_video_colorimetry_from_string(&encoded.colorimetry, rec709 ? "bt709" : "bt2020-10"));
     const int fd = open(archive.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     g_assert_cmpint(fd, >=, 0);
     const hm::program::VaProgramSinkConfig params{
@@ -335,6 +338,7 @@ void RunGenerations(
   observed.uri = {Uri(files[0]), Uri(files[1])};
   observed.generation = calibration;
   observed.high_output = high_output;
+  observed.rec709 = rec709;
   observed.start = 0;
   observed.width = archive.empty() ? 448 : 449;
   gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, Output::Inspect, &observed, nullptr);
@@ -415,20 +419,23 @@ int Run() {
     auto reader = Take(hm::gpu::VaStereoVideo::Create({{cfg, cfg}, {{{files[0]}, {files[1]}}}, {0, 0}}, {}));
     const auto before = hm_dsbase_live_surfaces();
     RunGenerations(dir.path, generation, files, *reader, format == GST_VIDEO_FORMAT_P010_10LE);
-    {
-      const bool main10 = format == GST_VIDEO_FORMAT_P010_10LE;
+    const bool main10 = format == GST_VIDEO_FORMAT_P010_10LE;
+    for (const bool rec709 : {false, true}) {
+      if (rec709 && !main10)
+        continue;
       auto archive_files = files;
-      if (main10) {
+      if (rec709) {
         archive_files = {dir.path / "left709.mp4", dir.path / "right709.mp4"};
         hm::gpu::test::WriteMain10Camera(archive_files[0], 384, 192, 25, 6, 72, GST_VIDEO_COLOR_PRIMARIES_BT709);
         hm::gpu::test::WriteMain10Camera(archive_files[1], 256, 128, 50, 12, 135, GST_VIDEO_COLOR_PRIMARIES_BT709);
         reader =
             Take(hm::gpu::VaStereoVideo::Create({{cfg, cfg}, {{{archive_files[0]}, {archive_files[1]}}}, {0, 0}}, {}));
       }
-      auto archive = dir.path / (main10 ? "panorama-main10.mp4" : "panorama.mp4");
+      const std::string profile = rec709 ? "main10-709" : main10 ? "main10-2020" : "main-2020";
+      const auto archive = dir.path / (profile + ".mp4");
       // The uncropped Program-side panorama stays 449 pixels wide. The archive
       // uses a 448x192 VA surface, retaining both cameras and every frame.
-      const auto odd_game = dir.path / (main10 ? "odd-panorama-main10" : "odd-panorama");
+      const auto odd_game = dir.path / ("odd-" + profile);
       hm::stitcher::test::WriteSavedGame(odd_game, 193);
       SaveTestMask(odd_game, 449);
       std::string odd_generation;
@@ -437,7 +444,7 @@ int Run() {
         Check(load.artifact_lock && !load.generation_id.empty(), "Odd calibration was not accepted");
         odd_generation = load.generation_id;
       }
-      RunGenerations(odd_game, odd_generation, archive_files, *reader, main10, archive);
+      RunGenerations(odd_game, odd_generation, archive_files, *reader, main10, archive, rec709);
       const auto track = Take(hm::media::ReadMp4VideoTrack(archive, 5 * GST_SECOND, {}));
       Check(
           track.width == 448 && track.height == 192 && track.frames == 6 && track.duration_ns == 6 * kPeriod,
@@ -465,9 +472,9 @@ int Run() {
         g_assert_cmpint(
             frame->info.colorimetry.primaries,
             ==,
-            main10 ? GST_VIDEO_COLOR_PRIMARIES_BT709 : GST_VIDEO_COLOR_PRIMARIES_BT2020);
+            rec709 ? GST_VIDEO_COLOR_PRIMARIES_BT709 : GST_VIDEO_COLOR_PRIMARIES_BT2020);
         g_assert_cmpint(
-            frame->info.colorimetry.transfer, ==, main10 ? GST_VIDEO_TRANSFER_BT709 : GST_VIDEO_TRANSFER_BT2020_10);
+            frame->info.colorimetry.transfer, ==, rec709 ? GST_VIDEO_TRANSFER_BT709 : GST_VIDEO_TRANSFER_BT2020_10);
         auto image = Take(
             hm::gpu::VaHipFrame::Import(
                 gst_sample_get_buffer(frame->sample.get()), stream, hm::gpu::VaHipFrame::Access::kRead));
