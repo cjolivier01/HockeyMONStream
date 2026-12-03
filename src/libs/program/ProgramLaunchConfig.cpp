@@ -8,6 +8,7 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/UserConfig.h"
+#include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 #include "hstream/src/libs/tracking/ProgramCameraMapping.h"
@@ -31,10 +32,13 @@ absl::StatusOr<std::filesystem::path> Reference(
 absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     const std::string& game_id,
     const std::filesystem::path& application_file,
-    const std::vector<std::string>& option_groups) {
+    const std::vector<std::string>& option_groups,
+    const std::filesystem::path& settings_overlay) {
   namespace fs = std::filesystem;
   if (game_id.empty() || application_file.empty())
     return absl::InvalidArgumentError("Program requires a game and an explicit application YAML");
+  if (!settings_overlay.empty() && application_file.extension() != ".yaml" && application_file.extension() != ".yml")
+    return absl::InvalidArgumentError("Runtime settings overlays require a YAML application config");
   auto baseline = baseline_config::load();
   if (!baseline.ok())
     return baseline.status();
@@ -57,7 +61,15 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     result.saved_game = YAML::Clone(**game);
     result.application_file = fs::absolute(application_file);
     const auto native = YAML::LoadFile(result.application_file.string());
-    auto merged = hm::config::ResolveProgramConfiguration(baseline->values, user, **game, native, option_groups);
+    YAML::Node overlay;
+    if (!settings_overlay.empty()) {
+      const auto loaded = ReadRuntimeSettingsOverlay(settings_overlay);
+      if (!loaded.ok())
+        return loaded.status();
+      overlay = *loaded;
+    }
+    auto merged = hm::config::ResolveProgramConfiguration(
+        baseline->values, user, **game, native, option_groups, settings_overlay.empty() ? nullptr : &overlay);
     if (!merged.ok())
       return merged.status();
     result.configuration = std::move(*merged);

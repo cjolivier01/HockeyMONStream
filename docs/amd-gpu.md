@@ -30,6 +30,12 @@ VA runtime, the video readers and the selected output routes. If a dependency
 was repaired after the scanner blacklisted its plugin, an empty private
 registry lets the scanner inspect it again.
 
+AMD Program accepts `--settings-overlay FILE` for a single run. The regular
+YAML file can contain ordered chapter lists and paths with commas or equals
+signs. It applies after the saved game and application settings. Explicit
+`--options` take precedence. Both CLIs use the same 16 MiB read limit and
+reject file symlinks. [Run settings](shared-ui-backends.md)
+
 AMD Program accepts `--clip-end-time` in seconds or `HH:MM:SS[.fraction]`.
 It resolves the absolute boundary against the explicit start or saved Playback
 start and includes the first completed frame whose timestamp reaches it.

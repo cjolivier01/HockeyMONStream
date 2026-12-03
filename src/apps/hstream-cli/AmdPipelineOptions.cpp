@@ -12,13 +12,23 @@ namespace hm::program {
 namespace {
 struct RawOptions {
   gchar *game{}, *sources{}, *sinks{}, *start{}, *limit{}, *clip_end{}, *preview_windows{}, *preview_active{};
-  gchar *stitch_time{}, *invalidation{};
+  gchar *stitch_time{}, *invalidation{}, *settings_overlay{};
   gchar **applications{}, **options{};
   gboolean realtime{false}, show{false};
   gint64 window{};
   ~RawOptions() {
     for (auto* value :
-         {game, sources, sinks, start, limit, clip_end, preview_windows, preview_active, stitch_time, invalidation})
+         {game,
+          sources,
+          sinks,
+          start,
+          limit,
+          clip_end,
+          preview_windows,
+          preview_active,
+          stitch_time,
+          invalidation,
+          settings_overlay})
       g_free(value);
     g_strfreev(applications);
     g_strfreev(options);
@@ -59,6 +69,13 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
          "Program outputs",
          "FAKE,RENDER,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE"},
         {"options", 'o', 0, G_OPTION_ARG_STRING_ARRAY, &raw.options, "Configuration overrides", "KEY=VALUE,..."},
+        {"settings-overlay",
+         0,
+         0,
+         G_OPTION_ARG_FILENAME,
+         &raw.settings_overlay,
+         "Apply a run-only root YAML mapping",
+         "FILE"},
         {"start-time", 's', 0, G_OPTION_ARG_STRING, &raw.start, "Synchronized start time", "SECONDS|HH:MM:SS"},
         {"clip-end-time", 0, 0, G_OPTION_ARG_STRING, &raw.clip_end, "Stop at this source time", "SECONDS|HH:MM:SS"},
         {"time-limit", 't', 0, G_OPTION_ARG_STRING, &raw.limit, "Completed video duration", "SECONDS|HH:MM:SS"},
@@ -105,6 +122,8 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     Require(raw.window >= 0 && uint64_t(raw.window) <= UINTPTR_MAX, "Invalid native window ID");
     AmdPipelineOptions result;
     result.game = raw.game;
+    if (raw.settings_overlay)
+      result.settings_overlay = raw.settings_overlay;
     if (raw.stitch_time) {
       Require(*raw.stitch_time, "Empty saved calibration reference");
       result.saved_stitch_time = raw.stitch_time;

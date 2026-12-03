@@ -1327,7 +1327,7 @@ separate options.
 | Options | M |
 | --- | --- |
 | `version`, `version-all`, `dump-pipeline-dot`, `gpu-id` | 7 |
-| `settings-overlay`, which applies a bounded YAML overlay | 7, with the configurator |
+| `settings-overlay`, which applies a bounded YAML overlay | 7, available in the shipped AMD runner |
 | `clip-end-time`, which stops at an absolute source time | 7, available in the shipped AMD runner |
 | `input-uri` | 7 for a single panorama; 11 for a live source |
 | `stitch-rotate-degrees` | 7, when it equals the saved rotation; a different value drops the rink mask and the scoreboard polygon and needs 9b and 9d |

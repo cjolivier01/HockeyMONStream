@@ -124,7 +124,7 @@ cc_library(
   srcs = ["TransactionState.cpp"],
   hdrs = ["TransactionState.h"],
   include_prefix = INCLUDE_PREFIX,
-  visibility = ["//src/apps/hstream-ui:__pkg__", "//src/apps/hstream-cli:__pkg__"],
+  visibility = ["//src/apps/hstream-ui:__pkg__", "//src/apps/hstream-cli:__pkg__", "//src/libs/program:__pkg__"],
   deps = [
     "@com_google_absl//absl/status:status",
     "@com_google_absl//absl/status:statusor",

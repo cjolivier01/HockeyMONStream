@@ -66,6 +66,39 @@ int main(int argc, char** argv) {
         "Saved chapters or fractional synchronization changed");
     Check(result->camera["zoom-in-aggressiveness"].as<int>() == 61, "Game camera tuning did not override user tuning");
     Check(!result->tiling, "Baseline must leave two-half detection disabled");
+    const auto overlay_path = fixture.root / "run,settings=1.yaml";
+    auto overlay = YAML::Load(
+        "rink: {camera: {zoom_in_aggressiveness: 77}}\n"
+        "game: {videos: {left: ['left,0.mp4', 'left=1.mp4']}}\n"
+        "playback: {start_seconds: 60}\n");
+    Write(overlay_path, overlay);
+    const auto run = hm::program::LoadProgramLaunchConfig(
+        "game", config_root / "app.yaml", {"hstream_ui.playback_start_time=00:01:02"}, overlay_path);
+    Check(run.ok(), run.status().ToString());
+    Check(
+        run->camera["zoom-in-aggressiveness"].as<int>() == 77 &&
+            run->chapters[0] == std::vector<fs::path>{game_dir / "left,0.mp4", game_dir / "left=1.mp4"} &&
+            run->configuration.values["playback"]["start_seconds"].as<double>() == 62 &&
+            run->configuration.ranks.at("playback.start_seconds") == 3 &&
+            YAML::Dump(run->saved_game) == YAML::Dump(game),
+        "The run must preserve ordered filenames, apply explicit options last and retain the saved calibration");
+    const auto invalid_overlay = [&](const fs::path& path) {
+      return !hm::program::LoadProgramLaunchConfig("game", config_root / "app.yaml", {}, path).ok();
+    };
+    const auto text_application = config_root / "app.txt";
+    fs::copy_file(config_root / "app.yaml", text_application);
+    Check(
+        !hm::program::LoadProgramLaunchConfig("game", text_application, {}, overlay_path).ok(),
+        "Settings overlay applied to a legacy application filename");
+    const auto symlink = fixture.root / "overlay-link";
+    fs::create_symlink(overlay_path, symlink);
+    Check(invalid_overlay(symlink), "Overlay file symlink accepted");
+    fs::resize_file(overlay_path, 16 * 1024 * 1024 + 1);
+    Check(invalid_overlay(overlay_path), "Oversize settings overlay accepted");
+    for (const char* invalid : {"[left, right]", "bad: [unterminated"}) {
+      std::ofstream(overlay_path) << invalid;
+      Check(invalid_overlay(overlay_path), "Malformed or non-map settings overlay accepted");
+    }
     auto flipped_game = YAML::Clone(game);
     flipped_game["stitching"]["input_cameras"]["left1.mp4"] =
         YAML::Load("{horizontal_fov: 110, vertical_fov: 70, input_lens: {}, flip_horizontal: true}");

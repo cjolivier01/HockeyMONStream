@@ -11,6 +11,7 @@
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
+#include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "hstream/src/libs/tracking/ProgramCameraMapping.h"
 
@@ -9629,13 +9630,11 @@ bool Configurator::overlay_config(const std::string& node_name, const std::strin
 }
 
 absl::Status Configurator::apply_settings_overlay(const fs::path& path) {
-  auto bytes = stitching::read_bounded_regular_file_no_follow(path, 16 * 1024 * 1024, "runtime settings overlay");
-  if (!bytes.ok())
-    return bytes.status();
+  const auto document_values = hm::program::ReadRuntimeSettingsOverlay(path);
+  if (!document_values.ok())
+    return document_values.status();
+  const auto& overlay = *document_values;
   try {
-    const YAML::Node overlay = YAML::Load(*bytes);
-    if (!overlay.IsMap())
-      return absl::InvalidArgumentError("Runtime settings overlay must be a root mapping");
     // Parsing and structural validation complete before touching the live config.
     auto merged = merge_nodes(config_, overlay, /*warn_if_key_not_in_dest=*/false);
     record_explicit_overlay(overlay, {}, 3);

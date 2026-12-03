@@ -35,6 +35,7 @@ HSTREAM_CLI_RUNTIME_DATA = [
 ]
 
 HSTREAM_CLI_DEPS = [
+    "//src/libs/program:runtime_settings_overlay",
     "//src/libs/program:video_converter",
     "//src/libs/stitching:stitching_core",
     "//src/libs/scoreboard:camera_clock",

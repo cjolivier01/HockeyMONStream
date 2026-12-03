@@ -22,6 +22,8 @@ int main() {
     }
     auto result = parse({"--clip-end-time=01:02.5"});
     Check(result.ok() && result->clip_end == 62500000000ULL, "Absolute clip end lost");
+    result = parse({"--settings-overlay", "ordered,inputs=2.yaml"});
+    Check(result.ok() && result->settings_overlay == "ordered,inputs=2.yaml", "Overlay filename was split");
     result = parse({"--start-time=01:02.5", "-c", "app.yaml", "--options=a=1", "-o", "b=2"});
     Check(
         result.ok() && result->start == 62500000000 && result->application == "app.yaml" &&
