@@ -1,6 +1,6 @@
 HockeyMONStream's change to NVIDIA's demux element, for hstreambatchdemux.
 
-The pad templates also take P010_10LE and RGB10A2_LE. The source pad's caps are not fixed.
+The pad templates also take P010_10LE and both packed 10-bit RGB orders. The source pad's caps are not fixed.
 Width and height come from the demux's sink caps, which carry the stitched
 canvas; the per-source update-caps event still describes the camera.
 
@@ -8,10 +8,10 @@ canvas; the per-source update-caps event still describes the camera.
 +++ gstnvstreamdemux.cpp
 @@ -63 +63 @@
 -            "{ " "NV12, RGBA, I420 }") "; "
-+            "{ " "NV12, RGBA, I420, P010_10LE, RGB10A2_LE }") "; "
++            "{ " "NV12, RGBA, I420, P010_10LE, RGB10A2_LE, BGR10A2_LE }") "; "
 @@ -75 +75 @@
 -            "{ " "NV12, RGBA, I420 }") "; "
-+            "{ " "NV12, RGBA, I420, P010_10LE, RGB10A2_LE }") "; "
++            "{ " "NV12, RGBA, I420, P010_10LE, RGB10A2_LE, BGR10A2_LE }") "; "
 @@ -152,2 +151,0 @@
 -  gst_pad_use_fixed_caps (srcpad);
 -

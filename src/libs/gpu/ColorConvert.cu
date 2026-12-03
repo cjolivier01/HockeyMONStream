@@ -41,6 +41,12 @@ __device__ Taps ChromaTaps(int at, int count, bool cosited) {
 // thread taking the rows that are a whole grid apart.
 constexpr int kMostBlocksDown = 65535;
 
+// Filtering is channel-independent. Keep samples in storage order until
+// applying the RGB matrix, including after the multi-tap resize.
+__device__ float3 RgbOrder(float3 channels, PixelFormat format) {
+  return format == PixelFormat::kBgr10A2 ? make_float3(channels.z, channels.y, channels.x) : channels;
+}
+
 // One pixel of the output.
 __device__ void RgbPixel(
     const Image& input,
@@ -76,8 +82,10 @@ __device__ void RgbPixel(
     pixel[3] = 255;
   } else {
     uint32_t packed = 3u << 30;
-    for (int component = 0; component < 3; ++component)
-      packed |= static_cast<uint32_t>(Clamp(rgb[component] * (1023.f / 255) + .5f, 0, 1023)) << (10 * component);
+    for (int component = 0; component < 3; ++component) {
+      const int shift = 10 * (output.format == PixelFormat::kBgr10A2 ? 2 - component : component);
+      packed |= static_cast<uint32_t>(Clamp(rgb[component] * (1023.f / 255) + .5f, 0, 1023)) << shift;
+    }
     reinterpret_cast<uint32_t*>(row)[dx] = packed;
   }
 }
@@ -104,7 +112,7 @@ __global__ void ToOrientedRgb(Image input, ChromaSiting siting, PackedRgb output
 #endif
 
 // The colour of an input pixel, each component from 0 to 1.
-__device__ float3 Rgb(const Image& input, int x, int y) {
+__device__ float3 PackedChannels(const Image& input, int x, int y) {
   const auto* row = static_cast<const uint8_t*>(input.plane0) + static_cast<size_t>(y) * input.pitch0;
   if (input.format == PixelFormat::kRgba8) {
     const auto* pixel = row + static_cast<size_t>(x) * 4;
@@ -138,7 +146,8 @@ __device__ void YuvBlock(const Image& input, const Yuv420& output, ChromaSiting 
           output.y_pitch,
           across * 2 + i,
           down * 2 + j,
-          color.y_offset + color.y_range * Luma(color, Rgb(input, across * 2 + i, down * 2 + j)),
+          color.y_offset +
+              color.y_range * Luma(color, RgbOrder(PackedChannels(input, across * 2 + i, down * 2 + j), input.format)),
           ten_bit);
   // The pixels around the chroma sample's place. Where it sits on a pixel
   // those are that pixel and its two neighbours, weighted 1, 2, 1; where it
@@ -151,7 +160,7 @@ __device__ void YuvBlock(const Image& input, const Yuv420& output, ChromaSiting 
     for (int i = 0; i < columns; ++i) {
       const int x = max(across * 2 + i - (siting.horizontal_cosited ? 1 : 0), 0);
       const float weight = weight_down * (siting.horizontal_cosited && i != 1 ? .25f : .5f);
-      const float3 rgb = Rgb(input, x, y);
+      const float3 rgb = RgbOrder(PackedChannels(input, x, y), input.format);
       const float luma = Luma(color, rgb);
       u += weight * (rgb.z - luma) / (2 * (1 - color.kb));
       v += weight * (rgb.x - luma) / (2 * (1 - color.kr));
@@ -187,7 +196,7 @@ struct AreaAxis {
 
 __device__ float3 AreaRgb(const Image& input, int x, int y, int width, int height) {
   const AreaAxis across(x, input.width, width), down(y, input.height, height);
-  const unsigned bits = input.format == PixelFormat::kRgb10A2 ? 10 : 8;
+  const unsigned bits = input.format == PixelFormat::kRgba8 ? 8 : 10;
   const unsigned mask = (1u << bits) - 1;
   uint64_t sums[3]{};
   for (int j = down.first; j <= down.last; ++j) {
@@ -209,9 +218,9 @@ __device__ float3 AreaRgb(const Image& input, int x, int y, int width, int heigh
 template <RgbResizeFilter Filter>
 __device__ float3 ScaledRgb(const Image& input, int x, int y, int width, int height) {
   if (input.width == width && input.height == height)
-    return Rgb(input, x, y);
+    return PackedChannels(input, x, y);
   if constexpr (Filter == RgbResizeFilter::kCubic || Filter == RgbResizeFilter::kLanczos) {
-    const bool ten = input.format == PixelFormat::kRgb10A2;
+    const bool ten = input.format != PixelFormat::kRgba8;
     const auto value = InterpolatePacked<Filter == RgbResizeFilter::kLanczos>(
         input.plane0, input.pitch0, input.width, input.height, x, y, width, height, ten);
     const float scale = ten ? 1.f / 1023 : 1.f / 255;
@@ -224,12 +233,14 @@ __device__ float3 ScaledRgb(const Image& input, int x, int y, int width, int hei
   const double sx = (x + .5) * input.width / width;
   const double sy = (y + .5) * input.height / height;
   if constexpr (Filter == RgbResizeFilter::kNearest)
-    return Rgb(input, min(static_cast<int>(sx), input.width - 1), min(static_cast<int>(sy), input.height - 1));
+    return PackedChannels(
+        input, min(static_cast<int>(sx), input.width - 1), min(static_cast<int>(sy), input.height - 1));
   const double fx = fmin(fmax(sx - .5, 0.), double(input.width - 1));
   const double fy = fmin(fmax(sy - .5, 0.), double(input.height - 1));
   const int x0 = static_cast<int>(fx), y0 = static_cast<int>(fy);
   const int x1 = min(x0 + 1, input.width - 1), y1 = min(y0 + 1, input.height - 1);
-  const auto a = Rgb(input, x0, y0), b = Rgb(input, x1, y0), c = Rgb(input, x0, y1), d = Rgb(input, x1, y1);
+  const auto a = PackedChannels(input, x0, y0), b = PackedChannels(input, x1, y0), c = PackedChannels(input, x0, y1),
+             d = PackedChannels(input, x1, y1);
   return make_float3(
       Mix(a.x, b.x, c.x, d.x, fx - x0, fy - y0),
       Mix(a.y, b.y, c.y, d.y, fx - x0, fy - y0),
@@ -246,7 +257,7 @@ __global__ void ScaleToYuv(Image input, Yuv420 output) {
     float blue = 0, red = 0;
     for (int j = 0; j < 2; ++j) {
       for (int i = 0; i < 2; ++i) {
-        const auto rgb = ScaledRgb<Filter>(input, x + i, y + j, output.width, output.height);
+        const auto rgb = RgbOrder(ScaledRgb<Filter>(input, x + i, y + j, output.width, output.height), input.format);
         const float luma = Luma(output.color, rgb);
         Store(output.y, output.y_pitch, x + i, y + j, output.color.y_offset + output.color.y_range * luma, ten);
         blue += rgb.z - luma;
@@ -276,7 +287,7 @@ bool Overlap(const void* a, size_t a_size, const void* b, size_t b_size) {
 }
 
 bool Packed(PixelFormat format) {
-  return format == PixelFormat::kRgba8 || format == PixelFormat::kRgb10A2;
+  return format == PixelFormat::kRgba8 || format == PixelFormat::kRgb10A2 || format == PixelFormat::kBgr10A2;
 }
 
 bool Subsampled(PixelFormat format) {

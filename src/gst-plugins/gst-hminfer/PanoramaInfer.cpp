@@ -12,6 +12,19 @@
 #include "hstream/src/libs/program/HipDetectorConfig.h"
 
 namespace {
+std::optional<hm::gpu::PixelFormat> PackedFormat(GstVideoFormat format) {
+  using hm::gpu::PixelFormat;
+  switch (format) {
+    case GST_VIDEO_FORMAT_RGBA:
+      return PixelFormat::kRgba8;
+    case GST_VIDEO_FORMAT_RGB10A2_LE:
+      return PixelFormat::kRgb10A2;
+    case GST_VIDEO_FORMAT_BGR10A2_LE:
+      return PixelFormat::kBgr10A2;
+    default:
+      return std::nullopt;
+  }
+}
 struct State {
   std::unique_ptr<hm::program::AmdDetector> detector;
   hm::program::StreamingDetectorSettings settings;
@@ -42,8 +55,7 @@ struct State {
     auto rgb = hm::gpu::DescribePackedHipSurface(surface);
     if (!rgb.ok())
       return rgb.status();
-    const auto format = GST_VIDEO_INFO_FORMAT(&negotiated) == GST_VIDEO_FORMAT_RGBA ? hm::gpu::PixelFormat::kRgba8
-                                                                                    : hm::gpu::PixelFormat::kRgb10A2;
+    const auto format = PackedFormat(GST_VIDEO_INFO_FORMAT(&negotiated));
     if (rgb->width != negotiated.width || rgb->height != negotiated.height || rgb->format != format)
       return absl::InvalidArgumentError("Panorama surface disagrees with negotiated geometry or format");
     const hm::gpu::Image image{rgb->data, nullptr, rgb->pitch, 0, rgb->width, rgb->height, rgb->format};
@@ -87,12 +99,12 @@ void hm_infer_class_init(HmInferClass* klass) {
       "sink",
       GST_PAD_SINK,
       GST_PAD_ALWAYS,
-      GST_STATIC_CAPS("video/x-raw(memory:NVMM), format=(string){RGBA, RGB10A2_LE}"));
+      GST_STATIC_CAPS("video/x-raw(memory:NVMM), format=(string){RGBA, RGB10A2_LE, BGR10A2_LE}"));
   static GstStaticPadTemplate src = GST_STATIC_PAD_TEMPLATE(
       "src",
       GST_PAD_SRC,
       GST_PAD_ALWAYS,
-      GST_STATIC_CAPS("video/x-raw(memory:NVMM), format=(string){RGBA, RGB10A2_LE}"));
+      GST_STATIC_CAPS("video/x-raw(memory:NVMM), format=(string){RGBA, RGB10A2_LE, BGR10A2_LE}"));
   gst_element_class_add_static_pad_template(element, &sink);
   gst_element_class_add_static_pad_template(element, &src);
   auto* transform = GST_BASE_TRANSFORM_CLASS(klass);
@@ -113,8 +125,7 @@ void hm_infer_class_init(HmInferClass* klass) {
     if (!state || !gst_caps_is_equal(input, output) || !gst_caps_is_fixed(input) ||
         !gst_caps_features_contains(gst_caps_get_features(input, 0), "memory:NVMM") ||
         !gst_video_info_from_caps(&info, input) || info.interlace_mode != GST_VIDEO_INTERLACE_MODE_PROGRESSIVE ||
-        (GST_VIDEO_INFO_FORMAT(&info) != GST_VIDEO_FORMAT_RGBA &&
-         GST_VIDEO_INFO_FORMAT(&info) != GST_VIDEO_FORMAT_RGB10A2_LE))
+        !PackedFormat(GST_VIDEO_INFO_FORMAT(&info)))
       return FALSE;
     state->negotiated = info;
     return TRUE;

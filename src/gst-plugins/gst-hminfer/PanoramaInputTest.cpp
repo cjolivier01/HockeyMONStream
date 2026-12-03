@@ -105,6 +105,8 @@ int main(int argc, char** argv) {
   g_assert_false(Negotiate(element, "NV12", 2));
   g_assert_true(Negotiate(element, "RGB10A2_LE", 2));
   Submit(element, surface, 2, 2, GST_FLOW_ERROR);
+  g_assert_true(Negotiate(element, "BGR10A2_LE", 2));
+  Submit(element, surface, 2, 2, GST_FLOW_ERROR);
   g_assert_true(Negotiate(element, "RGBA", 4));
   Submit(element, surface, 4, 2, GST_FLOW_ERROR);
   g_assert_true(Negotiate(element, "RGBA", 2));
@@ -124,4 +126,17 @@ int main(int argc, char** argv) {
   surface->numFilled = 1;
   Submit(element, surface, 2, 2, GST_FLOW_OK);
   Submit(element, surface, 2, 2, GST_FLOW_OK, true);
+
+  params.colorFormat = NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709;
+  NvBufSurface* bgr = nullptr;
+  g_assert_cmpint(NvBufSurfaceCreate(&bgr, 1, &params), ==, 0);
+  auto destroy_bgr = absl::MakeCleanup([&] { NvBufSurfaceDestroy(bgr); });
+  bgr->numFilled = 1;
+  g_assert_cmpint(hipMemset(bgr->surfaceList[0].dataPtr, 0, bgr->surfaceList[0].dataSize), ==, hipSuccess);
+  g_assert_cmpint(hipDeviceSynchronize(), ==, hipSuccess);
+  g_assert_true(Negotiate(element, "RGB10A2_LE", 2));
+  Submit(element, bgr, 2, 2, GST_FLOW_ERROR);
+  g_assert_true(Negotiate(element, "BGR10A2_LE", 2));
+  Submit(element, bgr, 2, 2, GST_FLOW_OK);
+  Submit(element, bgr, 2, 2, GST_FLOW_OK, true);
 }

@@ -296,7 +296,7 @@ std::vector<double> Interleaved(const Planes& planes) {
   }
   return codes;
 }
-std::vector<uint8_t> Bytes(const Pixels& pixels, size_t pitch) {
+std::vector<uint8_t> Bytes(const Pixels& pixels, size_t pitch, bool bgr) {
   std::vector<uint8_t> bytes(pitch * pixels.height, kBeside);
   for (int y = 0; y < pixels.height; ++y)
     for (int x = 0; x < pixels.width; ++x) {
@@ -304,7 +304,8 @@ std::vector<uint8_t> Bytes(const Pixels& pixels, size_t pitch) {
       uint32_t packed;
       if (pixels.ten_bit)
         // Alpha changes from pixel to pixel: the conversion must not read it.
-        packed = uint32_t(rgb[0]) | uint32_t(rgb[1]) << 10 | uint32_t(rgb[2]) << 20 | uint32_t((x + y) % 4) << 30;
+        packed = uint32_t(rgb[bgr ? 2 : 0]) | uint32_t(rgb[1]) << 10 | uint32_t(rgb[bgr ? 0 : 2]) << 20 |
+            uint32_t((x + y) % 4) << 30;
       else
         packed = uint32_t(rgb[0]) | uint32_t(rgb[1]) << 8 | uint32_t(rgb[2]) << 16 | uint32_t((x * 37 + y) % 256) << 24;
       std::memcpy(&bytes[y * pitch + x * 4], &packed, 4);
@@ -340,7 +341,8 @@ std::vector<uint8_t> RunToRgb(
     ChromaSiting siting,
     bool ten_bit_output,
     size_t pitch,
-    cudaStream_t stream) {
+    cudaStream_t stream,
+    bool bgr = false) {
   // The two planes have rows of different lengths, so that one taken for the other shows.
   const size_t sample = planes.ten_bit ? 2 : 1;
   const size_t y_pitch = planes.width * sample + 6 * sample, uv_pitch = planes.width * sample + 14 * sample;
@@ -357,7 +359,9 @@ std::vector<uint8_t> RunToRgb(
       pitch,
       planes.width,
       planes.height,
-      ten_bit_output ? PixelFormat::kRgb10A2 : PixelFormat::kRgba8};
+      bgr                  ? PixelFormat::kBgr10A2
+          : ten_bit_output ? PixelFormat::kRgb10A2
+                           : PixelFormat::kRgba8};
   Gpu(ConvertYuv420ToRgb(input, siting, target, stream), "4:2:0 to RGB");
   Down(output.data(), device_output.data, output.size(), stream);
   return output;
@@ -384,10 +388,11 @@ YuvBytes RunToYuv(
     ChromaSiting siting,
     bool ten_bit_output,
     cudaStream_t stream,
-    std::optional<Resize> resize = std::nullopt) {
+    std::optional<Resize> resize = std::nullopt,
+    bool bgr = false) {
   const int width = resize ? resize->width : pixels.width, height = resize ? resize->height : pixels.height;
   const size_t pitch = pixels.width * 4 + 12, sample = ten_bit_output ? 2 : 1;
-  const auto input_bytes = Bytes(pixels, pitch);
+  const auto input_bytes = Bytes(pixels, pitch, bgr);
   YuvBytes output{{}, {}, width * sample + 10 * sample, width * sample + 4 * sample};
   output.y.assign(output.y_pitch * height, kBeside);
   output.uv.assign(output.uv_pitch * (height / 2), kBeside);
@@ -402,7 +407,9 @@ YuvBytes RunToYuv(
       0,
       pixels.width,
       pixels.height,
-      pixels.ten_bit ? PixelFormat::kRgb10A2 : PixelFormat::kRgba8};
+      bgr                  ? PixelFormat::kBgr10A2
+          : pixels.ten_bit ? PixelFormat::kRgb10A2
+                           : PixelFormat::kRgba8};
   const Yuv420 target{
       device_y.data,
       device_uv.data,
@@ -449,6 +456,16 @@ void AgainstTheReference(cudaStream_t stream) {
             const Pixels expected = ToRgb(planes, color, siting, ten_bit_output);
             const size_t pitch = kWidth * 4 + 20;
             const auto bytes = RunToRgb(planes, color, siting, ten_bit_output, pitch, stream);
+            if (ten_bit_output) {
+              const auto bgr = RunToRgb(planes, color, siting, true, pitch, stream, true);
+              for (int y = 0; y < kHeight; ++y)
+                for (int x = 0; x < kWidth; ++x) {
+                  auto expected_bgr = Unpacked(bytes, pitch, x, y, true);
+                  std::swap(expected_bgr[0], expected_bgr[2]);
+                  Check(Unpacked(bgr, pitch, x, y, true) == expected_bgr, "BGR10A2 output channel order");
+                }
+              Untouched(bgr, pitch, kWidth * 4, kHeight, "4:2:0 to BGR10A2");
+            }
             for (int y = 0; y < kHeight; ++y)
               for (int x = 0; x < kWidth; ++x) {
                 const auto actual = Unpacked(bytes, pitch, x, y, ten_bit_output);
@@ -470,6 +487,10 @@ void AgainstTheReference(cudaStream_t stream) {
             const Pixels pixels = SomePixels(kWidth, kHeight, ten_bit_input, seed++);
             const Planes expected = ToYuv(pixels, color, siting, ten_bit_output);
             const auto bytes = RunToYuv(pixels, color, siting, ten_bit_output, stream);
+            if (ten_bit_input) {
+              const auto bgr = RunToYuv(pixels, color, siting, ten_bit_output, stream, std::nullopt, true);
+              Check(bgr.y == bytes.y && bgr.uv == bytes.uv, "BGR10A2 input must preserve luma and chroma");
+            }
             const size_t sample = ten_bit_output ? 2 : 1;
             for (int y = 0; y < kHeight; ++y)
               for (int x = 0; x < kWidth; ++x)
@@ -562,6 +583,10 @@ void SinkResize(cudaStream_t stream) {
           const auto& color = kColorimetries[ten_out ? 5 : 0];
           const auto expected = ToYuv(reference, color, {}, ten_out);
           const auto bytes = RunToYuv(input, color, {}, ten_out, stream, resize);
+          if (ten_in) {
+            const auto bgr = RunToYuv(input, color, {}, ten_out, stream, resize, true);
+            Check(bgr.y == bytes.y && bgr.uv == bytes.uv, "Resizing BGR10A2 must preserve luma and chroma");
+          }
           for (int y = 0; y < height; ++y)
             for (int x = 0; x < resize.width; ++x)
               Hold(

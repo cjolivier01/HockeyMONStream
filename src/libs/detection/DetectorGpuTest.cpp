@@ -52,9 +52,10 @@ void TestImage(PixelFormat format, cudaStream_t stream, bool cropped, bool odd =
         p[2] = cv::float16_t(8.0625f + x * 8 + y * 9);
         p[3] = cv::float16_t(255.f);
         color = cv::Vec3f(float(p[0]), float(p[1]), float(p[2]));
-      } else if (format == PixelFormat::kRgb10A2) {
+      } else if (format == PixelFormat::kRgb10A2 || format == PixelFormat::kBgr10A2) {
         const uint32_t r = 60 + x * 120, g = 80 + y * 200, b = 32 + x * 32 + y * 36;
-        reinterpret_cast<uint32_t*>(source.data() + y * pitch)[x] = r | (g << 10) | (b << 20) | (3u << 30);
+        reinterpret_cast<uint32_t*>(source.data() + y * pitch)[x] =
+            (format == PixelFormat::kRgb10A2 ? r | (b << 20) : b | (r << 20)) | (g << 10) | (3u << 30);
         color = cv::Vec3f(r, g, b) * (255.f / 1023);
       } else {
         // Vary chroma across both axes to cover subsampling and pitched UV addressing.
@@ -140,7 +141,7 @@ void TestImage(PixelFormat format, cudaStream_t stream, bool cropped, bool odd =
       }
   Check(maximum_error < 1e-5, "RGB/YUV preprocessing must match OpenCV float bilinear reference");
   Check(std::all_of(guard.begin(), guard.end(), [](uint8_t b) { return b == 0x5a; }), "output guard");
-  if (format == PixelFormat::kRgba8 || format == PixelFormat::kRgb10A2) {
+  if (format == PixelFormat::kRgba8 || format == PixelFormat::kRgb10A2 || format == PixelFormat::kBgr10A2) {
     const auto primary_crop = cropped ? tile : FullFrameDetectionCrop(width, height, true);
     Check(!odd || (primary_crop.width == 6 && primary_crop.height == 4), "native odd frame conversion crop");
     const auto primary_box =
@@ -163,7 +164,8 @@ void TestImage(PixelFormat format, cudaStream_t stream, bool cropped, bool odd =
           std::memcpy(&word, source.data() + sy * pitch + sx * 4, sizeof(word));
         }
         for (int c = 0; c != 3; ++c) {
-          const unsigned shift = format == PixelFormat::kRgba8 ? 8 * c : 10 * c + 2;
+          const unsigned shift =
+              format == PixelFormat::kRgba8 ? 8 * c : 10 * (format == PixelFormat::kBgr10A2 ? 2 - c : c) + 2;
           const float expected = ((word >> shift) & 255u) * primary_box->scale;
           Check(
               actual[(c * primary_box->height + y) * primary_box->width + x] == expected,
@@ -224,6 +226,7 @@ int main() {
     for (auto format :
          {PixelFormat::kRgba8,
           PixelFormat::kRgb10A2,
+          PixelFormat::kBgr10A2,
           PixelFormat::kNv12,
           PixelFormat::kP010,
           PixelFormat::kRgba16Float})
@@ -231,6 +234,7 @@ int main() {
         TestImage(format, stream, cropped);
     TestImage(PixelFormat::kRgba8, stream, false, true);
     TestImage(PixelFormat::kRgb10A2, stream, false, true);
+    TestImage(PixelFormat::kBgr10A2, stream, false, true);
     TestFiltering(stream);
     Gpu(cudaStreamDestroy(stream));
     std::cout << "Detector RGB8/RGB10/NV12/P010 preprocessing and proposal tests passed\n";
