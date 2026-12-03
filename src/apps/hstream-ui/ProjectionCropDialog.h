@@ -51,6 +51,7 @@ class ProjectionCropCanvas : public QWidget {
   std::function<void(const std::array<double, 4>&)> cropChanged;
 
  protected:
+  bool event(QEvent*) override;
   void wheelEvent(QWheelEvent*) override;
   void paintEvent(QPaintEvent*) override;
   void mousePressEvent(QMouseEvent*) override;

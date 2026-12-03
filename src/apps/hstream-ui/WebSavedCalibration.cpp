@@ -338,18 +338,21 @@ QJsonObject render(
       {QString("--canvas=%1x%2").arg(width).arg(height), "--output=preview.pto", "framed.pto"},
       work,
       cancelled);
-  tool(
-      "nona",
-      {"-v",
-       "-m",
-       "PNG",
-       "--ignore-exposure",
-       blend ? "--seam=blend" : "--seam=hard",
-       "-o",
-       "preview.png",
-       "preview.pto"},
-      work,
-      cancelled);
+  const auto render_seam = [&](bool blended, const QString& filename) {
+    tool(
+        "nona",
+        {"-v",
+         "-m",
+         "PNG",
+         "--ignore-exposure",
+         blended ? "--seam=blend" : "--seam=hard",
+         "-o",
+         filename,
+         "preview.pto"},
+        work,
+        cancelled);
+  };
+  render_seam(blend, "preview.png");
   QImageReader reader(text((work / "preview.png").string()), "png");
   require(reader.size().width() > 0 && reader.size().height() > 0, "Native preview image is unavailable");
   const auto path = request.root / "view-preview.png";
@@ -357,8 +360,13 @@ QJsonObject render(
   artifacts.append(Artifact(request, path, "image"));
   QJsonObject result{{"preview", text(Relative(request, path))}, {"blend", blend}};
   if (kind == "crop") {
+    // Auto and the ice overlay use the same hard seam as calibration,
+    // including when the operator asks to see blended pixels underneath.
+    const auto analysis_image = blend ? "crop-analysis.png" : "preview.png";
+    if (blend)
+      render_seam(false, analysis_image);
     const auto automatic =
-        readProjectionCropPreview(request.game, work / "framed.pto", work / "preview.png", cancelled);
+        readProjectionCropPreview(request.game, work / "framed.pto", work / analysis_image, cancelled);
     require(!absl::IsCancelled(automatic.status()), "Crop preview cancelled");
     if (automatic.ok()) {
       result.insert("auto_crop", values(automatic->crop));

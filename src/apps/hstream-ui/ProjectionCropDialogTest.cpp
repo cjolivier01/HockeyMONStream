@@ -214,6 +214,18 @@ int main(int argc, char** argv) {
           QLineF(before.topLeft() + delta, canvas->imageRect().topLeft()).length() < 0.01 && dialog.framing() == saved,
           "Panning over a manual selection preserves its crop");
     }
+    for (auto button : {Qt::MiddleButton, Qt::LeftButton}) {
+      const auto view = canvas->imageRect();
+      const QPoint center = canvas->rect().center();
+      QTest::mousePress(canvas, button, Qt::NoModifier, center);
+      QEvent ungrab(QEvent::UngrabMouse);
+      QApplication::sendEvent(canvas, &ungrab);
+      QTest::mouseMove(canvas, center + QPoint(21, 12));
+      QTest::mouseRelease(canvas, button, Qt::NoModifier, center + QPoint(21, 12));
+      ok &= expect(
+          canvas->imageRect() == view && dialog.framing() == saved,
+          "Interrupted pan and crop drags cannot continue on hover");
+    }
     const auto bounds = canvas->imageRect();
     const QPoint start = (bounds.topLeft() + QPointF(bounds.width() * 0.10, bounds.height() * 0.20)).toPoint();
     const QPoint end = (bounds.topLeft() + QPointF(bounds.width() * 0.03, bounds.height() * 0.12)).toPoint();

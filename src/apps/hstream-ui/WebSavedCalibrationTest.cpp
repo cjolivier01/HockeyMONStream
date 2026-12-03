@@ -1407,6 +1407,21 @@ int main(int argc, char** argv) {
           !overlay.empty() && overlay.type() == CV_8UC4 && overlay.at<cv::Vec4b>(0, 0)[3] == 0 &&
               overlay.at<cv::Vec4b>(overlay.rows / 2, overlay.cols / 2)[3] > 0,
           "Saved crop reads publish a transparent overlay of the reviewed ice");
+      const auto blended = invoke(
+          argv[1],
+          absolute_root,
+          "calibration-view-preview",
+          {{"kind", "crop"},
+           {"snapshot", crop_view.value("snapshot")},
+           {"blend", true},
+           {"crop", crop_view.value("crop")},
+           {"automatic", crop_view.value("automatic")}});
+      const auto blended_overlay = cv::imread(
+          (absolute_root / blended.value("rink_mask").toString().toStdString()).string(), cv::IMREAD_UNCHANGED);
+      expect(
+          blended.value("auto_crop") == crop_view.value("auto_crop") && !blended_overlay.empty() &&
+              cv::norm(overlay, blended_overlay, cv::NORM_INF) == 0,
+          "Seam blending must preserve Auto bounds and ice pixels");
       const auto absolute_view = invoke(argv[1], absolute_root, "calibration-view-read", {{"kind", "leveling"}});
       QJsonArray cameras;
       for (int camera = 0; camera < 2; ++camera) {

@@ -233,6 +233,16 @@ int ProjectionCropCanvas::hitTest(const QPointF& point) const {
   return edges ? edges : (crop.contains(point) ? kMove : 0);
 }
 
+bool ProjectionCropCanvas::event(QEvent* event) {
+  if (event->type() == QEvent::UngrabMouse || event->type() == QEvent::WindowDeactivate ||
+      event->type() == QEvent::Hide) {
+    pan_button_ = Qt::NoButton;
+    dragged_ = 0;
+    unsetCursor();
+  }
+  return QWidget::event(event);
+}
+
 void ProjectionCropCanvas::mousePressEvent(QMouseEvent* event) {
   if (image_.isNull() || dragged_ || pan_button_ != Qt::NoButton ||
       (event->button() != Qt::LeftButton && event->button() != Qt::MiddleButton))
