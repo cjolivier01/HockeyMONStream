@@ -133,6 +133,7 @@ portable_gst_plugin(
     target_compatible_with = AMD_ONLY,
     deps = [
         ":videoprep_element",
+        "//src/gst-plugins/gst-videoprep/playcropper",
         "//src/gst-plugins/gst-videoprep/playtracker",
         "//src/gst-plugins/gst-videoprep/stitcher",
     ],

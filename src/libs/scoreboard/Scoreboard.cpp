@@ -18,7 +18,9 @@
 #include <stdexcept>
 #include <type_traits>
 
+#ifndef HSTREAM_USE_HIP
 #include <cuda_runtime.h>
+#endif
 
 namespace hm {
 namespace scoreboard {

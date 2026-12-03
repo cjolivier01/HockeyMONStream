@@ -45,4 +45,15 @@ absl::StatusOr<Mp4VideoTrack> ReadMp4VideoTrack(
     const std::function<bool()>& is_cancelled,
     // Optional operation clock for callers which suspend timeout accounting.
     const std::function<std::chrono::steady_clock::time_point()>& operation_now = {});
+// Optionally identify a seek which starts from the first indexed keyframe.
+struct Mp4SeekPoint {
+  int64_t time_ns; // Absolute presentation time on the video track.
+  bool starts_at_first_keyframe = false;
+};
+absl::StatusOr<Mp4VideoTrack> ReadMp4VideoTrack(
+    const std::filesystem::path& file,
+    int64_t timeout_ns,
+    const std::function<bool()>& is_cancelled,
+    const std::function<std::chrono::steady_clock::time_point()>& operation_now,
+    Mp4SeekPoint* seek);
 } // namespace hm::media

@@ -7,23 +7,34 @@ INCLUDE_PREFIX = "hstream/src/libs/scoreboard"
 
 cc_library(
     name = "scoreboard",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["Scoreboard.cpp"],
     hdrs = ["Scoreboard.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = cuda_dependencies("scoreboard", [
-        ":scoreboard_cuda",
-        ":placement",
-        ":rectangle",
-        "//src/libs/common:utils",
-        "@com_google_absl//absl/synchronization",
-        "@hm-cupano//src/pano:cuda_matrix",
-        "@jetson-utils//cuda:cuda_lib",
-        "@jetson-utils//display",
-        "@opencv_linux//:opencv",
-    ]),
+    deps = select({
+        "//:use_hip": [
+            ":scoreboard_cuda",
+            ":placement",
+            ":rectangle",
+            "//src/libs/common:surface",
+            "//src/libs/common:status",
+            "@hm-cupano//src/pano:cuda_matrix",
+            "@hm-cupano//src/utils:show_image",
+            "@jetson-utils//cuda:cuda_lib",
+            "@opencv_linux//:opencv",
+        ],
+        "//conditions:default": cuda_dependencies("scoreboard", [
+            ":scoreboard_cuda",
+            ":placement",
+            ":rectangle",
+            "//src/libs/common:utils",
+            "@com_google_absl//absl/synchronization",
+            "@hm-cupano//src/pano:cuda_matrix",
+            "@jetson-utils//cuda:cuda_lib",
+            "@jetson-utils//display",
+            "@opencv_linux//:opencv",
+        ]),
+    }),
 )
 
 cc_library(
@@ -110,9 +121,8 @@ cc_library(
 
 cc_test(
     name = "scoreboard_warp_cuda_test",
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["ScoreboardWarpCudaTest.cpp"],
-    tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
+    tags = ["manual", "requires-gpu"],
     deps = [":scoreboard", "@opencv_linux//:opencv"],
 )
 
@@ -160,6 +170,21 @@ cc_library(
         "@com_google_absl//absl/status:statusor",
         "@gstreamer",
     ],
+)
+
+cc_test(
+    name = "camera_seek_test",
+    srcs = ["CameraSeekTest.cpp"],
+    tags = ["local", "manual", "requires-gpu"],
+    deps = [
+        ":camera_decoder",
+        ":camera_images",
+        "//src/libs/media:mp4_video_track",
+        "//src/libs/media:test_mp4",
+    ] + select({
+        "//:use_hip": ["//src/libs/gpu/vaapi:va_import_test_modes"],
+        "//conditions:default": [],
+    }),
 )
 
 cc_test(

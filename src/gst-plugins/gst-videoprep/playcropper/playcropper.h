@@ -1,5 +1,8 @@
 #pragma once
 
+#ifdef HSTREAM_USE_HIP
+#include "hstream/src/libs/common/Status.h"
+#endif
 #include "cupano/pano/cudaMat.h"
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/CudaStreamCompletionFence.h"
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.h"

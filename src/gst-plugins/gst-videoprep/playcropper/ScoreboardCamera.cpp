@@ -1,6 +1,10 @@
 #include "hstream/src/gst-plugins/gst-videoprep/playcropper/playcropper.h"
 #include "hstream/src/libs/program/ProgramGpu.h"
 
+#ifdef HSTREAM_USE_HIP
+#include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
+#endif
+
 #include <cmath>
 #include <sstream>
 
@@ -22,14 +26,20 @@ absl::Status PlayCropperPriv::ConfigureScoreboardCamera(const std::string& encod
     const auto value = YAML::Load(text);
     if (value["resize_filter"].as<std::string>() != "bilinear" || value["sharpen_amount"].as<double>() != 0)
       return absl::UnimplementedError("Independent scoreboard requires bilinear sampling without sharpening");
+#ifdef HSTREAM_USE_HIP
+    constexpr auto backend = scoreboard::CameraDecodeBackend::kVa;
+#else
+    constexpr auto backend = scoreboard::CameraDecodeBackend::kNvidia;
+#endif
     auto config = scoreboard::ResolveCameraConfig(
-        value["camera"],
-        value["game_directory"].as<std::string>(),
-        scoreboard::CameraDecodeBackend::kNvidia,
-        m_gpuId,
-        {});
+        value["camera"], value["game_directory"].as<std::string>(), backend, m_gpuId, {});
     if (!config.ok())
       return config.status();
+#ifdef HSTREAM_USE_HIP
+    if (*config) {
+      HM_ASSIGN_OR_RETURN((*config)->decoder.render_node, gpu::VaOutputPool::RenderNodeForDevice(m_gpuId));
+    }
+#endif
     CancelScoreboardCamera();
     {
       std::lock_guard<std::mutex> lock(scoreboard_camera_mutex_);

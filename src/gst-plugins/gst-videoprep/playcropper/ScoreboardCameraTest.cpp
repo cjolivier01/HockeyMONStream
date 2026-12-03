@@ -7,6 +7,12 @@
 #include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/program/ProgramGpu.h"
 
+#ifdef HSTREAM_USE_HIP
+#include "hstream/src/libs/gpu/vaapi/VaDecodeConversion.h"
+#include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
+#include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
+#endif
+
 #include <iostream>
 
 namespace hm::stitcher {
@@ -43,6 +49,20 @@ T Take(absl::StatusOr<T> result) {
   Check(result.ok(), result.status().ToString());
   return std::move(*result);
 }
+auto ReferenceConfig(const YAML::Node& camera, const std::filesystem::path& directory) {
+#ifdef HSTREAM_USE_HIP
+  return *Take(
+      hm::scoreboard::ResolveCameraConfig(
+          camera,
+          directory,
+          hm::scoreboard::CameraDecodeBackend::kVa,
+          0,
+          Take(hm::gpu::VaOutputPool::RenderNodeForDevice(0))));
+#else
+  return *Take(
+      hm::scoreboard::ResolveCameraConfig(camera, directory, hm::scoreboard::CameraDecodeBackend::kNvidia, 0, {}));
+#endif
+}
 class Surface {
  public:
   Surface(unsigned width, unsigned height, unsigned count = 1) : width(width), height(height) {
@@ -52,7 +72,7 @@ class Surface {
     params.gpuId = 0;
     params.layout = NVBUF_LAYOUT_PITCH;
     params.colorFormat = NVBUF_COLOR_FORMAT_RGBA;
-#if defined(__aarch64__)
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
     params.memType = NVBUF_MEM_SURFACE_ARRAY;
 #else
     params.memType = NVBUF_MEM_CUDA_DEVICE;
@@ -64,7 +84,7 @@ class Surface {
     NvBufSurfaceDestroy(value);
   }
   std::vector<unsigned char> Pixels(const std::vector<unsigned char>* upload = nullptr, unsigned index = 0) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
     hm::surface::EglSurfaceMapper mapper(value, index, upload == nullptr);
     Cuda(mapper.status());
     auto view = mapper.get_surface();
@@ -125,9 +145,7 @@ void Benchmark(
   prepared["game_directory"] = recording.parent_path().string();
   prepared["resize_filter"] = "bilinear";
   prepared["sharpen_amount"] = 0;
-  auto settings = *Take(
-      hm::scoreboard::ResolveCameraConfig(
-          prepared["camera"], recording.parent_path(), hm::scoreboard::CameraDecodeBackend::kNvidia, 0, {}));
+  auto settings = ReferenceConfig(prepared["camera"], recording.parent_path());
   auto main_config = settings.decoder;
   main_config.source_width = track.width;
   main_config.source_height = track.height;
@@ -152,6 +170,9 @@ void Benchmark(
     auto left = Take(hm::scoreboard::CameraDecoder::Create(main_config));
     auto right = Take(hm::scoreboard::CameraDecoder::Create(main_config));
     Check(left->OpenFile(recording, 0).ok() && right->OpenFile(recording, 0).ok(), "Benchmark main source open failed");
+#ifdef HSTREAM_USE_HIP
+    Surface left_rgb(track.width, track.height), right_rgb(track.width, track.height);
+#endif
     auto begin = std::chrono::steady_clock::now();
     for (unsigned i = 0; i < 120; ++i) {
       if (i == 20)
@@ -160,6 +181,17 @@ void Benchmark(
       Check(l && r && l->time == r->time, "Benchmark main inputs lost frame alignment");
       const auto expected_time = gst_util_uint64_scale(i, uint64_t(track.fps_d) * GST_SECOND, track.fps_n);
       Check(l->time == expected_time, "Benchmark main decoder changed exact frame phase");
+#ifdef HSTREAM_USE_HIP
+      auto* ls = left_rgb.value;
+      auto* rs = right_rgb.value;
+      const auto convert = [stream](GstSample* sample, NvBufSurface* rgb) {
+        const auto conversion = Take(hm::gpu::VaDecodeConversion::FromCaps(gst_sample_get_caps(sample)));
+        const auto status = conversion.Convert(gst_sample_get_buffer(sample), *rgb, stream);
+        Check(status.ok(), status.ToString());
+      };
+      convert(l->sample.get(), ls);
+      convert(r->sample.get(), rs);
+#else
       auto* lb = gst_sample_get_buffer(l->sample.get());
       auto* rb = gst_sample_get_buffer(r->sample.get());
       GstMapInfo lm{}, rm{};
@@ -168,6 +200,7 @@ void Benchmark(
           "Benchmark NVMM descriptor unavailable");
       auto* ls = reinterpret_cast<NvBufSurface*>(lm.data);
       auto* rs = reinterpret_cast<NvBufSurface*>(rm.data);
+#endif
       NvBufSurfaceParams surfaces[2]{ls->surfaceList[0], rs->surfaceList[0]};
       NvBufSurface inputs{};
       inputs.batchSize = inputs.numFilled = 2;
@@ -186,8 +219,10 @@ void Benchmark(
         nvds_add_frame_meta_to_batch(batch, frame);
       }
       const auto joined = stitcher.GenerateOutput(batch, &inputs, stitched.value);
+#ifndef HSTREAM_USE_HIP
       gst_buffer_unmap(lb, &lm);
       gst_buffer_unmap(rb, &rm);
+#endif
       Check(joined.ok(), joined.ToString());
       const auto rendered = cropper.GenerateOutput(batch, stitched.value, output.value);
       Check(rendered.ok(), rendered.ToString());
@@ -203,9 +238,12 @@ void Benchmark(
   }
 }
 void CheckLiveOverlay(const std::filesystem::path& baseline, cudaStream_t stream) {
-  Check(
-      hm::gst::test::load_plugin_from_runfiles("src/gst-plugins/gst-videoprep/libnvdsgst_videoprep.so"),
-      "Cannot load live cropper element");
+#ifdef HSTREAM_USE_HIP
+  constexpr auto plugin = "src/gst-plugins/gst-videoprep/libgsthstreamvideoprep.so";
+#else
+  constexpr auto plugin = "src/gst-plugins/gst-videoprep/libnvdsgst_videoprep.so";
+#endif
+  Check(hm::gst::test::load_plugin_from_runfiles(plugin), "Cannot load live cropper element");
   hm::media::test::Directory directory;
   const auto recording = directory.path / "live.mp4";
   hm::media::test::Ffmpeg(
@@ -368,8 +406,7 @@ void CheckMixedOverlay(
   camera["source_dimensions"] = YAML::Load("[384,192]");
   camera["polygon"] = YAML::Load("[[96,40],[223,40],[223,103],[96,103]]");
   prepared["game_directory"] = directory.path.string();
-  const auto config = *Take(
-      hm::scoreboard::ResolveCameraConfig(camera, directory.path, hm::scoreboard::CameraDecodeBackend::kNvidia, 0, {}));
+  const auto config = ReferenceConfig(camera, directory.path);
   auto decoder = Take(hm::scoreboard::CameraDecoder::Create(config.decoder));
   Check(decoder->OpenFile(path, 0).ok(), "Reference reader failed");
   auto images = Take(hm::scoreboard::CameraImages::Create(0, 128, 64, scoreboard_fps));
@@ -438,22 +475,23 @@ void CheckMixedOverlay(
           Check(status.ok(), status.ToString());
           Check(cudaStreamQuery(stream) == cudaSuccess, "Cropper released scoreboard before GPU completion");
           expected.Pixels(&background);
-#ifdef __aarch64__
-          hm::surface::EglSurfaceMapper mapper(expected.value, 0, false);
-          Cuda(mapper.status());
-          auto view = mapper.get_surface();
-#else
-          hm::surface::Surface view(&expected.value->surfaceList[0]);
-#endif
           const int source_frame = int(origin + i) + offset_frames;
-          if (source_frame >= 0)
-            Cuda(
-                hm::playcropper::CompositeScoreboard(
-                    *reference[source_frame * scoreboard_fps / game_fps],
-                    {view.dataptr(), view.pitch(), 320, 192, hm::gpu::PixelFormat::kRgba8},
-                    plan,
-                    stream));
-          Cuda(cudaStreamSynchronize(stream));
+          {
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
+            hm::surface::EglSurfaceMapper mapper(expected.value, 0, false);
+            Cuda(mapper.status());
+            auto view = mapper.get_surface();
+#else
+            hm::surface::Surface view(&expected.value->surfaceList[0]);
+#endif
+            if (source_frame >= 0)
+              Cuda(hm::playcropper::CompositeScoreboard(
+                  *reference[source_frame * scoreboard_fps / game_fps],
+                  {view.dataptr(), view.pitch(), 320, 192, hm::gpu::PixelFormat::kRgba8},
+                  plan,
+                  stream));
+            Cuda(cudaStreamSynchronize(stream));
+          } // Release the Jetson EGL write mapping before Pixels() acquires its read mapping.
           const auto actual = output.Pixels(), wanted = expected.Pixels();
           int max_difference = 0;
           size_t different = 0;
@@ -485,6 +523,11 @@ int main(int argc, char** argv) {
     Check(
         argc == 2 || ((argc == 4 || argc == 5) && std::string(argv[2]) == "--benchmark"),
         "Expected baseline [--benchmark recording [scoreboard]]");
+#ifdef HSTREAM_USE_HIP
+    const auto mode =
+        hm::gpu::ParseVaImportMode(YAML::LoadFile(argv[1])["runtime"]["amd"]["va_import"].as<std::string>());
+    Check(mode.has_value() && hm::gpu::SetVaImportMode(*mode).ok(), "Invalid scoreboard VA import policy");
+#endif
     Cuda(cudaSetDevice(0));
     Cuda(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
     if (argc >= 4) {

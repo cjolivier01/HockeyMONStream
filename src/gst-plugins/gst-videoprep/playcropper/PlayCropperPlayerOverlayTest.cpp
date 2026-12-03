@@ -28,31 +28,31 @@ void Cuda(cudaError_t value) {
 // ordinary GPU surfaces; this test never substitutes its transform or renderer.
 class Surface {
  public:
-  Surface(unsigned width, unsigned height) : width(width), height(height) {
+  Surface(unsigned width, unsigned height, unsigned count = 1) : width(width), height(height) {
     NvBufSurfaceCreateParams params{};
     params.width = width;
     params.height = height;
     params.gpuId = 0;
     params.layout = NVBUF_LAYOUT_PITCH;
     params.colorFormat = NVBUF_COLOR_FORMAT_RGBA;
-#if defined(__aarch64__)
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
     params.memType = NVBUF_MEM_SURFACE_ARRAY;
 #else
     params.memType = NVBUF_MEM_CUDA_DEVICE;
 #endif
-    Check(NvBufSurfaceCreate(&value, 1, &params) == 0, "NvBufSurface fixture allocation failed");
-    value->numFilled = 1;
+    Check(NvBufSurfaceCreate(&value, count, &params) == 0, "NvBufSurface fixture allocation failed");
+    value->numFilled = count;
   }
   ~Surface() {
     NvBufSurfaceDestroy(value);
   }
-  std::vector<unsigned char> Pixels(const std::vector<unsigned char>* upload = nullptr) {
-#if defined(__aarch64__)
-    hm::surface::EglSurfaceMapper mapper(value, 0, upload == nullptr);
+  std::vector<unsigned char> Pixels(const std::vector<unsigned char>* upload = nullptr, unsigned slot = 0) {
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
+    hm::surface::EglSurfaceMapper mapper(value, slot, upload == nullptr);
     Cuda(mapper.status());
     auto view = mapper.get_surface();
 #else
-    hm::surface::Surface view(&value->surfaceList[0]);
+    hm::surface::Surface view(&value->surfaceList[slot]);
 #endif
     std::vector<unsigned char> pixels(width * height * 4);
     if (upload) {
@@ -72,13 +72,25 @@ class Surface {
 
 class Cropper : public hm::playcropper::PlayCropperPriv {
  public:
-  explicit Cropper(cudaStream_t stream) : PlayCropperPriv(0, 1) {
+  explicit Cropper(cudaStream_t stream, unsigned slots = 1) : PlayCropperPriv(0, slots) {
     cuda_stream_ = stream;
     m_buffer_pool_config.max_buffers = 1;
     Check(SetProperty({"fixed-edge-rotation-angle-left", "17"}), "left rotation rejected");
     Check(SetProperty({"fixed-edge-rotation-angle-right", "9"}), "right rotation rejected");
     Check(SetProperty({"transform-object-meta", "1"}), "metadata transform rejected");
   }
+#ifdef HSTREAM_USE_HIP
+  void CheckDebugImage(Surface& input, const NvDsFrameMeta* frame) {
+    render_scale_ = 0.5;
+    const auto status = RenderDisplayMeta(&input.value->surfaceList[0], frame, cuda_stream_);
+    Check(status.ok(), "GPU debug resize failed");
+    Cuda(cudaStreamSynchronize(cuda_stream_));
+    const auto image = display_surface_->download();
+    Check(image.cols == int(input.width / 2) && image.rows == int(input.height / 2) &&
+              image.at<cv::Vec4b>(0, 0) == cv::Vec4b(32, 32, 32, 255),
+          "GPU debug resize returned the wrong geometry or pixels");
+  }
+#endif
   bool allocated() const {
     return player_overlay_compositor_ != nullptr;
   }
@@ -246,6 +258,63 @@ std::vector<unsigned char> Run(
   return pixels;
 }
 
+void CheckTwoSlotsInOneBuffer(cudaStream_t stream) {
+  Cropper cropper(stream, 2);
+  using Batch = std::unique_ptr<NvDsBatchMeta, decltype(&nvds_destroy_batch_meta)>;
+  const auto batch = Batch(nvds_create_batch_meta(2), nvds_destroy_batch_meta);
+  Check(batch != nullptr, "two-slot batch allocation failed");
+  const auto add_frame = [](NvDsBatchMeta* batch, unsigned slot, unsigned camera) {
+    auto* frame = nvds_acquire_frame_meta_from_pool(batch);
+    Check(frame != nullptr, "two-slot frame allocation failed");
+    frame->source_id = camera;
+    frame->batch_id = slot;
+    frame->source_frame_width = 320;
+    frame->source_frame_height = 240;
+    nvds_add_frame_meta_to_batch(batch, frame);
+    auto* box = nvds_acquire_obj_meta_from_pool(batch);
+    Check(box != nullptr, "two-slot camera box allocation failed");
+    box->class_id = DsPlayTrackerInitParams::kPlayBoxClassIdBase;
+    box->rect_params.left = camera ? 185 : 15;
+    box->rect_params.top = camera ? 110 : 32;
+    box->rect_params.width = 96;
+    box->rect_params.height = 88;
+    nvds_add_obj_meta_to_frame(frame, box, nullptr);
+  };
+  Surface input(320, 240, 2), output(160, 120, 2);
+  std::vector<std::vector<unsigned char>> expected(2);
+  for (unsigned slot = 0; slot < 2; ++slot) {
+    std::vector<unsigned char> pixels(input.width * input.height * 4);
+    for (unsigned y = 0; y < input.height; ++y)
+      for (unsigned x = 0; x < input.width; ++x) {
+        const size_t at = (y * input.width + x) * 4;
+        pixels[at] = x + 13 * slot;
+        pixels[at + 1] = y;
+        pixels[at + 2] = x / 3 + y / 2;
+        pixels[at + 3] = 255;
+      }
+    input.Pixels(&pixels, slot);
+    Surface reference_input(320, 240), reference_output(160, 120);
+    reference_input.Pixels(&pixels);
+    const auto reference = Batch(nvds_create_batch_meta(1), nvds_destroy_batch_meta);
+    Check(reference != nullptr, "single-slot batch allocation failed");
+    add_frame(reference.get(), 0, slot);
+    Cropper one(stream);
+    Check(one.GenerateOutput(reference.get(), reference_input.value, reference_output.value).ok(),
+          "single-slot crop reference failed");
+    expected[slot] = reference_output.Pixels();
+#ifdef HSTREAM_USE_HIP
+    add_frame(batch.get(), 1 - slot, 1 - slot);
+#else
+    add_frame(batch.get(), slot, slot);
+#endif
+  }
+  const auto status = cropper.GenerateOutput(batch.get(), input.value, output.value);
+  Check(status.ok() && output.value->numFilled == 2, "one pooled buffer did not process both surface slots");
+  Check(cudaStreamQuery(stream) == cudaSuccess, "two-slot batch returned with pending GPU work");
+  for (unsigned slot = 0; slot < 2; ++slot)
+    Check(output.Pixels(nullptr, slot) == expected[slot], "a Program slot used the wrong camera's crop geometry");
+}
+
 void CheckRotationWithoutOverlays(cudaStream_t stream, Surface& input, Surface& output) {
   Cropper cropper(stream);
   Check(cropper.SetProperty({"player-drawing-layers", "0"}), "all-off player drawing rejected");
@@ -290,6 +359,43 @@ int main(int argc, char** argv) {
     for (size_t i = 3; i < original.size(); i += 4)
       original[i] = 255;
     input.Pixels(&original);
+#ifdef HSTREAM_USE_HIP
+    {
+      Metadata meta;
+      Cropper cropper(stream);
+      cropper.CheckDebugImage(input, meta.output);
+      const auto pristine = output.Pixels();
+      auto desc = *output.value;
+      auto entry = desc.surfaceList[0];
+      desc.surfaceList = &entry;
+      const auto rejected = [&] {
+        desc.numFilled = 1;
+        Check(!cropper.GenerateOutput(meta.program, input.value, &desc).ok() && !desc.numFilled &&
+                  cudaStreamQuery(stream) == cudaSuccess && output.Pixels() == pristine,
+              "Malformed crop wrote or published an output");
+      };
+      entry.dataPtr = static_cast<unsigned char*>(input.value->surfaceList[0].dataPtr) + 4;
+      rejected();
+      entry = output.value->surfaceList[0];
+      entry.planeParams.psize[0] = entry.pitch;
+      rejected();
+      entry = output.value->surfaceList[0];
+      entry.dataPtr = static_cast<unsigned char*>(entry.dataPtr) + 1;
+      rejected();
+      entry = output.value->surfaceList[0];
+      std::vector<unsigned char> host(entry.dataSize);
+      entry.dataPtr = host.data();
+      rejected();
+      entry = output.value->surfaceList[0];
+      entry.dataSize = G_MAXUINT;
+      rejected();
+      entry = output.value->surfaceList[0];
+      desc.gpuId = input.value->gpuId + 1;
+      rejected();
+      Check(input.Pixels() == original, "Aliased crop changed its input pixels");
+    }
+#endif
+    CheckTwoSlotsInOneBuffer(stream);
     CheckRotationWithoutOverlays(stream, input, output);
     const auto off = Run(stream, input, output, 0, false, 0.3F);
     const auto empty = Run(stream, input, output, pa::kDrawPose, false, 1.0F);
@@ -314,7 +420,7 @@ int main(int argc, char** argv) {
     }
     Check(label_pixels > 10, "actual Program GPU output omitted the IGNORED label above the box");
     Run(stream, input, output, pa::kDrawPose, true, 0.3F);
-#if !defined(__aarch64__)
+#if !defined(__aarch64__) || defined(HSTREAM_USE_HIP)
     // Backing allocation remains RGBA-sized. Only its declared output format
     // changes, forcing the real caller's failure after transform submission.
     Run(stream, input, output, pa::kDrawPose, false, 0.3F, true);

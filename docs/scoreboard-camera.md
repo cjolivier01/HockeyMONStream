@@ -34,7 +34,12 @@ composition-offset subtraction introduces a one-nanosecond rounding error.
 Seeks decode keyframe preroll and retain original presentation intervals; they
 do not clip the preceding picture to the new start time. NVIDIA HEVC seeks retire
 the converter together with decoder surfaces so retained conversion imports cannot
-refer to recycled Jetson surfaces. Strict pixel comparisons cover repeated seeks.
+refer to recycled Jetson surfaces. When a Jetson reader has just prerolled a
+chapter and its complete MP4 index places the requested time in the first
+group of pictures, it continues decoding from that first sync sample. This
+avoids starting the same decoder twice. Later groups use the normal keyframe
+seek. `//src/libs/scoreboard:camera_seek_test` checks repeated forward and
+backward seeks against the timestamps and pixels of a linear decode.
 
 The game cameras own the output clock, resolution and format. The scoreboard
 never participates in choosing the stitched frame rate. Selection happens at

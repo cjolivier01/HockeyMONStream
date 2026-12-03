@@ -70,17 +70,7 @@ absl::Status ValidateCameraBatch(const NvDsBatchMeta* batch, const NvBufSurface*
       if (!packed.ok() || packed->format != gpu::PixelFormat::kRgba8 ||
           !gpu::ValidateImage({entry.dataPtr, nullptr, entry.pitch, 0, packed->width, packed->height, packed->format}))
         return absl::InvalidArgumentError("Camera drawing requires an aligned pitched RGBA surface");
-      hipPointerAttribute_t attrs{};
-      if (hipPointerGetAttributes(&attrs, entry.dataPtr) != hipSuccess || attrs.type != hipMemoryTypeDevice ||
-          attrs.device != static_cast<int>(gpu_id))
-        return absl::InvalidArgumentError("Camera drawing requires pixels on the configured HIP device");
-      hipDeviceptr_t base{};
-      size_t bytes = 0;
-      if (hipMemGetAddressRange(&base, &bytes, entry.dataPtr) != hipSuccess)
-        return absl::InvalidArgumentError("Cannot determine the bounds of camera drawing storage");
-      const auto offset = reinterpret_cast<uintptr_t>(entry.dataPtr) - reinterpret_cast<uintptr_t>(base);
-      if (offset > bytes || entry.dataSize > bytes - offset)
-        return absl::InvalidArgumentError("Camera pixel descriptor exceeds its HIP allocation");
+      HM_RETURN_IF_ERROR(gpu::ValidatePackedHipStorage(entry, gpu_id));
     }
   }
   if (count != surface->numFilled)
