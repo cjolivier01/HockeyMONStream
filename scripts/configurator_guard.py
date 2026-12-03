@@ -59,8 +59,6 @@ def capture(work, report, executable, configs, state, chapters, profile, rejecte
     # custom-lib-path exercises the same model and parser at a repeatable input path.
     library = "libnvdsinfer_custom_impl_Yolo.so"
     parser = work / library
-    runfiles = executable.with_name(executable.name + ".runfiles")
-    shutil.copyfile(runfiles / "kstream/src/libs/nvdsinfer_custom_impl_Yolo" / library, parser)
     for name in ("config_infer_yolov8_hockey.yaml", "config_infer_yolov8_hockey_fp16.yaml"):
         config = work / "configs" / name
         if config.is_symlink():
@@ -70,7 +68,7 @@ def capture(work, report, executable, configs, state, chapters, profile, rejecte
         if value.count(field) != 1:
             raise ValueError(f"{config} does not name the reference parser")
         config.write_bytes(value.replace(field, f"  custom-lib-path: {parser}\n".encode()))
-    for name in ("capture", "output", "engines"):
+    for name in ("capture", "output", "engines", "runtime"):
         path = work / name
         if path.exists():
             shutil.rmtree(path)
@@ -85,7 +83,8 @@ def capture(work, report, executable, configs, state, chapters, profile, rejecte
     overlay = work / "settings.yaml"
     overlay.write_text(f"runtime:\n  video_converter: {converter}\n")
     arguments.append("--settings-overlay=" + str(overlay))
-    environment = dict(os.environ, HM_GAME_DIR=str(game.parent), HM_CONFIG_ROOT=str(work / "configs"),
+    inherited = {key: value for key, value in os.environ.items() if not key.startswith(("HM_", "HSTREAM_"))}
+    environment = dict(inherited, HM_GAME_DIR=str(game.parent), HM_CONFIG_ROOT=str(work / "configs"),
                        HSTREAM_USER_CONFIG_SNAPSHOT=str(work / "user.yaml"), HM_OUTPUT_WORK_DIR=str(work / "output"),
                        HSTREAM_RUNTIME_CACHE_DIR=str(work / "runtime"), HSTREAM_TENSORRT_CACHE_DIR=str(work / "engines"),
                        HSTREAM_UI_PARENT_PID=str(os.getpid()), HSTREAM_CONFIGURATOR_GUARD_OUTPUT=str(work / "capture"))
@@ -103,6 +102,13 @@ def capture(work, report, executable, configs, state, chapters, profile, rejecte
     records = [line for line in contents.splitlines(keepends=True) if line.startswith(b"HSTREAM_")]
     if not any(line.startswith(b"HSTREAM_STARTUP stage=stitching ") for line in records):
         raise RuntimeError(f"Missing configuration startup protocol: {log}")
+    inference_files = sorted((work / "engines").rglob("*.runtime.yaml"))
+    for source in inference_files:
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(f"Expected a regular generated inference config at {source}")
+        copy = report / "inference" / source.relative_to(work / "engines")
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, copy)
     if rejected:
         expected_status = "INVALID_ARGUMENT: runtime.video_converter must be nvvideoconvert or dsxvideoconvert"
         if result.returncode <= 0 or status != expected_status:
@@ -113,11 +119,9 @@ def capture(work, report, executable, configs, state, chapters, profile, rejecte
         if result.returncode or status != "OK" or not all(key.encode() in fields for key in expected):
             raise RuntimeError(f"Expected the {profile} launch to configure successfully: {status}; see {log}")
         tracker_files = list((game / "_hockeymon/hstream-runtime").glob("play_tracker_config-*.yaml"))
-        inference_files = list((work / "engines").rglob("*.runtime.yaml"))
         if len(tracker_files) != 1 or len(inference_files) != 1:
             raise RuntimeError(f"Expected one generated tracker and inference configuration: {log}")
-        for source in tracker_files + inference_files:
-            shutil.copyfile(source, report / source.name)
+        shutil.copyfile(tracker_files[0], report / tracker_files[0].name)
     (report / "protocol").write_bytes(b"".join(records))
     for name, tree in (("game", game), ("output", work / "output")):
         (report / (name + ".json")).write_text(json.dumps(snapshot(tree), indent=2) + "\n")
@@ -149,6 +153,14 @@ def main():
         game = work / "games" / "guard"
         game.mkdir(parents=True)
         shutil.copyfile(Path(__file__).with_name("reference_run_user_config.yaml"), work / "user.yaml")
+        # The engine identity includes the parser's whole ELF. Independent Bazel
+        # builds may embed different paths even with identical executable code.
+        library = "libnvdsinfer_custom_impl_Yolo.so"
+        base = args.base.resolve(strict=True)
+        runfiles = base.with_name(base.name + ".runfiles")
+        parser_library = work / library
+        shutil.copyfile(runfiles / "kstream/src/libs/nvdsinfer_custom_impl_Yolo" / library, parser_library)
+        (args.report / "parser.sha256").write_text(file_digest(parser_library) + "  " + library + "\n")
         reference = {}
         for name, executable, configs in runs:
             for profile in ("standard", "low"):

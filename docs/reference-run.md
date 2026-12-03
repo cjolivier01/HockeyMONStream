@@ -344,7 +344,9 @@ reach the configurator and report the expected invalid setting.
 
 Build-tree startup stages the parser under a path containing the process ID.
 The fixture sets the native inference configs' `custom-lib-path` to a fixed
-private copy of each binary's real parser. The comparison retains every byte
+private copy of the base binary's real parser in every run. The report records
+its SHA-256. TensorRT includes the full parser file in its engine identity,
+including build metadata that can differ across checkouts. The comparison retains every byte
 of the resulting YAML, generated configs and ordered `HSTREAM_*` records,
 plus the exit status and an inventory of the private game and output trees.
 It runs the base twice before running the candidate. Omit both candidate
