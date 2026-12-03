@@ -14,9 +14,9 @@ seeks and a fitted, watermarked archive, including HEVC Main 10. The opt-in
 primary detector reproduced NVIDIA's inputs on all 32 pinned frames.
 Native MIGraphX FP16 missed the 99% box gate on both AMD GPUs. With explicit
 FP32 and TF32 disabled on the NVIDIA reference, both AMD GPUs passed.
-Three development runs of the complete 4K graph on the RX 9060 XT measured
-a median 21.203 fps after aligning the camera rotation setting. The shipped
-CLI still uses its own Program loop.
+Three recorded 4K graph runs on the RX 9060 XT measured a median 21.133 fps.
+Their 3,596 camera rectangles per run matched the direct AMD policy using
+the production fixed-edge setting. The shipped CLI uses its own Program loop.
 [Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)

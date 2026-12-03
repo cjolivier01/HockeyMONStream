@@ -136,6 +136,100 @@ int main(int argc, char** argv) {
       std::ofstream(overlay_path) << invalid;
       Check(invalid_overlay(overlay_path), "Malformed or non-map settings overlay accepted");
     }
+
+    // These are the angles actually passed to vpplaytracker's native camera
+    // constructor, including the mean used by every living box.
+    auto expect_camera_angles =
+        [&](const YAML::Node& overrides, const std::vector<std::string>& options, float left, float right) {
+          Write(game_dir / "_hockeymon" / "config.yaml", hm::config::MergeNodes(YAML::Clone(game), overrides, false));
+          const auto loaded = load(options);
+          Check(loaded.ok(), loaded.status().ToString());
+          Check(loaded->tracker_edge_angles == std::make_pair(left, right), "Incorrect tracker edge rotation");
+          for (const auto& box : loaded->camera["live-boxes"])
+            Check(
+                box["arena-angle-from-vertical"].as<float>() == 0.5f * (left + right),
+                "A Program living box did not receive the native representative angle");
+        };
+    expect_camera_angles(YAML::Load("{}"), {}, 10, 10);
+    expect_camera_angles(YAML::Load("rink: {camera: {fixed_edge_rotation_angle: [1.25, -2.5]}}"), {}, 1.25f, -2.5f);
+    expect_camera_angles(
+        YAML::Load(
+            "pipeline: {ds-playtracker: {fixed-edge-rotation-angle: 3,"
+            " fixed-edge-rotation-angle-right: 4}, hmplaycropper: {fixed-edge-rotation-angle: 90}}"),
+        {},
+        3,
+        4);
+    expect_camera_angles(
+        YAML::Load("pipeline: {ds-playtracker: {fixed-edge-rotation-angle-right: 4}}"),
+        {"rink.camera.fixed_edge_rotation_angle=2.5"},
+        2.5f,
+        2.5f);
+    expect_camera_angles(
+        YAML::Load("rink: {camera: {fixed_edge_rotation_angle: [12, 21]}}"),
+        {"pipeline.ds-playtracker.fixed-edge-rotation-angle=-7"},
+        -7,
+        -7);
+    expect_camera_angles(YAML::Load("rink: {camera: {fixed_edge_rotation_angle: null}}"), {}, 10, 10);
+    expect_camera_angles(
+        YAML::Load(
+            "pipeline: {ds-playtracker: {fixed_edge_rotation_angle_left: 8,"
+            " private-properties: {fixed-edge-rotation-angle-right: 5},"
+            " properties: {fixed_edge_rotation_angle_right: -3}}}"),
+        {},
+        8,
+        -3);
+    expect_camera_angles(
+        YAML::Load(
+            "pipeline: {ds-playtracker: {properties: {plugin-private-config: "
+            "'fixed-edge-rotation-angle=20;fixed-edge-rotation-angle-left=-5'}}}"),
+        {},
+        -5,
+        20);
+    expect_camera_angles(
+        YAML::Load(
+            "pipeline: {ds-playtracker: {properties: {plugin-private-config: "
+            "'fixed-edge-rotation-angle=20;fixed_edge_rotation_angle_left=-5'}}}"),
+        {},
+        -5,
+        20);
+    expect_camera_angles(
+        YAML::Load(
+            "pipeline: {ds-playtracker: {properties: {plugin-private-config: "
+            "'fixed_edge_rotation_angle=20'}}}"),
+        {},
+        10,
+        10);
+    expect_camera_angles(
+        YAML::Load("pipeline: {ds-playtracker: {private-properties: {fixed_edge_rotation_angle_left: 181}}}"),
+        {},
+        181,
+        10);
+    expect_camera_angles(
+        YAML::Load(
+            "pipeline: {ds-playtracker: {properties: {fixed_edge_rotation_angle_left: -180,"
+            " fixed-edge-rotation-angle-right: 180}}}"),
+        {},
+        -180,
+        180);
+    expect_camera_angles(
+        YAML::Load("pipeline: {ds-playtracker: {properties: {fixed_edge_rotation_angle: ' 0x1p+3 '}}}"), {}, 8, 8);
+    expect_camera_angles(
+        YAML::Load(
+            "stitching: {projection_framing: {rotation_degrees: [0, 4, 0]}}\n"
+            "pipeline: {ds-playtracker: {properties: {fixed-edge-rotation-angle-right: 81}}}"),
+        {},
+        0,
+        0);
+    Write(game_dir / "_hockeymon" / "config.yaml", game);
+    Check(!load({"rink.camera.fixed_edge_rotation_angle=invalid"}).ok(), "Malformed fixed-edge angle accepted");
+
+    for (const char* value : {"181", "-181", "180.0000001", "-180.0000001", "1suffix", "nan", "1e500"}) {
+      auto invalid = YAML::Clone(game);
+      invalid["pipeline"]["ds-playtracker"]["properties"]["fixed_edge_rotation_angle_right"] = value;
+      Write(game_dir / "_hockeymon" / "config.yaml", invalid);
+      Check(!load().ok(), std::string("Invalid typed tracker angle accepted: ") + value);
+    }
+
     auto flipped_game = YAML::Clone(game);
     flipped_game["stitching"]["input_cameras"]["left1.mp4"] =
         YAML::Load("{horizontal_fov: 110, vertical_fov: 70, input_lens: {}, flip_horizontal: true}");
