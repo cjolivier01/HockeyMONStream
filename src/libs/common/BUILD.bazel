@@ -613,6 +613,14 @@ cc_test(
 )
 
 cc_library(
+    name = "temp_file",
+    hdrs = ["TempFile.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [":managed_object"],
+)
+
+cc_library(
     name = "managed_object",
     srcs = [],
     hdrs = ["ManagedObject.h"],

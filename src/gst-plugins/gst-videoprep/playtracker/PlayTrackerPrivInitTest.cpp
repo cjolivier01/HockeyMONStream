@@ -7,9 +7,16 @@
 #include "hstream/src/libs/tracking/CameraSeekState.h"
 
 #include "absl/status/status.h"
+#ifdef HSTREAM_USE_HIP
+#include "absl/cleanup/cleanup.h"
+#endif
 #include "hockeymon/csrc/play_tracker/PlayTrackerSnapshot.h"
 
+#if defined(HSTREAM_USE_HIP)
+#include "hstream/src/libs/gpu/Runtime.h"
+#else
 #include <cuda_runtime.h>
+#endif
 #include <gst/gst.h>
 
 #include <algorithm>
@@ -111,13 +118,92 @@ bool generate_export_sample(
   surface_params.width = 1920;
   surface_params.height = 540;
   NvBufSurface surface{};
+  surface.memType = NVBUF_MEM_CUDA_DEVICE;
   surface.batchSize = 1;
   surface.numFilled = 1;
   surface.surfaceList = &surface_params;
   const absl::Status status = priv.GenerateOutput(batch, &surface, nullptr);
   nvds_destroy_batch_meta(batch);
+  if (!status.ok())
+    std::cerr << status << "\n";
   return status.ok();
 }
+
+#ifdef HSTREAM_USE_HIP
+bool rejects_invalid_camera_batches(TestPlayTrackerPriv& priv) {
+  auto* batch = nvds_create_batch_meta(2);
+  auto release = absl::MakeCleanup([&] { nvds_destroy_batch_meta(batch); });
+  NvBufSurfaceCreateParams params{};
+  params.width = params.height = 64;
+  params.colorFormat = NVBUF_COLOR_FORMAT_RGBA;
+  params.layout = NVBUF_LAYOUT_PITCH;
+  params.memType = NVBUF_MEM_CUDA_DEVICE;
+  NvBufSurface* storage = nullptr;
+  if (NvBufSurfaceCreate(&storage, 2, &params) != 0)
+    return false;
+  auto destroy = absl::MakeCleanup([&] { NvBufSurfaceDestroy(storage); });
+  NvBufSurface surface = *storage;
+  surface.numFilled = 2;
+  for (unsigned i = 0; i != 2; ++i) {
+    auto* frame = nvds_acquire_frame_meta_from_pool(batch);
+    frame->source_frame_width = frame->source_frame_height = 64;
+    frame->batch_id = i;
+    nvds_add_frame_meta_to_batch(batch, frame);
+  }
+  const auto bad = [&](NvDsBatchMeta* b, NvBufSurface* s) {
+    return absl::IsInvalidArgument(priv.GenerateOutput(b, s, nullptr));
+  };
+  if (!bad(nullptr, &surface) || !bad(batch, nullptr))
+    return false;
+  ++surface.gpuId;
+  if (!bad(batch, &surface))
+    return false;
+  --surface.gpuId;
+  auto* second = static_cast<NvDsFrameMeta*>(batch->frame_meta_list->next->data);
+  second->batch_id = 0;
+  if (!bad(batch, &surface))
+    return false;
+  second->batch_id = 2;
+  if (!bad(batch, &surface))
+    return false;
+  second->batch_id = 1;
+  surface.numFilled = 1;
+  if (!bad(batch, &surface))
+    return false;
+  surface.numFilled = 2;
+  --batch->num_frames_in_batch;
+  const bool wrong_count = bad(batch, &surface);
+  ++batch->num_frames_in_batch;
+  if (!wrong_count || !priv.SetProperty(hm::Property("show", "1")))
+    return false;
+  // The second slot fails. The policy must leave the valid first frame untouched.
+  auto& entry = surface.surfaceList[1];
+  const auto saved = entry;
+  auto restore = absl::MakeCleanup([&] { entry = saved; });
+  entry.colorFormat = NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709;
+  if (!bad(batch, &surface))
+    return false;
+  entry = saved;
+  entry.planeParams.psize[0] = entry.pitch * (entry.height - 1);
+  if (!bad(batch, &surface))
+    return false;
+  entry = saved;
+  entry.dataPtr = static_cast<char*>(entry.dataPtr) + 1;
+  if (!bad(batch, &surface))
+    return false;
+  entry = saved;
+  std::vector<uint32_t> host(entry.dataSize / sizeof(uint32_t));
+  entry.dataPtr = host.data();
+  if (!bad(batch, &surface))
+    return false;
+  entry = saved;
+  entry.dataSize = G_MAXUINT;
+  const bool rejects_extent = bad(batch, &surface);
+  const auto* first = static_cast<const NvDsFrameMeta*>(batch->frame_meta_list->data);
+  return rejects_extent && !first->frame_user_meta_list && !first->display_meta_list &&
+      priv.SetProperty(hm::Property("show", "0"));
+}
+#endif
 
 fs::path write_minimal_config(const fs::path& dir) {
   fs::create_directories(dir);
@@ -379,6 +465,12 @@ bool verify_camera_seek_handoff(hm::DSCustom_CreateParams params) {
     TestPlayTrackerPriv empty(0, 1);
     if (!empty.PreCapsInit(&params).ok() || !empty.PostCapsInit(&params).ok())
       return false;
+#ifdef HSTREAM_USE_HIP
+    if (!rejects_invalid_camera_batches(empty)) {
+      std::cerr << "Camera policy accepted a malformed batch\n";
+      return false;
+    }
+#endif
     g_object_set_data(G_OBJECT(new_element.get()), hm::tracking::kCaptureCameraSeekState, GINT_TO_POINTER(1));
     empty.Shutdown();
     const auto* captured = static_cast<const hm::tracking::CameraSeekState*>(

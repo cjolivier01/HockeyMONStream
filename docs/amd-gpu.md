@@ -612,6 +612,19 @@ bazelisk test --config=opt --test_env=HSTREAM_TEST_DEEPSTREAM_ROOT \
   //src/gst-plugins/gst-hmtracker:nvdcf_panorama_test
 ```
 
+The shared videoprep plugin now runs the NVIDIA camera policy
+(`vpplaytracker`) downstream of `hmfieldmask` and `hmtracker` on ROCm.
+The saved stereo graph test resolves the bundled camera settings, waits for
+the native tracker to confirm a player, and checks both camera boxes on
+inferred and skipped frames. The same test seeks in both directions and
+reads a rendered arena-border pixel from the odd-width panorama before
+the fitted HEVC branch. The policy retains the stitched GPU surface.
+
+The camera's recording writer, tuning, seek checkpoint and replay tests
+also run on both backends. They cover replaying the recorded camera
+decisions and finalizing the SQLite recording. The production AMD CLI
+continues to use its existing Program runner.
+
 `ProgramTracking.*` composes the shared rink filter, this tracker and the existing
 native camera policy. It requires an identity-validated mask in the same geometry
 as the incoming observations; mismatched dimensions fail. The application must

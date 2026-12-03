@@ -1,5 +1,4 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
-load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-videoprep/playtracker"
 
@@ -16,10 +15,18 @@ cc_library(
     ],
 )
 
+PLAYTRACKER_DEPS = [
+    "//src/libs/tracking:camera_seek_state",
+    "//src/libs/common:person_roles",
+    "//src/libs/publication",
+    ":playtracker_payload",
+    ":playtracker_telemetry_db",
+    "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
+    ":playtracker_telemetry_csv",
+]
+
 cc_library(
     name = "playtracker",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
       "playtracker.cpp",
     ],
@@ -29,20 +36,25 @@ cc_library(
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     copts = ["-std=c++17"],
-    deps = cuda_dependencies("playtracker", [
-        "//src/libs/tracking:camera_seek_state",
-        "//src/libs/common:person_roles",
-        "//src/libs/publication",
-        ":playtracker_payload",
-        ":playtracker_telemetry_db",
-        "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
-        ":playtracker_telemetry_csv",
-        "//src/gst-plugins/gst-videoprep/algorithm-base",
-        "//src/gst-plugins/gst-playtracker:playtracker_context",
-        "//src/libs/common:decoded_frame_sequence_meta",
-        "//src/libs/common:detection_snapshot_meta",
-        "//src/libs/draw_display",
-    ]),
+    deps = select({
+        "//:use_hip": PLAYTRACKER_DEPS + [
+            "//src/gst-plugins/gst-videoprep/algorithm-base:algorithm_worker",
+            "//src/gst-plugins/gst-playtracker:playtracker_context",
+            "//src/libs/common:decoded_frame_sequence_meta",
+            "//src/libs/common:detection_snapshot_meta",
+            "//src/libs/gpu/vaapi:packed_hip_surface",
+            "//src/libs/draw_display",
+            "//src/libs/common:temp_file",
+            "@gstreamer",
+        ],
+        "//conditions:default": cuda_dependencies("playtracker", PLAYTRACKER_DEPS + [
+            "//src/gst-plugins/gst-videoprep/algorithm-base",
+            "//src/gst-plugins/gst-playtracker:playtracker_context",
+            "//src/libs/common:decoded_frame_sequence_meta",
+            "//src/libs/common:detection_snapshot_meta",
+            "//src/libs/draw_display",
+        ]),
+    }),
 )
 
 cc_test(
@@ -76,36 +88,43 @@ cc_library(
     }),
 )
 
+PLAYTRACKER_PRIV_INIT_TEST_DEPS = [
+    "//src/libs/tracking:camera_seek_state",
+    "//src/libs/publication",
+    "//src/libs/playtracker_replay",
+    "//src/libs/recording",
+    ":playtracker",
+    "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
+]
+
 cc_test(
     name = "playtracker_priv_init_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "PlayTrackerPrivInitTest.cpp",
     ],
-    deps = cuda_dependencies("playtracker_priv_init_test", [
-        "//src/libs/tracking:camera_seek_state",
-        "//src/libs/publication",
-        "//src/libs/playtracker_replay",
-        "//src/libs/recording",
-        ":playtracker",
-        "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
-        "@deepstream//:deepstream_lib",
-        "@gstreamer",
-        "//src/libs/common:detection_snapshot_meta",
-        "//toolchains/jetson:cuda_runtime",
-        "@local_cuda//:nppc",
-        "@local_cuda//:nppif",
-        "@local_cuda//:nppig",
-    ], testonly = True),
+    deps = select({
+        "//:use_hip": PLAYTRACKER_PRIV_INIT_TEST_DEPS + [
+            "@com_google_absl//absl/cleanup",
+            "//src/libs/dsbase:deepstream",
+            "@gstreamer",
+            "//src/libs/common:detection_snapshot_meta",
+        ],
+        "//conditions:default": cuda_dependencies("playtracker_priv_init_test", PLAYTRACKER_PRIV_INIT_TEST_DEPS + [
+            "@deepstream//:deepstream_lib",
+            "@gstreamer",
+            "//src/libs/common:detection_snapshot_meta",
+            "//toolchains/jetson:cuda_runtime",
+            "@local_cuda//:nppc",
+            "@local_cuda//:nppif",
+            "@local_cuda//:nppig",
+        ], testonly = True),
+    }),
     copts = [
         "-x",
         "c++",
         "-std=c++17",
     ],
-    linkopts = [
-        "-lnvdsbufferpool",
-    ],
+    linkopts = select({"//:use_hip": [], "//conditions:default": ["-lnvdsbufferpool"]}),
 )
 
 cc_library(

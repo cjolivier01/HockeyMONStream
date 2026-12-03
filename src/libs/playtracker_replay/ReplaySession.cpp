@@ -476,11 +476,13 @@ std::vector<Event> events(const std::string& path, const std::atomic<bool>* canc
 absl::Status ValidatePanoramaGeometry(uint32_t width, uint32_t height, uint32_t canvas_width, uint32_t canvas_height) {
   if (!width || !height || !canvas_width || !canvas_height)
     return absl::InvalidArgumentError("Panorama and recorded canvas dimensions must be positive");
-  const double scale = std::min(double(width) / canvas_width, double(height) / canvas_height);
-  if (std::abs(width - canvas_width * scale) <= 2.0 && std::abs(height - canvas_height * scale) <= 2.0)
-    return absl::OkStatus();
   const uint64_t width_product = uint64_t(width) * canvas_height;
   const uint64_t height_product = uint64_t(height) * canvas_width;
+  // Fit the smaller scale. Compare the remaining axis's error in pixels
+  // exactly, including the two-pixel boundary on CPUs with a fused multiply-add.
+  if (width_product >= height_product ? width_product - height_product <= uint64_t{2} * canvas_height
+                                      : height_product - width_product <= uint64_t{2} * canvas_width)
+    return absl::OkStatus();
   // EncoderDimensions independently rounds each scaled dimension down to an
   // even value. A shared scale must lie in both [output/input, (output+2)/input)
   // intervals. Anchoring to the smaller axis ratio instead would magnify that

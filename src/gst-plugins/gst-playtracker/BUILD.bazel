@@ -38,8 +38,6 @@ cc_library(
 
 cc_library(
     name = "playtracker_context",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "PlayTrackerCtx.cpp",
     ],
@@ -56,15 +54,20 @@ cc_library(
         "//src/libs/common:playtracker_config_roles",
         "//src/libs/common:preview_overlay_meta",
         "//src/libs/stitching:stitched_output_generation_meta",
-        "//src/libs/common:utils",
+    ] + select({
+        "//:use_hip": [
+            "//src/libs/common:config_yaml",
+            "//src/libs/common:plot_context_hip",
+            "//src/libs/common:status",
+        ],
+        "//conditions:default": ["//src/libs/common:utils"],
+    }) + [
         "@hm//hockeymon/csrc/play_tracker",
     ],
 )
 
 cc_library(
     name = "playtracker_context_header",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
     ],
     hdrs = [
@@ -79,21 +82,28 @@ cc_library(
         ":playtracker_runtime_config",
         "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
         "//src/libs/common:playtracker_config_roles",
-        "//src/libs/common:utils",
+    ] + select({
+        "//:use_hip": [
+            "//src/libs/common:managed_object",
+            "//src/libs/common:status",
+            "//src/libs/dsbase:deepstream",
+            "@gstreamer",
+        ],
+        "//conditions:default": ["//src/libs/common:utils"],
+    }) + [
         "@hm//hockeymon/csrc/play_tracker",
     ],
 )
 
+RINK_CAMERA_LIVE_TEST_DEPS = [":playtracker_context", "//src/libs/stitching:stitched_output_generation_meta"]
+
 cc_test(
     name = "rink_camera_live_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["RinkCameraLiveTest.cpp"],
-    deps = cuda_dependencies(
-        "rink_camera_live_test",
-        [":playtracker_context", "//src/libs/stitching:stitched_output_generation_meta"],
-        testonly = True,
-    ),
+    deps = select({
+        "//:use_hip": RINK_CAMERA_LIVE_TEST_DEPS,
+        "//conditions:default": cuda_dependencies("rink_camera_live_test", RINK_CAMERA_LIVE_TEST_DEPS, testonly = True),
+    }),
 )
 
 cc_test(
@@ -117,15 +127,15 @@ cc_test(
     ],
 )
 
+PLAYTRACKER_BASELINE_DEFAULTS_TEST_DEPS = [":playtracker_context", "@yaml-cpp"]
+
 cc_test(
     name = "playtracker_baseline_defaults_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = ["PlayTrackerBaselineDefaultsTest.cpp"],
-    deps = cuda_dependencies("playtracker_baseline_defaults_test", [
-        ":playtracker_context",
-        "@yaml-cpp",
-    ], testonly = True),
+    deps = select({
+        "//:use_hip": PLAYTRACKER_BASELINE_DEFAULTS_TEST_DEPS,
+        "//conditions:default": cuda_dependencies("playtracker_baseline_defaults_test", PLAYTRACKER_BASELINE_DEFAULTS_TEST_DEPS, testonly = True),
+    }),
 )
 
 cc_test(

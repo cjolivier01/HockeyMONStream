@@ -69,8 +69,6 @@ cc_test(
 
 cc_library(
     name = "draw_display",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "DrawDisplayMeta.cpp",
     ],
@@ -79,16 +77,24 @@ cc_library(
     ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = cuda_dependencies("draw_display", [
-        "//src/libs/common:person_roles",
-        ":draw",
-        ":draw_display_cuda_lib",
-        "//src/libs/common:surface",
-        "@jetson-utils//cuda:cuda_lib",
-        # "@deepstream//sources:deepstream_includes",
-        "@com_google_absl//absl/status",
-        "//toolchains/jetson:cuda_runtime",
-    ]),
+    deps = select({
+        "//:use_hip": [
+            ":draw",
+            "//src/libs/common:person_roles",
+            "//src/libs/common:surface",
+            "@jetson-utils//cuda:cuda_lib",
+        ],
+        "//conditions:default": cuda_dependencies("draw_display", [
+            "//src/libs/common:person_roles",
+            ":draw",
+            ":draw_display_cuda_lib",
+            "//src/libs/common:surface",
+            "@jetson-utils//cuda:cuda_lib",
+            # "@deepstream//sources:deepstream_includes",
+            "@com_google_absl//absl/status",
+            "//toolchains/jetson:cuda_runtime",
+        ]),
+    }),
 )
 
 cc_test(
@@ -105,8 +111,6 @@ cc_test(
 
 cc_library(
     name = "draw",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "Draw.cpp",
         "Fonts.cpp",
@@ -118,25 +122,38 @@ cc_library(
     ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = cuda_dependencies("draw", [
-        ":draw_text_headers",
-        ":draw_display_cuda_lib",
-        "@jetson-utils//image:image_format",
-        "@jetson-utils//cuda:cuda_lib",
-        "//src/libs/common:utils",
-        # "@deepstream//sources:deepstream_includes",
-        "@com_google_absl//absl/status",
-        "//toolchains/jetson:cuda_runtime",
-    ]),
+    deps = select({
+        "//:use_hip": [
+            ":draw_text_headers",
+            ":draw_display_cuda_lib",
+            "//src/libs/gpu:vector_types",
+            "//src/libs/common:status",
+            "@jetson-utils//cuda:cuda_lib",
+            "@com_google_absl//absl/synchronization",
+        ],
+        "//conditions:default": cuda_dependencies("draw", [
+            ":draw_text_headers",
+            ":draw_display_cuda_lib",
+            "@jetson-utils//image:image_format",
+            "@jetson-utils//cuda:cuda_lib",
+            "//src/libs/common:utils",
+            # "@deepstream//sources:deepstream_includes",
+            "@com_google_absl//absl/status",
+            "//toolchains/jetson:cuda_runtime",
+        ]),
+    }),
 )
 
 cc_test(
     name = "fonts_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     size = "small",
     srcs = ["FontsTest.cpp"],
-    deps = cuda_dependencies("fonts_test", [":draw"], testonly = True),
+    deps = select({
+        "//:use_hip": [
+            ":draw",
+        ],
+        "//conditions:default": cuda_dependencies("fonts_test", [":draw"], testonly = True),
+    }),
 )
 
 cc_library(

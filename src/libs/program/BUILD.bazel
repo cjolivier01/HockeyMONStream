@@ -618,8 +618,11 @@ cc_test(
     args = [
         "$(location //src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so)",
         "$(location //src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so)",
+        "$(location //configs:play_tracker_config.yaml)",
     ],
     data = [
+        "//configs:baseline.yaml",
+        "//configs:play_tracker_config.yaml",
         "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
         "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
     ],
@@ -627,6 +630,11 @@ cc_test(
     target_compatible_with = AMD_ONLY,
     deps = [
         ":va_stitched_archive_branch",
+        ":amd_program_settings",
+        "//src/gst-plugins/gst-hmtracker:hmtracker",
+        "//src/gst-plugins/gst-videoprep/playtracker:playtracker_payload",
+        "//src/libs/common:baseline_config",
+        "//src/libs/tracking:program_camera_mapping",
         "//src/gst-plugins/gst-fieldmask:saved_field_mask",
         "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
         "//src/libs/common:detection_snapshot_meta",
