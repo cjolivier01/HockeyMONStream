@@ -577,20 +577,63 @@ cc_library(
     deps = [":va_stereo_source_bin", "//src/libs/common:paced_playback"],
 )
 
-cc_binary(
-    name = "va_stereo_seek_reference",
+cc_library(
+    name = "va_stereo_reference",
     testonly = True,
     srcs = ["VaStereoSeekReference.cpp"],
-    data = ["//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so"],
-    tags = ["manual", "gpu", "amd-only"],
+    hdrs = ["VaStereoReference.h"],
     target_compatible_with = AMD_ONLY,
     deps = [
         ":va_stereo_graph_source",
-        "@com_google_absl//absl/cleanup",
         "//src/libs/common:stitching_frame_pair_meta",
-        "//src/libs/stitching:stitching_core",
         "//src/libs/dsbase:deepstream",
         "//src/libs/gpu/vaapi:va_hip_frame",
+        "//src/libs/stitching:stitching_core",
+        "@com_google_absl//absl/cleanup",
+    ],
+)
+
+cc_binary(
+    name = "va_stereo_seek_reference",
+    testonly = True,
+    srcs = ["VaStereoSeekReferenceMain.cpp"],
+    data = ["//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so"],
+    tags = ["manual", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_stereo_reference"],
+)
+
+cc_binary(
+    name = "va_program_reference",
+    testonly = True,
+    srcs = ["VaProgramReference.cpp", "VaProgramReference.h"],
+    data = [
+        "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    tags = ["manual", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":audio_config",
+        ":launch_config",
+        ":output_config",
+        ":rotation_controls",
+        ":program_handoff_sink",
+        ":va_program_bridge",
+        ":va_stereo_reference",
+        "//src/apps/apps-common:hstream_batch_demux",
+        "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
+        "//src/gst-plugins/gst-fieldmask:saved_field_mask",
+        "//src/gst-plugins/gst-hminfer:hminfer",
+        "//src/gst-plugins/gst-hmtracker:hmtracker",
+        "//src/gst-plugins/gst-playtracker:playtracker_context_header",
+        "//src/gst-plugins/gst-videoprep/playtracker:playtracker_payload",
+        "//src/libs/common:detection_snapshot_meta",
+        "//src/libs/media:mp4_video_track",
+        "//src/libs/recording:recording",
+        "//src/libs/stitching:stitching_core",
+        "//src/libs/tracking:program_tracking",
+        "@com_google_absl//absl/cleanup",
     ],
 )
 
