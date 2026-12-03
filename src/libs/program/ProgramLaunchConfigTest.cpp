@@ -105,6 +105,20 @@ int main(int argc, char** argv) {
         inherited_blend.ok() && inherited_blend->blend.mode == result->blend.mode &&
             inherited_blend->blend.feather_fraction == result->blend.feather_fraction,
         "YAML null in the launch blend layer must inherit the saved setting");
+    const auto custom_app = config_root / "custom-application.yaml";
+    auto structural = YAML::LoadFile((config_root / "app.yaml").string());
+    structural["hmstitcher"]["blend-mode"] = "alpha";
+    structural["hmstitcher"]["blend-feather-fraction"] = 0.23;
+    Write(custom_app, structural);
+    const auto app_blend = hm::program::LoadProgramLaunchConfig("game", custom_app, {});
+    Check(
+        app_blend.ok() && app_blend->blend.mode == "alpha" && app_blend->blend.feather_fraction == 0.23,
+        "An effective structural blend must reach the stitcher");
+    const auto reset_blend = hm::program::LoadProgramLaunchConfig("game", custom_app, {}, overlay_path);
+    Check(
+        reset_blend.ok() && reset_blend->blend.mode == result->blend.mode &&
+            reset_blend->blend.feather_fraction == result->blend.feather_fraction,
+        "An explicit null must remove the structural blend from the effective configuration");
     const auto invalid_overlay = [&](const fs::path& path) {
       return !hm::program::LoadProgramLaunchConfig("game", config_root / "app.yaml", {}, path).ok();
     };

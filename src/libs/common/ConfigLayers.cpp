@@ -161,8 +161,8 @@ absl::StatusOr<ProgramConfiguration> ResolveProgramConfiguration(
     }
     result.values = MergeNodes(result.values, layer, false);
     RecordLeafRanks(layer, {}, 3, result.ranks);
-    // The native configurator resolves blend aliases by explicit rank. File
-    // settings and --options share rank 3, even when they use different spellings.
+    // Settings and --options form one launch rank. Normalize each input first
+    // so a CLI runtime-control alias can replace the corresponding file setting.
     result.layers.push_back(
         settings_overlay ? MergeNodes(YAML::Clone(*settings_overlay), layer, false)
                          : NormalizeRuntimeControlLayer(layer));

@@ -8,6 +8,7 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/UserConfig.h"
+#include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
@@ -73,10 +74,11 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     if (!merged.ok())
       return merged.status();
     result.configuration = std::move(*merged);
-    const auto blend = stitching::ResolveBlendSettings(result.configuration.layers);
+    const auto blend = ResolveProgramBlendSettings(
+        {baseline->values, user, **game}, result.configuration.values, result.configuration.ranks);
     if (!blend.ok())
       return blend.status();
-    result.blend = *blend;
+    result.blend = blend->settings;
     const auto minimize = get_node(result.configuration.values, "stitching.minimize_blend");
     const auto native_minimize = get_node(result.configuration.values, "pipeline.hmstitcher.minimize-blend");
     if (!minimize)
