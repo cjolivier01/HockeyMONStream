@@ -260,36 +260,59 @@ std::vector<unsigned char> Run(
 
 void CheckTwoSlotsInOneBuffer(cudaStream_t stream) {
   Cropper cropper(stream, 2);
-  Check(cropper.SetProperty({"no-crop", "1"}), "two-slot no-crop rejected");
-  Surface input(320, 240, 2), output(320, 240, 2);
-  const auto batch = std::unique_ptr<NvDsBatchMeta, decltype(&nvds_destroy_batch_meta)>(
-      nvds_create_batch_meta(2), nvds_destroy_batch_meta);
+  using Batch = std::unique_ptr<NvDsBatchMeta, decltype(&nvds_destroy_batch_meta)>;
+  const auto batch = Batch(nvds_create_batch_meta(2), nvds_destroy_batch_meta);
   Check(batch != nullptr, "two-slot batch allocation failed");
-  for (unsigned slot = 0; slot < 2; ++slot) {
-    std::vector<unsigned char> pixels(input.width * input.height * 4, slot ? 137 : 31);
-    for (size_t i = 3; i < pixels.size(); i += 4)
-      pixels[i] = 255;
-    input.Pixels(&pixels, slot);
-    auto* frame = nvds_acquire_frame_meta_from_pool(batch.get());
+  const auto add_frame = [](NvDsBatchMeta* batch, unsigned slot, unsigned camera) {
+    auto* frame = nvds_acquire_frame_meta_from_pool(batch);
     Check(frame != nullptr, "two-slot frame allocation failed");
+    frame->source_id = camera;
+    frame->batch_id = slot;
+    frame->source_frame_width = 320;
+    frame->source_frame_height = 240;
+    nvds_add_frame_meta_to_batch(batch, frame);
+    auto* box = nvds_acquire_obj_meta_from_pool(batch);
+    Check(box != nullptr, "two-slot camera box allocation failed");
+    box->class_id = DsPlayTrackerInitParams::kPlayBoxClassIdBase;
+    box->rect_params.left = camera ? 185 : 15;
+    box->rect_params.top = camera ? 110 : 32;
+    box->rect_params.width = 96;
+    box->rect_params.height = 88;
+    nvds_add_obj_meta_to_frame(frame, box, nullptr);
+  };
+  Surface input(320, 240, 2), output(160, 120, 2);
+  std::vector<std::vector<unsigned char>> expected(2);
+  for (unsigned slot = 0; slot < 2; ++slot) {
+    std::vector<unsigned char> pixels(input.width * input.height * 4);
+    for (unsigned y = 0; y < input.height; ++y)
+      for (unsigned x = 0; x < input.width; ++x) {
+        const size_t at = (y * input.width + x) * 4;
+        pixels[at] = x + 13 * slot;
+        pixels[at + 1] = y;
+        pixels[at + 2] = x / 3 + y / 2;
+        pixels[at + 3] = 255;
+      }
+    input.Pixels(&pixels, slot);
+    Surface reference_input(320, 240), reference_output(160, 120);
+    reference_input.Pixels(&pixels);
+    const auto reference = Batch(nvds_create_batch_meta(1), nvds_destroy_batch_meta);
+    Check(reference != nullptr, "single-slot batch allocation failed");
+    add_frame(reference.get(), 0, slot);
+    Cropper one(stream);
+    Check(one.GenerateOutput(reference.get(), reference_input.value, reference_output.value).ok(),
+          "single-slot crop reference failed");
+    expected[slot] = reference_output.Pixels();
 #ifdef HSTREAM_USE_HIP
-    frame->source_id = frame->batch_id = 1 - slot;
+    add_frame(batch.get(), 1 - slot, 1 - slot);
 #else
-    frame->source_id = frame->batch_id = slot;
+    add_frame(batch.get(), slot, slot);
 #endif
-    frame->source_frame_width = input.width;
-    frame->source_frame_height = input.height;
-    nvds_add_frame_meta_to_batch(batch.get(), frame);
   }
   const auto status = cropper.GenerateOutput(batch.get(), input.value, output.value);
   Check(status.ok() && output.value->numFilled == 2, "one pooled buffer did not process both surface slots");
   Check(cudaStreamQuery(stream) == cudaSuccess, "two-slot batch returned with pending GPU work");
-  for (unsigned slot = 0; slot < 2; ++slot) {
-    const auto pixels = output.Pixels(nullptr, slot);
-    const unsigned char expected = slot ? 137 : 31;
-    Check(std::count(pixels.begin(), pixels.end(), expected) > int(output.width * output.height * 2),
-          "a Program output slot received the wrong camera pixels");
-  }
+  for (unsigned slot = 0; slot < 2; ++slot)
+    Check(output.Pixels(nullptr, slot) == expected[slot], "a Program slot used the wrong camera's crop geometry");
 }
 
 void CheckRotationWithoutOverlays(cudaStream_t stream, Surface& input, Surface& output) {
