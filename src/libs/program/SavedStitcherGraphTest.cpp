@@ -1,10 +1,14 @@
 #include "SavedStitcherTestGame.h"
 
 #include <fcntl.h>
+extern "C" {
+#include <libavformat/avformat.h>
+}
 
 #include <array>
 #include <cmath>
 #include <condition_variable>
+#include <cstring>
 #include <memory>
 #include <mutex>
 
@@ -50,11 +54,11 @@ GQuark Uri(const std::filesystem::path& file) {
   return result;
 }
 
-// Check the green channel of a BT.2020 limited-range camera. Green does
+// Check the green channel of the limited-range cameras. Green does
 // not clip for the chosen calibration colors. A single pixel per camera is
 // sufficient because these synthetic recordings have uniform color.
-int ExpectedGreen(int luma) {
-  constexpr double kr = .2627, kb = .0593, kg = 1 - kr - kb;
+int ExpectedGreen(int luma, bool rec709) {
+  const double kr = rec709 ? .2126 : .2627, kb = rec709 ? .0722 : .0593, kg = 1 - kr - kb;
   return std::lround(
       (luma - 16) * 255.0 / 219 - 2 * kb * (1 - kb) / kg * (97 - 128) * 255 / 224 -
       2 * kr * (1 - kr) / kg * (192 - 128) * 255 / 224);
@@ -67,6 +71,8 @@ struct Output {
   unsigned frames = 0;
   int width;
   bool render_camera;
+  bool high_output = false;
+  bool rec709 = false;
   void* address = nullptr;
   std::mutex mutex;
   std::condition_variable ready;
@@ -113,8 +119,9 @@ struct Output {
     g_assert_true(color.has_value());
     g_assert_cmpint(color->range, ==, GST_VIDEO_COLOR_RANGE_0_255);
     g_assert_cmpint(color->matrix, ==, GST_VIDEO_COLOR_MATRIX_RGB);
-    g_assert_cmpint(color->transfer, ==, GST_VIDEO_TRANSFER_BT2020_10);
-    g_assert_cmpint(color->primaries, ==, GST_VIDEO_COLOR_PRIMARIES_BT2020);
+    g_assert_cmpint(color->transfer, ==, self.rec709 ? GST_VIDEO_TRANSFER_BT709 : GST_VIDEO_TRANSFER_BT2020_10);
+    g_assert_cmpint(
+        color->primaries, ==, self.rec709 ? GST_VIDEO_COLOR_PRIMARIES_BT709 : GST_VIDEO_COLOR_PRIMARIES_BT2020);
     const auto pair = hm::stitching_frame_pair(frame);
     g_assert_true(pair.has_value());
     g_assert_cmpuint(pair->left_width, ==, 384);
@@ -136,11 +143,13 @@ struct Output {
 
     using Camera = hm::playtracker::PlayTrackerPayload;
     const auto* camera = Camera::get_payload<Camera>(frame);
-    g_assert_nonnull(camera);
-    const auto& arena = camera->arena_box();
-    g_assert_cmpfloat(arena.left, >, 0);
-    g_assert_cmpfloat(arena.right, <, self.width);
-    g_assert_cmpfloat(arena.bottom, ==, 192);
+    if (!self.high_output) {
+      g_assert_nonnull(camera);
+      const auto& arena = camera->arena_box();
+      g_assert_cmpfloat(arena.left, >, 0);
+      g_assert_cmpfloat(arena.right, <, self.width);
+      g_assert_cmpfloat(arena.bottom, ==, 192);
+    }
     unsigned people = 0, boxes = 0;
     for (auto* item = frame->obj_meta_list; item; item = item->next) {
       const auto* object = static_cast<const NvDsObjectMeta*>(item->data);
@@ -155,11 +164,16 @@ struct Output {
     // Two measured frames confirm the player, then the predicted frames must
     // continue to drive both camera boxes.
     g_assert_cmpuint(people, ==, self.frames >= 2 ? 1 : 0);
-    g_assert_cmpuint(boxes, ==, people * 2);
+    g_assert_cmpuint(boxes, ==, self.high_output ? 0 : people * 2);
 
     GstCaps* caps = gst_pad_get_current_caps(pad);
     GstVideoInfo video{};
     g_assert_true(gst_video_info_from_caps(&video, caps));
+    if (self.high_output) {
+      g_assert_cmpint(GST_VIDEO_INFO_FORMAT(&video), ==, GST_VIDEO_FORMAT_BGR10A2_LE);
+      if (gst_structure_has_field(gst_caps_get_structure(caps, 0), "colorimetry"))
+        g_assert_true(gst_video_colorimetry_is_equal(&video.colorimetry, &*color));
+    }
     gst_caps_unref(caps);
     g_assert_cmpint(video.width, ==, self.width);
     g_assert_cmpint(video.height, ==, 192);
@@ -170,7 +184,8 @@ struct Output {
     g_assert_cmpuint(surface.numFilled, ==, 1);
     g_assert_cmpuint(frame->batch_id, <, surface.numFilled);
     const auto& image = surface.surfaceList[frame->batch_id];
-    g_assert_cmpint(image.colorFormat, ==, NVBUF_COLOR_FORMAT_RGBA);
+    g_assert_cmpint(
+        image.colorFormat, ==, self.high_output ? NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709 : NVBUF_COLOR_FORMAT_RGBA);
     g_assert_cmpuint(image.width, ==, self.width);
     g_assert_cmpuint(image.height, ==, 192);
     g_assert_nonnull(image.dataPtr);
@@ -183,13 +198,21 @@ struct Output {
       std::array<uint8_t, 4> rgba{};
       const auto* sample = row + 4 * (camera ? 440 : 8);
       g_assert_cmpint(hipMemcpy(rgba.data(), sample, rgba.size(), hipMemcpyDeviceToHost), ==, hipSuccess);
-      g_assert_cmpint(std::abs(int(rgba[1]) - ExpectedGreen(native[camera])), <=, 4);
+      int green = rgba[1];
+      if (self.high_output) {
+        uint32_t packed;
+        std::memcpy(&packed, rgba.data(), sizeof(packed));
+        green = std::lround(((packed >> 10) & 1023) * (255.0 / 1023));
+        g_assert_cmpuint((packed >> 20) & 1023, >, packed & 1023); // Red camera, blue in the low field.
+      }
+      g_assert_cmpint(std::abs(green - ExpectedGreen(native[camera], self.rec709)), <=, 4);
     }
     if (self.render_camera && people) {
       // The policy draws the saved ice arena in red. Read its left border on
       // the odd-width panorama to exercise the actual HIP stride and fence.
       std::array<uint8_t, 4> border{};
-      const auto* edge = static_cast<const uint8_t*>(image.dataPtr) + 80 * image.pitch + 4 * int(arena.left);
+      const auto* edge =
+          static_cast<const uint8_t*>(image.dataPtr) + 80 * image.pitch + 4 * int(camera->arena_box().left);
       g_assert_cmpint(hipMemcpy(border.data(), edge, border.size(), hipMemcpyDeviceToHost), ==, hipSuccess);
       g_assert_cmpuint(border[0], ==, 255);
       g_assert_cmpuint(border[1], ==, 64);
@@ -227,9 +250,9 @@ struct MaskProbes {
     self.input = gst_buffer_ref(GST_PAD_PROBE_INFO_BUFFER(info));
     auto* batch = gst_buffer_get_nvds_batch_meta(self.input);
     const bool inferred = self.frames++ % 2 == 0;
-    const std::vector<hm::detection::Proposal> detections =
-        inferred ? std::vector<hm::detection::Proposal>{{64, 48, 80, 64, .9f, 0, 0}, {4, 4, 12, 12, .8f, 0, 1}}
-                 : std::vector<hm::detection::Proposal>{};
+    const std::vector<hm::detection::Proposal> detections = inferred
+        ? std::vector<hm::detection::Proposal>{{64, 48, 80, 64, .9f, 0, 0}, {4, 4, 12, 12, .8f, 0, 1}}
+        : std::vector<hm::detection::Proposal>{};
     const auto added = hm::detection::AddPanoramaDetections(batch, 1, {}, detections, inferred);
     Check(added.ok(), added.ToString());
     return GST_PAD_PROBE_OK;
@@ -273,7 +296,8 @@ void RunGenerations(
     bool ten_bit,
     const std::filesystem::path& camera_config,
     const hm::tracking::TrackerConfig& tracker_config,
-    const std::filesystem::path& archive = {}) {
+    const std::filesystem::path& archive = {},
+    bool rec709 = false) {
   GstElement* graph = gst_pipeline_new(nullptr);
   GstElement* stitcher = gst_element_factory_make("hmstitcher", nullptr);
   GstElement* sink = gst_element_factory_make("fakesink", nullptr);
@@ -281,6 +305,7 @@ void RunGenerations(
   const auto* owner = gst_plugin_feature_get_plugin_name(GST_PLUGIN_FEATURE(gst_element_get_factory(stitcher)));
   g_assert_cmpstr(owner, ==, "hstreamvideoprep");
   g_assert_nonnull(sink);
+  const bool high_output = ten_bit && !archive.empty();
   const std::string settings = std::string("one-pass-mode=0;emit-frame-pair-meta=1;blend-mode=gpu-hard-seam;") +
       "compact-workspace=1;fused-rgb10-remap=1;high-bit-depth=" + (ten_bit ? "1" : "0");
   g_object_set(
@@ -295,17 +320,28 @@ void RunGenerations(
       0u,
       "plugin-private-config",
       settings.c_str(),
+      "high-bit-depth",
+      ten_bit,
+      "high-bit-depth-output",
+      high_output,
       nullptr);
   g_object_set(sink, "enable-last-sample", FALSE, "sync", FALSE, "async", FALSE, nullptr);
   auto* mask = Take(hm::program::CreateSavedFieldMask(game, -.1f, .1f));
   auto* tracker = Take(hm::program::CreatePanoramaTracker(tracker_config, 1));
-  auto* camera = gst_element_factory_make("vpplaytracker", nullptr);
-  g_assert_nonnull(camera);
-  g_object_set(camera, "plugin-type", "vpplaytracker", "config-file", camera_config.c_str(), nullptr);
-  if (!archive.empty())
-    g_object_set(camera, "plugin-private-config", "draw=1;show=1", nullptr);
-  gst_bin_add_many(GST_BIN(graph), stitcher, mask, tracker, camera, sink, nullptr);
-  g_assert_true(gst_element_link_many(stitcher, mask, tracker, camera, nullptr));
+  gst_bin_add_many(GST_BIN(graph), stitcher, mask, tracker, sink, nullptr);
+  g_assert_true(gst_element_link_many(stitcher, mask, tracker, nullptr));
+  // The high-bit archive branches from the packed panorama before the RGBA camera policy.
+  GstElement* tail = tracker;
+  if (!high_output) {
+    auto* camera = gst_element_factory_make("vpplaytracker", nullptr);
+    g_assert_nonnull(camera);
+    g_object_set(camera, "plugin-type", "vpplaytracker", "config-file", camera_config.c_str(), nullptr);
+    if (!archive.empty())
+      g_object_set(camera, "plugin-private-config", "draw=1;show=1", nullptr);
+    g_assert_true(gst_bin_add(GST_BIN(graph), camera));
+    g_assert_true(gst_element_link(tracker, camera));
+    tail = camera;
+  }
   MaskProbes mask_probes;
   auto* mask_input = gst_element_get_static_pad(mask, "sink");
   auto* mask_output = gst_element_get_static_pad(mask, "src");
@@ -315,19 +351,20 @@ void RunGenerations(
   gst_object_unref(mask_output);
   std::unique_ptr<hm::program::VaStitchedArchiveBranch> branch;
   if (archive.empty()) {
-    g_assert_true(gst_element_link(camera, sink));
+    g_assert_true(gst_element_link(tail, sink));
   } else {
     auto* tee = gst_element_factory_make("tee", nullptr);
     auto* queue = gst_element_factory_make("queue", nullptr);
     gst_bin_add_many(GST_BIN(graph), tee, queue, nullptr);
     g_object_set(queue, "max-size-buffers", 1U, "max-size-bytes", 0U, "max-size-time", guint64(0), nullptr);
-    g_assert_true(gst_element_link_many(camera, tee, queue, sink, nullptr));
+    g_assert_true(gst_element_link_many(tail, tee, queue, sink, nullptr));
     GstVideoInfo encoded{};
-    g_assert_true(gst_video_info_set_format(&encoded, GST_VIDEO_FORMAT_NV12, 449, 192));
+    g_assert_true(gst_video_info_set_format(
+        &encoded, high_output ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12, 449, 192));
     encoded.fps_n = 25;
     encoded.fps_d = 1;
     encoded.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
-    g_assert_true(gst_video_colorimetry_from_string(&encoded.colorimetry, "bt2020-10"));
+    g_assert_true(gst_video_colorimetry_from_string(&encoded.colorimetry, rec709 ? "bt709" : "bt2020-10"));
     const int fd = open(archive.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     g_assert_cmpint(fd, >=, 0);
     const hm::program::VaProgramSinkConfig params{
@@ -357,9 +394,11 @@ void RunGenerations(
   auto& observed = *observer;
   observed.uri = {Uri(files[0]), Uri(files[1])};
   observed.generation = calibration;
+  observed.high_output = high_output;
+  observed.rec709 = rec709;
   observed.start = 0;
   observed.width = archive.empty() ? 448 : 449;
-  observed.render_camera = !archive.empty();
+  observed.render_camera = !archive.empty() && !high_output;
   gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, Output::Inspect, &observed, nullptr);
   const hm::program::VaStereoSourceConfig config{{{{{}, 384, 192}, {{}, 256, 128}}}, 0, 1, 1};
   auto* entry = gst_element_get_static_pad(stitcher, "sink");
@@ -445,11 +484,23 @@ int Run(const std::filesystem::path& structural_camera) {
     const auto before = hm_dsbase_live_surfaces();
     RunGenerations(
         dir.path, generation, files, *reader, format == GST_VIDEO_FORMAT_P010_10LE, camera_config, tracker_config);
-    if (format == GST_VIDEO_FORMAT_NV12) {
-      auto archive = dir.path / "panorama.mp4";
+    const bool main10 = format == GST_VIDEO_FORMAT_P010_10LE;
+    for (const bool rec709 : {false, true}) {
+      if (rec709 && !main10)
+        continue;
+      auto archive_files = files;
+      if (rec709) {
+        archive_files = {dir.path / "left709.mp4", dir.path / "right709.mp4"};
+        hm::gpu::test::WriteMain10Camera(archive_files[0], 384, 192, 25, 6, 72, GST_VIDEO_COLOR_PRIMARIES_BT709);
+        hm::gpu::test::WriteMain10Camera(archive_files[1], 256, 128, 50, 12, 135, GST_VIDEO_COLOR_PRIMARIES_BT709);
+        reader =
+            Take(hm::gpu::VaStereoVideo::Create({{cfg, cfg}, {{{archive_files[0]}, {archive_files[1]}}}, {0, 0}}, {}));
+      }
+      const std::string profile = rec709 ? "main10-709" : main10 ? "main10-2020" : "main-2020";
+      const auto archive = dir.path / (profile + ".mp4");
       // The uncropped Program-side panorama stays 449 pixels wide. The archive
       // uses a 448x192 VA surface, retaining both cameras and every frame.
-      const auto odd_game = dir.path / "odd-panorama";
+      const auto odd_game = dir.path / ("odd-" + profile);
       hm::stitcher::test::WriteSavedGame(odd_game, 193);
       SaveTestMask(odd_game, 449);
       std::string odd_generation;
@@ -458,11 +509,23 @@ int Run(const std::filesystem::path& structural_camera) {
         Check(load.artifact_lock && !load.generation_id.empty(), "Odd calibration was not accepted");
         odd_generation = load.generation_id;
       }
-      RunGenerations(odd_game, odd_generation, files, *reader, false, camera_config, tracker_config, archive);
+      RunGenerations(
+          odd_game, odd_generation, archive_files, *reader, main10, camera_config, tracker_config, archive, rec709);
       const auto track = Take(hm::media::ReadMp4VideoTrack(archive, 5 * GST_SECOND, {}));
       Check(
           track.width == 448 && track.height == 192 && track.frames == 6 && track.duration_ns == 6 * kPeriod,
           "Wrong dimensions or frame clocks in the HEVC panorama");
+      // A decoder can deliver P010 for an 8-bit stream. Inspect the encoded track as well.
+      AVFormatContext* input = nullptr;
+      g_assert_cmpint(avformat_open_input(&input, archive.c_str(), nullptr, nullptr), ==, 0);
+      auto close_input = absl::MakeCleanup([&] { avformat_close_input(&input); });
+      g_assert_cmpint(avformat_find_stream_info(input, nullptr), >=, 0);
+      const int video = av_find_best_stream(input, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+      g_assert_cmpint(video, >=, 0);
+      const auto& codec = *input->streams[video]->codecpar;
+      g_assert_cmpint(codec.codec_id, ==, AV_CODEC_ID_HEVC);
+      g_assert_cmpstr(avcodec_profile_name(codec.codec_id, codec.profile), ==, main10 ? "Main 10" : "Main");
+      g_assert_cmpint(codec.format, ==, main10 ? AV_PIX_FMT_YUV420P10LE : AV_PIX_FMT_YUV420P);
       auto decoded = Take(hm::gpu::VaVideoReader::Create(cfg));
       const auto opened = decoded->OpenFile(archive, 0);
       Check(opened.ok(), opened.ToString());
@@ -472,17 +535,34 @@ int Run(const std::filesystem::path& structural_camera) {
       unsigned frames = 0;
       while (auto frame = Take(decoded->Read())) {
         g_assert_cmpuint(frame->time, ==, frames * kPeriod);
-        g_assert_cmpint(frame->info.colorimetry.primaries, ==, GST_VIDEO_COLOR_PRIMARIES_BT2020);
-        g_assert_cmpint(frame->info.colorimetry.transfer, ==, GST_VIDEO_TRANSFER_BT2020_10);
+        g_assert_cmpint(
+            frame->info.colorimetry.primaries,
+            ==,
+            rec709 ? GST_VIDEO_COLOR_PRIMARIES_BT709 : GST_VIDEO_COLOR_PRIMARIES_BT2020);
+        g_assert_cmpint(
+            frame->info.colorimetry.transfer, ==, rec709 ? GST_VIDEO_TRANSFER_BT709 : GST_VIDEO_TRANSFER_BT2020_10);
         auto image = Take(
             hm::gpu::VaHipFrame::Import(
                 gst_sample_get_buffer(frame->sample.get()), stream, hm::gpu::VaHipFrame::Access::kRead));
         const auto& y = image->plane(0);
-        uint8_t left{}, right{};
         const auto* row = static_cast<const uint8_t*>(y.data) + 110 * y.pitch;
-        g_assert_cmpint(hipMemcpy(&left, row + 8, 1, hipMemcpyDeviceToHost), ==, hipSuccess);
-        g_assert_cmpint(hipMemcpy(&right, row + 440, 1, hipMemcpyDeviceToHost), ==, hipSuccess);
-        g_assert_cmpint(right, >, left + 25);
+        if (main10) {
+          g_assert_cmpint(static_cast<int>(image->format()), ==, static_cast<int>(hm::gpu::VaHipFrame::Format::kP010));
+          uint16_t left{}, right{}, uv[2]{};
+          g_assert_cmpint(hipMemcpy(&left, row + 8 * 2, 2, hipMemcpyDeviceToHost), ==, hipSuccess);
+          g_assert_cmpint(hipMemcpy(&right, row + 440 * 2, 2, hipMemcpyDeviceToHost), ==, hipSuccess);
+          g_assert_cmpuint(right >> 6, >, (left >> 6) + 100);
+          const auto& chroma = image->plane(1);
+          const auto* sample = static_cast<const uint8_t*>(chroma.data) + 55 * chroma.pitch + 8 * 2;
+          g_assert_cmpint(hipMemcpy(uv, sample, sizeof(uv), hipMemcpyDeviceToHost), ==, hipSuccess);
+          g_assert_cmpuint(uv[0] >> 6, <, 490);
+          g_assert_cmpuint(uv[1] >> 6, >, 600);
+        } else {
+          uint8_t left{}, right{};
+          g_assert_cmpint(hipMemcpy(&left, row + 8, 1, hipMemcpyDeviceToHost), ==, hipSuccess);
+          g_assert_cmpint(hipMemcpy(&right, row + 440, 1, hipMemcpyDeviceToHost), ==, hipSuccess);
+          g_assert_cmpint(right, >, left + 25);
+        }
         const auto done = image->Complete();
         Check(done.ok(), done.ToString());
         ++frames;

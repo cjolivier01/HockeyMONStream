@@ -27,6 +27,14 @@ __device__ inline float4 Pixel(const Image& image, int x, int y) {
         ((p >> 20) & 1023) * (255.f / 1023),
         (p >> 30) * 85.f);
   }
+  if (image.format == PixelFormat::kBgr10A2) {
+    const auto p = reinterpret_cast<const uint32_t*>(row)[x];
+    return make_float4(
+        ((p >> 20) & 1023) * (255.f / 1023),
+        ((p >> 10) & 1023) * (255.f / 1023),
+        (p & 1023) * (255.f / 1023),
+        (p >> 30) * 85.f);
+  }
   if (image.format == PixelFormat::kRgba16Float) {
     const auto* p = reinterpret_cast<const __half*>(row) + static_cast<size_t>(x) * 4;
     return make_float4(

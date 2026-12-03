@@ -16,14 +16,24 @@ inline void WriteMain10Camera(
     int height,
     int fps,
     int frames,
-    int initial_luma) {
+    int initial_luma,
+    GstVideoColorPrimaries primaries = GST_VIDEO_COLOR_PRIMARIES_BT2020) {
+  g_assert_true(primaries == GST_VIDEO_COLOR_PRIMARIES_BT2020 || primaries == GST_VIDEO_COLOR_PRIMARIES_BT709);
+  const bool rec709 = primaries == GST_VIDEO_COLOR_PRIMARIES_BT709;
   GError* error{};
   auto* graph = gst_parse_launch(
-      "appsrc name=camera format=time ! x265enc speed-preset=ultrafast tune=zerolatency "
-      "option-string=pools=none:frame-threads=1:chromaloc=0:colorprim=9:transfer=14:colormatrix=9 "
+      "appsrc name=camera format=time ! x265enc name=encoder speed-preset=ultrafast tune=zerolatency "
       "! h265parse ! mp4mux ! filesink name=output",
       &error);
   g_assert_no_error(error);
+  auto* encoder = gst_bin_get_by_name(GST_BIN(graph), "encoder");
+  g_object_set(
+      encoder,
+      "option-string",
+      rec709 ? "pools=none:frame-threads=1:chromaloc=0:colorprim=1:transfer=1:colormatrix=1"
+             : "pools=none:frame-threads=1:chromaloc=0:colorprim=9:transfer=14:colormatrix=9",
+      nullptr);
+  gst_object_unref(encoder);
   auto* input = gst_bin_get_by_name(GST_BIN(graph), "camera");
   auto* output = gst_bin_get_by_name(GST_BIN(graph), "output");
   g_object_set(output, "location", recording.c_str(), nullptr);
@@ -32,7 +42,7 @@ inline void WriteMain10Camera(
   info.fps_n = fps;
   info.fps_d = 1;
   info.chroma_site = GST_VIDEO_CHROMA_SITE_MPEG2;
-  g_assert_true(gst_video_colorimetry_from_string(&info.colorimetry, "bt2020-10"));
+  g_assert_true(gst_video_colorimetry_from_string(&info.colorimetry, rec709 ? "bt709" : "bt2020-10"));
   GstCaps* caps = gst_video_info_to_caps(&info);
   gst_app_src_set_caps(GST_APP_SRC(input), caps);
   gst_caps_unref(caps);

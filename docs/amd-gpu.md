@@ -939,9 +939,13 @@ tee. A zero-copy demux restores the stitched frame's packed color metadata and
 the bridge timestamps HEVC from its frame PTS. The selected VA device's NV12
 or P010 encoder bounds determine the fitted even dimensions. On both AMD cards
 the saved stereo graph keeps its 449×192 RGBA panorama on the sibling branch
-and decodes both cameras from the Lanczos-fitted 448×192 HEVC archive. The native high-bit
-stitcher's BGR10A2 output, mixed camera colorimetry and CLI route selection
-remain open. The packed RGB10A2-to-P010 archive is tested separately.
+and decodes both cameras from the Lanczos-fitted 448×192 HEVC archive.
+The same archive branch takes native BGR10A2 from the high-bit stitcher. With
+matched Rec.709 or BT.2020-10 camera inputs it converts the fitted panorama directly to the VA
+encoder's P010 surface. The hardware test reads the encoded profile and pixel
+format from the MP4, then verifies each decoded frame's timing, transfer,
+primaries, luma and chroma. The packed RGB10A2 input route also remains
+covered. Mixed-camera colorimetry and CLI route selection remain open.
 
 The archive bridge’s cubic and Lanczos modes use the same reconstruction
 when resizing RGB directly into the sink’s NV12 or P010 surface. The cubic

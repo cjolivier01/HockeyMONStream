@@ -65,6 +65,7 @@ absl::StatusOr<gpu::Image> CropCameraImage(const gpu::Image& source, const Camer
       break;
     case gpu::PixelFormat::kRgba8:
     case gpu::PixelFormat::kRgb10A2:
+    case gpu::PixelFormat::kBgr10A2:
       bytes = 4;
       break;
     case gpu::PixelFormat::kRgba16Float:

@@ -57,7 +57,7 @@ cudaError_t ConvertOrientedYuv420ToRgb(
     cudaStream_t stream);
 #endif
 
-// kRgba8 or kRgb10A2 to a 4:2:0 image of the same size, which has to be even
+// RGBA8, RGB10A2 or BGR10A2 to a 4:2:0 image of the same size, which has to be even
 // in both directions. Luma is computed at each pixel. Each chroma sample is
 // the chroma of the pixels around its place: in a direction where it sits
 // half-way between two pixels, the mean of the two; where it sits on a pixel,

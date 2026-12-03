@@ -19,6 +19,7 @@ bool ValidateImage(const Image& image) {
   switch (image.format) {
     case PixelFormat::kRgba8:
     case PixelFormat::kRgb10A2:
+    case PixelFormat::kBgr10A2:
       bytes = alignment = 4;
       break;
     case PixelFormat::kRgba16Float:

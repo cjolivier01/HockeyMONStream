@@ -22,7 +22,10 @@ bool template_accepts_formats(GstElementFactory* factory, const char* name_templ
     GstCaps* caps = gst_static_caps_get(const_cast<GstStaticCaps*>(&pad_template->static_caps));
     GstCaps* p010 = gst_caps_from_string("video/x-raw(memory:NVMM),format=P010_10LE");
     GstCaps* rgb10 = gst_caps_from_string("video/x-raw(memory:NVMM),format=RGB10A2_LE");
-    const bool accepts = caps && gst_caps_can_intersect(caps, p010) && gst_caps_can_intersect(caps, rgb10);
+    GstCaps* bgr10 = gst_caps_from_string("video/x-raw(memory:NVMM),format=BGR10A2_LE");
+    const bool accepts = caps && gst_caps_can_intersect(caps, p010) && gst_caps_can_intersect(caps, rgb10) &&
+        gst_caps_can_intersect(caps, bgr10);
+    gst_caps_unref(bgr10);
     gst_caps_unref(rgb10);
     gst_caps_unref(p010);
     if (caps)

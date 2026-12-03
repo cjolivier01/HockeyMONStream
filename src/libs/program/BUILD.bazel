@@ -383,6 +383,7 @@ cc_library(
     name = "hip_detector_config",
     hdrs = ["HipDetectorConfig.h"],
     include_prefix = "hstream/src/libs/program",
+    tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":detector_settings", "//src/libs/detection:hip_detector"],
 )

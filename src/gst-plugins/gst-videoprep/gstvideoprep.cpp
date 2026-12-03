@@ -626,9 +626,13 @@ static GstCaps* gst_videoprep_transform_caps(
     gst_caps_set_simple(new_caps, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, NULL);
     feature = gst_caps_features_new("memory:NVMM", NULL);
     gst_caps_set_features(new_caps, 0, feature);
+    // The VA bridge restores the packed color from the frame's metadata after
+    // demux. Batch caps alone do not establish camera transfer or primaries.
+#ifndef HSTREAM_USE_HIP
     if (videoprep->high_bit_depth_output) {
       gst_structure_set(gst_caps_get_structure(new_caps, 0), "colorimetry", G_TYPE_STRING, "bt709", NULL);
     }
+#endif
   }
   if (direction == GST_PAD_SRC) {
     new_caps = gst_caps_new_simple(

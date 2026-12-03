@@ -5,7 +5,7 @@
 
 namespace hm::gpu {
 
-enum class PixelFormat { kRgba8, kRgb10A2, kNv12, kP010, kRgb8, kGray8, kRgba16Float };
+enum class PixelFormat { kRgba8, kRgb10A2, kNv12, kP010, kRgb8, kGray8, kRgba16Float, kBgr10A2 };
 
 // Matrix weights and legal-range scaling in native 8/10-bit code units.
 struct YuvEncoding {
@@ -26,8 +26,7 @@ struct Image {
   float y_offset, uv_offset, y_scale, r_v, g_u, g_v, b_u;
 };
 
-// A packed RGB image to write: kRgba8, or kRgb10A2 with red in the low ten
-// bits.
+// A packed GPU surface. RGB10A2 stores red in the low ten bits, BGR10A2 stores blue there.
 struct PackedRgb {
   void* data;
   size_t pitch;

@@ -29,10 +29,11 @@ __global__ void Preprocess(Image image, DetectionTile tile, Letterbox box, float
       const float step_y = float(tile.height) / box.resized_height;
       const int px = tile.left + min(int((x - box.left) * step_x), tile.width - 1);
       const int py = tile.top + min(int((y - box.top) * step_y), tile.height - 1);
-      if (image.format == PixelFormat::kRgb10A2) {
+      if (image.format != PixelFormat::kRgba8) {
         const auto* row = static_cast<const uint8_t*>(image.plane0) + size_t(py) * image.pitch0;
         const uint32_t pixel = reinterpret_cast<const uint32_t*>(row)[px];
-        rgb = make_float3((pixel >> 2) & 255u, (pixel >> 12) & 255u, (pixel >> 22) & 255u);
+        const auto low = (pixel >> 2) & 255u, green = (pixel >> 12) & 255u, high = (pixel >> 22) & 255u;
+        rgb = image.format == PixelFormat::kBgr10A2 ? make_float3(high, green, low) : make_float3(low, green, high);
       } else {
         const auto pixel = Pixel(image, px, py);
         rgb = make_float3(pixel.x, pixel.y, pixel.z);
@@ -103,8 +104,8 @@ static cudaError_t SubmitTile(
       box.resized_height <= 0 || box.left < 0 || box.top < 0 || box.left > box.width - box.resized_width ||
       box.top > box.height - box.resized_height || !std::isfinite(box.scale) || box.scale <= 0 ||
       (image.format != PixelFormat::kRgba8 && image.format != PixelFormat::kRgb10A2 &&
-       image.format != PixelFormat::kNv12 && image.format != PixelFormat::kP010 &&
-       image.format != PixelFormat::kRgba16Float) ||
+       image.format != PixelFormat::kBgr10A2 && image.format != PixelFormat::kNv12 &&
+       image.format != PixelFormat::kP010 && image.format != PixelFormat::kRgba16Float) ||
       static_cast<size_t>(box.width) > std::numeric_limits<size_t>::max() / box.height / (3 * sizeof(float)))
     return cudaErrorInvalidValue;
   if (tile.left < 0 || tile.top < 0 || tile.width <= 0 || tile.height <= 0 || tile.left > image.width - tile.width ||
@@ -113,7 +114,8 @@ static cudaError_t SubmitTile(
   const dim3 block(16, 16),
       grid((static_cast<unsigned>(box.width) + 15) / 16, (static_cast<unsigned>(box.height) + 15) / 16);
   if constexpr (NativeNearest) {
-    if (image.format != PixelFormat::kRgba8 && image.format != PixelFormat::kRgb10A2)
+    if (image.format != PixelFormat::kRgba8 && image.format != PixelFormat::kRgb10A2 &&
+        image.format != PixelFormat::kBgr10A2)
       return cudaErrorInvalidValue;
   }
   Preprocess<NativeNearest><<<grid, block, 0, stream>>>(image, tile, box, tensor);
