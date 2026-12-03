@@ -1,6 +1,6 @@
 # One pipeline for NVIDIA and AMD
 
-## Status on December 2, 2026
+## Status on December 3, 2026
 
 The shipped ROCm CLI and desktop still run the saved-calibration AMD Program
 pipeline. In the shared graph, two VA camera inputs can now reach the same
@@ -39,10 +39,16 @@ same RTX 4090 workload (−0.096%). Median peak VRAM above idle was 8,316 and
 8,242 MiB, respectively. All six timed archives contained 4K HEVC Main and
 stereo AAC-LC. [https://github.com/cjolivier01/HockeyMONStream/pull/531](https://github.com/cjolivier01/HockeyMONStream/pull/531)
 
-On the 32 pinned single-camera hockey frames, 97.84% of matched full-frame detections and
-96.34% of matched two-tile detections met both the confidence and IoU limits.
-The gate requires 99%, and both modes also had unmatched boxes outside the
-allowed confidence band. The appearance candidate matched the NVIDIA reference
+The corrected resize produces byte-identical AMD and NVIDIA inputs on all 32
+pinned frames in full-frame and two-tile mode. Using the frozen NVIDIA engine's
+outputs, the AMD parser reproduced all 1,582 full-frame and 1,566 tiled boxes
+within tolerance. With native MIGraphX inference, the RX 9060 XT reached
+97.65% and 97.56% in the two modes. The Radeon 780M reached 97.97% and
+98.47%. All four runs missed the 99% gate. Both full-frame runs also had
+unmatched boxes outside the confidence band.
+[https://github.com/cjolivier01/HockeyMONStream/pull/536](https://github.com/cjolivier01/HockeyMONStream/pull/536)
+
+The appearance candidate matched the NVIDIA reference
 on team retrieval (117/128 on each) and identified 5/49 returning same-team
 players, compared with 7/49 for the reference. [Detector comparison](panorama-detector-qualification.md) ·
 [Appearance results](appearance-backend-qualification.md) ·

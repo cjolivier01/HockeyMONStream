@@ -1263,8 +1263,9 @@ device allocation and reuse across seeks. Its measurement ends at the stitcher.
 Milestone 6:
 
 - The full-frame and two-tile FP16 comparison uses 32 pinned hockey frames.
-  Both runs missed the design's 99% matched-box tolerance and its confidence
-  band for unmatched boxes. The qualification fixture keeps the same input
+  On the RX 9060 XT and Radeon 780M, both modes missed the design's 99%
+  matched-box tolerance. Only the full-frame runs had unmatched boxes outside
+  the confidence band. The qualification fixture keeps the same input
   buffer through the detector and checks snapshots on skipped frames.
   [Inputs, protocol and results](panorama-detector-qualification.md)
 - The AMD `panorama_tracker_test` checks box geometry, confidence, the raw
