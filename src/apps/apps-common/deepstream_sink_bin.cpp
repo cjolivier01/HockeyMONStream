@@ -53,7 +53,7 @@ static GstRTSPServer* server[MAX_SINK_BINS];
 static guint server_count = 0;
 static GMutex server_cnt_lock;
 static std::set<guint> rtsp_audio_sink_ids;
-static std::atomic<bool> embedded_gpu_preview_video_mode{false};
+static std::atomic<LocalRenderVideo> local_render_video{LocalRenderVideo::kConfigured};
 static std::atomic<bool> realtime_render_playback{false};
 
 void set_rtsp_audio_sink_ids(const gint* sink_ids, guint num_sink_ids) {
@@ -65,8 +65,8 @@ void set_rtsp_audio_sink_ids(const gint* sink_ids, guint num_sink_ids) {
   }
 }
 
-void set_embedded_gpu_preview_video_mode(gboolean enabled) {
-  embedded_gpu_preview_video_mode = enabled != FALSE;
+void set_local_render_video(LocalRenderVideo mode) {
+  local_render_video = mode;
 }
 
 void set_render_playback_realtime(gboolean enabled, gboolean preparing_calibration) {
@@ -683,7 +683,9 @@ static gboolean create_render_bin(NvDsSinkRenderConfig* config, NvDsSinkBinSubBi
   const bool use_nv3d = use_nv3d_render_sink();
   const bool use_xvideo = use_xvideo_render_sink();
 #endif
-  const bool gpu_preview_fake = embedded_gpu_preview_video_mode.load();
+  const auto mode = local_render_video.load();
+  const bool gpu_preview_fake = mode == LocalRenderVideo::kEmbedded;
+  const gboolean configured_sync = mode == LocalRenderVideo::kConfigured && config->sync;
   const bool realtime = render_playback_realtime() && config->type != NV_DS_SINK_FAKE;
 #ifdef IS_TEGRA
   const bool scaled_nv3d_render =
@@ -786,7 +788,7 @@ static gboolean create_render_bin(NvDsSinkRenderConfig* config, NvDsSinkBinSubBi
   g_object_set(
       G_OBJECT(bin->sink),
       "sync",
-      gpu_preview_fake || use_xvideo ? FALSE : config->sync,
+      use_xvideo ? FALSE : configured_sync,
       "max-lateness",
       gint64{-1},
       "async",
@@ -798,7 +800,7 @@ static gboolean create_render_bin(NvDsSinkRenderConfig* config, NvDsSinkBinSubBi
   g_object_set(
       G_OBJECT(bin->sink),
       "sync",
-      gpu_preview_fake ? FALSE : config->sync,
+      configured_sync,
       "max-lateness",
       gint64{-1},
       "async",
