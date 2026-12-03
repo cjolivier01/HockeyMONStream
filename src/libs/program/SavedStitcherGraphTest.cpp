@@ -10,8 +10,12 @@
 
 #include "absl/cleanup/cleanup.h"
 #include "gstnvdsmeta.h"
+#include "hstream/src/gst-plugins/gst-fieldmask/SavedFieldMask.h"
+#include "hstream/src/gst-plugins/gst-fieldmask/fieldmask_payload.h"
+#include "hstream/src/libs/common/DetectionSnapshotMeta.h"
 #include "hstream/src/libs/common/PackedFrameColor.h"
 #include "hstream/src/libs/common/StitchingFramePairMeta.h"
+#include "hstream/src/libs/detection/PanoramaDetectionMeta.h"
 #include "hstream/src/libs/dsbase/PoolCounters.h"
 #include "hstream/src/libs/gpu/vaapi/VaCameraTestFile.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
@@ -20,6 +24,7 @@
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
 #include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/RinkSegmentation.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 #include "nvbufsurface.h"
 
@@ -158,6 +163,69 @@ struct Output {
   }
 };
 
+void SaveTestMask(const std::filesystem::path& game, int width) {
+  std::ofstream(game / "_hockeymon/config.yaml") << "stitching:\n  rink_mask_frame_time: auto\n";
+  cv::Mat mask(192, width, CV_8UC1, cv::Scalar(0));
+  const cv::Rect ice(32, 32, width - 64, 128);
+  mask(ice).setTo(255);
+  hm::stitching::RinkProfile profile;
+  profile.masks = {mask};
+  profile.centroid = {(width - 1) / 2.0, 95.5};
+  profile.combined_bbox = ice;
+  const auto saved = hm::stitching::save_rink_profile(game.string(), profile);
+  Check(saved.ok(), saved.ToString());
+}
+
+// Put the primary detector's real snapshot and object metadata on the stitched
+// batch. Holding a second reference through the element also detects a copy.
+struct MaskProbes {
+  GstBuffer* input = nullptr;
+  unsigned frames = 0;
+
+  static GstPadProbeReturn AddDetections(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    auto& self = *static_cast<MaskProbes*>(data);
+    g_assert_null(self.input);
+    self.input = gst_buffer_ref(GST_PAD_PROBE_INFO_BUFFER(info));
+    auto* batch = gst_buffer_get_nvds_batch_meta(self.input);
+    const bool inferred = self.frames++ % 2 == 0;
+    const std::vector<hm::detection::Proposal> detections =
+        inferred ? std::vector<hm::detection::Proposal>{{64, 48, 80, 64, .9f, 0, 0}, {4, 4, 12, 12, .8f, 0, 1}}
+                 : std::vector<hm::detection::Proposal>{};
+    const auto added = hm::detection::AddPanoramaDetections(batch, 1, {}, detections, inferred);
+    Check(added.ok(), added.ToString());
+    return GST_PAD_PROBE_OK;
+  }
+
+  static GstPadProbeReturn CheckMask(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    auto& self = *static_cast<MaskProbes*>(data);
+    auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    g_assert_true(buffer == self.input);
+    auto* batch = gst_buffer_get_nvds_batch_meta(buffer);
+    auto* frame = static_cast<NvDsFrameMeta*>(batch->frame_meta_list->data);
+    const auto* snapshot = hm::detection_snapshot::find_meta(batch, frame);
+    g_assert_nonnull(snapshot);
+    g_assert_cmpuint(snapshot->detections.size(), ==, frame->bInferDone ? 2 : 0);
+    g_assert_cmpuint(frame->num_obj_meta, ==, frame->bInferDone ? 1 : 0);
+    if (frame->bInferDone) {
+      auto* object = static_cast<NvDsObjectMeta*>(frame->obj_meta_list->data);
+      g_assert_cmpfloat(object->rect_params.left, ==, 64.0F);
+    }
+    using Payload = hm::fieldmask::FieldMaskPayload;
+    const auto* rink = Payload::get_payload<Payload>(frame);
+    g_assert_nonnull(rink);
+    const auto* id = hm::stitching::find_stitched_output_generation_meta(frame);
+    g_assert_nonnull(id);
+    g_assert_true(rink->revision() == id->generation() + ":" + id->authorization_id());
+    const int width = frame->source_frame_width;
+    g_assert_true(rink->field_box() == cv::Rect(32, 32, width - 65, 127));
+    g_assert_true(rink->centroid() == cv::Point2f((width - 1) / 2.0f, 95.5f));
+    g_assert_cmpuint(rink->mask().at<uint8_t>(50, 70), ==, 255);
+    g_assert_cmpuint(rink->mask().at<uint8_t>(8, 8), ==, 0);
+    gst_clear_buffer(&self.input);
+    return GST_PAD_PROBE_OK;
+  }
+};
+
 void RunGenerations(
     const std::filesystem::path& game,
     const std::string& calibration,
@@ -188,16 +256,25 @@ void RunGenerations(
       settings.c_str(),
       nullptr);
   g_object_set(sink, "enable-last-sample", FALSE, "sync", FALSE, "async", FALSE, nullptr);
-  gst_bin_add_many(GST_BIN(graph), stitcher, sink, nullptr);
+  auto* mask = Take(hm::program::CreateSavedFieldMask(game, -.1f, .1f));
+  gst_bin_add_many(GST_BIN(graph), stitcher, mask, sink, nullptr);
+  g_assert_true(gst_element_link(stitcher, mask));
+  MaskProbes mask_probes;
+  auto* mask_input = gst_element_get_static_pad(mask, "sink");
+  auto* mask_output = gst_element_get_static_pad(mask, "src");
+  gst_pad_add_probe(mask_input, GST_PAD_PROBE_TYPE_BUFFER, MaskProbes::AddDetections, &mask_probes, nullptr);
+  gst_pad_add_probe(mask_output, GST_PAD_PROBE_TYPE_BUFFER, MaskProbes::CheckMask, &mask_probes, nullptr);
+  gst_object_unref(mask_input);
+  gst_object_unref(mask_output);
   std::unique_ptr<hm::program::VaStitchedArchiveBranch> branch;
   if (archive.empty()) {
-    g_assert_true(gst_element_link(stitcher, sink));
+    g_assert_true(gst_element_link(mask, sink));
   } else {
     auto* tee = gst_element_factory_make("tee", nullptr);
     auto* queue = gst_element_factory_make("queue", nullptr);
     gst_bin_add_many(GST_BIN(graph), tee, queue, nullptr);
     g_object_set(queue, "max-size-buffers", 1U, "max-size-bytes", 0U, "max-size-time", guint64(0), nullptr);
-    g_assert_true(gst_element_link_many(stitcher, tee, queue, sink, nullptr));
+    g_assert_true(gst_element_link_many(mask, tee, queue, sink, nullptr));
     GstVideoInfo encoded{};
     g_assert_true(gst_video_info_set_format(&encoded, GST_VIDEO_FORMAT_NV12, 449, 192));
     encoded.fps_n = 25;
@@ -289,6 +366,7 @@ void RunGenerations(
 int Run() {
   hm::media::test::Directory dir;
   hm::stitcher::test::WriteSavedGame(dir.path);
+  SaveTestMask(dir.path, 448);
   std::string generation;
   {
     const auto load = Take(hm::stitching::lock_stitching_artifacts_for_load(dir.path.string(), 0));
@@ -318,6 +396,7 @@ int Run() {
       // uses a 448x192 VA surface, retaining both cameras and every frame.
       const auto odd_game = dir.path / "odd-panorama";
       hm::stitcher::test::WriteSavedGame(odd_game, 193);
+      SaveTestMask(odd_game, 449);
       std::string odd_generation;
       {
         const auto load = Take(hm::stitching::lock_stitching_artifacts_for_load(odd_game.string(), 0));

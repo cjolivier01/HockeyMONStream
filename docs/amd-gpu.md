@@ -866,6 +866,21 @@ probe's horizontal mirror places the object at x=53 while its pixels start
 at x=73. Display primitives also retain the SDK's scale and translation.
 The test runs under `make test-amd-video`.
 
+The saved-calibration stereo graph can run `hmfieldmask` before the Program
+tee. It uses the same rink pruning library as the NVIDIA field-mask element.
+The first frame binds the saved mask to its stitched generation, Hugin
+calibration, dimensions and publication authorization. Frames from that
+calibration reuse its immutable mask in memory. A new generation must qualify
+its own mask. Missing or stale masks stop this graph. The existing analysis
+scan continues to revalidate the file and its authority for each sample.
+
+The field-mask element reads object metadata and attaches the mask, centroid
+and arena bounds to the same buffer on inferred and skipped frames. It never
+maps video pixels. The stereo graph test checks that the pre-filter detector
+snapshot survives, off-ice objects are removed, and the stitched buffer and
+GPU allocation survive forward and backward seeks. The shipped AMD CLI
+continues to use its saved-calibration Program loop.
+
 The stitched archive bridge draws the shared SportsAI and HockeyMON mark
 on the private VA output before encoding. NV12 and P010 carry the negotiated
 matrix and range through the sparse draw. A missing font or failed GPU draw

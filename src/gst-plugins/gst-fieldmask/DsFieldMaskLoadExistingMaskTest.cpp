@@ -236,6 +236,27 @@ int main() {
       return 18;
     }
   }
+  auto saved_ctx = std::unique_ptr<DsFieldMaskCtx, decltype(&DsFieldMaskCtxDeinit)>(
+      DsFieldMaskCtxInit(&required_params), DsFieldMaskCtxDeinit);
+  const auto first_playback = DsFieldMaskProcessSavedFrame(frame_meta, saved_ctx.get());
+  if (!first_playback.ok()) {
+    std::cerr << "Playback could not bind its saved mask: " << first_playback << '\n';
+    return 27;
+  }
+  {
+    auto held = hm::stitching::GameConfigLock::Acquire(tmpdir);
+    if (!held.ok())
+      return 28;
+    auto processing = std::async(std::launch::async, [&] {
+      return DsFieldMaskProcessSavedFrame(frame_meta, saved_ctx.get());
+    });
+    const bool independent = processing.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    held->reset();
+    if (!processing.get().ok() || !independent) {
+      std::cerr << "A cached playback frame must use the bound calibration without waiting on config I/O\n";
+      return 29;
+    }
+  }
   // The runner's cancellation poll and UI ownership reads take this same lock.
   // Contention must retain the sampled frame until authority can be checked,
   // both before the first mask load and after its pixels have been cached.
@@ -293,8 +314,9 @@ int main() {
   }
   frame_meta->source_frame_width = 32;
   const auto wrong_size = DsFieldMaskProcessFrame(nullptr, 0, frame_meta, required_ctx.get(), false);
+  const auto saved_wrong_size = DsFieldMaskProcessSavedFrame(frame_meta, saved_ctx.get());
   frame_meta->source_frame_width = 64;
-  if (!absl::IsFailedPrecondition(wrong_size)) {
+  if (!absl::IsFailedPrecondition(wrong_size) || !absl::IsFailedPrecondition(saved_wrong_size)) {
     std::cerr << "Required cached mask must reject a frame-size change\n";
     return 19;
   }
@@ -360,7 +382,10 @@ int main() {
     return 8;
   }
   const auto required_rotated = DsFieldMaskProcessFrame(nullptr, 0, rotated_frame_meta, required_ctx.get(), false);
-  if (!absl::IsFailedPrecondition(required_rotated)) {
+  rotated_frame_meta->pipeline_width = rotated_frame_meta->source_frame_width;
+  rotated_frame_meta->pipeline_height = rotated_frame_meta->source_frame_height;
+  const auto saved_rotated = DsFieldMaskProcessSavedFrame(rotated_frame_meta, saved_ctx.get());
+  if (!absl::IsFailedPrecondition(required_rotated) || saved_rotated.ok()) {
     std::cerr << "Required mask must reject stale output generations\n";
     return 20;
   }
@@ -369,8 +394,11 @@ int main() {
   // still cached, and must never enter the mask-creation surface path.
   fs::rename(mask_path, tmpdir / "saved-mask.png");
   const auto required_missing = DsFieldMaskProcessFrame(nullptr, 0, frame_meta, required_ctx.get(), false);
+  auto missing_ctx = std::unique_ptr<DsFieldMaskCtx, decltype(&DsFieldMaskCtxDeinit)>(
+      DsFieldMaskCtxInit(&required_params), DsFieldMaskCtxDeinit);
+  const auto saved_missing = DsFieldMaskProcessSavedFrame(frame_meta, missing_ctx.get());
   fs::rename(tmpdir / "saved-mask.png", mask_path);
-  if (!absl::IsFailedPrecondition(required_missing)) {
+  if (!absl::IsFailedPrecondition(required_missing) || !absl::IsFailedPrecondition(saved_missing)) {
     std::cerr << "Required mask must reject removal after loading\n";
     return 21;
   }

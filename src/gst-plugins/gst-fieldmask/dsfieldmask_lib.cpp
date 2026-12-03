@@ -39,6 +39,7 @@ struct DsFieldMaskCtx {
   cv::Rect2i field_box;
   bool logged_mask_size_mismatch{false};
   std::string loaded_output_generation;
+  std::string saved_hugin_generation;
   std::string loaded_output_authorization_id;
   std::optional<std::string> superseded_output_generation;
   std::string superseded_output_authorization_id;
@@ -118,6 +119,20 @@ void prune_detection_boxes(NvDsFrameMeta* frame_meta, const DsFieldMaskCtx* ctx,
       nvds_remove_obj_meta_from_frame(frame_meta, obj_meta);
     }
   }
+}
+void attach_pruned_mask(NvDsFrameMeta* frame_meta, DsFieldMaskCtx* ctx, bool draw) {
+  prune_detection_boxes(frame_meta, ctx, draw);
+#ifdef HAS_NVDS_CUSTOMUSERMETA
+  if (frame_meta && frame_meta->base_meta.batch_meta) {
+    FieldMaskPayload::create_and_add<FieldMaskPayload>(
+        frame_meta,
+        ctx->detection_mask_centroid,
+        ctx->field_box,
+        ctx->detection_u8_mask,
+        ctx->loaded_output_generation + ":" + ctx->loaded_output_authorization_id);
+  }
+#endif
+  ++ctx->total_frame_count;
 }
 } // namespace
 
@@ -282,18 +297,34 @@ absl::Status DsFieldMaskProcessFrame(
        frame_meta->pipeline_width != frame_meta->source_frame_width ||
        frame_meta->pipeline_height != frame_meta->source_frame_height))
     return absl::FailedPreconditionError("Analysis rink-mask dimensions do not match the stitched frame");
-  prune_detection_boxes(frame_meta, ctx, draw);
-#ifdef HAS_NVDS_CUSTOMUSERMETA
-  if (frame_meta && frame_meta->base_meta.batch_meta) {
-    FieldMaskPayload::create_and_add<FieldMaskPayload>(
-        frame_meta,
-        ctx->detection_mask_centroid,
-        ctx->field_box,
-        ctx->detection_u8_mask,
-        ctx->loaded_output_generation + ":" + ctx->loaded_output_authorization_id);
+  attach_pruned_mask(frame_meta, ctx, draw);
+  return absl::OkStatus();
+}
+
+absl::Status DsFieldMaskProcessSavedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* ctx) {
+  if (!ctx || !ctx->initParams.require_existing_mask || !frame || !frame->base_meta.batch_meta)
+    return absl::InvalidArgumentError("Saved rink pruning requires a frame and an existing-mask context");
+  const auto* id = hm::stitching::find_stitched_output_generation_meta(frame);
+  if (!id || id->generation().empty() || id->hugin_generation().empty())
+    return absl::FailedPreconditionError("Saved rink pruning requires the stitched calibration generation");
+
+  // Playback owns the loaded calibration. Validate and load once per exact
+  // generation; an immutable analysis scan independently rechecks each sample.
+  if (ctx->detection_u8_mask.empty() || id->generation() != ctx->loaded_output_generation ||
+      id->authorization_id() != ctx->loaded_output_authorization_id || id->hugin_generation() != ctx->saved_hugin_generation) {
+    DsFieldMaskCtx next;
+    next.initParams = ctx->initParams;
+    next.calibration_invalidation_id = ctx->calibration_invalidation_id;
+    HM_RETURN_IF_ERROR(DsFieldMaskProcessFrame(nullptr, 0, frame, &next, false));
+    next.saved_hugin_generation = id->hugin_generation();
+    *ctx = std::move(next);
+    return absl::OkStatus();
   }
-#endif
-  ++ctx->total_frame_count;
+  if (frame->source_frame_width != static_cast<guint>(ctx->detection_u8_mask.cols) ||
+      frame->source_frame_height != static_cast<guint>(ctx->detection_u8_mask.rows) ||
+      frame->pipeline_width != frame->source_frame_width || frame->pipeline_height != frame->source_frame_height)
+    return absl::FailedPreconditionError("Saved rink-mask dimensions do not match the stitched frame");
+  attach_pruned_mask(frame, ctx, false);
   return absl::OkStatus();
 }
 

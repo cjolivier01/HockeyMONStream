@@ -29,5 +29,9 @@ absl::Status DsFieldMaskProcessFrame(
     DsFieldMaskCtx* ctx,
     bool draw);
 
+// Program playback holds the mask from the loaded calibration. On a new
+// generation it verifies authority and dimensions before accepting any box.
+absl::Status DsFieldMaskProcessSavedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* ctx);
+
 // Deinitialize library context
 void DsFieldMaskCtxDeinit(DsFieldMaskCtx* ctx);
