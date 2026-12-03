@@ -798,15 +798,17 @@ int run_headless_render_video_sink() {
     }
     gst_object_unref(GST_OBJECT(sink_bin.bin));
     sink_bin = {};
-    set_embedded_gpu_preview_video_mode(TRUE, TRUE);
+    set_embedded_gpu_preview_video_mode(TRUE);
+    set_render_playback_realtime(TRUE);
     const bool paced_created = create_sink_bin(1, &sink_config, &sink_bin, 0);
+    set_render_playback_realtime(FALSE);
     set_embedded_gpu_preview_video_mode(FALSE);
     if (!paced_created || !sink_bin.sub_bins[0].sink)
       return 4;
     g_object_get(G_OBJECT(sink_bin.sub_bins[0].sink), "sync", &sync, "qos", &qos, NULL);
     gst_object_unref(GST_OBJECT(sink_bin.bin));
     if (!sync || qos) {
-      std::cerr << "Calibration-only embedded render must preserve sync without QoS\n";
+      std::cerr << "Normal-speed embedded render must enable sync without QoS\n";
       return 5;
     }
   }
@@ -898,7 +900,7 @@ int run_realtime_render_pacing(bool slow, bool realtime, bool preparing_calibrat
   NvDsSinkSubBinConfig config{};
   config.enable = TRUE;
   config.type = NV_DS_SINK_RENDER_DRM; // Substituted with the UI's fakesink on every platform.
-  config.sync = FALSE; // Explicit playback must override the configured render policy.
+  config.sync = !realtime || preparing_calibration; // Exercise sink settings opposite to the requested clock.
   config.render_config.qos = TRUE;
   NvDsSinkBin render{};
   set_embedded_gpu_preview_video_mode(TRUE);
@@ -918,6 +920,14 @@ int run_realtime_render_pacing(bool slow, bool realtime, bool preparing_calibrat
     return 2;
   }
   gst_bin_add(GST_BIN(pipeline), render.bin);
+  gboolean synchronized = FALSE;
+  g_object_get(render.sub_bins[0].sink, "sync", &synchronized, nullptr);
+  if (synchronized != (realtime && !preparing_calibration)) {
+    std::cerr << "Embedded render clock does not match the requested playback phase\n";
+    gst_object_unref(preview);
+    gst_object_unref(pipeline);
+    return 3;
+  }
   GstElement* outputs = gst_bin_get_by_name(GST_BIN(pipeline), "outputs");
   const bool linked = gst_element_link(outputs, render.bin);
   gst_object_unref(outputs);

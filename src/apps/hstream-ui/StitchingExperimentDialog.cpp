@@ -3511,6 +3511,7 @@ struct StitchingExperimentDialog::Impl {
     QStringList args = base_arguments(candidate);
     default_passage_start();
     args << "--enable-sinks=RENDER"
+         << "--render-realtime"
          << "--show" << QString("--start-time=%1").arg(format_time(preview_start->time()))
          << QString("--time-limit=%1").arg(preview_duration->value())
          << QString("--ui-preview-windows=stitched:%1").arg(static_cast<qulonglong>(video->winId()))
