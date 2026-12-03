@@ -636,6 +636,27 @@ cc_test(
     deps = [":program_reference_audio", "//src/libs/media:test_mp4"],
 )
 
+cc_library(
+    name = "streaming_program_archive",
+    data = [
+        "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    srcs = ["StreamingProgramArchive.cpp"],
+    hdrs = ["StreamingProgramArchive.h"],
+    include_prefix = "hstream/src/libs/program",
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":archive_config", ":audio_config", ":calibration", ":launch_config", ":program_handoff_sink",
+        ":rotation_controls", ":runtime_control", ":va_program_bridge", ":va_stereo_graph_source",
+        "//src/apps/apps-common:hstream_batch_demux",
+        "//src/gst-plugins/gst-fieldmask:saved_field_mask", "//src/gst-plugins/gst-hminfer:hminfer",
+        "//src/gst-plugins/gst-hmtracker:hmtracker", "//src/libs/gpu/vaapi:va_stereo_video",
+        "//src/libs/media:mp4_audio_reader", "//src/libs/stitching:stitching_core",
+        "@com_google_absl//absl/cleanup",
+    ],
+)
+
 cc_binary(
     name = "va_program_reference",
     testonly = True,

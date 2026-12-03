@@ -36,6 +36,9 @@ class VaStereoVideo {
   // Seek must precede Read. A successful seek restarts sequence at zero.
   // Seeking exactly duration selects EOS; backward seeks after EOS are valid.
   absl::Status Seek(GstClockTime time);
+  // Read the next synchronized pair for output negotiation. The reader retains
+  // the GPU surfaces until Read consumes them or a new seek invalidates them.
+  absl::StatusOr<const VaStereoFrame*> Peek();
   // The predicate can request a seek while either camera is pulling a frame
   // or opening its next chapter. Aborted discards the entire pair and requires
   // a successful seek before Read can deliver another.

@@ -39,7 +39,7 @@ def verify_clip(path, frames):
     return video["codec_name"]
 
 
-def run_case(cli, game, start, directory, case):
+def run_case(cli, game, start, directory, case, streaming=False):
     path = directory / (case + ".mp4")
     seek = case in ("queued_end_seek", "clip_source_eos")
     review = case in ("review_sigint", "review_sigterm")
@@ -62,6 +62,10 @@ def run_case(cli, game, start, directory, case):
     if archives:
         args.extend(["-t=0.251", "--options=pipeline.sink6.output-file=" + str(archives["program-4k"][0]),
                      "--options=pipeline.sink7.output-file=" + str(archives["program-mobile"][0])])
+    if streaming:
+        args.append("--options=telemetry.enabled=false")
+        if not clip and case != "limit_one":
+            args.append("-t=20")
     if clip:
         # Start is the synchronized source time, including when supplied by the game.
         endpoint = Decimal(start) + (Decimal("0.251") if case == "clip_boundary" else 86400)
@@ -185,6 +189,13 @@ def run_case(cli, game, start, directory, case):
                 assert len(frame_times) >= 2 and frame_times[-2] < boundary_ns <= frame_times[-1], frame_times
         published = code == 0 and not seek
         assert path.exists() == published, (case, "publication")
+        if streaming:
+            game_root = Path(env.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+            assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists()
+            completed = [line for line in log if line.startswith("HSTREAM_AMD_COMPLETE ")]
+            assert bool(completed) == published, (case, completed)
+            if published:
+                assert ("frames=" + str(frames) + " ") in completed[0], completed
         if published:
             assert frames > 0, (case, "no completed frames")
             if case == "limit_one":
@@ -232,9 +243,13 @@ if __name__ == "__main__":
     start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
     with tempfile.TemporaryDirectory(prefix="amd-program-lifecycle-") as directory:
         # Pass review_sigint and review_sigterm for a disposable, unreviewed saved mask.
-        for case in sys.argv[2:] or [
+        streaming = "--streaming" in sys.argv[2:]
+        requested = [arg for arg in sys.argv[2:] if arg != "--streaming"]
+        if streaming and not requested:
+            requested = ["limit_one", "clip_boundary", "clip_interrupted", "sigterm", "clip_queued_quit"]
+        for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
             "paused_sigint", "sigterm", "abort_then_stop", "paused_eof", "queued_quit", "archive_codecs",
         ]:
-            run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)

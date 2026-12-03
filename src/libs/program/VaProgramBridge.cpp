@@ -47,6 +47,7 @@ struct VaProgramBridge::Impl {
   std::optional<std::pair<int, int>> panorama;
   std::optional<playcropper::VaArchiveWatermark> watermark;
   std::optional<VaBridgeAudio> audio_config;
+  FrameCompleted completed;
   std::thread worker;
   // The controller serializes synchronous commands. Cancel is independent
   // and may interrupt even an owner waiting for the sink to drain.
@@ -178,6 +179,8 @@ struct VaProgramBridge::Impl {
       if (!pushed.ok())
         return pushed;
     }
+    if (completed)
+      completed(frames - 1, pts, duration);
     return absl::OkStatus();
   }
 
@@ -365,6 +368,14 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Create(
     std::optional<VaBridgeAudio> audio) {
   return Open(handoff, sink, filter, std::move(audio), std::nullopt);
 }
+absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Create(
+    GstElement* handoff,
+    const VaProgramSinkConfig& sink,
+    gpu::RgbResizeFilter filter,
+    std::optional<VaBridgeAudio> audio,
+    FrameCompleted completed) {
+  return Open(handoff, sink, filter, std::move(audio), std::nullopt, std::move(completed));
+}
 
 absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitchedArchive(
     GstElement* handoff,
@@ -395,7 +406,8 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Open(
     const VaProgramSinkConfig& sink,
     gpu::RgbResizeFilter filter,
     std::optional<VaBridgeAudio> audio,
-    std::optional<std::pair<int, int>> panorama) {
+    std::optional<std::pair<int, int>> panorama,
+    FrameCompleted completed) {
   if (!handoff || g_strcmp0(G_OBJECT_TYPE_NAME(handoff), "ProgramHandoffSink") ||
       sink.audio.has_value() != audio.has_value())
     return absl::InvalidArgumentError("Program bridge needs its handoff sink and matching audio configuration");
@@ -410,6 +422,7 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Open(
   auto bridge = std::unique_ptr<VaProgramBridge>(
       new VaProgramBridge(std::make_unique<Impl>(handoff, sink, filter, std::move(audio), panorama)));
   auto& impl = *bridge->impl_;
+  impl.completed = std::move(completed);
   try {
     impl.worker = std::thread([&impl] { impl.Work(); });
   } catch (const std::system_error& error) {

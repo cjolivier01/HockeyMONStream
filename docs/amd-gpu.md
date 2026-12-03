@@ -2311,3 +2311,32 @@ retire its old session; missing frames fail instead of silently reusing an expir
 image. The shared VA reader has RTSP tests, but the AMD Program runner still has
 its existing recorded-game-only admission. See [scoreboard camera](scoreboard-camera.md)
 for offset semantics, tests and performance limits.
+
+### Opt-in streaming Program archive CLI
+
+Build the separate ROCm binary with
+`bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-streaming`.
+For a calibrated stereo game with an approved saved mask and recorded camera audio, run
+
+```sh
+bazel-bin/src/apps/hstream-cli/hstream-cli-streaming -g GAME \
+  --enable-sources=URI-MULTIPLE --enable-sinks=ENCODE_FILE \
+  --start-time=60 -t=1 --options=telemetry.enabled=false \
+  --options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml
+```
+
+The recording passes through the lossless stereo mux, Hugin stitcher, MIGraphX
+detector, saved field mask, tracker, Program camera and cropper before the
+single HEVC/AAC output. The CLI resolves the normal saved-game camera, audio,
+crop, tone, geometry and bitrate settings. Its launch description is
+`configs/amd_streaming_archive.yaml`. The ordinary AMD CLI remains the default.
+The frozen FP16 detector comparison still misses the documented 99% gate.
+
+The run requires a duration or absolute clip end. A graceful Stop drains the
+accepted pairs. An abort retires the private output. The ordinary
+`hstream-finalize --game-dir DIR --new-run -- RUNNER ARGS...` wrapper runs the
+same managed publication and cleanup transaction as the default CLI. The
+archive runner checks the finished HEVC frame count and geometry on its
+anonymous descriptor before committing it. Preview, seeking, pause, live
+input, scoreboard, rink-map output, telemetry, extra sinks and alternate
+application YAMLs are outside this entry point.

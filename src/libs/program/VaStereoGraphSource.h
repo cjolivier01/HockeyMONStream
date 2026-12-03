@@ -22,7 +22,8 @@ class VaStereoGraphSource {
   // on the stopped graph before starting it again.
   ~VaStereoGraphSource();
 
-  absl::StatusOr<bool> PushNext();
+  absl::StatusOr<bool> PushNext(gpu::StereoPairTiming* accepted = nullptr);
+  absl::Status End();
   void Interrupt();
   // The caller has exclusive control of the bus while replacing sources.
   // Coordinate branch interruption with the same flush sequence before

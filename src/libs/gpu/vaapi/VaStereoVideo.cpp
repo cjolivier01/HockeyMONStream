@@ -12,6 +12,7 @@ struct VaStereoVideo::Impl {
   std::array<double, 2> offsets;
   std::array<uint64_t, 2> begin{}, next{}, end{};
   media::StereoFrameRates rates{};
+  std::optional<VaStereoFrame> prefetched;
   bool mixed() const {
     return rates.step[0] != rates.step[1];
   }
@@ -113,6 +114,7 @@ absl::Status VaStereoVideo::Seek(GstClockTime time) {
     return check;
   if (time > impl.duration)
     return absl::OutOfRangeError("Seek exceeds the synchronized video duration");
+  impl.prefetched.reset();
   if (time == impl.duration) {
     impl.positioned = impl.eos = true;
     impl.sequence = 0;
@@ -149,6 +151,18 @@ absl::Status VaStereoVideo::Seek(GstClockTime time) {
   return absl::OkStatus();
 }
 
+absl::StatusOr<const VaStereoFrame*> VaStereoVideo::Peek() {
+  if (auto status = impl_->Check(); !status.ok())
+    return status;
+  if (!impl_->prefetched) {
+    auto next = Read();
+    if (!next.ok())
+      return next.status();
+    impl_->prefetched = std::move(*next);
+  }
+  return impl_->prefetched ? &*impl_->prefetched : nullptr;
+}
+
 absl::StatusOr<std::optional<VaStereoFrame>> VaStereoVideo::Read(const std::function<bool()>& interrupt) {
   auto& impl = *impl_;
   const auto check = impl.Check();
@@ -156,6 +170,13 @@ absl::StatusOr<std::optional<VaStereoFrame>> VaStereoVideo::Read(const std::func
     return check;
   if (!impl.positioned)
     return absl::FailedPreconditionError("Seek stereo video before reading");
+  if (impl.prefetched) {
+    if (interrupt && interrupt())
+      return impl.ReadFailure(absl::AbortedError("Stereo pair interrupted for seek"));
+    auto frame = std::move(impl.prefetched);
+    impl.prefetched.reset();
+    return frame;
+  }
   if (impl.eos)
     return std::nullopt;
   if (impl.next[0] == impl.end[0]) {

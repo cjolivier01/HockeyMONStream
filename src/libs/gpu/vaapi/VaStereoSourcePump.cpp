@@ -84,7 +84,19 @@ struct VaStereoSourcePump::Impl {
     return wake->interrupted.load() ? absl::AbortedError("Camera source generation interrupted") : absl::OkStatus();
   }
 
-  absl::StatusOr<bool> Push(VaStereoVideo& reader) {
+  absl::Status End() {
+    if (!eos && terminal.ok()) {
+      for (auto* src : sources) {
+        terminal = Flow(gst_app_src_end_of_stream(src));
+        if (!terminal.ok())
+          return terminal;
+      }
+      eos = true;
+    }
+    return terminal;
+  }
+
+  absl::StatusOr<bool> Push(VaStereoVideo& reader, StereoPairTiming* accepted) {
     if (eos)
       return false;
     // Only this thread can add buffers. A slot available on both branches
@@ -101,12 +113,9 @@ struct VaStereoSourcePump::Impl {
     if (wake->interrupted.load())
       return absl::AbortedError("Camera source generation interrupted");
     if (!*next) {
-      for (auto* src : sources) {
-        status = Flow(gst_app_src_end_of_stream(src));
-        if (!status.ok())
-          return status;
-      }
-      eos = true;
+      status = End();
+      if (!status.ok())
+        return status;
       return false;
     }
     auto& pair = **next;
@@ -136,6 +145,8 @@ struct VaStereoSourcePump::Impl {
     status = Flow(gst_app_src_push_sample(sources[1], right_sample->get()));
     if (!status.ok())
       return status;
+    if (accepted)
+      *accepted = {pair.time, pair.duration};
     return true;
   }
 };
@@ -193,13 +204,17 @@ absl::StatusOr<std::unique_ptr<VaStereoSourcePump>> VaStereoSourcePump::Create(
   return std::unique_ptr<VaStereoSourcePump>(new VaStereoSourcePump(std::move(impl)));
 }
 
-absl::StatusOr<bool> VaStereoSourcePump::PushNext(VaStereoVideo& reader) {
+absl::StatusOr<bool> VaStereoSourcePump::PushNext(VaStereoVideo& reader, StereoPairTiming* accepted) {
   if (!impl_->terminal.ok())
     return impl_->terminal;
-  auto result = impl_->Push(reader);
+  auto result = impl_->Push(reader, accepted);
   if (!result.ok())
     impl_->terminal = result.status();
   return result;
+}
+
+absl::Status VaStereoSourcePump::End() {
+  return impl_->End();
 }
 
 void VaStereoSourcePump::Interrupt() {

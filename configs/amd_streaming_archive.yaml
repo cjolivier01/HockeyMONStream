@@ -1,0 +1,30 @@
+# Structural connections consumed by the finite stereo Program archive runner.
+# Camera tuning, detector selection, geometry, bitrate, GOP and audio bounds
+# come from the normal baseline, user, game and launch layers.
+ds-playtracker:
+  enable: 1
+  config-file: play_tracker_config.yaml
+hmstitcher:
+  num-output-buffers: 1
+hmplaycropper:
+  enable: 1
+  num-output-buffers: 1
+  show-scoreboard: 0
+hmaudio:
+  enable: 1
+  src: 2
+  dest: 1
+  sink-id: -1
+sink2:
+  type: 3
+  sink-id: 2
+  enc-type: 0
+  codec: 2
+  output-file: program_output.mp4
+primary-gie:
+  enable: 1
+  config-file: config_infer_yolov8_hockey_fp16.yaml
+ds-fieldmask:
+  enable: 1
+tracker:
+  enable: 1
