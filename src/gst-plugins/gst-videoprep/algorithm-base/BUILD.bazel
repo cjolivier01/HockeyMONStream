@@ -216,3 +216,10 @@ cc_test(
         ], testonly = True),
     }),
 )
+
+cc_test(
+    name = "independent_output_test",
+    srcs = ["IndependentOutputTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":algorithm_worker"],
+)

@@ -1319,7 +1319,8 @@ void exercise_player_queue(const QString& game, const QString& root) {
   const QByteArray args = read(arguments);
   require(
       args.contains("--stitching-calibration-only\n") && args.contains("--stitching-calibration-with-ice-mask\n") &&
-          !args.contains("--stitching-player-scan-output") && !args.contains("--force-reconfigure"),
+          !args.contains("--stitching-player-scan-output") && !args.contains("--force-reconfigure") &&
+          !args.contains("--render-realtime"),
       "Baseline must prepare its rink mask without forcing synchronization before player scanning");
   require(
       table->item(0, 5)->text().contains("RMS is too large") &&
@@ -4083,6 +4084,7 @@ void exercise_blend_preview(const QString& game, const QString& root) {
   require(!laplacian_args.contains("blend_feather_fraction"), "A mode without a width must not send one");
   // The calibration is unchanged by any of this, which is the point of offering blend here.
   require(laplacian_args.contains("--stitching-calibration-only"), "The preview must stay a stitching-only graph");
+  require(laplacian_args.contains("--render-realtime"), "Candidate playback must request normal speed");
 
   blend->setCurrentIndex(blend->findData("alpha"));
   feather->setValue(0.3);

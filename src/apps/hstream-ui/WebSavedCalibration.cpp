@@ -338,18 +338,21 @@ QJsonObject render(
       {QString("--canvas=%1x%2").arg(width).arg(height), "--output=preview.pto", "framed.pto"},
       work,
       cancelled);
-  tool(
-      "nona",
-      {"-v",
-       "-m",
-       "PNG",
-       "--ignore-exposure",
-       blend ? "--seam=blend" : "--seam=hard",
-       "-o",
-       "preview.png",
-       "preview.pto"},
-      work,
-      cancelled);
+  const auto render_seam = [&](bool blended, const QString& filename) {
+    tool(
+        "nona",
+        {"-v",
+         "-m",
+         "PNG",
+         "--ignore-exposure",
+         blended ? "--seam=blend" : "--seam=hard",
+         "-o",
+         filename,
+         "preview.pto"},
+        work,
+        cancelled);
+  };
+  render_seam(blend, "preview.png");
   QImageReader reader(text((work / "preview.png").string()), "png");
   require(reader.size().width() > 0 && reader.size().height() > 0, "Native preview image is unavailable");
   const auto path = request.root / "view-preview.png";
@@ -357,11 +360,31 @@ QJsonObject render(
   artifacts.append(Artifact(request, path, "image"));
   QJsonObject result{{"preview", text(Relative(request, path))}, {"blend", blend}};
   if (kind == "crop") {
+    // Auto and the ice overlay use the same hard seam as calibration,
+    // including when the operator asks to see blended pixels underneath.
+    const auto analysis_image = blend ? "crop-analysis.png" : "preview.png";
+    if (blend) {
+      try {
+        render_seam(false, analysis_image);
+      } catch (const std::runtime_error&) {
+        if (cancelled && cancelled())
+          throw;
+        return result; // The requested blended view is already available.
+      }
+    }
     const auto automatic =
-        rink::EstimatePanoramaCrop(request.game, work / "framed.pto", work / "preview.png", cancelled);
+        readProjectionCropPreview(request.game, work / "framed.pto", work / analysis_image, cancelled);
     require(!absl::IsCancelled(automatic.status()), "Crop preview cancelled");
-    if (automatic.ok())
-      result.insert("auto_crop", values(*automatic));
+    if (automatic.ok()) {
+      result.insert("auto_crop", values(automatic->crop));
+      const auto mask_path = request.root / "view-rink-mask.png";
+      QSaveFile mask(text(mask_path.string()));
+      if (!automatic->rink_mask.isNull() && mask.open(QIODevice::WriteOnly) &&
+          automatic->rink_mask.save(&mask, "PNG") && mask.commit()) {
+        artifacts.append(Artifact(request, mask_path, "image"));
+        result.insert("rink_mask", text(Relative(request, mask_path)));
+      }
+    }
   }
   return result;
 }

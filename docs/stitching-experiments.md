@@ -225,8 +225,8 @@ seam. Video surfaces remain GPU-resident.
 While idle, Qt paints the preview black, including newly exposed areas after resizing. Playback gives the same
 native window to the GPU renderer; Qt resumes painting after the renderer process exits and its shutdown cleanup
 finishes. If helper shutdown cannot be confirmed, the existing cleanup path quarantines the candidate workspace.
-Calibration-only embedded playback retains the render sink's configured clock pacing, so a passage plays at normal
-speed. Ordinary Program previews keep their existing processing/encoding timing.
+Candidate passages play at normal speed. In the main window, Stitching Calibration follows **Play at normal speed**.
+Leave it unchecked before pressing Play to measure stitched playback throughput after calibration completes.
 
 **Inspect selected frames** opens the highlighted row’s actual inputs. Ordinary baselines show their captured
 camera images and source times, including partial captures when solving fails; they do not borrow a Players row’s

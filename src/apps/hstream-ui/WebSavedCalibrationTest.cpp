@@ -1395,7 +1395,57 @@ int main(int argc, char** argv) {
         write(path, project.toStdString());
       }
       const auto original_project = read(absolute_game / "_hockeymon/autooptimiser_out.pto");
-      invoke(argv[1], absolute_root, "calibration-view-read", {{"kind", "crop"}});
+      cv::Mat reviewed_mask(32, 64, CV_8U, cv::Scalar(0));
+      reviewed_mask(cv::Rect(16, 8, 32, 16)).setTo(255);
+      expect(
+          cv::imwrite((absolute_game / "_hockeymon/panorama_crop_mask.png").string(), reviewed_mask),
+          "Cannot prepare the reviewed ice mask");
+      const auto crop_view = invoke(argv[1], absolute_root, "calibration-view-read", {{"kind", "crop"}});
+      const auto overlay = cv::imread(
+          (absolute_root / crop_view.value("rink_mask").toString().toStdString()).string(), cv::IMREAD_UNCHANGED);
+      expect(
+          !overlay.empty() && overlay.type() == CV_8UC4 && overlay.at<cv::Vec4b>(0, 0)[3] == 0 &&
+              overlay.at<cv::Vec4b>(overlay.rows / 2, overlay.cols / 2)[3] > 0,
+          "Saved crop reads publish a transparent overlay of the reviewed ice");
+      // Feed distinct stills to the display and analysis paths. Real NONA
+      // already rendered the hard seam above; keep this comparison deterministic.
+      QTemporaryDir seam_tools;
+      const fs::path tools(seam_tools.path().toStdString());
+      fs::copy_file(absolute_root / crop_view.value("preview").toString().toStdString(), tools / "hard.png");
+      expect(
+          cv::imwrite((tools / "blend.png").string(), cv::Mat(overlay.size(), CV_8UC3, cv::Scalar(0, 255, 0))),
+          "Cannot prepare the blended preview");
+      write(tools / "nona", R"(#!/bin/sh
+case "$5" in
+  --seam=blend) cp "${0%/*}/blend.png" "$7" ;;
+  --seam=hard) cp "${0%/*}/hard.png" "$7" ;;
+  *) exit 64 ;;
+esac
+)");
+      fs::permissions(tools / "nona", fs::perms::owner_all);
+      const auto original_path = qgetenv("PATH");
+      qputenv("PATH", seam_tools.path().toUtf8() + ":" + original_path);
+      const QJsonObject blend_request{
+          {"kind", "crop"},
+          {"snapshot", crop_view.value("snapshot")},
+          {"blend", true},
+          {"crop", crop_view.value("crop")},
+          {"automatic", crop_view.value("automatic")}};
+      const auto blended = invoke(argv[1], absolute_root, "calibration-view-preview", blend_request);
+      const auto blended_overlay = cv::imread(
+          (absolute_root / blended.value("rink_mask").toString().toStdString()).string(), cv::IMREAD_UNCHANGED);
+      expect(
+          blended.value("auto_crop") == crop_view.value("auto_crop") && !blended_overlay.empty() &&
+              cv::norm(overlay, blended_overlay, cv::NORM_INF) == 0 &&
+              read(absolute_root / blended.value("preview").toString().toStdString()) == read(tools / "blend.png"),
+          "Seam blending must preserve Auto bounds and ice pixels");
+      fs::remove(tools / "hard.png");
+      const auto display_only = invoke(argv[1], absolute_root, "calibration-view-preview", blend_request);
+      expect(
+          !display_only.contains("auto_crop") && !display_only.contains("rink_mask") &&
+              read(absolute_root / display_only.value("preview").toString().toStdString()) == read(tools / "blend.png"),
+          "Optional hard seam failure preserves the blended preview");
+      qputenv("PATH", original_path);
       const auto absolute_view = invoke(argv[1], absolute_root, "calibration-view-read", {{"kind", "leveling"}});
       QJsonArray cameras;
       for (int camera = 0; camera < 2; ++camera) {
