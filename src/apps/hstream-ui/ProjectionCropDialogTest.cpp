@@ -104,6 +104,7 @@ int main(int argc, char** argv) {
           false);
       QApplication::sendEvent(widget, &event);
     };
+    ok &= expect(dialog.windowTitle() == "Frame the rink", "The framing title applies to any camera setup");
     const auto selected = dialog.framing();
     wheel(dialog.findChild<QComboBox*>("projectionCropMode"));
     wheel(dialog.findChild<QDoubleSpinBox*>("projectionCropTop"));
@@ -185,6 +186,34 @@ int main(int argc, char** argv) {
     right->setValue(10);
     dialog.findChild<QDoubleSpinBox*>("projectionCropTop")->setValue(20);
     QTest::qWait(20);
+    const auto fitted = canvas->imageRect();
+    const auto anchor = fitted.topLeft() + QPointF(fitted.width() * 0.15, fitted.height() * 0.25);
+    const auto saved = dialog.framing();
+    QWheelEvent zoom(
+        anchor,
+        canvas->mapToGlobal(anchor.toPoint()),
+        {},
+        {0, 480},
+        Qt::NoButton,
+        Qt::NoModifier,
+        Qt::NoScrollPhase,
+        false);
+    QApplication::sendEvent(canvas, &zoom);
+    const auto zoomed = canvas->imageRect();
+    ok &= expect(
+        zoomed.width() > fitted.width() && std::abs((anchor.x() - zoomed.left()) / zoomed.width() - 0.15) < 0.00001 &&
+            std::abs((anchor.y() - zoomed.top()) / zoomed.height() - 0.25) < 0.00001,
+        "Wheel zoom keeps the source location under the pointer");
+    for (auto button : {Qt::MiddleButton, Qt::LeftButton}) {
+      const auto before = canvas->imageRect();
+      const QPoint from = canvas->rect().center(), delta(17, 11);
+      const auto modifiers = button == Qt::LeftButton ? Qt::ShiftModifier : Qt::NoModifier;
+      QTest::mousePress(canvas, button, modifiers, from);
+      QTest::mouseRelease(canvas, button, modifiers, from + delta);
+      ok &= expect(
+          QLineF(before.topLeft() + delta, canvas->imageRect().topLeft()).length() < 0.01 && dialog.framing() == saved,
+          "Panning over a manual selection preserves its crop");
+    }
     const auto bounds = canvas->imageRect();
     const QPoint start = (bounds.topLeft() + QPointF(bounds.width() * 0.10, bounds.height() * 0.20)).toPoint();
     const QPoint end = (bounds.topLeft() + QPointF(bounds.width() * 0.03, bounds.height() * 0.12)).toPoint();
@@ -195,6 +224,10 @@ int main(int argc, char** argv) {
         std::abs(dialog.framing().crop[0] - 0.03) < 0.01 && std::abs(dialog.framing().crop[2] - 0.12) < 0.01 &&
             std::abs(dialog.framing().crop[1] - 0.9) < 0.001,
         "dragging a corner edits its two edges in full-canvas coordinates");
+    const auto edited = dialog.framing();
+    canvas->fitImage();
+    ok &= expect(
+        canvas->imageRect() == fitted && dialog.framing() == edited, "Fit restores the full preview after editing");
     dialog.close();
     ok &= expect(
         dialog.result() == QDialog::Rejected && framing.crop[0] == 0.05,
@@ -346,6 +379,22 @@ int main(int argc, char** argv) {
     ok &= expect(
         waitUntil([&]() { return dialog.findChild<QLabel*>("projectionCropCoverage")->text().contains("75.0%"); }),
         "Auto selected after opening must show its calculated rectangle");
+    auto* mask = dialog.findChild<QCheckBox*>("projectionCropShowMask");
+    auto* canvas = static_cast<ProjectionCropCanvas*>(dialog.findChild<QWidget*>("projectionCropCanvas"));
+    ok &= expect(mask && mask->isEnabled() && !mask->isChecked(), "Saved ice enables the optional rink mask");
+    if (mask) {
+      const auto original = dialog.framing();
+      const auto point = canvas->imageRect().center();
+      canvas->zoomBy(2, point);
+      const auto pixels = canvas->grab().toImage();
+      mask->setChecked(true);
+      const auto highlighted = canvas->grab().toImage();
+      mask->setChecked(false);
+      ok &= expect(
+          highlighted.pixelColor(point.toPoint()).green() > pixels.pixelColor(point.toPoint()).green() &&
+              pixels == canvas->grab().toImage() && dialog.framing() == original,
+          "Toggling the projected mask changes only ice pixels in the zoomed preview");
+    }
     const QByteArray hard_arguments = readContents(bin.filePath("crop-nona-arguments"));
     ok &= expect(
         hard_arguments.contains("-v\n") && hard_arguments.contains("--seam=hard\n") &&

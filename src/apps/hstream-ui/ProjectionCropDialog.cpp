@@ -12,6 +12,7 @@
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
+#include <QtGui/QWheelEvent>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
@@ -57,6 +58,27 @@ hm::stitching::StitchProjectionFraming withoutCrop(hm::stitching::StitchProjecti
 }
 } // namespace
 
+absl::StatusOr<ProjectionCropPreview> readProjectionCropPreview(
+    const std::filesystem::path& game,
+    const std::filesystem::path& project,
+    const std::filesystem::path& preview,
+    const std::function<bool()>& cancelled) {
+  cv::Mat mask;
+  const auto crop = hm::stitching::EstimatePanoramaCrop(game, project, preview, cancelled, &mask);
+  if (!crop.ok())
+    return crop.status();
+  QImage overlay;
+  if (!mask.empty() && cv::countNonZero(mask)) {
+    // The detector and reviewed masks use nonzero pixels for ice. Keep a
+    // transparent palette so the browser and Qt can draw the same layer.
+    overlay = QImage(mask.data, mask.cols, mask.rows, mask.step, QImage::Format_Indexed8).copy();
+    QList<QRgb> palette(256, qRgba(44, 210, 100, 100));
+    palette[0] = qRgba(0, 0, 0, 0);
+    overlay.setColorTable(palette);
+  }
+  return ProjectionCropPreview{*crop, overlay};
+}
+
 ProjectionCropCanvas::ProjectionCropCanvas(QWidget* parent) : QWidget(parent) {
   setObjectName("projectionCropCanvas");
   setMinimumSize(360, 220);
@@ -64,9 +86,60 @@ ProjectionCropCanvas::ProjectionCropCanvas(QWidget* parent) : QWidget(parent) {
 }
 
 void ProjectionCropCanvas::setImage(const QImage& image) {
+  if (image_.size() != image.size()) {
+    fitImage();
+    rink_mask_ = {};
+  }
   image_ = image;
   setAccessibleDescription(image_.isNull() ? placeholder_message_ : QString());
   update();
+}
+
+void ProjectionCropCanvas::setRinkMask(const QImage& overlay) {
+  rink_mask_ = overlay;
+  update();
+}
+
+void ProjectionCropCanvas::setMaskVisible(bool visible) {
+  show_mask_ = visible;
+  update();
+}
+
+void ProjectionCropCanvas::centerOn(QPointF point) {
+  center_ = QPointF(std::clamp(point.x(), 0.0, 1.0), std::clamp(point.y(), 0.0, 1.0));
+  update();
+}
+
+void ProjectionCropCanvas::fitImage() {
+  zoom_ = 1;
+  centerOn({0.5, 0.5});
+}
+
+void ProjectionCropCanvas::zoomBy(double factor, const QPointF& anchor) {
+  const auto before = imageRect();
+  if (before.isEmpty() || dragged_ || pan_button_ != Qt::NoButton)
+    return;
+  zoom_ = std::clamp(zoom_ * factor, 1.0, 16.0);
+  if (zoom_ == 1) {
+    fitImage();
+    return;
+  }
+  const auto after = imageRect();
+  centerOn(
+      center_ +
+      QPointF(
+          (anchor.x() - before.left()) / before.width() - (anchor.x() - after.left()) / after.width(),
+          (anchor.y() - before.top()) / before.height() - (anchor.y() - after.top()) / after.height()));
+}
+
+void ProjectionCropCanvas::wheelEvent(QWheelEvent* event) {
+  const int delta = event->pixelDelta().y() ? event->pixelDelta().y() : event->angleDelta().y();
+  if (!image_.isNull() && delta) {
+    zoomBy(std::pow(1.0015, delta), event->position());
+    event->accept();
+  } else {
+    QWidget::wheelEvent(event);
+  }
 }
 
 void ProjectionCropCanvas::setPlaceholderMessage(const QString& message) {
@@ -88,8 +161,9 @@ QRectF ProjectionCropCanvas::imageRect() const {
     return {};
   const QSizeF available = QSizeF(size()) - QSizeF(32, 32);
   const double scale = std::min(available.width() / image_.width(), available.height() / image_.height());
-  const QSizeF shown = QSizeF(image_.size()) * scale;
-  return QRectF(QPointF((width() - shown.width()) / 2, (height() - shown.height()) / 2), shown);
+  const QSizeF shown = QSizeF(image_.size()) * (scale * zoom_);
+  return QRectF(
+      QPointF(width() / 2.0 - center_.x() * shown.width(), height() / 2.0 - center_.y() * shown.height()), shown);
 }
 
 QRectF ProjectionCropCanvas::cropRect() const {
@@ -112,6 +186,8 @@ void ProjectionCropCanvas::paintEvent(QPaintEvent*) {
   painter.setRenderHint(QPainter::SmoothPixmapTransform);
   const auto image = imageRect(), crop = cropRect();
   painter.drawImage(image, image_);
+  if (show_mask_ && !rink_mask_.isNull())
+    painter.drawImage(image, rink_mask_);
   QPainterPath dim;
   dim.addRect(image);
   dim.addRect(crop);
@@ -158,14 +234,32 @@ int ProjectionCropCanvas::hitTest(const QPointF& point) const {
 }
 
 void ProjectionCropCanvas::mousePressEvent(QMouseEvent* event) {
-  if (event->button() != Qt::LeftButton || !(dragged_ = hitTest(event->position())))
+  if (image_.isNull() || dragged_ || pan_button_ != Qt::NoButton ||
+      (event->button() != Qt::LeftButton && event->button() != Qt::MiddleButton))
     return;
   press_ = event->position();
+  if (event->button() == Qt::MiddleButton || event->modifiers().testFlag(Qt::ShiftModifier) ||
+      !(dragged_ = hitTest(press_))) {
+    pan_button_ = event->button();
+    pan_center_ = center_;
+    setCursor(Qt::ClosedHandCursor);
+    event->accept();
+    return;
+  }
   drag_start_ = crop_;
   event->accept();
 }
 
 void ProjectionCropCanvas::mouseMoveEvent(QMouseEvent* event) {
+  if (pan_button_ != Qt::NoButton) {
+    const auto image = imageRect();
+    if (!image.isEmpty()) {
+      const auto delta = event->position() - press_;
+      centerOn(pan_center_ - QPointF(delta.x() / image.width(), delta.y() / image.height()));
+    }
+    event->accept();
+    return;
+  }
   if (!dragged_) {
     const int hit = hitTest(event->position());
     setCursor(
@@ -174,7 +268,7 @@ void ProjectionCropCanvas::mouseMoveEvent(QMouseEvent* event) {
             : hit == kTop || hit == kBottom                      ? Qt::SizeVerCursor
             : hit == (kLeft | kTop) || hit == (kRight | kBottom) ? Qt::SizeFDiagCursor
             : hit                                                ? Qt::SizeBDiagCursor
-                                                                 : Qt::ArrowCursor);
+                                                                 : Qt::OpenHandCursor);
     return;
   }
   const auto image = imageRect();
@@ -205,7 +299,12 @@ void ProjectionCropCanvas::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void ProjectionCropCanvas::mouseReleaseEvent(QMouseEvent* event) {
-  if (event->button() == Qt::LeftButton && dragged_) {
+  if (event->button() == pan_button_ && pan_button_ != Qt::NoButton) {
+    mouseMoveEvent(event);
+    pan_button_ = Qt::NoButton;
+    unsetCursor();
+    event->accept();
+  } else if (event->button() == Qt::LeftButton && dragged_) {
     mouseMoveEvent(event);
     dragged_ = 0;
     event->accept();
@@ -232,7 +331,7 @@ ProjectionCropDialog::ProjectionCropDialog(
       manual_crop_(framing.crop),
       saved_horizontal_{framing.crop[0], framing.crop[1]} {
   setObjectName("projectionCropDialog");
-  setWindowTitle("Frame the stitched rink");
+  setWindowTitle("Frame the rink");
   resize(1080, 760);
   configure_preview_dialog_window(this);
   qApp->installEventFilter(this);
@@ -244,8 +343,8 @@ ProjectionCropDialog::ProjectionCropDialog(
   window_actions->addWidget(window_size);
   layout->addLayout(window_actions);
   auto* instructions = new QLabel(
-      "Choose Auto, keep the full canvas, or trim each edge yourself. In Manual, drag an edge or corner to resize "
-      "the rectangle; drag inside to move it. Dimmed areas will be removed. Black corners may remain.");
+      "Scroll to zoom. Shift-drag or middle-drag to pan. In Manual, drag an edge or corner to resize the crop, "
+      "or drag inside to move it. Dimmed areas will be removed.");
   instructions->setWordWrap(true);
   layout->addWidget(instructions);
   mode_ = new QComboBox();
@@ -262,8 +361,31 @@ ProjectionCropDialog::ProjectionCropDialog(
   blend_preview_->setEnabled(false);
   blend_preview_->setToolTip(
       "Rerender the crop preview with NONA's slower blended seam. The default hard seam renders faster.");
-  layout->addWidget(blend_preview_);
+  auto* options = new QHBoxLayout();
+  options->addWidget(blend_preview_);
+  show_mask_ = new QCheckBox("Show rink mask");
+  show_mask_->setObjectName("projectionCropShowMask");
+  show_mask_->setToolTip("Highlight the ice used for Auto crop when a mask is available.");
+  show_mask_->setEnabled(false);
+  options->addWidget(show_mask_);
+  options->addStretch();
   canvas_ = new ProjectionCropCanvas();
+  connect(show_mask_, &QCheckBox::toggled, canvas_, &ProjectionCropCanvas::setMaskVisible);
+  navigation_ = new QWidget();
+  auto* navigation = new QHBoxLayout(navigation_);
+  navigation->setContentsMargins(0, 0, 0, 0);
+  const auto view_button = [&](const QString& label, ActionIcon icon, auto action) {
+    auto* button = new QPushButton(action_icon(icon), label);
+    button->setAutoDefault(false);
+    navigation->addWidget(button);
+    connect(button, &QPushButton::clicked, canvas_, action);
+  };
+  view_button("Zoom Out", ActionIcon::ZoomOut, [this]() { canvas_->zoomBy(0.8, canvas_->rect().center()); });
+  view_button("Zoom In", ActionIcon::ZoomIn, [this]() { canvas_->zoomBy(1.25, canvas_->rect().center()); });
+  view_button("Fit Image", ActionIcon::Fit, [this]() { canvas_->fitImage(); });
+  navigation_->setEnabled(false);
+  options->addWidget(navigation_);
+  layout->addLayout(options);
   layout->addWidget(canvas_, 1);
   auto* controls = new QGridLayout();
   keep_width_ = new QCheckBox("Keep full width");
@@ -656,6 +778,7 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop) {
           return;
         }
         canvas_->setImage(image);
+        navigation_->setEnabled(true);
         preview_ready_ = true;
         rendered_blend_ = requested_blend;
         const auto finish = [this]() {
@@ -673,7 +796,7 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop) {
             in_progress_calibration_ ? std::filesystem::path() : std::filesystem::path(game_directory_.toStdString());
         auto cancelled = crop_preview_cancelled_ = std::make_shared<std::atomic<bool>>(false);
         crop_preview_ = std::async(std::launch::async, [game, directory, cancelled]() {
-          return hm::stitching::EstimatePanoramaCrop(
+          return readProjectionCropPreview(
               game, directory / "autooptimiser_out.pto", directory / "full.png", [cancelled]() {
                 return cancelled->load();
               });
@@ -686,7 +809,9 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop) {
           timer->deleteLater();
           const auto result = crop_preview_.get();
           if (result.ok()) {
-            auto_crop_ = *result;
+            auto_crop_ = result->crop;
+            canvas_->setRinkMask(result->rink_mask);
+            show_mask_->setEnabled(!result->rink_mask.isNull());
             auto_ready_ = true;
             seedManualFromAuto();
             syncControls();

@@ -42,7 +42,8 @@ absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
     const std::filesystem::path& game,
     const std::filesystem::path& project,
     const std::filesystem::path& preview,
-    const std::function<bool()>& cancelled = {});
+    const std::function<bool()>& cancelled = {},
+    cv::Mat* ice_mask = nullptr);
 
 struct Synchronization {
   // Actual frame number

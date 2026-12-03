@@ -6024,7 +6024,8 @@ absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
     const fs::path& game,
     const fs::path& project,
     const fs::path& preview,
-    const std::function<bool()>& cancelled) {
+    const std::function<bool()>& cancelled,
+    cv::Mat* ice_mask) {
   std::string pto;
   HM_ASSIGN_OR_RETURN(pto, HuginProject::ReadProject(project));
   std::pair<size_t, size_t> size;
@@ -6040,6 +6041,8 @@ absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
         game.empty() ? PanoramaCropEvidence{} : read_saved_panorama_crop_evidence(game, pto, image.size());
     PanoramaCropContent content;
     HM_ASSIGN_OR_RETURN(content, DetectPanoramaCropContent(image, evidence, cancelled, true));
+    if (ice_mask)
+      *ice_mask = content.ice;
     const cv::Size canvas(size.first, size.second);
     return NormalizedPanoramaCrop(PanoramaCropBounds(content, image.size(), canvas), canvas);
   } catch (const std::exception& error) {

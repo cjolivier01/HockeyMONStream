@@ -21,6 +21,11 @@ playback before editing. This control is available with the Nona mapping backend
   **Keep full width** is unchecked by default; selecting it sets left and right trim to zero while preserving the top
   and bottom. Turn it off again to restore the previous horizontal trim.
 
+In **Frame the rink**, scroll over the preview to zoom at the pointer. Shift-drag or middle-drag to pan,
+including inside a manual crop. **Fit Image** returns to the full canvas. **Show rink mask** highlights
+the ice used by Auto in green when a mask is available. These inspection controls work in all three modes
+and leave the crop percentages unchanged.
+
 If Auto cuts off too much horizontally, switch to Manual and select Keep full width. Adjust the top and bottom
 to taste. Manual starts from the estimated Auto rectangle currently on screen, including when Auto was selected only
 after opening the dialog. If the estimate is still being calculated, it replaces the untouched initial rectangle when

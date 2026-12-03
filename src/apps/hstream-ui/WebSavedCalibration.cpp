@@ -358,10 +358,18 @@ QJsonObject render(
   QJsonObject result{{"preview", text(Relative(request, path))}, {"blend", blend}};
   if (kind == "crop") {
     const auto automatic =
-        rink::EstimatePanoramaCrop(request.game, work / "framed.pto", work / "preview.png", cancelled);
+        readProjectionCropPreview(request.game, work / "framed.pto", work / "preview.png", cancelled);
     require(!absl::IsCancelled(automatic.status()), "Crop preview cancelled");
-    if (automatic.ok())
-      result.insert("auto_crop", values(*automatic));
+    if (automatic.ok()) {
+      result.insert("auto_crop", values(automatic->crop));
+      const auto mask_path = request.root / "view-rink-mask.png";
+      QSaveFile mask(text(mask_path.string()));
+      if (!automatic->rink_mask.isNull() && mask.open(QIODevice::WriteOnly) &&
+          automatic->rink_mask.save(&mask, "PNG") && mask.commit()) {
+        artifacts.append(Artifact(request, mask_path, "image"));
+        result.insert("rink_mask", text(Relative(request, mask_path)));
+      }
+    }
   }
   return result;
 }

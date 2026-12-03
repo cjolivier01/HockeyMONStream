@@ -21,12 +21,27 @@ class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
 
+struct ProjectionCropPreview {
+  std::array<double, 4> crop;
+  QImage rink_mask;
+};
+
+absl::StatusOr<ProjectionCropPreview> readProjectionCropPreview(
+    const std::filesystem::path& game,
+    const std::filesystem::path& project,
+    const std::filesystem::path& preview,
+    const std::function<bool()>& cancelled = {});
+
 // The image is a bounded offline preview. Crop coordinates are fractions of
 // the full projected canvas, independent of widget size and preview resolution.
 class ProjectionCropCanvas : public QWidget {
  public:
   explicit ProjectionCropCanvas(QWidget* parent = nullptr);
   void setImage(const QImage& image);
+  void setRinkMask(const QImage& overlay);
+  void setMaskVisible(bool visible);
+  void zoomBy(double factor, const QPointF& anchor);
+  void fitImage();
   void setPlaceholderMessage(const QString& message);
   void setCrop(const std::array<double, 4>& crop, bool editable, bool keep_full_width);
   const std::array<double, 4>& crop() const {
@@ -36,6 +51,7 @@ class ProjectionCropCanvas : public QWidget {
   std::function<void(const std::array<double, 4>&)> cropChanged;
 
  protected:
+  void wheelEvent(QWheelEvent*) override;
   void paintEvent(QPaintEvent*) override;
   void mousePressEvent(QMouseEvent*) override;
   void mouseMoveEvent(QMouseEvent*) override;
@@ -44,7 +60,14 @@ class ProjectionCropCanvas : public QWidget {
  private:
   QRectF cropRect() const;
   int hitTest(const QPointF& point) const;
+  void centerOn(QPointF point);
   QImage image_;
+  QImage rink_mask_;
+  bool show_mask_{false};
+  double zoom_{1};
+  QPointF center_{0.5, 0.5};
+  Qt::MouseButton pan_button_{Qt::NoButton};
+  QPointF pan_center_;
   QString placeholder_message_{"Preparing crop preview…"};
   std::array<double, 4> crop_{0, 1, 0, 1};
   bool editable_{false};
@@ -117,7 +140,7 @@ class ProjectionCropDialog : public QDialog {
   QByteArray source_revision_;
   QSize preview_size_;
   std::shared_ptr<std::atomic<bool>> crop_preview_cancelled_;
-  std::future<absl::StatusOr<std::array<double, 4>>> crop_preview_;
+  std::future<absl::StatusOr<ProjectionCropPreview>> crop_preview_;
   std::array<double, 4> manual_crop_;
   std::array<double, 4> auto_crop_{0, 1, 0, 1};
   std::array<double, 2> saved_horizontal_{};
@@ -130,6 +153,8 @@ class ProjectionCropDialog : public QDialog {
   ProjectionCropCanvas* canvas_{nullptr};
   QComboBox* mode_{nullptr};
   QCheckBox* keep_width_{nullptr};
+  QCheckBox* show_mask_{nullptr};
+  QWidget* navigation_{nullptr};
   QCheckBox* blend_preview_{nullptr};
   std::array<QDoubleSpinBox*, 4> edges_{};
   QLabel* coverage_{nullptr};
