@@ -16,6 +16,7 @@ namespace hm::program {
 class ProgramRuntimeControl {
  public:
   struct Callbacks {
+    // An archive-only graph may leave pause empty to reject the command without stopping.
     std::function<absl::Status(bool)> pause;
     std::function<absl::StatusOr<size_t>(bool)> mute;
     std::function<void(const std::string&)> emit;

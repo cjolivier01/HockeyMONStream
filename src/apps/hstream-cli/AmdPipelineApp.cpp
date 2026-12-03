@@ -189,6 +189,14 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
 #endif
           args.options));
   auto output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
+#ifdef HSTREAM_STREAMING_PROGRAM
+  Require(
+      launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 || launch.blend.mode != "laplacian",
+      "Streaming Program supports eleven Laplacian blend levels");
+  Require(
+      !launch.configuration.values["telemetry"]["enabled"].as<bool>(),
+      "Streaming Program cannot record telemetry; set telemetry.enabled=false");
+#endif
   const auto start = args.start.value_or(output_config.start_ns);
   const auto limit = args.limit;
   if (args.clip_end)
@@ -230,6 +238,13 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   if (const auto roles = launch.inference["person-roles"])
     preview_boxes.SetRoles(roles["goalie"].as<int>(), roles["referee"].as<int>());
   auto rink_settings = Take(hm::rink_map::ResolveSettings(launch.configuration.values));
+#ifdef HSTREAM_STREAMING_PROGRAM
+  Require(!rink_settings.enabled, "Streaming Program cannot render the encoded rink map");
+  Require(
+      !Take(
+          hm::program::ResolveProgramScoreboardConfig(launch.configuration, output_config.width, output_config.height)),
+      "Streaming Program cannot render a scoreboard");
+#endif
   std::shared_ptr<const hm::stitching::PlaybackRinkMap> output_rink_map;
   if (rink_settings.enabled && encoding) {
     auto prepared = hm::stitching::LoadPlaybackRinkMap(launch.game);
@@ -385,20 +400,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       args.sinks.size() == 1 && archives.size() == 1 && archives.begin()->second.hevc,
       "Streaming Program requires one HEVC Program archive sink");
   Require(audio_config.has_value(), "Streaming Program requires recorded camera audio");
-  Require(
-      !scoreboard_camera_config &&
-          !Take(
-              hm::program::ResolveProgramScoreboardConfig(
-                  launch.configuration, output_config.width, output_config.height)),
-      "Streaming Program cannot render a scoreboard");
-  Require(!rink_settings.enabled, "Streaming Program cannot render the encoded rink map");
-  Require(!args.window && args.preview_windows.empty(), "Streaming Program cannot open preview windows");
-  Require(
-      launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 || launch.blend.mode != "laplacian",
-      "Streaming Program supports eleven Laplacian blend levels");
-  Require(
-      !launch.configuration.values["telemetry"]["enabled"].as<bool>(),
-      "Streaming Program cannot record telemetry; set telemetry.enabled=false");
+  Require(!scoreboard_camera_config, "Streaming Program cannot render a scoreboard camera");
   auto next_check = std::chrono::steady_clock::time_point{};
   const auto interval =
       std::chrono::milliseconds(launch.configuration.values["workflow"]["poll_interval_ms"].as<int64_t>());

@@ -81,7 +81,7 @@ struct Observations {
   std::string generation;
   std::mutex mutex;
   std::condition_variable changed;
-  uint64_t frames = 0, tracks = 0;
+  uint64_t frames = 0, tracks = 0, progress_generation = 0;
   static GstPadProbeReturn OnTracks(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
     auto& self = *static_cast<Observations*>(data);
     auto* batch = gst_buffer_get_nvds_batch_meta(GST_PAD_PROBE_INFO_BUFFER(info));
@@ -304,14 +304,16 @@ StreamingArchiveResult Render(const StreamingArchiveRequest& r) {
   const auto delivered = [&](uint64_t sequence, GstClockTime pts, GstClockTime duration) {
     const auto position = std::min(horizon, origin + pts + duration - r.start);
     g_print("HSTREAM_AMD_FRAME sequence=%" G_GUINT64_FORMAT " time-ns=%" G_GUINT64_FORMAT "\n", sequence, origin + pts);
-    g_print(
-        "HSTREAM_PROGRESS processed_ns=%" G_GUINT64_FORMAT " total_ns=%" G_GUINT64_FORMAT
-        " remaining_ns=%" G_GUINT64_FORMAT " stage=0 instance=aggregate instances=1 generation=0\n",
-        position,
-        horizon,
-        horizon - position);
     {
       std::lock_guard lock(observed.mutex);
+      g_print(
+          "HSTREAM_PROGRESS processed_ns=%" G_GUINT64_FORMAT " total_ns=%" G_GUINT64_FORMAT
+          " remaining_ns=%" G_GUINT64_FORMAT " stage=0 instance=aggregate instances=1 generation=%" G_GUINT64_FORMAT
+          "\n",
+          position,
+          horizon,
+          horizon - position,
+          observed.progress_generation);
       observed.frames = sequence + 1;
     }
     observed.changed.notify_all();
@@ -372,22 +374,57 @@ StreamingArchiveResult Render(const StreamingArchiveRequest& r) {
       gst_element_set_state(graph.get(), GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE
           ? absl::InternalError("Program graph failed to enter PLAYING")
           : absl::OkStatus());
-  auto unavailable = [](auto&&...) {
-    return absl::UnimplementedError("Live preview, seeking and pause are unavailable in streaming archive mode");
-  };
   auto control = Take(
       ProgramRuntimeControl::Create(
           STDIN_FILENO,
           amd.maximum_runtime_command_bytes,
           amd.cancellation_poll_ns,
-          {unavailable,
+          {nullptr,
            [](bool) -> absl::StatusOr<size_t> { return size_t{0}; },
            [](const auto& line) { g_print("%s", line.c_str()); },
            [&] { return r.abort() || r.drain(); },
-           unavailable,
-           unavailable,
-           unavailable,
-           unavailable,
+           [&](uint64_t generation) {
+             std::lock_guard lock(observed.mutex);
+             if (generation < observed.progress_generation) {
+               g_print(
+                   "HSTREAM_PROGRESS status=stale-reset generation=%" G_GUINT64_FORMAT
+                   " active_generation=%" G_GUINT64_FORMAT " stage=0 instance=aggregate instances=1\n",
+                   generation,
+                   observed.progress_generation);
+             } else {
+               observed.progress_generation = generation;
+               g_print(
+                   "HSTREAM_PROGRESS status=reset generation=%" G_GUINT64_FORMAT
+                   " stage=0 instance=aggregate instances=1\n",
+                   generation);
+             }
+             return absl::OkStatus();
+           },
+           [](int64_t, bool, uint64_t generation) {
+             g_print(
+                 "HSTREAM_SEEK status=failed generation=%" G_GUINT64_FORMAT " reason=local-render-required\n",
+                 generation);
+             return absl::OkStatus();
+           },
+           [](const std::string& channel, uint64_t generation) {
+             g_print(
+                 "HSTREAM_PREVIEW channel=%s status=unavailable generation=%" G_GUINT64_FORMAT
+                 " message=Archive has no preview\n",
+                 channel.c_str(),
+                 generation);
+             return absl::OkStatus();
+           },
+           [](const pipeline_internal::PreviewOverlayCommand& command) {
+             const auto& s = command.selection;
+             g_print(
+                 "HSTREAM_PREVIEW_OVERLAYS status=failed generation=%" G_GUINT64_FORMAT
+                 " players=%u play=%u rink=%u reason=preview-unavailable\n",
+                 command.generation,
+                 unsigned(s.players),
+                 unsigned(s.play),
+                 unsigned(s.rink));
+             return absl::OkStatus();
+           },
            r.stop}));
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
   uint64_t submitted = 0;

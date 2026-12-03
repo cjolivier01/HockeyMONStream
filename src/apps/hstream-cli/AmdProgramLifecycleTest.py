@@ -64,11 +64,13 @@ def run_case(cli, game, start, directory, case, streaming=False):
                      "--options=pipeline.sink7.output-file=" + str(archives["program-mobile"][0])])
     if streaming:
         args.append("--options=telemetry.enabled=false")
-        if not clip and case != "limit_one":
+        if case == "archive_controls":
+            args.append("-t=.6")
+        elif not clip and case != "limit_one":
             args.append("-t=20")
     if clip:
         # Start is the synchronized source time, including when supplied by the game.
-        endpoint = Decimal(start) + (Decimal("0.251") if case == "clip_boundary" else 86400)
+        endpoint = Decimal(start) + (Decimal("0.251") if case in ("clip_boundary", "clip_drain_abort") else 86400)
         args.append("--clip-end-time=" + str(endpoint))
         if case == "clip_boundary":
             args.remove("--start-time=" + start)
@@ -133,9 +135,16 @@ def run_case(cli, game, start, directory, case, streaming=False):
                 frames += 1
                 if clip:
                     frame_times.append(int(next(word[8:] for word in line.split() if word.startswith("time-ns="))))
-                if not acted and frames >= (1 if case == "quit_one" else 20):
+                if case == "clip_drain_abort" and not acted and frame_times[-1] >= int(endpoint * 10**9):
                     acted = True
-                    if case == "quit_one":
+                    process.terminate()
+                if not acted and frames >= (1 if case in ("quit_one", "archive_controls") else 20):
+                    acted = True
+                    if case == "archive_controls":
+                        for command in ["@seek 0 1", "@reset-progress-rate 2", "@set-preview-active program 3",
+                                        "@set-preview-overlays 4 1 0 0", "@process-pause 5"]:
+                            send(command)
+                    elif case == "quit_one":
                         send("@quit")
                     elif case in ("desktop_quit", "clip_interrupted"):
                         send("q")
@@ -168,7 +177,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
                     os.kill(process.pid, signal.SIGCONT)
                     process.send_signal(signal.SIGINT)
         code = process.wait(timeout=5)
-        expected = {"sigterm": 143, "abort_then_stop": 143, "paused_eof": 1, "queued_quit": 130, "clip_queued_quit": 130}.get(case, 0)
+        expected = {"clip_drain_abort": 143, "sigterm": 143, "abort_then_stop": 143, "paused_eof": 1, "queued_quit": 130, "clip_queued_quit": 130}.get(case, 0)
         if review:
             expected = 130 if case == "review_sigint" else 143
         assert code == expected, (case, code, expected)
@@ -189,6 +198,12 @@ def run_case(cli, game, start, directory, case, streaming=False):
                 assert len(frame_times) >= 2 and frame_times[-2] < boundary_ns <= frame_times[-1], frame_times
         published = code == 0 and not seek
         assert path.exists() == published, (case, "publication")
+        if case == "archive_controls":
+            for ack in ["HSTREAM_SEEK status=failed generation=1 reason=local-render-required",
+                        "HSTREAM_PROGRESS status=reset generation=2", "HSTREAM_PREVIEW channel=program status=unavailable generation=3",
+                        "HSTREAM_PREVIEW_OVERLAYS status=failed generation=4", "HSTREAM_PROCESS_PAUSE status=failed generation=5"]:
+                assert any(ack in line for line in log), (case, ack)
+            assert any(line.startswith("HSTREAM_PROGRESS processed_ns=") and "generation=2" in line for line in log)
         if streaming:
             game_root = Path(env.get("HM_GAME_DIR", str(Path.home() / "Videos")))
             assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists()
@@ -246,7 +261,7 @@ if __name__ == "__main__":
         streaming = "--streaming" in sys.argv[2:]
         requested = [arg for arg in sys.argv[2:] if arg != "--streaming"]
         if streaming and not requested:
-            requested = ["limit_one", "clip_boundary", "clip_interrupted", "sigterm", "clip_queued_quit"]
+            requested = ["limit_one", "clip_boundary", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
