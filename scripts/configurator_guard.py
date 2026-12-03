@@ -37,6 +37,8 @@ def snapshot(root):
 def restore(source, destination):
     # Keep identical files in place. The calibration token records inode and time
     # for unchanged artifacts, which the native configurator then checks.
+    if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
+        destination.unlink()
     destination.mkdir(exist_ok=True)
     subprocess.run(["rsync", "-a", "--checksum", "--delete", f"{source}/", f"{destination}/"], check=True)
 
@@ -61,6 +63,8 @@ def capture(work, report, executable, configs, state, chapters, profile, rejecte
     shutil.copyfile(runfiles / "kstream/src/libs/nvdsinfer_custom_impl_Yolo" / library, parser)
     for name in ("config_infer_yolov8_hockey.yaml", "config_infer_yolov8_hockey_fp16.yaml"):
         config = work / "configs" / name
+        if config.is_symlink():
+            raise ValueError(f"Expected a regular inference config at {config}")
         value = config.read_bytes()
         field = f"  custom-lib-path: {library}\n".encode()
         if value.count(field) != 1:
@@ -134,6 +138,8 @@ def main():
         parser.error("--candidate and --candidate-config must be supplied together")
     if any(path.is_symlink() for path in args.state.rglob("*")):
         parser.error("the private state fixture must contain only ordinary files and directories")
+    if list((args.state / "hstream-runtime").glob("play_tracker_config-*.yaml")):
+        parser.error("the private state fixture already contains generated tracker configurations")
     args.report.mkdir(mode=0o700, parents=True, exist_ok=False)
     runs = [("base", args.base, args.base_config), ("base-repeat", args.base, args.base_config)]
     if args.candidate:
