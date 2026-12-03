@@ -3,8 +3,9 @@
 On December 3, 2026 the saved stereo fixture exercised VA decode, mux,
 stitching, saved rink filtering, tracking, camera framing and the Program
 crop on AMD. The fitted archive passed with 8-bit output and with native
-BGR10A2 converted to HEVC Main 10. The complete Program run with the live
-detector on the 8 GiB GPU still needs qualification. On the isolated
+BGR10A2 converted to HEVC Main 10. A separate development run drove the real detector through
+4K encoding and telemetry on the 8 GiB GPU. It exposed a difference in
+the direct AMD camera configuration. On the isolated
 32-frame detector corpus, strict FP32 met the numerical gate on both AMD
 devices. The shipping FP16 mode missed it. Sections 1–10 describe the
 required behaviour. The suite and milestone notes identify which cases

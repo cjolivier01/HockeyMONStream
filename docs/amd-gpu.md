@@ -8,14 +8,15 @@ MIGraphX batch for the two crops. An AMD desktop can submit a batch Program
 job to an eligible NVIDIA worker. AMD compute-side Program jobs and the
 hardware WebRTC archive branch still need qualification.
 
-The shared graph runs mixed-camera input through stitching, rink filtering,
-tracking, camera policy and the Program crop. It exercises flushing seeks
-and the fitted, watermarked VA archive branch. The opt-in primary detector
-matched the NVIDIA input tensors on all 32 pinned frames. Its native MIGraphX
-FP16 box comparison missed the 99% gate on both AMD GPUs. With explicit FP32
-and an RTX 5090 reference built with TF32 disabled, both AMD GPUs passed in
-full-frame and tiled modes. The application still needs to connect these
-elements. The shipped AMD CLI uses its separate Program runner.
+The saved-game graph fixture connects mixed-camera decode and stitching,
+saved rink filtering, tracking, camera policy and crop. It checks flushing
+seeks and a fitted, watermarked archive, including HEVC Main 10. The opt-in
+primary detector reproduced NVIDIA's inputs on all 32 pinned frames.
+Native MIGraphX FP16 missed the 99% box gate on both AMD GPUs. With explicit
+FP32 and TF32 disabled on the NVIDIA reference, both AMD GPUs passed.
+Three development runs of the complete 4K graph on the RX 9060 XT measured
+a median 21.203 fps after aligning the camera rotation setting. The shipped
+CLI still uses its own Program loop.
 [Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)
