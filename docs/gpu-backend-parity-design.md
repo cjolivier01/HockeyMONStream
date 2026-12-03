@@ -16,7 +16,7 @@ the uncropped 10-bit panorama. The shared graph's CLI cutover is still open.
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The application still needs to supply the shared graph's structural configuration. |
 | 6 — Program elements | The saved stereo fixture connects `hmfieldmask`, `hmtracker`, `vpplaytracker` and `playcropper` using injected detections. The real detector, camera telemetry recording and replay, scoreboard inputs and overlay pixels have dedicated tests. | The shipped FP16 model misses the 99% gate in both inference modes. The 4K hardware experiment below exposed a camera configuration difference. Its production correction and end-to-end regression are in progress. |
-| 7, 8 — outputs and CLI cutover | A fitted HEVC branch preserves the full panorama on a sibling branch. GPU watermark and recorded-audio handoff have hardware coverage. | CLI routing, archive publication, package and installed-run checks, and performance qualification through the installed streaming CLI on the 8 GiB card. Milestone 7 is proceeding with the existing first-party AMD application (route 2). |
+| 7, 8 — outputs and CLI cutover | A fitted HEVC branch preserves the full panorama on a sibling branch. GPU watermark and recorded-audio handoff have hardware coverage. Both CLIs report the absolute clip-end boundary. | Exact archive lengths for timed clips, CLI routing, archive publication, package and installed-run checks, and performance qualification through the installed streaming CLI on the 8 GiB card. Milestone 7 is proceeding with the existing first-party AMD application (route 2). |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Automatic calibration, streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
@@ -73,6 +73,12 @@ AAC packets. A separate Jetson camera test covered repeated scoreboard
 seeks into the first, middle and final GOPs.
 [https://github.com/cjolivier01/HockeyMONStream/pull/544](https://github.com/cjolivier01/HockeyMONStream/pull/544) ·
 [https://github.com/cjolivier01/HockeyMONStream/pull/541](https://github.com/cjolivier01/HockeyMONStream/pull/541)
+
+For the same absolute clip-end request, AMD published 16 frames and the
+NVIDIA encoder drained 27 video packets. Both reported `end-boundary`.
+The RTX 4090 reference measured 57.097 fps before the AMD clip change and
+57.100 fps after, with 8,316 MiB peak above idle on both revisions.
+[https://github.com/cjolivier01/HockeyMONStream/pull/546](https://github.com/cjolivier01/HockeyMONStream/pull/546)
 
 The corrected resize produces byte-identical AMD and NVIDIA inputs on all 32
 pinned frames in full-frame and two-tile mode. Using the frozen NVIDIA engine's
