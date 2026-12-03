@@ -84,6 +84,7 @@ test_suite(
         "//src/gst-plugins/gst-videoprep:videoprep_element_test",
         "//src/gst-plugins/gst-videoprep/algorithm-base:cropper_prep_test",
         "//src/gst-plugins/gst-videoprep/algorithm-base:custom_library_factory_test",
+        "//src/gst-plugins/gst-videoprep/algorithm-base:independent_output_test",
         "//src/gst-plugins/gst-videoprep/algorithm-base:runtime_output_failure_test",
         "//src/gst-plugins/gst-videoprep/stitcher:high_bit_stitch_kernel_test",
         "//src/gst-plugins/gst-videoprep/playcropper:play_cropper_kernel_test",
