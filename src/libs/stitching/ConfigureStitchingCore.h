@@ -333,6 +333,15 @@ absl::StatusOr<cv::Mat> load_field_mask_for_loaded_generation(
     const std::string& loaded_hugin_generation,
     const std::string& expected_invalidation_id = {});
 
+// Validates the frame's publication authorization while the same artifact
+// and config locks protect the mask read. Empty authorization denotes ordinary playback.
+absl::StatusOr<cv::Mat> load_authorized_field_mask_for_loaded_generation(
+    const std::string& game_dir,
+    const std::string& expected_output_generation,
+    const std::string& loaded_hugin_generation,
+    const std::string& expected_invalidation_id,
+    const std::string& expected_output_authorization_id);
+
 absl::Status review_saved_field_mask(
     const std::string& game_dir,
     const std::string& expected_owner,

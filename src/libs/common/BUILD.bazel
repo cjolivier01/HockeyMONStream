@@ -240,6 +240,19 @@ cc_library(
     ]),
 )
 
+# On NVIDIA PlotContext remains in :utils. The AMD object reads and writes
+# the same display metadata using the pinned batch library.
+cc_library(
+    name = "plot_context_hip",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    srcs = ["PlotContext.cpp"],
+    hdrs = ["PlotContext.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = ["//src/libs/dsbase:deepstream", "@gstreamer", "@hm//hockeymon/csrc/play_tracker"],
+)
+
 # The native utility library already owns RenderSet on NVIDIA.
 alias(
     name = "render_set",

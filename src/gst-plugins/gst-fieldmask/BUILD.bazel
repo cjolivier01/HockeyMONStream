@@ -1,13 +1,11 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@gst_plugin_dev//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
-load("//bazel:backend.bzl", "NVIDIA_ONLY")
+load("//bazel:backend.bzl", "AMD_ONLY", "NVIDIA_ONLY")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-fieldmask"
 
 cc_library(
     name = "dsfieldmask_lib",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "dsfieldmask_lib.cpp",
     ],
@@ -16,15 +14,26 @@ cc_library(
     ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = cuda_dependencies("dsfieldmask_lib", [
-        ":fieldmask_payload",
-        "//src/libs/detection:rink_detection_mask",
-        "//src/libs/common:utils",
-        "//src/libs/stitching",
-        "@com_google_absl//absl/status:statusor",
-        "@deepstream//:deepstream_lib",
-        "@opencv_linux//:opencv",
-    ]),
+    deps = select({
+        "//:use_hip": [
+            ":fieldmask_payload",
+            "//src/libs/detection:rink_detection_mask",
+            "//src/libs/common:plot_context_hip",
+            "//src/libs/common:status",
+            "//src/libs/stitching",
+            "//src/libs/dsbase:deepstream",
+            "@opencv_linux//:opencv",
+        ],
+        "//conditions:default": cuda_dependencies("dsfieldmask_lib", [
+            ":fieldmask_payload",
+            "//src/libs/detection:rink_detection_mask",
+            "//src/libs/common:utils",
+            "//src/libs/stitching",
+            "@com_google_absl//absl/status:statusor",
+            "@deepstream//:deepstream_lib",
+            "@opencv_linux//:opencv",
+        ]),
+    }),
 )
 
 gst_cc_plugin(
@@ -85,8 +94,6 @@ cc_test(
 
 cc_test(
     name = "dsfieldmask_noop_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "DsFieldMaskNoopTest.cpp",
     ],
@@ -97,15 +104,14 @@ cc_test(
     ],
     linkopts = [
     ],
-    deps = cuda_dependencies("dsfieldmask_noop_test", [
-        ":dsfieldmask_lib",
-    ], testonly = True),
+    deps = select({
+        "//:use_hip": [":dsfieldmask_lib"],
+        "//conditions:default": cuda_dependencies("dsfieldmask_noop_test", [":dsfieldmask_lib"], testonly = True),
+    }),
 )
 
 cc_test(
     name = "dsfieldmask_load_existing_mask_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "DsFieldMaskLoadExistingMaskTest.cpp",
     ],
@@ -116,8 +122,26 @@ cc_test(
     ],
     linkopts = [
     ],
-    deps = cuda_dependencies("dsfieldmask_load_existing_mask_test", [
+    deps = select({
+        "//:use_hip": [":dsfieldmask_lib", "//src/libs/stitching"],
+        "//conditions:default": cuda_dependencies("dsfieldmask_load_existing_mask_test", [":dsfieldmask_lib", "//src/libs/stitching"], testonly = True),
+    }),
+)
+
+
+cc_library(
+    name = "saved_field_mask",
+    tags = ["amd-only"],
+    srcs = ["SavedFieldMask.cpp"],
+    hdrs = ["SavedFieldMask.h"],
+    include_prefix = INCLUDE_PREFIX,
+    target_compatible_with = AMD_ONLY,
+    visibility = ["//visibility:public"],
+    deps = [
         ":dsfieldmask_lib",
-        "//src/libs/stitching",
-    ], testonly = True),
+        "//src/libs/common:game_storage",
+        "//src/libs/dsbase:deepstream",
+        "@com_google_absl//absl/status:statusor",
+        "@gstreamer",
+    ],
 )

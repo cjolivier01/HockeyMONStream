@@ -4558,6 +4558,11 @@ absl::StatusOr<FieldMaskPng> read_field_mask_png(
   };
 }
 
+absl::Status validate_live_output_publication_authority(
+    const YAML::Node& config,
+    const std::string& expected_output_generation,
+    const std::string& expected_output_authorization_id);
+
 absl::Status visit_current_field_mask_impl(
     const std::string& game_dir,
     const std::string& expected_output_generation,
@@ -4569,7 +4574,8 @@ absl::Status visit_current_field_mask_impl(
     const FieldMaskConsumer& consumer,
     bool nonblocking = false,
     bool require_review = false,
-    YAML::Node* validated_rink = nullptr) {
+    YAML::Node* validated_rink = nullptr,
+    const std::optional<std::string>& output_authorization = std::nullopt) {
   if (game_dir.empty()) {
     return absl::InvalidArgumentError("A game directory is required to load the field mask");
   }
@@ -4632,6 +4638,9 @@ absl::Status visit_current_field_mask_impl(
   if (!config.ok())
     return config.status();
   HM_RETURN_IF_ERROR(validate_stitching_generation_owner(*config, expected_invalidation_id));
+  if (output_authorization.has_value()) {
+    HM_RETURN_IF_ERROR(validate_live_output_publication_authority(*config, expected_output_generation, *output_authorization));
+  }
   std::string current_output_generation;
   std::optional<std::string> compatible_legacy_generation;
   std::optional<CanvasSize> expected_canvas_size;
@@ -4744,7 +4753,8 @@ absl::StatusOr<cv::Mat> load_field_mask_impl(
     const std::optional<size_t>& max_output_width,
     const std::optional<double>& post_stitch_rotate_degrees = std::nullopt,
     const std::optional<ValidatedStitchingArtifacts>& previously_validated = std::nullopt,
-    const std::optional<std::string>& loaded_hugin_generation = std::nullopt) {
+    const std::optional<std::string>& loaded_hugin_generation = std::nullopt,
+    const std::optional<std::string>& output_authorization = std::nullopt) {
   cv::Mat mask;
   const absl::Status visit_status = visit_current_field_mask_impl(
       game_dir,
@@ -4789,7 +4799,9 @@ absl::StatusOr<cv::Mat> load_field_mask_impl(
         return absl::OkStatus();
       },
       false,
-      true);
+      true,
+      nullptr,
+      output_authorization);
   if (!visit_status.ok())
     return visit_status;
   return mask;
@@ -4853,6 +4865,17 @@ absl::StatusOr<cv::Mat> load_field_mask_for_loaded_generation(
       std::nullopt,
       std::nullopt,
       loaded_hugin_generation);
+}
+
+absl::StatusOr<cv::Mat> load_authorized_field_mask_for_loaded_generation(
+    const std::string& game_dir,
+    const std::string& expected_output_generation,
+    const std::string& loaded_hugin_generation,
+    const std::string& expected_invalidation_id,
+    const std::string& expected_output_authorization_id) {
+  return load_field_mask_impl(
+      game_dir, expected_output_generation, expected_invalidation_id, std::nullopt, std::nullopt, std::nullopt,
+      loaded_hugin_generation, expected_output_authorization_id);
 }
 
 bool is_field_mask_configured(
