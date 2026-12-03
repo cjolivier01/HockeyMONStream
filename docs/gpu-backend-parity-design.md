@@ -67,10 +67,12 @@ changes produced 3840×2160 HEVC Main and 48 kHz stereo AAC-LC.
 [https://github.com/cjolivier01/HockeyMONStream/pull/539](https://github.com/cjolivier01/HockeyMONStream/pull/539)
 
 The independent-output change measured 57.117 fps at 8,316 MiB on the same
-RTX 4090. With the integrated Program cropper the median was 57.114 fps
-at 8,242 MiB. The forced low-memory cropper run produced 186 HEVC and 145
-AAC packets. A separate Jetson camera test covered repeated scoreboard
-seeks into the first, middle and final GOPs.
+RTX 4090. On the final cropper comparison the base and candidate delivered
+57.080 and 57.067 fps (−0.023%). Their median peaks above idle were 8,242
+and 8,316 MiB (+0.90%). The forced low-memory run produced 187 packets of
+3840×2160 HEVC Main and 146 of 48 kHz stereo AAC-LC. A separate Jetson
+camera test covered repeated scoreboard seeks into the first, middle and
+final GOPs.
 [https://github.com/cjolivier01/HockeyMONStream/pull/544](https://github.com/cjolivier01/HockeyMONStream/pull/544) ·
 [https://github.com/cjolivier01/HockeyMONStream/pull/541](https://github.com/cjolivier01/HockeyMONStream/pull/541)
 
