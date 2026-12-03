@@ -96,7 +96,9 @@ struct VaProgramBridge::Impl {
     const auto expected = GST_VIDEO_INFO_FORMAT(&input_info);
     if ((expected == GST_VIDEO_FORMAT_RGBA && format != NVBUF_COLOR_FORMAT_RGBA) ||
         (expected == GST_VIDEO_FORMAT_RGB10A2_LE && format != NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709 &&
-         format != NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_2020))
+         format != NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_2020) ||
+        (expected == GST_VIDEO_FORMAT_BGR10A2_LE && format != NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709 &&
+         format != NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_2020))
       return absl::InvalidArgumentError("Program surface format differs from its caps");
     if (panorama && (input_info.width != panorama->first || input_info.height != panorama->second))
       return absl::InvalidArgumentError("Stitched archive dimensions must match the uncropped panorama");
@@ -194,7 +196,8 @@ struct VaProgramBridge::Impl {
     if (!gst_caps_features_contains(gst_caps_get_features(caps, 0), "memory:NVMM") ||
         !gst_video_info_from_caps(&updated, caps) || updated.interlace_mode != GST_VIDEO_INTERLACE_MODE_PROGRESSIVE ||
         (GST_VIDEO_INFO_FORMAT(&updated) != GST_VIDEO_FORMAT_RGBA &&
-         GST_VIDEO_INFO_FORMAT(&updated) != GST_VIDEO_FORMAT_RGB10A2_LE) ||
+         GST_VIDEO_INFO_FORMAT(&updated) != GST_VIDEO_FORMAT_RGB10A2_LE &&
+         GST_VIDEO_INFO_FORMAT(&updated) != GST_VIDEO_FORMAT_BGR10A2_LE) ||
         int64_t(updated.fps_n) * config.video.fps_d != int64_t(config.video.fps_n) * updated.fps_d)
       return absl::InvalidArgumentError("Program branch needs progressive packed RGB at the pair clock rate");
     caps_color = value ? std::optional<GstVideoColorimetry>(color) : std::nullopt;

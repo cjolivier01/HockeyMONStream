@@ -31,8 +31,12 @@ inline absl::StatusOr<PackedRgb> DescribePackedHipSurface(const NvBufSurface& su
     case NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_2020:
       format = PixelFormat::kRgb10A2;
       break;
+    case NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709:
+    case NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_2020:
+      format = PixelFormat::kBgr10A2;
+      break;
     default:
-      return absl::InvalidArgumentError("Packed surface must be RGBA or packed RGB10A2");
+      return absl::InvalidArgumentError("Packed surface must be RGBA, RGB10A2 or BGR10A2");
   }
   return PackedRgb{entry.dataPtr, entry.pitch, static_cast<int>(entry.width), static_cast<int>(entry.height), format};
 }

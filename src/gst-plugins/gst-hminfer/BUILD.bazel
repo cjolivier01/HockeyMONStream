@@ -5,6 +5,7 @@ cc_library(
     srcs = ["PanoramaInfer.cpp"],
     hdrs = ["PanoramaInfer.h"],
     include_prefix = "hstream/src/gst-plugins/gst-hminfer",
+    tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     visibility = ["//visibility:public"],
     deps = [

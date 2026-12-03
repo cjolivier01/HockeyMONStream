@@ -29,7 +29,7 @@ notice /* Changed by HockeyMONStream from the file NVIDIA published: third_party
 patch 2517773fd5ae354d0a6a6686ff31f15b4e636bdfd7986f56b1661796820e755a  src/apps/apps-common/nvstreammux_lossless.patch  src/utils/nvstreammux
 patch a6dc638c5593f4ca71f64cae573f739541c97d291a6bda126b0c42b81b892c7f  src/apps/apps-common/nvstreammux_p010_caps.patch  src/gst-plugins/gst-nvmultistream2/gstnvstreammux.cpp
 patch 949ebb4ed9e9a48e3474334b5f48f15e01f97376f98ab9dacb00a180e8a9f41c  src/apps/apps-common/nvstreammux_lossless_state.patch  src/gst-plugins/gst-nvmultistream2/gstnvstreammux.cpp
-patch 61c7e1a3efd4de3f62f75ce7526fc3ecdff948bf688146126385bad72c6936ae  src/apps/apps-common/nvstreamdemux_p010_caps.patch  src/gst-plugins/gst-nvmultistream2/gstnvstreamdemux.cpp
+patch 40b4b9c90451943d8aaaedd5b3275e35cfd08421df09937a7923228fb65b1301  src/apps/apps-common/nvstreamdemux_p010_caps.patch  src/gst-plugins/gst-nvmultistream2/gstnvstreamdemux.cpp
 patch 7f0b69430b1c18f4061e79e91bf71291f07d282b5722414eb5dad7b0ced2a857  third_party/deepstream/patches/nvstreammux_no_cuda_includes.patch  src/gst-plugins/gst-nvmultistream2
 
 3815a0bfc183a97a6cc7115fedcdee98178916c675c5e678c0b72fb142682048  LICENSE

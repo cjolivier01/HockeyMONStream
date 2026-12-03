@@ -184,7 +184,7 @@ void program_handoff_sink_class_init(ProgramHandoffSinkClass* klass) {
       "sink",
       GST_PAD_SINK,
       GST_PAD_ALWAYS,
-      GST_STATIC_CAPS("video/x-raw(memory:NVMM),format=(string){RGBA,RGB10A2_LE}"));
+      GST_STATIC_CAPS("video/x-raw(memory:NVMM),format=(string){RGBA,RGB10A2_LE,BGR10A2_LE}"));
   gst_element_class_add_static_pad_template(element, &pad);
   element->change_state = ChangeState;
   auto* base = GST_BASE_SINK_CLASS(klass);
