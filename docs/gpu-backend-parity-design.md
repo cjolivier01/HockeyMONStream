@@ -303,7 +303,7 @@ today: all 144 C, C++ and CUDA files under `sources/apps`, and every sample
 plugin. Whether the files here may be relabelled or rebuilt on that basis is
 the owner's decision, not this document's.
 
-Until the owner decides, the plan is the conservative one:
+The current AMD build follows these source-permission rules.
 
 - The AMD build uses no tagged file and takes no code out of one.
 - An untagged file the report lists is audited before the AMD build compiles
@@ -323,12 +323,13 @@ Until the owner decides, the plan is the conservative one:
   graph makes `vpplaytracker`, not that element. One macro and three
   functions of `pipeline_utils.cpp` are replaced. What the tagged files show
   points to 7.1 as their baseline, which was read; nothing older was, and
-  how each file was imported is not established. The audit records the remaining application-layer decision.
+  how each file was imported is not established.
 - The same rule applies whenever a later milestone admits a file to the AMD
   build, not only to the first set.
 
-The outstanding decision determines how much of the application is shared; see [Decision 4](#4-the-application-layer-one-application-or-two)
-and [Open questions](#open-questions-for-the-owner).
+Keeping separate launchers lets milestone 7 proceed under these permissions.
+Sharing the NVIDIA application would require a separate decision.
+[Application routes](#4-the-application-layer-one-application-or-two) · [Source permissions](#open-questions-for-the-owner)
 
 ## Where we are
 
@@ -1279,13 +1280,12 @@ the optimised build on both hosts, which is how the Jetson's package is built
 too. An unoptimised kernel carries line information, and with it the path its
 source had in Bazel's sandbox, which is numbered anew for every action.
 
-"AMD end-to-end" is the legacy CLI's `amd_program_lifecycle_test` until
-cutover, on every PR. From milestone 5 the streaming graph adds a test of its
-own that grows with it: stitch to a fake sink at 5, the Program path at 6,
-archives and audio at 7, and at 8 the lifecycle test itself, run against the
-streaming CLI through a runner option both test harnesses gain. Today the
-lifecycle target hardwires `:hstream-cli`, and the desktop's AMD cases select
-the matching development runtime.
+Until cutover, `amd_program_lifecycle_test` continues to exercise the
+default ROCm CLI. The opt-in `streaming_program_archive_test` runs the same
+Python harness with `--streaming` against `hstream-cli-streaming` for the
+finite archive cases. The graph fixture covers additional branches. Full
+desktop and runtime-control coverage through the streaming CLI remains a
+milestone 8 requirement.
 
 ## Feature ownership
 
@@ -1293,10 +1293,9 @@ the matching development runtime.
 CLI already does it, and cutover must keep it. "Refused" means startup rejects
 it by name today.
 
-At 5 and 6 there is no application yet. A row with M of 5 or 6 means the
-streaming graph does it there, in the harness, with a test. The application
-accepts it at 7, and a user gets it at cutover, when the streaming CLI becomes
-the ROCm CLI. The cutover gate at 8 covers every row with M of 8 or less, not
+Milestones 5 and 6 exercise the streaming elements in the graph fixture.
+Milestone 7 exposes the first subset through the opt-in archive CLI. The
+default ROCm CLI switches to the shared graph at cutover. The cutover gate at 8 covers every row with M of 8 or less, not
 only the "Have" rows. A row marked with a dagger depends on how long a track
 survives, which differs between NativeTracker and NvDCF; see
 [Risks](#risks-and-known-limits).
@@ -1320,14 +1319,14 @@ survives, which differs between NativeTracker and NvDCF; see
 | Program crop, tone, scoreboard camera | Have | 6 |
 | Saved scoreboard overlay with bilinear filtering | Have | 6 |
 | Scoreboard overlay with other filtering or sharpening | Refused | 6 |
-| Watermark on Program and on the stitched archive | Stitched VA bridge draws it at encoder resolution. Program awaits the shared cropper. The limited CLI still lacks both routes | 6 and 7 |
+| Watermark on Program and on the stitched archive | The opt-in archive CLI draws the Program watermark in the shared cropper. In the graph fixture, the VA bridge draws the stitched watermark at encoder resolution. Both routes remain outside the default CLI | 6 and 7 |
 | Watermark on the stitched preview | Missing | 8, with the preview sink that draws it |
 | Program and 4K Main10 HEVC; mobile 8-bit H.264 in MP4; managed publication | Have | 7 |
-| Other codecs, containers and profiles | Refused | 7, for what `VaProgramSink` can be taught. It has three kinds today: discard, HEVC in MP4, and preview |
+| Other codecs, containers and profiles | Refused | 7 for additional formats. `VaProgramSink` supports discard, preview, HEVC in MP4 and H.264 in MP4 |
 | Interpolation `algo1`, `algo3`, `algo4` in the archive branches | Kernel and direct-to-VA conversion available. The existing CLI renders at archive resolution | 7 |
 | Audio: one source-linked track from one camera, with source start offsets | Have | 7 |
 | Audio: independent file or ALSA input, routing | Refused | 7 |
-| Stitched archive | Missing | 7 |
+| Stitched archive | The graph fixture encodes the uncropped panorama. Both AMD CLIs still lack a stitched archive sink. | 7 |
 | Running without rendering | Have | 7 |
 | Running with a mandatory stage off | Refused | 7 |
 | Encoded rink map overlay | Have | 7 |
@@ -1567,8 +1566,8 @@ refusal is removed, and the shared application code is what runs it.
 - **Appearance, precision and application ownership.** The redistributable
   DINOv2-S/14 candidate has standalone hockey retrieval results. Streaming
   appearance tracking and team affiliation still need qualification. BF16
-  and INT8 require MIGraphX validation. The application-source licensing
-  decision determines the route for milestone 7.
+  and INT8 require MIGraphX validation. Milestone 7 uses the separate AMD
+  launcher under the existing source permissions.
 - **MIGraphX and Mesa.** On ROCm 6.4.1 the GPU module's LLVM collides with
   Mesa's; the private core fixes it and milestone 1 selects it. MIGraphX 2.19
   built without MLIR exports no LLVM symbols and passes the interop tests
