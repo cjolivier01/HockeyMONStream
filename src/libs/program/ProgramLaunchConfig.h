@@ -33,5 +33,6 @@ struct ProgramLaunchConfig {
 absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     const std::string& game_id,
     const std::filesystem::path& application_file,
-    const std::vector<std::string>& option_groups);
+    const std::vector<std::string>& option_groups,
+    const std::filesystem::path& settings_overlay = {});
 } // namespace hm::program

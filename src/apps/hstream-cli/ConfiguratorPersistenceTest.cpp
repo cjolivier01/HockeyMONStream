@@ -1580,7 +1580,9 @@ int main() {
 
   const auto mapped_blend_case = [&](const char* game_yaml,
                                      const std::vector<std::pair<std::string, std::string>>& cli,
-                                     const char* name) -> absl::StatusOr<YAML::Node> {
+                                     const char* name,
+                                     const fs::path& application = {},
+                                     const char* overlay = nullptr) -> absl::StatusOr<YAML::Node> {
     const std::string game = std::string("blend-layers-") + name;
     fs::create_directories(games / game);
     fs::create_directories(games / game / "_hockeymon");
@@ -1589,8 +1591,15 @@ int main() {
     auto status = app.configure();
     if (!status.ok())
       return status;
-    if (!app.underlay_config("pipeline", mapping_structure_path.string()))
+    if (!app.underlay_config("pipeline", (application.empty() ? mapping_structure_path : application).string()))
       return absl::InternalError("Blend fixture did not load");
+    if (overlay) {
+      const auto path = games / game / "run-settings.yaml";
+      std::ofstream(path) << overlay;
+      status = app.apply_settings_overlay(path);
+      if (!status.ok())
+        return status;
+    }
     for (const auto& [key, value] : cli) {
       status = app.apply_config_item(key, value);
       if (!status.ok())
@@ -1633,6 +1642,16 @@ int main() {
                "pipeline: {hmstitcher: {private-properties: {blend-feather-fraction: .nan}}}", {}, "nan-private")
                .ok(),
       "Unsupported private blend modes and non-finite widths must fail configuration");
+  const auto reset_structural_blend = mapped_blend_case(
+      "{}",
+      {},
+      "reset-structural",
+      structural_custom_path,
+      "pipeline: {hmstitcher: {blend-mode: null, blend-feather-fraction: null}}");
+  ok &= expect(
+      reset_structural_blend.ok() && (*reset_structural_blend)["blend-mode"].as<std::string>() == "laplacian" &&
+          (*reset_structural_blend)["blend-feather-fraction"].as<double>() == 0.05,
+      "A run-only null must remove the custom application blend settings");
   const auto null_blend = mapped_blend_case(
       "stitching: {blend_mode: alpha, blend_feather_fraction: 0.3}\n"
       "pipeline: {hmstitcher: {blend-mode: null, blend-feather-fraction: null}}",

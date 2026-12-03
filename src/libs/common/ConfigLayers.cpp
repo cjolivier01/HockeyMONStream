@@ -126,8 +126,10 @@ absl::StatusOr<ProgramConfiguration> ResolveProgramConfiguration(
     const YAML::Node& user,
     const YAML::Node& game,
     const YAML::Node& native_app,
-    const std::vector<std::string>& option_groups) {
-  if (!baseline.IsMap() || !user.IsMap() || !game.IsMap() || !native_app.IsMap())
+    const std::vector<std::string>& option_groups,
+    const YAML::Node* settings_overlay) {
+  if (!baseline.IsMap() || !user.IsMap() || !game.IsMap() || !native_app.IsMap() ||
+      (settings_overlay && !settings_overlay->IsMap()))
     return absl::InvalidArgumentError("Program configuration layers must be YAML maps");
   try {
     ProgramConfiguration result{YAML::Clone(baseline), {}, {}};
@@ -140,6 +142,10 @@ absl::StatusOr<ProgramConfiguration> ResolveProgramConfiguration(
     RecordLeafRanks(game, {}, 2, result.ranks);
     RestoreGameCalibrationFrameCount(result.values, game, result.ranks, 2);
     result.values["pipeline"] = MergeNodes(YAML::Clone(native_app), result.values["pipeline"], false);
+    if (settings_overlay) {
+      result.values = MergeNodes(result.values, YAML::Clone(*settings_overlay), false);
+      RecordLeafRanks(*settings_overlay, {}, 3, result.ranks);
+    }
     YAML::Node layer(YAML::NodeType::Map);
     for (const auto& group : option_groups) {
       std::map<std::string, std::string> options;
@@ -155,7 +161,11 @@ absl::StatusOr<ProgramConfiguration> ResolveProgramConfiguration(
     }
     result.values = MergeNodes(result.values, layer, false);
     RecordLeafRanks(layer, {}, 3, result.ranks);
-    result.layers.push_back(NormalizeRuntimeControlLayer(layer));
+    // Settings and --options form one launch rank. Normalize each input first
+    // so a CLI runtime-control alias can replace the corresponding file setting.
+    result.layers.push_back(
+        settings_overlay ? MergeNodes(YAML::Clone(*settings_overlay), layer, false)
+                         : NormalizeRuntimeControlLayer(layer));
     return result;
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Cannot resolve Program configuration: ") + error.what());

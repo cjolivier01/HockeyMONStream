@@ -11,7 +11,7 @@
 
 namespace hm::program {
 struct AmdPipelineOptions {
-  std::string game, application;
+  std::string game, application, settings_overlay;
   std::vector<std::string> options;
   std::set<std::string> sinks;
   std::optional<uint64_t> start, limit, clip_end;

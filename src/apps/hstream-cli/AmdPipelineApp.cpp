@@ -187,7 +187,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
 #else
           args.application.empty() ? root / "ds_hockey_app_config.yaml" : std::filesystem::path(args.application),
 #endif
-          args.options));
+          args.options,
+          args.settings_overlay));
   auto output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
 #ifdef HSTREAM_STREAMING_PROGRAM
   Require(

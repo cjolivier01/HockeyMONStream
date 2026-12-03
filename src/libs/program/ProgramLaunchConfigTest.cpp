@@ -66,6 +66,77 @@ int main(int argc, char** argv) {
         "Saved chapters or fractional synchronization changed");
     Check(result->camera["zoom-in-aggressiveness"].as<int>() == 61, "Game camera tuning did not override user tuning");
     Check(!result->tiling, "Baseline must leave two-half detection disabled");
+    const auto overlay_path = fixture.root / "run,settings=1.yaml";
+    auto overlay = YAML::Load(
+        "rink: {camera: {zoom_in_aggressiveness: 77}}\n"
+        "game: {videos: {left: ['left,0.mp4', 'left=1.mp4']}}\n"
+        "playback: {start_seconds: 60}\n");
+    Write(overlay_path, overlay);
+    const auto run = hm::program::LoadProgramLaunchConfig(
+        "game", config_root / "app.yaml", {"hstream_ui.playback_start_time=00:01:02"}, overlay_path);
+    Check(run.ok(), run.status().ToString());
+    Check(
+        run->camera["zoom-in-aggressiveness"].as<int>() == 77 &&
+            run->chapters[0] == std::vector<fs::path>{game_dir / "left,0.mp4", game_dir / "left=1.mp4"} &&
+            run->configuration.values["playback"]["start_seconds"].as<double>() == 62 &&
+            run->configuration.ranks.at("playback.start_seconds") == 3 &&
+            YAML::Dump(run->saved_game) == YAML::Dump(game),
+        "The run must preserve ordered filenames, apply explicit options last and retain the saved calibration");
+    const auto run_blend = [&](const char* settings, const std::vector<std::string>& options) {
+      Write(overlay_path, YAML::Load(settings));
+      return hm::program::LoadProgramLaunchConfig("game", config_root / "app.yaml", options, overlay_path);
+    };
+    const auto native_blend = run_blend(
+        "pipeline: {hmstitcher: {blend-mode: alpha, blend-feather-fraction: 0.13}}",
+        {"stitching.blend_mode=laplacian,stitching.blend_feather_fraction=0.31"});
+    Check(
+        native_blend.ok() && native_blend->blend.mode == "alpha" && native_blend->blend.feather_fraction == 0.13,
+        "Native blend spellings must win over canonical spellings at the same launch rank");
+    const auto override_blend = run_blend(
+        "pipeline: {hmstitcher: {blend-mode: alpha, blend-feather-fraction: 0.13}}",
+        {"pipeline.hmstitcher.blend-mode=laplacian,pipeline.hmstitcher.blend-feather-fraction=0.31"});
+    Check(
+        override_blend.ok() && override_blend->blend.mode == "laplacian" &&
+            override_blend->blend.feather_fraction == 0.31,
+        "A later explicit value must replace the same spelling");
+    const auto inherited_blend =
+        run_blend("pipeline: {hmstitcher: {blend-mode: null, blend-feather-fraction: null}}", {});
+    Check(
+        inherited_blend.ok() && inherited_blend->blend.mode == result->blend.mode &&
+            inherited_blend->blend.feather_fraction == result->blend.feather_fraction,
+        "YAML null in the launch blend layer must inherit the saved setting");
+    const auto custom_app = config_root / "custom-application.yaml";
+    auto structural = YAML::LoadFile((config_root / "app.yaml").string());
+    structural["hmstitcher"]["blend-mode"] = "alpha";
+    structural["hmstitcher"]["blend-feather-fraction"] = 0.23;
+    Write(custom_app, structural);
+    const auto app_blend = hm::program::LoadProgramLaunchConfig("game", custom_app, {});
+    Check(
+        app_blend.ok() && app_blend->blend.mode == "alpha" && app_blend->blend.feather_fraction == 0.23,
+        "An effective structural blend must reach the stitcher");
+    const auto reset_blend = hm::program::LoadProgramLaunchConfig("game", custom_app, {}, overlay_path);
+    Check(
+        reset_blend.ok() && reset_blend->blend.mode == result->blend.mode &&
+            reset_blend->blend.feather_fraction == result->blend.feather_fraction,
+        "An explicit null must remove the structural blend from the effective configuration");
+    const auto invalid_overlay = [&](const fs::path& path) {
+      return !hm::program::LoadProgramLaunchConfig("game", config_root / "app.yaml", {}, path).ok();
+    };
+    const auto text_application = config_root / "app.txt";
+    fs::copy_file(config_root / "app.yaml", text_application);
+    Check(
+        !hm::program::LoadProgramLaunchConfig("game", text_application, {}, overlay_path).ok(),
+        "Settings overlay applied to a legacy application filename");
+    const auto symlink = fixture.root / "overlay-link";
+    fs::create_symlink(overlay_path, symlink);
+    Check(invalid_overlay(symlink), "Overlay file symlink accepted");
+    fs::resize_file(overlay_path, 16 * 1024 * 1024 + 1);
+    Check(invalid_overlay(overlay_path), "Oversize settings overlay accepted");
+    for (const char* invalid : {"[left, right]", "bad: [unterminated"}) {
+      std::ofstream(overlay_path) << invalid;
+      Check(invalid_overlay(overlay_path), "Malformed or non-map settings overlay accepted");
+    }
+
     // These are the angles actually passed to vpplaytracker's native camera
     // constructor, including the mean used by every living box.
     auto expect_camera_angles =

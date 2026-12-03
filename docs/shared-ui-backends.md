@@ -133,7 +133,9 @@ and replacement masks out of the native game's calibration files.
 `hstream-cli --settings-overlay FILE` applies a root YAML mapping for one run
 after the saved configuration and structural application file. It preserves
 ordered chapters and array-valued settings, including paths containing commas
-or equals signs. Explicit `--options` still win. The overlay must be a regular
+or equals signs. Explicit `--options` replace matching keys. Blend settings
+use the same launch rank for the overlay and explicit options, so native
+spellings win when both occur. The overlay must be a regular
 file of at most 16 MiB and does not save ordinary preferences to the game.
 `-c` continues to mean an application pipeline, not a settings overlay.
 

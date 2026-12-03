@@ -44,6 +44,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
     seek = case in ("queued_end_seek", "clip_source_eos")
     review = case in ("review_sigint", "review_sigterm")
     clip = case.startswith("clip_")
+    boundary = case in ("clip_boundary", "clip_settings_overlay")
     review_directory = None
     original_mask = None
     sinks = "FAKE" if seek or review else "ENCODE_FILE"
@@ -70,11 +71,19 @@ def run_case(cli, game, start, directory, case, streaming=False):
             args.append("-t=20")
     if clip:
         # Start is the synchronized source time, including when supplied by the game.
-        endpoint = Decimal(start) + (Decimal("0.251") if case in ("clip_boundary", "clip_drain_abort") else 86400)
+        endpoint = Decimal(start) + (Decimal("0.251") if boundary or case == "clip_drain_abort" else 86400)
         args.append("--clip-end-time=" + str(endpoint))
         if case == "clip_boundary":
             args.remove("--start-time=" + start)
             args.extend(["--options=playback.start_seconds=" + start, "-t=0.251"])
+    if case == "clip_settings_overlay":
+        args.remove("--start-time=" + start)
+        args.remove("--options=video_out.output_video_path=" + str(path))
+        path = directory / "program,clip=overlay.mp4"
+        overlay = directory / "settings,run=1.yaml"
+        overlay.write_text(json.dumps({"video_out": {"output_video_path": str(path)},
+                                       "playback": {"start_seconds": float(start)}}))
+        args.extend(["--settings-overlay", str(overlay), "-t=0.251"])
     if case == "limit_one":
         args.append("-t=0.001")
     env = os.environ.copy()
@@ -181,7 +190,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
         if review:
             expected = 130 if case == "review_sigint" else 143
         assert code == expected, (case, code, expected)
-        if not archives and case not in ("queued_quit", "queued_end_seek", "limit_one", "clip_boundary", "clip_source_eos", "clip_queued_quit"):
+        if not archives and not boundary and case not in ("queued_quit", "queued_end_seek", "limit_one", "clip_source_eos", "clip_queued_quit"):
             assert acted, (case, "control request was never sent")
         if review:
             assert frames == 0 and review_directory and not review_directory.exists()
@@ -191,9 +200,9 @@ def run_case(cli, game, start, directory, case, streaming=False):
         if case.startswith("paused_"):
             assert pause_acknowledged, (case, "pause was never acknowledged")
         if clip:
-            reason = {"clip_boundary": "end-boundary", "clip_source_eos": "source-eos"}.get(case, "interrupted")
+            reason = "end-boundary" if boundary else "source-eos" if seek else "interrupted"
             assert clip_result == [reason], (case, clip_result)
-            if case == "clip_boundary":
+            if boundary:
                 boundary_ns = int(endpoint * 10**9)
                 assert len(frame_times) >= 2 and frame_times[-2] < boundary_ns <= frame_times[-1], frame_times
         published = code == 0 and not seek
@@ -261,10 +270,10 @@ if __name__ == "__main__":
         streaming = "--streaming" in sys.argv[2:]
         requested = [arg for arg in sys.argv[2:] if arg != "--streaming"]
         if streaming and not requested:
-            requested = ["limit_one", "clip_boundary", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort"]
+            requested = ["limit_one", "clip_boundary", "clip_settings_overlay", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
-            "clip_boundary", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
+            "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
             "paused_sigint", "sigterm", "abort_then_stop", "paused_eof", "queued_quit", "archive_codecs",
         ]:
             run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
