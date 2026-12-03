@@ -81,6 +81,12 @@ cc_library(
 )
 
 cc_library(
+    name = "sink_schema",
+    hdrs = ["SinkSchema.h"],
+    include_prefix = "hstream/src/libs/program",
+)
+
+cc_library(
     name = "archive_config",
     srcs = ["ProgramArchiveConfig.cpp"],
     hdrs = ["ProgramArchiveConfig.h"],
@@ -88,6 +94,7 @@ cc_library(
     deps = [
         ":archive_interpolation",
         ":output_config",
+        ":sink_schema",
         "//src/libs/common:config_path",
         "//src/libs/common:keyframe_interval",
         "//src/libs/common:video_bitrate",
