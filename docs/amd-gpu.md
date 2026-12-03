@@ -12,9 +12,10 @@ The shared graph runs mixed-camera input through stitching, rink filtering,
 tracking, camera policy and the Program crop. It exercises flushing seeks
 and the fitted, watermarked VA archive branch. The opt-in primary detector
 matched the NVIDIA input tensors on all 32 pinned frames. Its native MIGraphX
-FP16 box comparison missed the 99% gate on both AMD GPUs. The application
-still needs to connect these elements. The shipped AMD CLI uses its separate
-Program runner.
+FP16 box comparison missed the 99% gate on both AMD GPUs. With explicit FP32
+and an RTX 5090 reference built with TF32 disabled, both AMD GPUs passed in
+full-frame and tiled modes. The application still needs to connect these
+elements. The shipped AMD CLI uses its separate Program runner.
 [Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)
@@ -724,9 +725,11 @@ the installed core.
 The generated `run` launcher selects the private core before process startup.
 Bazel tests need `--test_env=LD_LIBRARY_PATH` to retain that selection and
 `--test_env=GST_PLUGIN_PATH_1_0` for the private VA plugin; the Make
-target above includes it. The two hardware tests initialize MIGraphX, VA and EGL
-in opposite orders and render a synthetic OpenGL framebuffer on the selected
-HIP device. Their only pixel readback is four test bytes. The real 120-frame
+target above includes it. On both AMD GPUs the tests compile and execute a
+four-value MIGraphX model and draw a triangle with a GLES shader on the same
+render node. One process runs inference before initializing VA/EGL. The other
+compiles the model after the first draw. Both check the model output and one
+synthetic framebuffer pixel per draw. The real 120-frame
 video fixture and the multi-input FP32/FP16 session tests also pass with this
 private core. System libva, Mesa and ROCm libraries are never modified. Packaging
 still needs to incorporate this qualified runtime.

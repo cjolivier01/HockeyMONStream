@@ -39,8 +39,10 @@ def expected_run(config, mode, backend):
         return struct.unpack("f", struct.pack("f", value))[0]
 
     prop, attrs = config["property"], config["class-attrs-all"]
-    if prop["network-mode"] != 2 or prop["interval"] != 0 or mode not in (0, 1):
-        raise ValueError("This reference requires FP16 primary detection on every frame and an explicit tile mode")
+    if prop["network-mode"] not in (0, 2) or prop["interval"] != 0 or mode not in (0, 1):
+        raise ValueError("Reference requires FP32 or FP16 primary detection on every frame and an explicit tile mode")
+    if backend == "tensorrt" and prop["network-mode"] == 0:
+        backend = "tensorrt-fp32-no-tf32"
     return DetectorRun(backend, digest("onnx-file"), digest("labelfile-path"), prop["network-mode"], prop["interval"],
                        f32(attrs["pre-cluster-threshold"]), f32(attrs["nms-iou-threshold"]), attrs["topk"], mode,
                        0.2 if mode else None, 0.5 if mode else None)
