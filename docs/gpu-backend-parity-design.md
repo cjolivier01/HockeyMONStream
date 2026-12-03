@@ -1301,8 +1301,8 @@ survives, which differs between NativeTracker and NvDCF; see
 | Rink map editor's mask assistance | Missing | 9b |
 | Stitching experiments, player frame scan, match editor | Refused | 9c |
 | Interactive scoreboard selection and proposals | Missing | 9d |
-| Player analytics: pose, jersey, action, team, and their overlays † | Refused | 10. Team affiliation needs a model AMD may use |
-| Appearance tracking | Refused | 10, if there is a model AMD may use |
+| Player analytics: pose, jersey, action, team, and their overlays † | Refused | 10. DINOv2-S/14 has standalone team results on both GPUs. Streaming team assignment is open. |
+| Appearance tracking | Refused | 10. DINOv2-S/14 has hockey retrieval measurements. Reassociation through occlusions is open. |
 | Browser preview and WebRTC | Missing | 11. Its target is an H.264 RTP encoder inside the graph, the first place AMD needs one |
 | Exported jobs, `hstream-job`, `hstream-web-job`, distributed GPU stages, Stitched-only jobs | Missing or fenced | 11 |
 | Cluster setup and node qualification, which require the NVIDIA runtime | NVIDIA only | 11 |
