@@ -21,6 +21,7 @@ struct ProgramLaunchConfig {
   std::optional<detection::TileInferenceSettings> tiling;
   std::array<std::vector<std::filesystem::path>, 2> chapters;
   std::array<double, 2> frame_offsets;
+  std::pair<float, float> tracker_edge_angles;
   std::array<media::FrameFlip, 2> flips{};
 };
 

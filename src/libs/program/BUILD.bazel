@@ -341,8 +341,8 @@ cc_test(
 
 cc_library(
     name = "launch_config",
-    srcs = ["ProgramLaunchConfig.cpp"],
-    hdrs = ["ProgramLaunchConfig.h"],
+    srcs = ["ProgramLaunchConfig.cpp", "ProgramTrackerEdgeAngles.cpp"],
+    hdrs = ["ProgramLaunchConfig.h", "ProgramTrackerEdgeAngles.h"],
     include_prefix = "hstream/src/libs/program",
     deps = [
         "//src/libs/detection:tile_inference_config",
