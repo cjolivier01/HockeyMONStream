@@ -1114,7 +1114,9 @@ claim on a real game.
 
 ### Per-PR gates
 
-Master is recorded red for `debian_packaging_policy_test` on both backends.
+The December 3 baseline failed `debian_packaging_policy_test` on both backends.
+Its assertion still expected the installer’s old inline comparison. The check
+now follows the install plan’s package allowlist and its removal matcher.
 Some tests also fail in some full runs and pass by themselves, and a failure
 of one of those is run again by itself. On NVIDIA `hstream_ui_test` is one:
 it takes more than half of its 900 seconds, and has timed out in a full run.
@@ -1150,8 +1152,8 @@ ripper's sysroot directory is empty.
 `manual`. The target kinds are what make it mean something: before
 them the installed SDK's repository rule failed outright on a host without the
 SDK. `make check-target-kinds-rocm` asserts that the set is not empty and
-fails if a build left out a target that is not NVIDIA-only. One test in the
-set is recorded red there, `debian_packaging_policy_test`. `hstream_ui_test`
+fails if a build left out a target that is not NVIDIA-only. The December 3 packaging failure in this
+set is recorded above. `hstream_ui_test`
 timed out in the first runs of the set and has passed in each since, in about
 500 of its 900 seconds. `pipeline_startup_error_test`,
 `preview_rtp_gate_test`, `paced_playback_test` and `workflow_setup_test` have

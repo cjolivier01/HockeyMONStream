@@ -92,10 +92,14 @@ int main(int argc, char** argv) {
           !contains(installer, "Pin-Priority") && contains(installer, "old_deepstream_packages") &&
           contains(installer, "^deepstream-[0-9]+([.][0-9]+)*$") &&
           contains(installer, "${DEEPSTREAM_PACKAGE}-transition.deb") && contains(installer, "Conflicts") &&
-          contains(installer, "Replaces") && contains(installer, "\"${removed_package}\" == hmstream") &&
-          !contains(installer, "apt-get remove -y --no-install-recommends") &&
+          contains(installer, "Replaces") && !contains(installer, "apt-get remove -y --no-install-recommends") &&
           !contains(installer, "nccl") && !contains(installer, "NCCL"),
       "installer must validate OS provenance, replace older DeepStream atomically, and leave NCCL policy untouched");
+  // deploy_test exercises the package matcher with exact names, lookalikes and architecture qualifiers.
+  ok &= expect(
+      contains(installer, R"sh(expected_removals=(hmstream "${old_deepstream_packages[@]}"))sh") &&
+          contains(installer, R"(if removal_is_expected "${removed_package}" "${expected_removals[@]}")"),
+      "the install plan must check each proposed removal against hmstream and the superseded DeepStream packages");
   ok &= expect(
       contains(installer, "hstream-cuda-ubuntu2404-compat.gpg") && contains(installer, "disable_cuda_compat_sources") &&
           contains(installer, "disable_installer_managed_cuda_sources") &&
