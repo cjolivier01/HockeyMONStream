@@ -145,7 +145,6 @@ absl::StatusOr<ProgramConfiguration> ResolveProgramConfiguration(
     if (settings_overlay) {
       result.values = MergeNodes(result.values, YAML::Clone(*settings_overlay), false);
       RecordLeafRanks(*settings_overlay, {}, 3, result.ranks);
-      result.layers.push_back(NormalizeRuntimeControlLayer(*settings_overlay));
     }
     YAML::Node layer(YAML::NodeType::Map);
     for (const auto& group : option_groups) {
@@ -162,7 +161,11 @@ absl::StatusOr<ProgramConfiguration> ResolveProgramConfiguration(
     }
     result.values = MergeNodes(result.values, layer, false);
     RecordLeafRanks(layer, {}, 3, result.ranks);
-    result.layers.push_back(NormalizeRuntimeControlLayer(layer));
+    // The native configurator resolves blend aliases by explicit rank. File
+    // settings and --options share rank 3, even when they use different spellings.
+    result.layers.push_back(
+        settings_overlay ? MergeNodes(YAML::Clone(*settings_overlay), layer, false)
+                         : NormalizeRuntimeControlLayer(layer));
     return result;
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Cannot resolve Program configuration: ") + error.what());

@@ -39,7 +39,7 @@ struct ProgramConfiguration {
   LeafRanks ranks;
   // Independent snapshots in precedence order for mappings with aliases.
   // Native structural defaults share the first layer with the baseline;
-  // the settings overlay precedes the launch layer containing all option groups.
+  // the settings overlay and all option groups share one launch rank.
   std::vector<YAML::Node> layers;
 };
 

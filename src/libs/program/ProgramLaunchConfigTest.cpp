@@ -82,6 +82,29 @@ int main(int argc, char** argv) {
             run->configuration.ranks.at("playback.start_seconds") == 3 &&
             YAML::Dump(run->saved_game) == YAML::Dump(game),
         "The run must preserve ordered filenames, apply explicit options last and retain the saved calibration");
+    const auto run_blend = [&](const char* settings, const std::vector<std::string>& options) {
+      Write(overlay_path, YAML::Load(settings));
+      return hm::program::LoadProgramLaunchConfig("game", config_root / "app.yaml", options, overlay_path);
+    };
+    const auto native_blend = run_blend(
+        "pipeline: {hmstitcher: {blend-mode: alpha, blend-feather-fraction: 0.13}}",
+        {"stitching.blend_mode=laplacian,stitching.blend_feather_fraction=0.31"});
+    Check(
+        native_blend.ok() && native_blend->blend.mode == "alpha" && native_blend->blend.feather_fraction == 0.13,
+        "Native blend spellings must win over canonical spellings at the same launch rank");
+    const auto override_blend = run_blend(
+        "pipeline: {hmstitcher: {blend-mode: alpha, blend-feather-fraction: 0.13}}",
+        {"pipeline.hmstitcher.blend-mode=laplacian,pipeline.hmstitcher.blend-feather-fraction=0.31"});
+    Check(
+        override_blend.ok() && override_blend->blend.mode == "laplacian" &&
+            override_blend->blend.feather_fraction == 0.31,
+        "A later explicit value must replace the same spelling");
+    const auto inherited_blend =
+        run_blend("pipeline: {hmstitcher: {blend-mode: null, blend-feather-fraction: null}}", {});
+    Check(
+        inherited_blend.ok() && inherited_blend->blend.mode == result->blend.mode &&
+            inherited_blend->blend.feather_fraction == result->blend.feather_fraction,
+        "YAML null in the launch blend layer must inherit the saved setting");
     const auto invalid_overlay = [&](const fs::path& path) {
       return !hm::program::LoadProgramLaunchConfig("game", config_root / "app.yaml", {}, path).ok();
     };
