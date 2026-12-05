@@ -272,7 +272,7 @@ cc_binary(
     linkopts = HSTREAM_CLI_LINKOPTS,
     tags = ["manual", "amd-only"],
     target_compatible_with = AMD_ONLY,
-    deps = HSTREAM_AMD_CLI_DEPS + ["//src/libs/program:streaming_program_archive"],
+    deps = HSTREAM_AMD_CLI_DEPS + ["//src/libs/program:streaming_program"],
 )
 
 cc_test(
@@ -852,6 +852,14 @@ py_test(
     timeout = "long",
     target_compatible_with = AMD_ONLY,
 )
+# The harness's own picture comparison, on clips ffmpeg makes: no GPU, no game and no backend. It skips
+# itself on a host whose ffmpeg cannot make the clips.
+py_test(
+    name = "amd_program_lifecycle_picture_test",
+    srcs = ["AmdProgramLifecyclePictureTest.py", "AmdProgramLifecycleTest.py"],
+    main = "AmdProgramLifecyclePictureTest.py",
+)
+
 py_test(
     name = "streaming_program_archive_test",
     srcs = ["AmdProgramLifecycleTest.py"],

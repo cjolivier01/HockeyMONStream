@@ -17,9 +17,10 @@ FP32 and TF32 disabled on the NVIDIA reference, both AMD GPUs passed.
 Three recorded 4K graph runs on the RX 9060 XT measured a median 21.133 fps.
 Their 3,596 camera rectangles per run matched the direct AMD policy using
 the production fixed-edge setting. The default CLI uses its own Program loop.
-The separate `hstream-cli-streaming` executable can publish one finite
-saved-game HEVC/AAC archive through the shared graph. It has passed managed
-publication and cancellation on the RX 9060 XT.
+The separate `hstream-cli-streaming` executable publishes a saved game's
+Program, 4K and mobile archives through the shared graph, together or alone.
+Its single HEVC archive has passed managed publication and cancellation on
+the RX 9060 XT.
 [Streaming archive command and limitations](#opt-in-streaming-program-archive-cli)
 [Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
@@ -2063,7 +2064,7 @@ box filter rather than implementing one; and the scoreboard's own homography
 warp is untouched and still a single bilinear tap, so it aliases whenever the
 operator's source quad is larger than the overlay rect.
 
-`ResolveProgramArchives` still logs that the requested filter went unused
+The default AMD runner still logs that the requested filter went unused
 rather than failing every AMD archive on the shared baseline's `algo2`.
 
 Averaging costs 1.9x to 2.3x the single tap where it applies and nothing
@@ -2328,27 +2329,69 @@ for offset semantics, tests and performance limits.
 
 Build the separate ROCm binary with
 `bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-streaming`.
-For a calibrated stereo game with an approved saved mask and recorded camera audio, run
+For a calibrated stereo game with an approved saved mask, run
 
 ```sh
 bazel-bin/src/apps/hstream-cli/hstream-cli-streaming -g GAME \
-  --enable-sources=URI-MULTIPLE --enable-sinks=ENCODE_FILE \
+  --enable-sources=URI-MULTIPLE \
+  --enable-sinks=ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE \
   --start-time=60 -t=1 --options=telemetry.enabled=false \
   --options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml
 ```
 
 The recording passes through the lossless stereo mux, Hugin stitcher, MIGraphX
-detector, saved field mask, tracker, Program camera and cropper before the
-single HEVC/AAC output. The CLI resolves the normal saved-game camera, audio,
-crop, tone, geometry and bitrate settings. Its launch description is
-`configs/amd_streaming_archive.yaml`. The ordinary AMD CLI remains the default.
-The frozen FP16 detector comparison still misses the documented 99% gate.
+detector, saved field mask, tracker, Program camera and cropper. The CLI
+resolves the normal saved-game camera, audio, crop, tone, geometry and bitrate
+settings. Its launch description is `configs/amd_streaming_archive.yaml`. The
+ordinary AMD CLI remains the default. The frozen FP16 detector comparison
+still misses the documented 99% gate.
 
-The run requires a duration or absolute clip end. A graceful Stop drains the
-accepted pairs. An abort retires the private output. The ordinary
+The cropper renders Program once, at the Program size. Each selected sink is
+a branch that borrows that picture and converts it into its own VA surface.
+With the shipped settings:
+
+| Sink | Output |
+| --- | --- |
+| `ENCODE_FILE` | HEVC Main 10 at the Program size |
+| `ENCODE_PROGRAM_4K_FILE` | HEVC Main 10, Program fitted inside 3840x2160 with `video_out.program_4k_interpolation` |
+| `ENCODE_PROGRAM_MOBILE_FILE` | H.264, Program fitted inside `video_out.program_mobile` with its `interpolation` |
+| `FAKE` | The same conversion at the Program size, written nowhere |
+
+The settings resolve as they do for the default runner. A sink's own
+`interpolation-method`, and the mobile sink's `max-output-width` and
+`max-output-height`, take the place of the canonical keys by the usual layer
+rule. `ENCODE_FILE` accepts a size of its own in Program's aspect through
+`pipeline.sink2.width` and `height`; that archive has no filter setting, and
+its branch then resizes with the nearest pixel.
+
+Any of the sinks can run together. Several outputs share the picture behind a
+tee and a queue of one buffer for each branch. A queue holds a reference to
+the cropper's buffer and no copy of it. The structural file gives the cropper
+a pool of one buffer, so its next picture waits until every branch has
+converted the last. A larger `pipeline.hmplaycropper.num-output-buffers`
+allows more than one picture to be outstanding; a branch that has not taken
+its picture still holds the cropper back through its queue. The default AMD
+runner validates and logs the archive's filter setting, then renders the crop
+again at each archive's size with its own kernel, which is bilinear and
+averages a reduction of 1.75x or more. With the shipped `runtime.amd.output`
+the Program and 4K sizes are both 3840x2160, so only the mobile copy is
+resized.
+
+Every output reads the recorded camera audio through a reader of its own, and
+each archive carries it. `FAKE` reads it and drops it, so a run without
+archives meets the audio faults a run with them would. A game configured
+without audio gets video alone. Without `--time-limit` or `--clip-end-time`
+the run ends with the recording. A pair counts as completed, and its
+`HSTREAM_AMD_FRAME` and progress records are printed, when every output has
+accepted it. The runner checks each finished archive's frame count, codec and
+size on its anonymous descriptor before committing any of them.
+
+A graceful Stop drains the accepted pairs. An abort while the archives are
+still unnamed retires them. A standalone run then links its archives one at a
+time, as the default runner does: if a later link fails or the run is aborted
+between two, the archives already linked stay published. A managed run
+publishes its set through the finalizer. The ordinary
 `hstream-finalize --game-dir DIR --new-run -- RUNNER ARGS...` wrapper runs the
-same managed publication and cleanup transaction as the default CLI. The
-archive runner checks the finished HEVC frame count and geometry on its
-anonymous descriptor before committing it. Preview, seeking, pause, live
-input, scoreboard, rink-map output, telemetry, extra sinks and alternate
-application YAMLs are outside this entry point.
+same managed publication and cleanup transaction as the default CLI. Preview,
+seeking, pause, live input, scoreboard, rink-map output, telemetry, the
+stitched archive and alternate application YAMLs are outside this entry point.
