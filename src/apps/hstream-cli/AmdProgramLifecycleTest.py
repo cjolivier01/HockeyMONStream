@@ -137,6 +137,106 @@ def recording_rate(game):
     return min(rates)
 
 
+def video_stream(path):
+    probe = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", str(path)],
+        text=True, timeout=20)
+    return json.loads(probe)["streams"][0]
+
+
+def region_psnr(first, second, region):
+    """The least PSNR in dB, over the frames, between one region of two archives of the same size."""
+    width, height, left, top = region
+    crop = "crop=%d:%d:%d:%d,settb=1/25,setpts=N" % (width, height, left, top)
+    stats = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(first), "-i", str(second), "-lavfi",
+         "[0:v]%s[first];[1:v]%s[second];[first][second]psnr=stats_file=-:shortest=1" % (crop, crop),
+         "-f", "null", "-"],
+        stdout=subprocess.PIPE, text=True, check=True, timeout=120).stdout
+    frames = [float(word[9:]) for line in stats.splitlines() for word in line.split() if word.startswith("psnr_avg:")]
+    assert len(frames) == int(video_stream(first)["nb_frames"]) == int(video_stream(second)["nb_frames"]), (
+        str(first), str(second), region, len(frames))
+    return min(frames)
+
+
+def region_colour(archive, region):
+    """Mean red, green and blue of one region of an archive's first frame."""
+    width, height, left, top = region
+    pixels = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(archive), "-frames:v", "1", "-vf",
+         "crop=%d:%d:%d:%d" % (width, height, left, top), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        stdout=subprocess.PIPE, check=True, timeout=60).stdout
+    assert len(pixels) == width * height * 3, (str(archive), len(pixels))
+    return tuple(sum(pixels[channel::3]) / (width * height) for channel in range(3))
+
+
+def run_clip(cli, game, start, path, extra, refused=None):
+    """One short archive from a run that ends by itself, or a run refused with a message. Returns what it printed."""
+    completed = subprocess.run(
+        [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE", "--start-time=" + start,
+         "-t=0.1", "--options=telemetry.enabled=false",
+         "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
+         "--options=video_out.output_video_path=" + str(path)] + extra,
+        env=clean_environment(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, timeout=300)
+    if refused:
+        assert completed.returncode == 1 and refused in completed.stdout and not path.exists(), (
+            str(path), completed.returncode, completed.stdout[-2000:])
+    else:
+        assert completed.returncode == 0 and path.exists(), (str(path), completed.returncode, completed.stdout[-2000:])
+    return completed.stdout
+
+
+def scoreboard_case(cli, game, start, directory, case):
+    """The scoreboard is drawn where its settings place it, and nowhere else."""
+    plain = directory / (case + "-off.mp4")
+    run_clip(cli, game, start, plain, [])
+    video = video_stream(plain)
+    output_width, output_height = int(video["width"]), int(video["height"])
+    # The baseline places a tenth of the width at the upper left. Both pictures here are twice as wide as high.
+    board = (output_width // 10, output_width // 20, 0, 0)
+    settings = directory / (case + ".yaml")
+    marked = directory / (case + "-on.mp4")
+    if case == "scoreboard_saved":
+        # Saved corners in the stitched panorama.
+        corners = {"perspective_polygon": [[100, 100], [700, 100], [700, 400], [100, 400]]}
+        settings.write_text(json.dumps({"rink": {"scoreboard": corners}}))
+        # Corners saved for another stitched output are refused, and nothing is written.
+        stale = directory / (case + "-stale.yaml")
+        stale.write_text(json.dumps({"rink": {"stitched_output_generation": "another output", "scoreboard": corners}}))
+        run_clip(cli, game, start, directory / (case + "-stale.mp4"), ["--settings-overlay", str(stale)],
+                 refused="belongs to another stitched output")
+    else:
+        # A recording of its own, in one colour, so that the place it lands in can be measured. The game is
+        # `start` seconds in, and the offset brings the recording's first second there.
+        recording = directory / "scoreboard-camera.mp4"
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=0xE01080:s=640x320:r=30:d=4",
+             "-c:v", "libx264", "-pix_fmt", "yuv420p", str(recording)], check=True, timeout=60)
+        offset = Decimal(start) - 1
+        assert offset >= 0, "The scoreboard camera case needs a start of at least one second"
+        whole, fraction = divmod(offset, 1)
+        stamp = "-%02d:%02d:%02d.%04d" % (whole // 3600, whole % 3600 // 60, whole % 60, int(fraction * 10000))
+        settings.write_text(json.dumps({"rink": {"scoreboard": {"camera": {
+            "enabled": True, "files": [str(recording)], "source_dimensions": [640, 320],
+            "polygon": [[0, 0], [639, 0], [639, 319], [0, 319]], "start_offset": stamp}}}}))
+    run_clip(cli, game, start, marked, ["--settings-overlay", str(settings)])
+    frames = int(video_stream(marked)["nb_frames"])
+    assert frames == int(video["nb_frames"]) and frames > 0, (case, frames, video["nb_frames"])
+    # Inside the board the two runs show different pictures. Beside it and below it they show the same one.
+    inside = region_psnr(marked, plain, board)
+    beside = region_psnr(marked, plain, (output_width // 2, output_height, output_width // 2, 0))
+    below = region_psnr(marked, plain, (output_width // 2, output_height // 2, 0, output_height // 2))
+    assert inside < 25 and beside > 33 and below > 33, (case, inside, beside, below)
+    colour = None
+    if case == "scoreboard_camera":
+        # Away from the board's edges the picture is the recording's one colour.
+        colour = region_colour(marked, (board[0] - 32, board[1] - 32, 16, 16))
+        assert abs(colour[0] - 0xE0) < 24 and abs(colour[1] - 0x10) < 24 and abs(colour[2] - 0x80) < 24, colour
+    print(json.dumps(dict(case=case, frames=frames, inside_db=round(inside, 1), beside_db=round(beside, 1),
+                          below_db=round(below, 1), colour=colour and [round(value) for value in colour])), flush=True)
+
+
 def recording_end(cli, game, start):
     """The synchronized end of the recording, from an unbounded run's first progress record."""
     process = subprocess.Popen(
@@ -466,10 +566,14 @@ if __name__ == "__main__":
         requested = [arg for arg in sys.argv[2:] if arg != "--streaming"]
         if streaming and not requested:
             requested = ["limit_one", "clip_boundary", "clip_settings_overlay", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort",
-                         "archive_codecs", "archives_abort", "discard", "source_eos", "video_only"]
+                         "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
+                         "scoreboard_saved", "scoreboard_camera"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
             "paused_sigint", "sigterm", "abort_then_stop", "paused_eof", "queued_quit", "archive_codecs",
         ]:
-            run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
+            if case.startswith("scoreboard_"):
+                scoreboard_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            else:
+                run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)

@@ -11,6 +11,9 @@ struct ProgramScoreboardConfig {
   std::array<std::array<float, 2>, 4> polygon;
   std::string generation;
   int requested_width, requested_height;
+  // The settings those two sizes were resolved from, as configured: pixels or
+  // "%N" of the output, and the scale. The shared cropper resolves them itself.
+  std::string projected_width, projected_height, scale;
   scoreboard::Position position;
   scoreboard::Orientation flip;
   std::optional<scoreboard::CameraRegion> camera_region;

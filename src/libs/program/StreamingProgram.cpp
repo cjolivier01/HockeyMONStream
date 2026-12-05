@@ -21,6 +21,7 @@
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/ProgramRuntimeControl.h"
 #include "hstream/src/libs/program/RotationControls.h"
+#include "hstream/src/libs/program/ScoreboardCropperProperties.h"
 #include "hstream/src/libs/program/VaProgramBridge.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
@@ -125,7 +126,8 @@ std::string CameraAngles(float left, float right) {
 }
 
 struct ProgramElements {
-  GstElement* stitch;
+  GstElement *stitch, *crop;
+  bool scoreboard_camera;
   std::vector<GstElement*> handoffs; // One for each output, in the request's order.
 };
 
@@ -200,13 +202,20 @@ ProgramElements AddProgramElements(
       "plugin-private-config",
       camera_properties.c_str(),
       nullptr);
+  const auto scoreboard =
+      Take(ResolveScoreboardCropperProperties(launch.configuration, launch.game, out.width, out.height));
+  // Saved corners are coordinates in one stitched output.
+  Require(
+      scoreboard.saved_generation.empty() ||
+          Take(stitching::current_stitched_output_generation_id(launch.game.string())) == scoreboard.saved_generation,
+      "The saved scoreboard polygon belongs to another stitched output; select it again");
   std::ostringstream crop_properties;
-  crop_properties << "transform-object-meta=1;show-scoreboard=0;no-crop=" << out.render.no_crop
+  crop_properties << "transform-object-meta=1;no-crop=" << out.render.no_crop
                   << ";shadow-lift=" << out.render.shadow_lift_percent
                   << ";shadow-lift-black-point=" << out.render.lift_shadow_black_point
                   << ";exposure=" << out.render.exposure
-                  << CameraAngles(
-                         out.render.fixed_edge_rotation_angle_left, out.render.fixed_edge_rotation_angle_right);
+                  << CameraAngles(out.render.fixed_edge_rotation_angle_left, out.render.fixed_edge_rotation_angle_right)
+                  << scoreboard.text;
   g_object_set(
       crop,
       "plugin-type",
@@ -247,7 +256,7 @@ ProgramElements AddProgramElements(
   Pad meta(gst_element_get_static_pad(tracker, "src"), gst_object_unref);
   gst_pad_add_probe(meta.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnTracks, &observed, nullptr);
 
-  return {stitch, std::move(handoffs)};
+  return {stitch, crop, scoreboard.camera, std::move(handoffs)};
 }
 
 StreamingProgramResult Render(const StreamingProgramRequest& r) {
@@ -287,7 +296,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
 
   Object graph(gst_pipeline_new("streaming-program"), gst_object_unref);
   Require(bool(graph), "Could not create Program graph");
-  const auto [stitch, handoffs] = AddProgramElements(graph.get(), r, camera_config, observed);
+  const auto [stitch, crop, scoreboard_camera, handoffs] = AddProgramElements(graph.get(), r, camera_config, observed);
 
   VaStereoSourceConfig source_config{};
   source_config.gpu_id = amd.gpu_id;
@@ -306,6 +315,19 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const auto& right = first->cameras[1].info;
   Require(gst_video_colorimetry_is_equal(&left.colorimetry, &right.colorimetry), "Camera colorimetry differs");
   const auto& slower = int64_t(left.fps_n) * right.fps_d <= int64_t(right.fps_n) * left.fps_d ? left : right;
+  if (scoreboard_camera) {
+    // The cropper finds the game's time from a picture's place on the pair
+    // clock, which starts at zero with the first pair. Give it that pair's
+    // frame number on the recording's own clock.
+    const auto frame = gst_util_uint64_scale_round(origin, slower.fps_n, uint64_t(slower.fps_d) * GST_SECOND);
+    gchar* properties = nullptr;
+    g_object_get(crop, "plugin-private-config", &properties, nullptr);
+    const auto timeline = std::string(properties ? properties : "") +
+        ";scoreboard-camera-timeline=" + std::to_string(frame) + "," + std::to_string(slower.fps_n) + "," +
+        std::to_string(slower.fps_d);
+    g_free(properties);
+    g_object_set(crop, "plugin-private-config", timeline.c_str(), nullptr);
+  }
   const auto remaining = r.reader.duration() - r.start;
   const auto horizon = std::min(remaining, r.clip_end ? *r.clip_end - r.start : r.limit.value_or(remaining));
   // An output reports a pair once it has taken the picture and that pair's

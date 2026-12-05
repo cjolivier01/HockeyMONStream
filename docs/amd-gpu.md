@@ -2386,6 +2386,19 @@ the run ends with the recording. A pair counts as completed, and its
 accepted it. The runner checks each finished archive's frame count, codec and
 size on its anonymous descriptor before committing any of them.
 
+The shared cropper draws the scoreboard into the Program picture, so every
+output carries it. `program/ScoreboardCropperProperties` turns the launch's
+resolved settings into the cropper's properties: the saved corners, or the
+independent scoreboard camera with its recording, and the size, scale,
+placement and flips as configured, which the cropper resolves itself as it
+does for the NVIDIA application. Saved corners are coordinates in one stitched
+output, and the runner refuses corners saved for another. For the recorded
+scoreboard camera the runner gives the cropper the first pair's frame number
+on the recording's clock, from which the cropper finds each picture's game
+time. A game whose scoreboard was never selected, with the overlay left on, is
+refused as the default AMD runner refuses it: the selection dialog is not part
+of this entry point. Other scoreboard filters and sharpening stay refused.
+
 A graceful Stop drains the accepted pairs. An abort while the archives are
 still unnamed retires them. A standalone run then links its archives one at a
 time, as the default runner does: if a later link fails or the run is aborted
@@ -2393,5 +2406,5 @@ between two, the archives already linked stay published. A managed run
 publishes its set through the finalizer. The ordinary
 `hstream-finalize --game-dir DIR --new-run -- RUNNER ARGS...` wrapper runs the
 same managed publication and cleanup transaction as the default CLI. Preview,
-seeking, pause, live input, scoreboard, rink-map output, telemetry, the
-stitched archive and alternate application YAMLs are outside this entry point.
+seeking, pause, live input, rink-map output, telemetry, the stitched archive
+and alternate application YAMLs are outside this entry point.
