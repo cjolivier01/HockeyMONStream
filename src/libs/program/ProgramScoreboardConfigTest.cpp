@@ -31,6 +31,10 @@ int main(int argc, char** argv) {
         (*result)->requested_width == 384 && (*result)->requested_height == 432 &&
             (*result)->position == hm::scoreboard::Position::kUpperLeft,
         "Baseline dimensions/placement changed");
+    // The texts the sizes came from, for a consumer that resolves them itself.
+    Check(
+        (*result)->projected_width == "%10" && (*result)->projected_height == "%20" && (*result)->scale == "1.0",
+        "Configured scoreboard size or scale text changed");
     auto plan = hm::program::PrepareProgramScoreboard(**result, "saved", 1000, 1000, 3840, 2160);
     Check(
         plan.ok() && plan->width == 384 && plan->height == 192 && plan->left == 0, "Native aspect adjustment changed");

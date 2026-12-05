@@ -8,9 +8,8 @@ pipeline. On the shared graph, two VA camera streams reach the same
 alternating detected and skipped frames through rink filtering, tracking,
 the Program camera and the cropper. A separate archive branch preserves
 the uncropped 10-bit panorama. The opt-in `hstream-cli-streaming` target
-runs the shared graph for a finite, saved stereo recording and produces one
-HEVC/AAC Program archive. Switching the installed CLI and desktop to this
-graph remains open.
+runs the shared graph for a saved stereo recording and writes its Program
+archives. Switching the installed CLI and desktop to this graph remains open.
 [Shipped AMD capabilities](amd-gpu.md) · [Element contracts and suites](gpu-backend-element-contracts.md)
 
 NVIDIA keeps its current launcher. AMD keeps its own launcher and connects it
@@ -26,7 +25,7 @@ NVIDIA application sources stay outside the AMD build.
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | The shipped FP16 model misses the 99% detector gate in both inference modes. |
-| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a finite HEVC archive with recorded audio. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | Other sinks, preview and control on the streaming CLI, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
+| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The stitched archive, the encoded rink map and telemetry on the streaming CLI, its preview and control, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Automatic calibration, streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
@@ -1282,8 +1281,12 @@ source had in Bazel's sandbox, which is numbered anew for every action.
 
 Until cutover, `amd_program_lifecycle_test` continues to exercise the
 default ROCm CLI. The opt-in `streaming_program_archive_test` runs the same
-Python harness with `--streaming` against `hstream-cli-streaming` for the
-finite archive cases. The graph fixture covers additional branches. Full
+Python harness with `--streaming` against `hstream-cli-streaming`: the single
+archive's cases, the three archives together and aborted, `FAKE`, a run to
+the end of the recording, an archive without audio, and the saved scoreboard
+and the scoreboard camera by where their pixels land. The graph fixture
+covers
+additional branches. Full
 desktop and runtime-control coverage through the streaming CLI remains a
 milestone 8 requirement.
 

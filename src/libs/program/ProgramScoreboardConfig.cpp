@@ -138,28 +138,26 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
       return absl::FailedPreconditionError("Scoreboard requires a saved output-generation identity");
     if (!independent)
       result.generation = generation->Scalar();
-    const double scale =
-        Number(BaselineOnNull(
-                   config,
-                   Select(config, {std::begin(scoreboard::kScalePaths), std::end(scoreboard::kScalePaths)}),
-                   "rink.scoreboard.scoreboard_scale")
-                   .as<std::string>());
+    result.scale = BaselineOnNull(
+                       config,
+                       Select(config, {std::begin(scoreboard::kScalePaths), std::end(scoreboard::kScalePaths)}),
+                       "rink.scoreboard.scoreboard_scale")
+                       .as<std::string>();
+    const double scale = Number(result.scale);
     if (scale <= 0)
       return absl::InvalidArgumentError("Scoreboard scale must be positive");
-    result.requested_width = Dimension(
-        BaselineOnNull(
-            config,
-            CropSetting(config, "rink.scoreboard.projected_width", "scoreboard-projected-width"),
-            "rink.scoreboard.projected_width"),
-        output_width,
-        scale);
-    result.requested_height = Dimension(
-        BaselineOnNull(
-            config,
-            CropSetting(config, "rink.scoreboard.projected_height", "scoreboard-projected-height"),
-            "rink.scoreboard.projected_height"),
-        output_height,
-        scale);
+    const auto width = BaselineOnNull(
+        config,
+        CropSetting(config, "rink.scoreboard.projected_width", "scoreboard-projected-width"),
+        "rink.scoreboard.projected_width");
+    const auto height = BaselineOnNull(
+        config,
+        CropSetting(config, "rink.scoreboard.projected_height", "scoreboard-projected-height"),
+        "rink.scoreboard.projected_height");
+    result.requested_width = Dimension(width, output_width, scale);
+    result.requested_height = Dimension(height, output_height, scale);
+    result.projected_width = width.as<std::string>();
+    result.projected_height = height.as<std::string>();
     const auto position = BaselineOnNull(
         config,
         Select(config, {std::begin(scoreboard::kPositionPaths), std::end(scoreboard::kPositionPaths)}),

@@ -1,8 +1,9 @@
-#include "hstream/src/libs/program/StreamingProgramArchive.h"
+#include "hstream/src/libs/program/StreamingProgram.h"
 
 #include <gstnvdsmeta.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -20,7 +21,9 @@
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/ProgramRuntimeControl.h"
 #include "hstream/src/libs/program/RotationControls.h"
+#include "hstream/src/libs/program/ScoreboardCropperProperties.h"
 #include "hstream/src/libs/program/VaProgramBridge.h"
+#include "hstream/src/libs/program/VaSinkConversion.h"
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
@@ -69,6 +72,24 @@ void LoadPlugin(const fs::path& file, std::initializer_list<const char*> factori
     Require(matches, file.string() + " does not own the active " + name + " factory");
   }
 }
+// The plugins this executable was built with. Bazel makes an executable a
+// runfiles tree of its own only when it is itself asked for; a test that takes
+// the executable as data finds the same files in the output tree beside it.
+fs::path PluginDirectory() {
+  const auto executable = fs::canonical("/proc/self/exe");
+  const fs::path runfiles(executable.string() + ".runfiles/kstream/src/gst-plugins");
+  std::error_code missing;
+  if (fs::is_directory(runfiles, missing))
+    return runfiles;
+  // Only where the executable still sits in its output tree, at
+  // <output tree>/src/apps/hstream-cli. A copy elsewhere has no plugins beside it.
+  const auto package = executable.parent_path();
+  const auto sources = package.parent_path().parent_path();
+  Require(
+      package.filename() == "hstream-cli" && package.parent_path().filename() == "apps" && sources.filename() == "src",
+      "Cannot find the Program plugins built with " + executable.string());
+  return sources / "gst-plugins";
+}
 GstElement* Add(GstElement* graph, GstElement* element, const char* name) {
   Require(element, std::string("Missing Program element ") + name);
   if (!gst_bin_add(GST_BIN(graph), element)) {
@@ -105,17 +126,19 @@ std::string CameraAngles(float left, float right) {
 }
 
 struct ProgramElements {
-  GstElement *stitch, *handoff;
+  GstElement *stitch, *crop;
+  bool scoreboard_camera;
+  std::vector<GstElement*> handoffs; // One for each output, in the request's order.
 };
 
 ProgramElements AddProgramElements(
     GstElement* graph,
-    const StreamingArchiveRequest& r,
+    const StreamingProgramRequest& r,
     const fs::path& camera_config,
     Observations& observed) {
   const auto& launch = r.launch;
   const auto& amd = launch.amd;
-  const auto& out = r.archive.output;
+  const auto& out = r.program;
   const auto& cfg = launch.configuration.values;
   auto* stitch = Add(graph, gst_element_factory_make("hmstitcher", nullptr), "hmstitcher");
   auto* infer =
@@ -141,8 +164,10 @@ ProgramElements AddProgramElements(
   auto* camera = Add(graph, gst_element_factory_make("vpplaytracker", nullptr), "vpplaytracker");
   auto* crop = Add(graph, gst_element_factory_make("playcropper", nullptr), "playcropper");
   auto* demux = Add(graph, gst_element_factory_make("hstreambatchdemux", nullptr), "hstreambatchdemux");
+  std::vector<GstElement*> handoffs;
   // Budget serialized setup and per-camera stream events alongside queued frames.
-  auto* handoff = Add(graph, NewProgramHandoffSink(8 + amd.reader_queue_frames), "Program handoff");
+  for (size_t output = 0; output < r.outputs.size(); ++output)
+    handoffs.push_back(Add(graph, NewProgramHandoffSink(8 + amd.reader_queue_frames), "Program handoff"));
   std::ostringstream stitch_properties;
   stitch_properties << "one-pass-mode=0;high-bit-depth=1;fused-rgb10-remap=1;blend-mode=" << launch.blend.mode
                     << ";blend-feather-fraction=" << launch.blend.feather_fraction
@@ -177,13 +202,20 @@ ProgramElements AddProgramElements(
       "plugin-private-config",
       camera_properties.c_str(),
       nullptr);
+  const auto scoreboard =
+      Take(ResolveScoreboardCropperProperties(launch.configuration, launch.game, out.width, out.height));
+  // Saved corners are coordinates in one stitched output.
+  Require(
+      scoreboard.saved_generation.empty() ||
+          Take(stitching::current_stitched_output_generation_id(launch.game.string())) == scoreboard.saved_generation,
+      "The saved scoreboard polygon belongs to another stitched output; select it again");
   std::ostringstream crop_properties;
-  crop_properties << "transform-object-meta=1;show-scoreboard=0;no-crop=" << out.render.no_crop
+  crop_properties << "transform-object-meta=1;no-crop=" << out.render.no_crop
                   << ";shadow-lift=" << out.render.shadow_lift_percent
                   << ";shadow-lift-black-point=" << out.render.lift_shadow_black_point
                   << ";exposure=" << out.render.exposure
-                  << CameraAngles(
-                         out.render.fixed_edge_rotation_angle_left, out.render.fixed_edge_rotation_angle_right);
+                  << CameraAngles(out.render.fixed_edge_rotation_angle_left, out.render.fixed_edge_rotation_angle_right)
+                  << scoreboard.text;
   g_object_set(
       crop,
       "plugin-type",
@@ -206,22 +238,34 @@ ProgramElements AddProgramElements(
   Require(
       gst_element_link_many(stitch, infer, mask, tracker, camera, crop, demux, nullptr),
       "Cannot link streaming Program elements");
-  Pad src(gst_element_request_pad_simple(demux, "src_0"), gst_object_unref),
-      input(gst_element_get_static_pad(handoff, "sink"), gst_object_unref);
-  Require(src && input && gst_pad_link(src.get(), input.get()) == GST_PAD_LINK_OK, "Cannot link demux and encoder");
+  Pad src(gst_element_request_pad_simple(demux, "src_0"), gst_object_unref);
+  GstElement* picture = handoffs.front();
+  if (handoffs.size() > 1) {
+    // Every output borrows the cropper's one picture. A handoff holds its
+    // producer until the graph is PLAYING, so each branch prerolls behind a
+    // queue of one, which holds a reference to that picture and no copy of it.
+    picture = Add(graph, gst_element_factory_make("tee", nullptr), "tee");
+    for (auto* handoff : handoffs) {
+      auto* queue = Add(graph, gst_element_factory_make("queue", nullptr), "queue");
+      g_object_set(queue, "max-size-buffers", 1u, "max-size-bytes", 0u, "max-size-time", guint64(0), nullptr);
+      Require(gst_element_link_many(picture, queue, handoff, nullptr), "Cannot link a Program output branch");
+    }
+  }
+  Pad input(gst_element_get_static_pad(picture, "sink"), gst_object_unref);
+  Require(src && input && gst_pad_link(src.get(), input.get()) == GST_PAD_LINK_OK, "Cannot link demux and outputs");
   Pad meta(gst_element_get_static_pad(tracker, "src"), gst_object_unref);
   gst_pad_add_probe(meta.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnTracks, &observed, nullptr);
 
-  return {stitch, handoff};
+  return {stitch, crop, scoreboard.camera, std::move(handoffs)};
 }
 
-StreamingArchiveResult Render(const StreamingArchiveRequest& r) {
+StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const auto& launch = r.launch;
   const auto& amd = launch.amd;
-  const auto& out = r.archive.output;
-  const auto runfiles = fs::path(fs::canonical("/proc/self/exe").string() + ".runfiles/kstream/src/gst-plugins");
-  LoadPlugin(runfiles / "gst-dsxvideoconvert/hip/libgstdsxvideoconvert.so", {"dsxvideoconvert"});
-  LoadPlugin(runfiles / "gst-videoprep/libgsthstreamvideoprep.so", {"hmstitcher", "vpplaytracker", "playcropper"});
+  Require(!r.outputs.empty(), "Streaming Program needs an output");
+  const auto plugins = PluginDirectory();
+  LoadPlugin(plugins / "gst-dsxvideoconvert/hip/libgstdsxvideoconvert.so", {"dsxvideoconvert"});
+  LoadPlugin(plugins / "gst-videoprep/libgsthstreamvideoprep.so", {"hmstitcher", "vpplaytracker", "playcropper"});
   Require(register_hstream_batch_demux(), "Cannot register Program demux");
   Observations observed;
   {
@@ -252,7 +296,7 @@ StreamingArchiveResult Render(const StreamingArchiveRequest& r) {
 
   Object graph(gst_pipeline_new("streaming-program"), gst_object_unref);
   Require(bool(graph), "Could not create Program graph");
-  const auto [stitch, handoff] = AddProgramElements(graph.get(), r, camera_config, observed);
+  const auto [stitch, crop, scoreboard_camera, handoffs] = AddProgramElements(graph.get(), r, camera_config, observed);
 
   VaStereoSourceConfig source_config{};
   source_config.gpu_id = amd.gpu_id;
@@ -271,41 +315,36 @@ StreamingArchiveResult Render(const StreamingArchiveRequest& r) {
   const auto& right = first->cameras[1].info;
   Require(gst_video_colorimetry_is_equal(&left.colorimetry, &right.colorimetry), "Camera colorimetry differs");
   const auto& slower = int64_t(left.fps_n) * right.fps_d <= int64_t(right.fps_n) * left.fps_d ? left : right;
-  GstVideoInfo video{};
-  Require(gst_video_info_set_format(&video, GST_VIDEO_FORMAT_P010_10LE, out.width, out.height), "Invalid archive size");
-  video.fps_n = slower.fps_n;
-  video.fps_d = slower.fps_d;
-  video.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
-  video.colorimetry = left.colorimetry;
-  VaProgramSinkConfig sink{
-      VaProgramSinkKind::kHevcMp4,
-      amd.gpu_id,
-      video,
-      amd.output_pool_frames,
-      amd.operation_timeout_ns,
-      amd.cancellation_poll_ns,
-      false,
-      r.output_fd,
-      out.bitrate_kbps,
-      out.keyframe_interval,
-      amd.maximum_encoded_packet_bytes,
-      0,
-      nullptr,
-      std::nullopt};
-  const auto& settings = r.audio;
-  const auto& chapters = launch.chapters[settings.camera];
-  auto header = Take(media::Mp4AudioReader::Create(settings.reader));
-  Check(header->Open(chapters.front()));
-  VaBridgeAudio audio{settings.reader, chapters, origin + r.audio_offset};
-  sink.audio = VaProgramAudioConfig{
-      header->format(), settings.queue_samples, settings.bitrate, settings.alsa_device, false, settings.paced_playback};
-  header.reset();
-  const auto horizon = std::min(r.reader.duration() - r.start, r.clip_end ? *r.clip_end - r.start : *r.limit);
-  const auto delivered = [&](uint64_t sequence, GstClockTime pts, GstClockTime duration) {
-    const auto position = std::min(horizon, origin + pts + duration - r.start);
-    g_print("HSTREAM_AMD_FRAME sequence=%" G_GUINT64_FORMAT " time-ns=%" G_GUINT64_FORMAT "\n", sequence, origin + pts);
+  if (scoreboard_camera) {
+    // The cropper finds the game's time from a picture's place on the pair
+    // clock, which starts at zero with the first pair. Give it that pair's
+    // frame number on the recording's own clock.
+    const auto frame = gst_util_uint64_scale_round(origin, slower.fps_n, uint64_t(slower.fps_d) * GST_SECOND);
+    gchar* properties = nullptr;
+    g_object_get(crop, "plugin-private-config", &properties, nullptr);
+    const auto timeline = std::string(properties ? properties : "") +
+        ";scoreboard-camera-timeline=" + std::to_string(frame) + "," + std::to_string(slower.fps_n) + "," +
+        std::to_string(slower.fps_d);
+    g_free(properties);
+    g_object_set(crop, "plugin-private-config", timeline.c_str(), nullptr);
+  }
+  const auto remaining = r.reader.duration() - r.start;
+  const auto horizon = std::min(remaining, r.clip_end ? *r.clip_end - r.start : r.limit.value_or(remaining));
+  // An output reports a pair once it has taken the picture and that pair's
+  // audio. The run has completed the pair when its slowest output has.
+  std::vector<uint64_t> accepted(r.outputs.size(), 0);
+  const auto delivered = [&](size_t output, uint64_t sequence, GstClockTime pts, GstClockTime duration) {
     {
       std::lock_guard lock(observed.mutex);
+      accepted[output] = sequence + 1;
+      // Each report moves one output on by one pair. When that raises the
+      // least count, this output was the last to accept this pair.
+      if (*std::min_element(accepted.begin(), accepted.end()) <= observed.frames)
+        return;
+      observed.frames = sequence + 1;
+      const auto position = std::min(horizon, origin + pts + duration - r.start);
+      g_print(
+          "HSTREAM_AMD_FRAME sequence=%" G_GUINT64_FORMAT " time-ns=%" G_GUINT64_FORMAT "\n", sequence, origin + pts);
       g_print(
           "HSTREAM_PROGRESS processed_ns=%" G_GUINT64_FORMAT " total_ns=%" G_GUINT64_FORMAT
           " remaining_ns=%" G_GUINT64_FORMAT " stage=0 instance=aggregate instances=1 generation=%" G_GUINT64_FORMAT
@@ -314,12 +353,77 @@ StreamingArchiveResult Render(const StreamingArchiveRequest& r) {
           horizon,
           horizon - position,
           observed.progress_generation);
-      observed.frames = sequence + 1;
     }
     observed.changed.notify_all();
   };
-  auto bridge =
-      Take(VaProgramBridge::Create(handoff, sink, gpu::RgbResizeFilter::kNearest, std::move(audio), delivered));
+  std::optional<media::AudioFormat> audio_format;
+  if (r.audio) {
+    auto header = Take(media::Mp4AudioReader::Create(r.audio->reader));
+    Check(header->Open(launch.chapters[r.audio->camera].front()));
+    audio_format = header->format();
+  }
+  std::vector<std::unique_ptr<VaProgramBridge>> bridges;
+  for (size_t index = 0; index < r.outputs.size(); ++index) {
+    const auto& output = r.outputs[index];
+    const bool archive = output.kind == VaProgramSinkKind::kHevcMp4 || output.kind == VaProgramSinkKind::kH264Mp4;
+    Require(
+        archive || output.kind == VaProgramSinkKind::kDiscard, "Unsupported streaming Program output " + output.name);
+    GstVideoInfo video{};
+    Require(
+        gst_video_info_set_format(
+            &video,
+            output.kind == VaProgramSinkKind::kH264Mp4 ? GST_VIDEO_FORMAT_NV12 : GST_VIDEO_FORMAT_P010_10LE,
+            output.width,
+            output.height),
+        "Invalid size for Program output " + output.name);
+    video.fps_n = slower.fps_n;
+    video.fps_d = slower.fps_d;
+    video.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
+    video.colorimetry = left.colorimetry;
+    VaProgramSinkConfig sink{
+        output.kind,
+        amd.gpu_id,
+        video,
+        amd.output_pool_frames,
+        amd.operation_timeout_ns,
+        amd.cancellation_poll_ns,
+        false,
+        archive ? output.output_fd : -1,
+        output.bitrate_kbps,
+        output.keyframe_interval,
+        amd.maximum_encoded_packet_bytes,
+        0,
+        nullptr,
+        std::nullopt};
+    // An output that writes nothing still reads and takes the recorded track,
+    // so a run without archives finds the audio faults a run with them would.
+    std::optional<VaBridgeAudio> audio;
+    if (r.audio) {
+      audio = VaBridgeAudio{r.audio->reader, launch.chapters[r.audio->camera], origin + r.audio_offset};
+      sink.audio = VaProgramAudioConfig{
+          *audio_format,
+          r.audio->queue_samples,
+          r.audio->bitrate,
+          r.audio->alsa_device,
+          false,
+          r.audio->paced_playback};
+    }
+    const auto filter = output.interpolation ? Take(playcropper::VaArchiveFilter(*output.interpolation))
+                                             : gpu::RgbResizeFilter::kNearest;
+    bridges.push_back(Take(
+        VaProgramBridge::Create(
+            handoffs[index],
+            sink,
+            filter,
+            std::move(audio),
+            [&delivered, index](uint64_t sequence, GstClockTime pts, GstClockTime duration) {
+              delivered(index, sequence, pts, duration);
+            })));
+  }
+  const auto cancel_outputs = [&] {
+    for (const auto& bridge : bridges)
+      bridge->Cancel();
+  };
   // A blocked producer must wake on downstream failure even when its bounded appsrc queues are full.
   std::atomic<bool> done{false};
   bool eos = false;
@@ -356,7 +460,7 @@ StreamingArchiveResult Render(const StreamingArchiveRequest& r) {
       if (!status.ok()) {
         source->Interrupt();
         r.reader.Cancel();
-        bridge->Cancel();
+        cancel_outputs();
       }
       if (!status.ok())
         break;
@@ -367,7 +471,7 @@ StreamingArchiveResult Render(const StreamingArchiveRequest& r) {
     done.store(true);
     monitor.join();
     gst_object_unref(bus);
-    bridge->Cancel();
+    cancel_outputs();
     source.reset();
   });
   Check(
@@ -453,8 +557,10 @@ StreamingArchiveResult Render(const StreamingArchiveRequest& r) {
       reason = "end-boundary";
       break;
     }
-    if (!r.clip_end && r.limit && completed >= *r.limit)
+    if (!r.clip_end && r.limit && completed >= *r.limit) {
+      reason = "time-limit";
       break;
+    }
   }
   if (!submitted)
     return {0, 0, "interrupted"};
@@ -477,13 +583,14 @@ StreamingArchiveResult Render(const StreamingArchiveRequest& r) {
         "Timed out draining streaming Program graph");
     Check(pipeline_status);
   }
-  Check(bridge->Wait());
+  for (const auto& bridge : bridges)
+    Check(bridge->Wait());
   Require(observed.frames == submitted, "Streaming Program frame count changed before publication");
   return {submitted, observed.tracks, r.drain() ? "interrupted" : reason};
 }
 } // namespace
 
-absl::StatusOr<StreamingArchiveResult> RunStreamingProgramArchive(const StreamingArchiveRequest& request) {
+absl::StatusOr<StreamingProgramResult> RunStreamingProgram(const StreamingProgramRequest& request) {
   try {
     return Render(request);
   } catch (const RunError& e) {
