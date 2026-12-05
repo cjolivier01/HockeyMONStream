@@ -624,6 +624,7 @@ cc_library(
     testonly = True,
     srcs = ["VaStereoSeekReference.cpp"],
     hdrs = ["VaStereoReference.h"],
+    tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [
         ":va_stereo_graph_source",
@@ -650,6 +651,7 @@ cc_library(
     testonly = True,
     srcs = ["ProgramReferenceAudio.cpp"],
     hdrs = ["ProgramReferenceAudio.h"],
+    tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
     deps = ["//src/libs/media:mp4_audio_reader"],
