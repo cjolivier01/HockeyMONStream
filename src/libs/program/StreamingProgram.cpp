@@ -26,6 +26,7 @@
 #include "hstream/src/libs/program/VaProgramBridge.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
+#include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 
@@ -133,21 +134,60 @@ void AppendPrivateConfig(GstElement* element, const std::string& entries) {
   g_free(properties);
   g_object_set(element, "plugin-private-config", extended.c_str(), nullptr);
 }
+// The SDK's metadata copy leaves a frame's pipeline size unset on the
+// converter's output. The NVIDIA field mask element fills it in from the
+// surface. Here the detector comes first and checks it, so the Program path's
+// copy, which has the panorama's own size, gets it back as it leaves the
+// converter.
+GstPadProbeReturn RestorePipelineSize(GstPad*, GstPadProbeInfo* info, gpointer) {
+  auto* batch = gst_buffer_get_nvds_batch_meta(GST_PAD_PROBE_INFO_BUFFER(info));
+  for (auto* node = batch ? batch->frame_meta_list : nullptr; node; node = node->next) {
+    auto* frame = static_cast<NvDsFrameMeta*>(node->data);
+    if (!frame->pipeline_width && !frame->pipeline_height) {
+      frame->pipeline_width = frame->source_frame_width;
+      frame->pipeline_height = frame->source_frame_height;
+    }
+  }
+  return GST_PAD_PROBE_OK;
+}
+// The stitched archive is written as ten-bit HEVC. It must be fed the
+// stitcher's ten-bit panorama: an eight-bit one would be encoded without the
+// precision its stream claims.
+GstPadProbeReturn RequireTenBitPanorama(GstPad* pad, GstPadProbeInfo* info, gpointer) {
+  auto* event = GST_PAD_PROBE_INFO_EVENT(info);
+  if (GST_EVENT_TYPE(event) != GST_EVENT_CAPS)
+    return GST_PAD_PROBE_OK;
+  GstCaps* caps = nullptr;
+  gst_event_parse_caps(event, &caps);
+  const char* format =
+      caps && gst_caps_get_size(caps) ? gst_structure_get_string(gst_caps_get_structure(caps, 0), "format") : nullptr;
+  if (!format || !g_str_equal(format, "BGR10A2_LE")) {
+    auto* element = gst_pad_get_parent_element(pad);
+    GST_ELEMENT_ERROR(
+        element, STREAM, FORMAT, ("The stitched archive was not given the stitcher's ten-bit panorama"), (nullptr));
+    gst_object_unref(element);
+  }
+  return GST_PAD_PROBE_OK;
+}
 std::string CameraAngles(float left, float right) {
   return ";fixed-edge-rotation-angle-left=" + SerializeFixedEdgeRotationAngle(left) +
       ";fixed-edge-rotation-angle-right=" + SerializeFixedEdgeRotationAngle(right);
 }
 
 struct ProgramElements {
-  GstElement *stitch, *camera, *crop;
+  // panorama is the tee after the stitcher, where a stitched archive is asked
+  // for, and colour the caps filter that tells the Program path's converter
+  // the panorama's colorimetry once the cameras' is known.
+  GstElement *stitch, *camera, *crop, *panorama, *colour;
   bool scoreboard_camera;
-  std::vector<GstElement*> handoffs; // One for each output, in the request's order.
+  std::vector<GstElement*> handoffs; // One for each Program output, in the request's order.
 };
 
 ProgramElements AddProgramElements(
     GstElement* graph,
     const StreamingProgramRequest& r,
     const fs::path& camera_config,
+    const std::pair<int, int>& canvas,
     Observations& observed) {
   const auto& launch = r.launch;
   const auto& amd = launch.amd;
@@ -179,13 +219,21 @@ ProgramElements AddProgramElements(
   auto* demux = Add(graph, gst_element_factory_make("hstreambatchdemux", nullptr), "hstreambatchdemux");
   std::vector<GstElement*> handoffs;
   // Budget serialized setup and per-camera stream events alongside queued frames.
-  for (size_t output = 0; output < r.outputs.size(); ++output)
-    handoffs.push_back(Add(graph, NewProgramHandoffSink(8 + amd.reader_queue_frames), "Program handoff"));
+  for (const auto& output : r.outputs)
+    if (!output.panorama)
+      handoffs.push_back(Add(graph, NewProgramHandoffSink(8 + amd.reader_queue_frames), "Program handoff"));
+  // This runner stitches in high bit depth, and there the tone controls
+  // belong to the stitcher, as the NVIDIA configurator places them: the
+  // panorama carries them into the Program picture and the stitched archive
+  // alike, and the cropper is given none.
   std::ostringstream stitch_properties;
   stitch_properties << "one-pass-mode=0;high-bit-depth=1;fused-rgb10-remap=1;blend-mode=" << launch.blend.mode
                     << ";blend-feather-fraction=" << launch.blend.feather_fraction
                     << ";minimize-blend=" << launch.minimize_blend
-                    << ";compact-workspace=" << amd.compact_stitch_workspace;
+                    << ";compact-workspace=" << amd.compact_stitch_workspace
+                    << ";shadow-lift=" << out.render.shadow_lift_percent
+                    << ";shadow-lift-black-point=" << out.render.lift_shadow_black_point
+                    << ";exposure=" << out.render.exposure;
   const auto stage = cfg["pipeline"];
   g_object_set(
       stitch,
@@ -224,9 +272,7 @@ ProgramElements AddProgramElements(
       "The saved scoreboard polygon belongs to another stitched output; select it again");
   std::ostringstream crop_properties;
   crop_properties << "transform-object-meta=1;no-crop=" << out.render.no_crop
-                  << ";shadow-lift=" << out.render.shadow_lift_percent
-                  << ";shadow-lift-black-point=" << out.render.lift_shadow_black_point
-                  << ";exposure=" << out.render.exposure
+                  << ";shadow-lift=0;shadow-lift-black-point=0;exposure=0"
                   << CameraAngles(out.render.fixed_edge_rotation_angle_left, out.render.fixed_edge_rotation_angle_right)
                   << scoreboard.text;
   g_object_set(
@@ -248,12 +294,64 @@ ProgramElements AddProgramElements(
       "plugin-private-config",
       crop_properties.str().c_str(),
       nullptr);
+  GstElement *panorama = nullptr, *colour = nullptr;
+  if (handoffs.size() != r.outputs.size()) {
+    // The stitched archive takes the stitcher's ten-bit panorama, so the
+    // stitcher gives that to a tee. The Program path works in eight-bit RGBA
+    // and converts a copy of its own behind a queue of one, as the NVIDIA
+    // application's converter does at this place. The copy has its own
+    // metadata, which the Program path changes while the archive branch reads
+    // the panorama's.
+    g_object_set(stitch, "high-bit-depth-output", TRUE, nullptr);
+    panorama = Add(graph, gst_element_factory_make("tee", nullptr), "tee");
+    Pad fed(gst_element_get_static_pad(panorama, "sink"), gst_object_unref);
+    gst_pad_add_probe(fed.get(), GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, RequireTenBitPanorama, nullptr, nullptr);
+    auto* queue = Add(graph, gst_element_factory_make("queue", nullptr), "queue");
+    g_object_set(queue, "max-size-buffers", 1u, "max-size-bytes", 0u, "max-size-time", guint64(0), nullptr);
+    colour = Add(graph, gst_element_factory_make("capsfilter", nullptr), "capsfilter");
+    auto* convert = Add(graph, gst_element_factory_make("dsxvideoconvert", nullptr), "dsxvideoconvert");
+    g_object_set(convert, "gpu-id", guint(amd.gpu_id), "output-buffers", 1u, nullptr);
+    // The copy is the whole panorama at its own size: the converter would
+    // otherwise be free to choose another.
+    auto* rgba = Add(graph, gst_element_factory_make("capsfilter", nullptr), "capsfilter");
+    std::unique_ptr<GstCaps, decltype(&gst_caps_unref)> eight(
+        gst_caps_new_simple(
+            "video/x-raw",
+            "format",
+            G_TYPE_STRING,
+            "RGBA",
+            "width",
+            G_TYPE_INT,
+            canvas.first,
+            "height",
+            G_TYPE_INT,
+            canvas.second,
+            nullptr),
+        gst_caps_unref);
+    gst_caps_set_features(eight.get(), 0, gst_caps_features_new("memory:NVMM", nullptr));
+    g_object_set(rgba, "caps", eight.get(), nullptr);
+    Pad converted(gst_element_get_static_pad(rgba, "src"), gst_object_unref);
+    gst_pad_add_probe(converted.get(), GST_PAD_PROBE_TYPE_BUFFER, RestorePipelineSize, nullptr, nullptr);
+    Require(
+        gst_element_link_many(stitch, panorama, queue, colour, convert, rgba, infer, nullptr),
+        "Cannot link the panorama branch");
+  } else {
+    Require(gst_element_link(stitch, infer), "Cannot link the stitcher and the detector");
+  }
   Require(
-      gst_element_link_many(stitch, infer, mask, tracker, camera, crop, demux, nullptr),
+      gst_element_link_many(infer, mask, tracker, camera, crop, demux, nullptr),
       "Cannot link streaming Program elements");
   Pad src(gst_element_request_pad_simple(demux, "src_0"), gst_object_unref);
-  GstElement* picture = handoffs.front();
-  if (handoffs.size() > 1) {
+  // With no Program output the Program path still runs, for the camera and its
+  // telemetry, and its picture is dropped where it leaves the cropper.
+  GstElement* picture = nullptr;
+  if (handoffs.empty()) {
+    picture = Add(graph, gst_element_factory_make("fakesink", nullptr), "fakesink");
+    // It must not keep the last picture: the cropper has one buffer to give.
+    g_object_set(picture, "sync", FALSE, "async", FALSE, "enable-last-sample", FALSE, nullptr);
+  } else if (handoffs.size() == 1) {
+    picture = handoffs.front();
+  } else {
     // Every output borrows the cropper's one picture. A handoff holds its
     // producer until the graph is PLAYING, so each branch prerolls behind a
     // queue of one, which holds a reference to that picture and no copy of it.
@@ -269,7 +367,7 @@ ProgramElements AddProgramElements(
   Pad meta(gst_element_get_static_pad(tracker, "src"), gst_object_unref);
   gst_pad_add_probe(meta.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnTracks, &observed, nullptr);
 
-  return {stitch, camera, crop, scoreboard.camera, std::move(handoffs)};
+  return {stitch, camera, crop, panorama, colour, scoreboard.camera, std::move(handoffs)};
 }
 
 StreamingProgramResult Render(const StreamingProgramRequest& r) {
@@ -289,6 +387,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   LoadPlugin(plugins / "gst-videoprep/libgsthstreamvideoprep.so", {"hmstitcher", "vpplaytracker", "playcropper"});
   Require(register_hstream_batch_demux(), "Cannot register Program demux");
   Observations observed;
+  std::pair<int, int> canvas; // The stitcher's panorama.
   {
     auto artifacts = Take(stitching::lock_stitching_artifacts_for_load(launch.game.string(), 0));
     Require(
@@ -299,6 +398,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     observed.generation = Take(
         stitching::stitched_output_generation_id(
             artifacts.generation_id, 0, artifacts.canvas_size.width, artifacts.canvas_size.height));
+    canvas = {int(artifacts.canvas_size.width), int(artifacts.canvas_size.height)};
   }
   gchar* directory = g_dir_make_tmp("hstream-stream-camera-XXXXXX", nullptr);
   Require(directory, "Could not create private Program camera directory");
@@ -320,8 +420,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
 
   Object graph(gst_pipeline_new("streaming-program"), gst_object_unref);
   Require(bool(graph), "Could not create Program graph");
-  const auto [stitch, camera, crop, scoreboard_camera, handoffs] =
-      AddProgramElements(graph.get(), r, camera_config, observed);
+  const auto [stitch, camera, crop, panorama, colour, scoreboard_camera, handoffs] =
+      AddProgramElements(graph.get(), r, camera_config, canvas, observed);
 
   VaStereoSourceConfig source_config{};
   source_config.gpu_id = amd.gpu_id;
@@ -340,6 +440,23 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const auto& right = first->cameras[1].info;
   Require(gst_video_colorimetry_is_equal(&left.colorimetry, &right.colorimetry), "Camera colorimetry differs");
   const auto& slower = int64_t(left.fps_n) * right.fps_d <= int64_t(right.fps_n) * left.fps_d ? left : right;
+  if (colour) {
+    // The converter needs the panorama's colorimetry in its caps, and the
+    // stitcher's caps do not say it: the cameras' primaries and transfer, as
+    // full-range RGB.
+    GstVideoColorimetry packed = left.colorimetry;
+    packed.matrix = GST_VIDEO_COLOR_MATRIX_RGB;
+    packed.range = GST_VIDEO_COLOR_RANGE_0_255;
+    gchar* name = gst_video_colorimetry_to_string(&packed);
+    Require(name, "The cameras' colorimetry has no name for the Program path's converter");
+    std::unique_ptr<GstCaps, decltype(&gst_caps_unref)> ten(
+        gst_caps_new_simple(
+            "video/x-raw", "format", G_TYPE_STRING, "BGR10A2_LE", "colorimetry", G_TYPE_STRING, name, nullptr),
+        gst_caps_unref);
+    g_free(name);
+    gst_caps_set_features(ten.get(), 0, gst_caps_features_new("memory:NVMM", nullptr));
+    g_object_set(colour, "caps", ten.get(), nullptr);
+  }
   // The cropper finds the game's time from a picture's place on the pair
   // clock, which starts at zero with the first pair. Give it that pair's
   // frame number on the game's clock.
@@ -406,19 +523,29 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     Check(header->Open(launch.chapters[r.audio->camera].front()));
     audio_format = header->format();
   }
-  std::vector<std::unique_ptr<VaProgramBridge>> bridges;
+  // One bridge for each output, in the request's order. A Program output's
+  // is its own; the stitched archive's belongs to its branch.
+  std::vector<std::unique_ptr<VaProgramBridge>> owned;
+  std::vector<std::unique_ptr<VaStitchedArchiveBranch>> branches;
+  std::vector<VaProgramBridge*> bridges;
+  size_t program_output = 0;
   for (size_t index = 0; index < r.outputs.size(); ++index) {
     const auto& output = r.outputs[index];
     const bool archive = output.kind == VaProgramSinkKind::kHevcMp4 || output.kind == VaProgramSinkKind::kH264Mp4;
     Require(
         archive || output.kind == VaProgramSinkKind::kDiscard, "Unsupported streaming Program output " + output.name);
+    Require(
+        !output.panorama || (output.kind == VaProgramSinkKind::kHevcMp4 && output.interpolation && panorama),
+        "The stitched archive is an HEVC archive with a filter");
+    // The stitched archive describes the stitcher's whole panorama; its branch
+    // fits that to the encoder, and the fit must be the size the caller named.
     GstVideoInfo video{};
     Require(
         gst_video_info_set_format(
             &video,
             output.kind == VaProgramSinkKind::kH264Mp4 ? GST_VIDEO_FORMAT_NV12 : GST_VIDEO_FORMAT_P010_10LE,
-            output.width,
-            output.height),
+            output.panorama ? canvas.first : output.width,
+            output.panorama ? canvas.second : output.height),
         "Invalid size for Program output " + output.name);
     video.fps_n = slower.fps_n;
     video.fps_d = slower.fps_d;
@@ -452,20 +579,34 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
           false,
           r.audio->paced_playback};
     }
+    const auto completed = [&delivered, index](uint64_t sequence, GstClockTime pts, GstClockTime duration) {
+      delivered(index, sequence, pts, duration);
+    };
+    if (output.panorama) {
+      Require(
+          Take(
+              VaStitchedArchiveBranch::OutputSize(
+                  amd.gpu_id, GST_VIDEO_FORMAT_P010_10LE, canvas.first, canvas.second)) ==
+              std::make_pair(output.width, output.height),
+          "The stitched archive's size is not the panorama as the encoder takes it");
+      branches.push_back(Take(
+          VaStitchedArchiveBranch::Create(
+              sink, std::move(audio), 1, 8 + amd.reader_queue_frames, *output.interpolation, completed)));
+      auto* branch = branches.back()->element();
+      Require(
+          gst_bin_add(GST_BIN(graph.get()), branch) && gst_element_link(panorama, branch),
+          "Cannot link the stitched archive");
+      bridges.push_back(&branches.back()->bridge());
+      continue;
+    }
     const auto filter = output.interpolation ? Take(playcropper::VaArchiveFilter(*output.interpolation))
                                              : gpu::RgbResizeFilter::kNearest;
-    bridges.push_back(Take(
-        VaProgramBridge::Create(
-            handoffs[index],
-            sink,
-            filter,
-            std::move(audio),
-            [&delivered, index](uint64_t sequence, GstClockTime pts, GstClockTime duration) {
-              delivered(index, sequence, pts, duration);
-            })));
+    owned.push_back(
+        Take(VaProgramBridge::Create(handoffs[program_output++], sink, filter, std::move(audio), completed)));
+    bridges.push_back(owned.back().get());
   }
   const auto cancel_outputs = [&] {
-    for (const auto& bridge : bridges)
+    for (auto* bridge : bridges)
       bridge->Cancel();
   };
   // A blocked producer must wake on downstream failure even when its bounded appsrc queues are full.
@@ -631,7 +772,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         "Timed out draining streaming Program graph");
     Check(pipeline_status);
   }
-  for (const auto& bridge : bridges)
+  for (auto* bridge : bridges)
     Check(bridge->Wait());
   Require(observed.frames == submitted, "Streaming Program frame count changed before publication");
   // Every output has ended. The caller checks what they wrote before the run

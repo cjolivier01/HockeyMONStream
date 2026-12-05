@@ -732,7 +732,7 @@ cc_library(
         ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",
         ":program_handoff_sink", ":rotation_controls", ":runtime_control", ":scoreboard_cropper_properties",
         ":va_program_bridge",
-        ":va_program_sink", ":va_sink_conversion", ":va_stereo_graph_source",
+        ":va_program_sink", ":va_sink_conversion", ":va_stereo_graph_source", ":va_stitched_archive_branch",
         "//src/apps/apps-common:hstream_batch_demux",
         "//src/gst-plugins/gst-fieldmask:saved_field_mask", "//src/gst-plugins/gst-hminfer:hminfer",
         "//src/gst-plugins/gst-hmtracker:hmtracker", "//src/libs/gpu/vaapi:va_stereo_video",

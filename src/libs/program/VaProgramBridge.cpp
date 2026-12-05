@@ -390,7 +390,8 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitched
     const VaProgramSinkConfig& sink,
     std::optional<VaBridgeAudio> audio,
     std::pair<int, int> panorama,
-    ArchiveInterpolation interpolation) {
+    ArchiveInterpolation interpolation,
+    FrameCompleted completed) {
   if (panorama.first < sink.video.width || panorama.second < sink.video.height)
     return absl::InvalidArgumentError("Stitched archives cannot upscale the panorama");
   if (sink.kind != VaProgramSinkKind::kHevcMp4)
@@ -398,7 +399,7 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitched
   const auto filter = playcropper::VaArchiveFilter(interpolation);
   if (!filter.ok())
     return filter.status();
-  return Open(handoff, sink, *filter, std::move(audio), panorama);
+  return Open(handoff, sink, *filter, std::move(audio), panorama, std::move(completed));
 }
 
 absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Open(

@@ -67,7 +67,7 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
          G_OPTION_ARG_STRING,
          &raw.sinks,
          "Program outputs",
-         "FAKE,RENDER,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE"},
+         "FAKE,RENDER,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_STITCHED_FILE"},
         {"options", 'o', 0, G_OPTION_ARG_STRING_ARRAY, &raw.options, "Configuration overrides", "KEY=VALUE,..."},
         {"settings-overlay",
          0,
@@ -144,7 +144,7 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     for (std::string name; std::getline(names, name, ',');) {
       Require(
           name == "FAKE" || name == "RENDER" || name == "ENCODE_FILE" || name == "ENCODE_PROGRAM_4K_FILE" ||
-              name == "ENCODE_PROGRAM_MOBILE_FILE",
+              name == "ENCODE_PROGRAM_MOBILE_FILE" || name == "ENCODE_STITCHED_FILE",
           "Unsupported AMD Program sink: " + name);
       Require(result.sinks.insert(name).second, "Duplicate Program sink: " + name);
     }

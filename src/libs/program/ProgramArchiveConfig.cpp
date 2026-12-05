@@ -31,7 +31,8 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
     const ProgramOutputConfig& program,
     const std::filesystem::path& directory,
     const std::optional<BitratePerPixel>& source_bitrate,
-    const std::optional<std::pair<int, int>>& source_frame_rate) {
+    const std::optional<std::pair<int, int>>& source_frame_rate,
+    const std::optional<StitchedArchiveSource>& stitched) {
   try {
     std::map<std::string, ProgramArchiveConfig> result;
     std::set<std::filesystem::path> paths;
@@ -42,11 +43,17 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
       // Both derived copies take their geometry from Program rather than from
       // per-sink width/height, and neither inherits the camera's bitrate.
       const bool derived = four_k || mobile;
-      if (!derived && name != "ENCODE_FILE")
+      // The uncropped panorama. Its shape and size are the stitcher's and the
+      // encoder's, not Program's.
+      const bool panorama = name == "ENCODE_STITCHED_FILE";
+      if (!derived && !panorama && name != "ENCODE_FILE")
         continue;
+      if (panorama && (!stitched || stitched->width < 2 || stitched->height < 2))
+        return absl::InvalidArgumentError("The stitched archive needs the panorama's encoded size");
       const int sink_type = four_k ? sink_schema::kEncodeProgram4KFile
-          : mobile               ? sink_schema::kEncodeProgramMobileFile
-                                 : sink_schema::kEncodeFile;
+          : mobile                 ? sink_schema::kEncodeProgramMobileFile
+          : panorama               ? sink_schema::kEncodeStitchedFile
+                                   : sink_schema::kEncodeFile;
       YAML::Node sink;
       std::string prefix, section;
       for (const auto& entry : config.values["pipeline"]) {
@@ -74,6 +81,24 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
 
       auto output = program;
       std::optional<ArchiveInterpolation> archive_filter;
+      if (panorama) {
+        output.width = stitched->width;
+        output.height = stitched->height;
+        // The fit to the encoder is a reduction or nothing. Its filter is the
+        // sink's own, as on the NVIDIA archive branch; there is no canonical
+        // key, and no filter is assumed: the structural file names one.
+        const auto local = static_cast<const YAML::Node&>(sink)["interpolation-method"];
+        if (Null(local) || !local.IsScalar())
+          return absl::InvalidArgumentError(
+              "The stitched archive needs a scaling filter: " + prefix + "interpolation-method");
+        archive_filter = ParseArchiveInterpolation(local.Scalar());
+        if (!archive_filter)
+          return absl::InvalidArgumentError("Invalid " + prefix + "interpolation-method: " + local.Scalar());
+        // A keyframe interval the sink sets is the archive's own, as it is the
+        // NVIDIA sink's. Without one the archive keeps Program's.
+        if (!Null(sink["iframeinterval"]) && Rank(config, prefix + "iframeinterval") > 0)
+          output.keyframe_interval = unsigned(Positive(sink["iframeinterval"], prefix + "iframeinterval"));
+      }
       if (derived) {
         // 4K names the UHD bound, as in the shared NVIDIA archive sink: a
         // format contract, not another configurable output-size default. The
@@ -130,6 +155,8 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
         if (derived)
           return absl::UnimplementedError(
               std::string("Program ") + (four_k ? "4K" : "mobile") + " derives its size from the Program aspect");
+        if (panorama)
+          return absl::UnimplementedError("The stitched archive takes its size from the panorama and the encoder");
         const auto canonical = "video_out.output_" + dimension;
         if (Rank(config, prefix + dimension) >= Rank(config, canonical) &&
             Rank(config, prefix + dimension) >= Rank(config, "runtime.amd.output." + dimension))
@@ -137,7 +164,7 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
       }
       if (output.width < 2 || output.height < 2 || ((output.width | output.height) & 1))
         return absl::InvalidArgumentError("AMD archive dimensions must be positive even integers");
-      if (!derived && int64_t(output.width) * program.height != int64_t(output.height) * program.width)
+      if (!derived && !panorama && int64_t(output.width) * program.height != int64_t(output.height) * program.width)
         return absl::UnimplementedError("AMD archive scaling must preserve the Program aspect");
 
       const auto canonical_bitrate = config.values["video_out"]["bit_rate"];
@@ -182,6 +209,29 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
             return absl::InvalidArgumentError(seconds_path + " is not a usable keyframe interval at the source rate");
           output.keyframe_interval = *frames;
         }
+      } else if (panorama) {
+        // An explicit sink bitrate, else the cameras' bits per pixel over this
+        // archive's pixels, else the structural bitrate. Program's canonical
+        // and AMD bitrates are Program's.
+        output.bitrate_kbps = 0;
+        if (!Null(bitrate) && bitrate_rank > 0) {
+          output.bitrate_kbps = (Positive(bitrate, prefix + "bitrate") + 999) / 1000;
+        } else if (stitched->source_bitrate) {
+          const auto bits = scale_bitrate(*stitched->source_bitrate, output.width, output.height);
+          if (!bits || !*bits)
+            return absl::InvalidArgumentError("The stitched archive's bitrate cannot be derived from the cameras'");
+          // Whole kilobits, rounded up. A density that scales past what the
+          // encoder takes is held at the encoder's highest bitrate. The NVIDIA
+          // archive sink holds its own at the integer range.
+          if (!stitched->maximum_bitrate_kbps)
+            return absl::InvalidArgumentError("The stitched archive needs its encoder's highest bitrate");
+          const uint64_t kilobits = *bits / 1000 + (*bits % 1000 != 0);
+          output.bitrate_kbps = static_cast<unsigned>(std::min<uint64_t>(kilobits, stitched->maximum_bitrate_kbps));
+        } else if (!Null(bitrate)) {
+          output.bitrate_kbps = (Positive(bitrate, prefix + "bitrate") + 999) / 1000;
+        }
+        if (!output.bitrate_kbps)
+          return absl::InvalidArgumentError("The stitched archive needs a bitrate: " + prefix + "bitrate");
       } else {
         if (!four_k && Rank(config, "video_out.bit_rate") > bitrate_rank &&
             Rank(config, "video_out.bit_rate") > amd_bitrate_rank) {
@@ -218,7 +268,7 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
       // video_out.output_video_path names the Program video, not the copies
       // derived from it. Applying it to a derived route would resolve two
       // archives to one filename and fail the duplicate-path preflight.
-      if (!derived && Rank(config, "video_out.output_video_path") > Rank(config, prefix + "output-file")) {
+      if (!derived && !panorama && Rank(config, "video_out.output_video_path") > Rank(config, prefix + "output-file")) {
         const auto canonical = config.values["video_out"]["output_video_path"];
         if (!Null(canonical)) {
           file.reset(YAML::Clone(canonical));
@@ -246,9 +296,10 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
           name,
           ProgramArchiveConfig{
               id,
-              four_k       ? "program-4k"
-                  : mobile ? "program-mobile"
-                           : "program",
+              four_k         ? "program-4k"
+                  : mobile   ? "program-mobile"
+                  : panorama ? "stitched"
+                             : "program",
               path,
               output,
               !mobile,

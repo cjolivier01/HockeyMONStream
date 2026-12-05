@@ -35,6 +35,9 @@ int main() {
         "Preview controls lost");
     result = parse({"--enable-sinks=RENDER,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE"});
     Check(result.ok() && result->sinks.size() == 3, "Independent Program archives rejected");
+    // The runner decides whether it can write the stitched archive; the name is a sink's.
+    result = parse({"--enable-sinks=ENCODE_STITCHED_FILE,ENCODE_FILE"});
+    Check(result.ok() && result->sinks.count("ENCODE_STITCHED_FILE"), "The stitched archive sink was rejected");
     result = parse({"--stitch-frame-time=00:03:39", "--clean-expected-invalidation-id=saved-revision"});
     Check(
         result.ok() && result->saved_stitch_time == "00:03:39" && result->expected_invalidation == "saved-revision",

@@ -21,6 +21,14 @@ sink2:
   enc-type: 0
   codec: 2
   output-file: program_output.mp4
+# The uncropped panorama: HEVC, fitted to what the encoder takes.
+sink5:
+  type: 8
+  sink-id: 5
+  enc-type: 0
+  codec: 2
+  output-file: stitched_output.mp4
+  interpolation-method: default
 # The 4K copy of Program: HEVC, fitted inside 3840x2160.
 sink6:
   type: 9
