@@ -2,15 +2,19 @@
 
 Requires HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a
 saved, unrotated calibrated game with at least two seconds remaining, plus
-ffprobe/ffmpeg. Video readback here is solely an offline output verifier.
+ffprobe/ffmpeg, and PyYAML for the cases that read the saved game's camera
+lists. Video readback here is solely an offline output verifier.
 """
 
 from decimal import Decimal
+from fractions import Fraction
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import queue
+import select
 import signal
 import subprocess
 import sys
@@ -19,24 +23,213 @@ import threading
 import time
 
 
-def verify_clip(path, frames):
+def clean_environment():
+    """The caller's environment without what would make a run a desktop's or a managed job's."""
+    env = os.environ.copy()
+    for name in ["HSTREAM_UI_PREVIEW_OVERLAYS", "HSTREAM_JOB_MANIFEST", "HSTREAM_UI_PARENT_PID"]:
+        env.pop(name, None)
+    return env
+
+
+def verify_clip(path, frames, audio=True):
     probe = subprocess.check_output(
         ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)],
         text=True, timeout=20,
     )
     streams = json.loads(probe)["streams"]
     video = next(stream for stream in streams if stream["codec_type"] == "video")
-    audio = next(stream for stream in streams if stream["codec_type"] == "audio")
     assert int(video["nb_frames"]) == frames, (video, frames)
-    assert float(video["start_time"]) == float(audio["start_time"]) == 0, streams
-    assert abs(float(video["duration"]) - float(audio["duration"])) < (
-        1 / int(audio["sample_rate"]) + 0.000001
-    ), streams
+    if audio:
+        audio = next(stream for stream in streams if stream["codec_type"] == "audio")
+        assert float(video["start_time"]) == float(audio["start_time"]) == 0, streams
+        assert abs(float(video["duration"]) - float(audio["duration"])) < (
+            1 / int(audio["sample_rate"]) + 0.000001
+        ), streams
+    else:
+        assert [stream["codec_type"] for stream in streams] == ["video"] and float(video["start_time"]) == 0, streams
     subprocess.run(
         ["ffmpeg", "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"],
         stdout=subprocess.DEVNULL, check=True, timeout=30,
     )
     return video
+
+
+class PictureMismatch(AssertionError):
+    """Why an archive is not a copy of another: its reason is one of the four checks of `same_picture`."""
+
+    def __init__(self, reason, detail):
+        super().__init__((reason, detail))
+        self.reason = reason
+        self.detail = detail
+
+
+def presentation_times(path):
+    """The presentation time of each video frame, as an exact fraction of a second.
+
+    The times are in the order ffprobe returns the decoded frames, which is the order the pictures are shown
+    in, and are not sorted: a picture that carries another picture's time is then seen to.
+    """
+    probe = json.loads(subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=time_base:frame=pts",
+         "-of", "json", str(path)], text=True, timeout=60))
+    tick = Fraction(probe["streams"][0]["time_base"])
+    return [int(frame["pts"]) * tick for frame in probe["frames"]]
+
+
+def frame_psnr(copy, original, size, count, copy_frames="", original_frames=""):
+    """PSNR in dB of `count` frames of copy, each against the frame of original at the same place, at `size`.
+
+    Both streams are compared as 8-bit 4:2:0. The filter pairs frames by time, so both are first put on one time
+    base and numbered there: two containers' rounding of the same timestamps then cannot shift a pair.
+    """
+    place = ",settb=1/25,setpts=N"
+    stats = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(copy), "-i", str(original), "-lavfi",
+         "[1:v]scale=%s:flags=area,format=yuv420p%s%s[original];[0:v]format=yuv420p%s%s[copy];"
+         "[copy][original]psnr=stats_file=-:shortest=1" % (
+             size.replace("x", ":"), original_frames, place, copy_frames, place),
+         "-f", "null", "-"],
+        stdout=subprocess.PIPE, text=True, check=True, timeout=180).stdout
+    scores = [float(word[9:]) for line in stats.splitlines() for word in line.split() if word.startswith("psnr_avg:")]
+    if len(scores) != count:
+        raise PictureMismatch("frame count", (str(copy), "compared", len(scores), "expected", count))
+    return scores
+
+
+def same_picture(copy, original, frames, minimum=30.0):
+    """Each frame of an archive copy shows the same frame of the original at the same time, at the copy's size.
+
+    Four checks, each with its own reason in `PictureMismatch`. Both files have `frames` frames. Each frame is
+    presented when the original's is. Each measures at least `minimum` against its own original frame: a wrong
+    picture measures far under it. And each matches its own original better than the frame before it and the
+    frame after it, which a neighbouring frame of the right passage would not.
+    """
+    size = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+         "-of", "csv=p=0:s=x", str(copy)], text=True, timeout=20).strip()
+    assert frames >= 3, (str(copy), frames)
+    shown, expected = presentation_times(copy), presentation_times(original)
+    if len(shown) != frames or len(expected) != frames:
+        raise PictureMismatch("frame count", (str(copy), len(shown), str(original), len(expected), frames))
+    late = [i for i in range(frames) if abs(shown[i] - expected[i]) > Fraction(1, 2000)]
+    if late:
+        raise PictureMismatch("presentation time", (str(copy), late, [float(moment) for moment in shown],
+                                                    [float(moment) for moment in expected]))
+    own = frame_psnr(copy, original, size, frames)
+    if min(own) < minimum:
+        raise PictureMismatch("under the floor", (str(copy), size, own))
+    first_dropped = ",trim=start_frame=1"
+    last_dropped = ",trim=end_frame=%d" % (frames - 1)
+    # before[i] pairs the copy's frame i + 1 with the original's frame i; after[i] pairs frame i with frame i + 1.
+    before = frame_psnr(copy, original, size, frames - 1, copy_frames=first_dropped, original_frames=last_dropped)
+    after = frame_psnr(copy, original, size, frames - 1, copy_frames=last_dropped, original_frames=first_dropped)
+    displaced = sorted({i + 1 for i in range(frames - 1) if own[i + 1] <= before[i]} |
+                       {i for i in range(frames - 1) if own[i] <= after[i]})
+    if displaced:
+        raise PictureMismatch("neighbour", (str(copy), displaced, own, before, after))
+    return own
+
+
+def recording_rate(game):
+    """The slower frame rate of the two cameras the saved game names: the clock its stereo pairs run on."""
+    import yaml  # Only the hardware suite reads a saved game.
+    root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos"))) / game
+    videos = yaml.safe_load((root / "_hockeymon" / "config.yaml").read_text())["game"]["videos"]
+    cameras = []
+    for side in ("left", "right"):
+        rates = set()
+        for chapter in videos[side]:
+            # A chapter is named from the game's directory, or by its whole path.
+            rate = subprocess.check_output(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate",
+                 "-of", "csv=p=0", str(root / chapter)], text=True, timeout=30).strip().split(",")[0]
+            numerator, denominator = rate.split("/")
+            rates.add(Fraction(int(numerator), int(denominator)))
+        assert len(rates) == 1, (side, "the camera's chapters have more than one frame rate", sorted(rates))
+        cameras.append(rates.pop())
+    return min(cameras)
+
+
+def run_until(args, enough):
+    """Start a run and ask it to end once `enough(line)` holds for a line it printed.
+
+    Returns its exit code, the lines it printed, and whether that line came. The line counts only if it is
+    whole, was read within 150 s of the start, and came before the run was asked to end; at 150 s the run is
+    asked to end without it. From that request it has 120 s, which covers the two phases in which it retires
+    its descendants and then the release of its claim. The pipe is read here, without a thread, and is never
+    waited on for longer than a fifth of a second, so a descendant that keeps it open cannot hold this past the
+    run's own end. However this returns, the pipe has been closed, and a run still alive then has been killed
+    and waited for.
+    """
+    process = subprocess.Popen(
+        args, env=clean_environment(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        descriptor = process.stdout.fileno()
+        os.set_blocking(descriptor, False)
+        pending, log, reached = b"", [], False
+        began, asked, ended, closed = time.monotonic(), None, None, False
+        deadline = began + 150
+
+        def take(line, whole=True):
+            nonlocal reached
+            log.append(line)
+            if whole and asked is None and not reached and time.monotonic() <= deadline:
+                reached = bool(enough(line))
+
+        while True:
+            now = time.monotonic()
+            if asked is None and (reached or now > deadline):
+                process.terminate()
+                asked = now
+            if asked is not None and now - asked > 120:
+                break
+            if ended is None and process.poll() is not None:
+                ended = now
+            if ended is not None and now - ended > 2:
+                break
+            chunk = None
+            # Before the request to end, the wait stops at the deadline.
+            wait = 0 if ended is not None else 0.2 if asked is not None else max(0, min(0.2, deadline - now))
+            if not closed and select.select([descriptor], [], [], wait)[0]:
+                chunk = os.read(descriptor, 65536)
+                closed = not chunk
+            if chunk:
+                *complete, pending = (pending + chunk).split(b"\n")
+                for line in complete:
+                    take(line.decode(errors="replace") + "\n")
+            elif closed and pending:
+                # The pipe is at its end, so a last line without a newline is whole.
+                take(pending.decode(errors="replace"))
+                pending = b""
+            elif ended is not None:
+                break
+            elif closed:
+                # Every writer has closed the pipe and the run is still alive: its deadlines still hold.
+                time.sleep(0.2)
+        if pending:
+            # The pipe is still open somewhere: this text could have grown, so it is kept and not judged.
+            take(pending.decode(errors="replace"), whole=False)
+    finally:
+        try:
+            if process.poll() is None:
+                process.kill()
+            code = process.wait(timeout=30)
+        finally:
+            process.stdout.close()
+    return code, log, reached
+
+
+def recording_end(cli, game, start):
+    """The synchronized end of the recording, from an unbounded run's first progress record."""
+    code, log, reached = run_until(
+        [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start,
+         "--options=telemetry.enabled=false",
+         "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"],
+        lambda line: line.startswith("HSTREAM_PROGRESS processed_ns="))
+    assert reached and code == 143, ("recording end", reached, code, "".join(log)[-2000:])
+    record = next(line for line in log if line.startswith("HSTREAM_PROGRESS processed_ns="))
+    total = int(next(word[9:] for word in record.split() if word.startswith("total_ns=")))
+    return Decimal(start) + Decimal(total) / 10**9
 
 
 def run_case(cli, game, start, directory, case, streaming=False):
@@ -45,14 +238,28 @@ def run_case(cli, game, start, directory, case, streaming=False):
     review = case in ("review_sigint", "review_sigterm")
     clip = case.startswith("clip_")
     boundary = case in ("clip_boundary", "clip_settings_overlay")
+    # These end by themselves: a bounded run that writes nothing, an unbounded one at the source's end, and a
+    # bounded archive of a game played without its recorded audio.
+    discard = case == "discard"
+    source_eos = case == "source_eos"
+    video_only = case == "video_only"
     review_directory = None
     original_mask = None
-    sinks = "FAKE" if seek or review else "ENCODE_FILE"
+    sinks = "FAKE" if seek or review or discard else "ENCODE_FILE"
+    limit = Decimal("0.251")
+    source_end = None
+    if source_eos:
+        source_end = recording_end(cli, game, start)
+        start = str(source_end - Decimal("0.4"))
     archives = {}
-    if case == "archive_codecs":
+    if case in ("archive_codecs", "archives_abort"):
         sinks += ",ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE"
-        archives = {"program": (path, "hevc"), "program-4k": (directory / "4k.mp4", "hevc"),
-                    "program-mobile": (directory / "mobile.mp4", "h264")}
+        archives = {"program": (path, "hevc"), "program-4k": (directory / (case + "-4k.mp4"), "hevc"),
+                    "program-mobile": (directory / (case + "-mobile.mp4"), "h264")}
+    # The three-archive cases name the Program size and the mobile bound themselves, so the size each archive
+    # must have is known before the run says anything: Program as named, the 4K copy inside 3840x2160, and the
+    # mobile copy inside its bound.
+    archive_sizes = {"program": (3840, 2160), "program-4k": (3840, 2160), "program-mobile": (1920, 1080)}
     args = [
         cli, "-g", game, "--enable-sources=URI-MULTIPLE",
         "--enable-sinks=" + sinks,
@@ -61,13 +268,22 @@ def run_case(cli, game, start, directory, case, streaming=False):
         "--options=video_out.output_video_path=" + str(path),
     ]
     if archives:
-        args.extend(["-t=0.251", "--options=pipeline.sink6.output-file=" + str(archives["program-4k"][0]),
-                     "--options=pipeline.sink7.output-file=" + str(archives["program-mobile"][0])])
+        args.extend(["-t=0.251" if case == "archive_codecs" else "-t=20",
+                     "--options=pipeline.sink6.output-file=" + str(archives["program-4k"][0]),
+                     "--options=pipeline.sink7.output-file=" + str(archives["program-mobile"][0]),
+                     "--options=runtime.amd.output.width=%d,runtime.amd.output.height=%d" % archive_sizes["program"],
+                     "--options=video_out.program_mobile.max_width=%d,video_out.program_mobile.max_height=%d"
+                     % archive_sizes["program-mobile"]])
+    if discard or video_only:
+        args.append("-t=" + str(limit))
+    if video_only:
+        args.append("--options=pipeline.hmaudio.enable=0")
     if streaming:
-        args.append("--options=telemetry.enabled=false")
+        # The switch is spelled both ways, as the launchers and the reference run spell it.
+        args.append("--options=telemetry.enabled=" + ("0" if discard else "false"))
         if case == "archive_controls":
             args.append("-t=.6")
-        elif not clip and case != "limit_one":
+        elif not clip and not archives and case not in ("limit_one", "discard", "source_eos", "video_only"):
             args.append("-t=20")
     if clip:
         # Start is the synchronized source time, including when supplied by the game.
@@ -86,9 +302,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
         args.extend(["--settings-overlay", str(overlay), "-t=0.251"])
     if case == "limit_one":
         args.append("-t=0.001")
-    env = os.environ.copy()
-    for name in ["HSTREAM_UI_PREVIEW_OVERLAYS", "HSTREAM_JOB_MANIFEST", "HSTREAM_UI_PARENT_PID"]:
-        env.pop(name, None)
+    env = clean_environment()
     if review:
         env["HSTREAM_RINK_MASK_PAINT_FLOW"] = "1"
     process = subprocess.Popen(
@@ -142,8 +356,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
                 clip_result.append(line.strip().split("reason=", 1)[1])
             if line.startswith("HSTREAM_AMD_FRAME "):
                 frames += 1
-                if clip:
-                    frame_times.append(int(next(word[8:] for word in line.split() if word.startswith("time-ns="))))
+                frame_times.append(int(next(word[8:] for word in line.split() if word.startswith("time-ns="))))
                 if case == "clip_drain_abort" and not acted and frame_times[-1] >= int(endpoint * 10**9):
                     acted = True
                     process.terminate()
@@ -159,7 +372,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
                         send("q")
                     elif case == "sigint":
                         process.send_signal(signal.SIGINT)
-                    elif case == "sigterm":
+                    elif case in ("sigterm", "archives_abort"):
                         process.terminate()
                     elif case == "abort_then_stop":
                         os.kill(process.pid, signal.SIGSTOP)
@@ -186,11 +399,11 @@ def run_case(cli, game, start, directory, case, streaming=False):
                     os.kill(process.pid, signal.SIGCONT)
                     process.send_signal(signal.SIGINT)
         code = process.wait(timeout=5)
-        expected = {"clip_drain_abort": 143, "sigterm": 143, "abort_then_stop": 143, "paused_eof": 1, "queued_quit": 130, "clip_queued_quit": 130}.get(case, 0)
+        expected = {"clip_drain_abort": 143, "sigterm": 143, "archives_abort": 143, "abort_then_stop": 143, "paused_eof": 1, "queued_quit": 130, "clip_queued_quit": 130}.get(case, 0)
         if review:
             expected = 130 if case == "review_sigint" else 143
         assert code == expected, (case, code, expected)
-        if not archives and not boundary and case not in ("queued_quit", "queued_end_seek", "limit_one", "clip_source_eos", "clip_queued_quit"):
+        if case != "archive_codecs" and not boundary and case not in ("queued_quit", "queued_end_seek", "limit_one", "clip_source_eos", "clip_queued_quit", "discard", "source_eos", "video_only"):
             assert acted, (case, "control request was never sent")
         if review:
             assert frames == 0 and review_directory and not review_directory.exists()
@@ -205,8 +418,44 @@ def run_case(cli, game, start, directory, case, streaming=False):
             if boundary:
                 boundary_ns = int(endpoint * 10**9)
                 assert len(frame_times) >= 2 and frame_times[-2] < boundary_ns <= frame_times[-1], frame_times
-        published = code == 0 and not seek
+        published = code == 0 and not seek and not discard
         assert path.exists() == published, (case, "publication")
+        for kind, (filename, _) in archives.items():
+            assert filename.exists() == published, (case, kind, "publication")
+        # What the run said it would write, and at which size, whether or not it went on to publish it.
+        announced, kinds, sizes = [], {}, {}
+        for line in log:
+            if line.startswith("HSTREAM_OUTPUT type=archive "):
+                fields, _, filename = line.rstrip("\n").partition(" path=")
+                record = dict(word.split("=", 1) for word in fields.split()[1:])
+                announced.append((record["kind"], Path(filename), record["codec"]))
+                kinds[record["sink"]] = record["kind"]
+            elif line.startswith("HSTREAM_AMD_ARCHIVE "):
+                record = dict(word.split("=", 1) for word in line.split()[1:])
+                sizes[kinds[record["sink"]]] = (int(record["width"]), int(record["height"]))
+        if archives:
+            assert sorted(announced) == sorted((kind, filename, codec) for kind, (filename, codec) in archives.items()), (
+                case, announced)
+            assert sizes == archive_sizes, (case, sizes)
+        if discard or source_eos or video_only or case == "archive_codecs":
+            # The run ended where it was asked to, not merely with some frames. The clock is the recording's
+            # own, read from its files: each pair is one period after the one before it.
+            rate = recording_rate(game)
+            period = Fraction(10**9) / rate
+            assert frame_times, (case, "no frames")
+            # The first reported pair lies within one period after the start.
+            assert 0 <= frame_times[0] - Fraction(start) * 10**9 < period, (case, frame_times[0], start, float(period))
+            for index, moment in enumerate(frame_times):
+                assert abs(moment - (frame_times[0] + index * period)) <= 1000, (
+                    case, index, moment, frame_times[0], rate)
+            if source_eos:
+                # The recording ends where its last pair does, so the pairs from the first one fill the time
+                # to that end, to a thousandth of a period.
+                fit = (Fraction(source_end) * 10**9 - frame_times[0]) / period
+                assert abs(fit - frames) <= Fraction(1, 1000), (case, frames, float(fit))
+            else:
+                # The last pair is the first whose end completes the limit.
+                assert frames == math.ceil(Fraction(limit) * rate), (case, frames, limit, rate)
         if case == "archive_controls":
             for ack in ["HSTREAM_SEEK status=failed generation=1 reason=local-render-required",
                         "HSTREAM_PROGRESS status=reset generation=2", "HSTREAM_PREVIEW channel=program status=unavailable generation=3",
@@ -217,28 +466,25 @@ def run_case(cli, game, start, directory, case, streaming=False):
             game_root = Path(env.get("HM_GAME_DIR", str(Path.home() / "Videos")))
             assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists()
             completed = [line for line in log if line.startswith("HSTREAM_AMD_COMPLETE ")]
-            assert bool(completed) == published, (case, completed)
-            if published:
-                assert ("frames=" + str(frames) + " ") in completed[0], completed
+            assert bool(completed) == (code == 0), (case, completed)
+            if completed:
+                assert frames > 0 and ("frames=" + str(frames) + " ") in completed[0], (case, frames, completed)
         if published:
             assert frames > 0, (case, "no completed frames")
             if case == "limit_one":
                 assert frames == 1, (case, frames)
             if archives:
-                announced = []
-                for line in log:
-                    if line.startswith("HSTREAM_OUTPUT type=archive "):
-                        fields, _, filename = line.rstrip("\n").partition(" path=")
-                        record = dict(word.split("=", 1) for word in fields.split()[1:])
-                        announced.append((record["kind"], Path(filename), record["codec"]))
-                expected = []
                 for kind, (filename, codec) in archives.items():
-                    observed = verify_clip(filename, frames)["codec_name"]
-                    assert observed == codec, (kind, observed, codec)
-                    expected.append((kind, filename, observed))
-                assert sorted(announced) == sorted(expected), (announced, expected)
+                    observed = verify_clip(filename, frames)
+                    assert observed["codec_name"] == codec, (kind, observed["codec_name"], codec)
+                    # Each file has the size the launch asked for.
+                    assert (int(observed["width"]), int(observed["height"])) == archive_sizes[kind], (kind, observed)
+                    # A copy shows Program's picture, frame for frame, whichever codec, size and bitrate it has.
+                    if filename != path:
+                        same_picture(filename, path, frames)
             else:
-                video = verify_clip(path, frames)
+                video = verify_clip(path, frames, audio=not video_only)
+                assert (int(video["width"]), int(video["height"])) == sizes["program"], (case, video, sizes)
             if case == "archive_controls":
                 numerator, denominator = map(int, video["avg_frame_rate"].split("/"))
                 # The command sequence must leave the requested 0.6 s intact at this source rate.
@@ -274,7 +520,8 @@ if __name__ == "__main__":
         streaming = "--streaming" in sys.argv[2:]
         requested = [arg for arg in sys.argv[2:] if arg != "--streaming"]
         if streaming and not requested:
-            requested = ["limit_one", "clip_boundary", "clip_settings_overlay", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort"]
+            requested = ["limit_one", "clip_boundary", "clip_settings_overlay", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort",
+                         "archive_codecs", "archives_abort", "discard", "source_eos", "video_only"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
