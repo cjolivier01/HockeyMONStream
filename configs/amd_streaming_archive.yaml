@@ -1,4 +1,4 @@
-# Structural connections consumed by the finite stereo Program archive runner.
+# Structural connections consumed by the streaming stereo Program runner.
 # Camera tuning, detector selection, geometry, bitrate, GOP and audio bounds
 # come from the normal baseline, user, game and launch layers.
 ds-playtracker:
@@ -21,6 +21,20 @@ sink2:
   enc-type: 0
   codec: 2
   output-file: program_output.mp4
+# The 4K copy of Program: HEVC, fitted inside 3840x2160.
+sink6:
+  type: 9
+  sink-id: 6
+  enc-type: 0
+  codec: 2
+  output-file: program_4k_output.mp4
+# The phone-sized copy of Program: H.264, fitted inside video_out.program_mobile.
+sink7:
+  type: 10
+  sink-id: 7
+  enc-type: 0
+  codec: 1
+  output-file: program_mobile_output.mp4
 primary-gie:
   enable: 1
   config-file: config_infer_yolov8_hockey_fp16.yaml

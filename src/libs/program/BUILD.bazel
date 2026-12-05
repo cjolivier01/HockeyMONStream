@@ -118,6 +118,15 @@ cc_test(
     deps = [":archive_config"],
 )
 
+# The streaming runner's own structural file, which a ROCm build may name.
+cc_test(
+    name = "streaming_archive_config_test",
+    srcs = ["StreamingArchiveConfigTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)", "$(location //configs:amd_streaming_archive.yaml)"],
+    data = ["//configs:baseline.yaml", "//configs:amd_streaming_archive.yaml"],
+    deps = [":archive_config"],
+)
+
 cc_test(
     name = "output_config_test",
     srcs = ["ProgramOutputConfigTest.cpp"],
@@ -615,6 +624,7 @@ cc_library(
     testonly = True,
     srcs = ["VaStereoSeekReference.cpp"],
     hdrs = ["VaStereoReference.h"],
+    tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [
         ":va_stereo_graph_source",
@@ -641,6 +651,7 @@ cc_library(
     testonly = True,
     srcs = ["ProgramReferenceAudio.cpp"],
     hdrs = ["ProgramReferenceAudio.h"],
+    tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
     deps = ["//src/libs/media:mp4_audio_reader"],
@@ -656,18 +667,20 @@ cc_test(
 )
 
 cc_library(
-    name = "streaming_program_archive",
+    name = "streaming_program",
     data = [
         "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
         "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
     ],
-    srcs = ["StreamingProgramArchive.cpp"],
-    hdrs = ["StreamingProgramArchive.h"],
+    srcs = ["StreamingProgram.cpp"],
+    hdrs = ["StreamingProgram.h"],
+    tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
     deps = [
-        ":archive_config", ":audio_config", ":calibration", ":launch_config", ":program_handoff_sink",
-        ":rotation_controls", ":runtime_control", ":va_program_bridge", ":va_stereo_graph_source",
+        ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",
+        ":program_handoff_sink", ":rotation_controls", ":runtime_control", ":va_program_bridge", ":va_program_sink",
+        ":va_sink_conversion", ":va_stereo_graph_source",
         "//src/apps/apps-common:hstream_batch_demux",
         "//src/gst-plugins/gst-fieldmask:saved_field_mask", "//src/gst-plugins/gst-hminfer:hminfer",
         "//src/gst-plugins/gst-hmtracker:hmtracker", "//src/libs/gpu/vaapi:va_stereo_video",
