@@ -20,7 +20,7 @@
 #include "AmdPipelineOptions.h"
 #include "PlaybackProgress.h"
 #ifdef HSTREAM_STREAMING_PROGRAM
-#include "hstream/src/libs/program/StreamingProgramArchive.h"
+#include "hstream/src/libs/program/StreamingProgram.h"
 #endif
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/gst-plugins/gst-amd-program/AmdProgramGraph.h"
@@ -170,10 +170,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
   std::signal(SIGTERM, Stop);
   std::signal(SIGINT, Stop);
-  Require(
-      args.sinks.size() == 1 && args.sinks.count("ENCODE_FILE"),
-      "Streaming Program requires the single ENCODE_FILE sink");
-  Require(args.limit || args.clip_end, "Streaming Program requires --time-limit or --clip-end-time");
+  Require(!args.sinks.count("RENDER"), "Streaming Program has no preview; remove the RENDER sink");
 #endif
   const bool encoding = args.sinks.count("ENCODE_FILE") || args.sinks.count("ENCODE_PROGRAM_4K_FILE") ||
       args.sinks.count("ENCODE_PROGRAM_MOBILE_FILE");
@@ -194,8 +191,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   Require(
       launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 || launch.blend.mode != "laplacian",
       "Streaming Program supports eleven Laplacian blend levels");
+  // An option spells this switch 0 or 1 as readily as false or true.
+  const auto telemetry = launch.configuration.values["telemetry"]["enabled"];
   Require(
-      !launch.configuration.values["telemetry"]["enabled"].as<bool>(),
+      telemetry.IsScalar() && (telemetry.Scalar() == "0" || (telemetry.Scalar() != "1" && !telemetry.as<bool>())),
       "Streaming Program cannot record telemetry; set telemetry.enabled=false");
 #endif
   const auto start = args.start.value_or(output_config.start_ns);
@@ -312,12 +311,14 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
   std::map<std::string, std::unique_ptr<hm::program::ProgramFileOutput>> files;
   for (const auto& [name, archive] : archives) {
+#ifndef HSTREAM_STREAMING_PROGRAM
     if (archive.interpolation)
       g_printerr(
           "AMD %s renders its crop directly at archive size. Resize method %d is unused; "
           "its crop area averages reductions of 1.75x or more, up to 4 taps per axis\n",
           archive.kind.c_str(),
           static_cast<int>(*archive.interpolation));
+#endif
     std::filesystem::create_directories(archive.path.parent_path());
     files.emplace(name, Take(hm::program::ProgramFileOutput::Create(archive.path)));
     g_print(
@@ -397,10 +398,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     audio_source_offset = std::llround(offset);
   }
 #ifdef HSTREAM_STREAMING_PROGRAM
-  Require(
-      args.sinks.size() == 1 && archives.size() == 1 && archives.begin()->second.hevc,
-      "Streaming Program requires one HEVC Program archive sink");
-  Require(audio_config.has_value(), "Streaming Program requires recorded camera audio");
   Require(!scoreboard_camera_config, "Streaming Program cannot render a scoreboard camera");
   auto next_check = std::chrono::steady_clock::time_point{};
   const auto interval =
@@ -413,20 +410,47 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         Stop(SIGTERM);
     }
   };
-  const auto& archive = archives.begin()->second;
+  // Every selected sink takes the cropper's one Program picture. An archive
+  // fits it to its own size; FAKE converts it and writes nothing.
+  std::vector<hm::program::StreamingOutput> outputs;
+  for (const auto& name : args.sinks) {
+    const auto archive = archives.find(name);
+    if (archive == archives.end()) {
+      outputs.push_back(
+          {name,
+           hm::program::VaProgramSinkKind::kDiscard,
+           output_config.width,
+           output_config.height,
+           0,
+           0,
+           -1,
+           std::nullopt});
+      continue;
+    }
+    const auto& encoded = archive->second;
+    outputs.push_back(
+        {name,
+         encoded.hevc ? hm::program::VaProgramSinkKind::kHevcMp4 : hm::program::VaProgramSinkKind::kH264Mp4,
+         encoded.output.width,
+         encoded.output.height,
+         encoded.output.bitrate_kbps,
+         encoded.output.keyframe_interval,
+         files.at(name)->fd(),
+         encoded.interpolation});
+  }
   const char* clip_reason = "interrupted";
   auto report_clip = absl::MakeCleanup([&] {
     if (args.clip_end)
       g_print("HSTREAM_CLIP_RESULT reason=%s\n", clip_reason);
   });
   const auto completed = Take(
-      hm::program::RunStreamingProgramArchive(
+      hm::program::RunStreamingProgram(
           {launch,
-           archive,
+           output_config,
+           outputs,
            calibration,
            *source,
-           files.begin()->second->fd(),
-           *audio_config,
+           audio_config ? &*audio_config : nullptr,
            audio_source_offset,
            start,
            limit,
@@ -437,16 +461,17 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            poll_owner}));
   if (!completed.frames)
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
-  const auto track = Take(
-      hm::media::ReadMp4VideoTrack(
-          "/proc/self/fd/" + std::to_string(files.begin()->second->fd()),
-          launch.amd.operation_timeout_ns,
-          AbortRequested));
-  Require(
-      track.frames == completed.frames && track.codec == hm::media::VideoCodec::kHevc &&
-          track.width == archive.output.width && track.height == archive.output.height,
-      "Streaming Program encoded archive does not match the completed graph (" + std::to_string(track.frames) + "/" +
-          std::to_string(completed.frames) + ")");
+  for (const auto& [name, archive] : archives) {
+    const auto track = Take(
+        hm::media::ReadMp4VideoTrack(
+            "/proc/self/fd/" + std::to_string(files.at(name)->fd()), launch.amd.operation_timeout_ns, AbortRequested));
+    Require(
+        track.frames == completed.frames &&
+            track.codec == (archive.hevc ? hm::media::VideoCodec::kHevc : hm::media::VideoCodec::kH264) &&
+            track.width == archive.output.width && track.height == archive.output.height,
+        "Streaming Program " + archive.kind + " archive does not match the completed graph (" +
+            std::to_string(track.frames) + "/" + std::to_string(completed.frames) + ")");
+  }
   commit(completed.frames, completed.tracks);
   clip_reason = DrainRequested() ? "interrupted" : completed.reason;
 #else
