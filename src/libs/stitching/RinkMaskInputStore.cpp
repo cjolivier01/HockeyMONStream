@@ -14,6 +14,7 @@
 #include <cstring>
 #include <iomanip>
 #include <sstream>
+#include <utility>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/StatusMacros.h"
@@ -227,13 +228,21 @@ absl::StatusOr<fs::path> create_staging(const fs::path& game) {
   HM_RETURN_IF_ERROR(write_owned_directory_marker(path, kOwnedMarker, kOwnedContents));
   return path;
 }
-absl::Status publish_staging(Staging& staged, const fs::path& game, const std::string& id) {
+absl::Status publish_staging(Staging& staged, Descriptor& payload, const fs::path& game, const std::string& id) {
   HM_RETURN_IF_ERROR(sync_path(staged.path, true));
   const fs::path target = hm::game_storage::StateDirectory(game) / "rink-mask-input" / id;
   if (::rename(staged.path.c_str(), target.c_str()) != 0) {
     if (errno != EEXIST && errno != ENOTEMPTY)
       return io_error("Cannot publish rink-mask input");
-    HM_RETURN_IF_ERROR(remove_owned_directory(staged.path, kOwnedMarker, kOwnedContents));
+    // NFS keeps an unlinked TIFF in the staging directory while its writer is open.
+    // Only release this handle on collision. A newly published input keeps its lease through inspection.
+    if (::close(std::exchange(payload.value, -1)) != 0)
+      return io_error("Cannot close the duplicate rink-mask image");
+    auto removed = remove_owned_directory(staged.path, kOwnedMarker, kOwnedContents);
+    if (!removed.ok())
+      return absl::Status(
+          removed.code(),
+          "Could not discard the temporary copy of the rink-mask image. " + std::string(removed.message()));
   }
   staged.path.clear();
   HM_RETURN_IF_ERROR(sync_path(hm::game_storage::StateDirectory(game) / "rink-mask-input", true));
@@ -369,7 +378,7 @@ absl::StatusOr<RinkMaskInput> PublishRinkMaskInput(
   HM_ASSIGN_OR_RETURN(id, hash_text(text));
   HM_RETURN_IF_ERROR(write_file(staged.path / "manifest.yaml", text));
   HM_RETURN_IF_ERROR(cancelled(stop));
-  HM_RETURN_IF_ERROR(publish_staging(staged, game, id));
+  HM_RETURN_IF_ERROR(publish_staging(staged, fd, game, id));
   return InspectRinkMaskInput(game, id, limits, stop);
 }
 
@@ -564,7 +573,7 @@ absl::Status CopyRinkMaskInput(
   if (::fstat(input.storage->descriptor, &current) != 0 || !same_file(input.storage->identity, current))
     return absl::AbortedError("Retained rink-mask input changed while copying");
   HM_RETURN_IF_ERROR(write_file(staged.path / "manifest.yaml", input.storage->manifest));
-  HM_RETURN_IF_ERROR(publish_staging(staged, destination, id));
+  HM_RETURN_IF_ERROR(publish_staging(staged, fd, destination, id));
   auto checked = InspectRinkMaskInput(destination, id, limits);
   return checked.ok() ? absl::OkStatus() : checked.status();
 }
