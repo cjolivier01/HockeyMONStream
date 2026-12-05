@@ -33,7 +33,7 @@ YAML::Node Choice(
   return selected;
 }
 } // namespace
-absl::Status ValidateAmdProgramAdmission(const config::ProgramConfiguration& config) {
+absl::Status ValidateAmdProgramAdmission(const config::ProgramConfiguration& config, bool records_telemetry) {
   try {
     const auto stitching = Choice(config, {"stitching.enabled", "pipeline.hmstitcher.enable"});
     if (stitching.IsNull() || !Flag(stitching))
@@ -137,13 +137,36 @@ absl::Status ValidateAmdProgramAdmission(const config::ProgramConfiguration& con
       reject({std::string("plot.") + flag}, "diagnostic overlays");
     reject({"pipeline.osd.enable"}, "DeepStream OSD");
     reject({"pipeline.ds-playtracker.private-properties.rink-camera-enable"}, "rink framing");
-    for (const auto* property : {"telemetry-db-dir", "telemetry-csv-dir"})
-      for (const auto* bag : {"", "properties.", "private-properties."}) {
-        const auto path = std::string("pipeline.ds-playtracker.") + bag + property;
-        const auto value = get_node(config.values, path);
-        if (value && !value->IsNull() && !value->as<std::string>().empty())
+    // The telemetry directory, under either of its names and spelled with
+    // dashes or underscores, in each place a play tracker setting can sit.
+    for (const std::string bag : {"", "properties.", "private-properties."}) {
+      const auto settings =
+          get_node(config.values, "pipeline.ds-playtracker" + (bag.empty() ? "" : "." + bag.substr(0, bag.size() - 1)));
+      if (!settings || !settings->IsMap())
+        continue;
+      for (const auto& entry : *settings) {
+        const auto spelled = entry.first.as<std::string>();
+        auto key = spelled;
+        std::replace(key.begin(), key.end(), '_', '-');
+        const auto path = "pipeline.ds-playtracker." + bag + spelled;
+        // The NVIDIA application lets this typed string replace the whole
+        // private map, the telemetry directory with it, also when the string
+        // is empty. A runner that records builds the play tracker's settings
+        // itself and reads none, so the key is refused wherever it is set.
+        if (records_telemetry && bag == "properties." && key == "plugin-private-config" && !entry.second.IsNull())
+          return absl::UnimplementedError(
+              "Streaming Program does not read " + path + "; set play tracker settings under private-properties");
+        if ((key != "telemetry-db-dir" && key != "telemetry-csv-dir") || entry.second.IsNull() ||
+            entry.second.as<std::string>().empty())
+          continue;
+        if (!records_telemetry)
           return absl::UnimplementedError("AMD Program does not yet support telemetry recording: " + path);
+        if (bag != "private-properties.")
+          return absl::InvalidArgumentError(
+              "Set the telemetry directory with pipeline.ds-playtracker.private-properties.telemetry-db-dir, not " +
+              path);
       }
+    }
     const auto interval = get_node(config.values, "pipeline.primary-gie.interval");
     if (interval && interval->as<int>() != 0)
       return absl::UnimplementedError("AMD Program currently requires pipeline.primary-gie.interval=0");

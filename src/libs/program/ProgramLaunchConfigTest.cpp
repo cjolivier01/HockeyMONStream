@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 
 namespace {
@@ -65,6 +66,19 @@ int main(int argc, char** argv) {
             result->chapters[0][1] == game_dir / "left1.mp4" && result->frame_offsets[0] == 2.5,
         "Saved chapters or fractional synchronization changed");
     Check(result->camera["zoom-in-aggressiveness"].as<int>() == 61, "Game camera tuning did not override user tuning");
+    Check(
+        result->camera_file == fs::canonical(config_root / "play_tracker_config.yaml"),
+        "The camera file the launch read is not named: " + result->camera_file.string());
+    // The launch keeps the text of the three files it parsed, byte for byte.
+    const auto bytes = [](const fs::path& file) {
+      std::ifstream input(file, std::ios::binary);
+      return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    };
+    Check(
+        !result->application_text.empty() && result->application_text == bytes(config_root / "app.yaml") &&
+            !result->camera_text.empty() && result->camera_text == bytes(result->camera_file) &&
+            !result->inference_text.empty() && result->inference_text == bytes(result->inference_file),
+        "The launch did not keep the text of a file it read");
     Check(!result->tiling, "Baseline must leave two-half detection disabled");
     const auto overlay_path = fixture.root / "run,settings=1.yaml";
     auto overlay = YAML::Load(
@@ -350,7 +364,10 @@ int main(int argc, char** argv) {
     Check(result.ok(), result.status().ToString());
     Check(
         result->camera["zoom-in-aggressiveness"].as<int>() == 29 &&
+            result->camera_file == game_dir / "custom-camera.yaml" &&
+            result->camera_text == bytes(game_dir / "custom-camera.yaml") &&
             result->inference_file == game_dir / "custom-infer.yaml" &&
+            result->inference_text == bytes(game_dir / "custom-infer.yaml") &&
             result->inference["property"]["network-mode"].as<int>() == 2,
         "Game-relative native selection was ignored");
     overridden = load({"rink.camera.zoom_in_aggressiveness=83"});

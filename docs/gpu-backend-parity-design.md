@@ -25,7 +25,7 @@ NVIDIA application sources stay outside the AMD build.
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | The shipped FP16 model misses the 99% detector gate in both inference modes. |
-| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The stitched archive, the encoded rink map and telemetry on the streaming CLI, its preview and control, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
+| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. The shared play tracker records its telemetry database, and a managed run publishes it with the archives. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The stitched archive and the encoded rink map on the streaming CLI, its preview and control, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Automatic calibration, streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
@@ -870,7 +870,8 @@ database, and the application owes it:
   (`deepstream_app.cpp:242-259`, `:540`);
 - refusing seek while capturing (`PipelineApp.cpp:7367`); AMD refuses seek
   only while encoding;
-- admission of the database for publication, which AMD passes as false today.
+- admission of the database for publication, which the default AMD CLI passes
+  as false today and the opt-in streaming runner as true.
 
 Each row in [Feature ownership](#feature-ownership) is delivered with its
 application half and an end-to-end test, or it is not delivered.
@@ -1283,9 +1284,10 @@ Until cutover, `amd_program_lifecycle_test` continues to exercise the
 default ROCm CLI. The opt-in `streaming_program_archive_test` runs the same
 Python harness with `--streaming` against `hstream-cli-streaming`: the single
 archive's cases, the three archives together and aborted, `FAKE`, a run to
-the end of the recording, an archive without audio, and the saved scoreboard
-and the scoreboard camera by where their pixels land. The graph fixture
-covers
+the end of the recording, an archive without audio, the saved scoreboard
+and the scoreboard camera by where their pixels land, and a telemetry
+database from a run that completes and from one that is aborted. The graph
+fixture covers
 additional branches. Full
 desktop and runtime-control coverage through the streaming CLI remains a
 milestone 8 requirement.
@@ -1317,7 +1319,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Geometric tracking | Have | 6 |
 | Camera policy † | Have | 6 |
 | Rink framing: anticipation, goal framing, adaptive zoom † | Refused | 6, with `vpplaytracker` |
-| Telemetry recording (DriveGPT database) | Refused | 6: a complete database from the harness that replays within tolerance. Publication at 7 |
+| Telemetry recording (DriveGPT database) | Refused by the default CLI. The opt-in streaming CLI records it, and a managed run publishes it | 6: a complete database from the harness that replays within tolerance. Publication at 7 |
 | Telemetry-backed seek history | Refused | 8, after seek |
 | Program crop, tone, scoreboard camera | Have | 6 |
 | Saved scoreboard overlay with bilinear filtering | Have | 6 |

@@ -20,6 +20,9 @@
 #include "AmdPipelineOptions.h"
 #include "PlaybackProgress.h"
 #ifdef HSTREAM_STREAMING_PROGRAM
+#include "TelemetryConfiguration.h"
+#include "hstream/src/libs/program/ProgramRunConfiguration.h"
+#include "hstream/src/libs/program/ProgramTelemetryConfig.h"
 #include "hstream/src/libs/program/StreamingProgram.h"
 #endif
 #include "absl/cleanup/cleanup.h"
@@ -53,6 +56,13 @@
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 
 namespace {
+// The streaming runner records the play tracker's telemetry. The default
+// runner has no play tracker element to record it.
+#ifdef HSTREAM_STREAMING_PROGRAM
+constexpr bool kRecordsTelemetry = true;
+#else
+constexpr bool kRecordsTelemetry = false;
+#endif
 static_assert(std::atomic<int>::is_always_lock_free, "Signal cancellation requires lock-free atomics");
 std::atomic<int> interrupted{0};
 void Stop(int signal) {
@@ -165,7 +175,7 @@ hm::gpu::VaVideoReaderConfig Reader(
   return reader;
 }
 void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& owned_game, std::string& owned_token) {
-  hm::publication::ValidatePipelineStart(false);
+  hm::publication::ValidatePipelineStart(kRecordsTelemetry);
 #ifdef HSTREAM_STREAMING_PROGRAM
   Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
   std::signal(SIGTERM, Stop);
@@ -191,11 +201,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   Require(
       launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 || launch.blend.mode != "laplacian",
       "Streaming Program supports eleven Laplacian blend levels");
-  // An option spells this switch 0 or 1 as readily as false or true.
-  const auto telemetry = launch.configuration.values["telemetry"]["enabled"];
-  Require(
-      telemetry.IsScalar() && (telemetry.Scalar() == "0" || (telemetry.Scalar() != "1" && !telemetry.as<bool>())),
-      "Streaming Program cannot record telemetry; set telemetry.enabled=false");
 #endif
   const auto start = args.start.value_or(output_config.start_ns);
   const auto limit = args.limit;
@@ -251,7 +256,37 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
   const hm::program::ProgramCalibrationRequest calibration{args.saved_stitch_time, args.expected_invalidation};
   Status(hm::program::ValidateProgramCalibrationSelection(launch.saved_game, calibration));
-  Status(hm::program::ValidateAmdProgramAdmission(launch.configuration));
+  Status(hm::program::ValidateAmdProgramAdmission(launch.configuration, kRecordsTelemetry));
+  const auto managed_work = hm::publication::EnvironmentWorkingDirectory();
+#ifdef HSTREAM_STREAMING_PROGRAM
+  // Whether the play tracker records its database, and where. A managed run
+  // is told now, so that it cannot complete without the database it asked for.
+  const bool managed = !hm::publication::EnvironmentManifest().empty();
+  const auto telemetry = Take(
+      hm::program::ResolveProgramTelemetryConfig(launch.configuration, launch.game, args.game, managed, managed_work));
+  if (managed)
+    hm::publication::RequireTelemetry(!telemetry.directory.empty());
+  // A recording stores the text of each configuration file the settings name,
+  // and of the structural file. They are read here, during startup, and not
+  // after the mask review below, which waits for the operator. The two files
+  // the launch read are named where it found them, and all three are stored
+  // as the launch parsed them.
+  YAML::Node referenced_files;
+  if (!telemetry.directory.empty()) {
+    YAML::Node references;
+    references["resolved"] = YAML::Clone(launch.configuration.values);
+    references["resolved"]["pipeline"]["ds-playtracker"]["config-file"] = launch.camera_file.string();
+    references["resolved"]["pipeline"]["primary-gie"]["config-file"] = launch.inference_file.string();
+    references["app"]["config-file"] = launch.application_file.string();
+    referenced_files = Take(SnapshotTelemetryConfigFiles(
+        references, {launch.application_file.parent_path(), std::filesystem::current_path()}));
+    hm::program::UseLaunchTexts(
+        referenced_files,
+        {{launch.application_file, launch.application_text},
+         {launch.camera_file, launch.camera_text},
+         {launch.inference_file, launch.inference_text}});
+  }
+#endif
   {
     ReviewStopSignal interrupt(SIGINT), terminate(SIGTERM);
     Status(hm::stitching::review_saved_field_mask(launch.game.string(), args.expected_invalidation.value_or(""), [] {
@@ -264,7 +299,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   // A stitched archive uses the slower camera clock.
   std::optional<std::pair<int, int>> source_frame_rate;
   std::filesystem::path archive_directory;
-  const auto managed_work = hm::publication::EnvironmentWorkingDirectory();
   if (encoding) {
     archive_directory = managed_work;
     if (archive_directory.empty())
@@ -433,11 +467,54 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
          files.at(name)->fd(),
          encoded.interpolation});
   }
+  std::optional<hm::program::StreamingTelemetry> recording;
+  if (!telemetry.directory.empty()) {
+    hm::program::ProgramRunRecord record;
+    record.start_ns = start;
+    // Each camera's saved start on its own clock, as the NVIDIA application records it.
+    for (size_t camera = 0; camera < 2; ++camera) {
+      const auto& info = source->video_info(camera);
+      record.camera_start_ns[camera] =
+          Take(hm::program::CameraStartNs(launch.frame_offsets[camera], info.fps_n, info.fps_d));
+    }
+    record.telemetry_directory = telemetry.directory;
+    record.telemetry_game_id = telemetry.game_id;
+    record.application_file = launch.application_file;
+    record.camera_file = launch.camera_file;
+    record.inference_file = launch.inference_file;
+    auto archive = hm::program::ProgramRunConfiguration(launch.configuration, launch.saved_game, record);
+    archive["referenced-files"] = referenced_files;
+    recording =
+        hm::program::StreamingTelemetry{telemetry.directory, telemetry.game_id, [archive](GstClockTime first_sample) {
+                                          auto stored = YAML::Clone(archive);
+                                          hm::program::SetFirstSampleTime(stored, first_sample);
+                                          return YAML::Dump(stored) + "\n";
+                                        }};
+  }
   const char* clip_reason = "interrupted";
   auto report_clip = absl::MakeCleanup([&] {
     if (args.clip_end)
       g_print("HSTREAM_CLIP_RESULT reason=%s\n", clip_reason);
   });
+  // Each archive is read back from its anonymous descriptor once its output
+  // has ended: the frames the run completed, in the codec and at the size it
+  // announced. The runner asks before it declares the run complete, so a
+  // recording is not closed as complete over an archive that is not.
+  const auto verify_archives = [&](uint64_t frames) -> absl::Status {
+    for (const auto& [name, archive] : archives) {
+      const auto track = hm::media::ReadMp4VideoTrack(
+          "/proc/self/fd/" + std::to_string(files.at(name)->fd()), launch.amd.operation_timeout_ns, AbortRequested);
+      if (!track.ok())
+        return track.status();
+      if (track->frames != frames ||
+          track->codec != (archive.hevc ? hm::media::VideoCodec::kHevc : hm::media::VideoCodec::kH264) ||
+          track->width != archive.output.width || track->height != archive.output.height)
+        return absl::InvalidArgumentError(
+            "Streaming Program " + archive.kind + " archive does not match the completed graph (" +
+            std::to_string(track->frames) + "/" + std::to_string(frames) + ")");
+    }
+    return absl::OkStatus();
+  };
   const auto completed = Take(
       hm::program::RunStreamingProgram(
           {launch,
@@ -453,20 +530,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            AbortRequested,
            DrainRequested,
            [] { Stop(SIGINT); },
-           poll_owner}));
+           poll_owner,
+           recording ? &*recording : nullptr,
+           verify_archives}));
   if (!completed.frames)
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
-  for (const auto& [name, archive] : archives) {
-    const auto track = Take(
-        hm::media::ReadMp4VideoTrack(
-            "/proc/self/fd/" + std::to_string(files.at(name)->fd()), launch.amd.operation_timeout_ns, AbortRequested));
-    Require(
-        track.frames == completed.frames &&
-            track.codec == (archive.hevc ? hm::media::VideoCodec::kHevc : hm::media::VideoCodec::kH264) &&
-            track.width == archive.output.width && track.height == archive.output.height,
-        "Streaming Program " + archive.kind + " archive does not match the completed graph (" +
-            std::to_string(track.frames) + "/" + std::to_string(completed.frames) + ")");
-  }
   commit(completed.frames, completed.tracks);
   clip_reason = DrainRequested() ? "interrupted" : completed.reason;
 #else

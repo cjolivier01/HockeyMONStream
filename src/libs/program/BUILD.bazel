@@ -488,6 +488,41 @@ cc_test(
     deps = [":scoreboard_cropper_properties", "@com_google_absl//absl/strings"],
 )
 
+cc_library(
+    name = "telemetry_config",
+    srcs = ["ProgramTelemetryConfig.cpp"],
+    hdrs = ["ProgramTelemetryConfig.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        "//src/libs/common:config_layers", "//src/libs/common:config_path", "//src/libs/common:game_storage",
+        "//src/libs/common:user_config", "@yaml-cpp", "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "telemetry_config_test",
+    srcs = ["ProgramTelemetryConfigTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)", "$(location //configs:amd_streaming_archive.yaml)"],
+    data = ["//configs:baseline.yaml", "//configs:amd_streaming_archive.yaml"],
+    deps = [":telemetry_config"],
+)
+
+cc_library(
+    name = "run_configuration",
+    srcs = ["ProgramRunConfiguration.cpp"],
+    hdrs = ["ProgramRunConfiguration.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["//src/libs/common:config_layers", "@yaml-cpp"],
+)
+
+cc_test(
+    name = "run_configuration_test",
+    srcs = ["ProgramRunConfigurationTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)", "$(location //configs:amd_streaming_archive.yaml)"],
+    data = ["//configs:baseline.yaml", "//configs:amd_streaming_archive.yaml"],
+    deps = [":run_configuration"],
+)
+
 cc_test(
     name = "scoreboard_config_test",
     srcs = ["ProgramScoreboardConfigTest.cpp"],

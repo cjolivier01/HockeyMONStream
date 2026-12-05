@@ -4,7 +4,9 @@
 #include "hstream/src/libs/stitching/CameraSourceStart.h"
 
 #include <cmath>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
@@ -29,6 +31,15 @@ absl::StatusOr<std::filesystem::path> Reference(
   if (!value || !value->IsScalar())
     return absl::InvalidArgumentError("Missing configuration reference: " + key);
   return hm::config::ResolveReference(value->as<std::string>(), Rank(config.ranks, key), roots, key);
+}
+// A configuration file's text, read once: what the launch parses is what a
+// recording of the run archives.
+std::string ReadText(const std::filesystem::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  if (!input.is_open() || input.bad())
+    throw std::runtime_error("Cannot read " + path.string());
+  return text;
 }
 } // namespace
 absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
@@ -62,7 +73,8 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
       return absl::FailedPreconditionError("Program requires saved game configuration and calibration");
     result.saved_game = YAML::Clone(**game);
     result.application_file = fs::absolute(application_file);
-    const auto native = YAML::LoadFile(result.application_file.string());
+    result.application_text = ReadText(result.application_file);
+    const auto native = YAML::Load(result.application_text);
     YAML::Node overlay;
     if (!settings_overlay.empty()) {
       const auto loaded = ReadRuntimeSettingsOverlay(settings_overlay);
@@ -103,11 +115,13 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     const auto camera_file = Reference(result.configuration, roots, "pipeline.ds-playtracker.config-file");
     if (!camera_file.ok())
       return camera_file.status();
+    result.camera_file = fs::canonical(*camera_file);
+    result.camera_text = ReadText(result.camera_file);
     auto camera = tracking::ResolveProgramCameraConfig(
         result.configuration.values,
         result.configuration.ranks,
         Rank(result.configuration.ranks, "pipeline.ds-playtracker.config-file"),
-        YAML::LoadFile(camera_file->string()));
+        YAML::Load(result.camera_text));
     if (!camera.ok())
       return camera.status();
     result.camera = (*camera)["play-tracker"];
@@ -122,7 +136,8 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     if (!inference_file.ok())
       return inference_file.status();
     result.inference_file = fs::canonical(*inference_file);
-    result.inference = YAML::LoadFile(result.inference_file.string());
+    result.inference_text = ReadText(result.inference_file);
+    result.inference = YAML::Load(result.inference_text);
     const auto tiling =
         detection::ReadTileInferenceSettings(result.configuration.values["pipeline"]["primary-gie"]["tiled-inference"]);
     if (!tiling.ok())

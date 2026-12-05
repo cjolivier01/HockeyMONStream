@@ -48,6 +48,57 @@ int main(int argc, char** argv) {
           "pipeline.hmplaycropper.properties.plot-player-tracking=1",
           "pipeline.ds-playtracker.private-properties.rink-camera-enable=true"})
       Check(!check({video, unsupported}).ok(), std::string("Unsupported request accepted: ") + unsupported);
+    // The telemetry directory has two names, each spelled with dashes or with
+    // underscores, and three places it can be written. A runner that does not
+    // record refuses every one of them.
+    const std::vector<std::string> names = {
+        "telemetry-db-dir", "telemetry-csv-dir", "telemetry_db_dir", "telemetry_csv_dir"};
+    const std::vector<std::string> places = {
+        "pipeline.ds-playtracker.private-properties.",
+        "pipeline.ds-playtracker.",
+        "pipeline.ds-playtracker.properties."};
+    for (const auto& name : names)
+      for (const auto& place : places)
+        Check(
+            absl::IsUnimplemented(check({video, place + name + "=/tmp/log"})),
+            "A runner that does not record accepted a telemetry directory: " + place + name);
+    // A runner that records admits it where the NVIDIA application reads it,
+    // the private properties, and refuses it by name anywhere else.
+    const auto recording = [&](const std::string& option, const YAML::Node& game = YAML::Node(YAML::NodeType::Map)) {
+      auto config = hm::config::ResolveProgramConfiguration(
+          baseline, YAML::Node(YAML::NodeType::Map), game, native, {video, option});
+      Check(config.ok(), config.status().ToString());
+      return hm::program::ValidateAmdProgramAdmission(*config, true);
+    };
+    for (const auto& name : names) {
+      Check(
+          recording(places[0] + name + "=/tmp/log").ok(),
+          "A recording runner refused its telemetry directory: " + name);
+      for (const auto& elsewhere : {places[1], places[2]}) {
+        // Refused, and by the name it was written under.
+        const auto status = recording(elsewhere + name + "=/tmp/log");
+        Check(
+            absl::IsInvalidArgument(status) && status.message().find(elsewhere + name) != std::string::npos,
+            "A telemetry directory was accepted where nothing reads it, or refused without its name: " + elsewhere +
+                name + ": " + status.ToString());
+      }
+    }
+    // The NVIDIA application lets a typed private string replace the play
+    // tracker's whole private map, also an empty one. A recording runner reads
+    // no such string and refuses the key by name, whatever it holds.
+    for (const auto* spelled : {"plugin-private-config", "plugin_private_config"})
+      for (const auto* held : {"show=0", ""}) {
+        YAML::Node game;
+        game["pipeline"]["ds-playtracker"]["properties"][spelled] = held;
+        const auto status = recording("pipeline.hmaudio.enable=0", game);
+        Check(
+            absl::IsUnimplemented(status) && status.message().find(spelled) != std::string::npos,
+            std::string("A recording runner accepted a typed private string, or refused it without its name: ") +
+                spelled + ": " + status.ToString());
+      }
+    Check(
+        !recording("pipeline.ds-playtracker.private-properties.rink-camera-enable=true").ok(),
+        "Recording telemetry admitted rink framing");
     Check(
         absl::IsInvalidArgument(check({video, "pipeline.player-analytics.pose.enable=maybe"})),
         "Malformed flag accepted");

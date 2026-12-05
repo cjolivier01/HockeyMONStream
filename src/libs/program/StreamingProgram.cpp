@@ -10,6 +10,7 @@
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <string_view>
 #include <thread>
 
 #include "absl/cleanup/cleanup.h"
@@ -123,13 +124,22 @@ struct Observations {
     return GST_PAD_PROBE_OK;
   }
 };
+// Adds entries, each led by a semicolon, to an element's private settings
+// before the graph starts and the element reads them.
+void AppendPrivateConfig(GstElement* element, const std::string& entries) {
+  gchar* properties = nullptr;
+  g_object_get(element, "plugin-private-config", &properties, nullptr);
+  const auto extended = std::string(properties ? properties : "") + entries;
+  g_free(properties);
+  g_object_set(element, "plugin-private-config", extended.c_str(), nullptr);
+}
 std::string CameraAngles(float left, float right) {
   return ";fixed-edge-rotation-angle-left=" + SerializeFixedEdgeRotationAngle(left) +
       ";fixed-edge-rotation-angle-right=" + SerializeFixedEdgeRotationAngle(right);
 }
 
 struct ProgramElements {
-  GstElement *stitch, *crop;
+  GstElement *stitch, *camera, *crop;
   bool scoreboard_camera;
   std::vector<GstElement*> handoffs; // One for each output, in the request's order.
 };
@@ -259,13 +269,21 @@ ProgramElements AddProgramElements(
   Pad meta(gst_element_get_static_pad(tracker, "src"), gst_object_unref);
   gst_pad_add_probe(meta.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnTracks, &observed, nullptr);
 
-  return {stitch, crop, scoreboard.camera, std::move(handoffs)};
+  return {stitch, camera, crop, scoreboard.camera, std::move(handoffs)};
 }
 
 StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const auto& launch = r.launch;
   const auto& amd = launch.amd;
   Require(!r.outputs.empty(), "Streaming Program needs an output");
+  // A recording is not closed as complete over archives nobody read back.
+  Require(
+      r.verify || !r.telemetry ||
+          std::none_of(
+              r.outputs.begin(),
+              r.outputs.end(),
+              [](const StreamingOutput& output) { return output.kind != VaProgramSinkKind::kDiscard; }),
+      "A recording Program run with an archive needs its archives verified");
   const auto plugins = PluginDirectory();
   LoadPlugin(plugins / "gst-dsxvideoconvert/hip/libgstdsxvideoconvert.so", {"dsxvideoconvert"});
   LoadPlugin(plugins / "gst-videoprep/libgsthstreamvideoprep.so", {"hmstitcher", "vpplaytracker", "playcropper"});
@@ -302,7 +320,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
 
   Object graph(gst_pipeline_new("streaming-program"), gst_object_unref);
   Require(bool(graph), "Could not create Program graph");
-  const auto [stitch, crop, scoreboard_camera, handoffs] = AddProgramElements(graph.get(), r, camera_config, observed);
+  const auto [stitch, camera, crop, scoreboard_camera, handoffs] =
+      AddProgramElements(graph.get(), r, camera_config, observed);
 
   VaStereoSourceConfig source_config{};
   source_config.gpu_id = amd.gpu_id;
@@ -321,16 +340,37 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const auto& right = first->cameras[1].info;
   Require(gst_video_colorimetry_is_equal(&left.colorimetry, &right.colorimetry), "Camera colorimetry differs");
   const auto& slower = int64_t(left.fps_n) * right.fps_d <= int64_t(right.fps_n) * left.fps_d ? left : right;
-  if (scoreboard_camera) {
-    // The cropper finds the game's time from a picture's place on the pair
-    // clock, which starts at zero with the first pair. Give it that pair's
-    // frame number on the game's clock.
-    gchar* properties = nullptr;
-    g_object_get(crop, "plugin-private-config", &properties, nullptr);
-    const auto timeline =
-        std::string(properties ? properties : "") + ScoreboardCameraTimeline(r.start, slower.fps_n, slower.fps_d);
-    g_free(properties);
-    g_object_set(crop, "plugin-private-config", timeline.c_str(), nullptr);
+  // The cropper finds the game's time from a picture's place on the pair
+  // clock, which starts at zero with the first pair. Give it that pair's
+  // frame number on the game's clock.
+  if (scoreboard_camera)
+    AppendPrivateConfig(crop, ScoreboardCameraTimeline(r.start, slower.fps_n, slower.fps_d));
+  if (r.telemetry) {
+    // The play tracker starts its database with the first picture. It is
+    // told the directory, the game's name and the run's configuration, which
+    // it reads from a file of this run's. The recording's samples count
+    // their time from the first pair, so the configuration is given that
+    // pair's time.
+    Require(
+        !r.telemetry->directory.empty() && bool(r.telemetry->run_configuration),
+        "Program telemetry needs a directory and a run configuration");
+    const auto& game_id = r.telemetry->game_id;
+    const auto run_configuration = config_dir / "run-config.yaml";
+    // The play tracker reads its settings as `key=value` between semicolons,
+    // from a C string. The file's own path is under the temporary directory.
+    for (const auto& value : {r.telemetry->directory.string(), game_id, run_configuration.string()})
+      Require(
+          value.find_first_of(std::string_view(";=\0", 3)) == std::string::npos,
+          std::string("The play tracker cannot be told a value with ';', '=' or a NUL: ") + value.c_str());
+    std::ofstream file(run_configuration, std::ios::binary);
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+    file << r.telemetry->run_configuration(origin);
+    file.close();
+    AppendPrivateConfig(
+        camera,
+        ";telemetry-db-dir=" + r.telemetry->directory.string() +
+            (game_id.empty() ? std::string() : ";telemetry-game-id=" + game_id) +
+            ";telemetry-run-config-file=" + run_configuration.string());
   }
   const auto remaining = r.reader.duration() - r.start;
   const auto horizon = std::min(remaining, r.clip_end ? *r.clip_end - r.start : r.limit.value_or(remaining));
@@ -471,9 +511,13 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       // Keep checking for abort while the encoder finishes its own EOS.
     }
   });
-  auto shutdown = absl::MakeCleanup([&] {
+  const auto stop_monitor = [&] {
     done.store(true);
-    monitor.join();
+    if (monitor.joinable())
+      monitor.join();
+  };
+  auto shutdown = absl::MakeCleanup([&] {
+    stop_monitor();
     gst_object_unref(bus);
     cancel_outputs();
     source.reset();
@@ -567,7 +611,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     }
   }
   if (!submitted)
-    return {0, 0, "interrupted"};
+    return {0, 0, "interrupted", {}};
   {
     std::unique_lock lock(mutex);
     Require(
@@ -590,7 +634,53 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   for (const auto& bridge : bridges)
     Check(bridge->Wait());
   Require(observed.frames == submitted, "Streaming Program frame count changed before publication");
-  return {submitted, observed.tracks, r.drain() ? "interrupted" : reason};
+  // Every output has ended. The caller checks what they wrote before the run
+  // is declared complete.
+  if (r.verify)
+    Check(r.verify(submitted));
+  if (!r.telemetry)
+    return {submitted, observed.tracks, r.drain() ? "interrupted" : reason, {}};
+  // The recording is complete only when the run is. The monitor is stopped,
+  // and whatever it left on the bus is read here, so an error posted up to
+  // this point fails the run. The last look at the abort is the cutoff: an
+  // abort seen by it leaves the database to be marked failed, as does anything
+  // that goes wrong below.
+  stop_monitor();
+  Check(pipeline_status);
+  if (GstMessage* message = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR)) {
+    GError* error = nullptr;
+    gst_message_parse_error(message, &error, nullptr);
+    const auto status = absl::InternalError(
+        std::string(GST_OBJECT_NAME(GST_MESSAGE_SRC(message))) + ": " + (error ? error->message : "stream error"));
+    g_clear_error(&error);
+    gst_message_unref(message);
+    Check(status);
+  }
+  Check(r.abort() ? absl::CancelledError("Program aborted") : absl::OkStatus());
+  // Say that every picture reached every output. Then stop the whole graph
+  // while the source is still part of it, so that an element that does not
+  // stop is seen, and only then let the play tracker close the database.
+  Require(
+      gst_element_send_event(
+          camera,
+          gst_event_new_custom(
+              GST_EVENT_CUSTOM_DOWNSTREAM_OOB, gst_structure_new_empty("hstream-playtracker-telemetry-eos"))),
+      "The play tracker refused the Program telemetry outcome");
+  GstState state = GST_STATE_VOID_PENDING, pending = GST_STATE_VOID_PENDING;
+  Require(
+      gst_element_set_state(graph.get(), GST_STATE_NULL) == GST_STATE_CHANGE_SUCCESS &&
+          gst_element_get_state(graph.get(), &state, &pending, 0) == GST_STATE_CHANGE_SUCCESS &&
+          state == GST_STATE_NULL && pending == GST_STATE_VOID_PENDING,
+      "Program graph did not finish shutting down");
+  std::move(shutdown).Invoke();
+  g_object_set(camera, "finalize-telemetry", TRUE, nullptr);
+  gboolean finalized = FALSE;
+  gchar* path = nullptr;
+  g_object_get(camera, "last-property-set-ok", &finalized, "telemetry-output-path", &path, nullptr);
+  const fs::path database(path ? path : "");
+  g_free(path);
+  Require(finalized && !database.empty(), "Program telemetry did not finalize");
+  return {submitted, observed.tracks, r.drain() ? "interrupted" : reason, database};
 }
 } // namespace
 

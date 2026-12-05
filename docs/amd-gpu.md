@@ -2091,7 +2091,8 @@ desktop publisher or `hstream-finalize` remuxes to faststart MP4, publishes the
 versioned game-local files and origin sidecars, then removes owned working files.
 Failure marks the manifest failed and prevents final publication. A producer
 without telemetry support rejects a manifest requesting telemetry at startup;
-it never clears that request. DriveGPT capture remains unavailable on AMD.
+it never clears that request. DriveGPT capture remains unavailable in the
+default AMD CLI; the opt-in streaming runner records it, as described below.
 
 Without a manifest, ordinary archive names use the configured output-root/game
 directory. Explicit Program paths retain their requested location. No output
@@ -2335,7 +2336,7 @@ For a calibrated stereo game with an approved saved mask, run
 bazel-bin/src/apps/hstream-cli/hstream-cli-streaming -g GAME \
   --enable-sources=URI-MULTIPLE \
   --enable-sinks=ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE \
-  --start-time=60 -t=1 --options=telemetry.enabled=false \
+  --start-time=60 -t=1 \
   --options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml
 ```
 
@@ -2409,6 +2410,69 @@ finds each picture's game time. It counts that frame as the NVIDIA application
 does: the first at or after the requested start. Other scoreboard filters and
 sharpening stay refused.
 
+The shared play tracker records its DriveGPT database in this runner.
+`program/ProgramTelemetryConfig` decides whether and where, from the play
+tracker's private properties and the two switches, as the NVIDIA application's
+`configure_job_telemetry` does for those settings.
+
+- A direct run records when it names a directory with
+  `pipeline.ds-playtracker.private-properties.telemetry-db-dir`, or its alias
+  `telemetry-csv-dir`. It records into that directory as given and does not
+  read the switches. `telemetry-game-id` comes from the same place; without
+  one the play tracker names the database after the directory.
+- A managed run reads `telemetry.enabled`, then
+  `hstream_ui.job.capture_telemetry` where the launch or the saved job sets
+  it. It records into the directory the private properties name, else its
+  working directory, else `<output root>/<game>`. A directory inside the game
+  is mapped into the game's `_hockeymon/work`, unless it is already under
+  `_hockeymon`. The database always carries the game's name. The finalizer
+  publishes it beside the archives with their version.
+
+Three things differ from the NVIDIA application. It lets a typed
+`pipeline.ds-playtracker.properties.plugin-private-config` replace the private
+properties, the telemetry directory with them; this runner refuses that key
+wherever it is set. It takes a missing `telemetry.enabled` as on; a managed
+run here requires the switch in its effective configuration. And a directory
+set to null is unset here. That application takes the null's text as the
+directory's name: `null` where its job resolver reads it, for a managed run or
+an encode job, and `~` in a direct run.
+
+The database stores the run's configuration, which
+`program/ProgramRunConfiguration` builds. It holds the resolved settings, with
+the telemetry directory in effect and the name where the run has one. It holds
+the four layers the settings came from: the user's and the game's as they
+were read, and the launch's with its aliases normalised. It holds the saved
+game, the requested start, the time of the first sample, and the three
+configuration files the launch read. The application adds `referenced-files`,
+the text of the configuration files the settings name. It reads them during
+startup, before the mask review, and stores those three as the launch parsed
+them. The archive differs from the NVIDIA application's:
+
+- The first-party reader keeps the structural file's settings under the
+  baseline's as one layer, archived as `defaults`. The NVIDIA application
+  archives the baseline, and each structural document and settings overlay
+  with its path and role as `input-documents`.
+- The settings overlay and the options are one layer, `launch`.
+- There is no `launch.gpu-override`. The GPU is `resolved.runtime.amd.gpu_id`.
+- `resolved` carries `pipeline.hmstitcher.left-frame-offset-ns` and
+  `right-frame-offset-ns` because the archive puts them there. The NVIDIA
+  configurator derives the same two values, and its lookup of a game's
+  recording compares them.
+- `launch.first-sample-time-ns` and `launch.configuration-files` are this
+  runner's. The samples count their time from the run's first pair, which lies
+  up to one frame after `launch.start-time-ns`.
+
+The database is closed as complete only at the end of a complete run. Every
+output must have ended, and the application must have checked each archive's
+video track: its frame count, codec and size. The runner then stops its bus
+monitor, reads any error still on the bus, and looks once more for an abort.
+That look is the cutoff. After it the runner tells the play tracker the
+outcome, stops the graph while the source is still part of it, checks that
+the whole graph stopped, and lets the play tracker close the database. A run
+that fails before that, or whose abort that last look sees, leaves its
+database marked failed. The default AMD runner still refuses a telemetry
+directory, and a managed run whose manifest requires the database.
+
 A graceful Stop drains the accepted pairs. An abort while the archives are
 still unnamed retires them. A standalone run then links its archives one at a
 time, as the default runner does: if a later link fails or the run is aborted
@@ -2416,5 +2480,5 @@ between two, the archives already linked stay published. A managed run
 publishes its set through the finalizer. The ordinary
 `hstream-finalize --game-dir DIR --new-run -- RUNNER ARGS...` wrapper runs the
 same managed publication and cleanup transaction as the default CLI. Preview,
-seeking, pause, live input, rink-map output, telemetry, the stitched archive
-and alternate application YAMLs are outside this entry point.
+seeking, pause, live input, rink-map output, the stitched archive and
+alternate application YAMLs are outside this entry point.
