@@ -240,10 +240,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   auto rink_settings = Take(hm::rink_map::ResolveSettings(launch.configuration.values));
 #ifdef HSTREAM_STREAMING_PROGRAM
   Require(!rink_settings.enabled, "Streaming Program cannot render the encoded rink map");
-  Require(
-      !Take(
-          hm::program::ResolveProgramScoreboardConfig(launch.configuration, output_config.width, output_config.height)),
-      "Streaming Program cannot render a scoreboard");
 #endif
   std::shared_ptr<const hm::stitching::PlaybackRinkMap> output_rink_map;
   if (rink_settings.enabled && encoding) {
@@ -398,7 +394,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     audio_source_offset = std::llround(offset);
   }
 #ifdef HSTREAM_STREAMING_PROGRAM
-  Require(!scoreboard_camera_config, "Streaming Program cannot render a scoreboard camera");
   auto next_check = std::chrono::steady_clock::time_point{};
   const auto interval =
       std::chrono::milliseconds(launch.configuration.values["workflow"]["poll_interval_ms"].as<int64_t>());

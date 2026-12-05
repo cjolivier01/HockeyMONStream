@@ -31,6 +31,11 @@ int main(int argc, char** argv) {
         (*result)->requested_width == 384 && (*result)->requested_height == 432 &&
             (*result)->position == hm::scoreboard::Position::kUpperLeft,
         "Baseline dimensions/placement changed");
+    // The texts the sizes came from, for a consumer that resolves them itself,
+    // and the scale as the number it parsed to.
+    Check(
+        (*result)->projected_width == "%10" && (*result)->projected_height == "%20" && (*result)->scale == 1.0,
+        "Configured scoreboard size texts or scale changed");
     auto plan = hm::program::PrepareProgramScoreboard(**result, "saved", 1000, 1000, 3840, 2160);
     Check(
         plan.ok() && plan->width == 384 && plan->height == 192 && plan->left == 0, "Native aspect adjustment changed");
@@ -164,6 +169,17 @@ int main(int argc, char** argv) {
     Check(
         plan.ok() && plan->source_width == 128 && plan->source_height == 64,
         "Independent scoreboard plan sampled panorama coordinates");
+    // The default AMD renderer drops a size's fraction before it scales it, for
+    // the scoreboard camera as for saved corners: 0.125% of 2160 is 2.7, two
+    // pixels, and three quarters of two is too small. Only a caller that asks
+    // for the shared cropper's arithmetic gets the other order.
+    Check(
+        !resolve(
+             {"rink.scoreboard.projected_width=6,rink.scoreboard.projected_height=%0.125,"
+              "rink.scoreboard.scoreboard_scale=0.75"},
+             independent)
+             .ok(),
+        "The default AMD renderer's camera size arithmetic changed");
     independent["rink"]["scoreboard"]["camera"]["polygon"] = YAML::Load("[[0,0],[0,0],[0,0],[0,0]]");
     Check(!resolve({}, independent).ok(), "Degenerate camera crop silently disabled required overlay");
     return 0;

@@ -21,6 +21,7 @@
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/ProgramRuntimeControl.h"
 #include "hstream/src/libs/program/RotationControls.h"
+#include "hstream/src/libs/program/ScoreboardCropperProperties.h"
 #include "hstream/src/libs/program/VaProgramBridge.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
@@ -98,6 +99,8 @@ GstElement* Add(GstElement* graph, GstElement* element, const char* name) {
   return element;
 }
 struct Observations {
+  // The stitched output this run produces: the pinned calibration, unrotated,
+  // at its canvas. Every frame must carry it.
   std::string generation;
   std::mutex mutex;
   std::condition_variable changed;
@@ -109,9 +112,10 @@ struct Observations {
         ? static_cast<NvDsFrameMeta*>(batch->frame_meta_list->data)
         : nullptr;
     const auto* epoch = frame ? stitching::find_stitched_output_generation_meta(frame) : nullptr;
-    if (!epoch || epoch->hugin_generation() != self.generation) {
+    if (!epoch || epoch->generation() != self.generation) {
       auto* element = gst_pad_get_parent_element(pad);
-      GST_ELEMENT_ERROR(element, STREAM, FAILED, ("Saved Hugin generation changed during Program playback"), (nullptr));
+      GST_ELEMENT_ERROR(
+          element, STREAM, FAILED, ("The stitched output is not the saved calibration's unrotated output"), (nullptr));
       gst_object_unref(element);
       return GST_PAD_PROBE_DROP;
     }
@@ -125,7 +129,8 @@ std::string CameraAngles(float left, float right) {
 }
 
 struct ProgramElements {
-  GstElement* stitch;
+  GstElement *stitch, *crop;
+  bool scoreboard_camera;
   std::vector<GstElement*> handoffs; // One for each output, in the request's order.
 };
 
@@ -200,13 +205,20 @@ ProgramElements AddProgramElements(
       "plugin-private-config",
       camera_properties.c_str(),
       nullptr);
+  const auto scoreboard =
+      Take(ResolveScoreboardCropperProperties(launch.configuration, launch.game, out.width, out.height));
+  // Saved corners are coordinates in one stitched output: the one this run
+  // produces, which every frame is checked against.
+  Require(
+      scoreboard.saved_generation.empty() || scoreboard.saved_generation == observed.generation,
+      "The saved scoreboard polygon belongs to another stitched output; select it again");
   std::ostringstream crop_properties;
-  crop_properties << "transform-object-meta=1;show-scoreboard=0;no-crop=" << out.render.no_crop
+  crop_properties << "transform-object-meta=1;no-crop=" << out.render.no_crop
                   << ";shadow-lift=" << out.render.shadow_lift_percent
                   << ";shadow-lift-black-point=" << out.render.lift_shadow_black_point
                   << ";exposure=" << out.render.exposure
-                  << CameraAngles(
-                         out.render.fixed_edge_rotation_angle_left, out.render.fixed_edge_rotation_angle_right);
+                  << CameraAngles(out.render.fixed_edge_rotation_angle_left, out.render.fixed_edge_rotation_angle_right)
+                  << scoreboard.text;
   g_object_set(
       crop,
       "plugin-type",
@@ -247,7 +259,7 @@ ProgramElements AddProgramElements(
   Pad meta(gst_element_get_static_pad(tracker, "src"), gst_object_unref);
   gst_pad_add_probe(meta.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnTracks, &observed, nullptr);
 
-  return {stitch, std::move(handoffs)};
+  return {stitch, crop, scoreboard.camera, std::move(handoffs)};
 }
 
 StreamingProgramResult Render(const StreamingProgramRequest& r) {
@@ -265,7 +277,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         artifacts.artifact_lock && !artifacts.generation_id.empty(),
         "Streaming Program requires saved Hugin calibration");
     Check(ValidateLockedProgramCalibration(launch.game, r.calibration, *artifacts.artifact_lock));
-    observed.generation = artifacts.generation_id;
+    // An AMD launch is admitted with no post-stitch rotation, and the stitcher is given none.
+    observed.generation = Take(
+        stitching::stitched_output_generation_id(
+            artifacts.generation_id, 0, artifacts.canvas_size.width, artifacts.canvas_size.height));
   }
   gchar* directory = g_dir_make_tmp("hstream-stream-camera-XXXXXX", nullptr);
   Require(directory, "Could not create private Program camera directory");
@@ -287,7 +302,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
 
   Object graph(gst_pipeline_new("streaming-program"), gst_object_unref);
   Require(bool(graph), "Could not create Program graph");
-  const auto [stitch, handoffs] = AddProgramElements(graph.get(), r, camera_config, observed);
+  const auto [stitch, crop, scoreboard_camera, handoffs] = AddProgramElements(graph.get(), r, camera_config, observed);
 
   VaStereoSourceConfig source_config{};
   source_config.gpu_id = amd.gpu_id;
@@ -306,6 +321,17 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const auto& right = first->cameras[1].info;
   Require(gst_video_colorimetry_is_equal(&left.colorimetry, &right.colorimetry), "Camera colorimetry differs");
   const auto& slower = int64_t(left.fps_n) * right.fps_d <= int64_t(right.fps_n) * left.fps_d ? left : right;
+  if (scoreboard_camera) {
+    // The cropper finds the game's time from a picture's place on the pair
+    // clock, which starts at zero with the first pair. Give it that pair's
+    // frame number on the game's clock.
+    gchar* properties = nullptr;
+    g_object_get(crop, "plugin-private-config", &properties, nullptr);
+    const auto timeline =
+        std::string(properties ? properties : "") + ScoreboardCameraTimeline(r.start, slower.fps_n, slower.fps_d);
+    g_free(properties);
+    g_object_set(crop, "plugin-private-config", timeline.c_str(), nullptr);
+  }
   const auto remaining = r.reader.duration() - r.start;
   const auto horizon = std::min(remaining, r.clip_end ? *r.clip_end - r.start : r.limit.value_or(remaining));
   // An output reports a pair once it has taken the picture and that pair's

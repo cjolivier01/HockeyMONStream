@@ -1,8 +1,11 @@
-"""The lifecycle harness's picture comparison, on clips made here: no GPU and no game.
+"""The lifecycle harness's picture comparisons, on clips made here: no GPU and no game.
 
 `same_picture` is what says that an archive copy shows the Program picture. It makes four checks in order and
 reports the first that fails. This holds it to a true copy, which it must accept, and to clips it must refuse,
 each for the reason named here.
+
+`tile_differences` is what says where a run drew its scoreboard. This holds it to a patch drawn into a copy,
+to the same patch one square over, and to a copy without one.
 """
 
 from fractions import Fraction
@@ -145,4 +148,42 @@ if __name__ == "__main__":
         short = directory / "short.mp4"
         encode(["-i", str(copy)], short, frames - 1, 10)
         refused(short, "frame count")
+
+        # Two encodings of one picture differ by a few levels in every square. A patch drawn into one of them
+        # shows in the squares it covers, by tens of levels, and in no other. The comparison keeps two values
+        # for each square: the least difference over the frames and the greatest.
+        def squares(name, patch, quality):
+            path = directory / ("patched-%s.mp4" % name)
+            encode(["-i", str(original)], path, frames, quality,
+                   "drawbox=%s:w=96:h=48:color=white:t=fill" % patch if patch else None)
+            columns, rows, least, greatest = lifecycle.tile_differences(path, plain, 48)
+            assert (columns, rows) == (640 // 48, 360 // 48) and len(least) == len(greatest) == columns * rows
+
+            def marked(levels):
+                return {(index % columns, index // columns) for index, level in enumerate(levels) if level >= 16}
+
+            return marked(least), marked(greatest), max(level for level in greatest if level < 16)
+
+        plain = directory / "plain.mp4"
+        encode(["-i", str(original)], plain, frames, 20)
+        # The same picture at a coarser quality differs, and in no square by much.
+        always, ever, unchanged = squares("nowhere", None, 28)
+        assert not always and not ever and unchanged > 0, (always, ever, unchanged)
+        always, ever, unchanged = squares("here", "x=96:y=48", 20)
+        assert always == ever == {(2, 1), (3, 1)} and unchanged < 8, (always, ever, unchanged)
+        always, ever, unchanged = squares("moved", "x=144:y=48", 20)
+        assert always == ever == {(3, 1), (4, 1)} and unchanged < 8, (always, ever, unchanged)
+        # A patch that is there from the seventh frame on: the greatest difference shows it and the least does
+        # not, so a comparison that looked at the first frame alone would miss it.
+        always, ever, unchanged = squares("late", "x=96:y=48:enable='gte(n,6)'", 20)
+        assert not always and ever == {(2, 1), (3, 1)} and unchanged < 8, (always, ever, unchanged)
+
+        # A colour that fills a region from the seventh frame on. `colour_share` gives the least share over the
+        # frames and the greatest: a check that the colour is there on every frame reads the first, and a check
+        # that it is there on none reads the second.
+        tinted = directory / "tinted.mp4"
+        encode(["-i", str(original)], tinted, frames, 10,
+               "drawbox=x=96:y=48:w=96:h=48:color=0x2010A0:t=fill:enable='gte(n,6)'")
+        least, greatest = lifecycle.colour_share(tinted, (64, 32, 112, 56), (0x20, 0x10, 0xA0), 24)
+        assert least <= 0.01 and greatest >= 0.99, (least, greatest)
     print("lifecycle picture comparison: ok")

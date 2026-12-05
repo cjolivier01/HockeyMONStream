@@ -9,7 +9,7 @@ hmstitcher:
 hmplaycropper:
   enable: 1
   num-output-buffers: 1
-  show-scoreboard: 0
+  show-scoreboard: 1
 hmaudio:
   enable: 1
   src: 2

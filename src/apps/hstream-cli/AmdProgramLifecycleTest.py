@@ -219,6 +219,155 @@ def run_until(args, enough):
     return code, log, reached
 
 
+def video_stream(path):
+    probe = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", str(path)],
+        text=True, timeout=20)
+    return json.loads(probe)["streams"][0]
+
+
+def tile_differences(first, second, tile=48):
+    """How far two archives of one size differ, square by square.
+
+    For each square of `tile` pixels and each frame: the mean absolute difference of its luma between the two,
+    in 8-bit levels. Returns the number of columns, the number of rows, and two lists of one value for each
+    square, row by row: the least of those differences over the frames, and the greatest. A square that differs
+    on every frame has a high least value; a square that never differs has a low greatest one. Frames are
+    paired by their place.
+    """
+    video = video_stream(first)
+    frames = int(video["nb_frames"])
+    columns, rows = int(video["width"]) // tile, int(video["height"]) // tile
+    place = "format=gray,settb=1/25,setpts=N"
+    levels = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(first), "-i", str(second), "-lavfi",
+         "[0:v]%s[first];[1:v]%s[second];[first][second]blend=all_mode=difference:shortest=1,"
+         "crop=%d:%d:0:0,scale=%d:%d:flags=area" % (place, place, columns * tile, rows * tile, columns, rows),
+         "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        stdout=subprocess.PIPE, check=True, timeout=120).stdout
+    assert frames > 0 and frames == int(video_stream(second)["nb_frames"]) and len(levels) == frames * columns * rows, (
+        str(first), str(second), frames, len(levels))
+    squares = columns * rows
+    by_square = [[levels[frame * squares + square] for frame in range(frames)] for square in range(squares)]
+    return columns, rows, [min(values) for values in by_square], [max(values) for values in by_square]
+
+
+def region_pixels(archive, region):
+    """The red, green and blue bytes of one region of every frame of an archive, frame after frame."""
+    width, height, left, top = region
+    pixels = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(archive), "-vf",
+         "crop=%d:%d:%d:%d" % (width, height, left, top), "-fps_mode", "passthrough", "-f", "rawvideo",
+         "-pix_fmt", "rgb24", "-"],
+        stdout=subprocess.PIPE, check=True, timeout=120).stdout
+    size = width * height * 3
+    assert pixels and len(pixels) % size == 0, (str(archive), region, len(pixels))
+    return [pixels[offset:offset + size] for offset in range(0, len(pixels), size)]
+
+
+def colour_share(archive, region, colour, tolerance):
+    """The share of a region's pixels within `tolerance` of a colour: the least over the frames, and the greatest."""
+    shares = []
+    for frame in region_pixels(archive, region):
+        near = sum(1 for pixel in range(0, len(frame), 3)
+                   if all(abs(frame[pixel + channel] - colour[channel]) < tolerance for channel in range(3)))
+        shares.append(near / (len(frame) // 3))
+    return min(shares), max(shares)
+
+
+def region_colour(archive, region):
+    """Mean red, green and blue of one region of an archive's first frame."""
+    frame = region_pixels(archive, region)[0]
+    return tuple(sum(frame[channel::3]) / (len(frame) // 3) for channel in range(3))
+
+
+def run_clip(cli, game, start, path, extra, refused=None):
+    """One short archive from a run that ends by itself, or a run refused with a message. Returns what it printed.
+
+    A run that does not end is asked to end, as an aborted one is, so that it releases its claim on the game.
+    """
+    code, log, _ = run_until(
+        [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE", "--start-time=" + start,
+         "-t=0.1", "--options=telemetry.enabled=false",
+         "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
+         "--options=video_out.output_video_path=" + str(path)] + extra,
+        lambda line: False)
+    output = "".join(log)
+    if refused:
+        assert code == 1 and refused in output and not path.exists(), (str(path), code, output[-2000:])
+    else:
+        assert code == 0 and path.exists(), (str(path), code, output[-2000:])
+    return output
+
+
+def scoreboard_case(cli, game, start, directory, case):
+    """The scoreboard is drawn where its settings place it, on every frame, and nowhere else."""
+    plain = directory / (case + "-off.mp4")
+    # The run to compare with has the scoreboard switched off, whatever the game has saved.
+    run_clip(cli, game, start, plain, ["--options=pipeline.hmplaycropper.show-scoreboard=0"])
+    video = video_stream(plain)
+    output_width, output_height = int(video["width"]), int(video["height"])
+    # The baseline places a tenth of the width at the upper left. Both pictures here are twice as wide as high.
+    board = (output_width // 10, output_width // 20, 0, 0)
+    settings = directory / (case + ".yaml")
+    marked = directory / (case + "-on.mp4")
+    if case == "scoreboard_saved":
+        # Saved corners in the stitched panorama: a piece of the ice, twice as wide as high as the board is,
+        # and far brighter than the wall the picture shows under the board.
+        corners = {"perspective_polygon": [[4800, 1400], [5400, 1400], [5400, 1700], [4800, 1700]]}
+        settings.write_text(json.dumps({"rink": {"scoreboard": corners}}))
+        # Corners saved for another stitched output are refused, and nothing is written.
+        stale = directory / (case + "-stale.yaml")
+        stale.write_text(json.dumps({"rink": {"stitched_output_generation": "another output", "scoreboard": corners}}))
+        run_clip(cli, game, start, directory / (case + "-stale.mp4"), ["--settings-overlay", str(stale)],
+                 refused="belongs to another stitched output")
+    else:
+        # A recording of its own, in one colour, so that the place it lands in can be measured: a dark blue,
+        # far darker than the wall the picture shows under the board. The game is `start` seconds in, and the
+        # offset brings the recording's first second there. The corners span 638 by 319 of the recording,
+        # exactly twice as wide as high, as the board is.
+        recording = directory / "scoreboard-camera.mp4"
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=0x2010A0:s=640x320:r=30:d=4",
+             "-c:v", "libx264", "-pix_fmt", "yuv420p", str(recording)], check=True, timeout=60)
+        offset = Decimal(start) - 1
+        assert offset >= 0, "The scoreboard camera case needs a start of at least one second"
+        whole, fraction = divmod(offset, 1)
+        stamp = "-%02d:%02d:%02d.%04d" % (whole // 3600, whole % 3600 // 60, whole % 60, int(fraction * 10000))
+        settings.write_text(json.dumps({"rink": {"scoreboard": {"camera": {
+            "enabled": True, "files": [str(recording)], "source_dimensions": [640, 320],
+            "polygon": [[0, 0], [638, 0], [638, 319], [0, 319]], "start_offset": stamp}}}}))
+    run_clip(cli, game, start, marked, ["--settings-overlay", str(settings)])
+    frames = int(video_stream(marked)["nb_frames"])
+    assert frames == int(video["nb_frames"]) and frames > 0, (case, frames, video["nb_frames"])
+    # The two runs are compared square by square. Two encodings of one picture differ by a few levels, and a
+    # square with the scoreboard in it by tens. Every square of the board must differ by more than 16 levels on
+    # every frame. No other square of the picture may differ by 16 on any frame.
+    tile = 48
+    assert board[0] % tile == 0 and board[1] % tile == 0, (case, "the board does not fill whole squares", board)
+    columns, rows, least, greatest = tile_differences(marked, plain, tile)
+    across, down = board[0] // tile, board[1] // tile
+    inside = min(least[row * columns + column] for row in range(down) for column in range(across))
+    outside = max(greatest[row * columns + column]
+                  for row in range(rows) for column in range(columns) if not (column < across and row < down))
+    assert inside > 16 and outside < 16, (case, inside, outside, [least[row * columns:row * columns + across + 1]
+                                                                  for row in range(down + 1)])
+    colour = share = None
+    if case == "scoreboard_camera":
+        # The board is the recording's one colour, pixel by pixel: all of it but a margin of 8 at its edges, on
+        # every frame, so the least share counts. Just past its right edge and just below it there is none of
+        # that colour on any frame, so the greatest share counts.
+        tint = (0x20, 0x10, 0xA0)
+        share = colour_share(marked, (board[0] - 16, board[1] - 16, 8, 8), tint, 24)[0]
+        beside = colour_share(marked, (16, board[1], board[0] + 8, 0), tint, 24)[1]
+        below = colour_share(marked, (board[0], 16, 0, board[1] + 8), tint, 24)[1]
+        assert share >= 0.99 and beside <= 0.01 and below <= 0.01, (case, share, beside, below)
+        colour = region_colour(marked, (board[0] - 16, board[1] - 16, 8, 8))
+    print(json.dumps(dict(case=case, frames=frames, inside=inside, outside=outside,
+                          colour=colour and [round(value) for value in colour], share=share,
+                          beside=beside if colour else None, below=below if colour else None)), flush=True)
+
+
 def recording_end(cli, game, start):
     """The synchronized end of the recording, from an unbounded run's first progress record."""
     code, log, reached = run_until(
@@ -521,10 +670,14 @@ if __name__ == "__main__":
         requested = [arg for arg in sys.argv[2:] if arg != "--streaming"]
         if streaming and not requested:
             requested = ["limit_one", "clip_boundary", "clip_settings_overlay", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort",
-                         "archive_codecs", "archives_abort", "discard", "source_eos", "video_only"]
+                         "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
+                         "scoreboard_saved", "scoreboard_camera"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
             "paused_sigint", "sigterm", "abort_then_stop", "paused_eof", "queued_quit", "archive_codecs",
         ]:
-            run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
+            if case.startswith("scoreboard_"):
+                scoreboard_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            else:
+                run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)

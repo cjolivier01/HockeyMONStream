@@ -11,10 +11,22 @@ struct ProgramScoreboardConfig {
   std::array<std::array<float, 2>, 4> polygon;
   std::string generation;
   int requested_width, requested_height;
+  // The settings those two sizes were resolved from: each size as configured,
+  // pixels or "%N" of the output, and the scale as the number it parsed to.
+  // The shared cropper resolves the sizes itself.
+  std::string projected_width, projected_height;
+  double scale;
   scoreboard::Position position;
   scoreboard::Orientation flip;
   std::optional<scoreboard::CameraRegion> camera_region;
 };
+// Whose arithmetic the two sizes are resolved and checked with. The default
+// AMD renderer drops a size's fraction and then scales it, for saved corners
+// and for the scoreboard camera alike. The shared cropper does that for saved
+// corners, and for the scoreboard camera scales first and drops the fraction
+// after, so a small size that the one refuses the other can still draw.
+enum class ScoreboardSizes { kAmdRenderer, kSharedCropper };
+
 // Resolve saved polygon, dimensions and placement without opening GPU state.
 // Disabled and all-zero sentinel polygons return no overlay. An enabled overlay
 // requires a saved polygon and its output-generation identity; interactive
@@ -22,7 +34,8 @@ struct ProgramScoreboardConfig {
 absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardConfig(
     const config::ProgramConfiguration& config,
     int output_width,
-    int output_height);
+    int output_height,
+    ScoreboardSizes sizes = ScoreboardSizes::kAmdRenderer);
 absl::StatusOr<scoreboard::Plan> PrepareProgramScoreboard(
     const ProgramScoreboardConfig& config,
     const std::string& generation,
