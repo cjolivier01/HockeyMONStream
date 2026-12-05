@@ -79,13 +79,17 @@ __device__ SamplingPoint sample_point(int x, int y, int width, int height, Trans
 }
 
 // The SDK changes precision by shifting RGB by two bits and carrying the
-// low two alpha bits in either direction. Apply it after resampling.
+// low two alpha bits in either direction. Apply it after resampling. A
+// blue-first ten-bit word also puts its first and third channels in each
+// other's place on its way to eight-bit RGBA.
 template <bool Repack>
-__device__ uint32_t output_word(uint32_t word, bool ten_bit) {
+__device__ uint32_t output_word(uint32_t word, bool ten_bit, bool blue_first) {
   if constexpr (!Repack)
     return word;
   if (ten_bit) {
-    return ((word >> 2) & 0x000000ffu) | ((word >> 4) & 0x0000ff00u) | ((word >> 6) & 0x03ff0000u);
+    const uint32_t first = (word >> 2) & 0x000000ffu, third = (word >> 22) & 0x000000ffu;
+    return (blue_first ? third | (first << 16) : first | (third << 16)) | ((word >> 4) & 0x0000ff00u) |
+        ((word >> 6) & 0x03000000u);
   }
   return ((word & 0x000000ffu) << 2) | ((word & 0x0000ff00u) << 4) | ((word & 0x03ff0000u) << 6);
 }
@@ -96,7 +100,8 @@ __global__ void area(
     TransformRect from,
     TransformImage target,
     TransformRect to,
-    TransformOrientation orientation) {
+    TransformOrientation orientation,
+    bool blue_first) {
   const unsigned x = blockIdx.x * blockDim.x + threadIdx.x;
   const unsigned y = blockIdx.y * blockDim.y + threadIdx.y;
   if (x >= to.width || y >= to.height)
@@ -125,7 +130,7 @@ __global__ void area(
   for (unsigned c = 0; c < 4; ++c)
     result |= static_cast<uint32_t>((sums[c] + total / 2) / total) << (bits * c);
   auto* row = static_cast<unsigned char*>(target.data) + static_cast<size_t>(to.top + y) * target.pitch;
-  reinterpret_cast<uint32_t*>(row)[to.left + x] = output_word<Repack>(result, TenBit);
+  reinterpret_cast<uint32_t*>(row)[to.left + x] = output_word<Repack>(result, TenBit, blue_first);
 }
 
 template <bool Lanczos>
@@ -136,7 +141,8 @@ __global__ void interpolate(
     TransformRect to,
     TransformOrientation orientation,
     bool ten,
-    bool change_depth) {
+    bool change_depth,
+    bool blue_first) {
   const unsigned x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
   if (x >= to.width || y >= to.height)
     return;
@@ -147,7 +153,7 @@ __global__ void interpolate(
       gpu::InterpolatePacked<Lanczos>(begin, source.pitch, from.width, from.height, p.x, p.y, p.width, p.height, ten);
   const auto word = store(Pixel{{rgb.x, rgb.y, rgb.z, rgb.w}}, ten);
   auto* row = static_cast<unsigned char*>(target.data) + static_cast<size_t>(to.top + y) * target.pitch;
-  reinterpret_cast<uint32_t*>(row)[to.left + x] = change_depth ? output_word<true>(word, ten) : word;
+  reinterpret_cast<uint32_t*>(row)[to.left + x] = change_depth ? output_word<true>(word, ten, blue_first) : word;
 }
 
 template <bool Oriented, bool Repack>
@@ -166,6 +172,7 @@ __global__ void resample(
     int to_height,
     bool bilinear,
     bool ten_bit,
+    bool blue_first,
     TransformOrientation orientation) {
   const int x = blockIdx.x * blockDim.x + threadIdx.x;
   const int y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -199,7 +206,7 @@ __global__ void resample(
   }
   *reinterpret_cast<uint32_t*>(
       target + static_cast<size_t>(to_top + y) * target_pitch + static_cast<size_t>(to_left + x) * 4) =
-      output_word<Repack>(store(result, ten_bit), ten_bit);
+      output_word<Repack>(store(result, ten_bit), ten_bit, blue_first);
 }
 template <bool Oriented, bool Repack>
 cudaError_t launch(
@@ -210,6 +217,7 @@ cudaError_t launch(
     TransformFilter filter,
     TransformOrientation orientation,
     bool ten_bit,
+    bool blue_first,
     cudaStream_t stream) {
   if (!source.data || !target.data || from.width == 0 || from.height == 0 || to.width == 0 || to.height == 0 ||
       from.left + from.width > source.width || from.top + from.height > source.height ||
@@ -223,16 +231,17 @@ cudaError_t launch(
   (void)cudaGetLastError();
   if (filter == TransformFilter::kCubic || filter == TransformFilter::kLanczos) {
     if (filter == TransformFilter::kCubic)
-      interpolate<false><<<grid, block, 0, stream>>>(source, from, target, to, orientation, ten_bit, Repack);
+      interpolate<false><<<grid, block, 0, stream>>>(
+          source, from, target, to, orientation, ten_bit, Repack, blue_first);
     else
-      interpolate<true><<<grid, block, 0, stream>>>(source, from, target, to, orientation, ten_bit, Repack);
+      interpolate<true><<<grid, block, 0, stream>>>(source, from, target, to, orientation, ten_bit, Repack, blue_first);
     return cudaGetLastError();
   }
   if (filter == TransformFilter::kArea) {
     if (ten_bit)
-      area<true, Oriented, Repack><<<grid, block, 0, stream>>>(source, from, target, to, orientation);
+      area<true, Oriented, Repack><<<grid, block, 0, stream>>>(source, from, target, to, orientation, blue_first);
     else
-      area<false, Oriented, Repack><<<grid, block, 0, stream>>>(source, from, target, to, orientation);
+      area<false, Oriented, Repack><<<grid, block, 0, stream>>>(source, from, target, to, orientation, blue_first);
     return cudaGetLastError();
   }
   resample<Oriented, Repack><<<grid, block, 0, stream>>>(
@@ -250,6 +259,7 @@ cudaError_t launch(
       to.height,
       filter == TransformFilter::kBilinear,
       ten_bit,
+      blue_first,
       orientation);
   return cudaGetLastError();
 }
@@ -264,16 +274,20 @@ cudaError_t ResamplePacked4(
     TransformOrientation orientation,
     bool ten_bit,
     bool output_ten_bit,
+    bool blue_first,
     cudaStream_t stream) {
+  // Only a ten-bit source on its way to eight bits changes its channels' places.
+  if (blue_first && (!ten_bit || output_ten_bit))
+    return cudaErrorInvalidValue;
   // The usual no-flip kernel has no orientation tests in its pixel loop.
   if (orientation.transpose || orientation.reverse_x || orientation.reverse_y) {
     if (ten_bit != output_ten_bit)
-      return launch<true, true>(source, from, target, to, filter, orientation, ten_bit, stream);
-    return launch<true, false>(source, from, target, to, filter, orientation, ten_bit, stream);
+      return launch<true, true>(source, from, target, to, filter, orientation, ten_bit, blue_first, stream);
+    return launch<true, false>(source, from, target, to, filter, orientation, ten_bit, false, stream);
   }
   if (ten_bit != output_ten_bit)
-    return launch<false, true>(source, from, target, to, filter, orientation, ten_bit, stream);
-  return launch<false, false>(source, from, target, to, filter, orientation, ten_bit, stream);
+    return launch<false, true>(source, from, target, to, filter, orientation, ten_bit, blue_first, stream);
+  return launch<false, false>(source, from, target, to, filter, orientation, ten_bit, false, stream);
 }
 
 } // namespace hm::dsbase

@@ -55,7 +55,12 @@ struct _GstDsxVideoConvert {
 #ifdef HSTREAM_USE_HIP
 #include "hstream/src/libs/common/PackedFrameColor.h"
 #define DSX_COLOR_META(meta) hm::is_packed_frame_color_meta(meta)
-#define DSX_SINK_CAPS DSX_CAPS ";" DSX_DECODE_CAPS
+#define DSX_SINK_CAPS DSX_CAPS ";" DSX_BLUE_FIRST_CAPS ";" DSX_DECODE_CAPS
+// The high-bit stitcher's panorama, blue in its low ten bits. It is an input
+// alone, and becomes eight-bit RGBA.
+#define DSX_BLUE_FIRST_CAPS                                                     \
+  GST_VIDEO_CAPS_MAKE_WITH_FEATURES(GST_CAPS_FEATURE_MEMORY_NVMM, "BGR10A2_LE") \
+  ", interlace-mode=(string)progressive"
 #define DSX_DECODE_CAPS GST_VIDEO_CAPS_MAKE_WITH_FEATURES("memory:DMABuf", "DMA_DRM") \
     ", drm-format=(string){ NV12, P010 }, interlace-mode=(string)progressive, batch-size=(int)1, num-surfaces-per-frame=(int)1"
 bool dsx_is_dma_caps(const GstCaps* caps);

@@ -824,18 +824,19 @@ What the names mean on AMD:
   to 512 bytes, interleaved chroma has the same pitch and planar chroma half
   of it. The pool gives a surface the colour format the SDK's pool gives it
   for the same caps and colorimetry.
-- The transform scales one four-byte-per-pixel surface into another of the
-  same format, 8-bit or packed 10-bit, with source and destination rectangles.
-  It supports nearest, bilinear and area sampling. For `algo2` each channel
-  is the mean of the source pixels weighted by their area within the output
-  pixel's footprint, rounded to the nearest code. The same rule handles
-  enlargement and reduction on each axis. The HIP surface test compares all
-  four channels and padding to a CPU reference. The legacy archive renderer
-  still uses its own crop and resampling path. All seven SDK rotations and
-  reflections act on the source crop, writing within the destination crop.
-  The shared surface test checks the complete image, including untouched
-  padding, against a forward-mapped CPU reference on both backends. A format
-  change or another filter returns `Unsupported`.
+- The transform scales one four-byte-per-pixel surface into another, 8-bit
+  or packed 10-bit, with source and destination rectangles. The two have the
+  same format, or change depth between RGBA and RGB10A2, or go from blue-first
+  ten-bit to RGBA. It samples nearest, bilinear, by area, cubic or Lanczos.
+  For `algo2` each channel is the mean of the source pixels weighted by their
+  area within the output pixel's footprint, rounded to the nearest code. The
+  same rule handles enlargement and reduction on each axis. The HIP surface
+  test compares all four channels and padding to a CPU reference. The legacy
+  archive renderer still uses its own crop and resampling path. All seven SDK
+  rotations and reflections act on the source crop, writing within the
+  destination crop. The shared surface test checks the complete image,
+  including untouched padding, against a forward-mapped CPU reference on both
+  backends. Another format change, or another filter, returns `Unsupported`.
 - The copy and the transform have completed when they return. The transform
   runs on the stream its session names, behind the work queued there, and
   waits for that stream. The copy does not read the session. It uses the
@@ -930,6 +931,11 @@ resample. With unrestricted downstream formats it prefers the input depth.
 A depth change matches the SDK's integer packing: RGB gains or drops two low
 bits, while alpha carries its low two bits numerically in either direction.
 For example, opaque RGB10A2 alpha code 3 becomes RGBA alpha byte 3.
+The element also accepts BGR10A2, the high-bit stitcher's blue-first output,
+on its sink alone. Its one output for that input is RGBA, by the same
+packing with red and blue in each other's place, as the SDK converts it.
+The NVIDIA application uses its converter this way on the Program path when
+the stitcher feeds a ten-bit stitched archive.
 The SDK-compatible pool labels packed 10-bit surfaces 709 even
 when the caps carry other primaries. A downstream consumer of this element
 needs the caps to recover the complete colorimetry.

@@ -2,10 +2,11 @@
 //
 // NVIDIA publishes their declarations in nvbufsurftransform.h and not the
 // library. This is the part first-party code uses: one four-byte-per-pixel
-// surface scaled into another, with optional RGBA8 ↔ RGB10A2 repacking, source and destination
-// rectangles and orthogonal orientations, using nearest, bilinear, area,
-// cubic or Lanczos sampling. Anything else returns Unsupported, so a
-// caller that needs more fails loudly instead of getting something else.
+// surface scaled into another, with optional RGBA8 ↔ RGB10A2 repacking or
+// blue-first ten-bit into RGBA8, source and destination rectangles and
+// orthogonal orientations, using nearest, bilinear, area, cubic or Lanczos
+// sampling. Anything else returns Unsupported, so a caller that needs more
+// fails loudly instead of getting something else.
 //
 // The work has completed when NvBufSurfTransform returns. Session parameters
 // belong to the calling thread; NvBufSurfTransformGetSessionParams is here so
@@ -58,6 +59,13 @@ bool PackedRgba10(ColorCode format) {
 bool ChangesRgbaDepth(ColorCode input, ColorCode output) {
   return (input == NVBUF_COLOR_FORMAT_RGBA && PackedRgba10(output)) ||
       (PackedRgba10(input) && output == NVBUF_COLOR_FORMAT_RGBA);
+}
+
+// The high-bit stitcher's panorama, blue in the low ten bits, on its way to
+// the eight-bit RGBA the Program path works in.
+bool BlueFirstToRgba(ColorCode input, ColorCode output) {
+  return (input == NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709 || input == NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_2020) &&
+      output == NVBUF_COLOR_FORMAT_RGBA;
 }
 
 bool Inside(const hm::dsbase::TransformRect& rect, const NvBufSurfaceParams& surface) {
@@ -204,7 +212,9 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
     const NvBufSurfaceParams& out = dst->surfaceList[index];
     const ColorCode input_format = SdkEnumCode(in.colorFormat), output_format = SdkEnumCode(out.colorFormat);
     const Depth depth = DepthOf(input_format);
-    if (depth == Depth::kNone || (input_format != output_format && !ChangesRgbaDepth(input_format, output_format))) {
+    const bool blue_first = BlueFirstToRgba(input_format, output_format);
+    if (depth == Depth::kNone ||
+        (input_format != output_format && !ChangesRgbaDepth(input_format, output_format) && !blue_first)) {
       result = NvBufSurfTransformError_Unsupported;
       break;
     }
@@ -235,6 +245,7 @@ extern "C" NvBufSurfTransform_Error NvBufSurfTransform(
             orientation,
             depth == Depth::kTen,
             DepthOf(output_format) == Depth::kTen,
+            blue_first,
             session.cuda_stream) != cudaSuccess)
       result = NvBufSurfTransformError_Execution_Error;
   }

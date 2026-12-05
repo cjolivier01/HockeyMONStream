@@ -12,6 +12,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <future>
@@ -1125,6 +1126,74 @@ void transform_packed_depths() {
   }
 }
 
+// The high-bit stitcher's panorama holds blue in its low ten bits. On its way
+// to eight-bit RGBA each colour loses its two low bits and the first and third
+// change places; the two alpha bits are carried as they are.
+void transform_blue_first_depth() {
+  constexpr unsigned width = 66, height = 32;
+  const Format blue_first{NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709, "BGRA_10_10_10_2_709", nullptr, 1, 4};
+  NvBufSurfTransformConfigParams session{};
+  session.compute_mode = NvBufSurfTransformCompute_GPU;
+  require(NvBufSurfTransformSetSessionParams(&session) == NvBufSurfTransformError_Success, "configure swap session");
+  NvBufSurface* source = create(blue_first, 1, NVBUF_MEM_CUDA_DEVICE, width, height);
+  NvBufSurface* target = create(kFormats[0], 1, NVBUF_MEM_CUDA_DEVICE, width, height);
+  source->numFilled = 1;
+  // Every ten-bit code in each colour and every alpha, with the three colours
+  // out of step so that a channel in the wrong place shows.
+  std::vector<uint32_t> words(width * height), wanted(words.size());
+  for (unsigned i = 0; i < words.size(); ++i) {
+    const unsigned blue = i & 1023, green = (i + 193) & 1023, red = (i + 386) & 1023, alpha = (i + 579) & 3;
+    words[i] = blue | (green << 10) | (red << 20) | (alpha << 30);
+    wanted[i] = (red / 4) | ((green / 4) << 8) | ((blue / 4) << 16) | (alpha << 24);
+  }
+  const auto& in = source->surfaceList[0];
+  const auto& out = target->surfaceList[0];
+  require(
+      cudaMemcpy2D(in.dataPtr, in.pitch, words.data(), width * 4, width * 4, height, cudaMemcpyHostToDevice) ==
+          cudaSuccess,
+      "upload all blue-first codes");
+  NvBufSurfTransformParams params{};
+  params.transform_flag = NVBUFSURF_TRANSFORM_FILTER;
+  params.transform_filter = NvBufSurfTransformInter_Nearest;
+  require(
+      NvBufSurfTransform(source, target, &params) == NvBufSurfTransformError_Success,
+      "change blue-first depth to RGBA");
+  std::vector<uint32_t> actual(words.size());
+  require(
+      cudaMemcpy2D(actual.data(), width * 4, out.dataPtr, out.pitch, width * 4, height, cudaMemcpyDeviceToHost) ==
+          cudaSuccess,
+      "read all RGBA codes");
+  for (unsigned i = 0; i < words.size(); ++i) {
+    if (actual[i] == wanted[i])
+      continue;
+    char detail[160];
+    std::snprintf(
+        detail,
+        sizeof(detail),
+        "blue-first word %u: 0x%08x became 0x%08x, expected 0x%08x",
+        i,
+        words[i],
+        actual[i],
+        wanted[i]);
+    require(false, detail);
+  }
+  std::cout << "blue-first ten-bit to RGBA: " << words.size() << " words as the SDK converts them\n";
+#ifdef HSTREAM_USE_HIP
+  // The other direction, and a ten-bit target, are not what the Program path
+  // needs and are refused.
+  target->numFilled = 1;
+  require(
+      NvBufSurfTransform(target, source, &params) == NvBufSurfTransformError_Unsupported,
+      "accepted RGBA to blue-first ten-bit");
+  NvBufSurface* ten = create(kFormats[1], 1, NVBUF_MEM_CUDA_DEVICE, width, height);
+  require(
+      NvBufSurfTransform(source, ten, &params) == NvBufSurfTransformError_Unsupported,
+      "accepted blue-first to red-first ten-bit");
+  require(NvBufSurfaceDestroy(ten) == 0, "release ten-bit surface");
+#endif
+  require(NvBufSurfaceDestroy(source) == 0 && NvBufSurfaceDestroy(target) == 0, "release blue-first surfaces");
+}
+
 void transform_orientations() {
   constexpr unsigned width = 64, height = 48;
   for (const auto& format : {kFormats[0], kFormats[1]}) {
@@ -1446,6 +1515,7 @@ int main(int argc, char** argv) {
     transform_threads();
     transform_orientations();
     transform_packed_depths();
+    transform_blue_first_depth();
     higher_order_resampling();
 #if defined(HSTREAM_USE_HIP)
     amd_only();
