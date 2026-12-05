@@ -34,9 +34,14 @@ int main() {
       fs::remove_all(path, e);
     }
   } cleanup{root};
-  const fs::path game = root / "game", copy = root / "copy";
+  // TMPDIR can place the destination on NFS while the original game stays on local storage.
+  std::string copy_pattern = (fs::temp_directory_path() / "rink-mask-copy-test-XXXXXX").string();
+  if (!::mkdtemp(copy_pattern.data()))
+    return 1;
+  const fs::path copy = copy_pattern;
+  Cleanup copy_cleanup{copy};
+  const fs::path game = root / "game";
   fs::create_directory(game);
-  fs::create_directory(copy);
   std::ofstream(root / "physical-left.mp4") << "left camera content";
   fs::create_symlink(root / "physical-left.mp4", game / "left.mp4");
   std::ofstream(game / "right.mp4") << "right camera content";
@@ -65,15 +70,15 @@ int main() {
     std::cerr << published.status() << '\n';
     return 1;
   }
-  bool ok = true;
+  bool ok = expect(CopyRinkMaskInput(game, copy, published->id, limits).ok(), "copy preserves immutable evidence");
   {
-    const auto duplicate = PublishRinkMaskInput(game, d, limits, reader);
+    const auto duplicate = PublishRinkMaskInput(copy, d, limits, reader);
     ok &= expect(duplicate.ok() && duplicate->id == published->id, "duplicate publication reuses immutable input");
-    const auto inventory = YAML::LoadFile((saved_state(game) / "manifest.json").string());
+    const auto inventory = YAML::LoadFile((saved_state(copy) / "manifest.json").string());
     bool inventory_current = true;
     for (const auto& entry : inventory["files"]) {
       const auto relative = entry["path"].as<std::string>();
-      inventory_current &= fs::exists(game / relative) && relative.find(".pending-") == std::string::npos;
+      inventory_current &= fs::exists(copy / relative) && relative.find(".pending-") == std::string::npos;
     }
     ok &= expect(inventory_current, "duplicate input publication must not retain retired staging in its inventory");
   }
@@ -84,7 +89,7 @@ int main() {
     });
   };
   ok &= expect(compare(*published).ok(), "symlink source aliases capture and all half encodings round-trip exactly");
-  ok &= expect(CopyRinkMaskInput(game, copy, published->id, limits).ok(), "copy preserves immutable evidence");
+  ok &= expect(CopyRinkMaskInput(game, copy, published->id, limits).ok(), "duplicate copy reuses immutable input");
   YAML::Node selected;
   selected["stitching"]["rink_mask_input"]["max_raw_bytes"] = limits.max_raw_bytes;
   selected["stitching"]["rink_mask_input"]["max_file_bytes"] = limits.max_file_bytes;
