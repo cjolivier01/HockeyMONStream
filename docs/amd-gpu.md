@@ -1906,7 +1906,12 @@ and `00:01:02.099` agree without rounding distinct references together.
 current saved configuration while the processor holds the Hugin artifact-load
 lock, and carries the owner into rink-mask loading. A replacement calibration
 during source/model preparation therefore fails startup. These arguments do
-not trigger automatic calibration.
+not trigger automatic calibration. The revision check passes when the saved
+owner is the requested one and its status is `complete`. It does not read the
+record's `artifacts_invalidated` flag: the solver sets that when it commits a
+solve as complete, and the desktop keeps it when it records that solve's
+finished rink mask, so the flag does not say that a complete calibration cannot
+be played.
 
 `VaProgramSink` observes glimagesink's draw callback and fences the GL thread
 from the processing owner before announcing `ready`. Submitted buffers and
