@@ -203,7 +203,7 @@ class WorkerTest(unittest.TestCase):
 
     def test_batch_cancel_is_bound_to_current_epoch_and_retires_detached_child(self):
         task = self.batch(
-            "import subprocess,sys,time; from pathlib import Path; p=subprocess.Popen([sys.executable,'-c','import os,time; os.setsid(); time.sleep(60)']); Path('child').write_text(str(p.pid)); time.sleep(60)"
+            "import subprocess,sys,time; from pathlib import Path; p=subprocess.Popen([sys.executable,'-c','import os,time; os.setsid(); time.sleep(60)']); Path('child.new').write_text(str(p.pid)); Path('child.new').rename('child'); time.sleep(60)"
         )
         cancel = self.workspace / "intent.json"
         self.write(cancel, {"id": "owner", "epoch": 1})
@@ -387,7 +387,12 @@ pid = os.fork()
 if pid == 0:
     os.setsid()
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    open('descendant', 'w').write(str(os.getpid()))
+    # The name appears with the pid in it. Written in place, the file is
+    # there and empty first, and the test can read it then. Here the task
+    # would also end at that moment, and the descendant be retired before
+    # it writes.
+    open('descendant.new', 'w').write(str(os.getpid()))
+    os.rename('descendant.new', 'descendant')
     while True: time.sleep(1)
 while not os.path.exists('descendant'): time.sleep(.01)
 """)
@@ -649,7 +654,8 @@ class Slow(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b'ok')
 http = HTTPServer(('127.0.0.1', 0), Slow)
-Path('port').write_text(str(http.server_port))
+Path('port.new').write_text(str(http.server_port))
+Path('port.new').rename('port')
 http.handle_request()
 http.server_close()
 """
