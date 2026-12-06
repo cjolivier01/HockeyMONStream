@@ -162,6 +162,17 @@ int main(int argc, char** argv) {
             ScoreboardCameraTimeline(36'000'000'000'000, 60000, 1001) ==
                 ";scoreboard-camera-timeline=2157843,60000,1001",
         "The scoreboard camera's timeline lost precision");
+    // The same timeline for the cropper's event at a seek, without the key.
+    Check(
+        hm::program::ScoreboardCameraTimelineValue(41'000'000, 25, 1) == "2,25,1" &&
+            hm::program::ScoreboardCameraTimelineValue(60'000'000'000, 60000, 1001) == "3597,60000,1001",
+        "The scoreboard camera's timeline for a seek differs from the one at the start");
+    // At a seek the frame is the first pair's and the pairs the seek's pair
+    // lies after it: the place that was asked for does not enter it.
+    Check(
+        hm::program::ScoreboardCameraTimelineValue(60'000'000'000, 60000, 1001, 0) == "3597,60000,1001" &&
+            hm::program::ScoreboardCameraTimelineValue(60'000'000'000, 60000, 1001, 2) == "3599,60000,1001",
+        "The scoreboard camera's timeline at a seek is not the first pair's frame and the pairs on from it");
 
     // A zero sharpening spelled as the resolver takes it and the cropper does
     // not reaches the cropper as the number.

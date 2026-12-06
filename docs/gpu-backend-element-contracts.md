@@ -957,12 +957,21 @@ Audio against video:
 
 Pause, seek and abort:
 
-- A pause is acknowledged only when the bridge is between submissions.
+- A pause is acknowledged only when the bridge is between submissions. The
+  streaming runner first waits until every output has taken every pair it
+  submitted, and until the Program path has finished each where no output
+  takes its picture. It then pauses each bridge and the scoreboard camera's
+  clock, and acknowledges last.
 - Only preview and discard outputs can seek; seeking is refused while
   encoding, as today.
 - At a seek the application interrupts each bridge and waits for its
   acknowledgement before it lets the new generation in. Today's CLI needs
-  none of this, because it services commands between frame submissions.
+  none of this, because it services commands between frame submissions. The
+  streaming runner does it. It first lets the outputs take every pair it
+  submitted. Then come `BeginSeek` on every bridge and the graph's flush under
+  the same sequence number. A run with recorded audio whose new place has a
+  pair then calls `SetAudioOrigin`, before that pair is pushed, with the
+  pair's time plus the audio camera's synchronisation offset.
 - The interruption has to reach the bridge wherever it is. Waiting for a
   buffer, it is woken through the handoff. `Acquire` and `PushAudio` wait on
   the sink's own pool and queues and see no flush in the graph.
