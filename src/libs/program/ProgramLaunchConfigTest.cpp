@@ -44,7 +44,7 @@ int main(int argc, char** argv) {
     fs::copy_file(argv[1], config_root / "baseline.yaml");
     fs::copy_file(argv[2], config_root / "app.yaml");
     fs::copy_file(argv[3], config_root / "play_tracker_config.yaml");
-    fs::copy_file(argv[4], config_root / "config_infer_yolov8_hockey.yaml");
+    fs::copy_file(argv[4], config_root / "config_infer_yolov8m_hockey_roles.yaml");
     setenv("HOME", fixture.root.c_str(), 1);
     setenv("HM_CONFIG_ROOT", config_root.c_str(), 1);
     unsetenv("HM_GAME_DIR");

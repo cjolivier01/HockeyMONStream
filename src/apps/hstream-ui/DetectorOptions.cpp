@@ -65,9 +65,10 @@ DetectorSelection ReadDetectorSelection(
     result.prepared_model = "default";
   else if (result.prepared_model == "yolov8s")
     result.prepared_model = "distilled-s";
-  // Before the catalog existed, preparations used its first detector.
+  // Before the catalog existed, preparations used the original CrowdHuman
+  // detector. Do not infer the first catalog row: that is now hockey roles.
   if (result.prepared_model.isEmpty() && !result.prepared_engine.isEmpty())
-    result.prepared_model = models.front().id;
+    result.prepared_model = "default";
   if (hockeymon && hm::has_node(effective, prepared.toStdString() + ".precision", false)) {
     result.model = configured_string(effective, prepared + ".model");
     result.precision = configured_string(effective, prepared + ".precision");

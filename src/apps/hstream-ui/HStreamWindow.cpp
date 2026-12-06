@@ -11702,7 +11702,18 @@ double HStreamWindow::blendFeatherFraction() const {
 }
 
 std::vector<HStreamWindow::DetectorModel> HStreamWindow::detectorModels() const {
-  return hm::ui::ReadDetectorModels(baseline_config_);
+  auto models = hm::ui::ReadDetectorModels(baseline_config_);
+  // The distilled roles-S asset is a native DeepStream recipe. HockeyMON has
+  // no matching detector profile yet, so never offer a selection it cannot
+  // launch through the shared backend adapter.
+  if (backend_.isHockeyMon()) {
+    models.erase(
+        std::remove_if(models.begin(), models.end(), [](const DetectorModel& model) {
+          return model.id == "distilled-hockey-roles-s";
+        }),
+        models.end());
+  }
+  return models;
 }
 
 QString HStreamWindow::detectorModel() const {

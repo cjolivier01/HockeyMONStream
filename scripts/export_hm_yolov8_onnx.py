@@ -39,7 +39,10 @@ def _default_output() -> Path:
 
 def _prepend_openmm_paths(hm_root: Path) -> None:
     openmm = hm_root / "openmm"
-    for path in ("mmyolo", "mmdetection", "mmcv", "mmengine", "mmeval"):
+    # Use the environment's compiled MMCV extension.  The in-tree copy can be
+    # stale relative to the active PyTorch/CUDA build, while the other projects
+    # are pure Python sources needed by the HockeyMON configs.
+    for path in ("mmyolo", "mmdetection", "mmengine", "mmeval"):
         candidate = openmm / path
         if candidate.exists():
             sys.path.insert(0, str(candidate))

@@ -1,0 +1,41 @@
+person-roles: {goalie: 1, referee: 2}
+
+hstream-prebuilt-precision: int8
+
+pretrained-assets:
+  - property: onnx-file
+    on-demand: true
+    redistributable: false
+    url: https://github.com/cjolivier01/HockeyMONStream/releases/download/pretrained-assets-v1/hm_hockey_roles_original_refs2x_yolov8_s_1984_736_iter637500-c5cb9aa0f77e5413.onnx
+    sha256: c5cb9aa0f77e5413718be8597f0a07f6280583b0b057dd15ab42dd070684e6f0
+  - property: labelfile-path
+    redistributable: false
+    url: https://github.com/cjolivier01/HockeyMONStream/releases/download/pretrained-assets-v1/hockey_roles_person_goalie_official.txt
+    sha256: 0d7db9d98bb41e4381ed751405073fe88e492098b0ec5b9d24d7223970c7c051
+
+property:
+  gpu-id: 0
+  net-scale-factor: 0.0039215697906911373
+  model-color-format: 0
+  # Iter 637500: best original-background distilled checkpoint; person/goalie/official.
+  onnx-file: $HOME/.cache/hstream/models/hm_hockey_roles_original_refs2x_yolov8_s_1984_736_iter637500-c5cb9aa0f77e5413.onnx
+  model-engine-file: $HOME/.cache/hstream/models/hm_hockey_roles_original_refs2x_yolov8_s_1984_736_iter637500-c5cb9aa0f77e5413.onnx_b2_gpu0_{gpu}_int8.engine
+  int8-calib-file: $HOME/.cache/hstream/models/hm_hockey_roles_original_refs2x_yolov8_s_1984_736_iter637500-c5cb9aa0f77e5413_calibration.table
+  labelfile-path: $HOME/.cache/hstream/models/hockey_roles_person_goalie_official.txt
+  batch-size: 2
+  network-mode: 1
+  num-detected-classes: 3
+  interval: 0
+  gie-unique-id: 1
+  process-mode: 1
+  network-type: 0
+  cluster-mode: 2
+  maintain-aspect-ratio: 1
+  symmetric-padding: 1
+  parse-bbox-func-name: NvDsInferParseYolo
+  custom-lib-path: libnvdsinfer_custom_impl_Yolo.so
+
+class-attrs-all:
+  nms-iou-threshold: 0.45
+  pre-cluster-threshold: 0.25
+  topk: 300
