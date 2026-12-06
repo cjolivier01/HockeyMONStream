@@ -16,6 +16,7 @@ from pathlib import Path
 import queue
 import select
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -288,8 +289,7 @@ def run_clip(cli, game, start, path, extra, refused=None):
     """
     code, log, _ = run_until(
         [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE", "--start-time=" + start,
-         "-t=0.1", "--options=telemetry.enabled=false",
-         "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
+         "-t=0.1", "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
          "--options=video_out.output_video_path=" + str(path)] + extra,
         lambda line: False)
     output = "".join(log)
@@ -297,6 +297,8 @@ def run_clip(cli, game, start, path, extra, refused=None):
         assert code == 1 and refused in output and not path.exists(), (str(path), code, output[-2000:])
     else:
         assert code == 0 and path.exists(), (str(path), code, output[-2000:])
+    # The launch names no telemetry directory, so it records nothing.
+    assert not any(line.startswith("HSTREAM_TELEMETRY ") for line in log), (str(path), "recorded telemetry")
     return output
 
 
@@ -372,13 +374,119 @@ def recording_end(cli, game, start):
     """The synchronized end of the recording, from an unbounded run's first progress record."""
     code, log, reached = run_until(
         [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start,
-         "--options=telemetry.enabled=false",
          "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"],
         lambda line: line.startswith("HSTREAM_PROGRESS processed_ns="))
     assert reached and code == 143, ("recording end", reached, code, "".join(log)[-2000:])
+    assert not any(line.startswith("HSTREAM_TELEMETRY ") for line in log), ("recording end", "recorded telemetry")
     record = next(line for line in log if line.startswith("HSTREAM_PROGRESS processed_ns="))
     total = int(next(word[9:] for word in record.split() if word.startswith("total_ns=")))
     return Decimal(start) + Decimal(total) / 10**9
+
+
+def telemetry_run(database):
+    """The one run a play tracker's database holds: its row, its samples' times, and what was recorded with them."""
+    connection = sqlite3.connect("file:%s?mode=ro" % database, uri=True)
+    try:
+        assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)], str(database)
+        runs = connection.execute("SELECT game_id, completed, outcome, sample_count FROM runs").fetchall()
+        assert len(runs) == 1, (str(database), runs)
+        samples = [row[0] for row in connection.execute("SELECT pts_ns FROM frames ORDER BY sample_id")]
+        tracks = connection.execute("SELECT count(*) FROM tracks").fetchone()[0]
+        program = connection.execute("SELECT count(*) FROM cameras WHERE role = 'program'").fetchone()[0]
+        configurations = [
+            row[0] if isinstance(row[0], str) else bytes(row[0]).decode()
+            for row in connection.execute(
+                "SELECT artifact_contents FROM config_events WHERE kind = 'run-configuration'")]
+    finally:
+        connection.close()
+    return runs[0], samples, tracks, program, configurations
+
+
+def telemetry_case(cli, game, start, directory, case):
+    """A run that is given a telemetry directory records the play tracker's database there.
+
+    A run that completes closes a complete database: one sample for each pair, at that pair's time. A run that
+    is aborted leaves its database marked failed and publishes nothing.
+    """
+    path = directory / (case + ".mp4")
+    recordings = directory / (case + "-recordings")
+    # The database is named by the game name the launch gives it, which is not the game's own here.
+    name = "lifecycle-recording"
+    detector = "config_infer_yolov8_hockey_fp16.yaml"
+    args = [
+        cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE", "--start-time=" + start,
+        "--options=pipeline.primary-gie.config-file=" + detector,
+        "--options=video_out.output_video_path=" + str(path),
+        "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=" + str(recordings),
+        "--options=pipeline.ds-playtracker.private-properties.telemetry-game-id=" + name,
+    ]
+    aborted = case == "telemetry_abort"
+    if aborted:
+        # A limit of twenty seconds, far past the twentieth pair, at which the run is ended.
+        code, log, reached = run_until(args + ["-t=20"], lambda line: line.startswith("HSTREAM_AMD_FRAME sequence=19 "))
+        assert reached and code == 143 and not path.exists(), (case, reached, code, "".join(log)[-2000:])
+    else:
+        # The run ends by itself. One that does not is asked to end, so that it releases its claim.
+        code, log, _ = run_until(args + ["-t=0.251"], lambda line: False)
+        assert code == 0 and path.exists(), (case, code, "".join(log)[-2000:])
+    game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+    assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+    # The run names its database when it starts it: the first one of that name in this directory.
+    announced = [line.split("manifest=", 1)[1].strip() for line in log if line.startswith("HSTREAM_TELEMETRY manifest=")]
+    database = recordings / (name + "_telemetry-1.db")
+    assert announced == [str(database)] and database.is_file(), (case, announced, sorted(recordings.glob("*")))
+    (recorded_game, complete, outcome, sample_count), samples, tracks, program, configurations = telemetry_run(database)
+    times = [int(next(word[8:] for word in line.split() if word.startswith("time-ns=")))
+             for line in log if line.startswith("HSTREAM_AMD_FRAME ")]
+    finished = [dict(word.split("=", 1) for word in line.split()[1:])
+                for line in log if line.startswith("HSTREAM_AMD_COMPLETE ")]
+    assert recorded_game == name and len(configurations) == 1, (case, recorded_game, len(configurations))
+    # The run's configuration is stored with it.
+    import yaml  # Only the hardware suite reads a recording.
+    configuration = yaml.safe_load(configurations[0])
+    assert configuration["schema"] == "hstream-run-configuration-v1", (case, configuration["schema"])
+    # It says where the launch asked the run to begin, and the time of the first sample: the first pair the run
+    # reported, within one period after that start.
+    launch = configuration["launch"]
+    requested = int(Decimal(start) * 10**9)
+    assert launch["start-time-ns"] == requested and launch["first-sample-time-ns"] == times[0], (case, launch, times[:1])
+    assert 0 <= times[0] - requested < 10**9 / recording_rate(game), (case, times[0], start)
+    # It gives the telemetry directory and name in effect.
+    private = configuration["resolved"]["pipeline"]["ds-playtracker"]["private-properties"]
+    assert private["telemetry-db-dir"] == str(recordings) and private["telemetry-game-id"] == name, (case, private)
+    # It names the three configuration files the launch read, and holds each one's text, byte for byte. Which
+    # files those are is known here without the archive: the streaming runner's structural file, the detector
+    # file this launch named, and the play tracker file, which the saved game names in its own directory or
+    # else is the structural file's.
+    read = launch["configuration-files"]
+    assert set(read) == {"application", "play-tracker", "detector"} and len(set(read.values())) == 3, (case, read)
+    assert Path(read["application"]).name == "amd_streaming_archive.yaml", (case, read)
+    assert Path(read["detector"]).name == detector, (case, read)
+    saved = yaml.safe_load((game_root / game / "_hockeymon" / "config.yaml").read_text())
+    named = ((saved.get("pipeline") or {}).get("ds-playtracker") or {}).get("config-file")
+    if named:
+        assert Path(read["play-tracker"]).resolve() == (game_root / game / named).resolve(), (case, read, named)
+    else:
+        assert Path(read["play-tracker"]).name == "play_tracker_config.yaml", (case, read)
+    held = {entry["path"]: entry for entry in configuration["referenced-files"]}
+    for role, file in read.items():
+        entry = held.get(file)
+        assert entry and entry["status"] == "captured", (case, role, file, sorted(held))
+        assert entry["contents"].encode() == Path(file).read_bytes() != b"", (case, role, file)
+    if aborted:
+        assert not finished and (complete, outcome) == (0, "failed"), (case, finished, complete, outcome)
+    else:
+        frames = int(finished[0]["frames"])
+        assert len(finished) == 1 and frames == len(times) > 0, (case, finished, len(times))
+        assert (complete, outcome, sample_count) == (1, "end-of-stream", frames), (case, complete, outcome, sample_count)
+        # One sample for each pair the run completed, at that pair's time from the first.
+        assert samples == [moment - times[0] for moment in times], (case, samples, times)
+        assert tracks == int(finished[0]["track-observations"]), (case, tracks, finished)
+        # The Program camera's rectangle is recorded with the pairs that have one: some, and no more than all.
+        assert 0 < program <= frames, (case, program, frames)
+        verify_clip(path, frames)
+    print(json.dumps(dict(case=case, exit=code, frames=len(times), samples=len(samples), outcome=outcome,
+                          published=path.exists())), flush=True)
 
 
 def run_case(cli, game, start, directory, case, streaming=False):
@@ -428,8 +536,6 @@ def run_case(cli, game, start, directory, case, streaming=False):
     if video_only:
         args.append("--options=pipeline.hmaudio.enable=0")
     if streaming:
-        # The switch is spelled both ways, as the launchers and the reference run spell it.
-        args.append("--options=telemetry.enabled=" + ("0" if discard else "false"))
         if case == "archive_controls":
             args.append("-t=.6")
         elif not clip and not archives and case not in ("limit_one", "discard", "source_eos", "video_only"):
@@ -614,6 +720,8 @@ def run_case(cli, game, start, directory, case, streaming=False):
         if streaming:
             game_root = Path(env.get("HM_GAME_DIR", str(Path.home() / "Videos")))
             assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists()
+            # None of these runs names a telemetry directory, so none records.
+            assert not any(line.startswith("HSTREAM_TELEMETRY ") for line in log), (case, "recorded telemetry")
             completed = [line for line in log if line.startswith("HSTREAM_AMD_COMPLETE ")]
             assert bool(completed) == (code == 0), (case, completed)
             if completed:
@@ -671,7 +779,7 @@ if __name__ == "__main__":
         if streaming and not requested:
             requested = ["limit_one", "clip_boundary", "clip_settings_overlay", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort",
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
-                         "scoreboard_saved", "scoreboard_camera"]
+                         "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
@@ -679,5 +787,7 @@ if __name__ == "__main__":
         ]:
             if case.startswith("scoreboard_"):
                 scoreboard_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case.startswith("telemetry"):
+                telemetry_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             else:
                 run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)

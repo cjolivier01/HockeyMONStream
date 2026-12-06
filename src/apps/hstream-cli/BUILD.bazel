@@ -262,7 +262,7 @@ cc_binary(
 
 cc_binary(
     name = "hstream-cli-streaming",
-    srcs = ["AmdPipelineApp.cpp", "PlaybackProgress.cpp", "PlaybackProgress.h"],
+    srcs = ["AmdPipelineApp.cpp", "PlaybackProgress.cpp", "PlaybackProgress.h", "TelemetryConfiguration.h"],
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_STREAMING_PROGRAM"],
     data = [
         "//configs:baseline.yaml", "//configs:amd_streaming_archive.yaml",
@@ -272,7 +272,10 @@ cc_binary(
     linkopts = HSTREAM_CLI_LINKOPTS,
     tags = ["manual", "amd-only"],
     target_compatible_with = AMD_ONLY,
-    deps = HSTREAM_AMD_CLI_DEPS + ["//src/libs/program:streaming_program"],
+    deps = HSTREAM_AMD_CLI_DEPS + [
+        "//src/libs/program:run_configuration", "//src/libs/program:streaming_program",
+        "//src/libs/program:telemetry_config",
+    ],
 )
 
 cc_test(

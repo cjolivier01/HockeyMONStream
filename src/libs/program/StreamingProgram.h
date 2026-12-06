@@ -28,6 +28,19 @@ struct StreamingOutput {
   std::optional<ArchiveInterpolation> interpolation;
 };
 
+// A run that records the play tracker's DriveGPT database.
+struct StreamingTelemetry {
+  // The database's working directory, and the game's name the database
+  // carries and is named by; empty, the play tracker names it after the
+  // directory. Neither may hold ';' or '='.
+  std::filesystem::path directory;
+  std::string game_id;
+  // The `hstream-run-configuration-v1` archive stored with the run, given the
+  // time of the run's first pair on the synchronized game clock. The
+  // recording's samples count their time from that pair.
+  std::function<std::string(GstClockTime first_sample)> run_configuration;
+};
+
 struct StreamingProgramRequest {
   const ProgramLaunchConfig& launch;
   // Geometry and tone of the cropper's one picture. Every output is a copy of it.
@@ -43,6 +56,13 @@ struct StreamingProgramRequest {
   std::optional<GstClockTime> limit, clip_end;
   std::function<bool()> abort, drain;
   std::function<void()> stop, poll_owner;
+  // Null: the run records nothing.
+  const StreamingTelemetry* telemetry = nullptr;
+  // Called once every output has ended, with the count of pairs the run
+  // completed, before the run is declared complete and before a recording is
+  // told its outcome. An error fails the run. A run that records and writes
+  // an archive is refused at its start without one.
+  std::function<absl::Status(uint64_t frames)> verify;
 };
 
 struct StreamingProgramResult {
@@ -50,6 +70,9 @@ struct StreamingProgramResult {
   uint64_t frames, tracks;
   // Why the run ended: "source-eos", "end-boundary", "time-limit" or "interrupted".
   const char* reason;
+  // The closed database of a run that recorded and completed. A run that fails
+  // or is aborted leaves its database marked failed, and returns no result.
+  std::filesystem::path telemetry;
 };
 
 // Returns only after graph and mux EOS and GPU teardown. The application

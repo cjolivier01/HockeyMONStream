@@ -12,7 +12,11 @@
 
 namespace hm::program {
 struct ProgramLaunchConfig {
-  std::filesystem::path game, application_file, inference_file;
+  // camera_file and inference_file are the two referenced files the launch
+  // read, where it found them. The three texts are those files and the
+  // structural file as the launch parsed them.
+  std::filesystem::path game, application_file, camera_file, inference_file;
+  std::string application_text, camera_text, inference_text;
   hm::config::ProgramConfiguration configuration;
   YAML::Node saved_game, camera, inference;
   AmdProgramSettings amd;
