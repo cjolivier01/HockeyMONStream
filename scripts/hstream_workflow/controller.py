@@ -23,6 +23,8 @@ from .files import (
 )
 from .processes import host_identity, process_identity, same_process
 from .profiles import (
+    choose_profile,
+    concrete_profiles,
     load_config,
     preflight_runtime,
     validate_game,
@@ -645,6 +647,16 @@ class Controller:
         if state["cancel_requested"]:
             return self._save(directory, plan, state)
         profile = plan["profiles"][stage["profile_id"]]
+        if "alternatives" in profile:
+            with self.registry.lock():
+                reservations = list(self.registry.read()["reservations"].values())
+            history = []
+            for node in state["nodes"].values():
+                for attempt in node["attempts"]:
+                    path = directory / "attempts" / attempt["id"] / "profile.json"
+                    if path.exists():
+                        history.append(digest(read_json(path)))
+            profile = choose_profile(profile, reservations, history)
         runtime = copy.deepcopy(profile["runtime"])
         if stage["kind"].startswith("experiment-") or stage["kind"] == "program-render":
             runtime["user_config_snapshot"] = self._user_config_snapshot(plan)
@@ -989,7 +1001,10 @@ class Controller:
                     "Sealed task request changed",
                 )
                 require(
-                    digest(profile) == digest(plan["profiles"][stage["profile_id"]]),
+                    any(
+                        digest(profile) == digest(item)
+                        for item in concrete_profiles(plan["profiles"][stage["profile_id"]])
+                    ),
                     "Sealed resource profile changed",
                 )
                 require(

@@ -227,6 +227,38 @@ SLURM_VALUE = re.compile(r"[A-Za-z0-9_.:/,+*=-]*\Z")
 
 def validate_profile(profile):
     require(isinstance(profile, dict), "Expected profile object")
+    if "alternatives" in profile:
+        alternatives = profile["alternatives"]
+        require(isinstance(alternatives, list) and 2 <= len(alternatives) <= 256,
+                "Invalid execution pool alternatives")
+        for alternative in alternatives:
+            require(isinstance(alternative, dict) and "alternatives" not in alternative,
+                    "Nested execution pools are not supported")
+            validate_profile(alternative)
+            require(alternative["executor"] == "slurm", "Execution pools require Slurm")
+        first = alternatives[0]
+        nodes, evidence = [], {}
+        capabilities = set(first["capabilities"])
+        for alternative in alternatives:
+            require(alternative["pool"] == first["pool"]
+                    and alternative["limits"] == first["limits"],
+                    "Execution pool alternatives must share capacity limits")
+            require(not set(nodes) & set(alternative["resources"]["nodes"]),
+                    "Execution pool computers overlap")
+            nodes.extend(alternative["resources"]["nodes"])
+            evidence.update(alternative["qualified_nodes"])
+            capabilities &= set(alternative["capabilities"])
+        require(capabilities and len(nodes) <= 256,
+                "Execution pool needs common capabilities and at most 256 computers")
+        expected = copy.deepcopy(first)
+        expected["label"] = profile.get("label")
+        expected["resources"]["nodes"] = sorted(nodes)
+        expected["qualified_nodes"] = evidence
+        expected["capabilities"] = [kind for kind in first["capabilities"] if kind in capabilities]
+        actual = copy.deepcopy(profile)
+        actual.pop("alternatives")
+        require(actual == expected, "Execution pool differs from its qualified alternatives")
+        return copy.deepcopy(profile)
     required = {
         "executor",
         "pool",

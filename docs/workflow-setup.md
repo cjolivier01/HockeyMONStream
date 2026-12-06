@@ -86,6 +86,14 @@ already open in the experiment dialog. Advanced settings stay collapsed.
    locks, native qualification, ownership and revision checks remain authoritative.
    **Use these computers** returns to Stitching Experiments with the tested setup.
 
+A saved GPU family such as `gpu:rtx:1` stays one execution-profile choice even
+when it includes different RTX models or installed runtimes. Qualification still
+checks each exact group. Each ready stage is bound to one group's exact GPU
+request and runtime before submission. Placement balances outstanding stages
+per computer and rotates completed work; all groups share the saved concurrency
+and per-user limits. A dependent stage still waits for its prerequisites.
+Run Prepare, Test and Enable once to replace older split profile choices.
+
 An older administrator-owned system service cannot be stopped by this wizard.
 Its refusal and the exact administrative action remain visible. The wizard does
 not force-release ownership or treat a connection check as qualification.
