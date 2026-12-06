@@ -11,13 +11,18 @@ class VaStitchedArchiveBranch {
  public:
   // video describes the caller's YUV encoding and the full, uncropped canvas.
   // Only the archive copy is fitted to the selected HEVC encoder's bounds.
+  // completed, if given, is told of each picture the encoder branch accepted,
+  // as VaProgramBridge::Create's is.
   static absl::StatusOr<std::unique_ptr<VaStitchedArchiveBranch>> Create(
       const VaProgramSinkConfig& panorama,
       std::optional<VaBridgeAudio> audio,
       guint queue_frames,
       guint max_pending_events,
-      ArchiveInterpolation interpolation);
+      ArchiveInterpolation interpolation,
+      VaProgramBridge::FrameCompleted completed = {});
   static absl::StatusOr<std::pair<int, int>> OutputSize(int device, GstVideoFormat format, int width, int height);
+  // The highest bitrate the selected HEVC encoder takes, in kbit/s.
+  static absl::StatusOr<unsigned> MaximumBitrateKbps(int device);
 
   GstElement* element() const {
     return bin_.get();

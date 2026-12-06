@@ -12,8 +12,9 @@
 #include "hstream/src/libs/program/VaProgramSink.h"
 
 namespace hm::program {
-// One consumer of the cropped Program picture. Each has its own VA surfaces
-// and, when the game has recorded audio, its own reader of that track.
+// One consumer of the run's pictures: of the cropped Program picture, or of the
+// uncropped panorama. Each has its own VA surfaces and, when the game has
+// recorded audio, its own reader of that track.
 struct StreamingOutput {
   std::string name; // The launch's sink name, for diagnostics.
   // kHevcMp4 or kH264Mp4 writes an archive. kDiscard converts the picture,
@@ -26,6 +27,10 @@ struct StreamingOutput {
   // The filter that fits Program to this output. An output without one takes
   // the nearest pixel, which copies a picture of Program's own size.
   std::optional<ArchiveInterpolation> interpolation;
+  // The stitched archive: an HEVC archive of the uncropped panorama, taken
+  // after the stitcher and not from the cropper. width and height are the
+  // panorama as the selected encoder takes it, and interpolation is set.
+  bool panorama = false;
 };
 
 // A run that records the play tracker's DriveGPT database.
@@ -43,7 +48,9 @@ struct StreamingTelemetry {
 
 struct StreamingProgramRequest {
   const ProgramLaunchConfig& launch;
-  // Geometry and tone of the cropper's one picture. Every output is a copy of it.
+  // Geometry of the cropper's one picture, and the tone the stitcher gives
+  // the panorama under it. Every Program output is a copy of that picture;
+  // the stitched archive takes the panorama.
   const ProgramOutputConfig& program;
   const std::vector<StreamingOutput>& outputs;
   const ProgramCalibrationRequest& calibration;

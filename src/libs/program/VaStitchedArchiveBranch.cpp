@@ -75,12 +75,29 @@ absl::StatusOr<std::pair<int, int>> VaStitchedArchiveBranch::OutputSize(
   return std::make_pair(static_cast<int>(largest->first), static_cast<int>(largest->second));
 }
 
+absl::StatusOr<unsigned> VaStitchedArchiveBranch::MaximumBitrateKbps(int device) {
+  if (!gst_is_initialized())
+    return absl::FailedPreconditionError("GStreamer is not initialized");
+  auto render = gpu::VaOutputPool::RenderNodeForDevice(device);
+  if (!render.ok())
+    return render.status();
+  Bin encoder(gpu::MakeVaElement("h265enc", *render), gst_object_unref);
+  if (!encoder)
+    return absl::UnavailableError("No VA HEVC encoder on the selected HIP device");
+  // The property the sink sets, in the encoder's own unit.
+  auto* property = g_object_class_find_property(G_OBJECT_GET_CLASS(encoder.get()), "bitrate");
+  if (!property || !G_IS_PARAM_SPEC_UINT(property) || !G_PARAM_SPEC_UINT(property)->maximum)
+    return absl::UnavailableError("The selected VA HEVC encoder does not state its highest bitrate");
+  return G_PARAM_SPEC_UINT(property)->maximum;
+}
+
 absl::StatusOr<std::unique_ptr<VaStitchedArchiveBranch>> VaStitchedArchiveBranch::Create(
     const VaProgramSinkConfig& panorama,
     std::optional<VaBridgeAudio> audio,
     guint queue_frames,
     guint max_pending_events,
-    ArchiveInterpolation interpolation) {
+    ArchiveInterpolation interpolation,
+    VaProgramBridge::FrameCompleted completed) {
   if (!queue_frames || !max_pending_events || !panorama.video.finfo || panorama.kind != VaProgramSinkKind::kHevcMp4)
     return absl::InvalidArgumentError("The stitched archive needs a hardware HEVC sink and positive queue bounds");
   const auto format = GST_VIDEO_INFO_FORMAT(&panorama.video);
@@ -120,7 +137,12 @@ absl::StatusOr<std::unique_ptr<VaStitchedArchiveBranch>> VaStitchedArchiveBranch
       !gst_element_add_pad(bin.get(), gst_ghost_pad_new("sink", entry.get())))
     return absl::FailedPreconditionError("Cannot link the stitched archive branch");
   auto bridge = VaProgramBridge::CreateStitchedArchive(
-      handoff, output, std::move(audio), {panorama.video.width, panorama.video.height}, interpolation);
+      handoff,
+      output,
+      std::move(audio),
+      {panorama.video.width, panorama.video.height},
+      interpolation,
+      std::move(completed));
   if (!bridge.ok())
     return bridge.status();
   return std::unique_ptr<VaStitchedArchiveBranch>(new VaStitchedArchiveBranch(std::move(bin), std::move(*bridge)));

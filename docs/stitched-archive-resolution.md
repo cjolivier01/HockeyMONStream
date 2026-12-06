@@ -1,17 +1,20 @@
-Stitched archives keep the pipeline's stitched canvas at its configured size. The
-archive branch's `nvvideoconvert` scales the image on the GPU just before batch
-demux and encoding, only when required by the selected encoder. Output dimensions
-are even, preserve the canvas aspect ratio to rounding precision, and never
-increase the image size. Tracking, preview, and the `max-output-width` stitching
-setting retain their existing behavior.
+Stitched archives keep the pipeline's stitched canvas at its configured size.
+The archive branch scales the image on the GPU, only when required by the
+selected encoder. In the NVIDIA application its `nvvideoconvert` does that just
+before batch demux and encoding; in the streaming AMD runner the branch's
+bridge does it after the demux. Output dimensions are even, preserve the canvas
+aspect ratio to rounding precision, and never increase the image size.
+Tracking, preview, and the `max-output-width` stitching setting retain their
+existing behavior.
 
 Jetson Main10 uses its VIC hardware converter because CUDA conversion does not
 support packed 10-bit RGB/BGR surface-array input. This conversion and resize
-remain in NVMM and require no CPU frame readback. Other archive modes use CUDA.
+remain in NVMM and require no CPU frame readback. Other NVIDIA archive modes use
+CUDA.
 
 The limit is queried for the selected codec and GPU at startup:
 
-- Discrete GPUs and ARM64/SBSA use `NvEncGetEncodeCaps` for minimum/maximum width
+- Discrete NVIDIA GPUs and ARM64/SBSA use `NvEncGetEncodeCaps` for minimum/maximum width
   and height and the maximum macroblocks per frame. The pinned NVENC 11.1 header
   is used only for the API declarations; `libcuda.so.1` and
   `libnvidia-encode.so.1` come from the installed NVIDIA driver.
@@ -25,9 +28,18 @@ for HEVC and 4096x4096 for H.264. These are queried values, not hardcoded
 defaults. The `nvv4l2h264enc` / `nvv4l2h265enc` pad templates report unbounded
 dimensions and therefore cannot establish the hardware limit.
 
-A failed capability query produces a startup error. A canvas with an aspect
-ratio that cannot fit both the minimum and maximum dimensions without upscaling
-produces a stream error. Software encoding retains its existing behavior.
+The opt-in streaming AMD runner asks the selected VA HEVC encoder instead: the
+width and height ranges its sink pad offers for linear P010 DMA-BUF input
+(`VaStitchedArchiveBranch::OutputSize`). It prints the panorama and the fitted
+size as `HSTREAM_AMD_PANORAMA` before it starts. On the Radeon 780M and the
+RX 9060 XT tested here that is 8192x2160 for a 12,348x3,258 panorama. Its
+archive branch converts and resizes on VA and HIP, not CUDA. See
+[AMD status and tests](amd-gpu.md).
+
+A failed capability query produces a startup error. In the NVIDIA application
+a canvas with an aspect ratio that cannot fit both the minimum and maximum
+dimensions without upscaling produces a stream error; the streaming AMD runner
+refuses it at startup. Software encoding retains its existing behavior.
 
 References:
 

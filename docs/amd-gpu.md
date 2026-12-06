@@ -983,7 +983,8 @@ matched Rec.709 or BT.2020-10 camera inputs it converts the fitted panorama dire
 encoder's P010 surface. The hardware test reads the encoded profile and pixel
 format from the MP4, then verifies each decoded frame's timing, transfer,
 primaries, luma and chroma. The packed RGB10A2 input route also remains
-covered. Mixed-camera colorimetry and CLI route selection remain open.
+covered. Mixed-camera colorimetry remains open. The opt-in streaming CLI
+selects this archive; the default CLI has no route to it.
 
 The archive bridge’s cubic and Lanczos modes use the same reconstruction
 when resizing RGB directly into the sink’s NV12 or P010 surface. The cubic
@@ -2353,15 +2354,17 @@ settings. Its launch description is `configs/amd_streaming_archive.yaml`. The
 ordinary AMD CLI remains the default. The frozen FP16 detector comparison
 still misses the documented 99% gate.
 
-The cropper renders Program once, at the Program size. Each selected sink is
-a branch that borrows that picture and converts it into its own VA surface.
-With the shipped settings:
+The cropper renders Program once, at the Program size. Each selected Program
+sink is a branch that borrows that picture and converts it into its own VA
+surface. The stitched archive takes the panorama before the cropper. With the
+shipped settings:
 
 | Sink | Output |
 | --- | --- |
 | `ENCODE_FILE` | HEVC Main 10 at the Program size |
 | `ENCODE_PROGRAM_4K_FILE` | HEVC Main 10, Program fitted inside 3840x2160 with `video_out.program_4k_interpolation` |
 | `ENCODE_PROGRAM_MOBILE_FILE` | H.264, Program fitted inside `video_out.program_mobile` with its `interpolation` |
+| `ENCODE_STITCHED_FILE` | HEVC Main 10, the uncropped panorama fitted to what the encoder takes |
 | `FAKE` | The same conversion at the Program size, written nowhere |
 
 The settings resolve as they do for the default runner. A sink's own
@@ -2371,8 +2374,8 @@ rule. `ENCODE_FILE` accepts a size of its own in Program's aspect through
 `pipeline.sink2.width` and `height`; that archive has no filter setting, and
 its branch then resizes with the nearest pixel.
 
-Any of the sinks can run together. Several outputs share the picture behind a
-tee and a queue of one buffer for each branch. A queue holds a reference to
+Any of the sinks can run together. Several Program outputs share the picture
+behind a tee and a queue of one buffer for each branch. A queue holds a reference to
 the cropper's buffer and no copy of it. The structural file gives the cropper
 a pool of one buffer, so its next picture waits until every branch has
 converted the last. A larger `pipeline.hmplaycropper.num-output-buffers`
@@ -2381,8 +2384,8 @@ its picture still holds the cropper back through its queue. The default AMD
 runner validates and logs the archive's filter setting, then renders the crop
 again at each archive's size with its own kernel, which is bilinear and
 averages a reduction of 1.75x or more. With the shipped `runtime.amd.output`
-the Program and 4K sizes are both 3840x2160, so only the mobile copy is
-resized.
+the Program and 4K sizes are both 3840x2160, so of the Program outputs only
+the mobile copy is resized.
 
 Every output reads the recorded camera audio through a reader of its own, and
 each archive carries it. `FAKE` reads it and drops it, so a run without
@@ -2393,8 +2396,54 @@ the run ends with the recording. A pair counts as completed, and its
 accepted it. The runner checks each finished archive's frame count, codec and
 size on its anonymous descriptor before committing any of them.
 
+The stitched archive is not a copy of Program. When it is selected the
+stitcher gives its ten-bit panorama, BGR10A2, to a tee, as the NVIDIA graph
+does. `VaStitchedArchiveBranch` takes it from there: its bridge fits it to a
+VA surface, draws the brand mark there and encodes it. The Program path works
+in eight-bit RGBA, so behind a queue of one buffer `dsxvideoconvert` makes it
+a copy of its own, the place the NVIDIA application's converter has. The copy
+has its own metadata, which the Program path changes while the archive branch
+reads the panorama's. The runner stops if the tee is given anything but the
+ten-bit panorama.
+
+This runner stitches in high bit depth, and the tone controls are the
+stitcher's there, as in the NVIDIA configurator: the shadow lift and the
+exposure are applied to the panorama once, reach the Program picture and the
+stitched archive alike, and the cropper is given none. The detector then sees
+the toned panorama, as it does behind the NVIDIA high-bit stitcher.
+
+The archive's size is the panorama's shape inside the selected VA HEVC
+encoder's bounds, even, and never larger than the panorama: the runner asks
+the encoder for those bounds at the start and prints `HSTREAM_AMD_PANORAMA`
+with both sizes. Its settings are the sink's own:
+
+- The filename is the sink's `output-file`. A bare name goes into the output
+  directory as it is. The NVIDIA application adds `-with-audio` to a bare name
+  when the archive has audio; the AMD archives do not.
+- The bitrate is `pipeline.sink5.bitrate` when a launch, the user or the game
+  sets it. Otherwise it is the cameras' highest bitrate per pixel over the
+  archive's own pixels, where Program inherits the highest bitrate. That
+  derived rate is held at the highest bitrate the selected VA HEVC encoder
+  states, which the runner asks it for; the NVIDIA sink holds its own at the
+  integer range. Without camera bitrates it is the structural file's, where
+  that has one. The camera bitrate is the video track's, as for the Program
+  archives; the NVIDIA application reads the container's through OpenCV, about
+  half a percent higher on the reference recording.
+- The reduction uses the sink's `interpolation-method`, which the structural
+  file sets to `default`. A launch, the user or the game can set another. A
+  sink that ends up without one is refused.
+- The keyframe interval is the sink's `iframeinterval` when a launch, the
+  user or the game sets it, else Program's.
+- A size on the sink is refused. `video_out.output_video_path`,
+  `video_out.bit_rate` and `runtime.amd.output.bitrate_kbps` name Program's
+  file and bitrate and do not supply the stitched archive's.
+
+Selected alone, it still runs the Program path, for the camera and its
+telemetry, and drops that picture where it leaves the cropper. The default
+AMD runner refuses the sink.
+
 The shared cropper draws the scoreboard into the Program picture, so every
-output carries it. `program/ScoreboardCropperProperties` turns the launch's
+Program output carries it; the stitched archive is the panorama without it. `program/ScoreboardCropperProperties` turns the launch's
 resolved settings into the cropper's properties: the saved corners, or the
 independent scoreboard camera with its recording, and the placement and
 flips. The projected sizes go as configured, pixels or a percentage, and the
@@ -2486,5 +2535,5 @@ between two, the archives already linked stay published. A managed run
 publishes its set through the finalizer. The ordinary
 `hstream-finalize --game-dir DIR --new-run -- RUNNER ARGS...` wrapper runs the
 same managed publication and cleanup transaction as the default CLI. Preview,
-seeking, pause, live input, rink-map output, the stitched archive and
-alternate application YAMLs are outside this entry point.
+seeking, pause, live input, rink-map output and alternate application YAMLs
+are outside this entry point.

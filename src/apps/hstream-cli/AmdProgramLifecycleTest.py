@@ -489,6 +489,125 @@ def telemetry_case(cli, game, start, directory, case):
                           published=path.exists())), flush=True)
 
 
+def announced_archives(log):
+    """What a run said it would write: each archive's kind with its file, codec and size.
+
+    Each sink and each kind is announced once. A second announcement of either is an archive nobody asked for.
+    """
+    kinds, archives = {}, {}
+    for line in log:
+        if line.startswith("HSTREAM_OUTPUT type=archive "):
+            fields, _, filename = line.rstrip("\n").partition(" path=")
+            record = dict(word.split("=", 1) for word in fields.split()[1:])
+            assert record["sink"] not in kinds and record["kind"] not in archives, ("announced twice", line)
+            kinds[record["sink"]] = record["kind"]
+            archives[record["kind"]] = [Path(filename), record["codec"], None]
+        elif line.startswith("HSTREAM_AMD_ARCHIVE "):
+            record = dict(word.split("=", 1) for word in line.split()[1:])
+            assert archives[kinds[record["sink"]]][2] is None, ("sized twice", line)
+            archives[kinds[record["sink"]]][2] = (int(record["width"]), int(record["height"]))
+    return {kind: tuple(values) for kind, values in archives.items()}
+
+
+def picture_levels(archive):
+    """The mean luma of an archive's first frame and how far it spreads, in 8-bit levels."""
+    width, height = 256, 64
+    pixels = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(archive), "-frames:v", "1", "-vf",
+         "scale=%d:%d:flags=area" % (width, height), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        stdout=subprocess.PIPE, check=True, timeout=120).stdout
+    assert len(pixels) == width * height, (str(archive), len(pixels))
+    mean = sum(pixels) / len(pixels)
+    return mean, (sum((value - mean) ** 2 for value in pixels) / len(pixels)) ** 0.5
+
+
+def stitched_case(cli, game, start, directory, case):
+    """The stitched archive is the uncropped panorama, in its own shape, as the encoder takes it.
+
+    It is written beside the Program archive, alone, and not at all when the run is aborted. A tone setting
+    reaches it once, beside the Program archive or alone, and the Program archive alike.
+    """
+    alone = case == "stitched_only"
+    aborted = case == "stitched_abort"
+    limit = Decimal("0.251")
+
+    def run(name, extra):
+        """One launch: its exit status, what it printed, and the two files it was told to write."""
+        program = directory / (name + "-program.mp4")
+        stitched = directory / (name + "-stitched.mp4")
+        args = [
+            cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--start-time=" + start,
+            "--enable-sinks=" + ("ENCODE_STITCHED_FILE" if alone else "ENCODE_FILE,ENCODE_STITCHED_FILE"),
+            "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
+            "--options=video_out.output_video_path=" + str(program),
+            "--options=pipeline.sink5.output-file=" + str(stitched),
+        ] + extra
+        if aborted:
+            code, log, reached = run_until(
+                args + ["-t=20"], lambda line: line.startswith("HSTREAM_AMD_FRAME sequence=19 "))
+            assert reached and code == 143, (name, reached, code, "".join(log)[-2000:])
+        else:
+            # The run ends by itself. One that does not is asked to end, as an aborted one is, so that it
+            # releases its claim.
+            code, log, _ = run_until(args + ["-t=" + str(limit)], lambda line: False)
+            assert code == 0, (name, code, "".join(log)[-2000:])
+        game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+        assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (name, "claim left")
+        # The launch names no telemetry directory, so it records nothing.
+        assert not any(line.startswith("HSTREAM_TELEMETRY ") for line in log), (name, "recorded telemetry")
+        return code, log, program, stitched
+
+    code, log, program, stitched = run(case, [])
+    # The run announces the panorama and the size the encoder takes it at, then each archive.
+    panoramas = [dict(word.split("=", 1) for word in line.split()[1:])
+                 for line in log if line.startswith("HSTREAM_AMD_PANORAMA ")]
+    assert len(panoramas) == 1, (case, panoramas)
+    width, height = int(panoramas[0]["width"]), int(panoramas[0]["height"])
+    encoded = (int(panoramas[0]["encoded-width"]), int(panoramas[0]["encoded-height"]))
+    # The fit keeps the panorama's shape to the rounding of an even size, and never enlarges it.
+    assert 0 < encoded[0] <= width and 0 < encoded[1] <= height and not (encoded[0] | encoded[1]) & 1, (case, panoramas)
+    assert abs(encoded[0] * height - encoded[1] * width) <= 2 * max(width, height), (case, panoramas)
+    announced = announced_archives(log)
+    expected = {"stitched": (stitched, "hevc", encoded)}
+    if not alone:
+        expected["program"] = (program, "hevc", announced.get("program", (None, None, None))[2])
+    assert announced == expected and (alone or announced["program"][2]), (case, announced)
+    # The panorama is wider for its height than Program is: it is not a copy of Program.
+    assert alone or encoded[0] * announced["program"][2][1] > encoded[1] * announced["program"][2][0], (case, announced)
+    finished = [dict(word.split("=", 1) for word in line.split()[1:])
+                for line in log if line.startswith("HSTREAM_AMD_COMPLETE ")]
+    reported = sum(line.startswith("HSTREAM_AMD_FRAME ") for line in log)
+    detail = toned = None
+    if aborted:
+        assert not finished and not stitched.exists() and not program.exists(), (case, finished)
+    else:
+        frames = int(finished[0]["frames"])
+        assert len(finished) == 1 and frames == reported > 0, (case, finished, reported)
+        # As many pairs as the limit takes on the recording's clock.
+        assert frames == math.ceil(Fraction(limit) * recording_rate(game)), (case, frames, str(limit))
+        assert program.exists() == (not alone), (case, "Program archive")
+        sizes = {stitched: encoded} if alone else {stitched: encoded, program: announced["program"][2]}
+        for archive, size in sizes.items():
+            video = verify_clip(archive, frames)
+            assert video["codec_name"] == "hevc" and (int(video["width"]), int(video["height"])) == size, (
+                case, str(archive), video["codec_name"], video["width"], video["height"], size)
+            # The stitcher's ten-bit panorama, and Program's, are both written as ten-bit HEVC.
+            assert video["pix_fmt"] == "yuv420p10le", (case, str(archive), video["pix_fmt"])
+        # A picture with detail in it, not one flat value.
+        detail = picture_levels(stitched)[1]
+        assert detail > 16, (case, "the stitched archive's first frame is flat", detail)
+    if not aborted:
+        # The same launch with an exposure of 0.3, which is a gain of 2 ** 0.15, about 1.11. The stitcher applies
+        # it, so each archive the launch writes is that much brighter than it was, and none by that much twice.
+        _, _, bright_program, bright_stitched = run(case + "-exposed", ["--options=video_out.tone.exposure=0.3"])
+        pairs = [(bright_stitched, stitched)] if alone else [(bright_program, program), (bright_stitched, stitched)]
+        toned = [round(picture_levels(bright)[0] / picture_levels(plain)[0], 3) for bright, plain in pairs]
+        assert all(1.07 < gain < 1.16 for gain in toned), (case, "exposure", toned)
+    print(json.dumps(dict(case=case, exit=code, frames=reported, panorama=[width, height], encoded=list(encoded),
+                          detail=None if detail is None else round(detail), exposure=toned,
+                          published=stitched.exists())), flush=True)
+
+
 def run_case(cli, game, start, directory, case, streaming=False):
     path = directory / (case + ".mp4")
     seek = case in ("queued_end_seek", "clip_source_eos")
@@ -779,7 +898,8 @@ if __name__ == "__main__":
         if streaming and not requested:
             requested = ["limit_one", "clip_boundary", "clip_settings_overlay", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort",
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
-                         "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort"]
+                         "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort",
+                         "stitched", "stitched_only", "stitched_abort"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
@@ -789,5 +909,7 @@ if __name__ == "__main__":
                 scoreboard_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("telemetry"):
                 telemetry_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case.startswith("stitched"):
+                stitched_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             else:
                 run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)

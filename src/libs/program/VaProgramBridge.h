@@ -71,7 +71,8 @@ class VaProgramBridge {
       const VaProgramSinkConfig& sink,
       std::optional<VaBridgeAudio> audio,
       std::pair<int, int> panorama,
-      ArchiveInterpolation interpolation);
+      ArchiveInterpolation interpolation,
+      FrameCompleted completed = {});
   static absl::StatusOr<std::unique_ptr<VaProgramBridge>> Open(
       GstElement* handoff,
       const VaProgramSinkConfig& sink,

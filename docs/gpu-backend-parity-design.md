@@ -25,7 +25,7 @@ NVIDIA application sources stay outside the AMD build.
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | The shipped FP16 model misses the 99% detector gate in both inference modes. |
-| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. The shared play tracker records its telemetry database, and a managed run publishes it with the archives. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The stitched archive and the encoded rink map on the streaming CLI, its preview and control, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
+| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. The shared play tracker records its telemetry database, and a managed run publishes it with the archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The encoded rink map on the streaming CLI, its preview and control, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Automatic calibration, streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
@@ -1285,9 +1285,10 @@ default ROCm CLI. The opt-in `streaming_program_archive_test` runs the same
 Python harness with `--streaming` against `hstream-cli-streaming`: the single
 archive's cases, the three archives together and aborted, `FAKE`, a run to
 the end of the recording, an archive without audio, the saved scoreboard
-and the scoreboard camera by where their pixels land, and a telemetry
-database from a run that completes and from one that is aborted. The graph
-fixture covers
+and the scoreboard camera by where their pixels land, a telemetry
+database from a run that completes and from one that is aborted, and the
+stitched archive beside Program's, alone and aborted. The graph fixture
+covers
 additional branches. Full
 desktop and runtime-control coverage through the streaming CLI remains a
 milestone 8 requirement.
@@ -1324,14 +1325,14 @@ survives, which differs between NativeTracker and NvDCF; see
 | Program crop, tone, scoreboard camera | Have | 6 |
 | Saved scoreboard overlay with bilinear filtering | Have | 6 |
 | Scoreboard overlay with other filtering or sharpening | Refused | 6 |
-| Watermark on Program and on the stitched archive | The opt-in archive CLI draws the Program watermark in the shared cropper. In the graph fixture, the VA bridge draws the stitched watermark at encoder resolution. Both routes remain outside the default CLI | 6 and 7 |
+| Watermark on Program and on the stitched archive | The opt-in archive CLI draws the Program watermark in the shared cropper, and the VA bridge of its stitched archive draws that archive's at encoder resolution. Both routes remain outside the default CLI | 6 and 7 |
 | Watermark on the stitched preview | Missing | 8, with the preview sink that draws it |
 | Program and 4K Main10 HEVC; mobile 8-bit H.264 in MP4; managed publication | Have | 7 |
 | Other codecs, containers and profiles | Refused | 7 for additional formats. `VaProgramSink` supports discard, preview, HEVC in MP4 and H.264 in MP4 |
 | Interpolation `algo1`, `algo3`, `algo4` in the archive branches | Kernel and direct-to-VA conversion available. The existing CLI renders at archive resolution | 7 |
 | Audio: one source-linked track from one camera, with source start offsets | Have | 7 |
 | Audio: independent file or ALSA input, routing | Refused | 7 |
-| Stitched archive | The graph fixture encodes the uncropped panorama. Both AMD CLIs still lack a stitched archive sink. | 7 |
+| Stitched archive | The opt-in streaming CLI writes it. The default CLI refuses the sink | 7 |
 | Running without rendering | Have | 7 |
 | Running with a mandatory stage off | Refused | 7 |
 | Encoded rink map overlay | Have | 7 |

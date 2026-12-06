@@ -24,6 +24,7 @@
 #include "hstream/src/libs/program/ProgramRunConfiguration.h"
 #include "hstream/src/libs/program/ProgramTelemetryConfig.h"
 #include "hstream/src/libs/program/StreamingProgram.h"
+#include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 #endif
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/gst-plugins/gst-amd-program/AmdProgramGraph.h"
@@ -181,9 +182,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   std::signal(SIGTERM, Stop);
   std::signal(SIGINT, Stop);
   Require(!args.sinks.count("RENDER"), "Streaming Program has no preview; remove the RENDER sink");
+#else
+  Require(!args.sinks.count("ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink");
 #endif
   const bool encoding = args.sinks.count("ENCODE_FILE") || args.sinks.count("ENCODE_PROGRAM_4K_FILE") ||
-      args.sinks.count("ENCODE_PROGRAM_MOBILE_FILE");
+      args.sinks.count("ENCODE_PROGRAM_MOBILE_FILE") || args.sinks.count("ENCODE_STITCHED_FILE");
   Require(hm::publication::EnvironmentManifest().empty() || encoding, "Managed Program runs require an archive sink");
   const auto root = Take(hm::baseline_config::resolve_root());
   const auto launch = Take(
@@ -296,6 +299,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   if (interrupted.load(std::memory_order_relaxed) != 0)
     throw Failure(absl::CancelledError("Ice mask review cancelled"));
   std::optional<hm::BitratePerPixel> source_bitrate;
+  // The stitched archive inherits the cameras' highest bits per pixel, where
+  // Program inherits the highest bitrate.
+  std::optional<hm::BitratePerPixel> densest_bitrate;
+  uint64_t densest_source = 0;
   // A stitched archive uses the slower camera clock.
   std::optional<std::pair<int, int>> source_frame_rate;
   std::filesystem::path archive_directory;
@@ -316,6 +323,17 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           source_frame_rate = std::make_pair(metadata.fps_n, metadata.fps_d);
         if (!metadata.bitrate)
           continue;
+        if (const auto density = hm::make_bitrate_per_pixel(*metadata.bitrate, metadata.width, metadata.height)) {
+          // n/d against the densest so far, by cross multiplication; of equal densities the higher bitrate.
+          const auto ours =
+              static_cast<unsigned __int128>(density->numerator) * (densest_bitrate ? densest_bitrate->denominator : 1);
+          const auto theirs =
+              densest_bitrate ? static_cast<unsigned __int128>(densest_bitrate->numerator) * density->denominator : 0;
+          if (!densest_bitrate || ours > theirs || (ours == theirs && *metadata.bitrate > densest_source)) {
+            densest_bitrate = density;
+            densest_source = *metadata.bitrate;
+          }
+        }
         const auto pixels = uint64_t(metadata.width) * metadata.height;
         if (*metadata.bitrate > selected_bitrate ||
             (*metadata.bitrate == selected_bitrate && pixels < selected_pixels)) {
@@ -327,8 +345,37 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (!source_bitrate)
       g_printerr("Program source video bitrate metadata is unavailable; retaining configured archive bitrate\n");
   }
-  auto archives = Take(hm::program::ResolveProgramArchives(
-      launch.configuration, args.sinks, output_config, archive_directory, source_bitrate, source_frame_rate));
+  std::optional<hm::program::StitchedArchiveSource> stitched;
+#ifdef HSTREAM_STREAMING_PROGRAM
+  if (args.sinks.count("ENCODE_STITCHED_FILE")) {
+    // The saved panorama, as the selected HEVC encoder takes it: fitted inside
+    // the encoder's bounds in the panorama's shape, and never enlarged.
+    const auto canvas = Take(hm::stitching::stitching_canvas_size(launch.game.string()));
+    const auto fit = Take(
+        hm::program::VaStitchedArchiveBranch::OutputSize(
+            launch.amd.gpu_id, GST_VIDEO_FORMAT_P010_10LE, int(canvas.width), int(canvas.height)));
+    stitched = hm::program::StitchedArchiveSource{
+        fit.first,
+        fit.second,
+        densest_bitrate,
+        Take(hm::program::VaStitchedArchiveBranch::MaximumBitrateKbps(launch.amd.gpu_id))};
+    g_print(
+        "HSTREAM_AMD_PANORAMA width=%zu height=%zu encoded-width=%d encoded-height=%d\n",
+        canvas.width,
+        canvas.height,
+        fit.first,
+        fit.second);
+  }
+#endif
+  auto archives = Take(
+      hm::program::ResolveProgramArchives(
+          launch.configuration,
+          args.sinks,
+          output_config,
+          archive_directory,
+          source_bitrate,
+          source_frame_rate,
+          stitched));
   if (!managed_work.empty()) {
     std::set<std::filesystem::path> paths;
     for (auto& [name, archive] : archives) {
@@ -439,8 +486,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         Stop(SIGTERM);
     }
   };
-  // Every selected sink takes the cropper's one Program picture. An archive
-  // fits it to its own size; FAKE converts it and writes nothing.
+  // Every Program sink takes the cropper's one picture. An archive fits it to
+  // its own size; FAKE converts it and writes nothing. The stitched archive
+  // takes the stitcher's panorama.
   std::vector<hm::program::StreamingOutput> outputs;
   for (const auto& name : args.sinks) {
     const auto archive = archives.find(name);
@@ -465,7 +513,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
          encoded.output.bitrate_kbps,
          encoded.output.keyframe_interval,
          files.at(name)->fd(),
-         encoded.interpolation});
+         encoded.interpolation,
+         encoded.kind == "stitched"});
   }
   std::optional<hm::program::StreamingTelemetry> recording;
   if (!telemetry.directory.empty()) {
