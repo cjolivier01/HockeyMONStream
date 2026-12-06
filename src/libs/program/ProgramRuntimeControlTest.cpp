@@ -19,7 +19,7 @@ void Check(bool value, const std::string& message) {
 struct Fixture {
   int writer{-1};
   std::atomic<bool> cancelled{false};
-  bool paused{false}, muted{false}, fail_pause{false};
+  bool paused{false}, muted{false}, fail_pause{false}, refuse_seek{false};
   bool stopped{false};
   size_t pause_calls{0};
   uint64_t reset_generation{0}, seek_generation{0};
@@ -65,11 +65,13 @@ struct Fixture {
            reset_generation = generation;
            return absl::OkStatus();
          },
-         [this](int64_t position, bool relative, uint64_t generation) {
+         [this](int64_t position, bool relative, uint64_t generation) -> absl::StatusOr<bool> {
+           if (refuse_seek)
+             return false;
            seek_position = position;
            seek_relative = relative;
            seek_generation = generation;
-           return absl::OkStatus();
+           return true;
          },
          [this](const std::string& channel, uint64_t generation) {
            preview_channel = channel;
@@ -182,6 +184,22 @@ int main() {
           "signed jump lost or overflowed");
       fixture.Send("@seek-relative 0 4\n");
       Check(fixture.control->Service().ok() && fixture.seek_generation == 3, "zero jump executed");
+      // A seek that moved the run ends the call, so that the run can look at
+      // where it stands. A command queued behind it waits for the next call.
+      fixture.Send("@seek 7 5\n@reset-progress-rate 6\n");
+      Check(
+          fixture.control->Service().ok() && fixture.seek_generation == 5 && fixture.reset_generation == 3,
+          "a command queued behind a seek was taken in the seek's call");
+      Check(
+          fixture.control->Service().ok() && fixture.reset_generation == 6, "a command queued behind a seek was lost");
+      // A seek the run refuses leaves the run where it was, and ends no call:
+      // the command behind it is taken with it.
+      fixture.refuse_seek = true;
+      fixture.Send("@seek 8 6\n@reset-progress-rate 7\n");
+      Check(
+          fixture.control->Service().ok() && fixture.seek_generation == 5 && fixture.reset_generation == 7,
+          "a refused seek ended the parser's turn");
+      fixture.refuse_seek = false;
       fixture.Send("@process-pause +8\n@process-pause 0\n@process-pause 8 extra\n");
       Check(fixture.control->Service().ok() && fixture.pause_calls == 2, "malformed generation executed");
       fixture.Send(std::string(100, 'x') + "@quit\n@set-render-audio-muted 0\n");
@@ -206,6 +224,22 @@ int main() {
       close(fixture.writer);
       fixture.writer = -1;
       Check(absl::IsCancelled(fixture.Complete()) && !fixture.stopped, "paused EOF became an explicit stop");
+    }
+    {
+      // While the run is paused, the wait for a command comes round to the
+      // idle hook, and the hook's error ends the wait. A run that is not
+      // paused does not wait, and the hook is not called.
+      Fixture fixture;
+      std::atomic<int> rounds{0};
+      fixture.control->SetIdle([&]() -> absl::Status {
+        return ++rounds < 3 ? absl::OkStatus() : absl::DataLossError("test output failed while paused");
+      });
+      Check(fixture.control->Service().ok() && rounds == 0, "the idle hook ran for a run that is not paused");
+      fixture.Send("@process-pause 1\n");
+      fixture.Start();
+      fixture.WaitMessage("status=prepared");
+      const auto status = fixture.Complete();
+      Check(absl::IsDataLoss(status) && rounds == 3, "the idle hook's failure did not end the paused wait");
     }
     {
       Fixture fixture;

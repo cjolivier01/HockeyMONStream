@@ -58,6 +58,10 @@ class VaProgramBridge {
   VaProgramBridge& operator=(const VaProgramBridge&) = delete;
 
   absl::Status SetPaused(bool paused);
+  // Looks at the output's own pipeline for a failure, as each picture does.
+  // While the bridge is paused no picture comes, and an encoder that fails
+  // then is found here.
+  absl::Status Poll();
   absl::Status SetAudioMuted(bool muted);
   absl::Status SetWindow(uintptr_t window);
   absl::Status SetPreviewVisible(bool visible, GstClockTime minimum_time);
@@ -67,6 +71,10 @@ class VaProgramBridge {
   // generation is retired. Data resumes after the branch's FLUSH_STOP with
   // this sequence, so a stale flush cannot admit the next seek's data.
   absl::Status BeginSeek(guint32 flush_sequence);
+  // Before a position's first picture, which is before the first picture of
+  // all or after BeginSeek: where the recorded track stands at that
+  // position's time zero. A branch without recorded audio refuses.
+  absl::Status SetAudioOrigin(GstClockTime source_offset);
   // A graceful caller drives the upstream graph through EOS in PLAYING and
   // waits here before tearing it down or committing any output.
   absl::Status Wait();

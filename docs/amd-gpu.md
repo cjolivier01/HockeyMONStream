@@ -2581,6 +2581,94 @@ time, as the default runner does: if a later link fails or the run is aborted
 between two, the archives already linked stay published. A managed run
 publishes its set through the finalizer. The ordinary
 `hstream-finalize --game-dir DIR --new-run -- RUNNER ARGS...` wrapper runs the
-same managed publication and cleanup transaction as the default CLI. Preview,
-seeking, pause, live input and alternate application YAMLs are outside this
-entry point.
+same managed publication and cleanup transaction as the default CLI.
+
+The runner takes `@process-pause N` and `@process-resume N` as the default
+runner does, on any run. The acknowledgement of a pause is the last step of
+it. The runner first waits until every output has taken every pair the source
+was given: its bridge has handed the picture and the pair's audio to the
+output's own pipeline. An archive's muxer may still hold the last picture
+then, until the next one gives it its length. A run with no Program output
+still works on each pair in the Program path, and the runner waits for that
+path's end too. It then pauses each output's own pipeline and stops the
+scoreboard camera's clock, and then answers `status=prepared`. If the wait or
+a pause fails, the pause is not acknowledged, and the error ends the run. A
+resume starts the outputs and the clock again in the same order.
+
+A Stop that arrives while a paused run has been given a pair resumes the
+outputs and drains them, so the archive keeps every accepted pair. A Stop
+before the first pair ends the run as interrupted, paused or not. An abort
+ends a paused run without an archive. So does the loss of the command stream,
+unless a Stop is already pending when the run looks at it: the Stop then has
+its way. So does a failure of the graph or of an output's own pipeline: a
+paused run looks for both each time its wait for a command has passed a poll
+period.
+`@set-render-audio-muted` answers with no branch: no output of this runner
+plays the recorded audio.
+
+Each pair that every output has taken prints one `HSTREAM_PROGRESS` record,
+the default runner's: the place in the run, the estimated time left, the
+speed, and the frame rate now and on average. The application keeps the rates
+for both runners (`AmdPlaybackRecord`, whose text and rates
+`amd_playback_record_test` holds at moments it chooses). They count completed
+pairs, which arrive in the order the outputs finish them. The rates start
+when the run is ready for its first pair. A resume starts them again, and so
+does `@reset-progress-rate` with a newer generation.
+
+A run that writes nothing seeks, as the default runner's does:
+`@seek POSITION_NS GENERATION` to a place in the run, and
+`@seek-relative DELTA_NS GENERATION` from where it is. The control parser the
+two runners share answers `playback-paused` while the run is paused, and
+otherwise `stale-generation` to a generation that is not newer than that of
+the last seek it handed on. The runner's own refusals are tried in this
+order. A run with an archive answers `local-render-required`, as before,
+whether or not it records. A run that records its telemetry answers
+`recording-telemetry`: its database holds one run from start to end. A place
+named outright that lies past the run's horizon answers
+`position-out-of-range`. A jump is not refused for its place: a target
+outside the run is moved to the nearer end of it.
+
+A seek that moves the run ends the parser's turn, in both AMD runners: the
+run looks at where the seek put it before the next queued command is taken. A
+pause queued behind a seek to the recording's end is so not taken, and the
+run ends. A seek the run refuses moves nothing and leaves the parser its
+turn: a Stop queued behind it before the first pair is taken with it, and the
+run still writes no archive. The streaming runner also looks for the
+recording's end before each look for a command, so a pause queued behind a
+seek to the last pair is not taken either: the run plays that pair and ends.
+
+At a seek the runner does what the contracts ask of a graph owner, in this
+order. It waits until the outputs have taken every pair the source was given,
+as before a pause, so the flush finds no picture in work. A jump counts from
+where the run then stands: the end of the last pair the source was given, on
+the recording's clock, or the place the last seek answered where no pair has
+come since, or the run's start before either. Each output's bridge retires
+its work on the old place (`BeginSeek`). The runner takes the bus from its
+monitor, and
+`VaStereoGraphSource::Seek` flushes the graph, replaces the camera chain and
+positions the reader. The tracker's stream is ended and started again, as the
+NVIDIA application does at a seek; object ids go on counting. A run that
+draws the scoreboard camera tells the cropper the frame, on the game's clock,
+of the pair the seek found: the run's first pair's frame and the pairs
+between the two. The place that was asked for does not enter it, so two seeks
+that find the same pair give the cropper the same frame. A run that reads the
+recorded track tells each bridge where the track stands at the new first
+pair, which is that pair's time plus the audio camera's synchronisation
+offset (`SetAudioOrigin`). A new place with no pair has neither to tell. The
+play tracker keeps its camera through the flush, as
+it does on NVIDIA; it is not seeded from a recording, which the NVIDIA
+application does when it finds a compatible one.
+
+The answer gives the place of the first pair found, which lies up to one
+frame after the place asked for. A new place with no pair is the recording's
+end, and the answer gives the run's horizon. A seek starts a new run of
+pairs. A time limit without a clip end counts the video of every run of
+pairs, before and after the seeks, on the recording's clock. A clip end ends
+the run at the first pair at or past it, whatever the run has played. A
+forward seek can so take a run with a time limit past its horizon: its
+record then shows the horizon, and its rates go on counting. A run that a
+seek puts at the recording's end completes with the pairs it had before the
+seek, which is none where the seek came before the first.
+
+Preview, live input and alternate application YAMLs are outside this entry
+point.

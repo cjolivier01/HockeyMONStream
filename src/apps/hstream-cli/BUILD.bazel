@@ -11,7 +11,7 @@ HSTREAM_CLI_SRCS = glob(
         "*.cpp",
         "*.h",
     ],
-    exclude = ["*Test.cpp", "PlayerModelCache.cpp", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
+    exclude = ["*Test.cpp", "PlayerModelCache.cpp", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
 )
 
 HSTREAM_CLI_COPTS = [
@@ -202,7 +202,7 @@ cc_test(
 # What the application compiles from this directory, for each backend. The NVIDIA
 # sources include files with NVIDIA's proprietary tag, which a ROCm build names nowhere.
 HSTREAM_CLI_BACKEND_SRCS = select({
-    "//:use_hip": ["AmdPipelineApp.cpp", "PlaybackProgress.cpp", "PlaybackProgress.h"],
+    "//:use_hip": ["AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h"],
     "//conditions:default": HSTREAM_CLI_SRCS,
 })
 
@@ -262,7 +262,7 @@ cc_binary(
 
 cc_binary(
     name = "hstream-cli-streaming",
-    srcs = ["AmdPipelineApp.cpp", "PlaybackProgress.cpp", "PlaybackProgress.h", "TelemetryConfiguration.h"],
+    srcs = ["AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h", "TelemetryConfiguration.h"],
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_STREAMING_PROGRAM"],
     data = [
         "//configs:baseline.yaml", "//configs:amd_streaming_archive.yaml",
@@ -566,6 +566,19 @@ cc_test(
         "c++",
         "-std=c++17",
     ],
+)
+
+# The record both AMD runners print for the desktop. It needs no GPU.
+cc_test(
+    name = "amd_playback_record_test",
+    srcs = [
+        "AmdPlaybackRecord.h",
+        "AmdPlaybackRecordTest.cpp",
+        "PlaybackProgress.cpp",
+        "PlaybackProgress.h",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    deps = ["@com_google_absl//absl/status:statusor"],
 )
 
 cc_test(

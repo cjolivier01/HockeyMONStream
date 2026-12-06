@@ -48,6 +48,19 @@ struct StreamingTelemetry {
   std::function<std::string(GstClockTime first_sample)> run_configuration;
 };
 
+// Where a run stands once every output has taken one more pair.
+struct StreamingProgress {
+  // The run's place from the requested start, and its horizon: the end of
+  // the recording, of the clip, or of the time limit. A forward seek can take
+  // a run with a time limit past its horizon, since the limit counts video.
+  uint64_t position_ns, horizon_ns;
+  // The pair's own length, and the pair clock's rate.
+  GstClockTime duration;
+  int fps_n, fps_d;
+  // The newest reset request the run has acknowledged.
+  uint64_t generation;
+};
+
 struct StreamingProgramRequest {
   const ProgramLaunchConfig& launch;
   // Geometry of the cropper's one picture, and the tone the stitcher gives
@@ -80,6 +93,14 @@ struct StreamingProgramRequest {
   // told its outcome. An error fails the run. A run that records and writes
   // an archive is refused at its start without one.
   std::function<absl::Status(uint64_t frames)> verify;
+  // The run's playback record. `progress` is called for each pair every
+  // output has taken, in the pairs' order and one call at a time, from an
+  // output's thread. `reset_rates` is called from the run's own thread when
+  // rates measured so far no longer hold: when the run is ready for its first
+  // pair, at a resume, and at a reset request newer than the last. Both are
+  // required.
+  std::function<void(const StreamingProgress&)> progress;
+  std::function<void()> reset_rates;
 };
 
 struct StreamingProgramResult {

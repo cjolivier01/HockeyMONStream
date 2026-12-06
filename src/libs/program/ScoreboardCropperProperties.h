@@ -35,4 +35,9 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
 // time is off the frame grid where a camera's saved start is a fraction of a
 // frame.
 std::string ScoreboardCameraTimeline(uint64_t start_ns, int fps_n, int fps_d);
+// The same timeline as the cropper takes it while it runs, at a seek: the
+// value of its `hstream-scoreboard-timeline` event. `pairs_on` is how many
+// pairs the seek's first pair lies after the run's first, whose frame is
+// counted from the requested start as above.
+std::string ScoreboardCameraTimelineValue(uint64_t start_ns, int fps_n, int fps_d, uint64_t pairs_on = 0);
 } // namespace hm::program
