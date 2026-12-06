@@ -29,7 +29,7 @@ NVIDIA application sources stay outside the AMD build.
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | The shipped FP16 model misses the 99% detector gate in both inference modes. |
-| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. The shared play tracker records its telemetry database, and a managed run publishes it with the archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes nothing seeks. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The streaming CLI's preview with its seek and mute, the diagnostic drawing switches, the runtime property and tone controls, the play tracker's camera at a seek, a detector interval and the terminal progress UI, all six [written on branches and not merged](#work-in-progress). Exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
+| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. The shared play tracker records its telemetry database, and a managed run publishes it with the archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The diagnostic drawing switches, the runtime property and tone controls, the play tracker's camera at a seek, a detector interval and the terminal progress UI, all five [written on branches and not merged](#work-in-progress). The desktop cases against the streaming CLI, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. In a ROCm build an ONNX session asked for on the GPU runs on the CPU, so the rink model that calibration uses loads on an AMD host. | Automatic calibration, of which [the application's half](#stitching-calibration-on-amd) is missing. Streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
@@ -169,16 +169,13 @@ and segmented a stitched frame. The smoke test loads it three times and took
 
 ### Work in progress
 
-Six units of milestone 8 are written and not merged. Each is a branch on
-`origin` with no pull request, stacked in this order on the `master` that
-holds everything named above. The top of the stack builds for ROCm, and its
-program, CLI and element tests pass on rocky. A unit's pull request takes
-its row out of this table and its clause out of the milestone table's open
-column:
+Five further units of milestone 8 are written and not merged. Each is a
+branch on `origin` with no pull request, stacked in this order above the
+previews unit of this change. A unit's pull request takes its row out of
+this table and its clause out of the milestone table's open column:
 
 | Branch | What it does | State |
 | --- | --- | --- |
-| `parity-streaming-rink-layer` | The desktop's previews from the streaming runner: Program with its layers and the mini-map, Stitched, and the source channels, with the selection protocol the desktop speaks. | One commit. Three pre-reviews; eight code and test points of the last are open, and eleven wording points of its documents. The side preview's end-of-stream wait still follows the run's poll period when that is the longer. A Stop while the preview's rink map is prepared starts a second projection for rink framing. Five tests can pass on a broken sink or bridge or fail on a correct one (`preview_window`, the bridge's failed preview, the sink's rearm, hide and exhausted pool). `preview_realtime` stamps a line when it reads it. On the RX 9060 XT its five preview cases and the default runner's two pass on the branch as it stands. |
 | `parity-streaming-drawing` | The four diagnostic drawing switches. | Two commits. The resolver follows the configurator's rule for layers and values. Six points about the lifecycle cases are open: a pinned private switch, the crop and rotation the position check assumes, which archive has the boxes, the outline's sides, the tile count over planes, and a V-plane fixture. |
 | `parity-streaming-controls` | Runtime property controls, live tone controls and the Pipeline tab's properties. | One commit. Seventeen points of one pre-review are open, among them: a batch that is not applied as a whole, rollback snapshots, value parsing that differs from NVIDIA's, and the default runner's refusal, which makes the desktop retry. |
 | `parity-streaming-seek-camera` | The play tracker's camera at a seek, seeded from a recording. | One commit, not reviewed. |
@@ -248,7 +245,7 @@ the order planned:
    plays, `stage=playback-restart status=complete`. The desktop writes the
    final state only after both.
 7. **The calibration mode and the rest.** `--stitching-calibration-only` with
-   its Stitched preview, which needs the previews unit above;
+   its Stitched preview, which this change supplies;
    `--stitching-calibration-with-ice-mask`, `--force-reconfigure` and
    `--show-scaled`; the reframe-only path; and patterns of AMD failures for
    `CalibrationFailure`.
@@ -1481,7 +1478,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Saved scoreboard overlay with bilinear filtering | Have | 6 |
 | Scoreboard overlay with other filtering or sharpening | Refused | 6 |
 | Watermark on Program and on the stitched archive | The opt-in archive CLI draws the Program watermark in the shared cropper, and the VA bridge of its stitched archive draws that archive's at encoder resolution. Both routes remain outside the default CLI | 6 and 7 |
-| Watermark on the stitched preview | Missing | 8, with the preview sink that draws it |
+| Watermark on the stitched preview | Missing in the default CLI, which has no Stitched preview. The opt-in streaming CLI's Stitched preview draws it in its bridge | 8, with the preview sink that draws it |
 | Program and 4K Main10 HEVC; mobile 8-bit H.264 in MP4; managed publication | Have | 7 |
 | Other codecs, containers and profiles | Refused | 7 for additional formats. `VaProgramSink` supports discard, preview, HEVC in MP4 and H.264 in MP4 |
 | Interpolation `algo1`, `algo3`, `algo4` in the archive branches | Kernel and direct-to-VA conversion available. The existing CLI renders at archive resolution | 7 |
@@ -1495,7 +1492,11 @@ survives, which differs between NativeTracker and NvDCF; see
 | Ice-mask review | Have | 8 |
 | Source camera player in the idle camera tabs | Have | 8 keeps it |
 | Game ownership, recovery and forced release | Have | 8 keeps it |
-| Source and Stitched preview channels, Play and Rink diagnostics, preview mini-map † | Missing | 8 |
+| Stitched preview channel, with player boxes † | Missing in the default CLI. The opt-in streaming CLI shows it | 8 |
+| Source preview channels | Missing in the default CLI. The opt-in streaming CLI shows each camera's picture | 8 |
+| Play diagnostics † | Missing in the default CLI. The opt-in streaming CLI draws the play tracker's drawing on its Program and Stitched previews | 8 |
+| Rink diagnostics | Missing in the default CLI. The opt-in streaming CLI tints the ice with the saved field mask on its Program and Stitched previews | 8 |
+| Preview mini-map † | Missing in the default CLI. The opt-in streaming CLI draws it on its Program preview and on its Stitched preview | 8 |
 | Diagnostic drawing: play tracking, player tracking, trajectories, ice mask † | Refused | 8 |
 | Runtime property controls, live tone controls, Pipeline tab | Missing | 8 |
 | Terminal progress UI and its options | Missing | 8 |

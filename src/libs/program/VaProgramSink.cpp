@@ -48,24 +48,36 @@ bool SetUnsigned(GstElement* element, const char* name, unsigned number) {
 struct PreviewEpoch {
   bool visible;
   GstClockTime minimum_time;
+  // Draw no picture older than this, the one glimagesink holds included.
+  // Zero draws any picture.
+  GstClockTime drawn_from;
   std::atomic<bool> observed{false};
   bool presented{false}; // Processing owner only.
-  PreviewEpoch(bool visible, GstClockTime time) : visible(visible), minimum_time(time) {}
+  PreviewEpoch(bool visible, GstClockTime time, GstClockTime drawn_from)
+      : visible(visible), minimum_time(time), drawn_from(drawn_from) {}
 };
 struct PreviewState {
-  std::shared_ptr<PreviewEpoch> epoch = std::make_shared<PreviewEpoch>(true, 0);
+  std::shared_ptr<PreviewEpoch> epoch = std::make_shared<PreviewEpoch>(true, 0, 0);
+  // What the GL callback has done since the sink was made: let a picture be
+  // drawn, or cleared the window instead.
+  std::atomic<uint64_t> pictures{0}, cleared{0};
 };
 gboolean PreviewDraw(GstElement*, GstGLContext* context, GstSample* sample, gpointer data) noexcept {
   const auto& state = *static_cast<std::shared_ptr<PreviewState>*>(data);
   const auto epoch = std::atomic_load(&state->epoch);
-  if (!epoch->visible) {
+  const auto* buffer = sample ? gst_sample_get_buffer(sample) : nullptr;
+  const bool timed = buffer && GST_BUFFER_PTS_IS_VALID(buffer);
+  const bool current = timed && GST_BUFFER_PTS(buffer) >= epoch->minimum_time;
+  const bool drawable = !epoch->drawn_from || (timed && GST_BUFFER_PTS(buffer) >= epoch->drawn_from);
+  if (!epoch->visible || !drawable) {
     context->gl_vtable->ClearColor(0, 0, 0, 1);
     context->gl_vtable->Clear(GL_COLOR_BUFFER_BIT);
+    state->cleared.fetch_add(1, std::memory_order_relaxed);
     return TRUE; // Suppress glimagesink's video drawing, including exposes.
   }
-  const auto* buffer = sample ? gst_sample_get_buffer(sample) : nullptr;
-  if (buffer && GST_BUFFER_PTS_IS_VALID(buffer) && GST_BUFFER_PTS(buffer) >= epoch->minimum_time)
+  if (current)
     epoch->observed.store(true, std::memory_order_release);
+  state->pictures.fetch_add(1, std::memory_order_relaxed);
   return FALSE; // Let glimagesink render the imported GPU texture.
 }
 void FencePreview(GstElement* sink) {
@@ -438,6 +450,20 @@ absl::StatusOr<GstBuffer*> VaProgramSink::Acquire() {
     impl.PauseUntil(deadline, true);
   }
 }
+absl::StatusOr<GstBuffer*> VaProgramSink::TryAcquire() {
+  auto& impl = *impl_;
+  const auto status = impl.Poll(true);
+  if (!status.ok())
+    return status;
+  if (impl.paused || impl.eos_sent)
+    return absl::FailedPreconditionError("Cannot acquire Program output while paused or after EOS");
+  auto buffer = impl.pool->Acquire();
+  if (buffer.ok())
+    return buffer;
+  if (absl::IsResourceExhausted(buffer.status()))
+    return nullptr;
+  return impl.Retire(buffer.status());
+}
 absl::Status VaProgramSink::Push(GstBuffer* buffer, GstClockTime time, GstClockTime duration) {
   std::unique_ptr<GstBuffer, decltype(&gst_buffer_unref)> owner(buffer, gst_buffer_unref);
   auto& impl = *impl_;
@@ -555,20 +581,31 @@ absl::Status VaProgramSink::SetWindow(uintptr_t window) {
   const auto epoch = std::atomic_load(&impl.preview->epoch);
   std::atomic_store(
       &impl.preview->epoch,
-      std::make_shared<PreviewEpoch>(epoch->visible, GST_CLOCK_TIME_IS_VALID(impl.previous) ? impl.previous + 1 : 0));
+      std::make_shared<PreviewEpoch>(
+          epoch->visible, GST_CLOCK_TIME_IS_VALID(impl.previous) ? impl.previous + 1 : 0, epoch->drawn_from));
   FencePreview(impl.sink);
   return absl::OkStatus();
 }
-absl::Status VaProgramSink::SetPreviewVisible(bool visible, GstClockTime minimum_time) {
+absl::Status VaProgramSink::SetPreviewVisible(bool visible, GstClockTime minimum_time, GstClockTime drawn_from) {
   auto& impl = *impl_;
   const auto status = impl.Poll();
   if (!status.ok())
     return status;
-  if (!impl.preview || impl.eos_sent || !GST_CLOCK_TIME_IS_VALID(minimum_time) || minimum_time > uint64_t(INT64_MAX))
-    return absl::FailedPreconditionError("Preview visibility requires an active preview and finite frame time");
-  std::atomic_store(&impl.preview->epoch, std::make_shared<PreviewEpoch>(visible, minimum_time));
+  if (!impl.preview || impl.eos_sent || !GST_CLOCK_TIME_IS_VALID(minimum_time) || minimum_time > uint64_t(INT64_MAX) ||
+      !GST_CLOCK_TIME_IS_VALID(drawn_from) || drawn_from > minimum_time)
+    return absl::FailedPreconditionError("Preview visibility requires an active preview and finite frame times");
+  std::atomic_store(&impl.preview->epoch, std::make_shared<PreviewEpoch>(visible, minimum_time, drawn_from));
   FencePreview(impl.sink);
   return impl.Poll();
+}
+void VaProgramSink::HidePreview() noexcept {
+  auto& impl = *impl_;
+  if (!impl.preview)
+    return;
+  // No look at the output's state and no wait for the GL thread: this is for
+  // an output that has failed. A draw that has begun may still finish.
+  const auto epoch = std::atomic_load(&impl.preview->epoch);
+  std::atomic_store(&impl.preview->epoch, std::make_shared<PreviewEpoch>(false, epoch->minimum_time, 0));
 }
 absl::StatusOr<bool> VaProgramSink::PreviewReady() {
   auto& impl = *impl_;
@@ -588,6 +625,13 @@ absl::StatusOr<bool> VaProgramSink::PreviewReady() {
     epoch->presented = true;
   }
   return true;
+}
+absl::StatusOr<VaProgramSink::PreviewDraws> VaProgramSink::PreviewDrawn() {
+  auto& impl = *impl_;
+  if (!impl.preview)
+    return absl::FailedPreconditionError("Draw counts require a Program preview");
+  return PreviewDraws{
+      impl.preview->pictures.load(std::memory_order_relaxed), impl.preview->cleared.load(std::memory_order_relaxed)};
 }
 absl::Status VaProgramSink::SetPaused(bool paused) {
   auto& impl = *impl_;
@@ -638,7 +682,8 @@ absl::Status VaProgramSink::ResetTimeline() {
     return impl.Retire(absl::UnavailableError("Program output could not flush its timeline"));
   if (impl.preview) {
     const auto epoch = std::atomic_load(&impl.preview->epoch);
-    std::atomic_store(&impl.preview->epoch, std::make_shared<PreviewEpoch>(epoch->visible, 0));
+    // The new timeline starts at zero, and the sink holds no picture of the old one.
+    std::atomic_store(&impl.preview->epoch, std::make_shared<PreviewEpoch>(epoch->visible, 0, 0));
   }
   impl.previous = GST_CLOCK_TIME_NONE;
   impl.audio_samples = 0;

@@ -1,10 +1,12 @@
 #pragma once
 
+#include <set>
 #include <string>
 #include <vector>
 
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 #include "hstream/src/libs/program/ArchiveInterpolation.h"
+#include "hstream/src/libs/program/PreviewOverlayRuntime.h"
 #include "hstream/src/libs/program/ProgramAudioConfig.h"
 #include "hstream/src/libs/program/ProgramCalibration.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
@@ -20,7 +22,10 @@ namespace hm::program {
 struct StreamingOutput {
   std::string name; // The launch's sink name, for diagnostics.
   // kHevcMp4 or kH264Mp4 writes an archive. kDiscard converts the picture,
-  // takes the audio and writes nothing.
+  // takes the audio and writes nothing. kPreview shows the picture in a
+  // window, as the request's preview says. A run has at most one preview of
+  // Program, which plays the audio, and with it at most one of the panorama
+  // and one of each camera.
   VaProgramSinkKind kind;
   int width, height;
   // Archives only. output_fd is the caller's empty, writable regular file.
@@ -29,10 +34,51 @@ struct StreamingOutput {
   // The filter that fits Program to this output. An output without one takes
   // the nearest pixel, which copies a picture of Program's own size.
   std::optional<ArchiveInterpolation> interpolation;
-  // The stitched archive: an HEVC archive of the uncropped panorama, taken
-  // after the stitcher and not from the cropper. width and height are the
-  // panorama as the selected encoder takes it, and interpolation is set.
+  // The uncropped panorama, where another output takes the cropper's picture.
+  // An archive of it is the stitched archive: HEVC, taken after the stitcher.
+  // width and height are the panorama as the selected encoder takes it, and
+  // interpolation is set. A preview of it is the Stitched preview: taken
+  // after the play tracker, with the frame's tracked players, at
+  // FittedPreviewSize. It is shown as it comes and has no audio: the Program
+  // preview keeps the run's pace and its sound.
   bool panorama = false;
+  // A source channel's preview: camera 0's or camera 1's picture as the
+  // stitcher is given it, corrected and in packed RGB, at FittedPreviewSize.
+  // It is shown as it comes, has no audio, and nothing is drawn on it. Not
+  // with `panorama`. Otherwise -1.
+  int camera = -1;
+};
+
+// A picture as a Stitched or source preview shows it: fitted inside the
+// Program picture's size in the picture's own shape, with even sides, and
+// never enlarged.
+absl::StatusOr<std::pair<int, int>> FittedPreviewSize(int width, int height, int program_width, int program_height);
+
+// The previews: the outputs of kind kPreview.
+struct StreamingPreview {
+  // The X11 window Program is drawn in, or zero for a window of the sink's own.
+  uintptr_t window;
+  // An offscreen display's context, where the preview draws into no window,
+  // or null. The caller's, and it outlives the run.
+  GstContext* gl_context;
+  // Paced to the source clock. Otherwise pictures are shown as they come.
+  bool realtime;
+  // The recorded audio starts muted.
+  bool muted;
+  // The desktop's preview channels that have a window, and the one the run
+  // starts on, where the run was launched with them. The run then answers
+  // `@set-preview-active` and reports the first picture a selection shows.
+  // Empty: a plain window, shown from the first picture on.
+  std::set<std::string> channels;
+  std::string active;
+  // The reviewed rink map each preview draws, with the desktop's run number,
+  // or none. It is the previews' own: archives take the request's.
+  std::optional<VaBridgeRinkMap> rink_map;
+  // The X11 window the Stitched preview is drawn in, or zero for a window of
+  // the sink's own. Read where an output is the Stitched preview.
+  uintptr_t stitched_window = 0;
+  // The same for each camera's preview, read where an output is that one.
+  std::array<uintptr_t, 2> camera_windows{};
 };
 
 // A run that records the play tracker's DriveGPT database.
@@ -101,6 +147,12 @@ struct StreamingProgramRequest {
   // required.
   std::function<void(const StreamingProgress&)> progress;
   std::function<void()> reset_rates;
+  // Required with an output of kind kPreview, and refused without one.
+  const StreamingPreview* preview = nullptr;
+  // The previews' diagnostic layers: the selection the run starts with, and
+  // the one `@set-preview-overlays` last changed it to. Required. This runner
+  // draws the Players, Play and Rink layers, on Program and on Stitched.
+  pipeline_internal::PreviewOverlayRuntimeState* overlays = nullptr;
 };
 
 struct StreamingProgramResult {

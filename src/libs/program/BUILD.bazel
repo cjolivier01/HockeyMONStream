@@ -145,6 +145,17 @@ cc_library(
     deps = ["@mesa_interop//:gstreamer_gl", ":encoded_colorimetry", "//src/libs/common:paced_playback", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_element", "//src/libs/media:mp4_audio_reader", "//src/libs/media:mp4_audio_edit"],
 )
 
+cc_library(
+    name = "va_offscreen_display",
+    tags = ["amd-only"],
+    srcs = ["VaOffscreenDisplay.cpp"],
+    hdrs = ["VaOffscreenDisplay.h"],
+    include_prefix = "hstream/src/libs/program",
+    target_compatible_with = AMD_ONLY,
+    visibility = ["//visibility:public"],
+    deps = ["@com_google_absl//absl/status:statusor", "@gstreamer", "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
+)
+
 cc_test(
     name = "va_program_sink_test",
     srcs = ["VaProgramSinkTest.cpp"],
@@ -204,6 +215,22 @@ gpu_library(
     name = "gpu",
     srcs = ["ProgramGpu.cu"],
     deps = [":gpu_headers", ":shadow_tone_curve", "//src/libs/gpu:image_sampling"],
+)
+
+cc_library(
+    name = "mask_tint_headers",
+    hdrs = ["MaskTint.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["//src/libs/gpu:color_convert_headers", "//src/libs/gpu:runtime"],
+)
+
+# A colour blended over a 4:2:0 picture where a mask covers it: the Rink
+# layer of the AMD previews.
+gpu_library(
+    name = "mask_tint",
+    srcs = ["MaskTint.cu"],
+    amd_only = True,
+    deps = [":mask_tint_headers"],
 )
 
 cc_test(
@@ -577,7 +604,13 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":archive_interpolation", ":va_program_output", "//src/libs/draw_display:analytics_overlay", "//src/libs/draw_display:rink_mini_map_core", "//src/libs/draw_display:watermark", "//src/libs/gpu:color_convert", "//src/libs/gpu/vaapi:packed_hip_surface", "//src/libs/common:gst_video_color_validation"],
+    deps = [
+        ":archive_interpolation", ":mask_tint", ":va_program_output", "//src/apps/apps-common:rink_mask_image",
+        "//src/libs/draw_display:analytics_overlay", "//src/libs/draw_display:player_overlays",
+        "//src/libs/draw_display:rink_mini_map_core", "//src/libs/draw_display:watermark", "//src/libs/gpu:color_convert",
+        "//src/libs/gpu/vaapi:packed_hip_surface", "//src/libs/common:gst_video_color_validation",
+        "//src/libs/common:preview_overlay_meta", "//src/libs/dsbase:deepstream",
+    ],
 )
 
 cc_test(
@@ -586,7 +619,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_sink_conversion", "//src/libs/gpu:packed_interpolation_reference", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/stitching:stitching_core"],
+    deps = [":va_sink_conversion", "//src/libs/common:preview_overlay_meta", "//src/libs/dsbase:deepstream", "//src/libs/gpu:packed_interpolation_reference", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/stitching:stitching_core"],
 )
 
 cc_library(
@@ -622,7 +655,10 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":archive_config", ":va_program_bridge", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/media:mp4_video_track", "//src/libs/media:test_mp4"],
+    deps = [
+        ":archive_config", ":va_offscreen_display", ":va_program_bridge", "//src/libs/gpu/vaapi:va_import_test_modes",
+        "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/media:mp4_video_track", "//src/libs/media:test_mp4",
+    ],
 )
 
 cc_library(
@@ -749,7 +785,8 @@ cc_library(
         ":program_handoff_sink", ":rink_framing", ":rotation_controls", ":runtime_control", ":scoreboard_cropper_properties",
         ":va_program_bridge",
         ":va_program_sink", ":va_sink_conversion", ":va_stereo_graph_source", ":va_stitched_archive_branch",
-        "//src/apps/apps-common:hstream_batch_demux",
+        "//src/apps/apps-common:encoder_dimension_fit", "//src/apps/apps-common:hstream_batch_demux",
+        "//src/apps/apps-common:preview_route_owner", "//src/apps/apps-common:rink_mask_image",
         "//src/gst-plugins/gst-fieldmask:saved_field_mask", "//src/gst-plugins/gst-hminfer:hminfer",
         "//src/gst-plugins/gst-hmtracker:hmtracker", "//src/libs/gpu/vaapi:va_stereo_video",
         "//src/libs/media:mp4_audio_reader", "//src/libs/scoreboard:camera_clock",

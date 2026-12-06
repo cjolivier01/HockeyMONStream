@@ -34,7 +34,9 @@ PROGRESS_FIELDS = ["processed_ns", "total_ns", "remaining_ns", "eta_ns", "speed_
 def clean_environment():
     """The caller's environment without what would make a run a desktop's or a managed job's."""
     env = os.environ.copy()
-    for name in ["HSTREAM_UI_PREVIEW_OVERLAYS", "HSTREAM_JOB_MANIFEST", "HSTREAM_UI_PARENT_PID"]:
+    for name in ["HSTREAM_UI_PREVIEW_OVERLAYS", "HSTREAM_JOB_MANIFEST", "HSTREAM_UI_PARENT_PID",
+                 "HSTREAM_UI_PREVIEW_RINK_MAP", "HSTREAM_UI_PREVIEW_RINK_MAP_RUN", "HSTREAM_UI_PREVIEW_RINK_MAP_SIZE",
+                 "HSTREAM_UI_PREVIEW_RINK_MAP_POSITION"]:
         env.pop(name, None)
     return env
 
@@ -1054,6 +1056,406 @@ def seek_case(cli, game, start, directory, case):
             process.stdin.close()
 
 
+def fitted_preview_size(picture, program):
+    """A picture as a Stitched or source preview shows it: fitted inside Program's size, with even sides."""
+    scale = min(1.0, program[0] / picture[0], program[1] / picture[1])
+    return int(picture[0] * scale) & ~1, int(picture[1] * scale) & ~1
+
+
+def saved_canvas(game):
+    """The stitched canvas of the game's saved calibration, as its provenance names it."""
+    root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos"))) / game
+    named = dict(line.split("=", 1) for line in
+                 (root / "_hockeymon" / "stitching_canvas_provenance").read_text().splitlines() if "=" in line)
+    return int(named["canvas-width"]), int(named["canvas-height"])
+
+
+def camera_picture(game, side):
+    """The size a camera's picture is displayed at: its first chapter's, turned as its display matrix says."""
+    import yaml  # Only the hardware suite reads a saved game.
+    root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos"))) / game
+    chapter = yaml.safe_load((root / "_hockeymon" / "config.yaml").read_text())["game"]["videos"][side][0]
+    stream = json.loads(subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=width,height:stream_side_data=rotation", "-of", "json", str(root / chapter)],
+        text=True, timeout=30))["streams"][0]
+    turned = any(abs(int(data.get("rotation", 0))) % 180 == 90 for data in stream.get("side_data_list", []))
+    return (stream["height"], stream["width"]) if turned else (stream["width"], stream["height"])
+
+
+def preview_case(cli, game, start, directory, case, streaming):
+    """The preview answers the desktop's protocol while it draws, offscreen.
+
+    The run is launched as the desktop launches it, with a window for Program, one for Stitched and one for the
+    first camera, and with HSTREAM_AMD_PREVIEW_OFFSCREEN=1: each preview's sink imports and draws its pictures
+    on the GPU, into no window, so the case needs no display, and the window numbers only name the channels.
+    The streaming runner has every channel it is given a window for, and the default runner Program alone.
+    The second camera is given no window, so its channel has no route: asking for it switches the shown
+    channel off and is answered `unavailable`, as the NVIDIA application's route owner answers. The channel that
+    was switched off says so, and is shown again when it is asked for again. The recorded audio
+    plays to a device the case defines for the run: ALSA's null device behind a wrapper that offers linear PCM
+    alone, the one va_program_sink_test defines. GStreamer 1.24's ALSA sink does not finish probing the bare
+    null device; that test's comment says why. Each step waits for its answer, or for its answers in whichever
+    order they come, and then sends the next command. After the run the channels' answers are compared with the
+    steps' own, one for one and in their order: an answer too many, or one under another request, fails the case.
+
+    `preview_realtime` paces the pictures to the source clock, as the desktop's normal-speed playback asks, and
+    plays no audio. With audio to this device a paced run stops at its resume with "Program audio device
+    refused resume": the output restarts the device before the audio sink has reached PLAYING again. On the
+    streaming runner this case starts on Stitched, so Program keeps the pace from the start without being shown.
+    The case holds the pace: over its pairs, no more video than the time that passed.
+
+    `preview_rink_map` is the streaming runner's: the desktop's Rink checkbox, for a game with a reviewed rink
+    map. The run says the map is ready for the run the desktop named. Each of Program and Stitched says once
+    whether its map is drawn, for the first picture it converts, and again only if that changes: each says once
+    that it is, before it answers that its window has drawn a picture. A second launch plays one pair, with
+    Stitched shown from the start: Program and Stitched each convert that one picture, and each must say that
+    its map is drawn on it.
+
+    `preview_start` is the streaming runner's: a run the desktop starts with no channel shown. Program keeps
+    the run's pace and draws no picture. Stitched draws once it is selected, and the camera's channel, never
+    selected, converts and draws nothing. The run, which draws into no window, says at its end what each
+    channel's draws did.
+
+    `preview_window` is the streaming runner's: a window launched without the desktop's channels. It has none
+    to select. A request for no channel and one for Program are queued before the run's first pair: both are
+    answered `unavailable` before that pair, and the window then draws pictures and is never cleared.
+    """
+    env = clean_environment()
+    env["HSTREAM_AMD_PREVIEW_OFFSCREEN"] = "1"
+    devices = directory / "asound.conf"
+    devices.write_text("</usr/share/alsa/alsa.conf>\n"
+                       "pcm.hstream_null { type linear slave { pcm null format S16_LE } }\n")
+    env["ALSA_CONFIG_PATH"] = str(devices)
+    args = [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER", "--start-time=" + start,
+            "-t=20", "--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program",
+            "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
+            "--options=pipeline.hmaudio.alsa-dest-device=hstream_null"]
+    mapped = case == "preview_rink_map"
+    dark = case == "preview_start"
+    plain = case == "preview_window"
+    if dark:
+        args[args.index("--ui-preview-active=program")] = "--ui-preview-active=none"
+    if plain:
+        args = [arg for arg in args if not arg.startswith("--ui-preview-")]
+    if mapped:
+        game_root = Path(env.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+        saved = game_root / game / "_hockeymon" / "rink-map.yaml"
+        assert saved.exists(), "The preview's rink map needs a game with a reviewed rink map: " + str(saved)
+        env.update({"HSTREAM_UI_PREVIEW_RINK_MAP": "1", "HSTREAM_UI_PREVIEW_RINK_MAP_RUN": "7",
+                    "HSTREAM_UI_PREVIEW_RINK_MAP_SIZE": "compact",
+                    "HSTREAM_UI_PREVIEW_RINK_MAP_POSITION": "upper-right"})
+    paced = case == "preview_realtime"
+    if paced:
+        args[-1:] = ["--render-realtime", "--options=pipeline.hmaudio.enable=0"]
+    # The preview is the one branch that plays the recorded audio, where the run has any.
+    branches = 0 if paced else 1
+    shown = "HSTREAM_PREVIEW channel=%s status=ready generation=%d message=First GPU frame presented resolution="
+    ready = shown.replace("%s", "program", 1)
+
+    def answer(channel, status, request):
+        return "HSTREAM_PREVIEW channel=%s status=%s generation=%d " % (channel, status, request)
+
+    audio = [
+        ("HSTREAM_RENDER_AUDIO muted=1 branches=%d" % branches, "@set-render-audio-muted 0"),
+        ("HSTREAM_RENDER_AUDIO muted=0 branches=%d" % branches, "@set-preview-active none 14"),
+        # With no channel shown, the one that was shown says that it is switched off, and then the request
+        # is answered.
+        (answer("program", "deactivated", 14), None),
+        (answer("none", "deactivated", 14), "@quit"),
+    ]
+    # The Rink layer's mask is the game's saved one. Each of the two previews says that it has it, once,
+    # when it has put it on its device.
+    mask_file = Path(env.get("HM_GAME_DIR", str(Path.home() / "Videos"))) / game / "_hockeymon" / "rink_mask_0.png"
+    mask_loaded = "HSTREAM_PREVIEW_OVERLAY channel=%s rink-mask=" + str(mask_file) + " status=loaded"
+    rink_applied = "HSTREAM_PREVIEW_OVERLAYS status=applied generation=5 players=1 play=1 rink=1"
+    steps = [
+        # The protocol is announced, the first selection is taken, and its first picture is drawn. The
+        # previews draw the Players, Play and Rink layers.
+        ("HSTREAM_PREVIEW_RUNTIME status=ready channel=program generation=1", None),
+        (answer("program", "activated", 1), None),
+        (ready % 1, "@set-preview-overlays 2 1 0 0"),
+        ("HSTREAM_PREVIEW_OVERLAYS status=applied generation=2 players=1 play=0 rink=0", "@set-preview-active stitched 3"),
+        # Stitched shows the panorama, with the boxes, and Program says that it is switched off. The Play
+        # layer is drawn with them, and then the Rink layer, whose mask the run reads when the layer is first
+        # asked for. Stitched is the channel shown, and says that it has the mask once it has tinted a picture:
+        # its worker says so, and the run that the layers are applied, in whichever order. An older selection
+        # of layers is refused.
+        (answer("program", "deactivated", 3), None),
+        (answer("stitched", "activated", 3), None),
+        (shown % ("stitched", 3), "@set-preview-overlays 4 1 1 0"),
+        ("HSTREAM_PREVIEW_OVERLAYS status=applied generation=4 players=1 play=1 rink=0", "@set-preview-overlays 5 1 1 1"),
+        ((rink_applied, mask_loaded % "stitched"), "@set-preview-overlays 4 0 0 0"),
+        ("HSTREAM_PREVIEW_OVERLAYS status=failed generation=4 players=0 play=0 rink=0 reason=stale-generation",
+         "@set-preview-active source0 5"),
+        # The first camera's channel shows that camera's picture. The second camera has no window, so its
+        # channel has no route: it is unavailable, and the channel that was shown says that it is switched
+        # off. Asked for again, that channel is shown again.
+        (answer("stitched", "deactivated", 5), None),
+        (answer("source0", "activated", 5), None),
+        (shown % ("source0", 5), "@set-preview-active source1 6"),
+        (answer("source0", "deactivated", 6), None),
+        (answer("source1", "unavailable", 6), "@set-preview-active source0 7"),
+        (answer("source0", "activated", 7), None),
+        (shown % ("source0", 7), "@set-preview-active stitched 8"),
+        (answer("source0", "deactivated", 8), None),
+        (answer("stitched", "activated", 8), None),
+        (shown % ("stitched", 8), "@process-pause 9"),
+        ("HSTREAM_PROCESS_PAUSE status=prepared generation=9", "@process-resume 9"),
+        ("HSTREAM_PROCESS_PAUSE status=resumed generation=9", "@seek 0 10"),
+        # A seek starts the previews' timelines again, and the selection is ready again once it has drawn,
+        # under the request that selected it.
+        ("HSTREAM_SEEK status=ok generation=10 position_ns=", None),
+        (shown % ("stitched", 8), "@set-preview-active stitched 11"),
+        # The shown channel asked for again is armed again, and is ready again under the new request. The
+        # same request once more is stale.
+        (answer("stitched", "activated", 11), None),
+        (shown % ("stitched", 11), "@set-preview-active program 12"),
+        (answer("stitched", "deactivated", 12), None),
+        (answer("program", "activated", 12), None),
+        (ready % 12, "@set-preview-active program 12"),
+        (answer("program", "stale", 12), "@set-preview-overlays 13 0 0 0"),
+        ("HSTREAM_PREVIEW_OVERLAYS status=applied generation=13 players=0 play=0 rink=0", "@set-render-audio-muted 1"),
+    ] + audio if streaming else [
+        # The protocol is announced, the first selection is taken, and its first picture is drawn.
+        ("HSTREAM_PREVIEW_RUNTIME status=ready channel=program generation=1", None),
+        (answer("program", "activated", 1), None),
+        (ready % 1, "@set-preview-active stitched 2"),
+        # A channel this runner has no picture for switches Program off and says so.
+        (answer("program", "deactivated", 2), None),
+        (answer("stitched", "unavailable", 2), "@set-preview-active program 3"),
+        (answer("program", "activated", 3), None),
+        (ready % 3, "@set-preview-active program 3"),
+        (answer("program", "stale", 3), "@set-preview-overlays 4 1 0 0"),
+        # Player boxes are the layer the preview draws. Another layer is refused and changes nothing.
+        ("HSTREAM_PREVIEW_OVERLAYS status=applied generation=4 players=1 play=0 rink=0", "@set-preview-overlays 5 1 1 0"),
+        ("HSTREAM_PREVIEW_OVERLAYS status=failed generation=5 players=1 play=1 rink=0 reason=unsupported-layer",
+         "@set-preview-overlays 6 0 0 0"),
+        ("HSTREAM_PREVIEW_OVERLAYS status=applied generation=6 players=0 play=0 rink=0", "@set-render-audio-muted 1"),
+        ("HSTREAM_RENDER_AUDIO muted=1 branches=%d" % branches, "@set-render-audio-muted 0"),
+        ("HSTREAM_RENDER_AUDIO muted=0 branches=%d" % branches, "@process-pause 7"),
+        ("HSTREAM_PROCESS_PAUSE status=prepared generation=7", "@process-resume 7"),
+        ("HSTREAM_PROCESS_PAUSE status=resumed generation=7", "@seek 0 8"),
+        # A seek starts the preview's timeline again, and the selection is ready again once it has drawn.
+        ("HSTREAM_SEEK status=ok generation=8 position_ns=", None),
+        (ready % 3, "@set-preview-active none 9"),
+        (answer("none", "deactivated", 9), "@quit"),
+    ]
+    if paced and streaming:
+        # The run starts on Stitched with its three layers, as the desktop starts one, and then takes the
+        # other case's steps from Program's first picture on.
+        env["HSTREAM_UI_PREVIEW_OVERLAYS"] = "players,play,rink"
+        args[args.index("--ui-preview-active=program")] = "--ui-preview-active=stitched"
+        steps[:3] = [
+            ("HSTREAM_PREVIEW_RUNTIME status=ready channel=stitched generation=1", None),
+            (answer("stitched", "activated", 1), None),
+            (shown % ("stitched", 1), "@set-preview-active program 2"),
+            (answer("stitched", "deactivated", 2), None),
+            (answer("program", "activated", 2), None),
+            (ready % 2, "@set-preview-overlays 2 1 0 0"),
+        ]
+        # The layers are on from the start, so Stitched has said that it has the mask by its first pictures:
+        # the step that waited for that record waits for the layers alone.
+        waits = steps.index(((rink_applied, mask_loaded % "stitched"), "@set-preview-overlays 4 0 0 0"))
+        steps[waits] = (rink_applied, "@set-preview-overlays 4 0 0 0")
+    drawn = "HSTREAM_RINK_MAP_FRAME channel=%s run=7 status=ready message=Mini-map drawing with matching playback geometry."
+    if mapped:
+        # One pair, with Stitched shown from the start. Program converts every picture and Stitched the ones it
+        # shows, so each converts this one, and its record is that picture's.
+        single = [arg for arg in args if arg != "-t=20"] + ["-t=0.001"]
+        single[single.index("--ui-preview-active=program")] = "--ui-preview-active=stitched"
+        one = subprocess.run(single, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, timeout=300)
+        said = sorted(line for line in one.stdout.splitlines() if line.startswith("HSTREAM_RINK_MAP_FRAME "))
+        pairs = [line for line in one.stdout.splitlines() if line.startswith("HSTREAM_AMD_FRAME ")]
+        if one.returncode != 0 or len(pairs) != 1 or said != [drawn % "program", drawn % "stitched"]:
+            print(one.stdout, file=sys.stderr)
+        assert one.returncode == 0 and len(pairs) == 1, (case, "the one-pair run", one.returncode, len(pairs))
+        assert said == [drawn % "program", drawn % "stitched"], (case, "the first picture's map", said)
+    process = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, bufsize=1)
+    lines = queue.Queue()
+
+    # The reader takes the moment each line arrived. The loop below can fall
+    # behind the run, and timing a line when the loop reaches it would read a
+    # drained queue as a burst of pictures the run never played that fast.
+    def read():
+        for line in process.stdout:
+            lines.put((time.monotonic(), line))
+        lines.put((time.monotonic(), None))
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    if mapped:
+        # The map is prepared before the run starts. Each of the two channels says that its map is drawn
+        # before it answers that its window has drawn a picture: the picture is converted, with its map,
+        # before it is drawn.
+        steps = [("HSTREAM_RINK_MAP status=ready teams=unknown run=7", None),
+                 (answer("program", "activated", 1), None),
+                 (drawn % "program", None),
+                 (ready % 1, "@set-preview-active stitched 2"),
+                 (answer("program", "deactivated", 2), None),
+                 (answer("stitched", "activated", 2), None),
+                 (drawn % "stitched", None),
+                 (shown % ("stitched", 2), "@quit")]
+    if dark:
+        # No channel is shown at the start. After ten pairs Stitched is asked for, and the run is stopped
+        # once Stitched has drawn.
+        steps = [("HSTREAM_PREVIEW_RUNTIME status=ready channel=none generation=1", None),
+                 (answer("none", "deactivated", 1), None)]
+        steps += [("HSTREAM_AMD_FRAME ", None)] * 9 + [("HSTREAM_AMD_FRAME ", "@set-preview-active stitched 2")]
+        steps += [(answer("stitched", "activated", 2), None), (shown % ("stitched", 2), "@quit")]
+    # Commands the run finds waiting when it first looks for one, which is before its first pair.
+    queued = []
+    if plain:
+        # The window has no channels. It is asked to show Program, then none, before its first pair, and is
+        # stopped after ten pairs. None comes last so that every draw of the run follows it: a refusal that
+        # hid the window would clear those draws instead of drawing them.
+        queued = ["@set-preview-active program 2", "@set-preview-active none 3"]
+        steps = [(answer("program", "unavailable", 2), None), (answer("none", "unavailable", 3), None)]
+        steps += [("HSTREAM_AMD_FRAME ", None)] * 9 + [("HSTREAM_AMD_FRAME ", "@quit")]
+    for command in queued:
+        process.stdin.write(command + "\n")
+    process.stdin.flush()
+    log, step, frames, began = [], 0, 0, time.monotonic()
+    # The answers of a step that are still to come.
+    wanted = []
+    # When each pair was reported, for the paced case.
+    reported = []
+    try:
+        while time.monotonic() - began < 200:
+            try:
+                arrived, line = lines.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if line is None:
+                break
+            log.append(line)
+            if line.startswith("HSTREAM_AMD_FRAME "):
+                frames += 1
+                reported.append(
+                    (arrived, int(next(word[8:] for word in line.split() if word.startswith("time-ns=")))))
+            # A host that cannot prepare the map, for want of Hugin's tools, says so at once.
+            assert not (mapped and line.startswith("HSTREAM_RINK_MAP status=unavailable")), (case, line.strip())
+            if step < len(steps):
+                if not wanted:
+                    wanted = [steps[step][0]] if isinstance(steps[step][0], str) else list(steps[step][0])
+                found = next((text for text in wanted if text in line), None)
+                if found:
+                    wanted.remove(found)
+                if not wanted:
+                    if steps[step][1]:
+                        process.stdin.write(steps[step][1] + "\n")
+                        process.stdin.flush()
+                    step += 1
+        # A run that stopped answering is ended here, and the step it stopped at is named.
+        if step < len(steps) and process.poll() is None:
+            process.terminate()
+        code = process.wait(timeout=60)
+        assert step == len(steps), (case, "the preview stopped answering at", steps[min(step, len(steps) - 1)][0])
+        assert code == 0 and frames > 0, (case, code, frames)
+
+        # Every answer about a channel, in the order the run gave them, is one the steps waited for, and no
+        # other: the channel, what it answered, and the request it answered under.
+        def record(text):
+            words = text.split()
+            return tuple(word.split("=", 1)[1] for word in words[1:4])
+
+        answered = [record(line) for line in log if line.startswith("HSTREAM_PREVIEW channel=")]
+        expected = [record(text) for texts, _ in steps for text in ([texts] if isinstance(texts, str) else texts)
+                    if text.startswith("HSTREAM_PREVIEW channel=")]
+        assert answered == expected, (case, "the channels' answers are not the steps' own", answered, expected)
+        completed = [line for line in log if line.startswith("HSTREAM_AMD_COMPLETE ")]
+        assert completed and ("frames=" + str(frames) + " ") in completed[0], (case, frames, completed)
+        game_root = Path(env.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+        assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+        ahead = None
+        if paced:
+            # A paced run plays no faster than the source. Within each stretch of pairs whose times go up,
+            # which a seek ends, the video since the stretch's first pair is never more than the time that
+            # passed since it was reported, but for the pictures an output holds ready: half a second covers
+            # those. A host that works slower than the source, as the ones these suites run on do at this
+            # picture size, cannot tell a paced run from one that is not.
+            first = None
+            for moment, at in reported:
+                if first is None or at < last:
+                    first = (moment, at)
+                last = at
+                ahead = max(ahead or 0.0, (at - first[1]) / 1e9 - (moment - first[0]))
+            assert ahead is not None and ahead < 0.5, (case, "the run played ahead of the source by", ahead)
+        sizes = {}
+        if streaming:
+            # Each channel says the size of the picture it shows. Stitched's is the stitcher's panorama fitted
+            # inside Program's, and the first camera's is that camera's picture fitted the same way.
+            for line in log:
+                if line.startswith("HSTREAM_PREVIEW channel=") and " status=ready " in line:
+                    channel = line.split()[1].split("=", 1)[1]
+                    size = tuple(int(side) for side in line.rsplit("resolution=", 1)[1].split("x"))
+                    assert sizes.setdefault(channel, size) == size, (case, channel, sizes, size)
+            panorama = saved_canvas(game)
+            # What each channel's draws did, which a run that draws into no window says at its end.
+            draws = {}
+            for line in log:
+                if line.startswith("HSTREAM_AMD_PREVIEW_DRAWN "):
+                    words = dict(word.split("=", 1) for word in line.split()[1:])
+                    draws[words["channel"]] = (int(words["pictures"]), int(words["cleared"]))
+            if plain:
+                # Both requests were answered before the first pair, the refusal of none last. The window
+                # then drew pictures and was never cleared, over the whole run: asking for no channel did
+                # not hide it, and nothing restored it either.
+                first_pair = next(index for index, line in enumerate(log) if line.startswith("HSTREAM_AMD_FRAME "))
+                refused = [index for index, line in enumerate(log) if line.startswith("HSTREAM_PREVIEW channel=")]
+                assert len(refused) == 2 and refused[-1] < first_pair, (case, refused, first_pair)
+                assert "channel=none" in log[refused[-1]], (case, "none must be the last request", log[refused[-1]])
+                assert not sizes and set(draws) == {"program"}, (case, sizes, draws)
+                assert draws["program"][0] > 0 and draws["program"][1] == 0, (case, draws)
+                print(json.dumps(dict(case=case, exit=code, frames=frames, steps=step, draws=draws)), flush=True)
+                return
+            assert set(draws) == {"program", "stitched", "source0"}, (case, draws)
+            if dark:
+                # Program was never shown: it took every picture and its window drew none. Stitched drew
+                # once it was selected. The camera's channel, never selected, gave its window nothing.
+                assert set(sizes) == {"stitched"}, (case, sizes)
+                assert draws["program"][0] == 0 and draws["program"][1] > 0, (case, draws)
+                assert draws["stitched"][0] > 0 and draws["source0"] == (0, 0), (case, draws)
+                print(json.dumps(dict(case=case, exit=code, frames=frames, steps=step, sizes=sizes, draws=draws)),
+                      flush=True)
+                return
+            assert set(sizes) == {"program", "stitched"} | (set() if mapped else {"source0"}), (case, sizes)
+            assert sizes["stitched"] == fitted_preview_size(panorama, sizes["program"]), (case, panorama, sizes)
+            assert draws["program"][0] > 0 and draws["stitched"][0] > 0, (case, draws)
+            if not mapped:
+                camera = camera_picture(game, "left")
+                assert sizes["source0"] == fitted_preview_size(camera, sizes["program"]), (case, camera, sizes)
+                assert draws["source0"][0] > 0, (case, draws)
+            if mapped:
+                # Each channel said once whether its map is drawn, and that it is.
+                said = [line for line in log if line.startswith("HSTREAM_RINK_MAP_FRAME ")]
+                assert said == [drawn % "program" + "\n", drawn % "stitched" + "\n"], (case, said)
+            else:
+                # Each of the two previews said once that it has the Rink layer's mask.
+                for channel in ("program", "stitched"):
+                    assert log.count(mask_loaded % channel + "\n") == 1, (
+                        case, channel, "the preview did not say once that it has the Rink layer's mask")
+        print(json.dumps(dict(case=case, exit=code, frames=frames, steps=step, sizes=sizes,
+                              ahead=None if ahead is None else round(ahead, 3))), flush=True)
+    except BaseException:
+        print("".join(log), file=sys.stderr)
+        raise
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        reader.join(timeout=2)
+        process.stdout.close()
+        if not process.stdin.closed:
+            process.stdin.close()
+
+
 def run_case(cli, game, start, directory, case, streaming=False):
     path = directory / (case + ".mp4")
     seek = case in ("queued_end_seek", "clip_source_eos")
@@ -1393,7 +1795,8 @@ if __name__ == "__main__":
             requested = ["queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit",
                          "paused_desktop_quit",
                          "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos",
-                         "clip_queued_quit", "seek_discard",
+                         "clip_queued_quit", "seek_discard", "preview_protocol", "preview_realtime",
+                         "preview_rink_map", "preview_start", "preview_window",
                          "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
                          "archive_controls", "clip_drain_abort",
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
@@ -1403,7 +1806,7 @@ if __name__ == "__main__":
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
             "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
-            "archive_codecs", "rink_map",
+            "archive_codecs", "rink_map", "preview_protocol", "preview_realtime",
         ]:
             if case.startswith("scoreboard_"):
                 scoreboard_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
@@ -1415,6 +1818,8 @@ if __name__ == "__main__":
                 rink_framing_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "seek_discard":
                 seek_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case.startswith("preview_"):
+                preview_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             elif case == "rink_map":
                 rink_map_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             else:

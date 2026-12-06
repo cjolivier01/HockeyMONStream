@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <condition_variable>
 #include <csignal>
 #include <iomanip>
@@ -53,6 +54,7 @@
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "hstream/src/libs/program/ProgramRuntimeControl.h"
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
+#include "hstream/src/libs/program/VaOffscreenDisplay.h"
 #include "hstream/src/libs/program/VaProgramSink.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/scoreboard/CameraConfig.h"
@@ -78,6 +80,17 @@ void Stop(int signal) {
     int running = 0;
     interrupted.compare_exchange_strong(running, signal, std::memory_order_relaxed);
   }
+}
+// HSTREAM_AMD_PREVIEW_OFFSCREEN=1 draws the Program preview into no window, on
+// the GPU's own render node. It is for a host without an accelerated X11
+// display, where the preview and its protocol are qualified: nothing is shown.
+bool PreviewOffscreen() {
+  const auto* value = std::getenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+  if (!value || std::string_view(value) == "0")
+    return false;
+  if (std::string_view(value) != "1")
+    throw std::runtime_error("HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1");
+  return true;
 }
 bool DrainRequested() {
   return interrupted.load(std::memory_order_relaxed) == SIGINT;
@@ -184,7 +197,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
   std::signal(SIGTERM, Stop);
   std::signal(SIGINT, Stop);
-  Require(!args.sinks.count("RENDER"), "Streaming Program has no preview; remove the RENDER sink");
 #else
   Require(!args.sinks.count("ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink");
 #endif
@@ -236,13 +248,26 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     while (std::getline(names, name, ',')) {
       if (name.empty())
         continue;
-      Require(name == "players", "AMD Program preview currently supports only the players diagnostic overlay");
+#ifdef HSTREAM_STREAMING_PROGRAM
+      // The streaming runner draws the play tracker's own drawing and the ice mask too.
+      if (name == "play") {
+        initial_overlays.play = true;
+        continue;
+      }
+      if (name == "rink") {
+        initial_overlays.rink = true;
+        continue;
+      }
+#endif
+      Require(name == "players", "AMD Program preview does not draw the " + name + " diagnostic overlay");
       initial_overlays.players = true;
     }
   }
+#ifndef HSTREAM_STREAMING_PROGRAM
   Require(
       !initial_overlays.play && !initial_overlays.rink,
       "AMD Program preview currently supports only the players diagnostic overlay");
+#endif
   Require(!initial_overlays.any() || args.sinks.count("RENDER"), "Preview overlays require the RENDER sink");
   hm::pipeline_internal::PreviewOverlayRuntimeState overlay_state(initial_overlays);
   hm::program::ProgramPreviewBoxes preview_boxes;
@@ -257,6 +282,54 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     else
       g_printerr("HSTREAM_OUTPUT_RINK_MAP status=unavailable message=%s\n", prepared.status().ToString().c_str());
   }
+#ifdef HSTREAM_STREAMING_PROGRAM
+  // The desktop's preview map: its Rink checkbox, with the size and place it
+  // chose and the number of the run it starts. The answer is the one the
+  // NVIDIA application gives, and the desktop's label reads it.
+  std::optional<hm::program::VaBridgeRinkMap> preview_rink_map;
+  if (const auto* wanted = std::getenv("HSTREAM_UI_PREVIEW_RINK_MAP");
+      wanted && std::string_view(wanted) == "1" && args.sinks.count("RENDER")) {
+    const auto* run = std::getenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
+    const std::string_view run_text = run ? run : "0";
+    uint64_t run_number = 0;
+    const auto parsed = std::from_chars(run_text.data(), run_text.data() + run_text.size(), run_number);
+    Require(
+        parsed.ec == std::errc{} && parsed.ptr == run_text.data() + run_text.size(),
+        "HSTREAM_UI_PREVIEW_RINK_MAP_RUN is a run number");
+    // The map's size and place are the configuration's, `hstream_ui.preview_rink_map`,
+    // unless the launch names its own, as the desktop's does.
+    const auto saved = launch.configuration.values["hstream_ui"]["preview_rink_map"];
+    const auto* size_given = std::getenv("HSTREAM_UI_PREVIEW_RINK_MAP_SIZE");
+    const auto* position_given = std::getenv("HSTREAM_UI_PREVIEW_RINK_MAP_POSITION");
+    const std::string size = size_given ? size_given : saved["size"].as<std::string>();
+    const std::string position = position_given ? position_given : saved["position"].as<std::string>();
+    Require(
+        (size == "icon" || size == "compact" || size == "standard" || size == "large") &&
+            (position == "upper-right" || position == "upper-left" || position == "lower-left"),
+        "The preview rink mini-map has no size " + size + " or no position " + position);
+    // A stop during the preparation ends the tools it runs.
+    auto prepared = output_rink_map
+        ? absl::StatusOr<std::shared_ptr<const hm::stitching::PlaybackRinkMap>>(output_rink_map)
+        : hm::stitching::LoadPlaybackRinkMap(launch.game, [] { return DrainRequested() || AbortRequested(); });
+    if (prepared.ok()) {
+      preview_rink_map =
+          hm::program::VaBridgeRinkMap{*prepared, hm::draw_display::RinkMiniMapPreferences(size, position), run_number};
+      g_print("HSTREAM_RINK_MAP status=ready teams=unknown run=%s\n", std::string(run_text).c_str());
+    } else {
+      // The desktop reads this record, so it goes where its lines are framed.
+      g_print(
+          "HSTREAM_RINK_MAP status=unavailable run=%s message=%s\n",
+          std::string(run_text).c_str(),
+          prepared.status().ToString().c_str());
+      // A stop is why that load gave up, where one came. Startup ends here:
+      // rink-aware framing would otherwise load the same map again below,
+      // this time with no stop to end its tools, and hold the game for
+      // another projection.
+      if (DrainRequested() || AbortRequested())
+        throw Failure(absl::CancelledError("Program stopped while it prepared the preview's rink map"));
+    }
+  }
+#endif
   const hm::program::ProgramCalibrationRequest calibration{args.saved_stitch_time, args.expected_invalidation};
   Status(hm::program::ValidateProgramCalibrationSelection(launch.saved_game, calibration));
   Status(hm::program::ValidateAmdProgramAdmission(launch.configuration, kRecordsTelemetry, kFramesByRinkMap));
@@ -449,6 +522,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   // Before any reader, renderer or overlay imports a VA surface.
   Status(hm::gpu::SetVaImportMode(launch.amd.va_import));
   const auto render_node = std::filesystem::path(std::string("/dev/dri/by-path/pci-") + pci + "-render");
+  // Before any sink, and destroyed after them all.
+  std::unique_ptr<hm::program::VaOffscreenDisplay> offscreen;
+  if (args.sinks.count("RENDER") && PreviewOffscreen())
+    offscreen = Take(hm::program::VaOffscreenDisplay::Create(render_node));
   auto scoreboard_camera_config = Take(
       hm::scoreboard::ResolveCameraConfig(
           launch.configuration.values["rink"]["scoreboard"]["camera"],
@@ -501,21 +578,81 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     }
   };
   // Every Program sink takes the cropper's one picture. An archive fits it to
-  // its own size; FAKE converts it and writes nothing. The stitched archive
-  // takes the stitcher's panorama.
+  // its own size; RENDER shows it in a window; FAKE converts it and writes
+  // nothing. The stitched archive takes the stitcher's panorama.
   std::vector<hm::program::StreamingOutput> outputs;
+  std::optional<hm::program::StreamingPreview> preview;
   for (const auto& name : args.sinks) {
     const auto archive = archives.find(name);
     if (archive == archives.end()) {
+      if (name == "RENDER") {
+        const auto* mute = std::getenv("HSTREAM_RENDER_AUDIO_MUTED");
+        std::set<std::string> channels;
+        for (const auto& [channel, window] : args.preview_windows)
+          channels.insert(channel);
+        // An offscreen preview has no window: the desktop's window ids then only name its channels.
+        preview = hm::program::StreamingPreview{
+            offscreen                          ? 0
+                : args.preview_windows.empty() ? args.window
+                                               : args.preview_windows.at("program"),
+            offscreen ? offscreen->context() : nullptr,
+            args.realtime || output_config.realtime,
+            mute && std::string(mute) == "1",
+            std::move(channels),
+            args.preview_active,
+            preview_rink_map};
+      }
       outputs.push_back(
           {name,
-           hm::program::VaProgramSinkKind::kDiscard,
+           name == "RENDER" ? hm::program::VaProgramSinkKind::kPreview : hm::program::VaProgramSinkKind::kDiscard,
            output_config.width,
            output_config.height,
            0,
            0,
            -1,
            std::nullopt});
+      if (name == "RENDER" && args.preview_windows.count("stitched")) {
+        // The desktop's Stitched channel shows the saved panorama, fitted
+        // inside the Program picture's size.
+        const auto canvas = Take(hm::stitching::stitching_canvas_size(launch.game.string()));
+        const auto fit = Take(
+            hm::program::FittedPreviewSize(
+                int(canvas.width), int(canvas.height), output_config.width, output_config.height));
+        outputs.push_back(
+            {"RENDER:stitched",
+             hm::program::VaProgramSinkKind::kPreview,
+             fit.first,
+             fit.second,
+             0,
+             0,
+             -1,
+             std::nullopt,
+             true});
+        preview->stitched_window = offscreen ? 0 : args.preview_windows.at("stitched");
+      }
+      for (int camera = 0; name == "RENDER" && camera < 2; ++camera) {
+        // Each source channel shows its camera's picture as the stitcher is
+        // given it, fitted the same way.
+        const auto channel = "source" + std::to_string(camera);
+        if (!args.preview_windows.count(channel))
+          continue;
+        const auto& track = source->video_info(camera);
+        const auto fit = Take(
+            hm::program::FittedPreviewSize(
+                track.displayWidth(), track.displayHeight(), output_config.width, output_config.height));
+        outputs.push_back(
+            {"RENDER:" + channel,
+             hm::program::VaProgramSinkKind::kPreview,
+             fit.first,
+             fit.second,
+             0,
+             0,
+             -1,
+             std::nullopt,
+             false,
+             camera});
+        preview->camera_windows[camera] = offscreen ? 0 : args.preview_windows.at(channel);
+      }
       continue;
     }
     const auto& encoded = archive->second;
@@ -626,7 +763,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            rink_framing,
            verify_archives,
            report_progress,
-           reset_rates}));
+           reset_rates,
+           preview ? &*preview : nullptr,
+           &overlay_state}));
   // A stop before the first pair ends the run as cancelled. A run that a seek
   // put at the recording's end completes with no pair, as the default runner's does.
   if (!completed.frames && std::string_view(completed.reason) == "interrupted")
@@ -744,8 +883,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
          settings.bitrate_kbps,
          settings.keyframe_interval,
          launch.amd.maximum_encoded_packet_bytes,
-         args.preview_windows.empty() ? args.window : args.preview_windows.at("program"),
-         nullptr,
+         offscreen                          ? 0
+             : args.preview_windows.empty() ? args.window
+                                            : args.preview_windows.at("program"),
+         offscreen && name == "RENDER" ? offscreen->context() : nullptr,
          sink_audio});
     outputs.push_back(Take(std::move(output)));
     if (name == "RENDER")
@@ -1167,11 +1308,15 @@ int main(int argc, char** argv) {
           !platform || !*platform || std::string(platform) == "egl",
           "AMD Program preview requires GST_GL_PLATFORM=egl");
       g_setenv("GST_GL_PLATFORM", "egl", TRUE);
-      // A window the launch names is an X11 window, named by its ID. In a
-      // Wayland session GStreamer's GL would open the Wayland display instead
-      // and take that ID for a Wayland surface. A preview with a window of its
-      // own keeps GStreamer's choice.
-      if (args.window || !args.preview_windows.empty()) {
+      if (PreviewOffscreen()) {
+        // The window GStreamer's GL then makes is none, on the display Run gives the sink.
+        g_setenv("GST_GL_WINDOW", "surfaceless", TRUE);
+        g_setenv("GST_GL_API", "gles2", TRUE);
+      } else if (args.window || !args.preview_windows.empty()) {
+        // A window the launch names is an X11 window, named by its ID. In a
+        // Wayland session GStreamer's GL would open the Wayland display instead
+        // and take that ID for a Wayland surface. A preview with a window of its
+        // own keeps GStreamer's choice.
         const auto* window = g_getenv("GST_GL_WINDOW");
         Require(
             !window || !*window || std::string(window) == "x11",
