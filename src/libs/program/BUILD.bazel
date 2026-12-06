@@ -404,11 +404,11 @@ cc_test(
         "$(location //configs:baseline.yaml)",
         "$(location //configs:ds_hockey_app_config.yaml)",
         "$(location //configs:play_tracker_config.yaml)",
-        "$(location //configs:config_infer_yolov8_hockey.yaml)",
+        "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
     ],
     data = [
         "//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml",
-        "//configs:play_tracker_config.yaml", "//configs:config_infer_yolov8_hockey.yaml",
+        "//configs:play_tracker_config.yaml", "//configs:config_infer_yolov8m_hockey_roles.yaml",
     ],
     deps = [":launch_config"],
 )

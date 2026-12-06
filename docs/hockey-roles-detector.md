@@ -27,6 +27,8 @@ Each roles model has four precision variants which pin its own ONNX and the shar
 label SHA-256. FP32/FP16 run directly; BF16/INT8 use the existing preparation
 workflow. Both ONNX models take RGB/255 at 1984×736 and return decoded xyxy,
 confidence, and class index; batch sizes 1 and 2 are validated.
+The distilled S option is native-HStream-only until HockeyMON receives its
+matching detector profile.
 The replacement assets have `hockey_roles_original_refs2x` and their content hashes in
 their filenames. Updated applications download these automatically when the
 selected roles option is selected. Old assets remain available for older versions;

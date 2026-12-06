@@ -276,7 +276,7 @@ hstream_ui:
     - id: distilled-hockey-roles-s
       label: Hockey roles — distilled refs 2x iter 637500 (YOLOv8-s, 1984x736)
       config_prefix: config_infer_yolov8s_hockey_roles
-    - id: basic
+    - id: default
       label: Basic — CrowdHuman epoch 90 (YOLOv8-m, 1984x736)
       config_prefix: config_infer_yolov8_hockey
     - id: distilled-s

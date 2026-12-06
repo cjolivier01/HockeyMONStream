@@ -48,6 +48,11 @@ use three classes and role-aware tracking controls. Revalidate
 tracking and the oversized-player thresholds on any game switched between them
 rather than assuming the tuning carries over.
 
+The distilled hockey-roles S model is currently available through the native
+HStream backend only. HockeyMON does not yet have its matching detector
+profile, so its detector menu omits that option rather than accepting a model
+it cannot run.
+
 Model selection is per game: it is stored as `pipeline.primary-gie.config-file`
 in the game's `config.yaml`, the same key the precision choice uses. A prepared
 INT8 engine is recorded with the model it was built from

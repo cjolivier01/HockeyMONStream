@@ -222,7 +222,6 @@ def detector_catalog(root, baseline):
             "preparation_model": {
                 "config_infer_yolov8_hockey": "yolov8m",
                 "config_infer_yolov8s_hockey": "yolov8s",
-                "config_infer_yolov8s_hockey_roles": "yolov8s",
             }.get(row["config_prefix"]),
         }
         for precision in precisions:
