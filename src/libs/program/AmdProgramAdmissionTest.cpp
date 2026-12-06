@@ -96,9 +96,19 @@ int main(int argc, char** argv) {
             std::string("A recording runner accepted a typed private string, or refused it without its name: ") +
                 spelled + ": " + status.ToString());
       }
-    Check(
-        !recording("pipeline.ds-playtracker.private-properties.rink-camera-enable=true").ok(),
-        "Recording telemetry admitted rink framing");
+    // Rink framing is admitted by the runner whose play tracker can do it, and by that alone: recording
+    // telemetry does not admit it.
+    const std::string framing = "pipeline.ds-playtracker.private-properties.rink-camera-enable=true";
+    Check(!recording(framing).ok(), "Recording telemetry admitted rink framing");
+    {
+      auto config = hm::config::ResolveProgramConfiguration(
+          baseline, YAML::Node(YAML::NodeType::Map), YAML::Node(YAML::NodeType::Map), native, {video, framing});
+      Check(config.ok(), config.status().ToString());
+      for (const bool records : {false, true}) {
+        const auto admitted = hm::program::ValidateAmdProgramAdmission(*config, records, true);
+        Check(admitted.ok(), "A runner that frames by the rink map refused rink framing: " + admitted.ToString());
+      }
+    }
     Check(
         absl::IsInvalidArgument(check({video, "pipeline.player-analytics.pose.enable=maybe"})),
         "Malformed flag accepted");

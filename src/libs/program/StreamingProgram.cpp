@@ -250,8 +250,11 @@ ProgramElements AddProgramElements(
       "plugin-private-config",
       stitch_properties.str().c_str(),
       nullptr);
+  // With rink framing the play tracker also reads the game's reviewed rink
+  // map from the game's directory, which it is given here.
   const auto camera_properties =
-      CameraAngles(launch.tracker_edge_angles.first, launch.tracker_edge_angles.second).substr(1);
+      CameraAngles(launch.tracker_edge_angles.first, launch.tracker_edge_angles.second).substr(1) +
+      (r.rink_framing ? Take(RinkFramingProperties(*r.rink_framing, launch.game.string())) : std::string());
   g_object_set(
       camera,
       "plugin-type",

@@ -610,6 +610,83 @@ def stitched_case(cli, game, start, directory, case):
                           published=stitched.exists())), flush=True)
 
 
+def rink_framing_case(cli, game, start, directory, case):
+    """Rink-aware framing runs on the game's reviewed rink map and records what it does.
+
+    The game needs a rink map saved for its calibration. The run records its telemetry, where the play tracker
+    keeps the camera it framed with beside the one its native policy chose.
+    """
+    path = directory / (case + ".mp4")
+    recordings = directory / (case + "-recordings")
+    name = "lifecycle-framing"
+    settings = "pipeline.ds-playtracker.private-properties."
+    args = [
+        cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE", "--start-time=" + start,
+        "-t=0.251", "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
+        "--options=video_out.output_video_path=" + str(path),
+        "--options=" + settings + "telemetry-db-dir=" + str(recordings),
+        "--options=" + settings + "telemetry-game-id=" + name,
+    ]
+    game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+    # Framing switched on with every adjustment off is refused, as the NVIDIA application refuses it, and
+    # neither the archive nor the recordings directory is made. Both launches name all three adjustments, so
+    # neither depends on what the game has saved for them.
+    code, log, _ = run_until(
+        args + ["--options=" + settings + "rink-camera-enable=1," + settings + "rink-camera-anticipate=0,"
+                + settings + "rink-camera-frame-goals=0," + settings + "rink-camera-adaptive-zoom=0"],
+        lambda line: False)
+    assert code == 1 and "Select a rink-framing adjustment or turn off rink-aware framing" in "".join(log), (
+        case, code, "".join(log)[-2000:])
+    assert not path.exists() and not recordings.exists(), (case, "a refused run made its archive or recordings")
+    # The refusal comes before the run opens an archive, which it would announce.
+    assert not any(line.startswith("HSTREAM_OUTPUT type=archive") for line in log), (case, "an archive was opened")
+    # All three adjustments. The play tracker prepares the map when it starts, and says that the run's frames
+    # are of the map's calibration when the first one arrives.
+    code, log, _ = run_until(
+        args + ["--options=" + settings + "rink-camera-enable=1," + settings + "rink-camera-anticipate=1,"
+                + settings + "rink-camera-frame-goals=1," + settings + "rink-camera-adaptive-zoom=1"],
+        lambda line: False)
+    assert code == 0 and path.exists(), (case, code, "".join(log)[-2000:])
+    assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+    said = [line.split()[1] for line in log if line.startswith("HSTREAM_RINK_CAMERA ")]
+    assert said == ["status=prepared", "status=ready"], (case, said)
+    database = recordings / (name + "_telemetry-1.db")
+    (_, complete, outcome, sample_count), samples, _, program, configurations = telemetry_run(database)
+    connection = sqlite3.connect("file:%s?mode=ro" % database, uri=True)
+    try:
+        roles = dict(connection.execute("SELECT role, count(*) FROM cameras GROUP BY role").fetchall())
+        chosen = [row[0] for row in connection.execute(
+            "SELECT value FROM config_events WHERE kind = 'rink-camera' AND key = 'settings'")]
+        # The samples that have both cameras, and the largest distance between the two: the differences in
+        # left, top, width and height, summed.
+        paired, apart = connection.execute(
+            "SELECT count(*), max(abs(a.left - b.left) + abs(a.top - b.top) + abs(a.width - b.width)"
+            " + abs(a.height - b.height))"
+            " FROM cameras a JOIN cameras b ON a.run_id = b.run_id AND a.sample_id = b.sample_id"
+            " WHERE a.role = 'program' AND b.role = 'program-native'").fetchone()
+    finally:
+        connection.close()
+    times = [int(next(word[8:] for word in line.split() if word.startswith("time-ns=")))
+             for line in log if line.startswith("HSTREAM_AMD_FRAME ")]
+    frames = len(times)
+    assert complete == 1 and outcome == "end-of-stream" and sample_count == frames > 0, (
+        case, complete, outcome, sample_count, frames)
+    # One sample for each pair the run completed, at that pair's time from the first.
+    assert samples == [moment - times[0] for moment in times], (case, samples, times)
+    # The camera the run framed with is recorded as `program`, and the native policy's beside it: every sample
+    # that has one has the other. The settings the play tracker framed with are recorded once.
+    assert program > 0 and roles.get("program-native") == program == paired, (case, roles, paired)
+    assert chosen == ["anticipate=1;frame-goals=1;adaptive-zoom=1"], (case, chosen)
+    # The stored configuration names the directory the play tracker read the map from: this game's.
+    import yaml  # Only the hardware suite reads a recording.
+    assert len(configurations) == 1, (case, len(configurations))
+    private = yaml.safe_load(configurations[0])["resolved"]["pipeline"]["ds-playtracker"]["private-properties"]
+    assert Path(private["rink-camera-game-directory"]).resolve() == (game_root / game).resolve(), (case, private)
+    verify_clip(path, frames)
+    print(json.dumps(dict(case=case, exit=code, frames=frames, cameras=roles, apart=apart, settings=chosen[0])),
+          flush=True)
+
+
 def rink_map_panel(width, height, length, across):
     """Where the compact rink map is drawn at the upper right of a picture, as `RinkMiniMap` places it.
 
@@ -1010,7 +1087,7 @@ if __name__ == "__main__":
             requested = ["limit_one", "clip_boundary", "clip_settings_overlay", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort",
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
                          "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort",
-                         "stitched", "stitched_only", "stitched_abort", "rink_map"]
+                         "stitched", "stitched_only", "stitched_abort", "rink_map", "rink_framing"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
@@ -1022,6 +1099,8 @@ if __name__ == "__main__":
                 telemetry_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("stitched"):
                 stitched_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case == "rink_framing":
+                rink_framing_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "rink_map":
                 rink_map_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             else:

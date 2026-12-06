@@ -23,20 +23,25 @@ struct ProgramRunRecord {
   // The structural file, the play tracker's file and the detector's file, as
   // the launch found them.
   std::filesystem::path application_file, camera_file, inference_file;
+  // The game directory a run that frames by the rink map gives the play
+  // tracker. Empty: the run does not frame, and the play tracker has none.
+  std::filesystem::path rink_camera_directory;
 };
 
 // The `hstream-run-configuration-v1` archive a telemetry recording stores with
 // its run: what the launch resolved to, the layers it resolved from, the saved
 // game as loaded, and the launch itself.
 //
-// `resolved` is the launch's configuration with three things as the run uses
+// `resolved` is the launch's configuration with four things as the run uses
 // them. `pipeline.hmstitcher.left-frame-offset-ns` and `right-frame-offset-ns`
 // are each camera's saved start in nanoseconds: the NVIDIA application derives
 // the same two values and compares them when it looks for a recording of the
 // game. The play tracker's private `telemetry-db-dir` is the directory in
 // effect and `telemetry-game-id` the name, where the run has one, under those
-// two spellings alone. The layers are the launcher's, after it has normalised
-// aliases.
+// two spellings alone. Its private `rink-camera-game-directory` is the
+// directory the run gives the play tracker, and is absent where the run gives
+// none: a configured one is not what the run used. The layers are the
+// launcher's, after it has normalised aliases, and keep what was configured.
 //
 // The first-party reader keeps the structural file's settings under the
 // baseline's, as one layer. It is archived as `defaults`; `launch` is the

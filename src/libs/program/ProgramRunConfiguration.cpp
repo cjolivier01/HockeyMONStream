@@ -22,7 +22,8 @@ YAML::Node ProgramRunConfiguration(
     for (const auto& entry : tracker) {
       auto key = entry.first.as<std::string>();
       std::replace(key.begin(), key.end(), '_', '-');
-      if (key == "telemetry-db-dir" || key == "telemetry-csv-dir" || key == "telemetry-game-id")
+      if (key == "telemetry-db-dir" || key == "telemetry-csv-dir" || key == "telemetry-game-id" ||
+          key == "rink-camera-game-directory")
         configured.push_back(entry.first.as<std::string>());
     }
   for (const auto& key : configured)
@@ -30,6 +31,8 @@ YAML::Node ProgramRunConfiguration(
   tracker["telemetry-db-dir"] = record.telemetry_directory.string();
   if (!record.telemetry_game_id.empty())
     tracker["telemetry-game-id"] = record.telemetry_game_id;
+  if (!record.rink_camera_directory.empty())
+    tracker["rink-camera-game-directory"] = record.rink_camera_directory.string();
   static constexpr const char* kLayers[] = {"defaults", "user", "game", "launch"};
   YAML::Node layers(YAML::NodeType::Map);
   for (size_t index = 0; index < configuration.layers.size() && index < std::size(kLayers); ++index)

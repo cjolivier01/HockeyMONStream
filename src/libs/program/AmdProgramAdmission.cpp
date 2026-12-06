@@ -33,7 +33,10 @@ YAML::Node Choice(
   return selected;
 }
 } // namespace
-absl::Status ValidateAmdProgramAdmission(const config::ProgramConfiguration& config, bool records_telemetry) {
+absl::Status ValidateAmdProgramAdmission(
+    const config::ProgramConfiguration& config,
+    bool records_telemetry,
+    bool frames_by_rink_map) {
   try {
     const auto stitching = Choice(config, {"stitching.enabled", "pipeline.hmstitcher.enable"});
     if (stitching.IsNull() || !Flag(stitching))
@@ -136,7 +139,8 @@ absl::Status ValidateAmdProgramAdmission(const config::ProgramConfiguration& con
          {"plot_boundaries", "plot_all_detections", "plot_trajectories", "plot_speed", "plot_ice_mask"})
       reject({std::string("plot.") + flag}, "diagnostic overlays");
     reject({"pipeline.osd.enable"}, "DeepStream OSD");
-    reject({"pipeline.ds-playtracker.private-properties.rink-camera-enable"}, "rink framing");
+    if (!frames_by_rink_map)
+      reject({"pipeline.ds-playtracker.private-properties.rink-camera-enable"}, "rink framing");
     // The telemetry directory, under either of its names and spelled with
     // dashes or underscores, in each place a play tracker setting can sit.
     for (const std::string bag : {"", "properties.", "private-properties."}) {
