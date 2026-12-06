@@ -15,12 +15,14 @@ DEFAULT_FIELDS = {
 }
 
 
-def combine_profiles(label, alternatives):
+def combine_profiles(label, alternatives, *, gres=None):
     """Publish one choice while retaining each qualified Slurm/runtime binding."""
     import copy
 
     profile = copy.deepcopy(alternatives[0])
     profile["label"] = label
+    if gres is not None:
+        profile["resources"]["gres"] = gres
     profile["resources"]["nodes"] = sorted(
         node for item in alternatives for node in item["resources"]["nodes"]
     )

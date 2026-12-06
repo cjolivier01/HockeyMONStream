@@ -252,6 +252,10 @@ def validate_profile(profile):
                 "Execution pool needs common capabilities and at most 256 computers")
         expected = copy.deepcopy(first)
         expected["label"] = profile.get("label")
+        request = profile.get("resources", {}).get("gres")
+        require(isinstance(request, str) and len(request) <= 256
+                and SLURM_VALUE.fullmatch(request), "Invalid execution pool GPU request")
+        expected["resources"]["gres"] = request
         expected["resources"]["nodes"] = sorted(nodes)
         expected["qualified_nodes"] = evidence
         expected["capabilities"] = [kind for kind in first["capabilities"] if kind in capabilities]

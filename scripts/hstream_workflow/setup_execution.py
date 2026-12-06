@@ -1036,7 +1036,9 @@ def activate_stopped(root):
             ]
             if len(keys) > 1:
                 alternatives = [configuration["profiles"].pop(candidate) for candidate in keys]
-                configuration["profiles"][key] = combine_profiles(source["label"], alternatives)
+                configuration["profiles"][key] = combine_profiles(
+                    source["label"], alternatives, gres=source["gres"]
+                )
         target_revision = digest(configuration)
         previous = current_revision(root)
         own_activation = root / "setup-active.json"

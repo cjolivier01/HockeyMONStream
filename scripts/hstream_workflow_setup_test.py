@@ -2139,12 +2139,14 @@ int main(int argc, char** argv) {
         )
 
     def test_activation_publishes_one_choice_for_qualified_gpu_groups(self):
+        self.draft["profiles"]["gpu"]["gres"] = "gpu:rtx:1"
         saved = self.save()
         config = self.compile()
         original = config["profiles"].pop("gpu")
         for node in original["resources"]["nodes"]:
             group = copy.deepcopy(original)
             group["resources"]["nodes"] = [node]
+            group["resources"]["gres"] = "gpu:" + ("rtx5090" if node == "mini" else "rtx4090") + ":1"
             group["qualified_nodes"] = {node: original["qualified_nodes"][node]}
             config["profiles"]["gpu-" + digest([node])[:12]] = group
         with patch.object(execution, "compile_configuration", return_value=config):
@@ -2159,6 +2161,8 @@ int main(int argc, char** argv) {
         self.assertEqual(set(installed["profiles"]), {"metadata", "gpu"})
         self.assertEqual(installed["profiles"]["gpu"]["resources"]["nodes"], ["meshy", "mini"])
         self.assertEqual(len(installed["profiles"]["gpu"]["alternatives"]), 2)
+        recovered = setup.import_configuration(self.registry, self.draft["server"])
+        self.assertEqual(recovered["draft"]["profiles"]["gpu"]["gres"], self.draft["profiles"]["gpu"]["gres"])
         self.assertEqual(read_json(self.registry / "web-profiles.json")["profiles"]["gpu"],
                          installed["profiles"]["gpu"])
 
