@@ -38,7 +38,8 @@ absl::Status ValidateAmdProgramAdmission(
     const config::ProgramConfiguration& config,
     bool records_telemetry,
     bool frames_by_rink_map,
-    bool draws_diagnostics) {
+    bool draws_diagnostics,
+    bool detects_at_intervals) {
   try {
     const auto stitching = Choice(config, {"stitching.enabled", "pipeline.hmstitcher.enable"});
     if (stitching.IsNull() || !Flag(stitching))
@@ -174,9 +175,13 @@ absl::Status ValidateAmdProgramAdmission(
               path);
       }
     }
-    const auto interval = get_node(config.values, "pipeline.primary-gie.interval");
-    if (interval && interval->as<int>() != 0)
-      return absl::UnimplementedError("AMD Program currently requires pipeline.primary-gie.interval=0");
+    if (const auto interval = get_node(config.values, "pipeline.primary-gie.interval")) {
+      const int skipped = interval->as<int>();
+      if (skipped < 0)
+        return absl::InvalidArgumentError("pipeline.primary-gie.interval must not be negative");
+      if (skipped != 0 && !detects_at_intervals)
+        return absl::UnimplementedError("AMD Program currently requires pipeline.primary-gie.interval=0");
+    }
     return absl::OkStatus();
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError(std::string("Invalid AMD feature selection: ") + error.what());

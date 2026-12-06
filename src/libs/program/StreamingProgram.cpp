@@ -228,11 +228,18 @@ ProgramElements AddProgramElements(
   // The stitcher, the play tracker and the cropper have the names the desktop
   // addresses in its runtime property commands.
   auto* stitch = Add(graph, gst_element_factory_make("hmstitcher", "hmstitcher0"), "hmstitcher");
+  // The launch's `pipeline.primary-gie.interval`, where a configuration has
+  // one, replaces the inference file's own, as the NVIDIA application's does.
+  // The detector then passes that many frames by after each one it reads, and
+  // the tracker carries its tracks over them.
+  YAML::Node inference = YAML::Clone(launch.inference);
+  if (const auto interval = cfg["pipeline"]["primary-gie"]["interval"]; interval.IsDefined())
+    inference["property"]["interval"] = interval.as<int>();
   auto* infer =
       Add(graph,
           Take(CreatePanoramaInfer(
               launch.inference_file,
-              launch.inference,
+              inference,
               amd.gpu_id,
               amd.maximum_inference_io_bytes,
               amd.model_cache,

@@ -17,10 +17,14 @@ namespace hm::program {
 // are the shared elements admits a switch that is on. It builds the cropper's
 // private settings itself, so it refuses the typed `plugin-private-config`
 // the NVIDIA application lets replace them. A runner without those elements
-// refuses a switch that is on.
+// refuses a switch that is on. A runner whose detector can pass frames by
+// admits `pipeline.primary-gie.interval`, the number of frames it passes by
+// after each one it reads. A runner whose detector reads every frame refuses
+// an interval other than zero.
 absl::Status ValidateAmdProgramAdmission(
     const config::ProgramConfiguration& config,
     bool records_telemetry = false,
     bool frames_by_rink_map = false,
-    bool draws_diagnostics = false);
+    bool draws_diagnostics = false,
+    bool detects_at_intervals = false);
 } // namespace hm::program

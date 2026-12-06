@@ -1431,6 +1431,50 @@ def seek_camera_case(cli, game, start, directory, case):
                           others=len([line for line in said if " skipped=" in line]) - 2)), flush=True)
 
 
+def detector_interval_case(cli, game, start, directory, case):
+    """A detector with an interval of one reads every other pair, and the tracker carries its tracks over the rest.
+
+    The run records its telemetry, which holds for each sample how many detections the detector gave and how
+    many tracks the tracker had.
+    """
+    path = directory / (case + ".mp4")
+    recordings = directory / (case + "-recordings")
+    name = "lifecycle-interval"
+    settings = "pipeline.ds-playtracker.private-properties."
+    code, log, _ = run_until(
+        [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE", "--start-time=" + start,
+         "-t=0.251", "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
+         "--options=video_out.output_video_path=" + str(path), "--options=pipeline.primary-gie.interval=1",
+         "--options=" + settings + "telemetry-db-dir=" + str(recordings),
+         "--options=" + settings + "telemetry-game-id=" + name],
+        lambda line: False)
+    assert code == 0 and path.exists(), (case, code, "".join(log)[-2000:])
+    game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+    assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+    database = recordings / (name + "_telemetry-1.db")
+    (_, complete, outcome, frames), _, _, _, _ = telemetry_run(database)
+    assert (complete, outcome) == (1, "end-of-stream") and frames >= 8, (case, complete, outcome, frames)
+    connection = sqlite3.connect("file:%s?mode=ro" % database, uri=True)
+    try:
+        counted = connection.execute(
+            "SELECT sample_id, detection_count, track_count FROM frames ORDER BY sample_id").fetchall()
+    finally:
+        connection.close()
+    assert [sample for sample, _, _ in counted] == list(range(1, frames + 1)), (case, counted)
+    # The first pair is read, the second passed by, and so on in turn. A pair the detector read has detections,
+    # and one it passed by has none.
+    read = [detections for sample, detections, _ in counted if sample % 2 == 1]
+    passed_by = [detections for sample, detections, _ in counted if sample % 2 == 0]
+    assert min(read) > 0 and max(passed_by) == 0, (case, counted)
+    # The tracker has its tracks from the second pair it was given detections for, and keeps them over each
+    # pair after that, read or passed by.
+    kept = [tracks for sample, _, tracks in counted if sample >= 4]
+    assert kept and min(kept) > 0, (case, counted)
+    verify_clip(path, frames)
+    print(json.dumps(dict(case=case, exit=code, frames=frames, read=len(read), passed=len(passed_by),
+                          tracks=[min(kept), max(kept)])), flush=True)
+
+
 def rink_map_panel(width, height, length, across):
     """Where the compact rink map is drawn at the upper right of a picture, as `RinkMiniMap` places it.
 
@@ -2436,7 +2480,7 @@ if __name__ == "__main__":
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
                          "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort",
                          "stitched", "stitched_only", "stitched_abort", "rink_map", "rink_framing",
-                         "player_drawing", "runtime_controls", "seek_camera"]
+                         "player_drawing", "runtime_controls", "seek_camera", "detector_interval"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
@@ -2457,6 +2501,8 @@ if __name__ == "__main__":
                 runtime_controls_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "seek_camera":
                 seek_camera_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case == "detector_interval":
+                detector_interval_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "seek_discard":
                 seek_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("preview_"):

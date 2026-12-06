@@ -109,6 +109,28 @@ int main(int argc, char** argv) {
         Check(admitted.ok(), "A runner that frames by the rink map refused rink framing: " + admitted.ToString());
       }
     }
+    // The detector's interval is admitted by the runner whose detector can pass frames by, and by that alone.
+    // Zero is every frame, which either runner reads. A negative interval is refused by both.
+    {
+      const auto interval = [&](const char* value, bool detects) {
+        auto config = hm::config::ResolveProgramConfiguration(
+            baseline,
+            YAML::Node(YAML::NodeType::Map),
+            YAML::Node(YAML::NodeType::Map),
+            native,
+            {video, std::string("pipeline.primary-gie.interval=") + value});
+        Check(config.ok(), config.status().ToString());
+        return hm::program::ValidateAmdProgramAdmission(*config, true, true, true, detects);
+      };
+      Check(interval("0", false).ok() && interval("0", true).ok(), "An interval of zero was refused");
+      Check(interval("1", true).ok() && interval("3", true).ok(), "A runner that passes frames by refused an interval");
+      Check(
+          absl::IsUnimplemented(interval("1", false)),
+          "A runner that records, frames and draws, and reads every frame, admitted an interval");
+      for (const bool detects : {false, true})
+        Check(absl::IsInvalidArgument(interval("-1", detects)), "A negative interval was admitted");
+      Check(absl::IsInvalidArgument(interval("often", true)), "An interval that is no number was admitted");
+    }
     // The drawing switches are admitted by the runner whose cropper and play tracker take them, and by that
     // alone: recording telemetry and framing by the rink map do not admit them.
     const auto admit =

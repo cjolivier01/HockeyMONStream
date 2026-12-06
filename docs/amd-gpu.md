@@ -2729,6 +2729,14 @@ cropper no `show`. A preview shows it through the Play layer, whether `draw`
 is on or not. The default AMD runner refuses a launch that resolves any of
 the three switches on.
 
+The detector of this runner can pass frames by. `pipeline.primary-gie.interval`
+is the number of frames it passes by after each one it reads. Where a
+configuration has the key, it replaces the inference file's own `interval`,
+as the NVIDIA application's replaces it. On a frame the detector passed by,
+the tracker carries its tracks on from the frame before, and the play tracker
+and the cropper go on as on any frame. Tiled inference requires an interval of
+zero. The default AMD runner reads every frame and refuses another interval.
+
 Five other canonical switches ask for drawing that no native code makes:
 `plot.plot_boundaries`, `plot.plot_all_detections`, `plot.plot_trajectories`,
 `plot.plot_speed` and `plot.plot_ice_mask`. Both AMD runners refuse one that
