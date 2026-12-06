@@ -30,11 +30,11 @@ cc_test(
 cc_library(
   name = "scoreboard_proposal",
   srcs = ["ScoreboardProposal.cpp"],
-  hdrs = ["ScoreboardProposal.h"],
+  hdrs = ["ScoreboardCornerOrder.h", "ScoreboardProposal.h"],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
   deps = [
-    "//src/libs/onnx:session", "//src/libs/assets:asset_manager",
+    "//src/libs/onnx:session", "//src/libs/assets:asset_manager", "//src/libs/detection:tile_inference",
     "@opencv_linux//:opencv", "@com_google_absl//absl/status:statusor",
   ] + select({
     "//:use_hip": [],

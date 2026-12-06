@@ -50,8 +50,10 @@ absl::StatusOr<std::optional<ScoreboardProposal>> SuggestScoreboard(
     const cv::Mat&,
     cv::Size,
     const std::function<bool()>&,
-    bool) {
-  ++proposal_calls;
+    bool,
+    ScoreboardSearch search) {
+  if (search == ScoreboardSearch::kPanoramaAndHalves)
+    ++proposal_calls;
   if (reject_proposal) {
     // Convex tilted corners can share extrema in the selector's ordering.
     return ScoreboardProposal{{{{25, 10}, {50, 5}, {75, 10}, {50, 30}}}, 0.99};

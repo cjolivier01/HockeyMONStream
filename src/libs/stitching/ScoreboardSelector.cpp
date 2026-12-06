@@ -3,6 +3,7 @@
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/ScoreboardCornerOrder.h"
 #include "hstream/src/libs/stitching/ScoreboardProposal.h"
 
 #include <algorithm>
@@ -620,31 +621,7 @@ absl::StatusOr<ScoreboardSelector::Polygon> ScoreboardSelector::ValidateAndOrder
       return absl::OutOfRangeError("Scoreboard point lies outside the stitched image");
     }
   }
-  Polygon ordered;
-  ordered[0] = *std::min_element(
-      polygon.begin(), polygon.end(), [](const auto& a, const auto& b) { return a.x + a.y < b.x + b.y; });
-  ordered[2] = *std::max_element(
-      polygon.begin(), polygon.end(), [](const auto& a, const auto& b) { return a.x + a.y < b.x + b.y; });
-  ordered[1] = *std::max_element(
-      polygon.begin(), polygon.end(), [](const auto& a, const auto& b) { return a.x - a.y < b.x - b.y; });
-  ordered[3] = *std::min_element(
-      polygon.begin(), polygon.end(), [](const auto& a, const auto& b) { return a.x - a.y < b.x - b.y; });
-  std::array<std::pair<int, int>, 4> unique;
-  for (size_t index = 0; index < ordered.size(); ++index)
-    unique[index] = {ordered[index].x, ordered[index].y};
-  std::sort(unique.begin(), unique.end());
-  if (std::adjacent_find(unique.begin(), unique.end()) != unique.end()) {
-    return absl::InvalidArgumentError("Scoreboard points must be distinct");
-  }
-  int64_t twice_area = 0;
-  for (size_t index = 0; index < ordered.size(); ++index) {
-    const auto& a = ordered[index];
-    const auto& b = ordered[(index + 1) % ordered.size()];
-    twice_area += static_cast<int64_t>(a.x) * b.y - static_cast<int64_t>(a.y) * b.x;
-  }
-  if (std::abs(twice_area) < 2)
-    return absl::InvalidArgumentError("Scoreboard polygon has zero area");
-  return ordered;
+  return OrderScoreboardCorners(polygon);
 }
 
 absl::StatusOr<bool> ScoreboardSelector::SameSingleSource(const fs::path& game_dir, const fs::path& reference_dir) {
@@ -945,17 +922,9 @@ absl::Status ScoreboardSelector::Run(
   if (!initial.has_value()) {
     std::clog << "Finding scoreboard corners for operator review\n";
     try {
-      const int longest = std::max(canvas.width, canvas.height);
-      const int flags = longest > 8192 ? cv::IMREAD_REDUCED_COLOR_8
-          : longest > 4096             ? cv::IMREAD_REDUCED_COLOR_4
-          : longest > 2048             ? cv::IMREAD_REDUCED_COLOR_2
-                                       : cv::IMREAD_COLOR;
-      cv::Mat preview = cv::imdecode(encoded, flags);
-      if (!preview.empty() && (preview.cols > 8192 || preview.rows > 8192)) {
-        const double scale = 8192.0 / std::max(preview.cols, preview.rows);
-        cv::resize(preview, preview, {}, scale, scale, cv::INTER_AREA);
-      }
-      auto suggested = SuggestScoreboard(preview, cv::Size(canvas.width, canvas.height), is_cancelled);
+      const cv::Mat preview = DecodeScoreboardPreview(encoded, {canvas.width, canvas.height});
+      auto suggested = SuggestScoreboard(
+          preview, cv::Size(canvas.width, canvas.height), is_cancelled, false, ScoreboardSearch::kPanoramaAndHalves);
       if (!suggested.ok()) {
         if (absl::IsCancelled(suggested.status()))
           return suggested.status();

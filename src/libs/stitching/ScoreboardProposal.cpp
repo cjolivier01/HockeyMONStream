@@ -3,6 +3,7 @@
 #if !defined(HSTREAM_SCOREBOARD_CPU_ONLY)
 #include <cuda_runtime_api.h>
 #endif
+#include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,8 @@
 #include <iostream>
 #include <numeric>
 #include "hstream/src/libs/assets/AssetManager.h"
+#include "hstream/src/libs/detection/TileInference.h"
+#include "hstream/src/libs/stitching/ScoreboardCornerOrder.h"
 
 namespace hm::stitching {
 namespace {
@@ -24,11 +27,26 @@ bool valid_size(cv::Size size) {
 }
 } // namespace
 
+cv::Mat DecodeScoreboardPreview(const cv::Mat& encoded, cv::Size original) {
+  const int longest = std::max(original.width, original.height);
+  const int flags = longest > 8192 ? cv::IMREAD_REDUCED_COLOR_8
+      : longest > 4096             ? cv::IMREAD_REDUCED_COLOR_4
+      : longest > 2048             ? cv::IMREAD_REDUCED_COLOR_2
+                                   : cv::IMREAD_COLOR;
+  cv::Mat preview = cv::imdecode(encoded, flags);
+  if (!preview.empty() && (preview.cols > 8192 || preview.rows > 8192)) {
+    const double scale = 8192.0 / std::max(preview.cols, preview.rows);
+    cv::resize(preview, preview, {}, scale, scale, cv::INTER_AREA);
+  }
+  return preview;
+}
+
 absl::StatusOr<std::optional<ScoreboardProposal>> SuggestScoreboard(
     const cv::Mat& bgr,
     cv::Size original,
     const std::function<bool()>& cancelled,
-    bool preview_only) {
+    bool preview_only,
+    ScoreboardSearch search) {
   if (cancelled && cancelled())
     return absl::CancelledError("Scoreboard detection stopped");
   std::filesystem::path path;
@@ -71,19 +89,17 @@ absl::StatusOr<std::optional<ScoreboardProposal>> SuggestScoreboard(
       bgr,
       original,
       has_cuda ? hm::onnx::ExecutionProvider::kCuda : hm::onnx::ExecutionProvider::kCpu,
-      cancelled);
+      cancelled,
+      search);
 }
 
-absl::StatusOr<std::optional<ScoreboardProposal>> InferScoreboard(
-    const std::string& path,
+namespace {
+absl::StatusOr<std::vector<ScoreboardViewProposal>> infer_view(
+    hm::onnx::Session& session,
     const cv::Mat& bgr,
     cv::Size original,
-    hm::onnx::ExecutionProvider provider,
+    cv::Range columns,
     const std::function<bool()>& cancelled) {
-  if (bgr.empty() || bgr.type() != CV_8UC3 || !valid_size(original) || bgr.cols > 8192 || bgr.rows > 8192)
-    return absl::InvalidArgumentError("Scoreboard inference requires a bounded BGR still and valid source dimensions");
-  if (cancelled && cancelled())
-    return absl::CancelledError("Scoreboard detection stopped");
   const double scale = std::min({double(kWidth) / bgr.cols, double(kHeight) / bgr.rows, 1.0});
   cv::Mat resized;
   cv::resize(
@@ -100,6 +116,67 @@ absl::StatusOr<std::optional<ScoreboardProposal>> InferScoreboard(
       for (int channel = 0; channel < 3; ++channel)
         input[channel * kWidth * kHeight + y * kWidth + x] =
             (resized.at<cv::Vec3b>(y, x)[2 - channel] - mean[channel]) / deviation[channel];
+  auto output = session.RunFloat("images", {1, 3, kHeight, kWidth}, input.data(), input.size(), cancelled);
+  if (!output.ok())
+    return output.status();
+  if (output->size() != 2)
+    return absl::DataLossError("Unexpected scoreboard output count");
+  auto classes = output->at(0).float_data(), masks = output->at(1).float_data();
+  auto nc = output->at(0).element_count(), nm = output->at(1).element_count();
+  if (!classes.ok() || !masks.ok() || !nc.ok() || !nm.ok())
+    return absl::DataLossError("Invalid scoreboard output tensors");
+  return ScoreboardViewProposals(*classes, *nc, *masks, *nm, resized.size(), original, columns);
+}
+
+// A prediction can pull back from the cut by more than a mask cell. Require
+// another view to see the same board extending beyond that exact crop.
+bool cropped_board(const ScoreboardViewProposal& candidate, const ScoreboardViewProposal& other) {
+  if (candidate.columns == other.columns)
+    return false;
+  const auto& corners = other.polygon.corners;
+  if (std::none_of(corners.begin(), corners.end(), [&](cv::Point p) {
+        return p.x < candidate.columns.start || p.x >= candidate.columns.end;
+      }))
+    return false;
+  const cv::Mat polygon(candidate.polygon.corners), witness(corners);
+  const double area = cv::contourArea(polygon);
+  constexpr double kRetainedFraction = 0.8;
+  if (area >= kRetainedFraction * cv::contourArea(witness))
+    return false;
+  std::vector<cv::Point2f> intersection;
+  return cv::intersectConvexConvex(polygon, witness, intersection) >= kRetainedFraction * area;
+}
+} // namespace
+
+std::optional<ScoreboardViewProposal> ChooseScoreboardProposal(std::vector<ScoreboardViewProposal> candidates) {
+  candidates.erase(
+      std::remove_if(
+          candidates.begin(),
+          candidates.end(),
+          [](const auto& candidate) { return !OrderScoreboardCorners(candidate.polygon.corners).ok(); }),
+      candidates.end());
+  std::optional<ScoreboardViewProposal> best;
+  for (const auto& candidate : candidates) {
+    if (best && candidate.polygon.score <= best->polygon.score)
+      continue;
+    if (std::none_of(
+            candidates.begin(), candidates.end(), [&](const auto& other) { return cropped_board(candidate, other); }))
+      best = candidate;
+  }
+  return best;
+}
+
+absl::StatusOr<std::optional<ScoreboardProposal>> InferScoreboard(
+    const std::string& path,
+    const cv::Mat& bgr,
+    cv::Size original,
+    hm::onnx::ExecutionProvider provider,
+    const std::function<bool()>& cancelled,
+    ScoreboardSearch search) {
+  if (bgr.empty() || bgr.type() != CV_8UC3 || !valid_size(original) || bgr.cols > 8192 || bgr.rows > 8192)
+    return absl::InvalidArgumentError("Scoreboard inference requires a bounded BGR still and valid source dimensions");
+  if (cancelled && cancelled())
+    return absl::CancelledError("Scoreboard detection stopped");
   auto session = hm::onnx::Session::Create(
       path,
       {{"images", ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, {1, 3, kHeight, kWidth}}},
@@ -111,27 +188,68 @@ absl::StatusOr<std::optional<ScoreboardProposal>> InferScoreboard(
       {path, [] { std::clog << "Scoreboard GPU memory exhausted; retrying once on CPU\n"; }});
   if (!session.ok())
     return session.status();
-  auto output = (*session)->RunFloat("images", {1, 3, kHeight, kWidth}, input.data(), input.size(), cancelled);
-  if (!output.ok())
-    return output.status();
-  if (output->size() != 2)
-    return absl::DataLossError("Unexpected scoreboard output count");
-  auto classes = output->at(0).float_data(), masks = output->at(1).float_data();
-  auto nc = output->at(0).element_count(), nm = output->at(1).element_count();
-  if (!classes.ok() || !masks.ok() || !nc.ok() || !nm.ok())
-    return absl::DataLossError("Invalid scoreboard output tensors");
-  return ScoreboardPostprocess(*classes, *nc, *masks, *nm, resized.size(), original);
+  std::vector<cv::Range> views{{0, bgr.cols}};
+  if (search == ScoreboardSearch::kPanoramaAndHalves && original.width >= 4 && original.height >= 2) {
+    const auto tiles = hm::detection::MakeDetectionTiles(original.width, original.height, 0.2);
+    if (!tiles.ok())
+      return tiles.status();
+    const double scale = double(bgr.cols) / original.width;
+    // The detector's even alignment is for video surfaces. A still includes
+    // every outer pixel, including an odd final column and row.
+    const int left_end = std::lround((*tiles)[0].width * scale);
+    const int right_start = std::lround((*tiles)[1].left * scale);
+    if (left_end > 0 && left_end < bgr.cols)
+      views.emplace_back(0, left_end);
+    if (right_start > 0 && right_start < bgr.cols)
+      views.emplace_back(right_start, bgr.cols);
+  }
+  std::vector<ScoreboardViewProposal> candidates;
+  for (const auto& view : views) {
+    if (cancelled && cancelled())
+      return absl::CancelledError("Scoreboard detection stopped");
+    const double scale = double(original.width) / bgr.cols;
+    const cv::Range columns(std::lround(view.start * scale), std::lround(view.end * scale));
+    if (columns.empty())
+      continue;
+    const auto found = infer_view(**session, bgr.colRange(view), original, columns, cancelled);
+    if (!found.ok())
+      return found.status();
+    candidates.insert(candidates.end(), found->begin(), found->end());
+  }
+  if (cancelled && cancelled())
+    return absl::CancelledError("Scoreboard detection stopped");
+  if (search == ScoreboardSearch::kPanorama) {
+    // The framing detector keeps the original single-view ranking and tie order.
+    std::optional<ScoreboardProposal> best;
+    for (const auto& candidate : candidates) {
+      if (!best || candidate.polygon.score >= best->score)
+        best = candidate.polygon;
+    }
+    return best;
+  }
+  auto best = ChooseScoreboardProposal(std::move(candidates));
+  if (best) {
+    const char* view = best->columns.start > 0 ? "right half"
+        : best->columns.end < original.width   ? "left half"
+                                               : "panorama";
+    std::clog << "Scoreboard corner proposal from " << view << ", confidence " << best->polygon.score << '\n';
+    return best->polygon;
+  }
+  std::clog << "No complete scoreboard corner proposal found\n";
+  return std::nullopt;
 }
 
-absl::StatusOr<std::optional<ScoreboardProposal>> ScoreboardPostprocess(
+absl::StatusOr<std::vector<ScoreboardViewProposal>> ScoreboardViewProposals(
     const float* classes,
     size_t nc,
     const float* masks,
     size_t nm,
     cv::Size resized,
-    cv::Size original) {
+    cv::Size original,
+    cv::Range columns) {
   if (!classes || !masks || nc != kQueries * 2 || nm != kQueries * kMaskHeight * kMaskWidth || !valid_size(original) ||
-      resized.width <= 0 || resized.width > kWidth || resized.height <= 0 || resized.height > kHeight)
+      columns.start < 0 || columns.end > original.width || columns.start >= columns.end || resized.width <= 0 ||
+      resized.width > kWidth || resized.height <= 0 || resized.height > kHeight)
     return absl::InvalidArgumentError("Scoreboard output does not match the exported model contract");
   if (!std::all_of(classes, classes + nc, [](float x) { return std::isfinite(x); }) ||
       !std::all_of(masks, masks + nm, [](float x) { return std::isfinite(x); }))
@@ -142,35 +260,52 @@ absl::StatusOr<std::optional<ScoreboardProposal>> ScoreboardPostprocess(
   for (int q = 0; q < kQueries; ++q)
     scores[q] = 1.0 / (1.0 + std::exp(double(classes[q * 2 + 1]) - classes[q * 2]));
   std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return scores[a] > scores[b]; });
-  double best = 0.5;
-  std::optional<ScoreboardProposal> result;
+  constexpr double kMinimumConfidence = 0.5;
+  std::vector<ScoreboardViewProposal> result;
   for (int rank = 0; rank < 10; ++rank) {
     const int q = order[rank];
-    if (scores[q] < best)
+    if (scores[q] < kMinimumConfidence)
       continue;
     const cv::Mat raw(kMaskHeight, kMaskWidth, CV_32F, const_cast<float*>(masks + q * kMaskHeight * kMaskWidth));
     cv::Mat enlarged;
     cv::resize(raw, enlarged, {kWidth, kHeight}, 0, 0, cv::INTER_LINEAR);
     const cv::Mat cropped = enlarged(cv::Rect({0, 0}, resized));
     cv::Mat mask = cropped > 0;
-    const int area = cv::countNonZero(mask);
-    if (!area)
+    std::vector<std::vector<cv::Point>> contours;
+    cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    // Remove only the foreground components clipped by a cut. A query can
+    // also contain a separate intact board, which keeps its own mask score.
+    constexpr int kMaskCellWidth = kWidth / kMaskWidth;
+    if (columns.size() < original.width) {
+      contours.erase(
+          std::remove_if(
+              contours.begin(),
+              contours.end(),
+              [&](const auto& contour) {
+                const auto bounds = cv::boundingRect(contour);
+                if ((columns.start > 0 && bounds.x < kMaskCellWidth) ||
+                    (columns.end < original.width && bounds.br().x > resized.width - kMaskCellWidth)) {
+                  cv::floodFill(mask, contour.front(), 0, nullptr, {}, {}, 8);
+                  return true;
+                }
+                return false;
+              }),
+          contours.end());
+    }
+    if (contours.empty())
       continue;
+    auto largest = std::max_element(contours.begin(), contours.end(), [](const auto& a, const auto& b) {
+      return cv::contourArea(a) < cv::contourArea(b);
+    });
+    const int area = cv::countNonZero(mask);
     double confidence = 0;
     for (int y = 0; y < cropped.rows; ++y)
       for (int x = 0; x < cropped.cols; ++x)
         if (mask.at<unsigned char>(y, x))
           confidence += 1.0 / (1.0 + std::exp(-cropped.at<float>(y, x)));
     confidence *= scores[q] / area;
-    if (confidence < best)
+    if (confidence < kMinimumConfidence)
       continue;
-    std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-    if (contours.empty())
-      continue;
-    auto largest = std::max_element(contours.begin(), contours.end(), [](const auto& a, const auto& b) {
-      return cv::contourArea(a) < cv::contourArea(b);
-    });
     std::vector<cv::Point> hull, approximate;
     cv::convexHull(*largest, hull);
     if (cv::contourArea(hull) <= 0)
@@ -202,12 +337,12 @@ absl::StatusOr<std::optional<ScoreboardProposal>> ScoreboardPostprocess(
     proposal.score = confidence;
     for (size_t i = 0; i < 4; ++i)
       proposal.corners[i] = {
-          std::clamp(int(std::round(quad[i].x * original.width / resized.width)), 0, original.width - 1),
+          columns.start +
+              std::clamp(int(std::round(quad[i].x * columns.size() / resized.width)), 0, columns.size() - 1),
           std::clamp(int(std::round(quad[i].y * original.height / resized.height)), 0, original.height - 1)};
     if (!cv::isContourConvex(std::vector<cv::Point>(proposal.corners.begin(), proposal.corners.end())))
       continue;
-    best = confidence;
-    result = proposal;
+    result.push_back({proposal, columns});
   }
   return result;
 }

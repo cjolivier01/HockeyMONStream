@@ -14,13 +14,28 @@ editor without disabling manual selection.
 
 `ScoreboardSelector::Run` owns this one-shot work on the existing selector
 worker before announcing its private URL. It uses the already pinned `s.png`
-snapshot, not live video. A bounded color proxy feeds a fixed 2048x768 RGB
-canvas with ImageNet normalization and normalized zero padding. The model
-returns 100 class/mask queries. Only the ten best classification candidates
-are expanded, one at a time, at canvas resolution. The best mask with combined
-class/mask confidence at least 0.5 is fitted to a convex quadrilateral and
-mapped back to the original panorama. The model may select a different
-display from the operator in arenas with multiple boards; review is required.
+snapshot. One ONNX session processes the bounded color preview three times:
+the full panorama followed by the left and right full-height crops. The crops
+use the player detector’s two-tile geometry with 20% overlap, independently
+of the player detector’s switch. Still-image crops retain the last row and
+column. Panorama framing uses its existing single-view detector.
+
+Each view feeds a fixed 2048×768 RGB tensor with ImageNet normalization and
+zero padding. Of the 100 class/mask queries, at most ten are expanded one at
+a time. A tile discards foreground components within one model mask cell
+(four input pixels) of its interior cut. If the remaining mask has combined
+class/mask confidence of at least 0.5, the detector fits a quadrilateral to
+its largest contour. All corners are mapped through the actual preview crop
+to source panorama coordinates. Only polygons that pass the editor’s corner
+ordering check can compete or serve as evidence of clipping.
+
+A second view can identify a clipped board whose mask pulled back from the cut.
+Its polygon must extend beyond that crop and cover at least 80% of the smaller
+polygon. The smaller polygon is rejected if its area is below 80% of the
+larger one. Separate boards compete on confidence. The highest-confidence
+eligible polygon wins, with the full view first on a tie across views. An empty
+result leaves the editor ready for manual selection. The run log records the
+winning view and confidence or the empty result.
 
 CUDA is selected when both a visible CUDA device and the ONNX CUDA provider
 exist. Otherwise inference uses CPU. `hm::onnx::Session` releases a failing
@@ -88,13 +103,20 @@ serve an already validated proxy and never start this helper. This mode does
 not read saved-calibration completion metadata or substitute a TIFF for the
 current selector's PNG.
 
-Validation on an RTX 4090, `2025-2026/chicago-3`: native model load plus
+Earlier single-view validation on an RTX 4090, `2025-2026/chicago-3`: native model load plus
 inference/postprocessing took 1.5 seconds on CUDA and 4.2 seconds on CPU.
 The Python path, including panorama preparation and loading, took 4.5 seconds.
 These are one-shot setup measurements, not video-throughput claims. Export
 parity against the original raw heads had maximum absolute error 0.00056.
 The proposal, selector protocol, Qt edit-race, and ONNX OOM tests cover the
 runtime contracts without downloading models during ordinary unit tests.
+
+The optional real-model test replays the native selector’s PNG sampling and
+three-view search directly, including when the game already has saved corners:
+
+```sh
+bazel-bin/src/libs/stitching/scoreboard_proposal_test MODEL.onnx GAME/_hockeymon/s.png cuda selector
+```
 
 ## Output scale
 
