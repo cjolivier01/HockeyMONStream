@@ -2251,7 +2251,13 @@ gboolean create_pipeline(
 
   /** Tiler + Demux in Parallel Use-Case */
   if (config->tiled_display_config.enable == NV_DS_TILED_DISPLAY_ENABLE_WITH_PARALLEL_DEMUX) {
-    pipeline->demuxer = gst_element_factory_make(NVDS_ELEM_STREAM_DEMUX, "demuxer");
+    const bool stitched_program = config->hmsticher_config.enable;
+    if (stitched_program && !register_hstream_batch_demux()) {
+      NVGSTDS_ERR_MSG_V("Failed to register the stitched Program batch demuxer");
+      goto done;
+    }
+    pipeline->demuxer =
+        gst_element_factory_make(stitched_program ? "hstreambatchdemux" : NVDS_ELEM_STREAM_DEMUX, "demuxer");
     if (!pipeline->demuxer) {
       NVGSTDS_ERR_MSG_V("Failed to create element 'demuxer'");
       goto done;
@@ -2276,7 +2282,8 @@ gboolean create_pipeline(
 
       for (i = 0; i < config->num_sink_sub_bins; i++) {
         if (config->sink_bin_sub_bin_config[i].link_to_demux == TRUE) {
-          g_snprintf(pad_name, 16, "src_%02d", config->sink_bin_sub_bin_config[i].source_id);
+          g_snprintf(
+              pad_name, 16, stitched_program ? "src_%u" : "src_%02d", config->sink_bin_sub_bin_config[i].source_id);
           break;
         }
       }
