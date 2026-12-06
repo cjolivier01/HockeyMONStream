@@ -246,9 +246,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   if (const auto roles = launch.inference["person-roles"])
     preview_boxes.SetRoles(roles["goalie"].as<int>(), roles["referee"].as<int>());
   auto rink_settings = Take(hm::rink_map::ResolveSettings(launch.configuration.values));
-#ifdef HSTREAM_STREAMING_PROGRAM
-  Require(!rink_settings.enabled, "Streaming Program cannot render the encoded rink map");
-#endif
   std::shared_ptr<const hm::stitching::PlaybackRinkMap> output_rink_map;
   if (rink_settings.enabled && encoding) {
     auto prepared = hm::stitching::LoadPlaybackRinkMap(launch.game);
@@ -564,6 +561,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     }
     return absl::OkStatus();
   };
+  // Every archive draws the reviewed rink map, where the game has one that
+  // fits its calibration. Without one the run goes on, and has said why.
+  std::optional<hm::program::VaBridgeRinkMap> rink_map;
+  if (output_rink_map)
+    rink_map = hm::program::VaBridgeRinkMap{output_rink_map, rink_settings.options};
   const auto completed = Take(
       hm::program::RunStreamingProgram(
           {launch,
@@ -581,6 +583,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            [] { Stop(SIGINT); },
            poll_owner,
            recording ? &*recording : nullptr,
+           rink_map ? &*rink_map : nullptr,
            verify_archives}));
   if (!completed.frames)
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));

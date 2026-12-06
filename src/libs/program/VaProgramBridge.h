@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hstream/src/libs/draw_display/RinkMiniMap.h"
 #include "hstream/src/libs/gpu/ColorConvert.h"
 #include "hstream/src/libs/media/AudioPlaylist.h"
 #include "hstream/src/libs/program/ArchiveInterpolation.h"
@@ -11,6 +12,14 @@ struct VaBridgeAudio {
   media::Mp4AudioReaderConfig reader;
   std::vector<std::filesystem::path> chapters;
   GstClockTime source_offset;
+};
+
+// The reviewed rink map an encoded output draws on each picture, and how. The
+// prepared map is shared and immutable. The branch reads the tracked players
+// from the frame's own metadata.
+struct VaBridgeRinkMap {
+  std::shared_ptr<const stitching::PlaybackRinkMap> map;
+  draw_display::RinkMiniMapOptions options;
 };
 
 // One owner for one Program output branch. The graph must supply a
@@ -31,7 +40,8 @@ class VaProgramBridge {
       const VaProgramSinkConfig& sink,
       gpu::RgbResizeFilter filter,
       std::optional<VaBridgeAudio> audio,
-      FrameCompleted completed);
+      FrameCompleted completed,
+      std::optional<VaBridgeRinkMap> rink_map = std::nullopt);
   static absl::StatusOr<std::unique_ptr<VaProgramBridge>> Create(
       GstElement* handoff,
       const VaProgramSinkConfig& sink,
@@ -72,14 +82,16 @@ class VaProgramBridge {
       std::optional<VaBridgeAudio> audio,
       std::pair<int, int> panorama,
       ArchiveInterpolation interpolation,
-      FrameCompleted completed = {});
+      FrameCompleted completed = {},
+      std::optional<VaBridgeRinkMap> rink_map = std::nullopt);
   static absl::StatusOr<std::unique_ptr<VaProgramBridge>> Open(
       GstElement* handoff,
       const VaProgramSinkConfig& sink,
       gpu::RgbResizeFilter filter,
       std::optional<VaBridgeAudio> audio,
       std::optional<std::pair<int, int>> panorama,
-      FrameCompleted completed = {});
+      FrameCompleted completed = {},
+      std::optional<VaBridgeRinkMap> rink_map = std::nullopt);
   struct Impl;
   explicit VaProgramBridge(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;

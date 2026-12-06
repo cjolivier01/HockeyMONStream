@@ -2217,6 +2217,21 @@ runs before the completion sink can retain that frame. The existing output pool
 bounds memory. HIP import/completion fences the VA encoder without pixel readback.
 Preview and discard outputs remain clean.
 
+The opt-in streaming runner draws the same map without that element, because
+its outputs are converted in bridges and nothing can stand between a bridge's
+conversion and its sink. `VaArchiveRinkMap` draws on the VA surface the
+conversion just wrote, after the stitched archive's watermark and before the
+one wait on the stream. Each archive has its own drawer, so each is drawn at
+the size it is encoded at: P010 for the HEVC archives and NV12 for the mobile
+copy. The players come from the frame: the runner sets the play tracker's
+players bit, the play tracker freezes them in the panorama's coordinates, and
+`draw_display:rink_mini_map`, the reader the NVIDIA element uses, builds for
+both backends. A map that does not fit a frame's calibration is not drawn, and
+the bridge prints `HSTREAM_OUTPUT_RINK_MAP status=unavailable` with the reason.
+It prints the record again when the reason changes, and when the same reason
+comes back after a frame the map fitted. The stitched archive is taken before
+tracking, so its map has the outline and no players.
+
 The existing AMD team/jersey inference and RTSP/WebRTC output gaps remain;
 tracked-player map dots are available for AMD file encoding. The portable map
 accepts team/jersey results when supplied; it never invents missing labels.
@@ -2535,5 +2550,5 @@ between two, the archives already linked stay published. A managed run
 publishes its set through the finalizer. The ordinary
 `hstream-finalize --game-dir DIR --new-run -- RUNNER ARGS...` wrapper runs the
 same managed publication and cleanup transaction as the default CLI. Preview,
-seeking, pause, live input, rink-map output and alternate application YAMLs
-are outside this entry point.
+seeking, pause, live input and alternate application YAMLs are outside this
+entry point.

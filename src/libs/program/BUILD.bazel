@@ -561,7 +561,7 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":archive_interpolation", ":va_program_output", "//src/libs/draw_display:analytics_overlay", "//src/libs/draw_display:watermark", "//src/libs/gpu:color_convert", "//src/libs/gpu/vaapi:packed_hip_surface", "//src/libs/common:gst_video_color_validation"],
+    deps = [":archive_interpolation", ":va_program_output", "//src/libs/draw_display:analytics_overlay", "//src/libs/draw_display:rink_mini_map_core", "//src/libs/draw_display:watermark", "//src/libs/gpu:color_convert", "//src/libs/gpu/vaapi:packed_hip_surface", "//src/libs/common:gst_video_color_validation"],
 )
 
 cc_test(
@@ -570,7 +570,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_sink_conversion", "//src/libs/gpu:packed_interpolation_reference", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool"],
+    deps = [":va_sink_conversion", "//src/libs/gpu:packed_interpolation_reference", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/stitching:stitching_core"],
 )
 
 cc_library(
@@ -595,7 +595,7 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":archive_interpolation", ":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/dsbase:sdk_enum_code", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/media:audio_playlist"],
+    deps = [":archive_interpolation", ":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/dsbase:sdk_enum_code", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/common:preview_overlay_meta", "//src/libs/draw_display:rink_mini_map", "//src/libs/media:audio_playlist"],
 )
 
 cc_test(

@@ -9,6 +9,7 @@
 #include "hstream/src/libs/program/ProgramCalibration.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/VaProgramBridge.h"
 #include "hstream/src/libs/program/VaProgramSink.h"
 
 namespace hm::program {
@@ -65,6 +66,10 @@ struct StreamingProgramRequest {
   std::function<void()> stop, poll_owner;
   // Null: the run records nothing.
   const StreamingTelemetry* telemetry = nullptr;
+  // The reviewed rink map that every archive draws on its own pictures, or
+  // null. The play tracker then leaves each frame its tracked players, which
+  // the map shows. A discarded picture is not drawn on.
+  const VaBridgeRinkMap* rink_map = nullptr;
   // Called once every output has ended, with the count of pairs the run
   // completed, before the run is declared complete and before a recording is
   // told its outcome. An error fails the run. A run that records and writes

@@ -324,6 +324,20 @@ P010 VA surface and completes before its VA encoder consumes it. Existing AMD
 network-output and team/jersey inference gaps remain listed in `amd-gpu.md`;
 this change adds no new network protocol or inference implementation.
 
+The opt-in streaming AMD runner converts each archive's picture to its VA
+surface in a bridge, and no element can stand between that conversion and the
+sink. So each archive's bridge draws the map itself (`VaArchiveRinkMap`), with
+the same shared drawing, after the final resize and before the encoder takes
+the surface. The play tracker freezes the tracked players on each frame, as it
+does for the NVIDIA application's encoded map, and the bridge reads them from
+the frame's metadata. Program's archive and its 4K and mobile copies carry
+the dots. The stitched archive branches off before tracking and shows the
+outline alone, over **WAITING FOR TRACKS**, as the NVIDIA application's does
+in a Program run. This runner tracks in every run. The NVIDIA application's
+stitched-only job runs no tracker and gives each panorama an empty snapshot,
+so that archive's map reads **NO TRACKS - TEAMS UNKNOWN**. A picture that is
+discarded is not drawn on.
+
 Regression checks: `//src/gst-plugins/gst-rink-map:rink_map_test`,
 `rink_map_gpu_test`, `//src/libs/draw_display:rink_mini_map_test` (NVIDIA adapter),
 `//src/gst-plugins/gst-amd-program:element_test`, and
@@ -331,8 +345,10 @@ Regression checks: `//src/gst-plugins/gst-rink-map:rink_map_test`,
 covers Stitched-only setup and hardware/software/demux encoder routing.
 The GPU test runs on both CUDA and
 HIP, checks P010 pixels at 720p and 4K, verifies clean shared NVIDIA inputs,
-preserves timestamps and exercises stale calibration and EOS. Readback exists
-only in that test's pixel assertions.
+preserves timestamps and exercises stale calibration and EOS.
+`//src/libs/program:va_sink_conversion_test` draws the streaming runner's map
+on NV12 and P010 VA surfaces and holds both planes to the panel. Readback
+exists only in those two tests' pixel assertions.
 
 Camera Experiments can separately use a matching reviewed map for optional
 rink-aware framing comparisons. This experiment uses the same recorded native

@@ -97,7 +97,8 @@ absl::StatusOr<std::unique_ptr<VaStitchedArchiveBranch>> VaStitchedArchiveBranch
     guint queue_frames,
     guint max_pending_events,
     ArchiveInterpolation interpolation,
-    VaProgramBridge::FrameCompleted completed) {
+    VaProgramBridge::FrameCompleted completed,
+    std::optional<VaBridgeRinkMap> rink_map) {
   if (!queue_frames || !max_pending_events || !panorama.video.finfo || panorama.kind != VaProgramSinkKind::kHevcMp4)
     return absl::InvalidArgumentError("The stitched archive needs a hardware HEVC sink and positive queue bounds");
   const auto format = GST_VIDEO_INFO_FORMAT(&panorama.video);
@@ -142,7 +143,8 @@ absl::StatusOr<std::unique_ptr<VaStitchedArchiveBranch>> VaStitchedArchiveBranch
       std::move(audio),
       {panorama.video.width, panorama.video.height},
       interpolation,
-      std::move(completed));
+      std::move(completed),
+      std::move(rink_map));
   if (!bridge.ok())
     return bridge.status();
   return std::unique_ptr<VaStitchedArchiveBranch>(new VaStitchedArchiveBranch(std::move(bin), std::move(*bridge)));
