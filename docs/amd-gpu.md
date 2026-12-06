@@ -3236,5 +3236,21 @@ one operator click into a command every debounce for the rest of the run. The
 typed `reason=no-drawing-targets` belongs to a runner that draws and found no
 target on this graph, which is how the NVIDIA application uses it.
 
+`--progress-ui` draws the terminal screen the NVIDIA application draws:
+`TerminalProgressUi`, with a table, a progress bar, the run's output and a
+graph panel. Both AMD runners take the option and its companions:
+`--progress-bar-lines` or `--progress-ui-lines`, `--progress-ui-refresh-ms`,
+`--progress-ui-start-threshold`, `--progress-ui-graph`,
+`--progress-ui-no-graph` and `--progress-ui-no-capture`. A companion without
+`--progress-ui` is refused. A number that is not given is the screen's own.
+The screen needs stderr to be a terminal. Where it is not, the run says so
+and prints as it does without the option. `AmdProgressScreen` gives the
+screen the NVIDIA application's rows from each playback record: the output's
+frame rate with its average, the video's length, what is done and left, the
+time left, the speed, the stage, the sources, the sinks, the stitching and
+the audio. For the streaming runner it also gives the graph panel the
+runner's graph, with a bin standing for what it holds, once the graph plays
+and again after a seek. The default runner's screen has no graph panel.
+
 Live input and alternate application YAMLs are outside this entry point. The
 default runner has the Program channel and the Players layer alone.

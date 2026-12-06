@@ -16,6 +16,10 @@ struct RawOptions {
   gchar *output_label{}, *stitch_time{}, *invalidation{}, *settings_overlay{};
   gchar **applications{}, **options{};
   gboolean realtime{false}, show{false};
+  gboolean progress_ui{false}, progress_graph{false}, progress_no_graph{false}, progress_no_capture{false};
+  // A number the launch did not give stays at this value, which none of them can be.
+  gint progress_lines{G_MININT}, progress_alias_lines{G_MININT}, progress_refresh_ms{G_MININT};
+  gint progress_start_threshold{G_MININT};
   gint64 window{};
   ~RawOptions() {
     for (auto* value :
@@ -108,6 +112,50 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
          "Initial desktop preview",
          "CHANNEL|none"},
         {"show", 0, 0, G_OPTION_ARG_NONE, &raw.show, "Show the selected render output", nullptr},
+        {"progress-ui",
+         0,
+         0,
+         G_OPTION_ARG_NONE,
+         &raw.progress_ui,
+         "Full-screen terminal progress: a status table, a progress bar, the run's output and its graph",
+         nullptr},
+        {"progress-bar-lines", 0, 0, G_OPTION_ARG_INT, &raw.progress_lines, "Lines of output in --progress-ui", "N"},
+        {"progress-ui-lines",
+         0,
+         0,
+         G_OPTION_ARG_INT,
+         &raw.progress_alias_lines,
+         "The same as --progress-bar-lines",
+         "N"},
+        {"progress-ui-refresh-ms",
+         0,
+         0,
+         G_OPTION_ARG_INT,
+         &raw.progress_refresh_ms,
+         "Least time between two drawings of --progress-ui",
+         "MS"},
+        {"progress-ui-start-threshold",
+         0,
+         0,
+         G_OPTION_ARG_INT,
+         &raw.progress_start_threshold,
+         "Progress updates to wait for before --progress-ui draws",
+         "N"},
+        {"progress-ui-graph", 0, 0, G_OPTION_ARG_NONE, &raw.progress_graph, "Show the graph in --progress-ui", nullptr},
+        {"progress-ui-no-graph",
+         0,
+         0,
+         G_OPTION_ARG_NONE,
+         &raw.progress_no_graph,
+         "Hide the graph in --progress-ui",
+         nullptr},
+        {"progress-ui-no-capture",
+         0,
+         0,
+         G_OPTION_ARG_NONE,
+         &raw.progress_no_capture,
+         "Leave the run's output out of --progress-ui",
+         nullptr},
         {nullptr}};
     auto* context = g_option_context_new("— native AMD Program playback");
     g_option_context_add_main_entries(context, entries, nullptr);
@@ -199,6 +247,33 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     }
     result.realtime = raw.realtime;
     result.window = raw.window;
+    // The screen's options mean something only with the screen.
+    constexpr gint kNotGiven = G_MININT;
+    const bool said_of_screen = raw.progress_graph || raw.progress_no_graph || raw.progress_no_capture ||
+        raw.progress_lines != kNotGiven || raw.progress_alias_lines != kNotGiven ||
+        raw.progress_refresh_ms != kNotGiven || raw.progress_start_threshold != kNotGiven;
+    Require(raw.progress_ui || !said_of_screen, "The --progress-ui options require --progress-ui");
+    Require(
+        raw.progress_lines == kNotGiven || raw.progress_alias_lines == kNotGiven,
+        "--progress-bar-lines and --progress-ui-lines are one option; give one");
+    const gint lines = raw.progress_lines != kNotGiven ? raw.progress_lines : raw.progress_alias_lines;
+    Require(lines == kNotGiven || lines >= 1, "--progress-bar-lines must be at least 1");
+    Require(
+        raw.progress_refresh_ms == kNotGiven || raw.progress_refresh_ms >= 1,
+        "--progress-ui-refresh-ms must be at least 1");
+    Require(
+        raw.progress_start_threshold == kNotGiven || raw.progress_start_threshold >= 0,
+        "--progress-ui-start-threshold must not be negative");
+    Require(!raw.progress_graph || !raw.progress_no_graph, "--progress-ui-graph and --progress-ui-no-graph disagree");
+    result.progress_ui = raw.progress_ui;
+    result.progress_graph = !raw.progress_no_graph;
+    result.progress_capture = !raw.progress_no_capture;
+    if (lines != kNotGiven)
+      result.progress_lines = lines;
+    if (raw.progress_refresh_ms != kNotGiven)
+      result.progress_refresh_ms = raw.progress_refresh_ms;
+    if (raw.progress_start_threshold != kNotGiven)
+      result.progress_start_threshold = raw.progress_start_threshold;
     return result;
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(error.what());

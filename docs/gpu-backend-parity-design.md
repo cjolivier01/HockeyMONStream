@@ -1502,7 +1502,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Diagnostic drawing: the three switches of the shared cropper and play tracker † | Refused by the default CLI. The opt-in streaming CLI gives them to those elements, and its cropper draws the tracked players' boxes on the Program picture | 8 |
 | Five canonical drawing switches no native code reads: boundaries, all detections, trajectories, speed, ice mask | Refused when on | Not applicable until an element draws them |
 | Runtime property controls, live tone controls, Pipeline tab | Missing in the default CLI. The opt-in streaming CLI takes the desktop's property commands, with them its tone sliders, the players' drawing command, and the Pipeline tab's requests. Live rotation's epoch and the scoreboard selector's two properties stay refused | 8 |
-| Terminal progress UI and its options | Missing | 8 |
+| Terminal progress UI and its options | Both AMD runners draw the NVIDIA application's screen under `--progress-ui`, with its options. The opt-in streaming CLI's graph panel shows its graph | 8 |
 | AMD package, installed runtime layout, installed `run.sh` | Missing | 8 |
 | Automatic calibration, stitching calibration mode, reframe, and their CLI options | Missing | 9a |
 | Timed rink mask | Missing | 9b |

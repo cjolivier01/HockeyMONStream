@@ -1182,6 +1182,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         generation,
         reached);
     g_print("%s", inspector.Session().c_str());
+    if (r.topology)
+      r.topology(pipeline::inspectPipelineGraph(graph.get()));
     return true;
   };
   // The players the preview boxes and the encoded rink map show are frozen
@@ -1517,6 +1519,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   });
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
   g_print("%s", inspector.Session().c_str());
+  if (r.topology)
+    r.topology(pipeline::inspectPipelineGraph(graph.get()));
   if (shown && r.overlays->selection().any())
     Check(set_layers(r.overlays->selection().players, r.overlays->selection().play, r.overlays->selection().rink));
   if (shown && desktop) {
