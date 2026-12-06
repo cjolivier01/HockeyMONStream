@@ -263,6 +263,14 @@ ProgramElements AddProgramElements(
       "plugin-private-config",
       camera_properties.c_str(),
       nullptr);
+  if (r.rink_map) {
+    // The map shows the tracked players. The play tracker freezes them on
+    // each frame, in the panorama's coordinates, when the players bit is set,
+    // as the NVIDIA application sets it for its encoded rink map.
+    guint flags = 0;
+    g_object_get(camera, "preview-overlay-flags", &flags, nullptr);
+    g_object_set(camera, "preview-overlay-flags", flags | 1u, nullptr);
+  }
   const auto scoreboard =
       Take(ResolveScoreboardCropperProperties(launch.configuration, launch.game, out.width, out.height));
   // Saved corners are coordinates in one stitched output: the one this run
@@ -582,6 +590,9 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     const auto completed = [&delivered, index](uint64_t sequence, GstClockTime pts, GstClockTime duration) {
       delivered(index, sequence, pts, duration);
     };
+    // Each archive draws the rink map on its own picture, at the size it is
+    // encoded at. An output that writes nothing is not drawn on.
+    const auto rink_map = r.rink_map && archive ? std::optional<VaBridgeRinkMap>(*r.rink_map) : std::nullopt;
     if (output.panorama) {
       Require(
           Take(
@@ -591,7 +602,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
           "The stitched archive's size is not the panorama as the encoder takes it");
       branches.push_back(Take(
           VaStitchedArchiveBranch::Create(
-              sink, std::move(audio), 1, 8 + amd.reader_queue_frames, *output.interpolation, completed)));
+              sink, std::move(audio), 1, 8 + amd.reader_queue_frames, *output.interpolation, completed, rink_map)));
       auto* branch = branches.back()->element();
       Require(
           gst_bin_add(GST_BIN(graph.get()), branch) && gst_element_link(panorama, branch),
@@ -602,7 +613,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     const auto filter = output.interpolation ? Take(playcropper::VaArchiveFilter(*output.interpolation))
                                              : gpu::RgbResizeFilter::kNearest;
     owned.push_back(
-        Take(VaProgramBridge::Create(handoffs[program_output++], sink, filter, std::move(audio), completed)));
+        Take(VaProgramBridge::Create(handoffs[program_output++], sink, filter, std::move(audio), completed, rink_map)));
     bridges.push_back(owned.back().get());
   }
   const auto cancel_outputs = [&] {

@@ -19,7 +19,8 @@ class VaStitchedArchiveBranch {
       guint queue_frames,
       guint max_pending_events,
       ArchiveInterpolation interpolation,
-      VaProgramBridge::FrameCompleted completed = {});
+      VaProgramBridge::FrameCompleted completed = {},
+      std::optional<VaBridgeRinkMap> rink_map = std::nullopt);
   static absl::StatusOr<std::pair<int, int>> OutputSize(int device, GstVideoFormat format, int width, int height);
   // The highest bitrate the selected HEVC encoder takes, in kbit/s.
   static absl::StatusOr<unsigned> MaximumBitrateKbps(int device);

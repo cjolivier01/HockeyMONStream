@@ -8,6 +8,7 @@
 #include "gstnvdsmeta.h"
 #include "hstream/src/libs/common/GstVideoColorValidation.h"
 #include "hstream/src/libs/common/PackedFrameColor.h"
+#include "hstream/src/libs/common/PreviewOverlayMeta.h"
 #include "hstream/src/libs/dsbase/SdkEnumCode.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
@@ -46,6 +47,9 @@ struct VaProgramBridge::Impl {
   gpu::RgbResizeFilter filter;
   std::optional<std::pair<int, int>> panorama;
   std::optional<playcropper::VaArchiveWatermark> watermark;
+  // What to draw, and the drawer, which lives on the worker with the stream.
+  std::optional<VaBridgeRinkMap> rink_config;
+  std::optional<playcropper::VaArchiveRinkMap> rink_map;
   std::optional<VaBridgeAudio> audio_config;
   FrameCompleted completed;
   std::thread worker;
@@ -86,7 +90,7 @@ struct VaProgramBridge::Impl {
     gst_object_unref(handoff);
   }
 
-  absl::StatusOr<Buffer> Convert(GstBuffer* buffer) {
+  absl::StatusOr<Buffer> Convert(GstBuffer* buffer, const draw_display::RinkMapFrame* rink_frame) {
     Descriptor descriptor{buffer};
     auto* source = descriptor.Read();
     if (!source || !source->surfaceList || source->batchSize != 1 || !input_info.finfo ||
@@ -112,7 +116,15 @@ struct VaProgramBridge::Impl {
     Buffer dest(*acquired, gst_buffer_unref);
     {
       auto converted = playcropper::ConvertToVaSinkSurface(
-          *source, *carried, dest.get(), config.video, filter, stream->value, watermark ? &*watermark : nullptr);
+          *source,
+          *carried,
+          dest.get(),
+          config.video,
+          filter,
+          stream->value,
+          watermark ? &*watermark : nullptr,
+          rink_frame ? &*rink_map : nullptr,
+          rink_frame);
       if (!converted.ok())
         return converted.status();
       const auto complete = (*converted)->Complete();
@@ -151,7 +163,18 @@ struct VaProgramBridge::Impl {
     if (pts < first)
       return absl::InvalidArgumentError("Program frame predates this timeline");
 
-    auto dest = Convert(buffer);
+    // The rink map is drawn in the panorama's coordinates: the cropper's
+    // input where this picture went through it, else the frame's own size.
+    std::optional<draw_display::RinkMapFrame> rink_frame;
+    if (rink_map) {
+      unsigned width = meta->source_frame_width, height = meta->source_frame_height;
+      if (const auto* transform = preview_overlay::find_playcropper_transform_meta(meta)) {
+        width = static_cast<unsigned>(transform->input_width);
+        height = static_cast<unsigned>(transform->input_height);
+      }
+      rink_frame = draw_display::ReadRinkMapFrame(meta, width, height);
+    }
+    auto dest = Convert(buffer, rink_frame ? &*rink_frame : nullptr);
     if (!dest.ok())
       return dest.status();
     // The stream has completed. Return the upstream HIP pool slot before
@@ -310,8 +333,12 @@ struct VaProgramBridge::Impl {
       }
       if (panorama)
         watermark.emplace();
+      if (rink_config)
+        rink_map.emplace(rink_config->map, rink_config->options);
       result = Run();
-      watermark.reset(); // The completed VA import fenced the render on this device/thread.
+      // The completed VA import fenced the renders on this device/thread.
+      watermark.reset();
+      rink_map.reset();
     }
     EndProgramHandoff(
         handoff,
@@ -373,8 +400,9 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Create(
     const VaProgramSinkConfig& sink,
     gpu::RgbResizeFilter filter,
     std::optional<VaBridgeAudio> audio,
-    FrameCompleted completed) {
-  return Open(handoff, sink, filter, std::move(audio), std::nullopt, std::move(completed));
+    FrameCompleted completed,
+    std::optional<VaBridgeRinkMap> rink_map) {
+  return Open(handoff, sink, filter, std::move(audio), std::nullopt, std::move(completed), std::move(rink_map));
 }
 
 absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitchedArchive(
@@ -391,7 +419,8 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitched
     std::optional<VaBridgeAudio> audio,
     std::pair<int, int> panorama,
     ArchiveInterpolation interpolation,
-    FrameCompleted completed) {
+    FrameCompleted completed,
+    std::optional<VaBridgeRinkMap> rink_map) {
   if (panorama.first < sink.video.width || panorama.second < sink.video.height)
     return absl::InvalidArgumentError("Stitched archives cannot upscale the panorama");
   if (sink.kind != VaProgramSinkKind::kHevcMp4)
@@ -399,7 +428,7 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitched
   const auto filter = playcropper::VaArchiveFilter(interpolation);
   if (!filter.ok())
     return filter.status();
-  return Open(handoff, sink, *filter, std::move(audio), panorama, std::move(completed));
+  return Open(handoff, sink, *filter, std::move(audio), panorama, std::move(completed), std::move(rink_map));
 }
 
 absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Open(
@@ -408,10 +437,15 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Open(
     gpu::RgbResizeFilter filter,
     std::optional<VaBridgeAudio> audio,
     std::optional<std::pair<int, int>> panorama,
-    FrameCompleted completed) {
+    FrameCompleted completed,
+    std::optional<VaBridgeRinkMap> rink_map) {
   if (!handoff || g_strcmp0(G_OBJECT_TYPE_NAME(handoff), "ProgramHandoffSink") ||
       sink.audio.has_value() != audio.has_value())
     return absl::InvalidArgumentError("Program bridge needs its handoff sink and matching audio configuration");
+  // The map goes into what is encoded. A preview and a discarded picture stay clean.
+  if (rink_map &&
+      (!rink_map->map || sink.kind == VaProgramSinkKind::kDiscard || sink.kind == VaProgramSinkKind::kPreview))
+    return absl::InvalidArgumentError("A rink map needs its prepared map and an encoded output");
   if (filter != gpu::RgbResizeFilter::kNearest && filter != gpu::RgbResizeFilter::kBilinear &&
       filter != gpu::RgbResizeFilter::kArea && filter != gpu::RgbResizeFilter::kCubic &&
       filter != gpu::RgbResizeFilter::kLanczos)
@@ -424,6 +458,7 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Open(
       new VaProgramBridge(std::make_unique<Impl>(handoff, sink, filter, std::move(audio), panorama)));
   auto& impl = *bridge->impl_;
   impl.completed = std::move(completed);
+  impl.rink_config = std::move(rink_map);
   try {
     impl.worker = std::thread([&impl] { impl.Work(); });
   } catch (const std::system_error& error) {
@@ -521,6 +556,8 @@ absl::Status VaProgramBridge::BeginSeek(guint32 flush_sequence) {
         impl_->pending_flush = flush_sequence;
         impl_->first = GST_CLOCK_TIME_NONE;
         impl_->frames = 0;
+        if (impl_->rink_map)
+          impl_->rink_map->Reset();
         return absl::OkStatus();
       },
       true);

@@ -59,6 +59,49 @@ absl::Status VaArchiveWatermark::Draw(const YuvOutput& output, hipStream_t strea
   return absl::OkStatus();
 }
 
+absl::Status VaArchiveRinkMap::Draw(
+    const YuvOutput& output,
+    const draw_display::RinkMapFrame& frame,
+    hipStream_t stream) {
+  namespace overlay = draw_display::analytics;
+  if (output.width <= 0 || output.height <= 0 ||
+      (output.format != gpu::PixelFormat::kNv12 && output.format != gpu::PixelFormat::kP010))
+    return absl::InvalidArgumentError("Rink map requires NV12 or P010 VA output");
+  commands_.Clear();
+  if (!map_.Append(frame, output.width, output.height, &commands_)) {
+    const char* reason = map_.unavailableReason();
+    if (reason && last_reason_ != reason)
+      g_printerr("HSTREAM_OUTPUT_RINK_MAP status=unavailable message=%s\n", reason);
+    last_reason_ = reason ? reason : "";
+    return absl::OkStatus();
+  }
+  last_reason_.clear();
+  overlay::ImageView image{
+      output.y,
+      output.y_pitch,
+      static_cast<uint32_t>(output.width),
+      static_cast<uint32_t>(output.height),
+      output.format == gpu::PixelFormat::kP010 ? overlay::PixelFormat::kP010 : overlay::PixelFormat::kNv12};
+  image.chroma = output.uv;
+  image.chroma_pitch = output.uv_pitch;
+  image.explicit_yuv_encoding = true;
+  image.yuv_encoding = output.color;
+  const auto rendered = compositor_.Render(image, commands_, stream);
+  if (rendered.status == overlay::RenderStatus::kCudaError ||
+      rendered.status == overlay::RenderStatus::kInvalidArgument)
+    return absl::InternalError(std::string("Rink map GPU render failed: ") + overlay::ToString(rendered.status));
+  // A drawing budget that ran out leaves this frame without its map, as the
+  // rink-map element does.
+  if (rendered.status != overlay::RenderStatus::kOk)
+    g_printerr("HSTREAM_OUTPUT_RINK_MAP status=suppressed reason=%s\n", overlay::ToString(rendered.status));
+  return absl::OkStatus();
+}
+
+void VaArchiveRinkMap::Reset() {
+  map_.Reset();
+  last_reason_.clear();
+}
+
 absl::StatusOr<std::unique_ptr<gpu::VaHipFrame>> ConvertToVaSinkSurface(
     const NvBufSurface& input,
     const GstVideoColorimetry& rgb,
@@ -66,7 +109,11 @@ absl::StatusOr<std::unique_ptr<gpu::VaHipFrame>> ConvertToVaSinkSurface(
     const GstVideoInfo& info,
     gpu::RgbResizeFilter filter,
     hipStream_t stream,
-    VaArchiveWatermark* stitched_watermark) {
+    VaArchiveWatermark* stitched_watermark,
+    VaArchiveRinkMap* rink_map,
+    const draw_display::RinkMapFrame* rink_frame) {
+  if ((rink_map != nullptr) != (rink_frame != nullptr))
+    return absl::InvalidArgumentError("A rink map is drawn for a frame, and a frame's map needs its drawer");
   if (input.numFilled != 1)
     return absl::InvalidArgumentError("Expected one filled HIP surface");
   if (!valid_video_colorimetry(rgb) || !valid_video_colorimetry(info.colorimetry) ||
@@ -94,6 +141,11 @@ absl::StatusOr<std::unique_ptr<gpu::VaHipFrame>> ConvertToVaSinkSurface(
     const auto marked = stitched_watermark->Draw(*yuv, stream);
     if (!marked.ok())
       return marked;
+  }
+  if (rink_map) {
+    const auto mapped = rink_map->Draw(*yuv, *rink_frame, stream);
+    if (!mapped.ok())
+      return mapped;
   }
   return frame;
 }

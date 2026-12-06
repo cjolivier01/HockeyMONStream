@@ -3,7 +3,9 @@
 Requires HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a
 saved, unrotated calibrated game with at least two seconds remaining, plus
 ffprobe/ffmpeg, and PyYAML for the cases that read the saved game's camera
-lists. Video readback here is solely an offline output verifier.
+lists. The rink-map case also needs the game to have a reviewed rink map
+saved for that calibration. Video readback here is solely an offline output
+verifier.
 """
 
 from decimal import Decimal
@@ -608,6 +610,115 @@ def stitched_case(cli, game, start, directory, case):
                           published=stitched.exists())), flush=True)
 
 
+def rink_map_panel(width, height, length, across):
+    """Where the compact rink map is drawn at the upper right of a picture, as `RinkMiniMap` places it.
+
+    Returns the panel's rectangle, the rink's rectangle inside it, both as left, top, right, bottom, and the
+    drawing's scale. `length` and `across` are the rink's two dimensions.
+    """
+    factor = 0.75
+    rink_width = min(width * 0.29 * factor, height * 0.25 * factor * length / across, width * 400 / 448,
+                     height * 400 / (400 * across / length + 80))
+    scale = rink_width / 400
+    rink_height = rink_width * across / length
+    margin, header, footer = 12 * scale, 24 * scale, 20 * scale
+    left, top = width - rink_width - 2 * margin, margin
+    panel = (left - margin, top, left + rink_width + margin, top + rink_height + header + footer + margin)
+    return panel, (left, top + header, left + rink_width, top + header + rink_height), scale
+
+
+def rink_map_case(cli, game, start, directory, case, streaming):
+    """The game's reviewed rink map is drawn in the corner of every archive, on every frame, and nowhere else.
+
+    The game needs a rink map saved for its calibration. The same launch runs with the map switched off and on,
+    and each archive of the second is compared with its counterpart of the first.
+    """
+    import yaml  # Only the hardware suite reads a saved game.
+    game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+    saved = game_root / game / "_hockeymon" / "rink-map.yaml"
+    assert saved.exists(), "The rink-map case needs a game with a reviewed rink map: " + str(saved)
+    length, across, blue = yaml.safe_load(saved.read_text())["dimensions_m"][:3]
+    # The streaming runner draws on every archive it writes: Program's ten-bit one, the eight-bit mobile copy and
+    # the stitched panorama. The default runner is given Program's alone.
+    kinds = {"program": "ENCODE_FILE"}
+    if streaming:
+        kinds.update({"program-mobile": "ENCODE_PROGRAM_MOBILE_FILE", "stitched": "ENCODE_STITCHED_FILE"})
+
+    def run(name, enabled):
+        paths = {kind: directory / ("%s-%s.mp4" % (name, kind)) for kind in kinds}
+        args = [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--start-time=" + start, "-t=0.1",
+                "--enable-sinks=" + ",".join(kinds.values()),
+                "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
+                "--options=video_out.output_video_path=" + str(paths["program"]),
+                "--options=output.rink-map.enable=" + ("true" if enabled else "false"),
+                "--options=output.rink-map.size=compact,output.rink-map.position=upper-right"]
+        if streaming:
+            args += ["--options=pipeline.sink7.output-file=" + str(paths["program-mobile"]),
+                     "--options=pipeline.sink5.output-file=" + str(paths["stitched"])]
+        code, log, _ = run_until(args, lambda line: False)
+        assert code == 0 and all(path.exists() for path in paths.values()), (name, code, "".join(log)[-2000:])
+        assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (name, "claim left")
+        # A map that could not be drawn says so. Neither run may.
+        said = [line.strip() for line in log if line.startswith("HSTREAM_OUTPUT_RINK_MAP ")]
+        assert not said, (name, said)
+        return paths
+
+    plain, mapped = run(case + "-off", False), run(case + "-on", True)
+    tile = 48
+    measured = {}
+    for kind in kinds:
+        video = video_stream(mapped[kind])
+        width, height = int(video["width"]), int(video["height"])
+        panel, rink, scale = rink_map_panel(width, height, length, across)
+        # Nowhere else: a square that lies wholly outside the panel never differs between the two runs.
+        columns, rows, least, greatest = tile_differences(mapped[kind], plain[kind], tile)
+        outside = max(greatest[row * columns + column] for row in range(rows) for column in range(columns)
+                      if (column + 1) * tile <= panel[0] or column * tile >= panel[2] or row * tile >= panel[3])
+        # The panel's ground is nearly white on every frame: the lower part of the rink's rectangle, between the
+        # centre line and the right blue line, where nothing but tracked players is drawn.
+        # Regions have even sizes and places: the archives are 4:2:0, and a crop is rounded to that.
+        def even(value):
+            return int(value) // 2 * 2
+        middle, line = (rink[0] + rink[2]) / 2, (rink[2] - rink[0]) * blue / length
+        low, rows_high = even(rink[1] + 0.72 * (rink[3] - rink[1])), even(0.2 * (rink[3] - rink[1]))
+        clear = (even(line - 8 * scale), rows_high, even(middle + 4 * scale), low)
+        ground = (245, 250, 255)
+        white = colour_share(mapped[kind], clear, ground, 40)[0]
+        before = colour_share(plain[kind], clear, ground, 40)[1]
+        # The centre line is red and the blue lines are blue: a strip over the line, against the ground beside
+        # it, in the same rows.
+        thick = max(2, even(1.5 * scale + 1))
+        def tint(archive, x):
+            red, green, bluish = region_colour(archive, (thick, rows_high, even(x - thick / 2 + 1), low))
+            return red - green, bluish - red
+        centre, right = tint(mapped[kind], middle), tint(mapped[kind], middle + line)
+        beside = tint(mapped[kind], middle + line / 2)
+        # The tracked players come onto Program's maps with the second frame: the play tracker's first frame has
+        # none yet. The stitched archive leaves the graph before tracking, so its map never has any. Each later
+        # frame is compared with the first inside the rink's rectangle, a little in from its edge: the share of
+        # that area that differs is the players'. The least and the greatest share over the later frames are kept.
+        within = (even(rink[2] - rink[0] - 8 * scale), even(rink[3] - rink[1] - 8 * scale),
+                  even(rink[0] + 4 * scale), even(rink[1] + 4 * scale))
+        pictures = region_pixels(mapped[kind], within)
+        first = pictures[0]
+        shares = [sum(1 for pixel in range(0, len(first), 3)
+                      if max(abs(first[pixel + channel] - later[pixel + channel]) for channel in range(3)) > 60
+                      ) / (len(first) // 3) for later in pictures[1:]]
+        assert shares, (case, kind, "one frame")
+        players = [min(shares), max(shares)]
+        measured[kind] = dict(size=[width, height], outside=outside, white=round(white, 3), before=round(before, 3),
+                              centre=[round(value) for value in centre], blue=[round(value) for value in right],
+                              beside=[round(value) for value in beside],
+                              players=[round(value, 4) for value in players])
+        assert outside < 16, (case, kind, "the picture changed outside the map", outside)
+        # The ground comes with the option: the run without it has none of it there.
+        assert white >= 0.75 and before <= 0.25, (case, kind, "the map's ground", white, before)
+        assert centre[0] - beside[0] > 20 and right[1] - beside[1] > 20, (case, kind, "the map's lines", measured[kind])
+        # Every later frame of a Program archive has players, and no frame of the stitched archive has any.
+        assert players[1] < 0.002 if kind == "stitched" else players[0] > 0.01, (case, kind, "the players", players)
+    print(json.dumps(dict(case=case, **measured)), flush=True)
+
+
 def run_case(cli, game, start, directory, case, streaming=False):
     path = directory / (case + ".mp4")
     seek = case in ("queued_end_seek", "clip_source_eos")
@@ -899,11 +1010,11 @@ if __name__ == "__main__":
             requested = ["limit_one", "clip_boundary", "clip_settings_overlay", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort",
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
                          "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort",
-                         "stitched", "stitched_only", "stitched_abort"]
+                         "stitched", "stitched_only", "stitched_abort", "rink_map"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
-            "paused_sigint", "sigterm", "abort_then_stop", "paused_eof", "queued_quit", "archive_codecs",
+            "paused_sigint", "sigterm", "abort_then_stop", "paused_eof", "queued_quit", "archive_codecs", "rink_map",
         ]:
             if case.startswith("scoreboard_"):
                 scoreboard_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
@@ -911,5 +1022,7 @@ if __name__ == "__main__":
                 telemetry_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("stitched"):
                 stitched_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case == "rink_map":
+                rink_map_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             else:
                 run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
