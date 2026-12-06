@@ -2615,5 +2615,60 @@ pairs, which arrive in the order the outputs finish them. The rates start
 when the run is ready for its first pair. A resume starts them again, and so
 does `@reset-progress-rate` with a newer generation.
 
-Preview, seeking, live input and alternate application YAMLs are outside this
-entry point.
+A run that writes nothing seeks, as the default runner's does:
+`@seek POSITION_NS GENERATION` to a place in the run, and
+`@seek-relative DELTA_NS GENERATION` from where it is. The control parser the
+two runners share answers `playback-paused` while the run is paused, and
+otherwise `stale-generation` to a generation that is not newer than that of
+the last seek it handed on. The runner's own refusals are tried in this
+order. A run with an archive answers `local-render-required`, as before,
+whether or not it records. A run that records its telemetry answers
+`recording-telemetry`: its database holds one run from start to end. A place
+named outright that lies past the run's horizon answers
+`position-out-of-range`. A jump is not refused for its place: a target
+outside the run is moved to the nearer end of it.
+
+A seek that moves the run ends the parser's turn, in both AMD runners: the
+run looks at where the seek put it before the next queued command is taken. A
+pause queued behind a seek to the recording's end is so not taken, and the
+run ends. A seek the run refuses moves nothing and leaves the parser its
+turn: a Stop queued behind it before the first pair is taken with it, and the
+run still writes no archive. The streaming runner also looks for the
+recording's end before each look for a command, so a pause queued behind a
+seek to the last pair is not taken either: the run plays that pair and ends.
+
+At a seek the runner does what the contracts ask of a graph owner, in this
+order. It waits until the outputs have taken every pair the source was given,
+as before a pause, so the flush finds no picture in work. A jump counts from
+where the run then stands: the end of the last pair the source was given, on
+the recording's clock, or the place the last seek answered where no pair has
+come since, or the run's start before either. Each output's bridge retires
+its work on the old place (`BeginSeek`). The runner takes the bus from its
+monitor, and
+`VaStereoGraphSource::Seek` flushes the graph, replaces the camera chain and
+positions the reader. The tracker's stream is ended and started again, as the
+NVIDIA application does at a seek; object ids go on counting. A run that
+draws the scoreboard camera tells the cropper the frame, on the game's clock,
+of the pair the seek found: the run's first pair's frame and the pairs
+between the two. The place that was asked for does not enter it, so two seeks
+that find the same pair give the cropper the same frame. A run that reads the
+recorded track tells each bridge where the track stands at the new first
+pair, which is that pair's time plus the audio camera's synchronisation
+offset (`SetAudioOrigin`). A new place with no pair has neither to tell. The
+play tracker keeps its camera through the flush, as
+it does on NVIDIA; it is not seeded from a recording, which the NVIDIA
+application does when it finds a compatible one.
+
+The answer gives the place of the first pair found, which lies up to one
+frame after the place asked for. A new place with no pair is the recording's
+end, and the answer gives the run's horizon. A seek starts a new run of
+pairs. A time limit without a clip end counts the video of every run of
+pairs, before and after the seeks, on the recording's clock. A clip end ends
+the run at the first pair at or past it, whatever the run has played. A
+forward seek can so take a run with a time limit past its horizon: its
+record then shows the horizon, and its rates go on counting. A run that a
+seek puts at the recording's end completes with the pairs it had before the
+seek, which is none where the seek came before the first.
+
+Preview, live input and alternate application YAMLs are outside this entry
+point.

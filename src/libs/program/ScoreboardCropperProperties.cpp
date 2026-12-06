@@ -65,11 +65,13 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
   return ScoreboardCropperProperties{text.str(), false, settings.generation};
 }
 
-std::string ScoreboardCameraTimeline(uint64_t start_ns, int fps_n, int fps_d) {
+std::string ScoreboardCameraTimelineValue(uint64_t start_ns, int fps_n, int fps_d, uint64_t pairs_on) {
   // The ceiling of start * fps_n / (fps_d * one second), without overflow.
   const auto second = static_cast<unsigned __int128>(fps_d) * 1'000'000'000u;
   const auto frame = static_cast<uint64_t>((static_cast<unsigned __int128>(start_ns) * fps_n + second - 1) / second);
-  return ";scoreboard-camera-timeline=" + std::to_string(frame) + "," + std::to_string(fps_n) + "," +
-      std::to_string(fps_d);
+  return std::to_string(frame + pairs_on) + "," + std::to_string(fps_n) + "," + std::to_string(fps_d);
+}
+std::string ScoreboardCameraTimeline(uint64_t start_ns, int fps_n, int fps_d) {
+  return ";scoreboard-camera-timeline=" + ScoreboardCameraTimelineValue(start_ns, fps_n, fps_d);
 }
 } // namespace hm::program

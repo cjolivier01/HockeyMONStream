@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <iomanip>
@@ -23,9 +24,12 @@ class AmdPlaybackRecord {
     frames_ = 0;
   }
   // Counts one frame completed at `now` and returns its record, without the
-  // line's end. `duration` is that frame's, and the rate is the output's.
+  // line's end. `place` is where the run stands after the frame. A seek can
+  // move a run with a time limit past its horizon: the record then shows the
+  // horizon, and the rates go on counting the video. `duration` is the
+  // frame's, and the rate is the output's.
   std::string Line(
-      uint64_t position,
+      uint64_t place,
       uint64_t horizon,
       uint64_t duration,
       int fps_n,
@@ -33,8 +37,9 @@ class AmdPlaybackRecord {
       uint64_t generation,
       Clock::time_point now) {
     ++frames_;
+    const auto position = std::min(place, horizon);
     const auto remaining = horizon - position;
-    const auto speed = rate_.sample(position, remaining, now, std::chrono::nanoseconds(duration));
+    const auto speed = rate_.sample(place, remaining, now, std::chrono::nanoseconds(duration));
     const double seconds = std::chrono::duration<double>(now - start_).count();
     std::ostringstream progress;
     progress << "HSTREAM_PROGRESS processed_ns=" << position << " total_ns=" << horizon << " remaining_ns=" << remaining

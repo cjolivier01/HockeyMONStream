@@ -165,6 +165,7 @@ void SeekAndAbort() {
   Ok(bridge->SetPaused(false));
   pending.get();
 
+  Check(absl::IsFailedPrecondition(bridge->SetAudioOrigin(0)), "bridge without audio took an audio origin");
   const guint32 previous = gst_util_seqnum_next(), requested = gst_util_seqnum_next();
   Ok(bridge->BeginSeek(previous));
   Ok(bridge->BeginSeek(requested));
@@ -265,7 +266,11 @@ void CancelPreroll() {
   Check(absl::IsCancelled(bridge->Wait()), "cancelled preroll branch did not exit");
 }
 
-void Archive() {
+// The recording's tone lasts its first 0.4 s, and silence follows. An archive
+// of pictures from 0.2 s carries the tone when the track's origin is the
+// recording's, and silence when the bridge is given an origin 0.25 s on
+// before its first picture.
+void Archive(bool moved) {
   hm::media::test::Directory dir;
   const auto chapter = dir.path / "camera.mp4", file = dir.path / "program.mp4";
   hm::media::test::Ffmpeg(
@@ -276,7 +281,7 @@ void Archive() {
        "-f",
        "lavfi",
        "-i",
-       "sine=frequency=997:sample_rate=48000:duration=0.8",
+       "sine=frequency=997:sample_rate=48000:duration=0.4,apad=whole_dur=0.8",
        "-c:v",
        "libx264",
        "-c:a",
@@ -295,6 +300,9 @@ void Archive() {
   close(config.output_fd);
   graph.Play();
   Check(absl::IsFailedPrecondition(bridge->BeginSeek(gst_util_seqnum_next())), "archive accepted seek");
+  Check(absl::IsInvalidArgument(bridge->SetAudioOrigin(GST_CLOCK_TIME_NONE)), "bridge took an origin that is no time");
+  if (moved)
+    Ok(bridge->SetAudioOrigin(250 * GST_MSECOND));
   for (int i = 0; i < 8; ++i)
     graph.Push(Frame((200 + 40 * i) * GST_MSECOND));
   graph.Event(gst_event_new_eos());
@@ -311,7 +319,11 @@ void Archive() {
     for (float value : block->pcm)
       energy += value * value;
   }
-  Check(samples == 15360 && energy > 1, "archive missing recorded audio or wrong final watermark");
+  Check(samples == 15360, "archive audio has the wrong final watermark");
+  Check(
+      moved ? energy < 0.01 : energy > 1,
+      (moved ? "archive did not read its audio from the new origin: " : "archive missing recorded audio: ") +
+          std::to_string(energy));
 }
 // Exercise selection from the effective config through a real encoder branch.
 void ConfiguredMobile(const hm::config::ProgramConfiguration& effective) {
@@ -365,7 +377,8 @@ int main(int argc, char** argv) {
       RejectFrameColor();
       RejectMalformedDescriptor();
       CancelPreroll();
-      Archive();
+      Archive(false);
+      Archive(true);
       ConfiguredMobile(effective);
       return 0;
     });

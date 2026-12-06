@@ -565,4 +565,14 @@ absl::Status VaProgramBridge::BeginSeek(guint32 flush_sequence) {
       },
       true);
 }
+absl::Status VaProgramBridge::SetAudioOrigin(GstClockTime source_offset) {
+  if (source_offset > uint64_t(INT64_MAX))
+    return absl::InvalidArgumentError("Invalid Program audio source offset");
+  return impl_->Control([&] {
+    if (!impl_->audio_config)
+      return absl::FailedPreconditionError("The Program branch has no recorded audio");
+    impl_->audio_config->source_offset = source_offset;
+    return absl::OkStatus();
+  });
+}
 } // namespace hm::program

@@ -1,5 +1,6 @@
 #include "hstream/src/libs/program/StreamingProgram.h"
 
+#include <gst-nvevent.h>
 #include <gstnvdsmeta.h>
 #include <unistd.h>
 
@@ -193,7 +194,7 @@ struct ProgramElements {
   // panorama is the tee after the stitcher, where a stitched archive is asked
   // for, and colour the caps filter that tells the Program path's converter
   // the panorama's colorimetry once the cameras' is known.
-  GstElement *stitch, *camera, *crop, *panorama, *colour;
+  GstElement *stitch, *tracker, *camera, *crop, *panorama, *colour;
   bool scoreboard_camera;
   std::vector<GstElement*> handoffs; // One for each Program output, in the request's order.
 };
@@ -397,7 +398,7 @@ ProgramElements AddProgramElements(
   Pad meta(gst_element_get_static_pad(tracker, "src"), gst_object_unref);
   gst_pad_add_probe(meta.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnTracks, &observed, nullptr);
 
-  return {stitch, camera, crop, panorama, colour, scoreboard.camera, std::move(handoffs)};
+  return {stitch, tracker, camera, crop, panorama, colour, scoreboard.camera, std::move(handoffs)};
 }
 
 StreamingProgramResult Render(const StreamingProgramRequest& r) {
@@ -451,7 +452,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
 
   Object graph(gst_pipeline_new("streaming-program"), gst_object_unref);
   Require(bool(graph), "Could not create Program graph");
-  const auto [stitch, camera, crop, panorama, colour, scoreboard_camera, handoffs] =
+  const auto [stitch, tracker, camera, crop, panorama, colour, scoreboard_camera, handoffs] =
       AddProgramElements(graph.get(), r, camera_config, canvas, observed);
 
   VaStereoSourceConfig source_config{};
@@ -466,7 +467,12 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   auto source = Take(VaStereoGraphSource::Create(graph.get(), entry.get(), source_config, r.reader, r.start));
   auto* first = Take(r.reader.Peek());
   Require(first, "The requested start has no complete stereo frame");
-  const auto origin = first->time;
+  // The time of the first pair since the last seek. An output counts its
+  // pictures' time from that pair.
+  auto origin = first->time;
+  // The run's first pair, from which the cropper counts the scoreboard
+  // camera's frames.
+  const auto first_time = first->time;
   const auto& left = first->cameras[0].info;
   const auto& right = first->cameras[1].info;
   Require(gst_video_colorimetry_is_equal(&left.colorimetry, &right.colorimetry), "Camera colorimetry differs");
@@ -536,10 +542,13 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       if (*std::min_element(accepted.begin(), accepted.end()) <= observed.frames)
         return;
       observed.frames = sequence + 1;
-      const auto position = std::min(horizon, origin + pts + duration - r.start);
+      // The run's place after this pair. A forward seek can take a run with
+      // a time limit past its horizon: the record shows no place past it, and
+      // takes its rates from the place itself.
+      const auto place = origin + pts + duration - r.start;
       g_print(
           "HSTREAM_AMD_FRAME sequence=%" G_GUINT64_FORMAT " time-ns=%" G_GUINT64_FORMAT "\n", sequence, origin + pts);
-      r.progress({position, horizon, duration, pair_rate_n, pair_rate_d, observed.progress_generation});
+      r.progress({place, horizon, duration, pair_rate_n, pair_rate_d, observed.progress_generation});
     }
     observed.changed.notify_all();
   };
@@ -645,11 +654,31 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   auto& mutex = observed.mutex;
   auto& changed = observed.changed;
   auto* bus = gst_element_get_bus(graph.get());
+  // The bus has one reader at a time. A seek reads it itself while it
+  // replaces the sources: it reserves the bus, and the monitor, which goes on
+  // looking for an abort, leaves the bus alone until the seek gives it back.
+  bool bus_reserved = false, bus_read = false;
   std::thread monitor([&] {
     while (!done.load()) {
       r.poll_owner();
-      GstMessage* message = gst_bus_timed_pop_filtered(
-          bus, amd.cancellation_poll_ns, GstMessageType(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
+      GstMessage* message = nullptr;
+      bool reading;
+      {
+        std::unique_lock lock(mutex);
+        if (bus_reserved)
+          changed.wait_for(
+              lock, std::chrono::nanoseconds(amd.cancellation_poll_ns), [&] { return !bus_reserved || done.load(); });
+        reading = bus_read = !bus_reserved;
+      }
+      if (reading) {
+        message = gst_bus_timed_pop_filtered(
+            bus, amd.cancellation_poll_ns, GstMessageType(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
+        {
+          std::lock_guard lock(mutex);
+          bus_read = false;
+        }
+        changed.notify_all();
+      }
       if (!message && !r.abort())
         continue;
       absl::Status status;
@@ -683,6 +712,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   });
   const auto stop_monitor = [&] {
     done.store(true);
+    changed.notify_all();
     if (monitor.joinable())
       monitor.join();
   };
@@ -719,6 +749,135 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     if (!value)
       r.reset_rates();
     return absl::OkStatus();
+  };
+  // A seek ends one run of pairs and starts another. These are the pairs and
+  // the video time of the runs before the current one, and the video time of
+  // the current one: from its first pair to the end of the last pair the
+  // source was given, on the recording's clock.
+  uint64_t earlier_frames = 0;
+  GstClockTime earlier_video = 0, covered = 0;
+  // Where the run stands, from its start, on the recording's clock: the end
+  // of the last pair the source was given, or the place a seek answered. A
+  // jump counts from here. The outputs report a pair's end on their own
+  // clocks, which can differ from this one by a nanosecond.
+  GstClockTime stands = 0;
+  const bool encoding = std::any_of(r.outputs.begin(), r.outputs.end(), [](const StreamingOutput& output) {
+    return output.kind != VaProgramSinkKind::kDiscard;
+  });
+  // What a seek resets. A lambda of C++17 cannot capture a structured binding.
+  GstElement* const seek_tracker = tracker;
+  GstElement* const seek_cropper = scoreboard_camera ? crop : nullptr;
+  // Returns whether the run was moved: a refusal is answered, moves nothing,
+  // and leaves the command parser its turn.
+  const auto seek = [&](int64_t amount, bool relative, uint64_t generation) -> absl::StatusOr<bool> {
+    // An archive holds the run from its start to its end, and so does a
+    // recording. A place named outright must lie inside the run.
+    const char* refused = encoding                             ? "local-render-required"
+        : r.telemetry                                          ? "recording-telemetry"
+        : !relative && static_cast<uint64_t>(amount) > horizon ? "position-out-of-range"
+                                                               : nullptr;
+    if (refused) {
+      g_print("HSTREAM_SEEK status=failed generation=%" G_GUINT64_FORMAT " reason=%s\n", generation, refused);
+      return false;
+    }
+    // The outputs first take every pair the source was given, as before a
+    // pause, so the flush finds no picture in work. A picture it cancelled
+    // in the cropper's wait for the scoreboard camera would fail that element
+    // for the rest of the run. A jump counts from where the run then stands.
+    // A target outside the run is moved to the nearer end of it.
+    {
+      std::unique_lock lock(mutex);
+      if (!changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || settled(); }))
+        return absl::DeadlineExceededError("Timed out waiting for the Program outputs before a seek");
+      if (!pipeline_status.ok())
+        return pipeline_status;
+    }
+    const auto position = relative ? static_cast<uint64_t>(std::clamp<__int128>(
+                                         static_cast<__int128>(stands) + amount, 0, static_cast<__int128>(horizon)))
+                                   : static_cast<uint64_t>(amount);
+    // Each output retires its work on the old position, and counts no pair
+    // of it after that. Then the graph is flushed under the same sequence
+    // number, which is how an output tells the new position's pictures.
+    const guint32 sequence = gst_util_seqnum_next();
+    for (auto* bridge : bridges) {
+      const auto status = bridge->BeginSeek(sequence);
+      if (!status.ok())
+        return status;
+    }
+    {
+      std::unique_lock lock(mutex);
+      earlier_frames += observed.frames;
+      earlier_video += covered;
+      observed.frames = observed.ended = submitted = 0;
+      covered = 0;
+      std::fill(accepted.begin(), accepted.end(), 0);
+      bus_reserved = true;
+      changed.wait(lock, [&] { return !bus_read; });
+    }
+    auto status = source->Seek(r.start + position, sequence, [](GstMessage*) {});
+    {
+      std::lock_guard lock(mutex);
+      bus_reserved = false;
+    }
+    changed.notify_all();
+    if (!status.ok())
+      return status;
+    // The flush leaves the tracker its tracks. Its stream is ended and
+    // started again, as the NVIDIA application does at a seek, so the tracks
+    // of the old position do not carry over. Object ids go on counting.
+    if (!gst_element_send_event(seek_tracker, gst_nvevent_new_pad_deleted(0)) ||
+        !gst_element_send_event(seek_tracker, gst_nvevent_new_pad_added(0)))
+      return absl::InternalError("The tracker refused its reset at a seek");
+    const auto next = r.reader.Peek();
+    if (!next.ok())
+      return next.status();
+    // The flush ended the cropper's reading of the scoreboard camera. It
+    // starts again at the pair the seek found, whose frame on the game's
+    // clock is the first pair's and the pairs between the two. The frame
+    // comes from the pair and not from the place asked for, so two seeks that
+    // find the same pair give the cropper the same frame.
+    if (seek_cropper && *next &&
+        !gst_element_send_event(
+            seek_cropper,
+            gst_event_new_custom(
+                GST_EVENT_CUSTOM_DOWNSTREAM_OOB,
+                gst_structure_new(
+                    "hstream-scoreboard-timeline",
+                    "value",
+                    G_TYPE_STRING,
+                    ScoreboardCameraTimelineValue(
+                        r.start,
+                        pair_rate_n,
+                        pair_rate_d,
+                        gst_util_uint64_scale_round(
+                            (*next)->time - first_time, pair_rate_n, guint64(pair_rate_d) * GST_SECOND))
+                        .c_str(),
+                    nullptr))))
+      return absl::InternalError("The cropper refused the scoreboard camera's place at a seek");
+    uint64_t reached;
+    {
+      std::lock_guard lock(mutex);
+      if (*next)
+        origin = (*next)->time;
+      // The place of the first pair found. Where the new place has none,
+      // which is the recording's end, the run stands at its horizon.
+      reached = *next ? (*next)->time - r.start : horizon;
+    }
+    stands = reached;
+    // The recorded track is read from the new first pair's time.
+    if (r.audio && *next)
+      for (auto* bridge : bridges) {
+        status = bridge->SetAudioOrigin(origin + r.audio_offset);
+        if (!status.ok())
+          return status;
+      }
+    // Rates measured before the jump do not hold after it.
+    r.reset_rates();
+    g_print(
+        "HSTREAM_SEEK status=ok generation=%" G_GUINT64_FORMAT " position_ns=%" G_GUINT64_FORMAT "\n",
+        generation,
+        reached);
+    return true;
   };
   auto shutdown = absl::MakeCleanup([&] {
     stop_monitor();
@@ -770,12 +929,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
              }
              return absl::OkStatus();
            },
-           [](int64_t, bool, uint64_t generation) {
-             g_print(
-                 "HSTREAM_SEEK status=failed generation=%" G_GUINT64_FORMAT " reason=local-render-required\n",
-                 generation);
-             return absl::OkStatus();
-           },
+           seek,
            [](const std::string& channel, uint64_t generation) {
              g_print(
                  "HSTREAM_PREVIEW channel=%s status=unavailable generation=%" G_GUINT64_FORMAT
@@ -812,6 +966,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   r.reset_rates();
   const char* reason = "source-eos";
   for (;;) {
+    // A run with nothing left to play ends, and takes no further command: a
+    // pause now would hold a run that has finished.
+    if (!Take(r.reader.Peek()))
+      break;
     const auto command = control->Service();
     {
       // A failure of the graph is the run's, whatever the command answered.
@@ -827,7 +985,9 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       break;
     }
     gpu::StereoPairTiming timing{};
-    // Leave both camera pads active until the mux has delivered its last pair.
+    // A seek may have moved the run, to the recording's end among other
+    // places. Leave both camera pads active until the mux has delivered its
+    // last pair.
     if (!Take(r.reader.Peek()))
       break;
     auto next = source->PushNext(&timing);
@@ -837,7 +997,9 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     }
     if (!Take(std::move(next)))
       break;
-    const auto completed = timing.time - origin + timing.duration;
+    covered = timing.time - origin + timing.duration;
+    stands = timing.time + timing.duration - r.start;
+    const auto completed = earlier_video + covered;
     ++submitted;
     if (r.clip_end && timing.time >= *r.clip_end) {
       reason = "end-boundary";
@@ -848,7 +1010,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       break;
     }
   }
-  if (!submitted)
+  // A stop before the run's first pair leaves nothing to finish. A run whose
+  // seek put it at the recording's end has no pair either, and ends as any
+  // other does.
+  if (!submitted && !earlier_frames && r.drain())
     return {0, 0, "interrupted", {}};
   // A stop can arrive while the run is paused. The outputs are resumed before
   // the graph is driven to its end, so no accepted pair is lost.
@@ -875,10 +1040,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   Require(observed.frames == submitted, "Streaming Program frame count changed before publication");
   // Every output has ended. The caller checks what they wrote before the run
   // is declared complete.
+  const auto frames = earlier_frames + submitted;
   if (r.verify)
-    Check(r.verify(submitted));
+    Check(r.verify(frames));
   if (!r.telemetry)
-    return {submitted, observed.tracks, r.drain() ? "interrupted" : reason, {}};
+    return {frames, observed.tracks, r.drain() ? "interrupted" : reason, {}};
   // The recording is complete only when the run is. The monitor is stopped,
   // and whatever it left on the bus is read here, so an error posted up to
   // this point fails the run. The last look at the abort is the cutoff: an
@@ -919,7 +1085,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const fs::path database(path ? path : "");
   g_free(path);
   Require(finalized && !database.empty(), "Program telemetry did not finalize");
-  return {submitted, observed.tracks, r.drain() ? "interrupted" : reason, database};
+  return {frames, observed.tracks, r.drain() ? "interrupted" : reason, database};
 }
 } // namespace
 

@@ -15,6 +15,7 @@
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <thread>
 
 #include "AmdPipelineOptions.h"
@@ -626,7 +627,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            verify_archives,
            report_progress,
            reset_rates}));
-  if (!completed.frames)
+  // A stop before the first pair ends the run as cancelled. A run that a seek
+  // put at the recording's end completes with no pair, as the default runner's does.
+  if (!completed.frames && std::string_view(completed.reason) == "interrupted")
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
   commit(completed.frames, completed.tracks);
   clip_reason = DrainRequested() ? "interrupted" : completed.reason;
@@ -884,7 +887,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             }
             return absl::OkStatus();
           },
-          [&](int64_t amount, bool relative, uint64_t generation) {
+          [&](int64_t amount, bool relative, uint64_t generation) -> absl::StatusOr<bool> {
             const __int128 requested = relative ? static_cast<__int128>(playback_position) + amount : amount;
             const auto position = relative ? static_cast<uint64_t>(std::clamp<__int128>(requested, 0, horizon))
                                            : static_cast<uint64_t>(amount);
@@ -893,7 +896,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                   "HSTREAM_SEEK status=failed generation=%" G_GUINT64_FORMAT " reason=%s\n",
                   generation,
                   encoding ? "local-render-required" : "position-out-of-range");
-              return absl::OkStatus();
+              return false;
             }
             if (scoreboard_camera) {
               scoreboard_camera->Cancel();
@@ -924,7 +927,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                 "HSTREAM_SEEK status=ok generation=%" G_GUINT64_FORMAT " position_ns=%" G_GUINT64_FORMAT "\n",
                 generation,
                 playback_position);
-            return absl::OkStatus();
+            return true;
           },
           select_preview,
           [&](const hm::pipeline_internal::PreviewOverlayCommand& command) {

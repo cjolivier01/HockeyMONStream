@@ -26,7 +26,9 @@ class ProgramRuntimeControl {
     // failure acknowledgment, without partially modifying the graph.
     std::function<absl::Status(uint64_t)> reset_progress;
     // Amount is a nonnegative run-relative position, or a signed relative jump.
-    std::function<absl::Status(int64_t, bool, uint64_t)> seek;
+    // Returns whether the run was moved. A request the run refuses, after
+    // answering it, leaves the run where it was and returns false.
+    std::function<absl::StatusOr<bool>(int64_t, bool, uint64_t)> seek;
     std::function<absl::Status(const std::string&, uint64_t)> preview;
     std::function<absl::Status(const pipeline_internal::PreviewOverlayCommand&)> overlays;
     // Explicit quit requests may drain completed frames. EOF/cancellation do
@@ -42,6 +44,10 @@ class ProgramRuntimeControl {
   // Processes bounded pending input; while paused, waits for resume/cancel.
   // Malformed/stale commands report failure without changing runtime state.
   // EOF while paused cancels the run; ordinary EOF leaves playback running.
+  // A seek that moved the run ends the call: the run looks at where the seek
+  // put it, which may be the recording's end, before the next command is
+  // taken. A seek the run refused does not: the commands queued behind it
+  // are taken in the same call, as they would be without it.
   absl::Status Service();
   // What the run goes on doing while it is paused: called each time the wait
   // for a command has passed one poll period without one. An error ends the
@@ -60,6 +66,6 @@ class ProgramRuntimeControl {
   std::string line_;
   uint64_t generation_{0};
   uint64_t seek_generation_{0};
-  bool paused_{false}, eof_{false}, dropping_{false};
+  bool paused_{false}, eof_{false}, dropping_{false}, sought_{false};
 };
 } // namespace hm::program

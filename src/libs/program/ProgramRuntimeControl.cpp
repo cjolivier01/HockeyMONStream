@@ -80,7 +80,11 @@ absl::Status ProgramRuntimeControl::Command(const std::string& line) {
         return absl::OkStatus();
       }
       seek_generation_ = generation;
-      return callbacks_.seek(position, relative, generation);
+      const auto moved = callbacks_.seek(position, relative, generation);
+      if (!moved.ok())
+        return moved.status();
+      sought_ = *moved;
+      return absl::OkStatus();
     }
   }
   if (!trailing && command == "@reset-progress-rate") {
@@ -177,6 +181,10 @@ absl::Status ProgramRuntimeControl::Service() {
         const auto status = Command(line);
         if (!status.ok())
           return status;
+        if (sought_) {
+          sought_ = false;
+          return absl::OkStatus();
+        }
       }
       dropping_ = false;
       continue;

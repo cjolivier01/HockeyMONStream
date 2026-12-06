@@ -60,5 +60,12 @@ int main() {
       "HSTREAM_PROGRESS processed_ns=8000000000 total_ns=8000000000 remaining_ns=0 eta_ns=0"
       " speed_x=6.000000 fps=9.000000 fps_avg=0.640000 fraction=1.000000 stage=0 instance=aggregate instances=1"
       " generation=4");
+  // A frame past the horizon, where a seek moved a run with a time limit on.
+  // The record shows the horizon, and the rate still counts the frame.
+  expect(
+      record.Line(9 * second, horizon, second, 3, 2, 4, start + milliseconds(8000)),
+      "HSTREAM_PROGRESS processed_ns=8000000000 total_ns=8000000000 remaining_ns=0 eta_ns=0"
+      " speed_x=2.000000 fps=3.000000 fps_avg=0.740741 fraction=1.000000 stage=0 instance=aggregate instances=1"
+      " generation=4");
   return ok ? 0 : 1;
 }

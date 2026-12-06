@@ -50,7 +50,9 @@ struct StreamingTelemetry {
 
 // Where a run stands once every output has taken one more pair.
 struct StreamingProgress {
-  // Video played, of the run's whole length, from the requested start.
+  // The run's place from the requested start, and its horizon: the end of
+  // the recording, of the clip, or of the time limit. A forward seek can take
+  // a run with a time limit past its horizon, since the limit counts video.
   uint64_t position_ns, horizon_ns;
   // The pair's own length, and the pair clock's rate.
   GstClockTime duration;
