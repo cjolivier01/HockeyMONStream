@@ -64,6 +64,12 @@ def verify_clip(path, frames, audio=True):
     return video
 
 
+# The players' drawing case reads squares of 8 pixels. A pixel is changed when it differs by more than 48 levels
+# in the luma or in a chroma plane, which two encodings of one picture do not. A square is drawn on when more
+# than this share of its pixels is changed, where 255 is all 64 of them: four or more.
+PLAYER_DRAWING_TILE, PLAYER_DRAWING_OVER, PLAYER_DRAWING_LEVEL = 8, 48, 15
+
+
 class PictureMismatch(AssertionError):
     """Why an archive is not a copy of another: its reason is one of the four checks of `same_picture`."""
 
@@ -260,6 +266,84 @@ def tile_differences(first, second, tile=48):
     squares = columns * rows
     by_square = [[levels[frame * squares + square] for frame in range(frames)] for square in range(squares)]
     return columns, rows, [min(values) for values in by_square], [max(values) for values in by_square]
+
+
+def tile_levels(first, second, tile, over=None):
+    """How far two archives of one size differ, frame by frame and square by square.
+
+    The two are compared in three planes: the luma, and each chroma plane at the luma's size. Without `over`, a
+    square's value in a plane is the mean absolute difference there, in 8-bit levels. With `over`, it is the
+    share of the square's pixels that differ by more than `over` levels in that plane, where 255 is all of
+    them. Returns the number of columns, the number of rows, and for each frame a list with one value for each
+    square of `tile` pixels, row by row: the greatest of the square's three values. Frames are paired by their
+    place.
+    """
+    video = video_stream(first)
+    frames = int(video["nb_frames"])
+    columns, rows = int(video["width"]) // tile, int(video["height"]) // tile
+    place = "format=yuv444p,settb=1/25,setpts=N"
+    counted = "" if over is None else "lutyuv=y='gt(val,%d)*255':u='gt(val,%d)*255':v='gt(val,%d)*255'," % (
+        over, over, over)
+    levels = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(first), "-i", str(second), "-lavfi",
+         "[0:v]%s[first];[1:v]%s[second];[first][second]blend=all_mode=difference:shortest=1,%s"
+         "crop=%d:%d:0:0,scale=%d:%d:flags=area" % (place, place, counted, columns * tile, rows * tile, columns, rows),
+         "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv444p", "-"],
+        stdout=subprocess.PIPE, check=True, timeout=300).stdout
+    squares = columns * rows
+    assert frames > 0 and frames == int(video_stream(second)["nb_frames"]) and len(levels) == frames * 3 * squares, (
+        str(first), str(second), frames, len(levels))
+    return columns, rows, [
+        [max(levels[(frame * 3 + plane) * squares + square] for plane in range(3)) for square in range(squares)]
+        for frame in range(frames)]
+
+
+def outlined_boxes(levels, columns, rows, tile, boxes, level, label):
+    """Whether one frame's differences are the outlines of `boxes`, and where they are not.
+
+    `levels` is one frame's list from `tile_levels`, and `boxes` are rectangles in the picture's pixels, each as
+    left, top, right and bottom. A square differs when its value is above `level`.
+
+    Returns three lists. `shown` holds, for each box with at least eight outline points inside the picture, the
+    share of those points that lie in a square that differs or beside one: the points are taken along the four
+    sides, one every half square. `unseen` holds the boxes with fewer points inside. `stray` holds the column
+    and row of each square that differs away from every box: outside each box widened by one square, and
+    outside the place of a label over it, `label` pixels high and six times as wide, kept inside the picture as
+    the drawing keeps it, and widened by one square too.
+    """
+    width, height = columns * tile, rows * tile
+    differs = [value > level for value in levels]
+
+    def near(x, y):
+        column, row = int(x // tile), int(y // tile)
+        return any(differs[r * columns + c]
+                   for r in range(max(0, row - 1), min(rows, row + 2))
+                   for c in range(max(0, column - 1), min(columns, column + 2)))
+
+    shown, unseen, allowed = [], [], []
+    for left, top, right, bottom in boxes:
+        step = tile / 2
+        across = [left + step * index for index in range(int((right - left) // step) + 1)]
+        down = [top + step * index for index in range(int((bottom - top) // step) + 1)]
+        points = [(x, y) for y in (top, bottom) for x in across] + [(x, y) for x in (left, right) for y in down]
+        inside = [(x, y) for x, y in points if 0 <= x < width and 0 <= y < height]
+        if len(inside) < 8:
+            unseen.append((left, top, right, bottom))
+        else:
+            shown.append(sum(1 for x, y in inside if near(x, y)) / len(inside))
+        allowed.append((left - tile, top - tile, right + tile, bottom + tile))
+        label_left = min(max(left, 0), max(0, width - 6 * label))
+        label_top = max(0, top - label)
+        allowed.append((label_left - tile, label_top - tile, label_left + 6 * label + tile, label_top + label + tile))
+    stray = []
+    for row in range(rows):
+        for column in range(columns):
+            if not differs[row * columns + column]:
+                continue
+            x, y = column * tile, row * tile
+            if not any(x + tile > a and x < c and y + tile > b and y < d for a, b, c, d in allowed):
+                stray.append((column, row))
+    return shown, unseen, stray
 
 
 def region_pixels(archive, region):
@@ -795,6 +879,119 @@ def rink_framing_case(cli, game, start, directory, case):
     verify_clip(path, frames)
     print(json.dumps(dict(case=case, exit=code, frames=frames, cameras=roles, apart=apart, settings=chosen[0])),
           flush=True)
+
+
+def player_drawing_read(case, plain, boxed, debugged, database, frames):
+    """What the players' drawing case holds its three archives and its recording to. Returns what it measured.
+
+    `boxed` is the archive of the run that drew the players and recorded `database`. `plain` is the archive of
+    the same pairs without drawing, and `debugged` the one with the debug switch.
+    """
+    video = video_stream(boxed)
+    width, height = int(video["width"]), int(video["height"])
+    (_, complete, outcome, sample_count), _, _, _, _ = telemetry_run(database)
+    assert (complete, outcome, sample_count) == (1, "end-of-stream", frames), (case, complete, outcome, sample_count)
+    connection = sqlite3.connect("file:%s?mode=ro" % database, uri=True)
+    try:
+        canvas = connection.execute("SELECT DISTINCT width, height FROM geometries").fetchall()
+        cameras = {sample: box for sample, *box in connection.execute(
+            "SELECT sample_id, left, top, width, height FROM cameras WHERE role = 'program'")}
+        tracked = {}
+        for sample, *box in connection.execute("SELECT sample_id, left, top, width, height FROM tracks"):
+            tracked.setdefault(sample, []).append(box)
+        counted = dict(connection.execute("SELECT sample_id, track_count FROM frames").fetchall())
+        turned = connection.execute(
+            "SELECT count(*) FROM replay_frames WHERE edge_rotation_left != 0 OR edge_rotation_right != 0").fetchone()[0]
+    finally:
+        connection.close()
+    # The placing below is of a picture the cropper did not turn, cut from one panorama.
+    assert len(canvas) == 1 and turned == 0, (case, canvas, turned)
+    assert {sample: len(boxes) for sample, boxes in tracked.items()} == {
+        sample: count for sample, count in counted.items() if count}, (case, "the tracks are not the counted ones")
+    # The lines are as wide as the cropper draws them: twice the picture's height over 1080.
+    tile, level = PLAYER_DRAWING_TILE, PLAYER_DRAWING_LEVEL
+    line = 2 * min(max(height / 1080, 0.5), 8)
+    columns, rows, differences = tile_levels(boxed, plain, tile, PLAYER_DRAWING_OVER)
+    assert len(differences) == frames, (case, len(differences), frames)
+    drawn = bare = hidden = players = 0
+    least = 1.0
+    for frame, levels in enumerate(differences):
+        # The recording's samples are numbered from one, in the order of the archive's frames.
+        sample = frame + 1
+        boxes = []
+        for left, top, across, down in tracked.get(sample, []):
+            # A track has the Program camera of its frame, which says where the picture was cut.
+            assert sample in cameras, (case, sample, "tracked players and no Program camera")
+            camera_left, camera_top, camera_width, camera_height = cameras[sample]
+            # The box as the tracker gives it to the cropper: kept inside the panorama.
+            right, bottom = min(left + across, canvas[0][0]), min(top + down, canvas[0][1])
+            left, top = max(left, 0), max(top, 0)
+            boxes.append(((left - camera_left) * width / camera_width, (top - camera_top) * height / camera_height,
+                          (right - camera_left) * width / camera_width,
+                          (bottom - camera_top) * height / camera_height))
+        # A label is 24 pixels high where the picture is 1080 high: six times the line's width.
+        shown, unseen, stray = outlined_boxes(levels, columns, rows, tile, boxes, level, 12 * line)
+        # Nothing is drawn away from the boxes, so a frame without tracked players is the plain picture. Every
+        # tracked player the picture shows has its box: at least half of the outline's points are drawn on.
+        # A grey box over a grey part of the picture changes its pixels by less than a changed pixel needs.
+        assert not stray, (case, sample, len(boxes), stray[:8], max(levels))
+        assert all(share >= 0.5 for share in shown), (case, sample, sorted(shown)[:4])
+        hidden += len(unseen)
+        players += len(shown)
+        if shown:
+            drawn += 1
+            least = min(least, min(shown))
+        elif not boxes:
+            bare += 1
+    # Some frames have their boxes, and at least one has no tracked player: the picture is drawn on only where
+    # the players are.
+    assert drawn > 0 and bare > 0, (case, drawn, bare)
+    # The debug switch adds the play tracker's drawing, which no archive shows: no square of its picture is
+    # drawn on beside the players' one.
+    _, _, beside = tile_levels(debugged, boxed, tile, PLAYER_DRAWING_OVER)
+    apart = max(max(levels) for levels in beside)
+    assert apart <= level, (case, "the debug switch changed the archive", apart)
+    return dict(case=case, frames=frames, drawn=drawn, bare=bare, boxes=players, least=round(least, 3),
+                hidden=hidden, debug=apart)
+
+
+def player_drawing_case(cli, game, start, directory, case):
+    """A run asked to draw the tracked players draws each one's box on the Program picture, and nothing else.
+
+    Three runs of the same quarter second: a plain one, one with the players' switch, and one with the debug
+    switch, which also turns on the play tracker's drawing and the cropper's play tracking. The second records
+    its telemetry, which says which players were tracked on each frame, where, and which part of the panorama
+    the Program picture showed.
+    """
+    recordings = directory / (case + "-recordings")
+    name = "lifecycle-drawing"
+    settings = "pipeline.ds-playtracker.private-properties."
+    plain, boxed, debugged = (directory / (case + "-" + kind + ".mp4") for kind in ("plain", "players", "debug"))
+    game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+
+    def run(path, extra):
+        code, log, _ = run_until(
+            [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE",
+             "--start-time=" + start, "-t=0.251",
+             "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
+             "--options=video_out.output_video_path=" + str(path),
+             # The three canonical switches are named by every launch, so none depends on what the game saved.
+             "--options=plot.debug_play_tracker=false,plot.plot_moving_boxes=false,"
+             "plot.plot_individual_player_tracking=false"] + extra,
+            lambda line: False)
+        assert code == 0 and path.exists(), (case, str(path), code, "".join(log)[-2000:])
+        assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+        return sum(1 for line in log if line.startswith("HSTREAM_AMD_FRAME "))
+
+    frames = run(plain, [])
+    assert run(boxed, ["--options=plot.plot_individual_player_tracking=true",
+                       "--options=" + settings + "telemetry-db-dir=" + str(recordings),
+                       "--options=" + settings + "telemetry-game-id=" + name]) == frames > 0, (case, frames)
+    assert run(debugged, ["--options=plot.debug_play_tracker=true"]) == frames, (case, frames)
+    for archive in (plain, boxed, debugged):
+        verify_clip(archive, frames)
+    print(json.dumps(player_drawing_read(case, plain, boxed, debugged,
+                                         recordings / (name + "_telemetry-1.db"), frames)), flush=True)
 
 
 def rink_map_panel(width, height, length, across):
@@ -1801,7 +1998,8 @@ if __name__ == "__main__":
                          "archive_controls", "clip_drain_abort",
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
                          "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort",
-                         "stitched", "stitched_only", "stitched_abort", "rink_map", "rink_framing"]
+                         "stitched", "stitched_only", "stitched_abort", "rink_map", "rink_framing",
+                         "player_drawing"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
@@ -1816,6 +2014,8 @@ if __name__ == "__main__":
                 stitched_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "rink_framing":
                 rink_framing_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case == "player_drawing":
+                player_drawing_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "seek_discard":
                 seek_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("preview_"):

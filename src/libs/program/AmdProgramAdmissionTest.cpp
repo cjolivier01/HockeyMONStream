@@ -109,6 +109,82 @@ int main(int argc, char** argv) {
         Check(admitted.ok(), "A runner that frames by the rink map refused rink framing: " + admitted.ToString());
       }
     }
+    // The drawing switches are admitted by the runner whose cropper and play tracker take them, and by that
+    // alone: recording telemetry and framing by the rink map do not admit them.
+    const auto admit =
+        [&](const std::string& option, bool draws, const YAML::Node& user = YAML::Node(YAML::NodeType::Map)) {
+          auto config = hm::config::ResolveProgramConfiguration(
+              baseline, user, YAML::Node(YAML::NodeType::Map), native, {video, option});
+          Check(config.ok(), config.status().ToString());
+          return hm::program::ValidateAmdProgramAdmission(*config, true, true, draws);
+        };
+    for (const auto* drawing :
+         {"plot.debug_play_tracker=true",
+          "plot.plot_moving_boxes=true",
+          "plot.plot_individual_player_tracking=true",
+          "pipeline.hmplaycropper.plot-play-tracking=1",
+          "pipeline.ds-playtracker.draw=1",
+          "pipeline.hmplaycropper.plot-player-tracking=1",
+          "pipeline.hmplaycropper.private-properties.plot-play-tracking=1",
+          "pipeline.ds-playtracker.private-properties.draw=1"}) {
+      Check(admit(drawing, true).ok(), std::string("A runner that draws refused ") + drawing);
+      const auto status = admit(drawing, false);
+      Check(
+          absl::IsUnimplemented(status) && status.message().find("diagnostic drawing: pipeline.") != std::string::npos,
+          std::string("A runner that records and frames, and does not draw, admitted ") + drawing + ": " +
+              status.ToString());
+    }
+    // A setting the drawing resolver refuses is refused for either runner, on or off.
+    for (const auto* misplaced :
+         {"pipeline.hmplaycropper.properties.plot-player-tracking=0",
+          "pipeline.ds-playtracker.properties.draw=1",
+          "pipeline.hmplaycropper.plot_play_tracking=0",
+          "pipeline.hmplaycropper.private-properties.plot-player-tracking=true"})
+      for (const bool draws : {false, true})
+        Check(
+            absl::IsInvalidArgument(admit(misplaced, draws)),
+            std::string("A drawing setting the resolver refuses was admitted: ") + misplaced);
+    // Five canonical switches ask for drawing that no native code makes. Either runner refuses one that is on.
+    for (const auto* unread :
+         {"plot.plot_boundaries=true",
+          "plot.plot_all_detections=true",
+          "plot.plot_trajectories=true",
+          "plot.plot_speed=true",
+          "plot.plot_ice_mask=true"})
+      for (const bool draws : {false, true}) {
+        const auto status = admit(unread, draws);
+        Check(
+            absl::IsUnimplemented(status) && status.message().find("diagnostic overlays") != std::string::npos,
+            std::string("A switch no native code reads was admitted: ") + unread + ": " + status.ToString());
+      }
+    {
+      // The element reads a private property after its own key. One that turns the boxes off wins over a
+      // canonical switch from a higher layer, so a runner that does not draw has nothing to refuse.
+      YAML::Node user;
+      user["pipeline"]["hmplaycropper"]["private-properties"]["plot-player-tracking"] = 0;
+      Check(
+          admit("plot.plot_individual_player_tracking=true", false, user).ok(),
+          "A private property that turns the players' boxes off did not win");
+    }
+    // The NVIDIA application lets a typed private string replace the cropper's whole private map, the drawing
+    // switches with it. A runner that draws reads no such string and refuses the key by name, whatever it
+    // holds. A runner that does not draw leaves the key alone, as before.
+    for (const auto* spelled : {"plugin-private-config", "plugin_private_config"})
+      for (const auto* held : {"plot-player-tracking=1", ""}) {
+        YAML::Node user;
+        user["pipeline"]["hmplaycropper"]["properties"][spelled] = held;
+        const auto status = admit("pipeline.hmaudio.enable=0", true, user);
+        Check(
+            absl::IsUnimplemented(status) &&
+                status.message().find(std::string("pipeline.hmplaycropper.properties.") + spelled) != std::string::npos,
+            std::string(
+                "A runner that draws accepted the cropper's typed private string, or refused it without its "
+                "name: ") +
+                spelled + ": " + status.ToString());
+        Check(
+            admit("pipeline.hmaudio.enable=0", false, user).ok(),
+            std::string("A runner that does not draw refused the cropper's typed private string: ") + spelled);
+      }
     Check(
         absl::IsInvalidArgument(check({video, "pipeline.player-analytics.pose.enable=maybe"})),
         "Malformed flag accepted");

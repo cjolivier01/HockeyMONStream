@@ -167,6 +167,10 @@ absl::Status VaPreviewLayers::Draw(
   const auto* transform = panorama ? &whole : preview_overlay::find_playcropper_transform_meta(frame);
   if (!snapshot || !transform)
     return absl::OkStatus();
+  // Boxes the cropper drew are in the Program picture already. The Players
+  // layer adds none to it, as the NVIDIA preview adds none.
+  if (!panorama && (transform->baked_player_layers & overlay::kPlayerBoxes))
+    players = false;
   commands_.Clear();
   // The list keeps what it has when it is full. A drawing it cannot hold
   // whole is not drawn at all: `full` says the list, or its text, ran out.

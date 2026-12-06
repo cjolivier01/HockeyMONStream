@@ -2643,6 +2643,44 @@ event. Its stored configuration names, among the resolved settings, the
 directory the play tracker was given. The default AMD runner still refuses
 rink framing.
 
+A launch can ask this runner's cropper and play tracker for their diagnostic
+drawing. Three switches do: the cropper's `plot-player-tracking` and
+`plot-play-tracking`, and the play tracker's `draw`.
+`program/ProgramDiagnosticDrawing` resolves them. Each is its element's own
+key, as `pipeline.hmplaycropper.plot-player-tracking`. Two canonical switches
+map onto each, by the rule of the NVIDIA configurator's mapping:
+`plot.debug_play_tracker` or `plot.plot_individual_player_tracking` onto the
+players' switch, and `plot.debug_play_tracker` or `plot.plot_moving_boxes`
+onto the other two. The mapped value is on when either canonical switch is on.
+It has the layer of the highest canonical switch that is on, or of the highest
+one when neither is. The element's own key wins from that layer or a higher
+one. The element reads its `private-properties` after its own key, so the same
+name there wins, whichever layer wrote it. It is 0 or 1 there, and anything
+else is refused: the element reads a number there and would take other text
+for 0. The name under the element's typed `properties` is refused, because it
+is no property of the element. The element's own key spelled with underscores
+is refused, because the resolver would not have seen it. The cropper's typed
+`plugin-private-config` is refused too. The NVIDIA application lets it replace
+the cropper's private settings, and this runner builds those itself.
+
+With the players' switch on, the cropper draws each tracked player's box on
+the Program picture, and the runner has the play tracker colour the tracked
+players for it. Every Program output is made from that picture, so the
+archive, the 4K copy, the mobile copy and the Program preview carry the
+boxes. The Program preview's Players layer then adds none to them. The
+stitched archive and the Stitched and source previews are made from other
+pictures, which are not drawn on. With `draw` on, the play tracker attaches
+its own drawing to each frame. No archive shows that drawing. The cropper
+puts it only in the window its `show` switch opens, and this runner gives the
+cropper no `show`. A preview shows it through the Play layer, whether `draw`
+is on or not. The default AMD runner refuses a launch that resolves any of
+the three switches on.
+
+Five more canonical switches ask for drawing: `plot.plot_boundaries`,
+`plot.plot_all_detections`, `plot.plot_trajectories`, `plot.plot_speed` and
+`plot.plot_ice_mask`. No native code makes it. Both AMD runners refuse one
+that is on.
+
 A graceful Stop drains the accepted pairs. An abort while the archives are
 still unnamed retires them. A standalone run then links its archives one at a
 time, as the default runner does: if a later link fails or the run is aborted
@@ -2863,7 +2901,9 @@ snapshot the encoded rink map reads, and the cropper leaves its transform on
 the frame. `VaPreviewLayers` maps each player's box through that transform
 and draws its outline in the track's colour. A player the camera ignores is
 grey and labelled, and a goalie or a referee is named, with the shared label
-the NVIDIA preview uses. The default runner draws the boxes from its own
+the NVIDIA preview uses. Where the cropper's transform says the cropper drew
+the boxes on the Program picture, the layer draws none on Program, as the
+NVIDIA preview draws none. The default runner draws the boxes from its own
 tracker's observations.
 
 The Play layer is the play tracker's own drawing: the rectangles, lines,

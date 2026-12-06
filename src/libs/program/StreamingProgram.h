@@ -9,6 +9,7 @@
 #include "hstream/src/libs/program/PreviewOverlayRuntime.h"
 #include "hstream/src/libs/program/ProgramAudioConfig.h"
 #include "hstream/src/libs/program/ProgramCalibration.h"
+#include "hstream/src/libs/program/ProgramDiagnosticDrawing.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "hstream/src/libs/program/ProgramRinkFraming.h"
@@ -153,6 +154,10 @@ struct StreamingProgramRequest {
   // the one `@set-preview-overlays` last changed it to. Required. This runner
   // draws the Players, Play and Rink layers, on Program and on Stitched.
   pipeline_internal::PreviewOverlayRuntimeState* overlays = nullptr;
+  // The diagnostic drawing the shared cropper and play tracker are asked for.
+  // The players' boxes are drawn on the Program picture, which every Program
+  // output then carries.
+  ProgramDiagnosticDrawing drawing{};
 };
 
 struct StreamingProgramResult {

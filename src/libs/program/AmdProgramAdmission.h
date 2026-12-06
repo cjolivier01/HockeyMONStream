@@ -11,8 +11,16 @@ namespace hm::program {
 // typed `plugin-private-config` that application lets replace them. A runner
 // whose play tracker can frame by the reviewed rink map admits
 // `rink-camera-enable`; `ResolveProgramRinkFraming` then resolves it.
+// The three diagnostic drawing switches are resolved by
+// `ResolveProgramDiagnosticDrawing` for every runner, and a setting that
+// resolver refuses is refused here. A runner whose cropper and play tracker
+// are the shared elements admits a switch that is on. It builds the cropper's
+// private settings itself, so it refuses the typed `plugin-private-config`
+// the NVIDIA application lets replace them. A runner without those elements
+// refuses a switch that is on.
 absl::Status ValidateAmdProgramAdmission(
     const config::ProgramConfiguration& config,
     bool records_telemetry = false,
-    bool frames_by_rink_map = false);
+    bool frames_by_rink_map = false,
+    bool draws_diagnostics = false);
 } // namespace hm::program

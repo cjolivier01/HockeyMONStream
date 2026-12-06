@@ -2,6 +2,7 @@
 #include "hstream/src/libs/gpu/Runtime.h"
 
 #include "hstream/src/libs/common/PreviewOverlayMeta.h"
+#include "hstream/src/libs/draw_display/PlayerOverlays.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #include "hstream/src/libs/program/VaProgramOutput.h"
@@ -602,6 +603,29 @@ void PlayerBoxes(bool ten) {
   Check(hm::preview_overlay::add_playcropper_transform_meta(doubled, transform), "attach a transform to the panorama");
   Check(scaled(doubled).bytes == drawn.bytes, "the whole panorama's boxes followed the cropper's transform");
   Check(scaled(without_players).bytes == plain.bytes, "a panorama frame without players was drawn on");
+
+  // The cropper says in its transform which player layers it drew on the
+  // Program picture. Boxes it drew are not drawn again there.
+  namespace layer = hm::draw_display::analytics;
+  auto carried = transform;
+  carried.baked_player_layers = layer::kPlayerBoxes | layer::kPose;
+  Batch program;
+  auto* with_boxes = program.Frame();
+  Check(hm::preview_overlay::add_playcropper_transform_meta(with_boxes, carried), "attach a transform with boxes");
+  Check(hm::preview_overlay::add_prepared_overlay_snapshot_meta(with_boxes, snapshot), "attach its players");
+  Check(boxed(with_boxes).bytes == plain.bytes, "the Players layer drew boxes the cropper had drawn");
+  // Another layer the cropper drew leaves the boxes to the Players layer.
+  carried.baked_player_layers = layer::kPose;
+  auto* with_pose = program.Frame();
+  Check(hm::preview_overlay::add_playcropper_transform_meta(with_pose, carried), "attach a transform with poses");
+  Check(hm::preview_overlay::add_prepared_overlay_snapshot_meta(with_pose, snapshot), "attach its players");
+  Check(boxed(with_pose).bytes == drawn.bytes, "the cropper's pose layer took the Players layer's boxes away");
+  // The whole panorama is not the cropper's picture, and keeps its boxes.
+  carried.baked_player_layers = layer::kPlayerBoxes;
+  auto* seen_whole = program.Frame();
+  Check(hm::preview_overlay::add_playcropper_transform_meta(seen_whole, carried), "attach a transform to the whole");
+  Check(hm::preview_overlay::add_prepared_overlay_snapshot_meta(seen_whole, stitched), "attach the whole's players");
+  Check(scaled(seen_whole).bytes == drawn.bytes, "the whole panorama lost its boxes to the cropper's");
 }
 
 // The Play layer: the play tracker's own drawing, through the cropper's

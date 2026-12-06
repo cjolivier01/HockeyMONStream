@@ -6,6 +6,10 @@ each for the reason named here.
 
 `tile_differences` is what says where a run drew its scoreboard. This holds it to a patch drawn into a copy,
 to the same patch one square over, and to a copy without one.
+
+`tile_levels` and `outlined_boxes` are what say that a run drew its players' boxes. This holds them to boxes
+outlined in a copy, to a list that names other boxes than the drawn ones, to a label over a box and a patch
+beside one, and to a change of colour alone.
 """
 
 from fractions import Fraction
@@ -186,4 +190,84 @@ if __name__ == "__main__":
                "drawbox=x=96:y=48:w=96:h=48:color=0x2010A0:t=fill:enable='gte(n,6)'")
         least, greatest = lifecycle.colour_share(tinted, (64, 32, 112, 56), (0x20, 0x10, 0xA0), 24)
         assert least <= 0.01 and greatest >= 0.99, (least, greatest)
+
+        # `tile_levels` gives every frame's squares, from the luma and from both chroma planes. `outlined_boxes`
+        # reads one frame of it against the boxes that should be outlined there. Two boxes are drawn into a
+        # copy from the fourth frame on, each line 4 wide and centred on the box's side.
+        boxes = [(100, 60, 220, 300), (400, 100, 520, 200)]
+
+        def outline(box, colour="yellow", when="gte(n,3)"):
+            left, top, right, bottom = box
+            return "drawbox=x=%d:y=%d:w=%d:h=%d:color=%s:t=4:enable='%s'" % (
+                left - 2, top - 2, right - left + 4, bottom - top + 4, colour, when)
+
+        def levels_of(name, video_filter):
+            path = directory / ("outlined-%s.mp4" % name)
+            encode(["-i", str(original)], path, frames, 20, video_filter)
+            columns, rows, levels = lifecycle.tile_levels(path, plain, 8)
+            assert (columns, rows) == (80, 45) and len(levels) == frames and len(levels[0]) == 80 * 45
+            return levels
+
+        def read(levels, expected):
+            return lifecycle.outlined_boxes(levels, 80, 45, 8, expected, 16, 24)
+
+        drawn = levels_of("boxes", ",".join(outline(box) for box in boxes))
+        # Before the boxes are there, nothing differs, and no box is found.
+        for frame in range(3):
+            shown, unseen, stray = read(drawn[frame], [])
+            assert (shown, unseen, stray) == ([], [], []), (frame, shown, unseen, stray[:4])
+            shown, unseen, stray = read(drawn[frame], boxes)
+            assert shown == [0, 0] and not stray, (frame, shown, stray[:4])
+        # From then on both are outlined along their sides, and nothing differs away from them. A yellow line
+        # over a part of this picture that is as bright differs by less than a square needs, so a few points
+        # of an outline can be missed.
+        for frame in range(3, frames):
+            shown, unseen, stray = read(drawn[frame], boxes)
+            assert len(shown) == 2 and min(shown) >= 0.9 and not unseen and not stray, (
+                frame, shown, unseen, stray[:4])
+            # A box that is not on the list is a difference away from the listed one.
+            shown, unseen, stray = read(drawn[frame], boxes[:1])
+            assert len(shown) == 1 and shown[0] >= 0.9 and stray, (frame, shown, len(stray))
+            # Boxes listed four squares from where they are drawn: little of either outline is found, and the
+            # drawn outlines lie away from them.
+            moved = [(left + 32, top + 32, right + 32, bottom + 32) for left, top, right, bottom in boxes]
+            shown, unseen, stray = read(drawn[frame], moved)
+            assert max(shown) < 0.5 and stray, (frame, shown, len(stray))
+            # A box that lies almost wholly outside the picture is not judged.
+            shown, unseen, stray = read(drawn[frame], boxes + [(-300, -200, 10, 10)])
+            assert len(shown) == 2 and min(shown) >= 0.9 and unseen == [(-300, -200, 10, 10)] and not stray, (
+                frame, shown, unseen)
+        # A label over a box belongs to it: a patch 24 high within six times that width, above the box's left
+        # corner. The same patch to the right of the box does not.
+        over = levels_of("label", outline(boxes[0]) + ",drawbox=x=104:y=36:w=96:h=20:color=white:t=fill")
+        shown, unseen, stray = read(over[frames - 1], boxes[:1])
+        assert shown[0] >= 0.9 and not stray, (shown, stray[:4])
+        beside = levels_of("beside", outline(boxes[0]) + ",drawbox=x=260:y=160:w=96:h=20:color=white:t=fill")
+        shown, unseen, stray = read(beside[frames - 1], boxes[:1])
+        assert shown[0] >= 0.9 and stray and all(31 <= column <= 45 and 19 <= row <= 23 for column, row in stray), (
+            shown, stray)
+        # A box at the picture's right edge has its label moved left to stay inside, as the drawing moves it.
+        edge = (560, 100, 630, 200)
+        at_edge = levels_of("edge", outline(edge) + ",drawbox=x=500:y=78:w=130:h=20:color=white:t=fill")
+        shown, unseen, stray = read(at_edge[frames - 1], [edge])
+        assert shown[0] >= 0.9 and not stray, (shown, stray[:4])
+        # With `over`, a square's value is the share of its pixels that differ by more than that many levels,
+        # where 255 is all of them. A yellow line 4 wide fills half of a square of 8 that it runs through, or a
+        # quarter of each of two. Away from the boxes two encodings of one picture have no such pixel.
+        columns, rows, counted = lifecycle.tile_levels(directory / "outlined-boxes.mp4", plain, 8, 48)
+        assert (columns, rows) == (80, 45) and len(counted) == frames
+        assert max(counted[0]) == max(counted[2]) == 0, (max(counted[0]), max(counted[2]))
+        shown, unseen, stray = lifecycle.outlined_boxes(counted[frames - 1], 80, 45, 8, boxes, 15, 24)
+        assert len(shown) == 2 and min(shown) >= 0.9 and not stray, (shown, stray[:4])
+        # A row of squares through the first box's top side, away from its corners: each is a quarter or a
+        # half changed.
+        top_row = [counted[frames - 1][(60 // 8) * 80 + column] for column in range(110 // 8 + 1, 210 // 8)]
+        assert all(48 <= value <= 144 for value in top_row), top_row
+        # A change of colour alone is a difference: the chroma planes are read, not the luma alone. Here one
+        # chroma plane is raised by 30. Half of the squares differ by 20 or more, and the luma of no square
+        # differs by the 16 these readings use.
+        tinted_levels = levels_of("chroma", "lutyuv=u=clipval+30")
+        _, _, _, luma = lifecycle.tile_differences(directory / "outlined-chroma.mp4", plain, 8)
+        middle = sorted(tinted_levels[0])[len(tinted_levels[0]) // 2]
+        assert middle >= 20 and max(luma) < 16, (middle, max(luma))
     print("lifecycle picture comparison: ok")
