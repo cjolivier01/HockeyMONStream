@@ -752,7 +752,8 @@ cc_library(
         "//src/apps/apps-common:hstream_batch_demux",
         "//src/gst-plugins/gst-fieldmask:saved_field_mask", "//src/gst-plugins/gst-hminfer:hminfer",
         "//src/gst-plugins/gst-hmtracker:hmtracker", "//src/libs/gpu/vaapi:va_stereo_video",
-        "//src/libs/media:mp4_audio_reader", "//src/libs/stitching:stitching_core",
+        "//src/libs/media:mp4_audio_reader", "//src/libs/scoreboard:camera_clock",
+        "//src/libs/stitching:stitching_core",
         "@com_google_absl//absl/cleanup",
     ],
 )

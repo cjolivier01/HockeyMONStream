@@ -26,6 +26,11 @@ import threading
 import time
 
 
+# A playback record's fields, in the order both AMD runners print them.
+PROGRESS_FIELDS = ["processed_ns", "total_ns", "remaining_ns", "eta_ns", "speed_x", "fps", "fps_avg", "fraction",
+                   "stage", "instance", "instances", "generation"]
+
+
 def clean_environment():
     """The caller's environment without what would make a run a desktop's or a managed job's."""
     env = os.environ.copy()
@@ -523,6 +528,69 @@ def picture_levels(archive):
     return mean, (sum((value - mean) ** 2 for value in pixels) / len(pixels)) ** 0.5
 
 
+def pause_and_resume(args):
+    """A launch that is paused at its twelfth pair, stopped for a second, resumed, and asked to end ten pairs on.
+
+    Returns its exit status, what it printed, the pairs it reported, how far the exchange got, which is
+    `ending` once the run was asked to end, and the pairs it had reported when it was asked.
+    """
+    process = subprocess.Popen(args, env=clean_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, bufsize=1)
+    lines = queue.Queue()
+
+    def read():
+        for line in process.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+
+    def send(command):
+        process.stdin.write(command + "\n")
+        process.stdin.flush()
+
+    log, frames, state, resumed_at, asked_at = [], 0, "running", None, None
+    began = time.monotonic()
+    try:
+        while time.monotonic() - began < 150:
+            try:
+                line = lines.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if line is None:
+                break
+            log.append(line)
+            if line.startswith("HSTREAM_AMD_FRAME "):
+                frames += 1
+                if frames == 12 and state == "running":
+                    send("@process-pause 9")
+                    state = "asked"
+                elif state == "resumed" and frames >= resumed_at + 10:
+                    send("@quit")
+                    state = "ending"
+                    asked_at = frames
+            elif "HSTREAM_PROCESS_PAUSE status=prepared generation=9" in line and state == "asked":
+                # The desktop stops the process when it reads this line.
+                os.kill(process.pid, signal.SIGSTOP)
+                os.waitpid(process.pid, os.WUNTRACED)
+                time.sleep(1)
+                os.kill(process.pid, signal.SIGCONT)
+                send("@process-resume 9")
+                state = "paused"
+            elif "HSTREAM_PROCESS_PAUSE status=resumed generation=9" in line and state == "paused":
+                resumed_at = frames
+                state = "resumed"
+        return process.wait(timeout=30), log, frames, state, asked_at
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
 def stitched_case(cli, game, start, directory, case):
     """The stitched archive is the uncropped panorama, in its own shape, as the encoder takes it.
 
@@ -533,17 +601,22 @@ def stitched_case(cli, game, start, directory, case):
     aborted = case == "stitched_abort"
     limit = Decimal("0.251")
 
-    def run(name, extra):
-        """One launch: its exit status, what it printed, and the two files it was told to write."""
+    def launch(name):
+        """A launch's arguments, and the two files they tell it to write."""
         program = directory / (name + "-program.mp4")
         stitched = directory / (name + "-stitched.mp4")
-        args = [
+        return [
             cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--start-time=" + start,
             "--enable-sinks=" + ("ENCODE_STITCHED_FILE" if alone else "ENCODE_FILE,ENCODE_STITCHED_FILE"),
             "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
             "--options=video_out.output_video_path=" + str(program),
             "--options=pipeline.sink5.output-file=" + str(stitched),
-        ] + extra
+        ], program, stitched
+
+    def run(name, extra):
+        """One launch: its exit status, what it printed, and the two files it was told to write."""
+        args, program, stitched = launch(name)
+        args += extra
         if aborted:
             code, log, reached = run_until(
                 args + ["-t=20"], lambda line: line.startswith("HSTREAM_AMD_FRAME sequence=19 "))
@@ -605,9 +678,23 @@ def stitched_case(cli, game, start, directory, case):
         pairs = [(bright_stitched, stitched)] if alone else [(bright_program, program), (bright_stitched, stitched)]
         toned = [round(picture_levels(bright)[0] / picture_levels(plain)[0], 3) for bright, plain in pairs]
         assert all(1.07 < gain < 1.16 for gain in toned), (case, "exposure", toned)
+    paused = None
+    if alone:
+        # With the stitched archive alone, no output takes the Program path's picture, and a pause waits for
+        # that path's own end. The run is paused, stopped, resumed and asked to end. It must acknowledge
+        # the pause and the resume, end within sixty pairs of the request, and publish as many pictures as
+        # the pairs it reported. Sixty pairs are a second of video: the pairs in work when the request came
+        # are far fewer, and a run that went on to its limit of 20 s would report over a thousand more.
+        args, _, held = launch(case + "-paused")
+        status, text, paused, state, asked_at = pause_and_resume(args + ["-t=20"])
+        assert status == 0 and state == "ending", (case, status, state, "".join(text)[-2000:])
+        finished = [line for line in text if line.startswith("HSTREAM_AMD_COMPLETE ")]
+        assert len(finished) == 1 and ("frames=%d " % paused) in finished[0], (case, finished, paused)
+        assert 22 <= asked_at <= paused <= asked_at + 60, (case, "the run did not end at its stop", asked_at, paused)
+        verify_clip(held, paused)
     print(json.dumps(dict(case=case, exit=code, frames=reported, panorama=[width, height], encoded=list(encoded),
                           detail=None if detail is None else round(detail), exposure=toned,
-                          published=stitched.exists())), flush=True)
+                          published=stitched.exists(), paused=paused)), flush=True)
 
 
 def rink_framing_case(cli, game, start, directory, case):
@@ -890,6 +977,7 @@ def run_case(cli, game, start, directory, case, streaming=False):
     clip_result = []
     acted = False
     pause_acknowledged = False
+    resumed_at = None
     seek_ok = False
     started = time.monotonic()
     log = []
@@ -944,6 +1032,9 @@ def run_case(cli, game, start, directory, case, streaming=False):
                         os.kill(process.pid, signal.SIGCONT)
                     elif case.startswith("paused_"):
                         send("@process-pause 9")
+            if "HSTREAM_PROCESS_PAUSE status=prepared generation=5" in line and case == "archive_controls":
+                # The paused run takes its resume and goes on to its limit.
+                send("@process-resume 5")
             if "HSTREAM_PROCESS_PAUSE status=prepared generation=9" in line:
                 pause_acknowledged = True
                 if case == "paused_quit":
@@ -960,6 +1051,21 @@ def run_case(cli, game, start, directory, case, streaming=False):
                     os.waitpid(process.pid, os.WUNTRACED)
                     os.kill(process.pid, signal.SIGCONT)
                     process.send_signal(signal.SIGINT)
+                elif case == "paused_long":
+                    # The process stands still for longer than the baseline's 30 s operation timeout, then
+                    # goes on: no deadline of the run may have been running while it stood.
+                    os.kill(process.pid, signal.SIGSTOP)
+                    os.waitpid(process.pid, os.WUNTRACED)
+                    time.sleep(32)
+                    os.kill(process.pid, signal.SIGCONT)
+                    send("@process-resume 9")
+            if "HSTREAM_PROCESS_PAUSE status=resumed generation=9" in line and case == "paused_long":
+                resumed_at = frames
+            if case == "paused_long" and resumed_at is not None and frames >= resumed_at + 10:
+                # Ten more pairs after the long pause, then an ordinary stop.
+                send("@quit")
+                resumed_at = None
+                pause_acknowledged = "resumed"
         code = process.wait(timeout=5)
         expected = {"clip_drain_abort": 143, "sigterm": 143, "archives_abort": 143, "abort_then_stop": 143, "paused_eof": 1, "queued_quit": 130, "clip_queued_quit": 130}.get(case, 0)
         if review:
@@ -974,6 +1080,8 @@ def run_case(cli, game, start, directory, case, streaming=False):
             assert hashlib.sha256((review_directory.parent / "rink_mask_0.png").read_bytes()).digest() == original_mask
         if case.startswith("paused_"):
             assert pause_acknowledged, (case, "pause was never acknowledged")
+        if case == "paused_long":
+            assert pause_acknowledged == "resumed", (case, "the run did not go on after its pause")
         if clip:
             reason = "end-boundary" if boundary else "source-eos" if seek else "interrupted"
             assert clip_result == [reason], (case, clip_result)
@@ -1021,7 +1129,9 @@ def run_case(cli, game, start, directory, case, streaming=False):
         if case == "archive_controls":
             for ack in ["HSTREAM_SEEK status=failed generation=1 reason=local-render-required",
                         "HSTREAM_PROGRESS status=reset generation=2", "HSTREAM_PREVIEW channel=program status=unavailable generation=3",
-                        "HSTREAM_PREVIEW_OVERLAYS status=failed generation=4", "HSTREAM_PROCESS_PAUSE status=failed generation=5"]:
+                        "HSTREAM_PREVIEW_OVERLAYS status=failed generation=4",
+                        "HSTREAM_PROCESS_PAUSE status=prepared generation=5",
+                        "HSTREAM_PROCESS_PAUSE status=resumed generation=5"]:
                 assert any(ack in line for line in log), (case, ack)
             assert any(line.startswith("HSTREAM_PROGRESS processed_ns=") and "generation=2" in line for line in log)
         if streaming:
@@ -1031,6 +1141,16 @@ def run_case(cli, game, start, directory, case, streaming=False):
             assert not any(line.startswith("HSTREAM_TELEMETRY ") for line in log), (case, "recorded telemetry")
             completed = [line for line in log if line.startswith("HSTREAM_AMD_COMPLETE ")]
             assert bool(completed) == (code == 0), (case, completed)
+            # As many playback records as pairs, each with the default runner's fields in its order. What the
+            # rates say is amd_playback_record_test's, at moments it chooses: a slow host can leave every
+            # interval here without one.
+            progress = [dict(word.split("=", 1) for word in line.split()[1:])
+                        for line in log if line.startswith("HSTREAM_PROGRESS processed_ns=")]
+            assert len(progress) == frames, (case, len(progress), frames)
+            for record in progress:
+                assert list(record) == PROGRESS_FIELDS, (case, record)
+                assert (record["stage"], record["instance"], record["instances"]) == ("0", "aggregate", "1"), (
+                    case, record)
             if completed:
                 assert frames > 0 and ("frames=" + str(frames) + " ") in completed[0], (case, frames, completed)
         if published:
@@ -1084,14 +1204,18 @@ if __name__ == "__main__":
         streaming = "--streaming" in sys.argv[2:]
         requested = [arg for arg in sys.argv[2:] if arg != "--streaming"]
         if streaming and not requested:
-            requested = ["limit_one", "clip_boundary", "clip_settings_overlay", "clip_interrupted", "sigterm", "clip_queued_quit", "archive_controls", "clip_drain_abort",
+            requested = ["limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
+                         "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_queued_quit",
+                         "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
+                         "archive_controls", "clip_drain_abort",
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
                          "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort",
                          "stitched", "stitched_only", "stitched_abort", "rink_map", "rink_framing"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
-            "paused_sigint", "sigterm", "abort_then_stop", "paused_eof", "queued_quit", "archive_codecs", "rink_map",
+            "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
+            "archive_codecs", "rink_map",
         ]:
             if case.startswith("scoreboard_"):
                 scoreboard_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)

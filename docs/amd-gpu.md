@@ -2581,6 +2581,39 @@ time, as the default runner does: if a later link fails or the run is aborted
 between two, the archives already linked stay published. A managed run
 publishes its set through the finalizer. The ordinary
 `hstream-finalize --game-dir DIR --new-run -- RUNNER ARGS...` wrapper runs the
-same managed publication and cleanup transaction as the default CLI. Preview,
-seeking, pause, live input and alternate application YAMLs are outside this
+same managed publication and cleanup transaction as the default CLI.
+
+The runner takes `@process-pause N` and `@process-resume N` as the default
+runner does, on any run. The acknowledgement of a pause is the last step of
+it. The runner first waits until every output has taken every pair the source
+was given: its bridge has handed the picture and the pair's audio to the
+output's own pipeline. An archive's muxer may still hold the last picture
+then, until the next one gives it its length. A run with no Program output
+still works on each pair in the Program path, and the runner waits for that
+path's end too. It then pauses each output's own pipeline and stops the
+scoreboard camera's clock, and then answers `status=prepared`. If the wait or
+a pause fails, the pause is not acknowledged, and the error ends the run. A
+resume starts the outputs and the clock again in the same order.
+
+A Stop that arrives while a paused run has been given a pair resumes the
+outputs and drains them, so the archive keeps every accepted pair. A Stop
+before the first pair ends the run as interrupted, paused or not. An abort
+ends a paused run without an archive. So does the loss of the command stream,
+unless a Stop is already pending when the run looks at it: the Stop then has
+its way. So does a failure of the graph or of an output's own pipeline: a
+paused run looks for both each time its wait for a command has passed a poll
+period.
+`@set-render-audio-muted` answers with no branch: no output of this runner
+plays the recorded audio.
+
+Each pair that every output has taken prints one `HSTREAM_PROGRESS` record,
+the default runner's: the place in the run, the estimated time left, the
+speed, and the frame rate now and on average. The application keeps the rates
+for both runners (`AmdPlaybackRecord`, whose text and rates
+`amd_playback_record_test` holds at moments it chooses). They count completed
+pairs, which arrive in the order the outputs finish them. The rates start
+when the run is ready for its first pair. A resume starts them again, and so
+does `@reset-progress-rate` with a newer generation.
+
+Preview, seeking, live input and alternate application YAMLs are outside this
 entry point.

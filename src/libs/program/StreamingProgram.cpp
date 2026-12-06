@@ -27,6 +27,7 @@
 #include "hstream/src/libs/program/VaSinkConversion.h"
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
 #include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
+#include "hstream/src/libs/scoreboard/CameraClock.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 
@@ -107,6 +108,20 @@ struct Observations {
   std::mutex mutex;
   std::condition_variable changed;
   uint64_t frames = 0, tracks = 0, progress_generation = 0;
+  // Where the run has no Program output, the Program path still works on
+  // every pair, and its picture is dropped at its end. These are whether the
+  // run has that end, and the pairs whose picture has reached it.
+  bool program_end = false;
+  uint64_t ended = 0;
+  static GstPadProbeReturn OnProgramEnd(GstPad*, GstPadProbeInfo*, gpointer data) {
+    auto& self = *static_cast<Observations*>(data);
+    {
+      std::lock_guard lock(self.mutex);
+      ++self.ended;
+    }
+    self.changed.notify_all();
+    return GST_PAD_PROBE_OK;
+  }
   static GstPadProbeReturn OnTracks(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
     auto& self = *static_cast<Observations*>(data);
     auto* batch = gst_buffer_get_nvds_batch_meta(GST_PAD_PROBE_INFO_BUFFER(info));
@@ -360,6 +375,10 @@ ProgramElements AddProgramElements(
     picture = Add(graph, gst_element_factory_make("fakesink", nullptr), "fakesink");
     // It must not keep the last picture: the cropper has one buffer to give.
     g_object_set(picture, "sync", FALSE, "async", FALSE, "enable-last-sample", FALSE, nullptr);
+    // No output reports a pair this path has finished, so the path's end does.
+    observed.program_end = true;
+    Pad end(gst_element_get_static_pad(picture, "sink"), gst_object_unref);
+    gst_pad_add_probe(end.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnProgramEnd, &observed, nullptr);
   } else if (handoffs.size() == 1) {
     picture = handoffs.front();
   } else {
@@ -385,6 +404,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const auto& launch = r.launch;
   const auto& amd = launch.amd;
   Require(!r.outputs.empty(), "Streaming Program needs an output");
+  Require(bool(r.progress) && bool(r.reset_rates), "Streaming Program needs its playback record");
   // A recording is not closed as complete over archives nobody read back.
   Require(
       r.verify || !r.telemetry ||
@@ -451,6 +471,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const auto& right = first->cameras[1].info;
   Require(gst_video_colorimetry_is_equal(&left.colorimetry, &right.colorimetry), "Camera colorimetry differs");
   const auto& slower = int64_t(left.fps_n) * right.fps_d <= int64_t(right.fps_n) * left.fps_d ? left : right;
+  // The pair clock's rate, kept for later: the first pair is the reader's, and only until it is read.
+  const int pair_rate_n = slower.fps_n, pair_rate_d = slower.fps_d;
   if (colour) {
     // The converter needs the panorama's colorimetry in its caps, and the
     // stitcher's caps do not say it: the cameras' primaries and transfer, as
@@ -517,14 +539,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       const auto position = std::min(horizon, origin + pts + duration - r.start);
       g_print(
           "HSTREAM_AMD_FRAME sequence=%" G_GUINT64_FORMAT " time-ns=%" G_GUINT64_FORMAT "\n", sequence, origin + pts);
-      g_print(
-          "HSTREAM_PROGRESS processed_ns=%" G_GUINT64_FORMAT " total_ns=%" G_GUINT64_FORMAT
-          " remaining_ns=%" G_GUINT64_FORMAT " stage=0 instance=aggregate instances=1 generation=%" G_GUINT64_FORMAT
-          "\n",
-          position,
-          horizon,
-          horizon - position,
-          observed.progress_generation);
+      r.progress({position, horizon, duration, pair_rate_n, pair_rate_d, observed.progress_generation});
     }
     observed.changed.notify_all();
   };
@@ -671,11 +686,48 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     if (monitor.joinable())
       monitor.join();
   };
+  uint64_t submitted = 0;
+  // The run has settled when every pair the source was given has been taken
+  // by every output, and has left the Program path where that path has no
+  // output to take it. An output has taken a pair when its bridge has handed
+  // the picture and the pair's audio to the output's own pipeline; an
+  // archive's muxer may still hold the last picture. Read with the mutex held.
+  const auto settled = [&] {
+    return observed.frames == submitted && (!observed.program_end || observed.ended == submitted);
+  };
+  // A pause is acknowledged when the run has settled, each output's own
+  // pipeline is paused, and the scoreboard camera's deadlines stand still. No
+  // operation of the run is waiting then, so the process can be stopped for
+  // any length of time without a deadline running out under it.
+  bool paused = false;
+  const auto set_paused = [&](bool value) -> absl::Status {
+    if (value) {
+      std::unique_lock lock(mutex);
+      if (!changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || settled(); }))
+        return absl::DeadlineExceededError("Timed out waiting for the Program outputs before a pause");
+      if (!pipeline_status.ok())
+        return pipeline_status;
+    }
+    for (auto* bridge : bridges) {
+      const auto status = bridge->SetPaused(value);
+      if (!status.ok())
+        return status;
+    }
+    scoreboard::CameraClock::SetPaused(value);
+    paused = value;
+    // The time the run stood still is not part of its rates.
+    if (!value)
+      r.reset_rates();
+    return absl::OkStatus();
+  };
   auto shutdown = absl::MakeCleanup([&] {
     stop_monitor();
     gst_object_unref(bus);
     cancel_outputs();
     source.reset();
+    // The camera clock is the process's. A run that ends paused leaves it running.
+    if (paused)
+      scoreboard::CameraClock::SetPaused(false);
   });
   Check(
       gst_element_set_state(graph.get(), GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE
@@ -686,10 +738,19 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
           STDIN_FILENO,
           amd.maximum_runtime_command_bytes,
           amd.cancellation_poll_ns,
-          {nullptr,
+          {set_paused,
+           // The recorded audio of this runner's outputs goes into archives or
+           // nowhere. No output plays it, so none is muted.
            [](bool) -> absl::StatusOr<size_t> { return size_t{0}; },
            [](const auto& line) { g_print("%s", line.c_str()); },
-           [&] { return r.abort() || r.drain(); },
+           // While the run is paused it waits here for a command. A failure
+           // of the graph ends that wait, as a stop does.
+           [&] {
+             if (r.abort() || r.drain())
+               return true;
+             std::lock_guard lock(mutex);
+             return !pipeline_status.ok();
+           },
            [&](uint64_t generation) {
              std::lock_guard lock(observed.mutex);
              if (generation < observed.progress_generation) {
@@ -699,6 +760,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
                    generation,
                    observed.progress_generation);
              } else {
+               if (generation > observed.progress_generation)
+                 r.reset_rates();
                observed.progress_generation = generation;
                g_print(
                    "HSTREAM_PROGRESS status=reset generation=%" G_GUINT64_FORMAT
@@ -733,16 +796,36 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
              return absl::OkStatus();
            },
            r.stop}));
+  // While the run is paused no picture comes, and nothing else looks at an
+  // output's own pipeline: an encoder can reject a packet it was handed
+  // before the pause. Its failure ends the wait for a command, and the run.
+  control->SetIdle([&]() -> absl::Status {
+    for (auto* bridge : bridges) {
+      const auto status = bridge->Poll();
+      if (!status.ok())
+        return status;
+    }
+    return absl::OkStatus();
+  });
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
-  uint64_t submitted = 0;
+  // The rates count from here, as the default runner's do: the preparation is not part of them.
+  r.reset_rates();
   const char* reason = "source-eos";
   for (;;) {
     const auto command = control->Service();
+    {
+      // A failure of the graph is the run's, whatever the command answered.
+      std::lock_guard lock(mutex);
+      Check(pipeline_status);
+    }
+    // A stop cancels the wait for a command, and that is no failure. Any
+    // other error a command's handling returned ends the run, stop or no stop.
+    if (!(absl::IsCancelled(command) && r.drain()))
+      Check(command);
     if (r.drain()) {
       reason = "interrupted";
       break;
     }
-    Check(command);
     gpu::StereoPairTiming timing{};
     // Leave both camera pads active until the mux has delivered its last pair.
     if (!Take(r.reader.Peek()))
@@ -767,13 +850,14 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   }
   if (!submitted)
     return {0, 0, "interrupted", {}};
+  // A stop can arrive while the run is paused. The outputs are resumed before
+  // the graph is driven to its end, so no accepted pair is lost.
+  if (paused)
+    Check(set_paused(false));
   {
     std::unique_lock lock(mutex);
     Require(
-        changed.wait_for(
-            lock,
-            std::chrono::nanoseconds(amd.operation_timeout_ns),
-            [&] { return eos || observed.frames == submitted; }),
+        changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || settled(); }),
         "Timed out waiting for final stereo pair (" + std::to_string(observed.frames) + "/" +
             std::to_string(submitted) + ")");
     Check(pipeline_status);

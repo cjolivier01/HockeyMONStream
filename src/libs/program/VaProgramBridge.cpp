@@ -514,6 +514,9 @@ absl::Status VaProgramBridge::SetPaused(bool paused) {
     return status;
   });
 }
+absl::Status VaProgramBridge::Poll() {
+  return impl_->Control([&] { return impl_->sink->Poll(); });
+}
 absl::Status VaProgramBridge::SetAudioMuted(bool muted) {
   return impl_->Control([&] { return impl_->sink->SetAudioMuted(muted); });
 }

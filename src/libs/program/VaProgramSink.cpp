@@ -607,6 +607,9 @@ absl::Status VaProgramSink::SetPaused(bool paused) {
   }
   return impl.Poll();
 }
+absl::Status VaProgramSink::Poll() {
+  return impl_->Poll();
+}
 absl::Status VaProgramSink::SetAudioMuted(bool muted) {
   auto& impl = *impl_;
   const auto status = impl.Poll();

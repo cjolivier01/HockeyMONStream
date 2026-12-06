@@ -144,9 +144,14 @@ absl::Status ProgramRuntimeControl::Service() {
       return absl::UnavailableError("Cannot poll runtime input: " + std::string(std::strerror(errno)));
     }
     if (result == 0) {
-      if (paused_)
-        continue;
-      return absl::OkStatus();
+      if (!paused_)
+        return absl::OkStatus();
+      if (idle_) {
+        const auto status = idle_();
+        if (!status.ok())
+          return status;
+      }
+      continue;
     }
     if (descriptor.revents & (POLLERR | POLLNVAL))
       return absl::UnavailableError("Runtime input failed");

@@ -43,6 +43,12 @@ class ProgramRuntimeControl {
   // Malformed/stale commands report failure without changing runtime state.
   // EOF while paused cancels the run; ordinary EOF leaves playback running.
   absl::Status Service();
+  // What the run goes on doing while it is paused: called each time the wait
+  // for a command has passed one poll period without one. An error ends the
+  // wait, and is Service's.
+  void SetIdle(std::function<absl::Status()> idle) {
+    idle_ = std::move(idle);
+  }
 
  private:
   ProgramRuntimeControl(int fd, size_t maximum, int poll_ms, Callbacks callbacks);
@@ -50,6 +56,7 @@ class ProgramRuntimeControl {
   int fd_, poll_ms_;
   size_t maximum_;
   Callbacks callbacks_;
+  std::function<absl::Status()> idle_;
   std::string line_;
   uint64_t generation_{0};
   uint64_t seek_generation_{0};

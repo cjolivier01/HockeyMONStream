@@ -208,6 +208,22 @@ int main() {
       Check(absl::IsCancelled(fixture.Complete()) && !fixture.stopped, "paused EOF became an explicit stop");
     }
     {
+      // While the run is paused, the wait for a command comes round to the
+      // idle hook, and the hook's error ends the wait. A run that is not
+      // paused does not wait, and the hook is not called.
+      Fixture fixture;
+      std::atomic<int> rounds{0};
+      fixture.control->SetIdle([&]() -> absl::Status {
+        return ++rounds < 3 ? absl::OkStatus() : absl::DataLossError("test output failed while paused");
+      });
+      Check(fixture.control->Service().ok() && rounds == 0, "the idle hook ran for a run that is not paused");
+      fixture.Send("@process-pause 1\n");
+      fixture.Start();
+      fixture.WaitMessage("status=prepared");
+      const auto status = fixture.Complete();
+      Check(absl::IsDataLoss(status) && rounds == 3, "the idle hook's failure did not end the paused wait");
+    }
+    {
       Fixture fixture;
       fixture.Send("@process-pause 1\n");
       fixture.fail_pause = true;

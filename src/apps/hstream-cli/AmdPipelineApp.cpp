@@ -18,6 +18,7 @@
 #include <thread>
 
 #include "AmdPipelineOptions.h"
+#include "AmdPlaybackRecord.h"
 #include "PlaybackProgress.h"
 #ifdef HSTREAM_STREAMING_PROGRAM
 #include "TelemetryConfiguration.h"
@@ -578,6 +579,26 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     }
     return absl::OkStatus();
   };
+  // The runner reports each completed pair from an output's thread and asks
+  // for a reset from its own.
+  std::mutex record_mutex;
+  hm::AmdPlaybackRecord record(std::chrono::steady_clock::now());
+  const auto report_progress = [&](const hm::program::StreamingProgress& at) {
+    std::lock_guard<std::mutex> lock(record_mutex);
+    const auto line = record.Line(
+        at.position_ns,
+        at.horizon_ns,
+        at.duration,
+        at.fps_n,
+        at.fps_d,
+        at.generation,
+        std::chrono::steady_clock::now());
+    g_print("%s\n", line.c_str());
+  };
+  const auto reset_rates = [&] {
+    std::lock_guard<std::mutex> lock(record_mutex);
+    record.Reset(std::chrono::steady_clock::now());
+  };
   // Every archive draws the reviewed rink map, where the game has one that
   // fits its calibration. Without one the run goes on, and has said why.
   std::optional<hm::program::VaBridgeRinkMap> rink_map;
@@ -602,7 +623,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            recording ? &*recording : nullptr,
            rink_map ? &*rink_map : nullptr,
            rink_framing,
-           verify_archives}));
+           verify_archives,
+           report_progress,
+           reset_rates}));
   if (!completed.frames)
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
   commit(completed.frames, completed.tracks);
@@ -808,14 +831,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           output_info.height);
     }
   };
-  hm::PlaybackRateEstimator rate;
-  auto rate_start = std::chrono::steady_clock::now();
-  uint64_t rate_frames = 0;
-  const auto reset_rates = [&] {
-    rate.reset();
-    rate_start = std::chrono::steady_clock::now();
-    rate_frames = 0;
-  };
+  hm::AmdPlaybackRecord record(std::chrono::steady_clock::now());
+  const auto reset_rates = [&] { record.Reset(std::chrono::steady_clock::now()); };
   auto control = Take(hm::program::ProgramRuntimeControl::Create(
       STDIN_FILENO,
       launch.amd.maximum_runtime_command_bytes,
@@ -1019,7 +1036,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     next_preview_time = pair->time - first + 1;
     publish_preview_ready();
     ++frames;
-    ++rate_frames;
     const auto segment_video = pair->time - first + pair->duration;
     Require(segment_video <= uint64_t(INT64_MAX) - previous_segments, "Completed playback exceeded its clock");
     completed_video = previous_segments + segment_video;
@@ -1030,25 +1046,17 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         pair->time,
         completed.detection_count,
         completed.observation.tracks.size());
-    const auto now = std::chrono::steady_clock::now();
     const auto position = std::min(horizon, pair->time + pair->duration - start);
     playback_position = position;
-    const auto remaining = horizon - position;
-    const auto speed = rate.sample(position, remaining, now, std::chrono::nanoseconds(pair->duration));
-    const double seconds = std::chrono::duration<double>(now - rate_start).count();
-    std::ostringstream progress;
-    progress << "HSTREAM_PROGRESS processed_ns=" << position << " total_ns=" << horizon << " remaining_ns=" << remaining
-             << " eta_ns=";
-    if (speed.eta_ns == hm::kUnknownPlaybackTime)
-      progress << "unknown";
-    else
-      progress << speed.eta_ns;
-    progress << std::fixed << std::setprecision(6) << " speed_x=" << speed.speed_x
-             << " fps=" << speed.speed_x * output_info.fps_n / output_info.fps_d
-             << " fps_avg=" << (seconds > 0 ? rate_frames / seconds : 0)
-             << " fraction=" << static_cast<double>(position) / horizon
-             << " stage=0 instance=aggregate instances=1 generation=" << progress_generation;
-    g_print("%s\n", progress.str().c_str());
+    const auto line = record.Line(
+        position,
+        horizon,
+        pair->duration,
+        output_info.fps_n,
+        output_info.fps_d,
+        progress_generation,
+        std::chrono::steady_clock::now());
+    g_print("%s\n", line.c_str());
     if (args.clip_end && pair->time >= *args.clip_end) {
       clip_reason = "end-boundary";
       break;

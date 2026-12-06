@@ -58,6 +58,10 @@ class VaProgramBridge {
   VaProgramBridge& operator=(const VaProgramBridge&) = delete;
 
   absl::Status SetPaused(bool paused);
+  // Looks at the output's own pipeline for a failure, as each picture does.
+  // While the bridge is paused no picture comes, and an encoder that fails
+  // then is found here.
+  absl::Status Poll();
   absl::Status SetAudioMuted(bool muted);
   absl::Status SetWindow(uintptr_t window);
   absl::Status SetPreviewVisible(bool visible, GstClockTime minimum_time);

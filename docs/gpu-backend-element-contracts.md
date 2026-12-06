@@ -957,7 +957,11 @@ Audio against video:
 
 Pause, seek and abort:
 
-- A pause is acknowledged only when the bridge is between submissions.
+- A pause is acknowledged only when the bridge is between submissions. The
+  streaming runner first waits until every output has taken every pair it
+  submitted, and until the Program path has finished each where no output
+  takes its picture. It then pauses each bridge and the scoreboard camera's
+  clock, and acknowledges last.
 - Only preview and discard outputs can seek; seeking is refused while
   encoding, as today.
 - At a seek the application interrupts each bridge and waits for its
