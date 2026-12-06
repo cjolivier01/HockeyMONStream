@@ -472,6 +472,22 @@ cc_library(
     include_prefix = "hstream/src/libs/program",
     deps = ["//src/libs/common:config_layers", "//src/libs/common:config_path", "//src/libs/scoreboard:plan", "//src/libs/scoreboard:camera_region"],
 )
+cc_library(
+    name = "scoreboard_cropper_properties",
+    srcs = ["ScoreboardCropperProperties.cpp"],
+    hdrs = ["ScoreboardCropperProperties.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [":scoreboard_config", "@com_google_absl//absl/strings"],
+)
+
+cc_test(
+    name = "scoreboard_cropper_properties_test",
+    srcs = ["ScoreboardCropperPropertiesTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)", "$(location //configs:amd_streaming_archive.yaml)"],
+    data = ["//configs:baseline.yaml", "//configs:amd_streaming_archive.yaml"],
+    deps = [":scoreboard_cropper_properties", "@com_google_absl//absl/strings"],
+)
+
 cc_test(
     name = "scoreboard_config_test",
     srcs = ["ProgramScoreboardConfigTest.cpp"],
@@ -679,8 +695,9 @@ cc_library(
     target_compatible_with = AMD_ONLY,
     deps = [
         ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",
-        ":program_handoff_sink", ":rotation_controls", ":runtime_control", ":va_program_bridge", ":va_program_sink",
-        ":va_sink_conversion", ":va_stereo_graph_source",
+        ":program_handoff_sink", ":rotation_controls", ":runtime_control", ":scoreboard_cropper_properties",
+        ":va_program_bridge",
+        ":va_program_sink", ":va_sink_conversion", ":va_stereo_graph_source",
         "//src/apps/apps-common:hstream_batch_demux",
         "//src/gst-plugins/gst-fieldmask:saved_field_mask", "//src/gst-plugins/gst-hminfer:hminfer",
         "//src/gst-plugins/gst-hmtracker:hmtracker", "//src/libs/gpu/vaapi:va_stereo_video",

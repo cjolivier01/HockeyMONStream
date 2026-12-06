@@ -2386,6 +2386,29 @@ the run ends with the recording. A pair counts as completed, and its
 accepted it. The runner checks each finished archive's frame count, codec and
 size on its anonymous descriptor before committing any of them.
 
+The shared cropper draws the scoreboard into the Program picture, so every
+output carries it. `program/ScoreboardCropperProperties` turns the launch's
+resolved settings into the cropper's properties: the saved corners, or the
+independent scoreboard camera with its recording, and the placement and
+flips. The projected sizes go as configured, pixels or a percentage, and the
+cropper resolves them itself as it does for the NVIDIA application. The scale
+goes as the number it parsed to. `configs/amd_streaming_archive.yaml` leaves
+the cropper's `show-scoreboard` on, as `configs/ds_hockey_app_config.yaml`
+does for the shipped runners.
+
+Saved corners are coordinates in one stitched output. This runner produces the
+saved calibration's unrotated output, refuses corners saved for another, and
+stops if a frame carries another. With the scoreboard camera off, a game whose
+scoreboard was never selected is refused while the overlay is on, as the
+default AMD runner refuses it: the selection dialog is not part of this entry
+point.
+
+For the recorded scoreboard camera the runner gives the cropper the first
+pair's frame number on the synchronized game clock, from which the cropper
+finds each picture's game time. It counts that frame as the NVIDIA application
+does: the first at or after the requested start. Other scoreboard filters and
+sharpening stay refused.
+
 A graceful Stop drains the accepted pairs. An abort while the archives are
 still unnamed retires them. A standalone run then links its archives one at a
 time, as the default runner does: if a later link fails or the run is aborted
@@ -2393,5 +2416,5 @@ between two, the archives already linked stay published. A managed run
 publishes its set through the finalizer. The ordinary
 `hstream-finalize --game-dir DIR --new-run -- RUNNER ARGS...` wrapper runs the
 same managed publication and cleanup transaction as the default CLI. Preview,
-seeking, pause, live input, scoreboard, rink-map output, telemetry, the
-stitched archive and alternate application YAMLs are outside this entry point.
+seeking, pause, live input, rink-map output, telemetry, the stitched archive
+and alternate application YAMLs are outside this entry point.

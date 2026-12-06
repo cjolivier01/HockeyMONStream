@@ -1,0 +1,38 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
+#include "hstream/src/libs/common/ConfigLayers.h"
+
+namespace hm::program {
+struct ScoreboardCropperProperties {
+  // Entries for the cropper's private configuration, each led by a semicolon.
+  std::string text;
+  // The picture comes from the independent scoreboard camera. The cropper then
+  // also needs `scoreboard-camera-timeline`, once the first game frame is known.
+  bool camera;
+  // Saved corners are coordinates in one stitched output. This names that
+  // output, and is empty when no saved corners are used. The caller refuses a
+  // run that stitches another.
+  std::string saved_generation;
+};
+
+// What the shared play cropper needs to draw this launch's scoreboard, or the
+// switch that turns it off. The cropper resolves the configured sizes itself,
+// as it does for the NVIDIA application.
+absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
+    const config::ProgramConfiguration& config,
+    const std::filesystem::path& game,
+    int output_width,
+    int output_height);
+
+// The cropper's `scoreboard-camera-timeline` entry, led by a semicolon: the
+// first picture's frame number on the game's clock, and that clock's rate.
+// The frame is counted as the NVIDIA application counts it, the first at or
+// after the requested start, and not from the first pair's own time: that
+// time is off the frame grid where a camera's saved start is a fraction of a
+// frame.
+std::string ScoreboardCameraTimeline(uint64_t start_ns, int fps_n, int fps_d);
+} // namespace hm::program

@@ -63,11 +63,19 @@ double Number(const std::string& value) {
     throw std::invalid_argument("Scoreboard numeric settings must be finite");
   return number;
 }
-int Dimension(const YAML::Node& node, int extent, double scale) {
+int Dimension(const YAML::Node& node, int extent, double scale, bool scale_first) {
   const auto value = node.as<std::string>();
   if (value.empty())
     throw std::invalid_argument("Scoreboard dimension cannot be empty");
   const bool percent = value[0] == '%';
+  if (scale_first) {
+    // The shared cropper's scoreboard camera scales a size and then drops its
+    // fraction, in this order of operations.
+    const double scaled = scale * Number(percent ? value.substr(1) : value) * (percent ? extent / 100.0 : 1.0);
+    if (!std::isfinite(scaled) || scaled < 2 || scaled > extent)
+      throw std::invalid_argument("Scoreboard dimension must fit within the output");
+    return static_cast<int>(scaled);
+  }
   const double pixels = Number(percent ? value.substr(1) : value) * (percent ? extent / 100.0 : 1.0);
   // Match native truncation before applying scale, while bounding every cast.
   if (pixels < 1 || pixels > INT32_MAX)
@@ -81,7 +89,8 @@ int Dimension(const YAML::Node& node, int extent, double scale) {
 absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardConfig(
     const config::ProgramConfiguration& config,
     int output_width,
-    int output_height) {
+    int output_height,
+    ScoreboardSizes sizes) {
   try {
     if (!Flag(CropSetting(config, {}, "show-scoreboard")))
       return std::nullopt;
@@ -146,20 +155,20 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
                    .as<std::string>());
     if (scale <= 0)
       return absl::InvalidArgumentError("Scoreboard scale must be positive");
-    result.requested_width = Dimension(
-        BaselineOnNull(
-            config,
-            CropSetting(config, "rink.scoreboard.projected_width", "scoreboard-projected-width"),
-            "rink.scoreboard.projected_width"),
-        output_width,
-        scale);
-    result.requested_height = Dimension(
-        BaselineOnNull(
-            config,
-            CropSetting(config, "rink.scoreboard.projected_height", "scoreboard-projected-height"),
-            "rink.scoreboard.projected_height"),
-        output_height,
-        scale);
+    result.scale = scale;
+    const auto width = BaselineOnNull(
+        config,
+        CropSetting(config, "rink.scoreboard.projected_width", "scoreboard-projected-width"),
+        "rink.scoreboard.projected_width");
+    const auto height = BaselineOnNull(
+        config,
+        CropSetting(config, "rink.scoreboard.projected_height", "scoreboard-projected-height"),
+        "rink.scoreboard.projected_height");
+    const bool scale_first = independent && sizes == ScoreboardSizes::kSharedCropper;
+    result.requested_width = Dimension(width, output_width, scale, scale_first);
+    result.requested_height = Dimension(height, output_height, scale, scale_first);
+    result.projected_width = width.as<std::string>();
+    result.projected_height = height.as<std::string>();
     const auto position = BaselineOnNull(
         config,
         Select(config, {std::begin(scoreboard::kPositionPaths), std::end(scoreboard::kPositionPaths)}),
