@@ -1104,6 +1104,8 @@ int main(int argc, char** argv) {
     std::cerr << "hstream-cli runtime setup failed: " << runtime << '\n';
     return 78;
   }
+  // A session set up for another vendor's GPU can name its VA driver for every process.
+  const auto va_driver = hm::gpu::UseAmdVaDriver();
   hm::diagnostics::Initialize("hstream-cli", argc ? argv[0] : nullptr);
   g_set_print_handler(+[](const gchar* message) {
     hm::diagnostics::Log("stdout", message ? message : "");
@@ -1134,6 +1136,8 @@ int main(int argc, char** argv) {
   // collision has its cause beside it.
   for (const auto& note : runtime_notes)
     g_printerr("AMD runtime: %s. `make perf-rocm` prepares the private builds.\n", note.c_str());
+  if (va_driver)
+    g_printerr("AMD session: %s.\n", va_driver->c_str());
   int result = 0;
   std::filesystem::path owned_game;
   std::string owned_token;

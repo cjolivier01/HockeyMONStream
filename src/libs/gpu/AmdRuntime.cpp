@@ -528,6 +528,20 @@ absl::Status RequireAmdGstPlugin(const char* name, const fs::path& expected) {
   return absl::OkStatus();
 }
 
+bool ForeignVaDriverName(const std::string& name) {
+  return name != "radeonsi";
+}
+
+std::optional<std::string> UseAmdVaDriver() {
+  const auto named = Variable("LIBVA_DRIVER_NAME");
+  if (!named || !ForeignVaDriverName(*named))
+    return std::nullopt;
+  const auto written = "LIBVA_DRIVER_NAME=" + (named->empty() ? std::string("\"\"") : *named);
+  if (::unsetenv("LIBVA_DRIVER_NAME") != 0)
+    return written + " could not be removed; VA may find no decoder on the AMD GPU";
+  return written + " is not used: VA on the AMD GPU takes the driver of its render node";
+}
+
 absl::Status UseAmdRuntime(char** argv, std::vector<std::string>* notes, fs::path* selected_va_plugin) {
   guint major = 0, minor = 0, micro = 0, nano = 0;
   gst_version(&major, &minor, &micro, &nano);

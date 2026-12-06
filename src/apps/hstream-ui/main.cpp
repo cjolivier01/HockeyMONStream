@@ -49,6 +49,9 @@ int main(int argc, char** argv) {
   }
   for (const auto& note : runtime_notes)
     std::cerr << "AMD runtime: " << note << ". `make perf-rocm` prepares the private builds.\n";
+  // A session set up for another vendor's GPU can name its VA driver for every process.
+  if (const auto va_driver = hm::gpu::UseAmdVaDriver())
+    std::cerr << "AMD session: " << *va_driver << ".\n";
 #endif
   hm::diagnostics::Initialize("hstream-ui", argc ? argv[0] : nullptr);
   install_qt_diagnostics();

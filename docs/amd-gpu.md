@@ -510,6 +510,16 @@ the CLI checks the result and stops with exit code 78 if the runtime still
 lost. The private MIGraphX core described under MIGraphX and Mesa library
 isolation is selected in the same pass.
 
+The CLI and the desktop then remove a `LIBVA_DRIVER_NAME` that names another
+vendor's driver, and say so on stderr as `AMD session: ...`. libva takes the
+driver of a render node from the node's kernel driver, and that variable
+replaces the choice for every node a process opens. A login session set up for
+an NVIDIA desktop, in a home that an AMD host shares, names `nvidia`; the VA
+plugin then registers no decoder for the AMD GPU, and the run stops with
+`Missing MP4/VA decoder, postprocessor or appsink`. `radeonsi`, which libva
+would choose itself, is left as it is. Every other value is removed, the empty
+one included: libva 2.23 takes that for a name too and fails to initialize.
+
 An explicit prefix that is unusable fails startup with exit code 78; it never
 falls back to the cache or the system. A cached runtime built for another
 GStreamer core, for example after a distribution upgrade, is skipped. When
