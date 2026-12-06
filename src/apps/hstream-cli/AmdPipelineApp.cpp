@@ -1156,6 +1156,17 @@ int main(int argc, char** argv) {
           !platform || !*platform || std::string(platform) == "egl",
           "AMD Program preview requires GST_GL_PLATFORM=egl");
       g_setenv("GST_GL_PLATFORM", "egl", TRUE);
+      // A window the launch names is an X11 window, named by its ID. In a
+      // Wayland session GStreamer's GL would open the Wayland display instead
+      // and take that ID for a Wayland surface. A preview with a window of its
+      // own keeps GStreamer's choice.
+      if (args.window || !args.preview_windows.empty()) {
+        const auto* window = g_getenv("GST_GL_WINDOW");
+        Require(
+            !window || !*window || std::string(window) == "x11",
+            "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11");
+        g_setenv("GST_GL_WINDOW", "x11", TRUE);
+      }
     }
     XInitThreads();
     gst_init(&argc, &argv);

@@ -1930,7 +1930,20 @@ An activation watermark excludes queued old frames from readiness; seeking
 resets that watermark with the output timeline. Disabling fences earlier draws
 and draws black on subsequent exposes. Audio mute remains independently
 controlled. The CLI selects EGL before creating GStreamer threads because GLX
-cannot negotiate the P010 DMA-BUF path. No video is mapped or read back.
+cannot negotiate the P010 DMA-BUF path. For a launch that names a window, the
+desktop's or `--render-window-id`, it selects GStreamer's X11 window system as
+well (`GST_GL_WINDOW=x11`): the window is an X11 window named by its ID. In a
+Wayland session, with the variable unset, GStreamer's GL opened the Wayland
+display on rocky and took that ID for a Wayland surface, which crashed the run.
+Such a launch takes the variable unset, empty or `x11`, and refuses another
+value. A preview with a window of its own keeps GStreamer's choice. The
+desktop asks Qt which platform it chose, once its application object exists.
+Where that is `xcb`, which the desktop asks for itself when `QT_QPA_PLATFORM`
+is empty and `DISPLAY` is set, it sets the variable to `x11` for itself and
+for the CLI it starts, since its camera tabs' player draws into its windows
+the same way. It replaces another value there and says so on stderr. On any
+other Qt platform it leaves the variable alone. No video is mapped or read
+back.
 
 `NativePreviewSurface` clears native sink children as well as its own surface
 on resize/remap. This includes glimagesink's child window while its process is
@@ -1948,7 +1961,10 @@ Program, and requires native readiness plus nonempty track observations.
 This does not qualify other tabs, optional live controls, archive jobs or
 physical monitor/speaker output. The first model compilation can take longer
 than cached startup; a private virtual X11 display and null ALSA device are
-sufficient for protocol qualification.
+sufficient for protocol qualification on a host whose software GL takes the
+preview's DMA-BUF pictures. rocky's does, with GStreamer 1.28.2 and Mesa 26.0.
+On ripper, with GStreamer 1.24.2 and Mesa 25.2, the preview's own pipeline ends
+as `not-negotiated` on such a display, and the check gets no picture.
 
 The native NVIDIA CLI's typed `set-tone-controls` transaction and
 `query-tone-controls` capability/readback are not implemented

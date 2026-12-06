@@ -78,6 +78,22 @@ int main(int argc, char** argv) {
   }
 #endif
   QApplication app(argc, argv);
+#ifdef HSTREAM_USE_HIP
+  // Where Qt runs this process on X11, the camera tabs' player draws into its
+  // windows by their X11 IDs, through GStreamer's GL, and so does the pipeline
+  // this process starts. In a Wayland session that GL would open the Wayland
+  // display and take an ID for a Wayland surface. Another window system named
+  // in the environment cannot draw into those windows either, and is replaced.
+  // Qt has chosen its platform by now, its `-platform` option included, and
+  // nothing has opened GStreamer's GL yet.
+  if (QGuiApplication::platformName() == QLatin1String("xcb")) {
+    const QByteArray named = qgetenv("GST_GL_WINDOW");
+    if (!named.isEmpty() && named != "x11")
+      std::cerr << "AMD session: GST_GL_WINDOW=" << named.constData()
+                << " is not used: the desktop's previews are X11 windows.\n";
+    qputenv("GST_GL_WINDOW", "x11");
+  }
+#endif
   install_value_control_wheel_guard();
   QCommandLineParser parser;
   parser.addHelpOption();
