@@ -41,7 +41,7 @@ absl::StatusOr<std::optional<ScoreboardProposal>> InferScoreboard(
     const std::function<bool()>& cancelled = {},
     ScoreboardSearch search = ScoreboardSearch::kPanorama);
 
-std::optional<ScoreboardViewProposal> ChooseScoreboardProposal(const std::vector<ScoreboardViewProposal>& candidates);
+std::optional<ScoreboardViewProposal> ChooseScoreboardProposal(std::vector<ScoreboardViewProposal> candidates);
 
 absl::StatusOr<std::vector<ScoreboardViewProposal>> ScoreboardViewProposals(
     const float* classes,

@@ -13,6 +13,7 @@
 #include <numeric>
 #include "hstream/src/libs/assets/AssetManager.h"
 #include "hstream/src/libs/detection/TileInference.h"
+#include "hstream/src/libs/stitching/ScoreboardCornerOrder.h"
 
 namespace hm::stitching {
 namespace {
@@ -147,7 +148,13 @@ bool cropped_board(const ScoreboardViewProposal& candidate, const ScoreboardView
 }
 } // namespace
 
-std::optional<ScoreboardViewProposal> ChooseScoreboardProposal(const std::vector<ScoreboardViewProposal>& candidates) {
+std::optional<ScoreboardViewProposal> ChooseScoreboardProposal(std::vector<ScoreboardViewProposal> candidates) {
+  candidates.erase(
+      std::remove_if(
+          candidates.begin(),
+          candidates.end(),
+          [](const auto& candidate) { return !OrderScoreboardCorners(candidate.polygon.corners).ok(); }),
+      candidates.end());
   std::optional<ScoreboardViewProposal> best;
   for (const auto& candidate : candidates) {
     if (best && candidate.polygon.score <= best->polygon.score)
@@ -211,20 +218,25 @@ absl::StatusOr<std::optional<ScoreboardProposal>> InferScoreboard(
   }
   if (cancelled && cancelled())
     return absl::CancelledError("Scoreboard detection stopped");
-  auto best = ChooseScoreboardProposal(candidates);
-  if (search == ScoreboardSearch::kPanoramaAndHalves) {
-    if (best) {
-      const char* view = best->columns.start > 0 ? "right half"
-          : best->columns.end < original.width   ? "left half"
-                                                 : "panorama";
-      std::clog << "Scoreboard corner proposal from " << view << ", confidence " << best->polygon.score << '\n';
-    } else {
-      std::clog << "No complete scoreboard corner proposal found\n";
+  if (search == ScoreboardSearch::kPanorama) {
+    // The framing detector keeps the original single-view ranking and tie order.
+    std::optional<ScoreboardProposal> best;
+    for (const auto& candidate : candidates) {
+      if (!best || candidate.polygon.score >= best->score)
+        best = candidate.polygon;
     }
+    return best;
   }
-  if (!best)
-    return std::nullopt;
-  return best->polygon;
+  auto best = ChooseScoreboardProposal(std::move(candidates));
+  if (best) {
+    const char* view = best->columns.start > 0 ? "right half"
+        : best->columns.end < original.width   ? "left half"
+                                               : "panorama";
+    std::clog << "Scoreboard corner proposal from " << view << ", confidence " << best->polygon.score << '\n';
+    return best->polygon;
+  }
+  std::clog << "No complete scoreboard corner proposal found\n";
+  return std::nullopt;
 }
 
 absl::StatusOr<std::vector<ScoreboardViewProposal>> ScoreboardViewProposals(
@@ -259,9 +271,33 @@ absl::StatusOr<std::vector<ScoreboardViewProposal>> ScoreboardViewProposals(
     cv::resize(raw, enlarged, {kWidth, kHeight}, 0, 0, cv::INTER_LINEAR);
     const cv::Mat cropped = enlarged(cv::Rect({0, 0}, resized));
     cv::Mat mask = cropped > 0;
-    const int area = cv::countNonZero(mask);
-    if (!area)
+    std::vector<std::vector<cv::Point>> contours;
+    cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    // Remove only the foreground components clipped by a cut. A query can
+    // also contain a separate intact board, which keeps its own mask score.
+    constexpr int kMaskCellWidth = kWidth / kMaskWidth;
+    if (columns.size() < original.width) {
+      contours.erase(
+          std::remove_if(
+              contours.begin(),
+              contours.end(),
+              [&](const auto& contour) {
+                const auto bounds = cv::boundingRect(contour);
+                if ((columns.start > 0 && bounds.x < kMaskCellWidth) ||
+                    (columns.end < original.width && bounds.br().x > resized.width - kMaskCellWidth)) {
+                  cv::floodFill(mask, contour.front(), 0, nullptr, {}, {}, 8);
+                  return true;
+                }
+                return false;
+              }),
+          contours.end());
+    }
+    if (contours.empty())
       continue;
+    auto largest = std::max_element(contours.begin(), contours.end(), [](const auto& a, const auto& b) {
+      return cv::contourArea(a) < cv::contourArea(b);
+    });
+    const int area = cv::countNonZero(mask);
     double confidence = 0;
     for (int y = 0; y < cropped.rows; ++y)
       for (int x = 0; x < cropped.cols; ++x)
@@ -269,20 +305,6 @@ absl::StatusOr<std::vector<ScoreboardViewProposal>> ScoreboardViewProposals(
           confidence += 1.0 / (1.0 + std::exp(-cropped.at<float>(y, x)));
     confidence *= scores[q] / area;
     if (confidence < kMinimumConfidence)
-      continue;
-    std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-    if (contours.empty())
-      continue;
-    auto largest = std::max_element(contours.begin(), contours.end(), [](const auto& a, const auto& b) {
-      return cv::contourArea(a) < cv::contourArea(b);
-    });
-    // Only the component being fitted can be cut. A second board or a
-    // detached speck in this query may also touch the crop edge.
-    const auto bounds = cv::boundingRect(*largest);
-    constexpr int kMaskCellWidth = kWidth / kMaskWidth;
-    if ((columns.start > 0 && bounds.x < kMaskCellWidth) ||
-        (columns.end < original.width && bounds.br().x > resized.width - kMaskCellWidth))
       continue;
     std::vector<cv::Point> hull, approximate;
     cv::convexHull(*largest, hull);

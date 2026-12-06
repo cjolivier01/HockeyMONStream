@@ -39,6 +39,15 @@ bool test_crop_comparison() {
       winner && winner->columns == left, "An intact crop may refine a whole-view polygon by more than 20 percent");
   winner = ChooseScoreboardProposal({rectangle(right, 800, 840, .91), rectangle(full, 390, 610, .91)});
   ok &= check(winner && winner->columns == right, "Ties preserve inference order");
+  auto ambiguous = rectangle(left, 100, 200, .99);
+  ambiguous.polygon.corners = {{{100, 100}, {200, 110}, {160, 140}, {105, 145}}};
+  winner = ChooseScoreboardProposal({ambiguous, complete});
+  ok &= check(winner && winner->columns == full, "A candidate rejected by the editor cannot displace a usable board");
+  auto small = rectangle({0, 180}, 120, 155, .80);
+  small.polygon.corners = {{{120, 115}, {155, 115}, {155, 130}, {120, 130}}};
+  ambiguous.columns = full;
+  winner = ChooseScoreboardProposal({small, ambiguous});
+  ok &= check(winner && winner->columns == small.columns, "An unusable polygon cannot veto a smaller board");
   return ok;
 }
 } // namespace
@@ -134,6 +143,16 @@ int main(int argc, char** argv) {
   masks[12 * 512] = 20;
   result = run({3692, 8192});
   ok &= check(result.ok() && result->size() == 1, "Ignore detached edge pixels outside the fitted component");
+  // The larger clipped board must not hide a smaller board or lend it confidence.
+  mask_rect(0, 40);
+  for (int y = 10; y < 20; ++y)
+    for (int x = 90; x < 105; ++x)
+      masks[y * 512 + x] = 1;
+  result = run({3692, 8192});
+  ok &= check(
+      result.ok() && result->size() == 1 && result->front().polygon.corners[0].x > 5000 &&
+          result->front().polygon.score < .8,
+      "Recover the smaller complete board and score only the retained foreground");
   ok &= test_crop_comparison();
   masks[0] = std::numeric_limits<float>::quiet_NaN();
   ok &= check(!run().ok(), "Nonfinite output must fail");

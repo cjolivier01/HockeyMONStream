@@ -22,11 +22,12 @@ column. Panorama framing uses its existing single-view detector.
 
 Each view feeds a fixed 2048×768 RGB tensor with ImageNet normalization and
 zero padding. Of the 100 class/mask queries, at most ten are expanded one at
-a time. A query with combined class/mask confidence of at least 0.5 supplies
-its largest connected foreground contour for quadrilateral fitting. A tile
-contour within one model mask cell (four input pixels) of the interior cut is
-ineligible. All corners are mapped through the actual preview crop to source
-panorama coordinates before comparing areas.
+a time. A tile discards foreground components within one model mask cell
+(four input pixels) of its interior cut. If the remaining mask has combined
+class/mask confidence of at least 0.5, the detector fits a quadrilateral to
+its largest contour. All corners are mapped through the actual preview crop
+to source panorama coordinates. Only polygons that pass the editor’s corner
+ordering check can compete or serve as evidence of clipping.
 
 A second view can identify a clipped board whose mask pulled back from the cut.
 Its polygon must extend beyond that crop and cover at least 80% of the smaller

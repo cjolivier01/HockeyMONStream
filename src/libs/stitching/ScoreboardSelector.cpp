@@ -3,6 +3,7 @@
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/ScoreboardCornerOrder.h"
 #include "hstream/src/libs/stitching/ScoreboardProposal.h"
 
 #include <algorithm>
@@ -620,31 +621,7 @@ absl::StatusOr<ScoreboardSelector::Polygon> ScoreboardSelector::ValidateAndOrder
       return absl::OutOfRangeError("Scoreboard point lies outside the stitched image");
     }
   }
-  Polygon ordered;
-  ordered[0] = *std::min_element(
-      polygon.begin(), polygon.end(), [](const auto& a, const auto& b) { return a.x + a.y < b.x + b.y; });
-  ordered[2] = *std::max_element(
-      polygon.begin(), polygon.end(), [](const auto& a, const auto& b) { return a.x + a.y < b.x + b.y; });
-  ordered[1] = *std::max_element(
-      polygon.begin(), polygon.end(), [](const auto& a, const auto& b) { return a.x - a.y < b.x - b.y; });
-  ordered[3] = *std::min_element(
-      polygon.begin(), polygon.end(), [](const auto& a, const auto& b) { return a.x - a.y < b.x - b.y; });
-  std::array<std::pair<int, int>, 4> unique;
-  for (size_t index = 0; index < ordered.size(); ++index)
-    unique[index] = {ordered[index].x, ordered[index].y};
-  std::sort(unique.begin(), unique.end());
-  if (std::adjacent_find(unique.begin(), unique.end()) != unique.end()) {
-    return absl::InvalidArgumentError("Scoreboard points must be distinct");
-  }
-  int64_t twice_area = 0;
-  for (size_t index = 0; index < ordered.size(); ++index) {
-    const auto& a = ordered[index];
-    const auto& b = ordered[(index + 1) % ordered.size()];
-    twice_area += static_cast<int64_t>(a.x) * b.y - static_cast<int64_t>(a.y) * b.x;
-  }
-  if (std::abs(twice_area) < 2)
-    return absl::InvalidArgumentError("Scoreboard polygon has zero area");
-  return ordered;
+  return OrderScoreboardCorners(polygon);
 }
 
 absl::StatusOr<bool> ScoreboardSelector::SameSingleSource(const fs::path& game_dir, const fs::path& reference_dir) {
