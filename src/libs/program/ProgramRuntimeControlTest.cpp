@@ -28,61 +28,82 @@ struct Fixture {
   std::string preview_channel;
   uint64_t preview_generation{0};
   hm::pipeline_internal::PreviewOverlayCommand overlays;
+  // What the three optional callbacks were given, where the fixture has them.
+  std::vector<std::pair<std::string, bool>> property_lines;
+  std::vector<uint32_t> drawings;
+  std::vector<std::string> inspections;
+  bool draws{true}, fail_drawing{false};
   std::mutex mutex;
   std::condition_variable wake;
   std::vector<std::string> messages;
   std::unique_ptr<hm::program::ProgramRuntimeControl> control;
   std::future<absl::Status> pending;
-  Fixture() {
+  // With `optional`, the fixture has the callbacks a runner may leave out.
+  explicit Fixture(bool optional = false) {
     int pipefd[2];
     Check(pipe(pipefd) == 0, "pipe");
     writer = pipefd[1];
-    auto created = hm::program::ProgramRuntimeControl::Create(
-        pipefd[0],
-        64,
-        5000000,
-        {[this](bool value) {
-           std::lock_guard<std::mutex> lock(mutex);
-           if (fail_pause)
-             return absl::UnavailableError("test output refused pause");
-           paused = value;
-           ++pause_calls;
-           return absl::OkStatus();
-         },
-         [this](bool value) -> absl::StatusOr<size_t> {
-           muted = value;
-           return 1;
-         },
-         [this](const std::string& value) {
-           {
-             std::lock_guard<std::mutex> lock(mutex);
-             messages.push_back(value);
-           }
-           wake.notify_all();
-         },
-         [this] { return cancelled.load(); },
-         [this](uint64_t generation) {
-           reset_generation = generation;
-           return absl::OkStatus();
-         },
-         [this](int64_t position, bool relative, uint64_t generation) -> absl::StatusOr<bool> {
-           if (refuse_seek)
-             return false;
-           seek_position = position;
-           seek_relative = relative;
-           seek_generation = generation;
-           return true;
-         },
-         [this](const std::string& channel, uint64_t generation) {
-           preview_channel = channel;
-           preview_generation = generation;
-           return absl::OkStatus();
-         },
-         [this](const hm::pipeline_internal::PreviewOverlayCommand& command) {
-           overlays = command;
-           return absl::OkStatus();
-         },
-         [this] { stopped = true; }});
+    hm::program::ProgramRuntimeControl::Callbacks callbacks{
+        [this](bool value) {
+          std::lock_guard<std::mutex> lock(mutex);
+          if (fail_pause)
+            return absl::UnavailableError("test output refused pause");
+          paused = value;
+          ++pause_calls;
+          return absl::OkStatus();
+        },
+        [this](bool value) -> absl::StatusOr<size_t> {
+          muted = value;
+          return 1;
+        },
+        [this](const std::string& value) {
+          {
+            std::lock_guard<std::mutex> lock(mutex);
+            messages.push_back(value);
+          }
+          wake.notify_all();
+        },
+        [this] { return cancelled.load(); },
+        [this](uint64_t generation) {
+          reset_generation = generation;
+          return absl::OkStatus();
+        },
+        [this](int64_t position, bool relative, uint64_t generation) -> absl::StatusOr<bool> {
+          if (refuse_seek)
+            return false;
+          seek_position = position;
+          seek_relative = relative;
+          seek_generation = generation;
+          return true;
+        },
+        [this](const std::string& channel, uint64_t generation) {
+          preview_channel = channel;
+          preview_generation = generation;
+          return absl::OkStatus();
+        },
+        [this](const hm::pipeline_internal::PreviewOverlayCommand& command) {
+          overlays = command;
+          return absl::OkStatus();
+        },
+        [this] { stopped = true; }};
+    if (optional) {
+      callbacks.properties = [this](const std::string& text, bool several) {
+        property_lines.emplace_back(text, several);
+        return absl::OkStatus();
+      };
+      callbacks.player_drawing = [this](uint32_t layers) -> absl::StatusOr<bool> {
+        if (fail_drawing)
+          return absl::InternalError("test drawing failed");
+        if (draws)
+          drawings.push_back(layers);
+        return draws;
+      };
+      callbacks.inspect = [this](const std::string& line) {
+        inspections.push_back(line);
+        return absl::OkStatus();
+      };
+    }
+    auto created = hm::program::ProgramRuntimeControl::Create(pipefd[0], 64, 5000000, std::move(callbacks));
     close(pipefd[0]);
     Check(created.ok(), created.status().ToString());
     control = std::move(*created);
@@ -269,6 +290,82 @@ int main() {
       fixture.writer = -1;
       Check(fixture.control->Service().ok() && fixture.pause_calls == 0, "partial command executed at EOF");
       Check(fixture.control->Service().ok(), "ordinary EOF stopped playback");
+    }
+    {
+      // A runner that takes the three optional commands is given each one's text.
+      Fixture fixture(true);
+      // One call reads no more than the line limit, so each command has its own.
+      fixture.Send("@set-property hmstitcher0 exposure=1.25\n");
+      Check(fixture.control->Service().ok(), "a property command");
+      fixture.Send("@set-properties a b=1;c d=x y\n");
+      Check(fixture.control->Service().ok(), "a batch of property commands");
+      Check(
+          fixture.property_lines ==
+              std::vector<std::pair<std::string, bool>>{
+                  {" hmstitcher0 exposure=1.25", false}, {" a b=1;c d=x y", true}},
+          "the property commands' text");
+      fixture.Send("@inspect-pipeline 4 0 1\n@inspect-nothing\n");
+      Check(
+          fixture.control->Service().ok() &&
+              fixture.inspections == std::vector<std::string>{"inspect-pipeline 4 0 1", "inspect-nothing"},
+          "the inspector's lines");
+      // The Program picture's layers: a generation, and a mask kept to the five layers there are.
+      fixture.Send("@set-player-drawing 3 1\n");
+      Check(fixture.control->Service().ok() && fixture.drawings == std::vector<uint32_t>{1}, "player drawing");
+      fixture.WaitMessage("HSTREAM_PLAYER_DRAWING status=applied generation=3 layers=1\n");
+      fixture.Send("@set-player-drawing 4 95\n");
+      Check(fixture.control->Service().ok() && fixture.drawings == std::vector<uint32_t>({1, 31}), "the layer mask");
+      fixture.WaitMessage("HSTREAM_PLAYER_DRAWING status=applied generation=4 layers=31\n");
+      // A generation that is not newer is refused, and nothing is drawn for it.
+      for (const auto* stale : {"@set-player-drawing 4 0\n", "@set-player-drawing 2 0\n"}) {
+        fixture.messages.clear();
+        fixture.Send(stale);
+        Check(fixture.control->Service().ok() && fixture.drawings.size() == 2, "a stale drawing was applied");
+        fixture.WaitMessage("status=failed generation=");
+        fixture.WaitMessage("layers=0 reason=stale-generation\n");
+      }
+      // A line that is no such command is answered with generation 0.
+      for (const auto* malformed :
+           {"@set-player-drawing\n",
+            "@set-player-drawing 5\n",
+            "@set-player-drawing 0 1\n",
+            "@set-player-drawing 5 1 2\n",
+            "@set-player-drawing 5 x\n",
+            "@set-player-drawing -5 1\n",
+            "@set-player-drawing 5 -1\n",
+            "@set-player-drawing 5 4294967296\n"}) {
+        fixture.messages.clear();
+        fixture.Send(malformed);
+        Check(fixture.control->Service().ok() && fixture.drawings.size() == 2, "a malformed drawing was applied");
+        fixture.WaitMessage("HSTREAM_PLAYER_DRAWING status=failed generation=0 layers=0 reason=malformed-command\n");
+      }
+      // A run with nothing that draws says so, and the generation stays open for the next request.
+      fixture.draws = false;
+      fixture.Send("@set-player-drawing 5 1\n");
+      Check(fixture.control->Service().ok() && fixture.drawings.size() == 2, "nothing drew");
+      fixture.WaitMessage("HSTREAM_PLAYER_DRAWING status=failed generation=5 layers=1 reason=no-drawing-targets\n");
+      fixture.draws = true;
+      fixture.Send("@set-player-drawing 5 2\n");
+      Check(fixture.control->Service().ok() && fixture.drawings == std::vector<uint32_t>({1, 31, 2}), "a retry");
+      // A drawing that fails retires the run, without an answer.
+      fixture.messages.clear();
+      fixture.fail_drawing = true;
+      fixture.Send("@set-player-drawing 6 1\n");
+      Check(absl::IsInternal(fixture.control->Service()) && fixture.messages.empty(), "a failed drawing was answered");
+    }
+    {
+      // A runner without them answers the property and inspector commands as ones it cannot take, and the
+      // drawing command in its own form, so that a desktop waiting for that answer gets one.
+      Fixture fixture;
+      for (const auto* command : {"@set-property a b=1\n", "@set-properties a b=1\n", "@inspect-pipeline 4 0 1\n"}) {
+        fixture.messages.clear();
+        fixture.Send(command);
+        Check(fixture.control->Service().ok(), "an optional command stopped the run");
+        fixture.WaitMessage("runtime command failed: unsupported or malformed AMD Program command");
+      }
+      fixture.Send("@set-player-drawing 7 3\n");
+      Check(fixture.control->Service().ok(), "player drawing without a callback");
+      fixture.WaitMessage("HSTREAM_PLAYER_DRAWING status=failed generation=7 layers=3 reason=no-drawing-targets\n");
     }
     return 0;
   } catch (const std::exception& error) {

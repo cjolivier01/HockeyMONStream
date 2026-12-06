@@ -34,6 +34,19 @@ class ProgramRuntimeControl {
     // Explicit quit requests may drain completed frames. EOF/cancellation do
     // not invoke this callback and must not masquerade as an operator stop.
     std::function<void()> stop;
+    // The three below are a runner's choice. Without one, its commands are
+    // answered as this runner cannot take them, and nothing else happens.
+    //
+    // `@set-property` and `@set-properties`: the text after the command word,
+    // and whether the command is the second, which holds several assignments.
+    // The callback answers the command.
+    std::function<absl::Status(const std::string&, bool)> properties;
+    // `@set-player-drawing GENERATION LAYERS`: the layers the Program picture
+    // is to draw, of the five the command knows. Returns whether the run has
+    // something that draws them. This class answers the command.
+    std::function<absl::StatusOr<bool>(uint32_t)> player_drawing;
+    // An `@inspect-` line without its `@`. The callback answers it.
+    std::function<absl::Status(const std::string&)> inspect;
   };
   static absl::StatusOr<std::unique_ptr<ProgramRuntimeControl>> Create(
       int input_fd,
@@ -66,6 +79,7 @@ class ProgramRuntimeControl {
   std::string line_;
   uint64_t generation_{0};
   uint64_t seek_generation_{0};
+  uint64_t drawing_generation_{0};
   bool paused_{false}, eof_{false}, dropping_{false}, sought_{false};
 };
 } // namespace hm::program

@@ -1,0 +1,259 @@
+// Runtime property assignments: the wire text, and applying them to a graph together or not at all.
+#include <gst/gst.h>
+
+#include <iostream>
+#include <stdexcept>
+
+#include "hstream/src/libs/program/RuntimeProperties.h"
+
+namespace {
+void Check(bool ok, const std::string& message) {
+  if (!ok)
+    throw std::runtime_error(message);
+}
+
+// An element with the kinds of property a run meets: two it can change while
+// the graph plays, one it can only write, one it cannot change while playing,
+// and the report of how the last set went. A level above a half is refused,
+// and is stored all the same, as an element may store what it then refuses.
+struct Probe {
+  GstElement parent;
+  gdouble level;
+  gint mode, frozen, triggers, sets;
+  gboolean flag;
+  gboolean ok;
+};
+struct ProbeClass {
+  GstElementClass parent;
+};
+enum { kLevel = 1, kMode, kTrigger, kFrozen, kBlack, kReport };
+G_DEFINE_TYPE(Probe, probe, GST_TYPE_ELEMENT)
+void probe_set(GObject* object, guint id, const GValue* value, GParamSpec*) {
+  auto* self = reinterpret_cast<Probe*>(object);
+  self->ok = TRUE;
+  ++self->sets;
+  if (id == kLevel) {
+    self->level = g_value_get_double(value);
+    self->ok = self->level <= 0.5;
+  } else if (id == kMode) {
+    self->mode = g_value_get_int(value);
+  } else if (id == kTrigger) {
+    ++self->triggers;
+  } else if (id == kFrozen) {
+    self->frozen = g_value_get_int(value);
+  } else if (id == kBlack) {
+    self->flag = g_value_get_boolean(value);
+  }
+}
+void probe_get(GObject* object, guint id, GValue* value, GParamSpec*) {
+  auto* self = reinterpret_cast<Probe*>(object);
+  if (id == kLevel)
+    g_value_set_double(value, self->level);
+  else if (id == kMode)
+    g_value_set_int(value, self->mode);
+  else if (id == kFrozen)
+    g_value_set_int(value, self->frozen);
+  else if (id == kBlack)
+    g_value_set_boolean(value, self->flag);
+  else if (id == kReport)
+    g_value_set_boolean(value, self->ok);
+}
+void probe_class_init(ProbeClass* type) {
+  auto* object = G_OBJECT_CLASS(type);
+  object->set_property = probe_set;
+  object->get_property = probe_get;
+  const auto live = static_cast<GParamFlags>(G_PARAM_READWRITE | GST_PARAM_MUTABLE_PLAYING);
+  g_object_class_install_property(object, kLevel, g_param_spec_double("level", "", "", 0, 1, 0, live));
+  g_object_class_install_property(object, kMode, g_param_spec_int("mode", "", "", 0, 9, 0, live));
+  g_object_class_install_property(
+      object,
+      kTrigger,
+      g_param_spec_boolean(
+          "trigger", "", "", FALSE, static_cast<GParamFlags>(G_PARAM_WRITABLE | GST_PARAM_MUTABLE_PLAYING)));
+  g_object_class_install_property(
+      object,
+      kFrozen,
+      g_param_spec_int(
+          "frozen", "", "", 0, 9, 0, static_cast<GParamFlags>(G_PARAM_READWRITE | GST_PARAM_MUTABLE_READY)));
+  g_object_class_install_property(
+      object,
+      kBlack,
+      g_param_spec_boolean(
+          "shadow-lift-black-point", "", "", FALSE,
+          static_cast<GParamFlags>(G_PARAM_READWRITE | GST_PARAM_MUTABLE_PLAYING)));
+  g_object_class_install_property(
+      object, kReport, g_param_spec_boolean("last-property-set-ok", "", "", TRUE, G_PARAM_READABLE));
+}
+void probe_init(Probe* self) {
+  self->ok = TRUE;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+  gst_init(&argc, &argv);
+  try {
+    using hm::program::ApplyRuntimeProperties;
+    using hm::program::ParsePropertyAssignments;
+    using hm::program::PropertyAssignment;
+
+    // The wire text.
+    const auto text = [](const std::vector<PropertyAssignment>& list) {
+      std::string all;
+      for (const auto& item : list)
+        all += "[" + item.element + "|" + item.property + "|" + item.value + "]";
+      return all;
+    };
+    const auto one = [&](const char* line) {
+      const auto parsed = ParsePropertyAssignments(line, false);
+      return parsed.ok() ? text(*parsed) : "refused";
+    };
+    const auto several = [&](const char* line) {
+      const auto parsed = ParsePropertyAssignments(line, true);
+      return parsed.ok() ? text(*parsed) : "refused";
+    };
+    Check(one(" hmstitcher0 exposure=1.25 ") == "[hmstitcher0|exposure|1.25]", one(" hmstitcher0 exposure=1.25 "));
+    Check(one("a\tb = c") == "[a|b|c]", "white space around the property and the value");
+    // The value is what follows the first '=': it may hold spaces and '=', and it may be empty.
+    Check(one("a file=/tmp/a b=c.yaml") == "[a|file|/tmp/a b=c.yaml]", one("a file=/tmp/a b=c.yaml"));
+    Check(one("a b=") == "[a|b|]", "an empty value");
+    // One assignment keeps a ';' in its value. Several are separated by it.
+    Check(one("a b=1;c d=2") == "[a|b|1;c d=2]", one("a b=1;c d=2"));
+    Check(several("a b=1;c d=2") == "[a|b|1][c|d|2]", several("a b=1;c d=2"));
+    Check(several(" a b=1 ; c d = x y ") == "[a|b|1][c|d|x y]", several(" a b=1 ; c d = x y "));
+    Check(several("a b=1") == "[a|b|1]", "one assignment as a batch");
+    for (const char* malformed : {"", "a", "a b", "a =1", "=1", "a b c=1", " "})
+      Check(one(malformed) == "refused", std::string("accepted: '") + malformed + "'");
+    for (const char* malformed : {"", "a b=1;", ";a b=1", "a b=1;;c d=2", "a b=1;c"})
+      Check(several(malformed) == "refused", std::string("accepted as a batch: '") + malformed + "'");
+
+    // A graph that plays: two probes and an element without the report.
+    GstElement* graph = gst_pipeline_new("graph");
+    auto* first = GST_ELEMENT(g_object_new(probe_get_type(), "name", "first", nullptr));
+    auto* second = GST_ELEMENT(g_object_new(probe_get_type(), "name", "second", nullptr));
+    auto* plain = gst_element_factory_make("queue", "plain");
+    Check(first && second && plain, "the test's elements");
+    gst_bin_add_many(GST_BIN(graph), first, second, plain, nullptr);
+    Check(gst_element_set_state(graph, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE, "the graph does not play");
+    auto* a = reinterpret_cast<Probe*>(first);
+    auto* b = reinterpret_cast<Probe*>(second);
+    const auto any = [](std::string_view, std::string_view) { return true; };
+
+    // All of a batch is set, in order.
+    auto status = ApplyRuntimeProperties(
+        graph, {{"first", "level", "0.25"}, {"second", "mode", "3"}, {"plain", "max-size-buffers", "7"}}, any);
+    guint buffers = 0;
+    g_object_get(plain, "max-size-buffers", &buffers, nullptr);
+    Check(
+        status.ok() && a->level == 0.25 && b->mode == 3 && buffers == 7,
+        "a batch was not applied: " + status.ToString());
+
+    // What is not allowed is refused before anything is set, and the message names it.
+    status = ApplyRuntimeProperties(
+        graph, {{"first", "level", "0.5"}, {"second", "mode", "4"}}, [](std::string_view element, std::string_view) {
+          return element == "first";
+        });
+    Check(
+        absl::IsPermissionDenied(status) && status.message().find("second mode") != std::string::npos &&
+            a->level == 0.25 && b->mode == 3,
+        "a property that is not allowed: " + status.ToString());
+    // So are an element the graph does not have, a property the element does not have, and one that
+    // cannot change while the graph plays.
+    const std::vector<PropertyAssignment> unfit = {
+        {"third", "mode", "1"}, {"second", "speed", "1"}, {"second", "frozen", "1"}};
+    for (const auto& bad : unfit) {
+      const std::string said = bad.element + " " + bad.property;
+      a->sets = b->sets = 0;
+      status = ApplyRuntimeProperties(graph, {{"first", "level", "0.5"}, bad}, any);
+      Check(
+          !status.ok() && status.message().find(said) != std::string::npos && a->level == 0.25 && b->frozen == 0 &&
+              a->sets == 0 && b->sets == 0,
+          "not refused before anything was set: " + said + ": " + status.ToString());
+    }
+
+    // A value the property cannot take fails the batch, and what was set before it is put back.
+    status = ApplyRuntimeProperties(graph, {{"first", "level", "0.5"}, {"second", "mode", "many"}}, any);
+    Check(
+        !status.ok() && status.message().find("second mode") != std::string::npos && a->level == 0.25 && b->mode == 3,
+        "a value that is no number: " + status.ToString());
+    // A set the element reports as refused fails the batch too. The element stored the value, and it is
+    // put back with the ones before it.
+    status = ApplyRuntimeProperties(graph, {{"second", "mode", "5"}, {"first", "level", "0.75"}}, any);
+    Check(
+        !status.ok() && status.message().find("first level: ") != std::string::npos && a->level == 0.25 && b->mode == 3,
+        "a set the element refused: " + status.ToString() + " level " + std::to_string(a->level));
+    // A later assignment is not tried after a failure.
+    status = ApplyRuntimeProperties(graph, {{"first", "level", "0.75"}, {"second", "mode", "6"}}, any);
+    Check(!status.ok() && b->mode == 3, "an assignment after a failed one was applied");
+    // A value outside the property's own range is refused before anything is written, so the write-only
+    // property before it never fires: it is the one a failed batch could not put back.
+    a->sets = 0;
+    status = ApplyRuntimeProperties(graph, {{"first", "trigger", "true"}, {"first", "level", "2"}}, any);
+    Check(
+        !status.ok() && status.message().find("first level") != std::string::npos && a->triggers == 0 &&
+            a->sets == 0 && a->level == 0.25,
+        "a value out of range was not refused before the batch was written: " + status.ToString());
+    // The element refusing a value it did take is the one case that still writes and puts back. The
+    // write-only property fires there, and cannot be put back.
+    a->sets = 0;
+    status = ApplyRuntimeProperties(graph, {{"first", "trigger", "true"}, {"first", "level", "0.9"}}, any);
+    Check(
+        !status.ok() && a->triggers == 1 && a->sets == 3 && a->level == 0.25,
+        "a write-only property in a batch the element refused: sets " + std::to_string(a->sets));
+    status = ApplyRuntimeProperties(graph, {{"first", "trigger", "true"}}, any);
+    Check(status.ok() && a->triggers == 2, "a write-only property: " + status.ToString());
+    // Rollback runs backwards: one property twice, the second value refused, leaves the first value, not
+    // the one before the batch.
+    Check(ApplyRuntimeProperties(graph, {{"first", "level", "0.1"}}, any).ok(), "the level was not set");
+    a->sets = 0;
+    status = ApplyRuntimeProperties(graph, {{"first", "level", "0.4"}, {"first", "level", "0.9"}}, any);
+    Check(
+        !status.ok() && a->level == 0.1 && a->sets == 4,
+        "a property written twice was not put back to what it held before the batch: " + std::to_string(a->level));
+    Check(ApplyRuntimeProperties(graph, {{"first", "level", "0.25"}}, any).ok(), "the level was not restored");
+
+    // A switch takes the values the NVIDIA application's named commands take. A number other than 0 or 1
+    // is not one of them, and `yes` is one for every switch but the tone's black point.
+    auto* tone = GST_ELEMENT(g_object_new(probe_get_type(), "name", "tone", nullptr));
+    Check(tone, "the tone probe");
+    gst_bin_add(GST_BIN(graph), tone);
+    Check(gst_element_set_state(graph, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE, "the graph does not play");
+    auto* t = reinterpret_cast<Probe*>(tone);
+    t->sets = 0;
+    status = ApplyRuntimeProperties(graph, {{"tone", "shadow-lift-black-point", "yes"}}, any);
+    Check(!status.ok() && t->sets == 0, "the tone's black point took yes: " + status.ToString());
+    Check(
+        ApplyRuntimeProperties(graph, {{"tone", "shadow-lift-black-point", "true"}}, any).ok() && t->flag,
+        "the tone's black point refused true");
+    Check(
+        ApplyRuntimeProperties(graph, {{"tone", "trigger", "yes"}}, any).ok() && t->triggers == 1,
+        "another switch refused yes");
+    t->sets = 0;
+    status = ApplyRuntimeProperties(graph, {{"tone", "shadow-lift-black-point", "2"}}, any);
+    Check(!status.ok() && t->sets == 0, "a switch took 2: " + status.ToString());
+
+    // A whole number is read in ten, as the NVIDIA application's named commands read one: 010 is ten, not
+    // eight, and a base that application cannot read is refused by name.
+    // The mode runs from 0 to 9, so 08 is the telling one: eight in ten, and no number at all in eight.
+    Check(ApplyRuntimeProperties(graph, {{"second", "mode", "08"}}, any).ok() && b->mode == 8, "08 is not eight");
+    Check(ApplyRuntimeProperties(graph, {{"second", "mode", "0"}}, any).ok() && b->mode == 0, "0 is not zero");
+    Check(ApplyRuntimeProperties(graph, {{"second", "mode", "+07"}}, any).ok() && b->mode == 7, "+07 is not seven");
+    Check(ApplyRuntimeProperties(graph, {{"second", "mode", "007"}}, any).ok() && b->mode == 7, "007 is not seven");
+    b->mode = 3;
+    for (const auto* based : {"0x5", "0b1", "00x2"}) {
+      status = ApplyRuntimeProperties(graph, {{"second", "mode", based}}, any);
+      Check(!status.ok() && b->mode == 3, std::string("a number in another base was taken: ") + based);
+    }
+
+    // Nothing to apply, no graph and no list of what is allowed are errors, not successes.
+    const std::vector<PropertyAssignment> none, mode = {{"second", "mode", "1"}};
+    Check(!ApplyRuntimeProperties(graph, none, any).ok(), "an empty batch succeeded");
+    Check(!ApplyRuntimeProperties(nullptr, mode, any).ok(), "no graph");
+    Check(!ApplyRuntimeProperties(graph, mode, nullptr).ok() && b->mode == 3, "nothing allowed");
+    gst_element_set_state(graph, GST_STATE_NULL);
+    gst_object_unref(graph);
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}

@@ -3073,5 +3073,61 @@ is said to be without its map. The previews' map is their own: an archive
 beside them carries a map only when `output.rink-map` asks. The default
 runner's preview has no map.
 
+The runner also takes what the desktop tells a running graph by name. The
+stitcher is `hmstitcher0`, the play tracker `dsplaytracker0` and the cropper
+`playcropper0`, the names the desktop addresses.
+
+- `@set-property ELEMENT PROPERTY=VALUE`, and `@set-properties`, which holds
+  several assignments separated by `;`. `program/RuntimeProperties` applies
+  one command's assignments together or not at all. Each is checked first:
+  the list must admit it, the graph must hold the element, and the property
+  must be one the element lets change while it plays. Then each is set in
+  order, and a failure puts back what was set before it. An assignment that
+  was applied is answered `runtime property ELEMENT PROPERTY=VALUE`, with the
+  value as it was sent. A command that failed is answered once, with `runtime
+  command failed:` and the element, the property and the reason.
+- The list is the NVIDIA application's, `RuntimePropertyAllowlist.h`, less
+  three properties this runner has no owner for yet. `stitched-output-epoch`
+  belongs to live rotation. `scoreboard-perspective-polygon` and
+  `scoreboard-reselect` belong to the interactive scoreboard selector.
+- The list admits `dsplaytracker0 draw`, and setting it is answered as a
+  failure: the element is a `vpplaytracker`, which reads `draw` from its
+  private configuration and has no property of that name for either runner
+  to set. The NVIDIA application admits and then refuses it the same way.
+  The desktop's live drawing does not go through this command; it sends
+  `@set-player-drawing`, which this runner answers.
+- The two answers are framed on their own lines, as the `HSTREAM_` records
+  are, because the desktop anchors both at the start of a line and an SDK
+  diagnostic can otherwise leave a line unfinished before one of them.
+- The desktop's tone sliders use those commands. A run prints
+  `HSTREAM_HIGH_BIT_DEPTH mode=forced-on enabled=1 sources=0 unknown=0
+  minimum-source-bit-depth=0` when it starts: this runner always stitches in
+  high bit depth, and the record makes the desktop send the tone to
+  `hmstitcher0`. The launch gives the tone to the stitcher, and the edge
+  angles to the play tracker and the cropper, as those elements' own
+  properties, as the NVIDIA application does. A property then reads what its
+  element applies.
+- `@set-player-drawing GENERATION LAYERS` has the cropper draw the layers on
+  the Program picture. It is answered `HSTREAM_PLAYER_DRAWING status=applied
+  generation=G layers=L`. A generation that is not newer than the last one
+  applied is answered `status=failed` with `reason=stale-generation`. While
+  the boxes are among the layers, the runner keeps the play tracker's players
+  bit set, which colours the tracked players. The other four layers draw
+  player analytics, which this runner does not compute.
+- The Pipeline tab. `program/PipelineInspector` answers `@inspect-pipeline`,
+  `@inspect-properties` and `@inspect-set-property` with
+  `HSTREAM_PIPELINE_INSPECTOR` records, from what
+  `pipeline_controller/GstPropertyService` reads of the graph. A `session`
+  record opens the tab's first session once the graph plays. A seek replaces
+  the cameras' elements, and the record after it opens the next session. A
+  request of another session is answered as stale. The tab can set a property
+  that can be read, that its element declares changeable while playing, and
+  whose value is a switch, a number or a choice. A text value is never sent.
+
+The typed `set-tone-controls` transaction is still not implemented, and the
+session record does not offer it. The default runner refuses the property
+commands and the Pipeline tab's requests as unsupported. It answers
+`@set-player-drawing` with `status=failed` and `reason=no-drawing-targets`.
+
 Live input and alternate application YAMLs are outside this entry point. The
 default runner has the Program channel and the Players layer alone.

@@ -24,6 +24,7 @@
 #include "AmdPlaybackRecord.h"
 #include "PlaybackProgress.h"
 #ifdef HSTREAM_STREAMING_PROGRAM
+#include "RuntimePropertyAllowlist.h"
 #include "TelemetryConfiguration.h"
 #include "hstream/src/libs/program/ProgramRunConfiguration.h"
 #include "hstream/src/libs/program/ProgramTelemetryConfig.h"
@@ -776,7 +777,17 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            reset_rates,
            preview ? &*preview : nullptr,
            &overlay_state,
-           drawing}));
+           drawing,
+           // What a running graph may be told by name: the list the NVIDIA
+           // application keeps, less three properties this runner has no
+           // owner for yet. The stitched output's epoch belongs to live
+           // rotation, and the scoreboard's corners and their selection to
+           // the interactive selector.
+           [](std::string_view element, std::string_view property) {
+             return hm::pipeline::is_allowlisted_runtime_property(element, property) &&
+                 property != "stitched-output-epoch" && property != "scoreboard-perspective-polygon" &&
+                 property != "scoreboard-reselect";
+           }}));
   // A stop before the first pair ends the run as cancelled. A run that a seek
   // put at the recording's end completes with no pair, as the default runner's does.
   if (!completed.frames && std::string_view(completed.reason) == "interrupted")

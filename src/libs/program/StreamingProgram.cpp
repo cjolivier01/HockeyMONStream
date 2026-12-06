@@ -24,9 +24,12 @@
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
 #include "hstream/src/libs/media/Mp4AudioReader.h"
+#include "hstream/src/libs/common/RuntimeConsole.h"
+#include "hstream/src/libs/program/PipelineInspector.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/ProgramRuntimeControl.h"
 #include "hstream/src/libs/program/RotationControls.h"
+#include "hstream/src/libs/program/RuntimeProperties.h"
 #include "hstream/src/libs/program/ScoreboardCropperProperties.h"
 #include "hstream/src/libs/program/VaProgramBridge.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
@@ -222,7 +225,9 @@ ProgramElements AddProgramElements(
   const auto& amd = launch.amd;
   const auto& out = r.program;
   const auto& cfg = launch.configuration.values;
-  auto* stitch = Add(graph, gst_element_factory_make("hmstitcher", nullptr), "hmstitcher");
+  // The stitcher, the play tracker and the cropper have the names the desktop
+  // addresses in its runtime property commands.
+  auto* stitch = Add(graph, gst_element_factory_make("hmstitcher", "hmstitcher0"), "hmstitcher");
   auto* infer =
       Add(graph,
           Take(CreatePanoramaInfer(
@@ -243,8 +248,8 @@ ProgramElements AddProgramElements(
               bounds["lower_bbox_bottom_by_height_ratio"].as<float>())),
           "hmfieldmask");
   auto* tracker = Add(graph, Take(CreatePanoramaTracker(amd.tracker, 1)), "hmtracker");
-  auto* camera = Add(graph, gst_element_factory_make("vpplaytracker", nullptr), "vpplaytracker");
-  auto* crop = Add(graph, gst_element_factory_make("playcropper", nullptr), "playcropper");
+  auto* camera = Add(graph, gst_element_factory_make("vpplaytracker", "dsplaytracker0"), "vpplaytracker");
+  auto* crop = Add(graph, gst_element_factory_make("playcropper", "playcropper0"), "playcropper");
   auto* demux = Add(graph, gst_element_factory_make("hstreambatchdemux", nullptr), "hstreambatchdemux");
   std::vector<GstElement*> handoffs;
   // Budget serialized setup and per-camera stream events alongside queued frames.
@@ -254,15 +259,16 @@ ProgramElements AddProgramElements(
   // This runner stitches in high bit depth, and there the tone controls
   // belong to the stitcher, as the NVIDIA configurator places them: the
   // panorama carries them into the Program picture and the stitched archive
-  // alike, and the cropper is given none.
+  // alike, and the cropper is given none. The desktop sends its tone controls
+  // to the element this record names: the stitcher when the precision is on.
+  // The record says the precision is this runner's choice, and names no
+  // sources, since it did not read their depth to make it.
+  g_print("HSTREAM_HIGH_BIT_DEPTH mode=forced-on enabled=1 sources=0 unknown=0 minimum-source-bit-depth=0\n");
   std::ostringstream stitch_properties;
   stitch_properties << "one-pass-mode=0;high-bit-depth=1;fused-rgb10-remap=1;blend-mode=" << launch.blend.mode
                     << ";blend-feather-fraction=" << launch.blend.feather_fraction
                     << ";minimize-blend=" << launch.minimize_blend
-                    << ";compact-workspace=" << amd.compact_stitch_workspace
-                    << ";shadow-lift=" << out.render.shadow_lift_percent
-                    << ";shadow-lift-black-point=" << out.render.lift_shadow_black_point
-                    << ";exposure=" << out.render.exposure;
+                    << ";compact-workspace=" << amd.compact_stitch_workspace;
   const auto stage = cfg["pipeline"];
   g_object_set(
       stitch,
@@ -278,6 +284,19 @@ ProgramElements AddProgramElements(
       0u,
       "plugin-private-config",
       stitch_properties.str().c_str(),
+      nullptr);
+  // The tone is given as the stitcher's own properties, as the NVIDIA
+  // application gives it. A property then reads what the element applies:
+  // the Pipeline tab shows it, and a batch of property commands that fails
+  // puts it back.
+  g_object_set(
+      stitch,
+      "shadow-lift",
+      gdouble(out.render.shadow_lift_percent),
+      "shadow-lift-black-point",
+      gboolean(out.render.lift_shadow_black_point),
+      "exposure",
+      gdouble(out.render.exposure),
       nullptr);
   // With rink framing the play tracker also reads the game's reviewed rink
   // map from the game's directory, which it is given here.
@@ -295,6 +314,16 @@ ProgramElements AddProgramElements(
       guint(amd.gpu_id),
       "plugin-private-config",
       camera_properties.c_str(),
+      nullptr);
+  // The angles are also the element's own properties, set after the private
+  // settings as the NVIDIA application sets them, so that they read what the
+  // element applies.
+  g_object_set(
+      camera,
+      "fixed-edge-rotation-angle-left",
+      gdouble(launch.tracker_edge_angles.first),
+      "fixed-edge-rotation-angle-right",
+      gdouble(launch.tracker_edge_angles.second),
       nullptr);
   if (r.rink_map || (r.preview && r.preview->rink_map)) {
     // The map shows the tracked players. The play tracker freezes them on
@@ -334,6 +363,13 @@ ProgramElements AddProgramElements(
       0u,
       "plugin-private-config",
       crop_properties.str().c_str(),
+      nullptr);
+  g_object_set(
+      crop,
+      "fixed-edge-rotation-angle-left",
+      gdouble(out.render.fixed_edge_rotation_angle_left),
+      "fixed-edge-rotation-angle-right",
+      gdouble(out.render.fixed_edge_rotation_angle_right),
       nullptr);
   GstElement *panorama = nullptr, *colour = nullptr;
   const auto stitched = [&](bool preview) {
@@ -983,6 +1019,9 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const bool encoding = std::any_of(r.outputs.begin(), r.outputs.end(), [](const StreamingOutput& output) {
     return output.kind == VaProgramSinkKind::kHevcMp4 || output.kind == VaProgramSinkKind::kH264Mp4;
   });
+  // The desktop's Pipeline tab reads this graph. Its session opens once the
+  // graph plays, and a seek, which replaces the camera chain, opens the next.
+  PipelineInspector inspector(graph.get(), 0);
   // What a seek resets. A lambda of C++17 cannot capture a structured binding.
   GstElement* const seek_tracker = tracker;
   GstElement* const seek_cropper = scoreboard_camera ? crop : nullptr;
@@ -1106,12 +1145,18 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         "HSTREAM_SEEK status=ok generation=%" G_GUINT64_FORMAT " position_ns=%" G_GUINT64_FORMAT "\n",
         generation,
         reached);
+    g_print("%s", inspector.Session().c_str());
     return true;
   };
   // The players the preview boxes and the encoded rink map show are frozen
   // on each frame by the play tracker, while its players bit is set.
   GstElement* const play_tracker = camera;
+  GstElement* const cropper = crop;
   const bool map_players = (r.rink_map && !handoffs.empty()) || (r.preview && r.preview->rink_map);
+  // Whether `@set-player-drawing` last asked the cropper for the players'
+  // boxes. The play tracker colours the tracked players while its players bit
+  // is set, and the boxes are drawn in those colours.
+  bool drawn_boxes = false;
   // The play tracker freezes its own drawing with the players while its play
   // bit is set, as the NVIDIA application sets it for its Play layer.
   //
@@ -1168,7 +1213,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const auto set_layers = [&](bool players, bool play, bool rink) -> absl::Status {
     guint flags = 0;
     g_object_get(play_tracker, "preview-overlay-flags", &flags, nullptr);
-    flags = players || map_players ? flags | 1u : flags & ~1u;
+    flags = players || map_players || drawn_boxes ? flags | 1u : flags & ~1u;
     flags = play ? flags | 2u : flags & ~2u;
     g_object_set(play_tracker, "preview-overlay-flags", flags, nullptr);
     if (rink)
@@ -1334,7 +1379,45 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
                  reason ? reason : "");
              return absl::OkStatus();
            },
-           r.stop}));
+           r.stop,
+           // The assignments of one command are applied together or not at
+           // all. Each one applied is acknowledged in the desktop's form, with
+           // the value as it was sent.
+           [&](const std::string& text, bool several) -> absl::Status {
+             const auto assignments = ParsePropertyAssignments(text, several);
+             const auto status = !assignments.ok() ? assignments.status()
+                 : !r.runtime_property             ? absl::UnimplementedError("this run takes no runtime properties")
+                                       : ApplyRuntimeProperties(graph.get(), *assignments, r.runtime_property);
+             // The desktop anchors both of these at the start of a line, so
+             // they are framed as the `HSTREAM_` records are. Their text is
+             // what it reads, and is not changed.
+             if (!status.ok()) {
+               hm::WriteRuntimeRecord(("runtime command failed: " + std::string(status.message())).c_str());
+               return absl::OkStatus();
+             }
+             for (const auto& assignment : *assignments)
+               hm::WriteRuntimeRecord(
+                   ("runtime property " + assignment.element + " " + assignment.property + "=" + assignment.value)
+                       .c_str());
+             return absl::OkStatus();
+           },
+           // The cropper draws the layers on the Program picture. The boxes
+           // take the players' colours, which the play tracker gives while
+           // its players bit is set.
+           [&](uint32_t layers) -> absl::StatusOr<bool> {
+             drawn_boxes = (layers & 1u) != 0;
+             guint flags = 0;
+             g_object_get(play_tracker, "preview-overlay-flags", &flags, nullptr);
+             const bool layer = shown && r.overlays->selection().players;
+             flags = layer || map_players || drawn_boxes ? flags | 1u : flags & ~1u;
+             g_object_set(play_tracker, "preview-overlay-flags", flags, nullptr);
+             g_object_set(cropper, "player-drawing-layers", guint(layers), nullptr);
+             return true;
+           },
+           [&](const std::string& line) -> absl::Status {
+             g_print("%s", inspector.Answer(line).c_str());
+             return absl::OkStatus();
+           }}));
   // While the run is paused no picture comes, and nothing else looks at an
   // output's own pipeline: an encoder can reject a packet it was handed
   // before the pause. Its failure ends the wait for a command, and the run.
@@ -1349,6 +1432,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     return publish_preview_ready();
   });
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
+  g_print("%s", inspector.Session().c_str());
   if (shown && r.overlays->selection().any())
     Check(set_layers(r.overlays->selection().players, r.overlays->selection().play, r.overlays->selection().rink));
   if (shown && desktop) {

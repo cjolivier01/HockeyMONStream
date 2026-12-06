@@ -265,7 +265,10 @@ cc_binary(
 
 cc_binary(
     name = "hstream-cli-streaming",
-    srcs = ["AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h", "TelemetryConfiguration.h"],
+    srcs = [
+        "AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h",
+        "RuntimePropertyAllowlist.h", "TelemetryConfiguration.h",
+    ],
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_STREAMING_PROGRAM"],
     data = [
         "//configs:baseline.yaml", "//configs:amd_streaming_archive.yaml",
@@ -632,6 +635,16 @@ cc_test(
         "RuntimePropertyAllowlistTest.cpp",
     ],
     copts = HSTREAM_CLI_COPTS,
+)
+
+# The values the desktop's named property commands take. The NVIDIA CLI
+# includes the header directly, as it always has; the AMD runner's runtime
+# transaction takes it through this target, so that one rule answers both.
+cc_library(
+    name = "runtime_property_value_parser",
+    hdrs = ["RuntimePropertyValueParser.h"],
+    include_prefix = "hstream/src/apps/hstream-cli",
+    visibility = ["//visibility:public"],
 )
 
 cc_test(

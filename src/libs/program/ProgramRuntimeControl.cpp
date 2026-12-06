@@ -48,6 +48,45 @@ absl::Status ProgramRuntimeControl::Command(const std::string& line) {
         "HSTREAM_PREVIEW_OVERLAYS status=failed generation=0 players=0 play=0 rink=0 reason=malformed-command\n");
     return absl::OkStatus();
   }
+  if ((command == "@set-property" || command == "@set-properties") && callbacks_.properties)
+    return callbacks_.properties(line.substr(line.find(command) + command.size()), command == "@set-properties");
+  if (command.rfind("@inspect-", 0) == 0 && callbacks_.inspect)
+    return callbacks_.inspect(line.substr(line.find('@') + 1));
+  if (command == "@set-player-drawing") {
+    // A generation that is not zero and a mask of layers, and nothing after them.
+    std::string first, second, surplus;
+    uint64_t generation = 0;
+    uint32_t layers = 0;
+    const auto number = [](const std::string& text, auto* parsed) {
+      const auto result = std::from_chars(text.data(), text.data() + text.size(), *parsed);
+      return !text.empty() && result.ec == std::errc{} && result.ptr == text.data() + text.size();
+    };
+    if (!(input >> first >> second) || (input >> surplus) || !number(first, &generation) || !generation ||
+        !number(second, &layers)) {
+      callbacks_.emit("HSTREAM_PLAYER_DRAWING status=failed generation=0 layers=0 reason=malformed-command\n");
+      return absl::OkStatus();
+    }
+    // Boxes, poses, jersey numbers, actions and teams: the five layers the command knows.
+    const uint32_t selection = layers & 31u;
+    const auto answer = [&](const char* reason) {
+      callbacks_.emit(
+          "HSTREAM_PLAYER_DRAWING status=" + std::string(reason ? "failed" : "applied") +
+          " generation=" + std::to_string(generation) + " layers=" + std::to_string(selection) +
+          (reason ? " reason=" + std::string(reason) : std::string()) + "\n");
+      return absl::OkStatus();
+    };
+    if (generation <= drawing_generation_)
+      return answer("stale-generation");
+    if (!callbacks_.player_drawing)
+      return answer("no-drawing-targets");
+    const auto drawn = callbacks_.player_drawing(selection);
+    if (!drawn.ok())
+      return drawn.status();
+    if (!*drawn)
+      return answer("no-drawing-targets");
+    drawing_generation_ = generation;
+    return answer(nullptr);
+  }
   if (command == "q" || command == "@quit") {
     if (!(input >> extra)) {
       callbacks_.stop();

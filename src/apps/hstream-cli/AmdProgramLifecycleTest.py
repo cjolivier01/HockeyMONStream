@@ -10,6 +10,7 @@ verifier.
 
 from decimal import Decimal
 from fractions import Fraction
+import base64
 import hashlib
 import json
 import math
@@ -1104,6 +1105,205 @@ def player_drawing_case(cli, game, start, directory, case):
                                          recordings / (name + "_telemetry-1.db"), frames)), flush=True)
 
 
+def dialogue(args, env, steps, limit=200):
+    """Run a launch as the desktop does: read what it prints, and answer each expected line with the next command.
+
+    A step is a pair. Its first part says which line the step waits for: a text the line holds, or a function
+    of the line that returns something true for it. Its second part is the command to send then: a text, a
+    function of what the first part returned, or nothing. Returns the exit code, the lines printed, and the
+    number of steps taken. A run that is still alive at the limit is ended.
+    """
+    process = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, bufsize=1)
+    lines = queue.Queue()
+
+    def read():
+        for line in process.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    log, step, began = [], 0, time.monotonic()
+    try:
+        while time.monotonic() - began < limit:
+            try:
+                line = lines.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if line is None:
+                break
+            log.append(line)
+            if step == len(steps):
+                continue
+            expected, answer = steps[step]
+            found = (expected in line) if isinstance(expected, str) else expected(line)
+            if not found:
+                continue
+            command = answer(found) if callable(answer) else answer
+            if command:
+                process.stdin.write(command + "\n")
+                process.stdin.flush()
+            step += 1
+        code = process.wait(timeout=30)
+        return code, log, step
+    except BaseException:
+        print("".join(log), file=sys.stderr)
+        raise
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        reader.join(timeout=2)
+        process.stdout.close()
+        if not process.stdin.closed:
+            process.stdin.close()
+
+
+def runtime_controls_case(cli, game, start, directory, case):
+    """A running graph takes the desktop's property commands, its player drawing and its Pipeline tab.
+
+    Short archives first, of the same pairs: a plain one, one whose launch is given a tone command before it
+    reads its first pair, one given the players' drawing command the same way, and one launched with the
+    players' switch. Then a run that writes nothing, long enough to be talked to: each step waits for one
+    answer and sends the next command, as the desktop does.
+    """
+    detector = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"
+    game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+
+    def archive(path, commands, extra=()):
+        done = subprocess.run(
+            [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE", "--start-time=" + start,
+             "-t=0.1", detector, "--options=video_out.output_video_path=" + str(path),
+             # The launch names the exposure and the drawing switches, so that the measures below do not depend
+             # on what the game saved.
+             "--options=video_out.tone.exposure=0",
+             "--options=plot.debug_play_tracker=false,plot.plot_moving_boxes=false,"
+             "plot.plot_individual_player_tracking=false", *extra],
+            env=clean_environment(), input=commands, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            timeout=300)
+        assert done.returncode == 0 and path.exists(), (case, str(path), done.returncode, done.stdout[-2000:])
+        assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+        return done.stdout
+
+    plain, toned = directory / (case + "-plain.mp4"), directory / (case + "-toned.mp4")
+    archive(plain, "")
+    # An exposure of 0.3 is a gain of 2 ** 0.15, about 1.11, as in the launch setting the stitched case reads.
+    said = archive(toned, "@set-properties hmstitcher0 exposure=0.3\n")
+    assert "runtime property hmstitcher0 exposure=0.3\n" in said, (case, said[-2000:])
+    gain = picture_levels(toned)[0] / picture_levels(plain)[0]
+    assert 1.07 < gain < 1.16, (case, "the exposure sent to the running graph", gain)
+
+    # The players' drawing sent to a running graph draws what the launch's switch draws. One run is told to
+    # draw the boxes before it reads its first pair, and records its telemetry. Another is launched with the
+    # players' switch. The first run's archive is held to its own recording's boxes, and to the second's.
+    recordings = directory / (case + "-recordings")
+    name = "lifecycle-controls"
+    settings = "pipeline.ds-playtracker.private-properties."
+    told, switched = directory / (case + "-told.mp4"), directory / (case + "-switched.mp4")
+    said = archive(told, "@set-player-drawing 1 1\n",
+                   ["--options=" + settings + "telemetry-db-dir=" + str(recordings),
+                    "--options=" + settings + "telemetry-game-id=" + name])
+    assert "HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=1\n" in said, (case, said[-2000:])
+    archive(switched, "", ["--options=plot.plot_individual_player_tracking=true"])
+    frames = int(video_stream(plain)["nb_frames"])
+    for path in (toned, told, switched):
+        verify_clip(path, frames)
+    boxes = player_drawing_read(case, plain, told, switched, recordings / (name + "_telemetry-1.db"), frames)
+
+    prefix = "HSTREAM_PIPELINE_INSPECTOR "
+
+    def record(kind, request, status="ok"):
+        """A step's first part: the inspector's record of that kind and request, parsed."""
+        def match(line):
+            if not line.startswith(prefix):
+                return None
+            parsed = json.loads(line[len(prefix):])
+            wanted = parsed["version"] == 1 and parsed["kind"] == kind and parsed["requestId"] == request
+            return parsed if wanted and parsed["status"] == status else None
+        return match
+
+    def token(text):
+        return base64.b64encode(text.encode()).decode()
+
+    found = {}
+
+    def graph(parsed):
+        # The three shared elements are in the graph under the names the desktop addresses, and are linked.
+        nodes = {node["name"]: node for node in parsed["nodes"]}
+        assert {"hmstitcher0", "dsplaytracker0", "playcropper0"} <= set(nodes), (case, sorted(nodes))
+        assert all(node["id"] == "0:" + node["path"] and node["appIndex"] == 0 for node in nodes.values()), case
+        linked = {edge["source"] for edge in parsed["edges"]} | {edge["sink"] for edge in parsed["edges"]}
+        assert {nodes[name]["id"] for name in ("hmstitcher0", "dsplaytracker0", "playcropper0")} <= linked, case
+        found["stitcher"] = nodes["hmstitcher0"]["path"]
+        found["nodes"] = len(nodes)
+        return "@inspect-properties 2 0 1 0 " + token(found["stitcher"])
+
+    def exposure(parsed, value=None):
+        listed = {entry["name"]: entry for entry in parsed["properties"]}
+        entry = listed["exposure"]
+        assert entry["kind"] == "float" and entry["applyMode"] == "playing" and entry["editable"], (case, entry)
+        assert value is None or abs(float(entry["value"]) - value) < 1e-6, (case, entry["value"], value)
+        return listed
+
+    def first_properties(parsed):
+        listed = exposure(parsed, 0)
+        # A text property is listed, is not sent, and is not offered for editing.
+        assert listed["config-file"]["value"] == "[redacted]" and not listed["config-file"]["editable"], case
+        return "@inspect-set-property 3 0 1 0 %s %s %s" % (token(found["stitcher"]), token("exposure"), token("0.5"))
+
+    properties = "@inspect-properties %d 0 %d 0 "
+    steps = [
+        # The run says its precision, which tells the desktop that the tone controls are the stitcher's.
+        ("HSTREAM_HIGH_BIT_DEPTH mode=forced-on enabled=1 sources=0 unknown=0 minimum-source-bit-depth=0", None),
+        (record("session", 0), lambda parsed: (parsed["stage"], parsed["generation"]) == (0, 1) and "@inspect-pipeline 1 0 1"),
+        (record("graph", 1), graph),
+        (record("properties", 2), first_properties),
+        (record("set-result", 3), lambda parsed: (properties % (4, 1)) + token(found["stitcher"])),
+        # The Pipeline tab's set is what the element then holds. A batch of two is acknowledged one by one.
+        (record("properties", 4),
+         lambda parsed: exposure(parsed, 0.5) and "@set-properties hmstitcher0 exposure=0.2;hmstitcher0 shadow-lift=10"),
+        ("runtime property hmstitcher0 exposure=0.2", None),
+        ("runtime property hmstitcher0 shadow-lift=10", "@set-properties hmstitcher0 exposure=0.1;hmstitcher0 nothing=1"),
+        # A batch with a property the element does not have changes nothing.
+        ("runtime command failed: hmstitcher0 nothing", (properties % (5, 1)) + token("x")),
+        (record("properties", 5, "error"), lambda parsed: (properties % (6, 1)) + token(found["stitcher"])),
+        (record("properties", 6),
+         lambda parsed: exposure(parsed, 0.2) and "@set-property playcropper0 scoreboard-reselect=1"),
+        # The scoreboard's selection is not this runner's to take yet, and a value outside the property's
+        # range is refused.
+        ("runtime command failed: playcropper0 scoreboard-reselect", "@set-property hmstitcher0 exposure=9"),
+        ("runtime command failed: hmstitcher0 exposure", "@set-property dsplaytracker0 dynamic-acceleration-scaling=1.5"),
+        ("runtime property dsplaytracker0 dynamic-acceleration-scaling=1.5", "@set-player-drawing 1 1"),
+        ("HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=1", "@set-player-drawing 1 0"),
+        ("HSTREAM_PLAYER_DRAWING status=failed generation=1 layers=0 reason=stale-generation", "@inspect-pipeline 7 0 9"),
+        (record("graph", 7, "error"),
+         lambda parsed: parsed["message"].startswith("Stale pipeline inspector") and "@seek 0 1"),
+        # A seek replaces the cameras' elements, and the tab's next session says so. The last session's
+        # requests are stale, and the stitcher keeps what it was told.
+        ("HSTREAM_SEEK status=ok generation=1 position_ns=", None),
+        (record("session", 0), lambda parsed: parsed["generation"] == 2 and "@inspect-pipeline 8 0 1"),
+        (record("graph", 8, "error"),
+         lambda parsed: parsed["message"].startswith("Stale pipeline inspector") and "@inspect-pipeline 9 0 2"),
+        (record("graph", 9), lambda parsed: (properties % (10, 2)) + token(
+            {node["name"]: node["path"] for node in parsed["nodes"]}["hmstitcher0"])),
+        (record("properties", 10), lambda parsed: exposure(parsed, 0.2) and "@quit"),
+    ]
+    code, log, taken = dialogue(
+        [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start, "-t=20",
+         detector, "--options=video_out.tone.exposure=0"], clean_environment(), steps)
+    assert taken == len(steps), (case, "the run stopped answering at step", taken, "".join(log)[-3000:])
+    played = sum(1 for line in log if line.startswith("HSTREAM_AMD_FRAME "))
+    assert code == 0 and played > 0, (case, code, played)
+    assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+    print(json.dumps(dict(case=case, exit=code, frames=played, steps=taken, gain=round(gain, 3),
+                          nodes=found["nodes"], boxes=boxes["boxes"], drawn=boxes["drawn"])), flush=True)
+
+
 def rink_map_panel(width, height, length, across):
     """Where the compact rink map is drawn at the upper right of a picture, as `RinkMiniMap` places it.
 
@@ -2109,7 +2309,7 @@ if __name__ == "__main__":
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
                          "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort",
                          "stitched", "stitched_only", "stitched_abort", "rink_map", "rink_framing",
-                         "player_drawing"]
+                         "player_drawing", "runtime_controls"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
@@ -2126,6 +2326,8 @@ if __name__ == "__main__":
                 rink_framing_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "player_drawing":
                 player_drawing_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case == "runtime_controls":
+                runtime_controls_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "seek_discard":
                 seek_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("preview_"):

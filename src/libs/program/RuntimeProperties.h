@@ -1,0 +1,43 @@
+#pragma once
+
+#include <gst/gst.h>
+
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "absl/status/statusor.h"
+
+namespace hm::program {
+// One runtime assignment: an element of the graph by its name, one of its
+// properties, and the value as text.
+struct PropertyAssignment {
+  std::string element, property, value;
+};
+
+// The assignments of a `@set-property` or a `@set-properties` line, from the
+// text after the command word. An assignment is the element's name, white
+// space, the property's name, `=` and the value. The value is what follows
+// the first `=`, without the white space around it: it may hold spaces and
+// `=`, and it may be empty. With `several`, assignments are separated by `;`,
+// so a value there cannot hold one, and at least one assignment is required.
+absl::StatusOr<std::vector<PropertyAssignment>> ParsePropertyAssignments(std::string_view text, bool several);
+
+// Applies the assignments to elements of `graph`: all of them, or none.
+//
+// Each assignment is checked before any is applied. `allowed` must admit the
+// element and the property. The graph must hold an element of that name. The
+// property must be one of its own that can be written while the graph plays.
+// Then each is set, in order, with `pipeline::setElementPropertyFromString`,
+// which asks an element that has a boolean `last-property-set-ok` how the set
+// went. When an assignment fails, it and the ones set before it are put back,
+// last first, to the values they had. A property that cannot be read is not
+// put back.
+//
+// A failure's message names the element and the property.
+absl::Status ApplyRuntimeProperties(
+    GstElement* graph,
+    const std::vector<PropertyAssignment>& assignments,
+    const std::function<bool(std::string_view element, std::string_view property)>& allowed);
+} // namespace hm::program
