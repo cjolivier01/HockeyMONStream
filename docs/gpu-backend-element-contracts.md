@@ -308,10 +308,14 @@ Create, destroy, copy, transform:
   on the two axes and compare against a forward-rotated CPU result. The HIP
   kernel requires disjoint source and destination storage for a rotation or
   reflection. It rejects aliased entries before writing to any batch slot.
+- Shared: a blue-first ten-bit surface, `BGRA_10_10_10_2`, becomes RGBA as
+  the SDK converts it. Each colour drops its two low bits, the first and third
+  change places, and the two alpha bits are carried as they are. The common
+  test compares every ten-bit code in each colour.
 - AMD-only: the transform implements what its callers use and refuses the
-  rest by returning `Unsupported`: a format change outside RGBA/RGB10A2, another filter,
-  or a flag it does not implement, normalisation among them. The milestone
-  that needs one adds it.
+  rest by returning `Unsupported`: a format change outside RGBA/RGB10A2 and
+  blue-first ten-bit into RGBA, another filter, or a flag it does not
+  implement, normalisation among them. The milestone that needs one adds it.
 
 Two kinds of memory carry a descriptor, and they are not interchangeable:
 
@@ -1152,7 +1156,9 @@ checking mode's default and what it cannot detect, in section 4; and
 `make test-amd-import` for the manual AMD hardware tests that import.
 
 The in-graph converter resamples and crops homogeneous RGBA and RGB10A2
-batches, including RGB8/10 conversion in the resampling kernel. The
+batches, including RGB8/10 conversion in the resampling kernel. It also takes
+the high-bit stitcher's blue-first BGR10A2 batches, as an input alone, and
+gives RGBA: the Program path's eight-bit copy of a ten-bit panorama. The
 shared surface test compares every channel code, including the SDK’s low-bit
 alpha behavior, on NVIDIA and AMD. It clears the destination crop exterior on the transform stream and
 keeps explicit, full-range RGB colorimetry in caps. The packed-resample test

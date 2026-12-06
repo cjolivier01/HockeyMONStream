@@ -36,6 +36,10 @@ enum class TransformFilter { kNearest, kBilinear, kArea, kCubic, kLanczos };
 // Packed 10:10:10:2 pixels are interpolated per channel, eight-bit ones per
 // byte. The rectangles must lie inside their images and be non-empty. The
 // work is queued on `stream`.
+//
+// `blue_first` is for a ten-bit source that holds blue in its low bits, on
+// its way to eight-bit RGBA: its first and third channels change places. It
+// is refused with any other pair of depths.
 cudaError_t ResamplePacked4(
     const TransformImage& source,
     const TransformRect& from,
@@ -45,6 +49,7 @@ cudaError_t ResamplePacked4(
     TransformOrientation orientation,
     bool ten_bit,
     bool output_ten_bit,
+    bool blue_first,
     cudaStream_t stream);
 
 } // namespace hm::dsbase

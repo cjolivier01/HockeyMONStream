@@ -306,6 +306,121 @@ void run(
   gst_element_set_state(pipe, GST_STATE_NULL);
   gst_object_unref(pipe);
 }
+
+// The high-bit stitcher's panorama holds blue in its low ten bits. The Program
+// path works in eight-bit RGBA, so the converter takes that format as an input
+// and gives RGBA: each colour without its two low bits, the first and third in
+// each other's place, and the two alpha bits as they were. `requested` is the
+// format the other end asks for, or null when it leaves the choice open.
+void blue_first(const char* requested, bool succeeds) {
+  GstElement* pipe = gst_pipeline_new(nullptr);
+  GstElement* source = gst_element_factory_make("appsrc", nullptr);
+  // The stitcher states its format when the converter is linked to it, which
+  // an appsrc does not: a caps filter stands for that here.
+  GstElement* stated = gst_element_factory_make("capsfilter", nullptr);
+  GstElement* conv = gst_element_factory_make("dsxvideoconvert", nullptr);
+  GstElement* sink = gst_element_factory_make("appsink", nullptr);
+  g_assert_nonnull(conv);
+  GstCaps* in = caps(true, kWidth, kHeight, "sRGB");
+  gst_caps_set_simple(
+      in, "format", G_TYPE_STRING, "BGR10A2_LE", "interlace-mode", G_TYPE_STRING, "progressive", nullptr);
+  GstCaps* out = caps(false, kWidth, kHeight, "sRGB");
+  if (requested)
+    gst_caps_set_simple(out, "format", G_TYPE_STRING, requested, nullptr);
+  else
+    gst_structure_remove_field(gst_caps_get_structure(out, 0), "format");
+  g_object_set(source, "caps", in, "format", GST_FORMAT_TIME, nullptr);
+  g_object_set(stated, "caps", in, nullptr);
+  g_object_set(conv, "nvbuf-memory-type", NVBUF_MEM_CUDA_DEVICE, "compute-hw", 1, "output-buffers", 2u, nullptr);
+  g_object_set(sink, "caps", out, "sync", FALSE, "enable-last-sample", FALSE, "wait-on-eos", FALSE, nullptr);
+  gst_caps_unref(in);
+  gst_caps_unref(out);
+  gst_bin_add_many(GST_BIN(pipe), source, stated, conv, sink, nullptr);
+  // The converter is linked to the stated format before anything is linked
+  // after it, as it is in a graph built from the stitcher down.
+  g_assert_true(gst_element_link_many(source, stated, conv, nullptr));
+  if (!succeeds) {
+    // A pair the element does not convert is refused when it is linked, not
+    // when the first picture arrives.
+    g_assert_false(gst_element_link(conv, sink));
+    gst_object_unref(pipe);
+    return;
+  }
+  g_assert_true(gst_element_link(conv, sink));
+  g_assert_cmpint(gst_element_set_state(pipe, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+
+  NvBufSurfaceCreateParams params{};
+  params.width = kWidth;
+  params.height = kHeight;
+  params.layout = NVBUF_LAYOUT_PITCH;
+  params.colorFormat = NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709;
+  params.memType = NVBUF_MEM_CUDA_DEVICE;
+  NvBufSurface* surface = nullptr;
+  g_assert_cmpint(NvBufSurfaceCreate(&surface, kBatch, &params), ==, 0);
+  surface->numFilled = kBatch;
+  // Every ten-bit code in each colour, with the three colours out of step, so
+  // that a channel left in the wrong place shows. The alpha changes once a
+  // ramp, out of step with the low bits each colour drops.
+  std::vector<uint32_t> words(kWidth * kHeight);
+  const auto word = [](guint slot, guint index) {
+    const uint32_t blue = (index + 5 * slot) & 1023, green = (index + 193) & 1023, red = (index + 386) & 1023;
+    return blue | (green << 10) | (red << 20) | (((index / 1024 + slot) & 3) << 30);
+  };
+  for (guint i = 0; i < kBatch; ++i) {
+    for (guint index = 0; index < words.size(); ++index)
+      words[index] = word(i, index);
+    const auto& entry = surface->surfaceList[i];
+    g_assert_cmpint(
+        cudaMemcpy2D(entry.dataPtr, entry.pitch, words.data(), kWidth * 4, kWidth * 4, kHeight, cudaMemcpyHostToDevice),
+        ==,
+        cudaSuccess);
+  }
+  GstBuffer* buffer = gst_buffer_new_wrapped_full(
+      GST_MEMORY_FLAG_READONLY, surface, sizeof(*surface), 0, sizeof(*surface), surface, [](gpointer ptr) {
+        NvBufSurfaceDestroy(static_cast<NvBufSurface*>(ptr));
+      });
+  GST_BUFFER_PTS(buffer) = 7 * GST_SECOND;
+  g_assert_cmpint(gst_app_src_push_buffer(GST_APP_SRC(source), buffer), ==, GST_FLOW_OK);
+  gst_app_src_end_of_stream(GST_APP_SRC(source));
+  GstSample* sample = gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 5 * GST_SECOND);
+  g_assert_nonnull(sample);
+  const auto* negotiated = gst_caps_get_structure(gst_sample_get_caps(sample), 0);
+  g_assert_cmpstr(gst_structure_get_string(negotiated, "format"), ==, "RGBA");
+  GstMapInfo map = GST_MAP_INFO_INIT;
+  g_assert_true(gst_buffer_map(gst_sample_get_buffer(sample), &map, GST_MAP_READ));
+  g_assert_cmpuint(map.size, ==, sizeof(NvBufSurface));
+  const auto* converted = reinterpret_cast<const NvBufSurface*>(map.data);
+  g_assert_cmpuint(converted->numFilled, ==, kBatch);
+  for (guint i = 0; i < kBatch; ++i) {
+    const auto& entry = converted->surfaceList[i];
+    g_assert_cmpuint(entry.width, ==, kWidth);
+    g_assert_cmpuint(entry.height, ==, kHeight);
+    g_assert_cmpuint(entry.colorFormat, ==, NVBUF_COLOR_FORMAT_RGBA);
+    std::vector<uint32_t> pixels(kWidth * kHeight);
+    g_assert_cmpint(
+        cudaMemcpy2D(
+            pixels.data(), kWidth * 4, entry.dataPtr, entry.pitch, kWidth * 4, kHeight, cudaMemcpyDeviceToHost),
+        ==,
+        cudaSuccess);
+    for (guint index = 0; index < pixels.size(); ++index) {
+      const uint32_t from = word(i, index);
+      const uint32_t expected =
+          ((from >> 22) & 255) | (((from >> 12) & 255) << 8) | (((from >> 2) & 255) << 16) | ((from >> 30) << 24);
+      if (pixels[index] != expected)
+        g_error(
+            "blue-first slot %u word %u: 0x%08x became 0x%08x, expected 0x%08x",
+            i,
+            index,
+            from,
+            pixels[index],
+            expected);
+    }
+  }
+  gst_buffer_unmap(gst_sample_get_buffer(sample), &map);
+  gst_sample_unref(sample);
+  gst_element_set_state(pipe, GST_STATE_NULL);
+  gst_object_unref(pipe);
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -344,7 +459,13 @@ int main(int argc, char** argv) {
 #endif
     }
   }
+  // Asked for RGBA, the converter gives it from the blue-first panorama.
+  blue_first("RGBA", true);
 #ifdef HSTREAM_USE_HIP
+  // RGBA is the HIP converter's one output for that input: what it chooses
+  // when left to, and all it can give.
+  blue_first(nullptr, true);
+  blue_first("RGB10A2_LE", false);
   run(false, 1, 0, nullptr, 2, false);
   run(false, 1, 1, "sRGB", 2, false, "interleaved");
   run(false, 1, 0, "1:1:99:1", 2, false);

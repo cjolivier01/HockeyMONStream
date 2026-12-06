@@ -44,6 +44,7 @@ bool on_device(const NvBufSurface* surface, guint gpu_id) {
 
 bool matches(const NvBufSurfaceParams& entry, const GstVideoInfo& info) {
   const auto format = GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGBA ? NVBUF_COLOR_FORMAT_RGBA
+      : GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_BGR10A2_LE         ? NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709
                                                                             : NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709;
   return entry.dataPtr && hm::dsbase::SdkEnumCode(entry.layout) == NVBUF_LAYOUT_PITCH &&
       hm::dsbase::SdkEnumCode(entry.colorFormat) == format && entry.width == static_cast<guint>(info.width) &&
@@ -129,8 +130,12 @@ bool DsxVideoConvertBackend::configure(
     return GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGBA ||
         GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGB10A2_LE;
   };
-  if (!input_nvmm || !output_nvmm || !packed(input) || !packed(output))
-    return fail(error_message, "HIP resampling requires packed RGBA or RGB10A2 device formats");
+  // The stitcher's blue-first ten-bit panorama is an input alone, and its one
+  // output is RGBA.
+  const bool blue_first = GST_VIDEO_INFO_FORMAT(&input) == GST_VIDEO_FORMAT_BGR10A2_LE &&
+      GST_VIDEO_INFO_FORMAT(&output) == GST_VIDEO_FORMAT_RGBA;
+  if (!input_nvmm || !output_nvmm || (!packed(input) && !blue_first) || !packed(output))
+    return fail(error_message, "HIP resampling requires packed RGBA or RGB10A2 device formats, or BGR10A2 into RGBA");
   if (options.flip_method > 7 || options.compute_hw > 1 || options.copy_hw > 1 || options.contiguous_buffers ||
       options.interpolation_method > NvBufSurfTransformInter_Default)
     return fail(error_message, "unsupported HIP resampling, flip, memory or compute options");

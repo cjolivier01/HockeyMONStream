@@ -24,6 +24,19 @@ GstCaps* template_caps(GstDsxVideoConvert* self, const char* pad) {
   return gst_pad_template_get_caps(gst_element_class_get_pad_template(GST_ELEMENT_GET_CLASS(self), pad));
 }
 
+// Whether caps that may still list several formats, or none, allow this one.
+bool allows_format(const GstStructure* caps, const char* format) {
+  const auto* formats = gst_structure_get_value(caps, "format");
+  if (!formats)
+    return true;
+  GValue wanted = G_VALUE_INIT;
+  g_value_init(&wanted, G_TYPE_STRING);
+  g_value_set_string(&wanted, format);
+  const bool possible = gst_value_intersect(nullptr, formats, &wanted);
+  g_value_unset(&wanted);
+  return possible;
+}
+
 bool allows_display_axes(const GstStructure* input, bool transpose) {
   const auto* transposed = gst_structure_get_value(input, hm::gpu::kDisplayTransposed);
   if (!transposed)
@@ -112,17 +125,29 @@ GstCaps* dsx_hip_transform_caps(
       for (const char* field : {"colorimetry", "chroma-site", "batch-size", "num-surfaces-per-frame"})
         copy_field(out, input, field);
       // Offer native precision first when the other pad has no preference.
-      // Each side can also request an explicit packed depth conversion.
-      if (const char* native_format = gst_structure_get_string(input, "format")) {
-        auto* changed = gst_caps_copy(derived);
-        gst_structure_set(out, "format", G_TYPE_STRING, native_format, nullptr);
-        gst_structure_set(
-            gst_caps_get_structure(changed, 0),
-            "format",
-            G_TYPE_STRING,
-            g_str_equal(native_format, "RGBA") ? "RGB10A2_LE" : "RGBA",
-            nullptr);
-        gst_caps_append(derived, changed);
+      // Each side can also request an explicit packed depth conversion. A
+      // blue-first ten-bit input has one output, RGBA. An output that is, or
+      // may yet be, RGBA can come from that input too.
+      const char* native_format = gst_structure_get_string(input, "format");
+      if (forward && native_format && g_str_equal(native_format, "BGR10A2_LE")) {
+        gst_structure_set(out, "format", G_TYPE_STRING, "RGBA", nullptr);
+      } else {
+        auto* blue_first = !forward && allows_format(input, "RGBA") ? gst_caps_copy(derived) : nullptr;
+        if (native_format) {
+          auto* changed = gst_caps_copy(derived);
+          gst_structure_set(out, "format", G_TYPE_STRING, native_format, nullptr);
+          gst_structure_set(
+              gst_caps_get_structure(changed, 0),
+              "format",
+              G_TYPE_STRING,
+              g_str_equal(native_format, "RGBA") ? "RGB10A2_LE" : "RGBA",
+              nullptr);
+          gst_caps_append(derived, changed);
+        }
+        if (blue_first) {
+          gst_structure_set(gst_caps_get_structure(blue_first, 0), "format", G_TYPE_STRING, "BGR10A2_LE", nullptr);
+          gst_caps_append(derived, blue_first);
+        }
       }
       int batch = 1, surfaces = 1;
       gst_structure_get_int(input, "batch-size", &batch);
