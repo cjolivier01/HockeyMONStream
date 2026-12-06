@@ -21,7 +21,8 @@ int main(int argc, char** argv) {
     const auto game = YAML::Load(
         "{game: {videos: {left: [left.mp4], right: [right.mp4]}}, rink: {stitched_output_generation: saved}, "
         "pipeline: {ds-playtracker: {private-properties: {telemetry_csv_dir: /configured, "
-        "telemetry-game-id: configured-name, rink-camera-enable: false}}}}");
+        "telemetry-game-id: configured-name, rink-camera-enable: false, "
+        "rink-camera-game-directory: /an/older/game}}}}");
     const auto configuration =
         hm::config::ResolveProgramConfiguration(baseline, user, game, native, {"video_out.tone.exposure=1.25"});
     Check(configuration.ok(), configuration.status().ToString());
@@ -80,6 +81,10 @@ int main(int argc, char** argv) {
             tracker["telemetry-game-id"].as<std::string>() == "the game" && !tracker["telemetry_csv_dir"].IsDefined() &&
             !tracker["rink-camera-enable"].as<bool>(),
         "The resolved settings do not carry the telemetry directory and name in effect");
+    // This run gave the play tracker no game directory, so the configured one is not among what it used.
+    Check(
+        !tracker["rink-camera-game-directory"].IsDefined(),
+        "The resolved settings name a game directory the run did not give the play tracker");
 
     // Each layer is archived by itself, as it was before the merge.
     const auto layers = read["input-layers"];
@@ -109,7 +114,9 @@ int main(int argc, char** argv) {
             layers["game"]["pipeline"]["ds-playtracker"]["private-properties"]["telemetry_csv_dir"].as<std::string>() ==
                 "/configured" &&
             layers["game"]["pipeline"]["ds-playtracker"]["private-properties"]["telemetry-game-id"].as<std::string>() ==
-                "configured-name",
+                "configured-name" &&
+            layers["game"]["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"]
+                    .as<std::string>() == "/an/older/game",
         "The game layer changed");
     Check(
         layers["launch"].size() == 1 && layers["launch"]["video_out"]["tone"]["exposure"].as<std::string>() == "1.25",
@@ -134,6 +141,19 @@ int main(int argc, char** argv) {
         !unnamed["resolved"]["pipeline"]["ds-playtracker"]["private-properties"]["telemetry-game-id"].IsDefined() &&
             !unnamed["launch"]["first-sample-time-ns"].IsDefined(),
         "An archive named a game or a first sample it was not given");
+
+    // A run that frames by the rink map gives the play tracker the game's
+    // directory. The resolved settings hold that one, and the game layer what
+    // the game configured.
+    record.rink_camera_directory = "/the/game";
+    const auto framed = YAML::Load(YAML::Dump(hm::program::ProgramRunConfiguration(*configuration, game, record)));
+    Check(
+        framed["resolved"]["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"]
+                    .as<std::string>() == "/the/game" &&
+            framed["input-layers"]["game"]["pipeline"]["ds-playtracker"]["private-properties"]
+                  ["rink-camera-game-directory"]
+                      .as<std::string>() == "/an/older/game",
+        "A framed run's archive does not hold the game directory the play tracker was given");
 
     // A camera's saved start is a count of its own frames, fractions included,
     // in whole nanoseconds of its own clock: truncated, at each camera's rate.

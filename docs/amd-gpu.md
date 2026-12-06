@@ -2543,6 +2543,38 @@ that fails before that, or whose abort that last look sees, leaves its
 database marked failed. The default AMD runner still refuses a telemetry
 directory, and a managed run whose manifest requires the database.
 
+The Program camera can frame by the game's reviewed rink map in this runner.
+The play tracker has four private settings for it, which the baseline holds:
+`rink-camera-enable`, `rink-camera-anticipate`, `rink-camera-frame-goals` and
+`rink-camera-adaptive-zoom`. `program/ProgramRinkFraming` resolves them. It
+requires all four and checks each one whether or not framing is on. The NVIDIA
+configurator has defaults of its own for them and reads the three adjustments
+only when framing is on. Two refusals are that configurator's. A run that
+turns framing on and selects no adjustment is refused in its words. A run that
+turns framing on for a game without a usable map is refused with its message.
+Both come after the launch has read its configuration and holds the game's
+claim, and before it opens an archive or a recording. A run with framing off
+needs no map for it. Each setting is 0, 1, false or true, the spellings the
+play tracker takes. The same names with underscores are refused: the play
+tracker would take them, and the resolver would not have seen them. Any other
+name that begins `rink-camera-` is refused, as the play tracker refuses it.
+`rink-camera-game-directory` is the exception. A name of this group among the
+keys of the element's typed `properties`, or beside them among the keys of
+`pipeline.ds-playtracker`, is refused too: nothing would read it there. The
+element's node, its `properties` and its `private-properties` must each be a
+map where it is there, as the NVIDIA application requires of the two groups.
+A name written deeper is not looked for. When framing is on, the runner gives
+the play tracker the four settings and the game's own directory, whatever a
+configuration holds. With framing off it gives the play tracker none of the
+five. In a run that frames, the play tracker prepares the map itself. It
+prints `HSTREAM_RINK_CAMERA status=prepared` when it starts. It prints
+`status=ready` at the first frame of the map's calibration. A frame the map
+does not fit stops the run. A recording of such a run holds a `program-native`
+camera row beside each `program` row. It holds the settings as a `rink-camera`
+event. Its stored configuration names, among the resolved settings, the
+directory the play tracker was given. The default AMD runner still refuses
+rink framing.
+
 A graceful Stop drains the accepted pairs. An abort while the archives are
 still unnamed retires them. A standalone run then links its archives one at a
 time, as the default runner does: if a later link fails or the run is aborted

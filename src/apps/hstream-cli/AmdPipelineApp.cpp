@@ -57,12 +57,13 @@
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 
 namespace {
-// The streaming runner records the play tracker's telemetry. The default
-// runner has no play tracker element to record it.
+// The streaming runner's play tracker is the shared element: it records the
+// telemetry and can frame by the reviewed rink map. The default runner has
+// no such element.
 #ifdef HSTREAM_STREAMING_PROGRAM
-constexpr bool kRecordsTelemetry = true;
+constexpr bool kRecordsTelemetry = true, kFramesByRinkMap = true;
 #else
-constexpr bool kRecordsTelemetry = false;
+constexpr bool kRecordsTelemetry = false, kFramesByRinkMap = false;
 #endif
 static_assert(std::atomic<int>::is_always_lock_free, "Signal cancellation requires lock-free atomics");
 std::atomic<int> interrupted{0};
@@ -256,7 +257,21 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
   const hm::program::ProgramCalibrationRequest calibration{args.saved_stitch_time, args.expected_invalidation};
   Status(hm::program::ValidateProgramCalibrationSelection(launch.saved_game, calibration));
-  Status(hm::program::ValidateAmdProgramAdmission(launch.configuration, kRecordsTelemetry));
+  Status(hm::program::ValidateAmdProgramAdmission(launch.configuration, kRecordsTelemetry, kFramesByRinkMap));
+#ifdef HSTREAM_STREAMING_PROGRAM
+  // Rink-aware framing needs the game's reviewed map, checked here as the
+  // NVIDIA configurator checks it: after the game is claimed, and before an
+  // archive or a recording is opened.
+  const auto rink_framing = Take(hm::program::ResolveProgramRinkFraming(launch.configuration));
+  if (rink_framing) {
+    const auto map = hm::stitching::LoadPlaybackRinkMap(launch.game);
+    if (!map.ok())
+      throw Failure(
+          absl::FailedPreconditionError(
+              "Rink-aware framing cannot start: " + std::string(map.status().message()) +
+              ". Open Rink map and goals to review and save the map, or turn off rink-aware framing."));
+  }
+#endif
   const auto managed_work = hm::publication::EnvironmentWorkingDirectory();
 #ifdef HSTREAM_STREAMING_PROGRAM
   // Whether the play tracker records its database, and where. A managed run
@@ -528,6 +543,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     record.application_file = launch.application_file;
     record.camera_file = launch.camera_file;
     record.inference_file = launch.inference_file;
+    if (rink_framing)
+      record.rink_camera_directory = launch.game;
     auto archive = hm::program::ProgramRunConfiguration(launch.configuration, launch.saved_game, record);
     archive["referenced-files"] = referenced_files;
     recording =
@@ -584,6 +601,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            poll_owner,
            recording ? &*recording : nullptr,
            rink_map ? &*rink_map : nullptr,
+           rink_framing,
            verify_archives}));
   if (!completed.frames)
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
