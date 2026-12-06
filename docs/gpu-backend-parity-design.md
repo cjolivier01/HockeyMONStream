@@ -1475,7 +1475,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Camera policy † | Have | 6 |
 | Rink framing: anticipation, goal framing, adaptive zoom † | Refused by the default CLI. The opt-in streaming CLI frames through the shared play tracker | 6, with `vpplaytracker` |
 | Telemetry recording (DriveGPT database) | Refused by the default CLI. The opt-in streaming CLI records it, and a managed run publishes it | 6: a complete database from the harness that replays within tolerance. Publication at 7 |
-| Telemetry-backed seek history | Refused | 8, after seek |
+| Telemetry-backed seek history | Missing in the default CLI. At a seek the opt-in streaming CLI gives the play tracker the camera a fitting recording of the game holds for the new place | 8, after seek |
 | Program crop, tone, scoreboard camera | Have | 6 |
 | Saved scoreboard overlay with bilinear filtering | Have | 6 |
 | Scoreboard overlay with other filtering or sharpening | Refused | 6 |

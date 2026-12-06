@@ -1,0 +1,179 @@
+// Which of a game's recordings a seek's camera comes from, and why the others are passed over.
+#include <sqlite3.h>
+#include <unistd.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+#include "hstream/src/libs/program/RecordedSeekCamera.h"
+#include "hstream/src/libs/recording/Database.h"
+
+namespace {
+namespace fs = std::filesystem;
+void Check(bool ok, const std::string& message) {
+  if (!ok)
+    throw std::runtime_error(message);
+}
+
+// A telemetry database with one run and, where given, its stored configuration.
+void Record(
+    const fs::path& file,
+    const std::string& game_id,
+    bool completed,
+    const std::string& configuration,
+    const std::string& started = "2026-01-01T00:00:00Z") {
+  sqlite3* db = nullptr;
+  Check(
+      sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) == SQLITE_OK,
+      "create a recording");
+  const auto run = [&](const std::string& sql) {
+    char* error = nullptr;
+    const bool ok = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &error) == SQLITE_OK;
+    const std::string said = error ? error : "";
+    sqlite3_free(error);
+    Check(ok, said + " in " + sql.substr(0, 60));
+  };
+  run(hm::recording::Schema());
+  run("INSERT INTO runs (run_id, game_id, started_utc, producer, source_config, effective_config, completed, outcome)"
+      " VALUES ('run-" +
+      started + "', '" + game_id + "', '" + started + "', 'test', '', '', " +
+      (completed ? "1, 'end-of-stream')" : "0, 'incomplete')"));
+  if (!configuration.empty()) {
+    sqlite3_stmt* insert = nullptr;
+    Check(
+        sqlite3_prepare_v2(
+            db,
+            "INSERT INTO config_events (run_id, event_id, sample_boundary, kind, key, value, artifact_name,"
+            " artifact_contents) VALUES (?, 1, 0, 'run-configuration', '', '', '', ?)",
+            -1,
+            &insert,
+            nullptr) == SQLITE_OK,
+        "prepare the stored configuration");
+    const std::string id = "run-" + started;
+    sqlite3_bind_text(insert, 1, id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(insert, 2, configuration.c_str(), -1, SQLITE_TRANSIENT);
+    Check(sqlite3_step(insert) == SQLITE_DONE, "store the configuration");
+    sqlite3_finalize(insert);
+  }
+  sqlite3_close(db);
+}
+
+// A stored configuration that fits the run below, with one part replaced.
+std::string Stored(
+    const std::string& generation = "output-1",
+    const std::string& videos = "{left: [a.mp4], right: [b.mp4]}",
+    const std::string& right_start = "16683333",
+    const std::string& launch = "{start-time-ns: 60000000000}") {
+  return "resolved:\n  rink: {stitched_output_generation: '" + generation + "'}\n  game: {videos: " + videos +
+      "}\n  pipeline: {hmstitcher: {left-frame-offset-ns: 0, right-frame-offset-ns: " + right_start +
+      "}}\nlaunch: " + launch + "\n";
+}
+} // namespace
+
+int main() {
+  try {
+    const fs::path game = fs::temp_directory_path() / ("recorded-seek-camera-" + std::to_string(getpid()));
+    fs::remove_all(game);
+    fs::create_directories(game);
+    hm::program::SeekingRun run;
+    run.game = game;
+    run.game_id = "a-game";
+    run.output_generation = "output-1";
+    run.videos = YAML::Load("{left: [a.mp4], right: [b.mp4]}");
+    run.camera_start_ns[0] = 0;
+    run.camera_start_ns[1] = 16683333;
+    const uint64_t position = 61'000'000'000;
+    int applied = 0;
+    const auto apply = [&](const std::string&) {
+      ++applied;
+      return true;
+    };
+    const auto seek = [&](uint64_t at = 61'000'000'000) {
+      std::vector<hm::program::PassedRecording> passed;
+      const auto found = hm::program::SeedFromRecording(run, at, apply, &passed);
+      Check(!found, "a fabricated recording gave a camera: " + (found ? found->database.string() : ""));
+      return passed;
+    };
+    const auto only = [&](const std::string& said) {
+      const auto passed = seek();
+      Check(
+          passed.size() == 1 && passed[0].reason.find(said) != std::string::npos,
+          "expected one recording passed over with '" + said +
+              "': " + (passed.empty() ? std::string("none") : passed[0].reason));
+      fs::remove(passed[0].database);
+    };
+
+    // A game without recordings, and files that are not recordings by their names.
+    Check(seek().empty(), "an empty game passed over a recording");
+    std::ofstream(game / "notes.db") << "not a recording";
+    std::ofstream(game / "a-game-program_8k_output-with-audio-3.mp4") << "an archive";
+    fs::create_directories(game / "a-game_telemetry-9.db");
+    Check(seek().empty(), "a file that is no recording by its name, or a directory, was opened");
+
+    // What a recording must have to fit, one part at a time.
+    Record(game / "a-game_telemetry-1.db", "another-game", true, Stored());
+    only("no completed run of this game");
+    Record(game / "a-game_telemetry-1.db", "a-game", false, Stored());
+    only("no completed run of this game");
+    Record(game / "a-game_telemetry-1.db", "a-game", true, "");
+    only("no stored configuration");
+    Record(game / "a-game_telemetry-1.db", "a-game", true, Stored("output-2"));
+    only("another stitched output");
+    Record(game / "a-game_telemetry-1.db", "a-game", true, Stored(""));
+    only("another stitched output");
+    Record(game / "a-game_telemetry-1.db", "a-game", true, Stored("output-1", "{left: [a.mp4], right: [c.mp4]}"));
+    only("other camera files");
+    Record(game / "a-game_telemetry-1.db", "a-game", true, Stored("output-1", "{left: [a.mp4], right: [b.mp4]}", "0"));
+    only("start at other times");
+    Record(
+        game / "a-game_telemetry-1.db",
+        "a-game",
+        true,
+        Stored("output-1", "{left: [a.mp4], right: [b.mp4]}", "16683333", "{stage-index: 0}"));
+    only("does not say where");
+    Record(game / "a-game_telemetry-1.db", "a-game", true, Stored());
+    {
+      // A position before the recording's beginning.
+      const auto passed = seek(59'999'999'999);
+      Check(passed.size() == 1 && passed[0].reason.find("began after the position") != std::string::npos, "before");
+    }
+    // The same recording fits by its configuration and has no sample to replay from.
+    {
+      const auto passed = seek();
+      Check(
+          passed.size() == 1 && passed[0].reason.find("began after") == std::string::npos && !passed[0].reason.empty(),
+          "a recording without samples was not passed over at the replay");
+      fs::remove(passed[0].database);
+    }
+    // A file with a recording's name that is no database is passed over, and the others are still tried:
+    // newest version first, whatever order the directory lists them in.
+    std::ofstream(game / "a-game_telemetry-12.db") << "not a database";
+    Record(game / "a-game_telemetry-3.db", "a-game", true, Stored("output-2"));
+    Record(game / "a-game_telemetry-5.db", "another-game", true, Stored());
+    Record(game / "hm_telemetry.db", "a-game", true, Stored("output-3"));
+    {
+      const auto passed = seek();
+      Check(passed.size() == 4, "not every recording was tried: " + std::to_string(passed.size()));
+      Check(
+          passed[0].database.filename() == "a-game_telemetry-12.db" &&
+              passed[1].database.filename() == "a-game_telemetry-5.db" &&
+              passed[2].database.filename() == "a-game_telemetry-3.db" &&
+              passed[3].database.filename() == "hm_telemetry.db",
+          "the recordings were not tried newest version first");
+      Check(
+          passed[1].reason.find("no completed run") != std::string::npos &&
+              passed[2].reason.find("another stitched output") != std::string::npos,
+          "a recording was passed over for another reason than its own");
+    }
+    // No fabricated recording held a state to hand over.
+    Check(applied == 0, "a state was handed over from a fabricated recording");
+    (void)position;
+    fs::remove_all(game);
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}
