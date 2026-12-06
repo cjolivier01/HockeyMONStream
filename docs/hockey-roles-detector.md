@@ -1,9 +1,8 @@
 # Hockey roles detector
 
-Select **Hockey roles — mixed refs 2x iter 412500 (YOLOv8-m, 1984x736)** in the detector menu.
-The default detector is the newer single-class CrowdHuman epoch-90 checkpoint
-at the same resolution.
-The role model is optional and stays unselected unless changed. It now uses the
+**Hockey roles — mixed refs 2x iter 412500 (YOLOv8-m, 1984x736)** is the default
+detector. **Hockey roles — distilled refs 2x iter 637500 (YOLOv8-s, 1984x736)**
+is a lower-cost three-class alternative. The default role model uses the
 original-background checkpoint at iteration 412500, trained with CrowdHuman,
 hockey images with restored backgrounds, spectator person labels, and camera
 degradation augmentation. Its classes are `0: person`, `1: goalie`, `2: official`.
@@ -24,13 +23,13 @@ or tracking stability.
 
 The checkpoint, dynamic-batch ONNX, labels, and provenance are published at
 https://github.com/cjolivier01/HockeyMONStream/releases/tag/pretrained-assets-v1 .
-The four `config_infer_yolov8m_hockey_roles` precision variants pin the same ONNX and
-label SHA-256 values. FP32/FP16 run directly; BF16/INT8 use the existing preparation
-workflow. The ONNX takes RGB/255 at 1984×736 and returns decoded xyxy, confidence,
-and class index; batch sizes 1 and 2 are validated with the iter-412500 checkpoint.
+Each roles model has four precision variants which pin its own ONNX and the shared
+label SHA-256. FP32/FP16 run directly; BF16/INT8 use the existing preparation
+workflow. Both ONNX models take RGB/255 at 1984×736 and return decoded xyxy,
+confidence, and class index; batch sizes 1 and 2 are validated.
 The replacement assets have `hockey_roles_original_refs2x` and their content hashes in
 their filenames. Updated applications download these automatically when the
-existing roles option is selected. Old assets remain available for older versions;
+selected roles option is selected. Old assets remain available for older versions;
 new engine and INT8 calibration paths prevent reuse of the gray model's caches.
 BF16/INT8 must be prepared again for the new weights. Explicit custom model/engine
 overrides retain their selected files. HockeyMON's `hockey-roles` profile pins the

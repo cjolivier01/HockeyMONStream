@@ -34,17 +34,17 @@ first entry is the default and the one Reset Controls restores.
 
 | Model | Network | Inference size | Classes | Prefix |
 | --- | --- | --- | --- | --- |
-| Default | YOLOv8-m | 1984x736 | 1 (person) | `config_infer_yolov8_hockey` |
+| Hockey roles (default) | YOLOv8-m | 1984x736 | 3 (person/goalie/official) | `config_infer_yolov8m_hockey_roles` |
+| Hockey roles, distilled | YOLOv8-s | 1984x736 | 3 (person/goalie/official) | `config_infer_yolov8s_hockey_roles` |
+| Basic | YOLOv8-m | 1984x736 | 1 (person) | `config_infer_yolov8_hockey` |
 | Distilled | YOLOv8-s | 1408x544 | 1 (person) | `config_infer_yolov8s_hockey` |
-| Hockey roles | YOLOv8-m | 1984x736 | 3 (person/goalie/official) | `config_infer_yolov8m_hockey_roles` |
 
 The distilled model is a YOLOv8-m to YOLOv8-s knowledge distillation trained at
 1408x544, exported by `scripts/export_hm_yolov8_onnx.py`. It is roughly a
 quarter of the default's detector cost, at some accuracy.
 
-The default and distilled models differ in inference resolution and capacity;
-both emit only person. The optional hockey-roles model uses three classes and
-role-aware tracking controls. Revalidate
+The basic and older distilled models emit only person. Both hockey-roles models
+use three classes and role-aware tracking controls. Revalidate
 tracking and the oversized-player thresholds on any game switched between them
 rather than assuming the tuning carries over.
 

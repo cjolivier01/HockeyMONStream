@@ -15786,7 +15786,7 @@ bool test_detector_precision() {
   for (const QString mode : {"fp16", "bf16", "int8", "fp32"}) {
     precision->setCurrentIndex(precision->findData(mode));
     const QString name =
-        mode == "fp32" ? "config_infer_yolov8_hockey.yaml" : QString("config_infer_yolov8_hockey_%1.yaml").arg(mode);
+        mode == "fp32" ? "config_infer_yolov8m_hockey_roles.yaml" : QString("config_infer_yolov8m_hockey_roles_%1.yaml").arg(mode);
     const auto arguments = HStreamWindowTestAccess::standaloneArguments(&window);
     if (!expect(
             save->isEnabled() && arguments.contains("--options=pipeline.primary-gie.config-file=" + name),
@@ -15969,12 +15969,12 @@ bool test_detector_model() {
   if (!games || !model || !precision || !status)
     return false;
   if (!expect(
-          model->count() >= 2 && model->findData("default") == 0 && model->findData("distilled-s") > 0,
-          "baseline.yaml must supply the default and distilled detector models"))
+          model->count() >= 2 && model->findData("hockey-roles") == 0 && model->findData("distilled-s") > 0,
+          "baseline.yaml must supply hockey roles as the default and the distilled detector"))
     return false;
   games->setCurrentIndex(games->findText(game));
   if (!expect(
-          model->currentData().toString() == "default" && precision->currentData().toString().isEmpty(),
+          model->currentData().toString() == "hockey-roles" && precision->currentData().toString().isEmpty(),
           "an unrecognized detector config must keep the default model and the saved precision"))
     return false;
 
@@ -16029,7 +16029,7 @@ bool test_detector_model() {
   // An engine prepared for one model must never be paired with another model's
   // inference config: that silently runs the wrong network.
   precision->setCurrentIndex(precision->findData("int8"));
-  model->setCurrentIndex(model->findData("default"));
+  model->setCurrentIndex(model->findData("hockey-roles"));
   const QString prepared_engine = QDir(root).filePath("prepared-default-int8.engine");
   HStreamWindowTestAccess::preparedInt8(&window, prepared_engine);
   if (!expect(
@@ -16044,28 +16044,27 @@ bool test_detector_model() {
               !crossed.contains("--options=pipeline.primary-gie.model-engine-file=" + prepared_engine),
           "switching model must drop the other model's prepared INT8 engine"))
     return false;
-  model->setCurrentIndex(model->findData("default"));
+  model->setCurrentIndex(model->findData("hockey-roles"));
   if (!expect(
           HStreamWindowTestAccess::standaloneArguments(&window).contains(
               "--options=pipeline.primary-gie.model-engine-file=" + prepared_engine),
           "switching back must restore the prepared engine for its own model"))
     return false;
 
-  // Returning to the default model must restore the legacy config filenames so
-  // presets written before the catalog keep resolving.
-  model->setCurrentIndex(model->findData("default"));
+  // Returning to the default hockey-roles model must restore its config family.
+  model->setCurrentIndex(model->findData("hockey-roles"));
   precision->setCurrentIndex(precision->findData("fp16"));
   if (!expect(
           HStreamWindowTestAccess::standaloneArguments(&window).contains(
-              "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"),
-          "the default model must keep the original inference config names") ||
+              "--options=pipeline.primary-gie.config-file=config_infer_yolov8m_hockey_roles_fp16.yaml"),
+          "the default model must restore its inference config family") ||
       !HStreamWindowTestAccess::savePreset(&window))
     return false;
   HStreamWindow reload;
   auto* reload_games = require_child<QComboBox>(&reload, "gameSelector");
   reload_games->setCurrentIndex(reload_games->findText(game));
   return expect(
-      require_child<QComboBox>(&reload, "detectorModelCombo")->currentData().toString() == "default" &&
+      require_child<QComboBox>(&reload, "detectorModelCombo")->currentData().toString() == "hockey-roles" &&
           require_child<QComboBox>(&reload, "detectorPrecisionCombo")->currentData().toString() == "fp16",
       "switching back to the default model must reload as the default model");
 }
