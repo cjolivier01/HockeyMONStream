@@ -5292,6 +5292,24 @@ void HStreamWindow::loadBaselineDefaults() {
       scaled("rink.camera.breakaway_detection.overshoot_scale_speed_ratio", 100.0),
       0,
       200);
+  checked(
+      "Breakaway_Skater_Speed_x10",
+      scaled("rink.camera.breakaway_detection.min_considered_group_velocity", 10.0),
+      1,
+      1000);
+  checked(
+      "Breakaway_Group_Share_x100", scaled("rink.camera.breakaway_detection.group_ratio_threshold", 100.0), 50, 100);
+  checked(
+      "Breakaway_Catch_Up_Gain_x100",
+      scaled("rink.camera.breakaway_detection.group_velocity_speed_ratio", 100.0),
+      0,
+      300);
+  checked(
+      "Breakaway_Speed_Limit_Scale_x10",
+      scaled("rink.camera.breakaway_detection.scale_speed_constraints", 10.0),
+      0,
+      100);
+  checked("Breakaway_Nonstop_Frames", integer("rink.camera.breakaway_detection.nonstop_delay_count"), 0, 120);
 
   const YAML::Node rotation = require("stitching.post_stitch_rotate_degrees");
   int rotation_slider = 90;
@@ -7757,6 +7775,17 @@ void HStreamWindow::configureControlHelp() {
       {"Post_Nonstop_Stop_Delay_Frames", "Frames to delay stopping after a continuous non-stop movement segment."},
       {"Overshoot_Speed_Ratio_x100",
        "Overshoot speed multiplier in hundredths; 70 means 0.70 times the configured speed."},
+      {"Breakaway_Skater_Speed_x10",
+       "A skater counts toward a breakaway when moving along the rink faster than this, in pixels per frame."},
+      {"Breakaway_Group_Share_x100",
+       "Share of the tracked skaters that must move the same way before a breakaway is declared. At 100 a breakaway "
+       "is never declared."},
+      {"Breakaway_Catch_Up_Gain_x100",
+       "How much of the group's speed is added to the play region's speed on each frame it trails a breakaway."},
+      {"Breakaway_Speed_Limit_Scale_x10",
+       "Multiplies the play region's speed and acceleration limits for the speed a breakaway adds."},
+      {"Breakaway_Nonstop_Frames",
+       "Frames after a breakaway is seen during which the play region does not slow for a change of direction."},
       {"Max_Speed_X_x10", "Horizontal tracking speed override in tenths; zero keeps the underlying configured value."},
       {"Max_Speed_Y_x10", "Vertical tracking speed override in tenths; zero keeps the underlying configured value."},
       {"Max_Accel_X_x10",
@@ -20875,6 +20904,11 @@ void HStreamWindow::resetCameraControls() {
         "Overshoot_Stop_Delay_Frames",
         "Post_Nonstop_Stop_Delay_Frames",
         "Overshoot_Speed_Ratio_x100",
+        "Breakaway_Skater_Speed_x10",
+        "Breakaway_Group_Share_x100",
+        "Breakaway_Catch_Up_Gain_x100",
+        "Breakaway_Speed_Limit_Scale_x10",
+        "Breakaway_Nonstop_Frames",
         "Max_Speed_X_x10",
         "Max_Speed_Y_x10",
         "Max_Accel_X_x10",
@@ -21640,6 +21674,20 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
           rounded_control(
               "rink.camera.breakaway_detection.overshoot_scale_speed_ratio", overshoot_ratio.as<double>() * 100.0));
     }
+    auto stage_scaled_path = [&config, &stage_control, &rounded_control](
+                                 const QString& path, const QString& id, double scale) {
+      YAML::Node value;
+      if (lookup_yaml_path(config, path, &value))
+        stage_control(id, rounded_control(path, value.as<double>() * scale));
+    };
+    stage_scaled_path(
+        "rink.camera.breakaway_detection.min_considered_group_velocity", "Breakaway_Skater_Speed_x10", 10.0);
+    stage_scaled_path("rink.camera.breakaway_detection.group_ratio_threshold", "Breakaway_Group_Share_x100", 100.0);
+    stage_scaled_path(
+        "rink.camera.breakaway_detection.group_velocity_speed_ratio", "Breakaway_Catch_Up_Gain_x100", 100.0);
+    stage_scaled_path(
+        "rink.camera.breakaway_detection.scale_speed_constraints", "Breakaway_Speed_Limit_Scale_x10", 10.0);
+    stage_integer_path("rink.camera.breakaway_detection.nonstop_delay_count", "Breakaway_Nonstop_Frames");
     YAML::Node stitch_rotation;
     if (lookup_yaml_path(config, "stitching.post_stitch_rotate_degrees", &stitch_rotation)) {
       if (stitch_rotation.IsNull()) {
@@ -22481,6 +22529,11 @@ bool HStreamWindow::applySavedControlConfig(
            "rink.camera.breakaway_detection.overshoot_stop_delay_count",
            "rink.camera.breakaway_detection.post_nonstop_stop_delay_count",
            "rink.camera.breakaway_detection.overshoot_scale_speed_ratio",
+           "rink.camera.breakaway_detection.min_considered_group_velocity",
+           "rink.camera.breakaway_detection.group_ratio_threshold",
+           "rink.camera.breakaway_detection.group_velocity_speed_ratio",
+           "rink.camera.breakaway_detection.scale_speed_constraints",
+           "rink.camera.breakaway_detection.nonstop_delay_count",
            "hstream_ui.camera_control_targets.apply_to_fast_box",
            "hstream_ui.camera_control_targets.apply_to_follower_box",
        }) {
@@ -22815,6 +22868,30 @@ bool HStreamWindow::applySavedControlConfig(
         ratio_x100(slider_value("Overshoot_Speed_Ratio_x100"));
     mark_runtime_key("rink.camera.breakaway_detection.overshoot_scale_speed_ratio");
   }
+  if (has_control(controls, "Breakaway_Skater_Speed_x10")) {
+    config["rink"]["camera"]["breakaway_detection"]["min_considered_group_velocity"] =
+        slider_value("Breakaway_Skater_Speed_x10") / 10.0;
+    mark_runtime_key("rink.camera.breakaway_detection.min_considered_group_velocity");
+  }
+  if (has_control(controls, "Breakaway_Group_Share_x100")) {
+    config["rink"]["camera"]["breakaway_detection"]["group_ratio_threshold"] =
+        slider_value("Breakaway_Group_Share_x100") / 100.0;
+    mark_runtime_key("rink.camera.breakaway_detection.group_ratio_threshold");
+  }
+  if (has_control(controls, "Breakaway_Catch_Up_Gain_x100")) {
+    config["rink"]["camera"]["breakaway_detection"]["group_velocity_speed_ratio"] =
+        slider_value("Breakaway_Catch_Up_Gain_x100") / 100.0;
+    mark_runtime_key("rink.camera.breakaway_detection.group_velocity_speed_ratio");
+  }
+  if (has_control(controls, "Breakaway_Speed_Limit_Scale_x10")) {
+    config["rink"]["camera"]["breakaway_detection"]["scale_speed_constraints"] =
+        slider_value("Breakaway_Speed_Limit_Scale_x10") / 10.0;
+    mark_runtime_key("rink.camera.breakaway_detection.scale_speed_constraints");
+  }
+  if (has_control(controls, "Breakaway_Nonstop_Frames")) {
+    config["rink"]["camera"]["breakaway_detection"]["nonstop_delay_count"] = slider_value("Breakaway_Nonstop_Frames");
+    mark_runtime_key("rink.camera.breakaway_detection.nonstop_delay_count");
+  }
   if (has_control(controls, "Time_To_Dest_Speed_Limit_Frames")) {
     config["rink"]["camera"]["time_to_dest_speed_limit_frames"] = slider_value("Time_To_Dest_Speed_Limit_Frames");
     mark_runtime_key("rink.camera.time_to_dest_speed_limit_frames");
@@ -22853,7 +22930,9 @@ bool HStreamWindow::applySavedControlConfig(
       has_control(controls, "Stop_Cancel_Hysteresis_Frames") || has_control(controls, "Stop_Delay_Cooldown_Frames") ||
       has_control(controls, "Time_To_Dest_Speed_Limit_Frames") ||
       has_control(controls, "Overshoot_Stop_Delay_Frames") || has_control(controls, "Post_Nonstop_Stop_Delay_Frames") ||
-      has_control(controls, "Overshoot_Speed_Ratio_x100");
+      has_control(controls, "Overshoot_Speed_Ratio_x100") || has_control(controls, "Breakaway_Skater_Speed_x10") ||
+      has_control(controls, "Breakaway_Group_Share_x100") || has_control(controls, "Breakaway_Catch_Up_Gain_x100") ||
+      has_control(controls, "Breakaway_Speed_Limit_Scale_x10") || has_control(controls, "Breakaway_Nonstop_Frames");
   const QStringList tracker_control_ids = {
       "Ignore_Largest_Count",
       "Ignore_Referees",
@@ -22869,6 +22948,11 @@ bool HStreamWindow::applySavedControlConfig(
       "Overshoot_Stop_Delay_Frames",
       "Post_Nonstop_Stop_Delay_Frames",
       "Overshoot_Speed_Ratio_x100",
+      "Breakaway_Skater_Speed_x10",
+      "Breakaway_Group_Share_x100",
+      "Breakaway_Catch_Up_Gain_x100",
+      "Breakaway_Speed_Limit_Scale_x10",
+      "Breakaway_Nonstop_Frames",
       "Max_Speed_X_x10",
       "Max_Speed_Y_x10",
       "Max_Accel_X_x10",
@@ -22947,6 +23031,21 @@ bool HStreamWindow::applySavedControlConfig(
         }
         if (has_control(controls, "Overshoot_Speed_Ratio_x100")) {
           play_tracker["overshoot-scale-speed-ratio"] = ratio_x100(slider_value("Overshoot_Speed_Ratio_x100"));
+        }
+        if (has_control(controls, "Breakaway_Skater_Speed_x10")) {
+          play_tracker["min-considered-group-velocity"] = slider_value("Breakaway_Skater_Speed_x10") / 10.0;
+        }
+        if (has_control(controls, "Breakaway_Group_Share_x100")) {
+          play_tracker["group-ratio-threshold"] = slider_value("Breakaway_Group_Share_x100") / 100.0;
+        }
+        if (has_control(controls, "Breakaway_Catch_Up_Gain_x100")) {
+          play_tracker["group-velocity-speed-ratio"] = slider_value("Breakaway_Catch_Up_Gain_x100") / 100.0;
+        }
+        if (has_control(controls, "Breakaway_Speed_Limit_Scale_x10")) {
+          play_tracker["scale-speed-constraints"] = slider_value("Breakaway_Speed_Limit_Scale_x10") / 10.0;
+        }
+        if (has_control(controls, "Breakaway_Nonstop_Frames")) {
+          play_tracker["nonstop-delay-count"] = slider_value("Breakaway_Nonstop_Frames");
         }
 
         auto apply_live_box = [&](size_t index) {
@@ -23050,6 +23149,11 @@ bool HStreamWindow::applySavedControlConfig(
           "rink.camera.breakaway_detection.overshoot_stop_delay_count",
           "rink.camera.breakaway_detection.post_nonstop_stop_delay_count",
           "rink.camera.breakaway_detection.overshoot_scale_speed_ratio",
+          "rink.camera.breakaway_detection.min_considered_group_velocity",
+          "rink.camera.breakaway_detection.group_ratio_threshold",
+          "rink.camera.breakaway_detection.group_velocity_speed_ratio",
+          "rink.camera.breakaway_detection.scale_speed_constraints",
+          "rink.camera.breakaway_detection.nonstop_delay_count",
           "hstream_ui.camera_control_targets.apply_to_fast_box",
           "hstream_ui.camera_control_targets.apply_to_follower_box"})
       restore_tracker_path(path);
@@ -24918,6 +25022,11 @@ bool HStreamWindow::sendLiveCameraControl(const QString& id, double value) {
       "Overshoot_Stop_Delay_Frames",
       "Post_Nonstop_Stop_Delay_Frames",
       "Overshoot_Speed_Ratio_x100",
+      "Breakaway_Skater_Speed_x10",
+      "Breakaway_Group_Share_x100",
+      "Breakaway_Catch_Up_Gain_x100",
+      "Breakaway_Speed_Limit_Scale_x10",
+      "Breakaway_Nonstop_Frames",
       "Max_Speed_X_x10",
       "Max_Speed_Y_x10",
       "Max_Accel_X_x10",
@@ -24956,6 +25065,11 @@ void HStreamWindow::scheduleRotationRuntimeControl(const QString& id, int value)
 }
 
 void HStreamWindow::schedulePlaytrackerRuntimeControl(const QString& id, double value) {
+  // The HockeyMON runner has no live setting for breakaway detection, and its
+  // bridge refuses a tuning field it does not know. There these five stay
+  // next-run choices, as player drawing does.
+  if (active_hockeymon_program_ && id.startsWith(QLatin1String("Breakaway_")))
+    return;
   appendLog(QString("camera control %1=%2 apply=scheduled").arg(id).arg(value));
   scheduled_playtracker_controls_[id] = value;
   scheduled_playtracker_controls_ready_ = false;

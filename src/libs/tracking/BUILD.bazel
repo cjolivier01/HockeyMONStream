@@ -45,7 +45,10 @@ cc_test(
     name = "playtracker_runtime_controls_test",
     srcs = ["PlayTrackerRuntimeControlsTest.cpp"],
     data = ["//configs:baseline.yaml"],
-    deps = [":playtracker_runtime_controls"],
+    deps = [
+        ":playtracker_runtime_controls",
+        "//src/gst-plugins/gst-playtracker:playtracker_runtime_config",
+    ],
 )
 
 cc_library(

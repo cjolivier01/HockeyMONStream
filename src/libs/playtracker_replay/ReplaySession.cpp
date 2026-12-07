@@ -392,6 +392,11 @@ YAML::Node tuning_node(const DsPlayTrackerRuntimeTuning& tuning) {
   TUNING_FIELD(time_to_dest_speed_limit_frames, "time-to-dest-speed-limit-frames");
   TUNING_FIELD(overshoot_stop_delay_count, "overshoot-stop-delay-count");
   TUNING_FIELD(overshoot_scale_speed_ratio, "overshoot-scale-speed-ratio");
+  TUNING_FIELD(min_considered_group_velocity, "min-considered-group-velocity");
+  TUNING_FIELD(group_ratio_threshold, "group-ratio-threshold");
+  TUNING_FIELD(group_velocity_speed_ratio, "group-velocity-speed-ratio");
+  TUNING_FIELD(scale_speed_constraints, "scale-speed-constraints");
+  TUNING_FIELD(nonstop_delay_count, "nonstop-delay-count");
   TUNING_FIELD(max_speed_x, "max-speed-x");
   TUNING_FIELD(max_speed_y, "max-speed-y");
   TUNING_FIELD(max_accel_x, "max-accel-x");
@@ -409,6 +414,7 @@ YAML::Node tuning_node(const DsPlayTrackerRuntimeTuning& tuning) {
   return document;
 }
 void validate_tuning(const DsPlayTrackerRuntimeTuning& tuning) {
+  // The live parser owns the zoom and breakaway detection bounds.
   const auto parsed = DsPlayTrackerLoadRuntimeTuningContents(YAML::Dump(tuning_node(tuning)));
   require(parsed.ok(), parsed.status().ToString());
   for (const auto value :

@@ -22,6 +22,13 @@ struct DsPlayTrackerRuntimeTuning {
   std::optional<int> time_to_dest_speed_limit_frames;
   std::optional<int> overshoot_stop_delay_count;
   std::optional<float> overshoot_scale_speed_ratio;
+  // Breakaway detection. The tracker takes all five together, so an update
+  // that sets some of them keeps the applied values of the others.
+  std::optional<float> min_considered_group_velocity;
+  std::optional<float> group_ratio_threshold;
+  std::optional<float> group_velocity_speed_ratio;
+  std::optional<float> scale_speed_constraints;
+  std::optional<int> nonstop_delay_count;
   std::optional<float> max_speed_x;
   std::optional<float> max_speed_y;
   std::optional<float> max_accel_x;
@@ -37,6 +44,22 @@ struct DsPlayTrackerRuntimeTuning {
   std::optional<float> arena_angle_from_vertical;
   std::optional<float> dynamic_acceleration_scaling;
 };
+
+inline bool DsPlayTrackerTunesBreakawayDetection(const DsPlayTrackerRuntimeTuning& tuning) {
+  return tuning.min_considered_group_velocity || tuning.group_ratio_threshold || tuning.group_velocity_speed_ratio ||
+      tuning.scale_speed_constraints || tuning.nonstop_delay_count;
+}
+
+// The native tracker throws on breakaway detection values outside these
+// bounds, so they are checked before any tracker changes. Unset values pass.
+// The frame count is a double so a tuned int and a configured size_t are
+// judged alike.
+absl::Status DsPlayTrackerValidateBreakawayDetection(
+    std::optional<double> min_considered_group_velocity,
+    std::optional<double> group_ratio_threshold,
+    std::optional<double> group_velocity_speed_ratio,
+    std::optional<double> scale_speed_constraints,
+    std::optional<double> nonstop_delay_count);
 
 absl::StatusOr<DsPlayTrackerRuntimeTuning> DsPlayTrackerLoadRuntimeTuning(const std::string& config_file);
 absl::StatusOr<DsPlayTrackerRuntimeTuning> DsPlayTrackerLoadRuntimeTuningContents(const std::string& contents);

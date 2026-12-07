@@ -40,6 +40,21 @@ absl::Status validate_runtime_tuning_target(
        *tuning.zoom_in_aggressiveness > kMaximumZoomInAggressiveness)) {
     return absl::InvalidArgumentError("zoom-in-aggressiveness must be from 0 through 100");
   }
+  if (DsPlayTrackerTunesBreakawayDetection(tuning)) {
+    // The tracker takes all five together, so the applied values this update
+    // keeps are checked with the ones it sets.
+    const auto& applied = tracker_context.play_tracker_config.play_detector;
+    absl::Status status = DsPlayTrackerValidateBreakawayDetection(
+        tuning.min_considered_group_velocity.value_or(applied.min_considered_group_velocity),
+        tuning.group_ratio_threshold.value_or(applied.group_ratio_threshold),
+        tuning.group_velocity_speed_ratio.value_or(applied.group_velocity_speed_ratio),
+        tuning.scale_speed_constraints.value_or(applied.scale_speed_constraints),
+        tuning.nonstop_delay_count.has_value() ? static_cast<double>(*tuning.nonstop_delay_count)
+                                               : static_cast<double>(applied.nonstop_delay_count));
+    if (!status.ok()) {
+      return status;
+    }
+  }
   if (tuning.apply_to_fast_box && box_count < 1) {
     return absl::FailedPreconditionError("playtracker runtime tuning requires a fast live box");
   }
@@ -92,6 +107,29 @@ absl::Status apply_runtime_tuning_to_tracker(
     if (tuning.overshoot_scale_speed_ratio.has_value()) {
       applied.overshoot_scale_speed_ratio = *tuning.overshoot_scale_speed_ratio;
     }
+  }
+  if (tuning.update_motion_tuning && DsPlayTrackerTunesBreakawayDetection(tuning)) {
+    auto& applied = tracker_context->play_tracker_config.play_detector;
+    const float min_considered_group_velocity =
+        tuning.min_considered_group_velocity.value_or(applied.min_considered_group_velocity);
+    const float group_ratio_threshold = tuning.group_ratio_threshold.value_or(applied.group_ratio_threshold);
+    const float group_velocity_speed_ratio =
+        tuning.group_velocity_speed_ratio.value_or(applied.group_velocity_speed_ratio);
+    const float scale_speed_constraints = tuning.scale_speed_constraints.value_or(applied.scale_speed_constraints);
+    const size_t nonstop_delay_count = tuning.nonstop_delay_count.has_value()
+        ? static_cast<size_t>(*tuning.nonstop_delay_count)
+        : applied.nonstop_delay_count;
+    tracker->set_breakaway_detection(
+        min_considered_group_velocity,
+        group_ratio_threshold,
+        group_velocity_speed_ratio,
+        scale_speed_constraints,
+        nonstop_delay_count);
+    applied.min_considered_group_velocity = min_considered_group_velocity;
+    applied.group_ratio_threshold = group_ratio_threshold;
+    applied.group_velocity_speed_ratio = group_velocity_speed_ratio;
+    applied.scale_speed_constraints = scale_speed_constraints;
+    applied.nonstop_delay_count = nonstop_delay_count;
   }
   const size_t box_count = tracker_context->play_tracker_config.living_boxes.size();
   for (size_t index = 0; index < box_count; ++index) {
@@ -192,6 +230,11 @@ void merge_detector_runtime_tuning(DsPlayTrackerRuntimeTuning* state, const DsPl
   merge_optional(&state->oversized_bbox_percent, update.oversized_bbox_percent);
   merge_optional(&state->overshoot_stop_delay_count, update.overshoot_stop_delay_count);
   merge_optional(&state->overshoot_scale_speed_ratio, update.overshoot_scale_speed_ratio);
+  merge_optional(&state->min_considered_group_velocity, update.min_considered_group_velocity);
+  merge_optional(&state->group_ratio_threshold, update.group_ratio_threshold);
+  merge_optional(&state->group_velocity_speed_ratio, update.group_velocity_speed_ratio);
+  merge_optional(&state->scale_speed_constraints, update.scale_speed_constraints);
+  merge_optional(&state->nonstop_delay_count, update.nonstop_delay_count);
 }
 
 void merge_box_runtime_tuning(
@@ -223,7 +266,7 @@ void merge_box_runtime_tuning(
 void accumulate_runtime_tuning(DsPlayTrackerCtx* ctx, const DsPlayTrackerRuntimeTuning& tuning) {
   if (tuning.overshoot_stop_delay_count.has_value() || tuning.overshoot_scale_speed_ratio.has_value() ||
       tuning.ignore_largest_bbox_count || tuning.ignore_oversized_bboxes || tuning.oversized_bbox_percent ||
-      tuning.ignore_referees || tuning.ignore_goalies) {
+      tuning.ignore_referees || tuning.ignore_goalies || DsPlayTrackerTunesBreakawayDetection(tuning)) {
     if (!ctx->detector_runtime_tuning.has_value()) {
       ctx->detector_runtime_tuning.emplace();
     }

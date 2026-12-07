@@ -366,6 +366,8 @@ Control groups should be generated from:
   - Overshoot stop delay.
   - Post-nonstop stop delay.
   - Overshoot speed ratio.
+  - Breakaway skater speed, group share, catch-up gain, speed-limit scale and
+    nonstop frames.
   - Time-to-destination speed limit.
   - Apply to fast/follower box.
   - Max speed X/Y.
