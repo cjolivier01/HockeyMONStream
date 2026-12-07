@@ -36,6 +36,20 @@ cc_library(
     ],
 )
 
+# The play-tracking debug drawing. It reads a stepped tracker and builds
+# primitives; it has no GPU, GStreamer or DeepStream dependency.
+cc_library(
+    name = "playtracker_overlay",
+    srcs = ["PlayTrackerOverlay.cpp"],
+    hdrs = ["PlayTrackerOverlay.h"],
+    copts = ["-std=c++17"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        "@hm//hockeymon/csrc/play_tracker",
+    ],
+)
+
 cc_library(
     name = "playtracker_context",
     srcs = [
@@ -48,6 +62,7 @@ cc_library(
     deps = [
         "//src/libs/common:person_roles",
         ":playtracker_context_header",
+        ":playtracker_overlay",
         ":playtracker_runtime_config",
         "//src/libs/tracking:camera_seek_state",
         "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
@@ -79,6 +94,7 @@ cc_library(
         "//src/libs/tracking:program_camera_config",
         "//src/libs/common:track_color_meta",
         "//src/libs/playtracker_replay:rink_camera_guide",
+        ":playtracker_overlay",
         ":playtracker_runtime_config",
         "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
         "//src/libs/common:playtracker_config_roles",
@@ -129,6 +145,8 @@ cc_test(
 
 PLAYTRACKER_BASELINE_DEFAULTS_TEST_DEPS = [":playtracker_context", "@yaml-cpp"]
 
+PLAYTRACKER_OVERLAY_META_TEST_DEPS = [":playtracker_context", ":playtracker_overlay"]
+
 cc_test(
     name = "playtracker_baseline_defaults_test",
     srcs = ["PlayTrackerBaselineDefaultsTest.cpp"],
@@ -139,9 +157,27 @@ cc_test(
 )
 
 cc_test(
+    name = "playtracker_overlay_meta_test",
+    srcs = ["PlayTrackerOverlayMetaTest.cpp"],
+    deps = select({
+        "//:use_hip": PLAYTRACKER_OVERLAY_META_TEST_DEPS,
+        "//conditions:default": cuda_dependencies("playtracker_overlay_meta_test", PLAYTRACKER_OVERLAY_META_TEST_DEPS, testonly = True),
+    }),
+)
+
+cc_test(
     name = "playtracker_stop_delay_test",
     srcs = ["PlayTrackerStopDelayTest.cpp"],
     deps = [
+        "@hm//hockeymon/csrc/play_tracker",
+    ],
+)
+
+cc_test(
+    name = "playtracker_overlay_test",
+    srcs = ["PlayTrackerOverlayTest.cpp"],
+    deps = [
+        ":playtracker_overlay",
         "@hm//hockeymon/csrc/play_tracker",
     ],
 )

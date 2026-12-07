@@ -3,8 +3,6 @@
 #include "absl/strings/str_cat.h"
 #include "hockeymon/csrc/play_tracker/PlayTracker.h"
 #include "hockeymon/csrc/play_tracker/PlayTrackerSnapshot.h"
-#include "hockeymon/csrc/play_tracker/ResizingBox.h"
-#include "hockeymon/csrc/play_tracker/TranslatingBox.h"
 #include "hstream/src/gst-plugins/gst-fieldmask/fieldmask_payload.h"
 #include "hstream/src/libs/common/ConfigYaml.h"
 #include "hstream/src/libs/common/PersonRoles.h"
@@ -350,149 +348,6 @@ hm::play_tracker::PlayTracker* get_or_create_play_tracker(DsPlayTrackerCtx* ctx,
   return nullptr;
 }
 
-void plot_progress_bar(
-    hm::utils::PlotContext& plotter,
-    const hm::BBox& bbox,
-    float filled_ratio,
-    const hm::utils::ColorRGB& line_color,
-    const hm::utils::ColorRGB& unfilled_color,
-    const hm::utils::ColorRGB& fill_color) {
-  constexpr int kThickness = 1;
-  plotter.plot_rect(bbox, /*thickness=*/kThickness, line_color, /*fill_color=*/unfilled_color);
-  hm::BBox inner_rect = bbox.deflate(kThickness, kThickness);
-  hm::FloatValue ww = inner_rect.width() * std::abs(filled_ratio);
-  inner_rect.right = std::min(inner_rect.right, inner_rect.left + ww);
-  if (inner_rect.width() <= 0 || inner_rect.height() <= 0) {
-    return;
-  }
-  plotter.plot_rect(inner_rect, /*thickness=*/0, fill_color, fill_color);
-}
-
-void plot_resizing_state(
-    hm::utils::PlotContext& plotter,
-    const ILivingBox* lbox,
-    const hm::play_tracker::AllLivingBoxConfig& box_config,
-    bool draw_thresholds,
-    double scale_width,
-    double scale_height,
-    std::optional<ILivingBox*> following_lbox = std::nullopt) {
-  const hm::play_tracker::ResizingState& resizing_state = lbox->get_resizing_state();
-  if (box_config.sticky_sizing) {
-    BBox my_bbox = lbox->bounding_box().make_canvas_scaled(scale_width, scale_height);
-    assert(following_lbox.has_value());
-    BBox following_box = following_lbox.value()->bounding_box().make_canvas_scaled(scale_width, scale_height);
-    if (resizing_state.size_is_frozen) {
-      // Draw thick corners when frozen
-      plotter.plot_corner_rect(my_bbox, /*thickness=*/8, hm::utils::ColorRGB{255, 255, 255}, 0.2, 0.2);
-      // BBox corner_box = my_bbox.make_scaled(0.98, 0.98);
-      // plotter.plot_corner_rect(corner_box, /*thickness=*/8, hm::utils::ColorRGB{255, 255, 255}, 0.2, 0.2);
-    }
-    BBox scaled_following_box = following_box.make_scaled(box_config.scale_dest_width, box_config.scale_dest_height);
-    BBox inscribed = scaled_following_box.at_center(my_bbox.center());
-    int dash_length = inscribed.width() / 5;
-    plotter.plot_dashed_rect(
-        inscribed,
-        /*thickness=*/2,
-        hm::utils::ColorRGB{255, 255, 255},
-        /*dash_length=*/dash_length,
-        /*gap_length=*/dash_length);
-    if (draw_thresholds) {
-      Point my_center = my_bbox.center();
-      auto my_width = my_bbox.width(), my_height = my_bbox.height();
-      hm::play_tracker::GrowShrink gs = lbox->get_grow_shrink_wh(my_bbox);
-      BBox grow_box =
-          BBox(my_center, hm::WHDims{.width = my_width + gs.grow_width, .height = my_height + gs.grow_height});
-      BBox shrink_box =
-          BBox(my_center, hm::WHDims{.width = my_width - gs.shrink_width, .height = my_height - gs.shrink_height});
-      plotter.plot_no_corner_rect(grow_box, /*thickness=*/4, hm::utils::ColorRGB{0, 255, 0}, 0.5, 0.5);
-      plotter.plot_no_corner_rect(shrink_box, /*thickness=*/4, hm::utils::ColorRGB{0, 0, 255}, 0.5, 0.5);
-    }
-  }
-}
-
-void plot_translation_state(
-    hm::utils::PlotContext& plotter,
-    const ILivingBox* lbox,
-    const hm::play_tracker::AllLivingBoxConfig& box_config,
-    int thickness,
-    const hm::utils::ColorT& color,
-    bool draw_thresholds,
-    double scale_width,
-    double scale_height,
-    std::optional<ILivingBox*> following_lbox = std::nullopt) {
-  const hm::play_tracker::TranslationState& translation_state = lbox->get_translation_state();
-  // (void)translation_state;
-  BBox my_bbox = lbox->bounding_box().make_canvas_scaled(scale_width, scale_height);
-  plotter.plot_rect(
-      my_bbox, thickness, translation_state.translation_is_frozen ? hm::utils::ColorRGB{128, 128, 128} : color);
-  if (draw_thresholds && box_config.sticky_translation) {
-    const auto sticky_unsticky = lbox->get_sticky_translation_sizes();
-    const float scale_ratio = std::sqrt(scale_width * scale_height + scale_width * scale_height);
-    const float sticky = std::get<0>(sticky_unsticky) * scale_ratio;
-    const float unsticky = std::get<1>(sticky_unsticky) * scale_ratio;
-    Point my_center = my_bbox.center();
-    plotter.plot_circle(my_center, /*radius=*/int(sticky), /*thickness=*/3, hm::utils::ColorRGB{255, 0, 0});
-    plotter.plot_circle(my_center, /*radius=*/int(unsticky), /*thickness=*/3, hm::utils::ColorRGB{255, 0, 255});
-    if (following_lbox.has_value()) {
-      BBox following_bbox = (*following_lbox)->bounding_box().make_canvas_scaled(scale_width, scale_height);
-      Point following_bbox_center = following_bbox.center();
-      plotter.plot_circle(
-          my_center, /*radius=*/5, /*thickness=*/1, hm::utils::ColorRGB{255, 255, 0}, hm::utils::ColorRGB{255, 255, 0});
-      plotter.plot_circle(
-          following_bbox_center,
-          /*radius=*/5,
-          /*thickness=*/1,
-          hm::utils::ColorRGB{0, 255, 128},
-          hm::utils::ColorRGB{0, 255, 128});
-      // Diagonal
-      plotter.plot_line(my_center, following_bbox_center, /*thickness=*/10, hm::utils::ColorRGB{255, 0, 0});
-      // X shaft
-      plotter.plot_line(
-          my_center,
-          Point{.x = following_bbox_center.x, .y = my_center.y},
-          /*thickness=*/3,
-          hm::utils::ColorRGB{255, 255, 0});
-      // Y shaft
-      plotter.plot_line(
-          my_center,
-          Point{.x = my_center.x, .y = following_bbox_center.y},
-          /*thickness=*/3,
-          hm::utils::ColorRGB{255, 255, 0});
-      // Translation edge scale
-      hm::BBox prog(my_center, hm::WHDims{.width = sticky / 2, .height = 25});
-      plot_progress_bar(
-          plotter,
-          prog,
-          translation_state.last_arena_edge_center_position_scale,
-          hm::utils::ColorRGB{128, 128, 128},
-          hm::utils::ColorRGB{64, 64, 64},
-          hm::utils::ColorRGB{128, 255, 255});
-    }
-  }
-}
-
-void plot_living_box(
-    hm::utils::PlotContext& plotter,
-    const ILivingBox* lbox,
-    const hm::play_tracker::AllLivingBoxConfig& box_config,
-    int thickness,
-    const hm::utils::ColorT& color,
-    bool draw_thresholds,
-    double scale_width,
-    double scale_height,
-    std::optional<ILivingBox*> following_lbox = std::nullopt) {
-  plot_translation_state(
-      plotter, lbox, box_config, thickness, color, draw_thresholds, scale_width, scale_height, following_lbox);
-  plot_resizing_state(plotter, lbox, box_config, draw_thresholds, scale_width, scale_height, following_lbox);
-}
-
-const std::array<hm::utils::ColorRGB, 2> track_colors{
-    hm::utils::ColorRGB{0, 0, 255},
-    hm::utils::ColorRGB{255, 0, 255},
-};
-const hm::utils::ColorRGB breakway_edge_line{128, 0, 28};
-const hm::utils::ColorRGB breakway_edge_circle{128, 0, 28};
-
 } // namespace gst_hm_playtracker
 
 namespace {
@@ -794,6 +649,7 @@ absl::Status DsPlayTrackerRestoreCameraSeekState(
       tracker->play_tracker_config.living_boxes[i] = seed->living_boxes[i].config;
   }
   tracker->play_tracker = std::move(restored);
+  tracker->overlay_history.Reset();
   tracker->rink_guide.reset();
   tracker->rink_width = 0;
   tracker->has_received_tracks = has_received_tracks;
@@ -835,7 +691,9 @@ hm::play_tracker::PlayTrackerResults DsPlayTrackerStepCpu(
     return {};
   if (!boxes.empty())
     tracker->has_received_tracks = true;
-  return tracker->play_tracker->forward(ids, boxes);
+  auto results = tracker->play_tracker->forward(ids, boxes);
+  tracker->overlay_history.Update(*tracker->play_tracker, tracker->play_tracker_config.living_boxes.size());
+  return results;
 }
 
 DsPlayTrackerReplayInput DsPlayTrackerCaptureReplayInput(
@@ -1043,62 +901,60 @@ absl::Status DsPlayTrackerDrawToDisplayMeta(DsPlayTrackerCtx* ctx, GstDsPlayTrac
 
 absl::Status DsPlayTrackerDrawCpuToDisplayMeta(
     const DsPlayTrackerCtx::PlayTracker& play_tracker_ctx, const hm::BBox& arena, GstDsPlayTrackerFrame& frame) {
-  ScaleXY scale_xy = get_scale_xy(frame);
-  const auto& scale_x = scale_xy.scale_x;
-  const auto& scale_y = scale_xy.scale_y;
+  if (!play_tracker_ctx.play_tracker)
+    return absl::OkStatus();
+  namespace overlay = gst_hm_playtracker::overlay;
+  // The tracker works in source-frame coordinates; drawing is on the pipeline image.
+  const ScaleXY scale_xy = get_scale_xy(frame);
+  const float width = frame.input_surf_params->width, height = frame.input_surf_params->height;
+  overlay::View view;
+  view.arena = arena;
+  view.draw_arena = arena.left > 0 || arena.top > 0 || arena.width() < frame.frame_meta->source_frame_width ||
+      arena.height() < frame.frame_meta->source_frame_height;
+  view.scale_x = static_cast<float>(1.0 / scale_xy.scale_x);
+  view.scale_y = static_cast<float>(1.0 / scale_xy.scale_y);
+  const overlay::Drawing drawing = overlay::Build(
+      *play_tracker_ctx.play_tracker,
+      play_tracker_ctx.play_tracker_config,
+      frame.play_tracker_results,
+      play_tracker_ctx.overlay_history,
+      view);
 
+  const auto color = [](const overlay::Color& value) {
+    return hm::utils::ColorRGBA{value.r, value.g, value.b, value.a};
+  };
   hm::utils::PlotContext plotter(frame.frame_meta, "");
-  // Plot any nontrivial arena box
-  if (arena.left > 0 || arena.top > 0 ||
-      arena.width() < frame.frame_meta->source_frame_width ||
-      arena.height() < frame.frame_meta->source_frame_height) {
-    plotter.plot_rect(arena, 2, hm::utils::ColorRGBA{255, 64, 64, 255});
-  }
-  for (const auto& cluster_item : frame.play_tracker_results.cluster_boxes) {
+  for (const auto& rect : drawing.rects) {
+    // Rectangle metadata is not clipped downstream.
+    const hm::BBox box(
+        std::clamp(rect.box.left, 0.0F, width),
+        std::clamp(rect.box.top, 0.0F, height),
+        std::clamp(rect.box.right, 0.0F, width),
+        std::clamp(rect.box.bottom, 0.0F, height));
+    if (!(box.right > box.left) || !(box.bottom > box.top))
+      continue;
     plotter.plot_rect(
-        cluster_item.second.make_canvas_scaled(1.0 / scale_x, 1.0 / scale_y),
-        1,
-        hm::utils::ColorRGB{0, 0, 0},
-        hm::utils::ColorRGBA{128, 128, 128, 75});
+        box,
+        static_cast<int>(std::lround(rect.border)),
+        color(rect.color),
+        rect.fill.a ? std::optional<hm::utils::ColorT>(color(rect.fill)) : std::nullopt);
   }
-  for (size_t i = 0, n = frame.play_tracker_results.tracking_boxes.size(); i < n; ++i) {
-    // plotter.plot_rect(frame.play_tracker_results.tracking_boxes[i], 5, track_colors.at(i));
-    if (play_tracker_ctx.play_tracker) {
-      std::shared_ptr<hm::play_tracker::ILivingBox> lbox = play_tracker_ctx.play_tracker->get_live_box(i);
-      hm::play_tracker::ILivingBox* following_box =
-          i ? play_tracker_ctx.play_tracker->get_live_box(i - 1).get() : nullptr;
-
-      // We scale back down for drawing, which is on the pipeline image
-
-      gst_hm_playtracker::plot_living_box(
-          plotter,
-          lbox.get(),
-          play_tracker_ctx.play_tracker_config.living_boxes.at(i),
-          /*thickness=*/4,
-          gst_hm_playtracker::track_colors[i % gst_hm_playtracker::track_colors.size()],
-          /*draw_thresholds=*/true,
-          1.0 / scale_x,
-          1.0 / scale_y,
-          following_box);
-    }
+  for (const auto& line : drawing.lines)
+    plotter.plot_line(line.from, line.to, std::max(1, static_cast<int>(std::lround(line.width))), color(line.color));
+  for (const auto& circle : drawing.circles) {
+    // Circle metadata is unsigned.
+    if (!(circle.center.x >= 0) || !(circle.center.y >= 0) || circle.center.x > width || circle.center.y > height ||
+        !(circle.radius >= 1))
+      continue;
+    const int radius = static_cast<int>(std::lround(circle.radius));
+    // A disc is a ring as thick as its radius to renderers without a fill.
+    plotter.plot_circle(
+        circle.center,
+        radius,
+        circle.fill.a == 255 ? radius : 3,
+        color(circle.color),
+        circle.fill.a ? std::optional<hm::utils::ColorT>(color(circle.fill)) : std::nullopt);
   }
-  if (frame.play_tracker_results.play_detection.has_value()) {
-    const hm::play_tracker::PlayDetectorResults& play_detector = *frame.play_tracker_results.play_detection;
-    if (play_detector.breakaway_edge_center.has_value()) {
-      plotter.plot_circle(
-          *play_detector.breakaway_edge_center,
-          /*radius=*/30,
-          /*thickness=*/15,
-          gst_hm_playtracker::breakway_edge_circle);
-      plotter.plot_line(
-          frame.play_tracker_results.tracking_boxes.at(0).center(),
-          *play_detector.breakaway_edge_center,
-          3,
-          gst_hm_playtracker::breakway_edge_line);
-    }
-  }
-  // Finally, print the translation scaling value
-  // frame.play_tracker_results.
   return absl::OkStatus();
 }
 

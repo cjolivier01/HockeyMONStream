@@ -15,6 +15,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerOverlay.h"
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerRuntimeConfig.h"
 #include "hstream/src/libs/common/ManagedObject.h"
 #include "hstream/src/libs/common/TrackColorMeta.h"
@@ -55,6 +56,8 @@ struct DsPlayTrackerCtx {
     hm::play_tracker::PlayTrackerConfig base_play_tracker_config;
     hm::play_tracker::PlayTrackerConfig play_tracker_config;
     std::unique_ptr<hm::play_tracker::PlayTracker> play_tracker;
+    // What the camera boxes did on recent steps, for the debug drawing only.
+    gst_hm_playtracker::overlay::MotionHistory overlay_history;
     bool has_received_tracks{false};
     bool ignore_referees{false}, ignore_goalies{false};
     std::unique_ptr<hm::playtracker_replay::RinkCameraGuide> rink_guide;
@@ -128,7 +131,8 @@ absl::Status DsPlayTrackerRestoreCameraSeekState(
 bool DsPlayTrackerProcessFrame(DsPlayTrackerCtx* ctx, GstDsPlayTrackerFrame& frame, cudaStream_t stream);
 
 absl::Status DsPlayTrackerDrawToDisplayMeta(DsPlayTrackerCtx* ctx, GstDsPlayTrackerFrame& frame);
-// Shared metadata-only drawing for historical replay and the live tracker.
+// Shared metadata-only drawing for historical replay and the live tracker. The
+// marks come from PlayTrackerOverlay; this writes them as display metadata.
 absl::Status DsPlayTrackerDrawCpuToDisplayMeta(
     const DsPlayTrackerCtx::PlayTracker& tracker, const hm::BBox& arena, GstDsPlayTrackerFrame& frame);
 
