@@ -1249,6 +1249,44 @@ bool experiment_resolutions(const fs::path& root) {
   ok &= expect(
       !CreateStitchingExperimentWorkspace(game, root / "resolution-session", settings, ++sequence).ok(),
       "invalid experiment image sizes are rejected");
+  // The main calibration row describes the saved solve, so its rink rotation comes from the saved
+  // projection_framing instead of the dialog controls' current Rotation choice.
+  {
+    const YAML::Node persisted_stitching = YAML::Clone(source["stitching"]);
+    StitchingExperimentSettings rotation_settings{100, 2};
+    rotation_settings.control_point_resolution = "native";
+    source["stitching"]["projection_framing"]["rotation_degrees"] = std::vector<double>{7.0, -2.0, 1.0};
+    if (!write(game / "_hockeymon/config.yaml", YAML::Dump(source)))
+      return false;
+    main = MainStitchingExperimentWorkspace(game, rotation_settings);
+    ok &= expect(
+        main.ok() && main->has_value() && (**main).settings.rink_rotation_degrees &&
+            (**main).settings.rink_rotation_degrees->at(0) == 7.0 &&
+            (**main).settings.rink_rotation_degrees->at(1) == -2.0 &&
+            (**main).settings.rink_rotation_degrees->at(2) == 1.0,
+        "Main restores its saved explicit rink rotation");
+    rotation_settings.rink_rotation_degrees = std::array<double, 3>{0.0, 40.0, 41.0};
+    main = MainStitchingExperimentWorkspace(game, rotation_settings);
+    ok &= expect(
+        main.ok() && main->has_value() && (**main).settings.rink_rotation_degrees &&
+            (**main).settings.rink_rotation_degrees->at(1) == -2.0,
+        "Main keeps its saved rotation instead of the current experiment override");
+    source["stitching"]["projection_framing"].remove("rotation_degrees");
+    if (!write(game / "_hockeymon/config.yaml", YAML::Dump(source)))
+      return false;
+    main = MainStitchingExperimentWorkspace(game, rotation_settings);
+    ok &= expect(
+        main.ok() && main->has_value() && !(**main).settings.rink_rotation_degrees,
+        "Main without a saved rotation override reports the inherited setting and keeps no control value");
+    rotation_settings.rink_rotation_degrees.reset();
+    main = MainStitchingExperimentWorkspace(game, rotation_settings);
+    ok &= expect(
+        main.ok() && main->has_value() && !(**main).settings.rink_rotation_degrees,
+        "Main without a saved rotation override stays inherited");
+    source["stitching"] = persisted_stitching;
+    if (!write(game / "_hockeymon/config.yaml", YAML::Dump(source)))
+      return false;
+  }
   return ok;
 }
 

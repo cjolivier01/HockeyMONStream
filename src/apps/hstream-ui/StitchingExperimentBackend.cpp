@@ -1088,6 +1088,14 @@ absl::StatusOr<std::optional<StitchingExperimentWorkspace>> MainStitchingExperim
         ? calibration["frame_count"].as<int>(settings.frame_count)
         : static_cast<int>(config["stitching"]["calibration_frame_selection"]["selected"].size());
     settings.stitch_frame_time = config["stitching"]["stitch_frame_time"].as<std::string>(settings.stitch_frame_time);
+    // The saved calibration owns its rink rotation like every other restored setting. An explicit
+    // persisted override binds this row to those angles; an inherited selection shows "Saved setting".
+    // Leaving the dialog controls' choice here misstates the solve and breaks duplicate detection,
+    // which compares nullopt against values.
+    hm::stitching::StitchProjectionFraming framing;
+    HM_ASSIGN_OR_RETURN(framing, hm::stitching::read_stitch_projection_framing(config));
+    settings.rink_rotation_degrees =
+        framing.rotation_inherited ? std::nullopt : std::optional<std::array<double, 3>>(framing.rotation_degrees);
     if (!fingerprint.empty() && !config["stitching"]["calibration_frame_selection"]["context"]["scan_clock"]) {
       const uint64_t anchor =
           config["stitching"]["calibration_frame_selection"]["context"]["decode_anchor_ns"].as<uint64_t>();
