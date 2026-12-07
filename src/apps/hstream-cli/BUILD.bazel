@@ -109,6 +109,7 @@ HSTREAM_CLI_DEPS = [
     "//src/libs/wireless:stream_control",
     "//src/gst-plugins/gst-playtracker:playtracker_runtime_config",
     "//src/apps/apps-common:deepstream_apps_common",
+    "//src/apps/apps-common:hstream_batch_demux",
     "//src/apps/apps-common:encoder_dimensions",
     "@deepstream//:deepstream_lib",
     "@hm-cupano//src/pano:canvas",
