@@ -199,6 +199,17 @@ absl::StatusOr<std::unique_ptr<Session>> Session::Create(
     ExecutionProvider provider,
     const std::string& profile_prefix,
     const CpuFallbackOptions& cpu_fallback) {
+#ifdef HSTREAM_USE_HIP
+  // This build's ONNX Runtime has the CUDA and CPU providers and none for an
+  // AMD GPU. A session asked for on the GPU runs on the CPU, with the CPU's
+  // graph where the caller names one. CUDA is neither probed nor loaded from
+  // an AMD process. This is no memory fallback, so its callback is not called.
+  if (provider == ExecutionProvider::kCuda) {
+    const std::string& model = cpu_fallback.model_path.empty() ? model_path : cpu_fallback.model_path;
+    std::clog << "HSTREAM_ONNX_FALLBACK provider=cpu reason=no-amd-provider model=" << model << '\n';
+    return Create(model, std::move(inputs), std::move(outputs), false, ExecutionProvider::kCpu, profile_prefix);
+  }
+#endif
   try {
     // CUDA provider registration uses ORT's default logger. Construct the
     // process environment before configuring providers, including the first

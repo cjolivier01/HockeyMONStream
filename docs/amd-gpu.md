@@ -1316,6 +1316,20 @@ The CLI and desktop now compose these components with cached model preparation,
 audio and managed archives, as described below. Automatic calibration remains
 unavailable on AMD; playback requires saved reviewed calibration.
 
+The models that calibration and the desktop run through ONNX Runtime run on the
+CPU in a ROCm build. The runtime both builds link has a CUDA provider and a CPU
+one, and none for an AMD GPU. `onnx/Session` serves a session asked for on the
+GPU from the CPU there, with the CPU's graph where its caller names one, and
+prints `HSTREAM_ONNX_FALLBACK provider=cpu reason=no-amd-provider`. It does not
+probe or load CUDA from an AMD process. The rink model behind camera
+orientation and the ice mask, and the neural matchers, ask for the GPU by
+default. SuperPoint has a graph of its own for the GPU. With
+`stitching.control_point_execution_provider: cuda` and the stock model paths,
+that file must still be among the models, because its path is resolved before
+the session is made. `cpu` there asks for the CPU's graph alone. So does
+`HM_FEATURE_MATCHER_ONNX_MODEL` where neither provider's own variable is set:
+it then names one graph for both.
+
 ## Shared Program configuration
 
 `common/ConfigPath` resolves and updates YAML paths without depending on GPU or

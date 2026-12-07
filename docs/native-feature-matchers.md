@@ -35,7 +35,9 @@ backends. The default is `akaze-hamming`: it is the only backend that needs no
 model asset, so a stock configuration calibrates without downloading a matcher
 graph. This covers the matcher only — calibration still downloads the ice-rink
 Mask2Former model and still creates that session on CUDA first, so a stock run
-is not yet GPU-free or download-free end to end.
+is not yet GPU-free or download-free end to end. A ROCm build's ONNX Runtime
+has no provider for an AMD GPU, and that build runs every such session on the
+CPU; see `docs/amd-gpu.md`.
 
 AKAZE is the default on match quality, not just on packaging: across thousands
 of real stitching matches on rink footage, SuperPoint + LightGlue produced
@@ -302,12 +304,12 @@ ONNX Runtime can place shape/control operators on CPU while running
 convolutions and attention on CUDA. Existing valid calibration artifacts need
 not be regenerated merely to change execution placement.
 
-The ice-rink Mask2Former model also tries CUDA first, for both initial camera
-orientation and the Program ice mask on the stitched image. It uses the same
-one-time CPU fallback policy and reports the affected calibration stage. Its
-existing 1344 × 800 input canvas, inference scale, mask postprocessing, and
-publication rules are unchanged. These are calibration snapshots; no new
-steady-state video transfers are introduced.
+The ice-rink Mask2Former model also tries CUDA first in a CUDA build, for both
+initial camera orientation and the Program ice mask on the stitched image. It
+uses the same one-time CPU fallback policy and reports the affected calibration
+stage. Its existing 1344 × 800 input canvas, inference scale, mask
+postprocessing, and publication rules are unchanged. These are calibration
+snapshots; no new steady-state video transfers are introduced.
 
 CPU fallback applies to ONNX calibration models. The live stitching blender still
 requires GPU memory. If its `cudaBlend` allocation fails after the maps are ready,
@@ -399,7 +401,8 @@ that matcher without requiring unrelated model assets. Set
 mask against CPU inference on a real frame (minimum intersection-over-union 0.99). Set
 `HM_REQUIRE_CPU_FALLBACK=1` when reproducing GPU memory exhaustion to require
 exactly one CPU retry of the selected matcher. Set
-`HM_MATCHER_SMOKE_PROVIDER=cuda` to exercise CUDA (the test defaults to CPU), and
+`HM_MATCHER_SMOKE_PROVIDER=cuda` to exercise CUDA (the test defaults to CPU; in
+a ROCm build the same request runs on the CPU), and
 `HM_MATCHER_SMOKE_PROFILE_DIR=/existing/directory` to record operator placement
 for each matcher. A successful CUDA session alone is insufficient proof: inspect
 the profiles for CUDA convolution and attention kernels.
