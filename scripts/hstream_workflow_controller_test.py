@@ -1778,7 +1778,7 @@ finally:
             self.assertTrue(result["stopped"])
         self.assertEqual(self.wait()["state"], "cancelled")
 
-    def slurm_attempt(self):
+    def slurm_attempt(self, grouped=False):
         self.plan["stages"] = [self.stage("a")]
         profile = copy.deepcopy(self.profile)
         profile["executor"] = "slurm"
@@ -1790,6 +1790,12 @@ finally:
                 "capabilities": profile["capabilities"],
             }
         }
+        if grouped:
+            from hstream_workflow.profiles import combine_profiles
+            other = copy.deepcopy(profile)
+            other["resources"]["nodes"] = ["other-compute"]
+            other["qualified_nodes"] = {"other-compute": copy.deepcopy(profile["qualified_nodes"]["compute"])}
+            profile = combine_profiles("All computers", [profile, other])
         self.plan["profiles"]["cpu"] = profile
         config = read_json(self.registry / "config.json")
         config["profiles"] = {"cpu": profile, "helper": self.profile}
@@ -1811,8 +1817,20 @@ finally:
         request = read_json(root / "request.json")
         return profile, root, request
 
+    def test_grouped_pool_seals_concrete_profile_and_worker_request(self):
+        self.failed_slurm_retirement(grouped=True)
+
     def test_failed_slurm_can_clean_up_bound_unproved_native_retirement(self):
-        _profile, root, _request = self.slurm_attempt()
+        self.failed_slurm_retirement(grouped=False)
+
+    def failed_slurm_retirement(self, grouped):
+        profile, root, request = self.slurm_attempt(grouped=grouped)
+        if grouped:
+            concrete = read_json(root / "profile.json")
+            self.assertNotIn("alternatives", concrete)
+            self.assertIn(concrete, profile["alternatives"])
+            self.assertEqual(concrete["resources"]["nodes"], ["compute"])
+            self.assertEqual(request["runtime"], concrete["runtime"])
         admitted = read_json(root / "worker/request.json")
         result = {
             "schema": admitted["schema"],

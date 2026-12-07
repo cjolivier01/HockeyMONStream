@@ -1022,6 +1022,23 @@ def activate_stopped(root):
                 evidence["capabilities"] = list(profile["capabilities"])
                 if camera_candidate and node in camera_nodes and not camera_checked:
                     evidence["capabilities"].append("source-camera-preview")
+        # Qualification keeps exact GPU/runtime groups private. Publish the
+        # operator's original choice as one pool after checking every group.
+        from .profiles import combine_profiles
+
+        for key, source in SetupStore(root).read()["draft"]["profiles"].items():
+            keys = [
+                candidate for candidate, profile in configuration["profiles"].items()
+                if candidate != "metadata"
+                and set(profile["resources"]["nodes"]) <= set(source["nodes"])
+                and (candidate == key or candidate == key[:80] + "-" +
+                     digest(sorted(profile["resources"]["nodes"]))[:12])
+            ]
+            if len(keys) > 1:
+                alternatives = [configuration["profiles"].pop(candidate) for candidate in keys]
+                configuration["profiles"][key] = combine_profiles(
+                    source["label"], alternatives, gres=source["gres"]
+                )
         target_revision = digest(configuration)
         previous = current_revision(root)
         own_activation = root / "setup-active.json"

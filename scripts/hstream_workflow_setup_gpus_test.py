@@ -8,6 +8,8 @@ import hstream_workflow_setup_test as fixtures
 from hstream_workflow import setup_execution as execution
 from hstream_workflow import setup_runtime as runtime
 from hstream_workflow.schema import WorkflowError
+from hstream_workflow.schema import digest, validate_profile
+from hstream_workflow.profiles import choose_profile, combine_profiles
 from hstream_workflow.setup_gpus import needs_inventory, resolve_profiles
 
 
@@ -181,6 +183,28 @@ class SetupGpuChoicesTest(unittest.TestCase):
         self.assertEqual(
             sum("updated the saved GPU choice" in message for message in messages), 4
         )
+        pool = combine_profiles("RTX computers", profiles)
+        self.assertEqual(pool["resources"]["nodes"], ["meshy", "mini", "monster", "ripper"])
+        self.assertEqual(len(pool["alternatives"]), 4)
+        reservations, history, selected = [], [], []
+        for _ in range(4):
+            concrete = choose_profile(pool, reservations, history)
+            selected.extend(concrete["resources"]["nodes"])
+            reservations.append({"profile_digest": digest(concrete)})
+        self.assertEqual(set(selected), {"meshy", "mini", "monster", "ripper"})
+        # Completed work rotates too, even when only one stage can run at once.
+        for _ in range(4):
+            concrete = choose_profile(pool, [], history)
+            history.append(digest(concrete))
+        self.assertEqual(len(set(history)), 4)
+        altered = copy.deepcopy(pool)
+        altered["alternatives"][0]["limits"]["concurrency"] += 1
+        with self.assertRaises(WorkflowError):
+            validate_profile(altered)
+        altered = copy.deepcopy(pool)
+        altered["resources"]["nodes"].append("unqualified")
+        with self.assertRaises(WorkflowError):
+            validate_profile(altered)
 
     def test_invalid_gpu_choice_fails_before_any_runtime_copy(self):
         fixture = fixtures.SetupTest()

@@ -15,6 +15,48 @@ DEFAULT_FIELDS = {
 }
 
 
+def combine_profiles(label, alternatives, *, gres=None):
+    """Publish one choice while retaining each qualified Slurm/runtime binding."""
+    import copy
+
+    profile = copy.deepcopy(alternatives[0])
+    profile["label"] = label
+    if gres is not None:
+        profile["resources"]["gres"] = gres
+    profile["resources"]["nodes"] = sorted(
+        node for item in alternatives for node in item["resources"]["nodes"]
+    )
+    profile["qualified_nodes"] = {
+        node: copy.deepcopy(evidence)
+        for item in alternatives for node, evidence in item["qualified_nodes"].items()
+    }
+    profile["capabilities"] = [
+        kind for kind in profile["capabilities"]
+        if all(kind in item["capabilities"] for item in alternatives)
+    ]
+    profile["alternatives"] = copy.deepcopy(alternatives)
+    return validate_profile(profile)
+
+
+def concrete_profiles(profile):
+    return profile.get("alternatives", [profile])
+
+
+def choose_profile(profile, reservations, history):
+    """Balance outstanding stages per computer, then rotate completed work."""
+    from .schema import digest
+
+    def load(item):
+        identity = digest(item)
+        computers = len(item["resources"]["nodes"])
+        return (
+            sum(row["profile_digest"] == identity for row in reservations) / computers,
+            history.count(identity) / computers,
+        )
+
+    return min(concrete_profiles(profile), key=load)
+
+
 def controller_files():
     package = Path(__file__).resolve().parent
     return [package.parent / "hstream-workflow", *sorted(package.glob("*.py"))]
@@ -100,6 +142,10 @@ def validate_game(config, game):
 
 def preflight_runtime(profile, verified=None):
     validate_profile(profile)
+    if "alternatives" in profile:
+        for alternative in profile["alternatives"]:
+            preflight_runtime(alternative, verified)
+        return
     if profile["runtime"].get("installation") == "deployed":
         require(
             os.access(profile["task_command"][0], os.X_OK),
