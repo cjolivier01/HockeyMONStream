@@ -193,7 +193,8 @@ class Camera final : public gst::Component {
   explicit Camera(std::unique_ptr<tracking::ProgramCamera> stage) : stage_(std::move(stage)) {}
   absl::StatusOr<GstBuffer*> Process(GstBuffer* input) override {
     auto& frame = Get(input, Phase::kTracked);
-    frame.observation.crop = Take(stage_->Process(frame.observation.tracks));
+    frame.observation.crop = Take(stage_->Process(
+        frame.observation.tracks, double(frame.panorama->source_info().fps_n) / frame.panorama->source_info().fps_d));
     const auto image = frame.panorama->image();
     frame.crop = frame.observation.crop.value_or(hm::BBox(0, 0, image.width, image.height));
     frame.phase = Phase::kCamera;
@@ -372,7 +373,7 @@ absl::StatusOr<std::unique_ptr<AmdProgramGraph>> AmdProgramGraph::Create(
     auto stitcher = Take(AmdStitcher::Create(config, maximum_frames));
     auto mask = Take(tracking::ProgramRinkFilter::Create(
         stitcher->rink_mask(), config.tracker.maximum_tracks, config.raise_center_ratio, config.lower_bottom_ratio));
-    auto camera = Take(tracking::ProgramCamera::Create(mask->arena(), config.camera));
+    auto camera = Take(tracking::ProgramCamera::Create(mask->arena(), config.camera, mask->rink()));
     auto tracker = Take(tracking::NativeTracker::Create(config.tracker));
     auto detector = Take(AmdDetector::Create(config.detector));
     auto renderer = Take(AmdProgramRenderer::Create(config.detector.device));

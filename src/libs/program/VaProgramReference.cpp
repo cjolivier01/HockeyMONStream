@@ -230,11 +230,15 @@ GstPadProbeReturn VaProgramReference::Camera(GstPad*, GstPadProbeInfo* info, gpo
   if (!ids.empty())
     ++self.active_;
   if (!self.reference_) {
-    auto reference = tracking::ProgramCamera::Create(policy->arena_box(), self.camera_settings_);
+    const auto field = rink->field_box();
+    auto reference = tracking::ProgramCamera::Create(
+        policy->arena_box(),
+        self.camera_settings_,
+        hm::BBox(field.x, field.y, field.x + field.width, field.y + field.height));
     g_assert_true(reference.ok());
     self.reference_ = std::move(*reference);
   }
-  const auto comparison = self.reference_->Process(observations);
+  const auto comparison = self.reference_->Process(observations, double(kFpsN) / kFpsD);
   g_assert_true(comparison.ok());
   g_assert_true(bool(*comparison) == bool(camera));
   if (camera) {

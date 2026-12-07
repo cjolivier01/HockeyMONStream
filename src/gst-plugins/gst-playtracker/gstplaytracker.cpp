@@ -368,7 +368,11 @@ static gboolean gst_playtracker_stop(GstBaseTransform* btrans) {
 static gboolean gst_playtracker_set_caps(GstBaseTransform* btrans, GstCaps* incaps, GstCaps* outcaps) {
   GstDsPlayTracker* playtracker = GST_DSPLAYTRACKER(btrans);
   /* Save the input video information, since this will be required later. */
-  gst_video_info_from_caps(&playtracker->video_info, incaps);
+  if (!gst_video_info_from_caps(&playtracker->video_info, incaps) || playtracker->video_info.fps_n <= 0 ||
+      playtracker->video_info.fps_d <= 0)
+    return FALSE;
+  playtracker->playtrackerlib_ctx->initParams.fps =
+      double(playtracker->video_info.fps_n) / playtracker->video_info.fps_d;
 
   CHECK_CUDA_STATUS(cudaSetDevice(playtracker->gpu_id), "Unable to set cuda device");
 

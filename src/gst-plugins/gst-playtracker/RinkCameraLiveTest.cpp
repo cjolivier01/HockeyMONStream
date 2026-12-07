@@ -1,3 +1,4 @@
+#include "hstream/src/gst-plugins/gst-fieldmask/fieldmask_payload.h"
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerCtx.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 
@@ -27,6 +28,9 @@ Output run(
   metadata->source_id = 0;
   metadata->frame_num = tick;
   metadata->buf_pts = timestamp ? uint64_t(tick) * 16666667 : GST_CLOCK_TIME_NONE;
+  static const cv::Mat mask(3000, 7000, CV_8UC1, cv::Scalar(255));
+  hm::fieldmask::FieldMaskPayload::create_and_add<hm::fieldmask::FieldMaskPayload>(
+      metadata, cv::Point2f(3500, 1500), cv::Rect2i(0, 0, 7000, 3000), mask, "test-mask");
   if (!hm::stitching::add_stitched_output_generation_meta(metadata, generation))
     throw std::runtime_error("generation metadata");
   for (int i = 0; players && i < 5; ++i) {
@@ -67,6 +71,9 @@ int main() {
   close(fd);
   std::ofstream(path) << R"(play-tracker:
   camera-name: GoPro
+  motion-reference-width: 7000
+  motion-reference-height: 3000
+  motion-reference-fps: 60
   no-wide-start: 0
   ignore-referees: false
   ignore-goalies: false
@@ -95,6 +102,7 @@ int main() {
       map->hugin_generation + "post-stitch-rotate-degrees:0\noutput-size:7000x3000\n";
   DsPlayTrackerInitParams parameters;
   parameters.play_tracker_config_file = path;
+  parameters.fps = 60;
   auto native = std::unique_ptr<DsPlayTrackerCtx, decltype(&DsPlayTrackerCtxDeinit)>(
       DsPlayTrackerCtxInit(&parameters), DsPlayTrackerCtxDeinit);
   parameters.rink_camera = {map, {true, false, false}};

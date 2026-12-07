@@ -773,7 +773,9 @@ def generate(root, *, native_revision=None, include_revision=True):
         ("flip_vertical", "Flip vertically", "scoreboardFlipVertical"),
     ):
         add("rink.scoreboard." + key, "Program scoreboard", label=label)
-        fields[-1].update(qt_control_id=identifier, qt_stage="program", qt_tab="Runtime")
+        fields[-1].update(
+            qt_control_id=identifier, qt_stage="program", qt_tab="Runtime"
+        )
 
     for key, choices in {
         "control_point_matcher": [
@@ -917,6 +919,7 @@ def generate(root, *, native_revision=None, include_revision=True):
                 "rink.camera.follower_box_scale_height",
                 "rink.camera.fixed_edge_rotation_angle",
                 "rink.camera.motion_overrides",
+                "rink.camera.motion_reference",
             }:
                 continue
             if isinstance(val, dict):

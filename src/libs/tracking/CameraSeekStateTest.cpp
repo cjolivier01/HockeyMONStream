@@ -98,6 +98,12 @@ int main() {
     auto wrong_arena = current;
     wrong_arena.living_boxes[1].config.arena_box->right += 1;
     Check(!hm::tracking::PrepareCameraSeekState(*captured, wrong_arena).ok(), "reject different camera geometry");
+    auto wrong_units = current;
+    wrong_units.living_boxes[1].config.resizing_y_scale = 2;
+    Check(!hm::tracking::PrepareCameraSeekState(*captured, wrong_units).ok(), "reject different camera units");
+    auto wrong_rink = current;
+    wrong_rink.living_boxes[1].config.motion_arena = hm::BBox(50, 50, 1900, 900);
+    Check(!hm::tracking::PrepareCameraSeekState(*captured, wrong_rink).ok(), "reject different rink extents");
     Check(!hm::tracking::PrepareCameraSeekState("broken", current).ok(), "reject malformed state");
     Check(
         !hm::tracking::PrepareCameraSeekState(std::string(hm::tracking::kMaximumCameraSeekStateBytes + 1, 'x'), current)

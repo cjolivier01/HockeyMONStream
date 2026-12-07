@@ -85,6 +85,13 @@ absl::StatusOr<YAML::Node> ResolveProgramCameraConfig(
   HM_RETURN_IF_ERROR(copy_global("ignore-referees", "rink.tracking.cam_ignore_referees", ScalarType::kBool));
   HM_RETURN_IF_ERROR(copy_global("ignore-goalies", "rink.tracking.cam_ignore_goalies", ScalarType::kBool));
   HM_RETURN_IF_ERROR(copy_global("camera-name", "camera.name", ScalarType::kString));
+  for (const auto* axis : {"width", "height", "fps"}) {
+    const std::string key = std::string("motion-reference-") + axis;
+    const std::string source = std::string("rink.camera.motion_reference.") + axis;
+    HM_RETURN_IF_ERROR(copy_global(key.c_str(), source.c_str(), ScalarType::kDouble));
+    if (play_tracker[key].as<double>() <= 0)
+      return absl::InvalidArgumentError(source + " must be positive");
+  }
   HM_RETURN_IF_ERROR(copy_global("no-wide-start", "play_tracker.no_wide_start", ScalarType::kBool));
   HM_RETURN_IF_ERROR(copy_global("ignore-largest-bbox", "rink.tracking.cam_ignore_largest", ScalarType::kBool));
   HM_RETURN_IF_ERROR(
