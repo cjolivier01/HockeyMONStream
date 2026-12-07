@@ -868,9 +868,9 @@ database, and the application owes it:
 - configuration snapshots (`PipelineApp.cpp:1847`);
 - finalisation, with the end-of-stream and failure outcome events
   (`deepstream_app.cpp:242-259`, `:540`);
-- refusing seek while capturing (`PipelineApp.cpp:7367`); the default AMD CLI,
-  which captures nothing, refuses seek only while encoding, and the opt-in
-  streaming runner while encoding or capturing;
+- refusing seek while capturing (`PipelineApp.cpp:7390`); on AMD an archive
+  keeps both runners from seeking, and the capture, which only the opt-in
+  streaming runner has, keeps that one from it too;
 - admission of the database for publication, which the default AMD CLI passes
   as false today and the opt-in streaming runner as true.
 

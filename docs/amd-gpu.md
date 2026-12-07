@@ -2631,11 +2631,16 @@ outside the run is moved to the nearer end of it.
 A seek that moves the run ends the parser's turn, in both AMD runners: the
 run looks at where the seek put it before the next queued command is taken. A
 pause queued behind a seek to the recording's end is so not taken, and the
-run ends. A seek the run refuses moves nothing and leaves the parser its
-turn: a Stop queued behind it before the first pair is taken with it, and the
-run still writes no archive. The streaming runner also looks for the
-recording's end before each look for a command, so a pause queued behind a
-seek to the last pair is not taken either: the run plays that pair and ends.
+run ends. A seek the run refuses moves nothing and does not end the parser's
+turn. A Stop queued behind it before the first pair is so taken in the same
+turn, and the run writes no archive, where the turn's input budget holds both
+commands: `runtime.amd.maximum_runtime_command_bytes`, 8192 as shipped. Once
+its last pair has reached the recording's end, the streaming runner also
+looks for that end before its next look for a command, so a pause queued
+behind a seek that lands on the last pair is not taken either: the run plays
+that pair and ends. Before that the runner looks for its commands before it
+reads the next pair, so a Stop that this look takes does not wait for that
+pair.
 
 At a seek the runner does what the contracts ask of a graph owner, in this
 order. It waits until the outputs have taken every pair the source was given,
