@@ -263,11 +263,12 @@ A proposal with a visual per setting, and animations rendered from the replayed 
 
 ### Implemented (2026-12-07)
 
-The overlay redesign and live breakaway controls are open for review. Nothing is merged.
+The overlay redesign and live breakaway controls merged into hstream master on 2026-12-07, and so did the unit scaling of PR 569. Whether the two companion PRs below have merged is for `gh pr view`.
 
-- hstream: https://github.com/cjolivier01/HockeyMONStream/pull/575 (branch `play-overlay-controls`, worktree `/home/colivier/src/hstream-play-overlay`)
-- Companion PR: https://github.com/cjolivier01/HockeyMON/pull/260 (engine API; branch `play-overlay-controls`, worktree `/home/colivier/src/hm-play-overlay`)
-- Companion PR: https://github.com/cjolivier01/HockeyMONWeb/pull/200 (browser contract; branch `play-controls`, worktree `/home/colivier/src/HockeyMOMWeb-play-controls`; it carries the two commits of https://github.com/cjolivier01/HockeyMONWeb/pull/198)
+- hstream: https://github.com/cjolivier01/HockeyMONStream/pull/575 (merged)
+- Companion PR: https://github.com/cjolivier01/HockeyMON/pull/260 (engine API; branch `play-overlay-controls`, worktree `/home/colivier/src/hm-play-overlay`). hstream master pins a commit of this branch by hash: `04ec3893`, which has HockeyMON master with the scaling merged into it, and `6db5d844` once the follow-up below merges. The branch has to stay until the PR is merged.
+- Companion PR: https://github.com/cjolivier01/HockeyMONWeb/pull/200 (browser contract; branch `play-controls`, worktree `/home/colivier/src/HockeyMOMWeb-play-controls`)
+- Follow-up in hstream: branch `play-overlay-followup`, worktree `/home/colivier/src/hstream-play-overlay`; see "After the two merges" below.
 
 What they do:
 
@@ -296,6 +297,20 @@ Found on the way and left alone:
 - The review tool ran out of quota during round 1 on 2026-12-07 (it resets 2026-12-10); later rounds used other reviewers.
 
 Not done, and worth considering next: switches for the overlay's parts, a hold track in the Camera Experiments timeline, live controls for the pan zones, the zoom band and the box scale, and live breakaway settings for the HockeyMON runner.
+
+### After the two merges (2026-12-07)
+
+PR 575 and PR 569 were written side by side and met on master. Four things followed.
+
+- master stopped building. PR 575 had pinned the camera engine to its own branch, cut before the scaling, and the merge of PR 569 kept that pin. Commit `81e3934d3` pins the engine branch with HockeyMON master merged into it.
+- The five live breakaway controls did not use the scaled units. Startup converts the skater speed, the catch-up gain and the nonstop frames for the rink width and the frame rate; a slider moved during playback, or a Camera Experiments trial, applied the number as typed. On the 59.94 fps games studied here that is twice the gain startup uses and half the nonstop frames. The skater speed came out about right there only because its two factors cancel: the rink is about twice the reference width and the frame rate about twice the reference rate. The follow-up converts a live change as startup does, and a test holds startup, live changes, sparse updates and a restored checkpoint to the same values on a rink and frame rate that differ from the reference.
+- The overlay under scaled motion. The pan freeze test now divides a vertical offset by the rink's height factor over its width factor, so the two pan zones are ellipses on almost every game; master drew them as outlines with no fill. The follow-up fills the zone that matters, draws the ellipses with half the lines, puts the edge-speed marker across the rink mask's bounds, and counts the marks that last or reach a number of frames in the cadence of the settings, so they last as long and reach as far at any frame rate.
+
+- The live desktop check failed on master. It moves the overshoot speed ratio slider to 1.25, and the scaling's conversion of that ratio refused anything above one, so the whole live update was refused; a configured ratio above one would also have stopped a scaled tracker from starting. The slider goes to two. The engine now converts any nonnegative ratio (`6db5d844` on the engine branch), and the follow-up pins it.
+
+An ellipse costs more to draw than a circle, and Camera Experiments keeps every frame's marks: on the replayed 300 s passage the play marks take about 7.1 KB a frame with elliptical zones against 4.4 KB with circles (7.8 KB on master before the follow-up). Its 128 MiB bound on a drawing set is therefore reached sooner on recordings made with scaled motion.
+
+The follow-up also has the fixes a second review of PR 575 asked for after it had merged: the legacy drawing surface failed a frame on a mark thinner than one output pixel; Camera Experiments lost the drawing's history at every recorded checkpoint and did not draw a replaced crop; a brake that follows a catch-up window was drawn from the wrong place; a skater that counts toward a breakaway could have no arrow.
 
 ## Settings to try
 
