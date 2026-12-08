@@ -2300,7 +2300,9 @@ breakaway detection fields of the tracker's runtime tuning are in the shared
 play tracker and build for ROCm; their tests pass on `rocky`. No AMD
 application shows the Play layer, and neither sends tracker runtime tuning, so
 on AMD the breakaway settings are read at startup like the other tracker
-settings. Both remain in the gaps listed below.
+settings. Both are in the table under "Application work still required"
+above: the Play diagnostics in its crop and preview row, and the live controls
+in its desktop row.
 
 Signed end-relative calibration references are accepted when validating saved Program calibration identities. Fresh automatic calibration, including circular frame extraction, retains the existing AMD calibration limitation; this does not add a new AMD calibration graph.
 The shared CPU extraction, signed-reference planning, Defaults and experiment-store regressions pass on `ripper`.

@@ -89,7 +89,7 @@ struct Camera {
 
   void step(std::vector<size_t> ids, std::vector<BBox> boxes) {
     results = tracker.forward(ids, boxes);
-    history.Update(tracker, applied.living_boxes.size());
+    history.Update(tracker, applied);
   }
 
   void settle(const BBox& region, int frames = 400) {
@@ -577,6 +577,11 @@ void pan_zones_are_the_engine_distances() {
   expect(
       !target.empty() && near(target[0].center.x, trace.pan_target.x) && near(target[0].center.y, trace.pan_target.y),
       "the target is the point the freeze test measured");
+  const auto leash = of(drawing.lines, Part::kPanLeash);
+  expect(
+      leash.size() == 1 && near(leash[0].from.x, center.x) && near(leash[0].from.y, center.y) &&
+          near(leash[0].to.x, trace.pan_target.x) && near(leash[0].to.y, trace.pan_target.y),
+      "the leash runs from the frame centre to the target");
 
   // A target that has moved, but not out of the release zone: the engine builds up a speed it does
   // not apply while it holds, and no arrow is drawn for it.
@@ -591,6 +596,22 @@ void pan_zones_are_the_engine_distances() {
         std::abs(state.current_speed_x) * (frames - 1) > camera.frame().width() * 0.006F * 4,
         "the held pan carries a speed long enough to draw");
     expect(of(camera.draw().lines, Part::kPanSpeed).empty(), "a speed the held pan does not apply has no arrow");
+    // Here the target is away from the centre, so the leash and the target ring have somewhere to be.
+    const auto moved_target = follower->get_trace().pan_target;
+    const Point held_center = camera.frame().center();
+    expect(hm::norm(moved_target - held_center) > 10.0F, "the target has left the frame centre");
+    const auto held = camera.draw();
+    const auto held_leash = of(held.lines, Part::kPanLeash);
+    expect(
+        held_leash.size() == 1 && near(held_leash[0].from.x, held_center.x) &&
+            near(held_leash[0].from.y, held_center.y) && near(held_leash[0].to.x, moved_target.x) &&
+            near(held_leash[0].to.y, moved_target.y),
+        "the leash runs from the frame centre to a target that is elsewhere");
+    const auto held_target = of(held.circles, Part::kPanTarget);
+    expect(
+        !held_target.empty() && near(held_target[0].center.x, moved_target.x) &&
+            near(held_target[0].center.y, moved_target.y),
+        "the target ring is on that target");
   }
 
   // The play moves away: the pan releases, and the freeze zone becomes the live one.
@@ -619,7 +640,7 @@ void pan_zone_shape_follows_the_measure() {
     return std::sqrt(offset.dx * offset.dx + 4.0F * offset.dy * offset.dy);
   };
   const auto ellipse = overlay::PanZoneShape(tall, center, 300.0F);
-  expect(ellipse.radius == 0.0F && ellipse.outline.size() == 32, "any other measure is a sampled outline");
+  expect(ellipse.radius == 0.0F && ellipse.outline.size() == 16, "any other measure is a sampled outline");
   float widest = 0, tallest = 0;
   for (const auto& point : ellipse.outline) {
     expect(near(tall(point - center), 300.0F, 0.05F), "every outline point is at the zone's distance");
@@ -627,12 +648,254 @@ void pan_zone_shape_follows_the_measure() {
     tallest = std::max(tallest, std::abs(point.y - center.y));
   }
   expect(near(widest, 300.0F, 0.05F) && near(tallest, 150.0F, 0.05F), "the outline has the measure's shape");
+  // The corners are spaced so that every side is as close to the curve: its middle is at the
+  // distance a regular 16-sided outline of a circle has there, cos(pi / 16) of the size.
+  for (size_t i = 0; i < ellipse.outline.size(); ++i) {
+    const Point& a = ellipse.outline[i];
+    const Point& b = ellipse.outline[(i + 1) % ellipse.outline.size()];
+    const Point middle{(a.x + b.x) / 2, (a.y + b.y) / 2};
+    expect(near(tall(middle - center) / 300.0F, 0.98079F, 1e-3F), "every side is equally close to the zone");
+  }
+
+  // A measure that is no ellipse: the sum of the horizontal offset and twice the vertical one. The
+  // corners are still on the zone, because each is placed by the measure itself.
+  const auto diamond = [](const hm::PointDiff& offset) { return std::abs(offset.dx) + 2.0F * std::abs(offset.dy); };
+  const auto corners = overlay::PanZoneShape(diamond, center, 300.0F);
+  expect(corners.radius == 0.0F && corners.outline.size() == 16, "a measure of another shape is an outline too");
+  float diamond_width = 0, diamond_height = 0;
+  for (const auto& point : corners.outline) {
+    expect(near(diamond(point - center), 300.0F, 0.05F), "every corner is at the zone's distance for that measure");
+    diamond_width = std::max(diamond_width, std::abs(point.x - center.x));
+    diamond_height = std::max(diamond_height, std::abs(point.y - center.y));
+  }
+  expect(near(diamond_width, 300.0F, 0.05F) && near(diamond_height, 150.0F, 0.05F), "and the outline has its extent");
 
   const auto none = overlay::PanZoneShape(doubled, center, 0.0F);
   expect(none.radius == 0.0F && none.outline.empty(), "no size, no zone");
   const auto flat = [](const hm::PointDiff& offset) { return std::abs(offset.dx); };
   const auto open = overlay::PanZoneShape(flat, center, 300.0F);
   expect(open.radius == 0.0F && open.outline.empty(), "a measure that is zero in some direction has no zone to draw");
+}
+
+// Camera motion scaled to a rink whose height and width differ from the reference rink's by
+// different factors counts vertical distance by another factor than horizontal in the freeze test.
+// Here a vertical offset counts double. The zones are ellipses half as tall as they are wide, and
+// the lit one is filled.
+void scaled_motion_draws_the_zones_the_freeze_test_uses() {
+  PlayTrackerConfig config = make_config();
+  for (auto& box : config.living_boxes)
+    box.translation_y_scale = 0.5F;
+  Camera camera(config);
+  const BBox play = centered(4000, 1500, 1200, 300);
+  camera.settle(play);
+  const auto follower = camera.tracker.get_live_box(1);
+  const auto sizes = follower->get_sticky_translation_sizes();
+  const float freeze_size = std::get<0>(sizes), release_size = std::get<1>(sizes);
+  const Point center = camera.frame().center();
+  auto drawing = camera.draw();
+  expect(
+      of(drawing.circles, Part::kPanFreezeZone).empty() && of(drawing.circles, Part::kPanReleaseZone).empty(),
+      "a measure that is not round has no circles");
+  const auto outline_is = [&](const std::vector<overlay::Line>& lines, float size, const std::string& name) {
+    expect(lines.size() == 16, name + " is a closed outline");
+    float widest = 0, tallest = 0;
+    for (size_t i = 0; i < lines.size(); ++i) {
+      const Point& point = lines[i].from;
+      expect(
+          near(follower->get_sticky_translation_distance(point - center), size, size * 1e-3F),
+          name + " runs through offsets the freeze test puts at its size");
+      const Point& next = lines[(i + 1) % lines.size()].from;
+      expect(near(lines[i].to.x, next.x) && near(lines[i].to.y, next.y), name + " is closed");
+      widest = std::max(widest, std::abs(point.x - center.x));
+      tallest = std::max(tallest, std::abs(point.y - center.y));
+    }
+    expect(
+        near(widest, size, size * 1e-3F) && near(tallest, size / 2, size * 1e-3F),
+        name + " is as wide as its size and half as tall");
+  };
+  const auto release = of(drawing.lines, Part::kPanReleaseZone), freeze = of(drawing.lines, Part::kPanFreezeZone);
+  outline_is(release, release_size, "the release zone");
+  outline_is(freeze, freeze_size, "the freeze zone");
+
+  expect(follower->get_translation_state().translation_is_frozen, "a settled camera holds");
+  const auto bands = of(drawing.rects, Part::kPanReleaseZone);
+  expect(
+      bands.size() == 8 && of(drawing.rects, Part::kPanFreezeZone).empty() && release[0].width > freeze[0].width,
+      "holding fills the release zone and draws it heavier");
+  expect(
+      near(bands.front().box.top, center.y - release_size / 2, 0.05F) &&
+          near(bands.back().box.bottom, center.y + release_size / 2, 0.05F),
+      "the fill runs from the top of the zone to its bottom");
+  float widest_band = 0;
+  for (size_t i = 0; i < bands.size(); ++i) {
+    const BBox& band = bands[i].box;
+    expect(bands[i].fill.a > 0 && bands[i].border == 0.0F, "a band is a fill without a border");
+    if (i + 1 < bands.size())
+      expect(near(band.bottom, bands[i + 1].box.top, 0.01F), "bands touch and do not overlap");
+    // Each band ends where the outline is at the band's middle. The outline is a polygon, so its
+    // chords lie a little inside the true ellipse.
+    const float middle = (band.top + band.bottom) / 2;
+    for (const float x : {band.left, band.right}) {
+      const float distance = follower->get_sticky_translation_distance(Point{x, middle} - center);
+      expect(
+          distance <= release_size * 1.001F && distance >= release_size * 0.979F,
+          "a band ends on the outline: " + std::to_string(distance / release_size) + " at band " + std::to_string(i));
+    }
+    widest_band = std::max(widest_band, band.width());
+  }
+  expect(widest_band > 2 * release_size * 0.97F, "the fill is as wide as the zone at its middle");
+
+  // A target straight above the centre, 0.7 release sizes away: inside a circle of the release
+  // size, and outside the zone. The pan must release, as the drawing says.
+  const auto target_of = [&] { return follower->get_trace().pan_target; };
+  for (int i = 0; i < 80; ++i)
+    camera.step(centered(4000, 1500 - release_size * 0.4F, 1200, 300));
+  expect(
+      follower->get_translation_state().translation_is_frozen &&
+          std::abs(target_of().y - camera.frame().center().y) < release_size / 2,
+      "a target inside the zone, above the centre, is held");
+  bool released = false;
+  for (int i = 0; i < 80 && !released; ++i) {
+    camera.step(centered(4000, 1500 - release_size * 0.7F, 1200, 300));
+    released = !follower->get_translation_state().translation_is_frozen;
+  }
+  expect(released, "a target above the zone releases the pan, though a circle of the release size would hold it");
+  drawing = camera.draw();
+  expect(
+      of(drawing.rects, Part::kPanFreezeZone).size() == 8 && of(drawing.rects, Part::kPanReleaseZone).empty(),
+      "moving fills the freeze zone");
+}
+
+void skate(Camera& camera, size_t frame, size_t moving, float speed);
+
+// The marks that count frames are written for the cadence of the camera's tuning. A tracker that
+// processes two frames for each of those keeps a hard-stop mark for twice as many frames, and draws
+// a speed with twice the frames of travel.
+void frame_counts_follow_the_cadence() {
+  // The frames a hard stop stays marked, and the length of its bar.
+  const auto stop = [](float cadence) {
+    PlayTrackerConfig config = make_config();
+    for (auto& box : config.living_boxes)
+      box.motion_frame_scale = cadence;
+    Camera camera(config);
+    camera.settle(centered(3000, 1500, 1200, 300));
+    int first = -1, last = -1;
+    float length = 0;
+    for (int frame = 0; frame < 300 && last < 0; ++frame) {
+      camera.step(centered(4200, 1500, 1200, 300));
+      const auto bars = of(camera.draw().lines, Part::kHardStop);
+      if (!bars.empty() && first < 0) {
+        first = frame;
+        length = std::abs(bars[0].to.y - bars[0].from.y);
+        const float lost = hm::norm(camera.history.boxes()[1].stops.at(0).lost);
+        expect(
+            lost * 10 > camera.frame().width() * 0.006F * 8, "the stop lost enough speed for a bar past the shortest");
+      }
+      if (bars.empty() && first >= 0)
+        last = frame;
+    }
+    expect(first > 0 && last > first, "the stop is marked and the mark ends");
+    return std::pair<int, float>{last - first, length};
+  };
+  const auto plain = stop(1.0F), doubled = stop(2.0F);
+  expect(plain.first == overlay::kHardStopFrames, "an unscaled tracker keeps the mark for its frames");
+  expect(doubled.first == 2 * overlay::kHardStopFrames, "twice the cadence keeps it for twice the frames");
+  expect(
+      plain.second > 0 && near(doubled.second, 2 * plain.second, 0.05F),
+      "the same speed lost per frame is a bar twice as long at twice the cadence");
+
+  // Skaters too slow to count, moving visibly: a line of ten frames of travel, in the tuning's
+  // cadence.
+  const auto skater_reach = [](float cadence) {
+    PlayTrackerConfig config = make_config();
+    config.min_tracked_players = 4;
+    config.play_detector.min_considered_group_velocity = 50.0F;
+    for (auto& box : config.living_boxes)
+      box.motion_frame_scale = cadence;
+    Camera camera(config);
+    for (size_t frame = 0; frame < 30; ++frame)
+      skate(camera, frame, 4, 4.0F);
+    const auto lines = of(camera.draw().lines, Part::kSkaterMotion);
+    expect(lines.size() == 4, "each moving skater that does not count has one line");
+    return lines[0].to.x - lines[0].from.x;
+  };
+  expect(near(skater_reach(1.0F), 40.0F, 0.05F), "ten frames of travel");
+  expect(near(skater_reach(2.0F), 80.0F, 0.05F), "twenty frames of travel at twice the cadence");
+
+  // A pan with no time-to-destination limit, at its speed limit.
+  const auto pan_reach = [](float cadence) {
+    PlayTrackerConfig config = make_config();
+    for (auto& box : config.living_boxes) {
+      box.motion_frame_scale = cadence;
+      box.time_to_dest_speed_limit_frames = 0;
+      box.max_speed_x = 8;
+      box.sticky_sizing = false;
+      box.resizing_enabled = false;
+    }
+    Camera camera(config);
+    camera.settle(centered(3000, 1500, 1200, 300), 100);
+    for (int i = 0; i < 40; ++i)
+      camera.step(centered(5500, 1500, 1200, 300));
+    const float speed = camera.tracker.get_live_box(1)->get_translation_state().current_speed_x;
+    expect(near(speed, 8.0F, 0.01F), "the pan is at its speed limit");
+    const Point center = camera.frame().center();
+    for (const auto& line : of(camera.draw().lines, Part::kPanSpeed))
+      if (near(line.from.x, center.x) && near(line.from.y, center.y))
+        return line.to.x - line.from.x;
+    return 0.0F;
+  };
+  expect(near(pan_reach(1.0F), 80.0F, 0.05F), "ten frames of travel when the limit is off");
+  expect(near(pan_reach(2.0F), 160.0F, 0.05F), "twenty at twice the cadence");
+
+  // A size changing with no time-to-destination limit: the arrow from the tripped threshold.
+  const auto zoom_reach = [](float cadence) {
+    PlayTrackerConfig config = make_config();
+    for (auto& box : config.living_boxes) {
+      box.motion_frame_scale = cadence;
+      box.resizing_time_to_dest_speed_limit_frames = 0;
+    }
+    Camera camera(config);
+    camera.settle(centered(4000, 1500, 1200, 300));
+    const auto follower = camera.tracker.get_live_box(1);
+    const float rest = camera.frame().width();
+    for (int i = 0; i < 60; ++i) {
+      camera.step(centered(4000, 1500, 2600, 300));
+      const BBox frame = camera.frame();
+      const float outer = frame.right + follower->get_grow_shrink_wh(frame).grow_width / 2;
+      const auto shafts = shafts_from(camera.draw(), outer);
+      if (shafts.empty())
+        continue;
+      expect(frame.width() > rest, "the frame is growing");
+      return (shafts[0].to.x - outer) / (follower->get_resizing_state().current_speed_w / 2);
+    }
+    return 0.0F;
+  };
+  expect(near(zoom_reach(1.0F), 10.0F, 0.01F), "ten frames of the edge's speed when the limit is off");
+  expect(near(zoom_reach(2.0F), 20.0F, 0.01F), "twenty at twice the cadence");
+
+  // A speed lost within one frame that is under the hard-stop floor at the tuning's cadence, and
+  // over it when each frame is half as long.
+  const auto slow_stop = [](float cadence) {
+    PlayTrackerConfig config = make_config();
+    for (auto& box : config.living_boxes)
+      box.motion_frame_scale = cadence;
+    config.living_boxes[0].max_speed_x = 0.7F;
+    config.living_boxes[0].max_accel_x = 0.05F;
+    Camera camera(config);
+    camera.settle(centered(3000, 1500, 1200, 300));
+    for (int i = 0; i < 40; ++i)
+      camera.step(centered(5000, 1500, 1200, 300));
+    const auto fast = camera.tracker.get_live_box(0);
+    const float width = fast->bounding_box().width();
+    const float lost = 0.7F - 0.05F;
+    expect(near(fast->get_translation_state().current_speed_x, 0.7F, 0.01F), "the play region is at its speed limit");
+    expect(lost < width / 1500 && lost > width / 3000, "the loss is between the two floors");
+    fast->scale_speed(0.0F, std::nullopt);
+    camera.step(centered(5000, 1500, 1200, 300));
+    return camera.history.boxes()[0].stops.size();
+  };
+  expect(slow_stop(1.0F) == 0, "a slow stop is not a hard stop");
+  expect(slow_stop(2.0F) == 1, "the same loss per frame is one at twice the cadence");
 }
 
 void pan_arrow_reaches_the_target_when_time_to_destination_limits_it() {
@@ -743,10 +1006,121 @@ void brake_ramp_is_one_tick_per_promised_frame() {
     expect(height < previous, "ticks shrink with the promised speed");
     previous = height;
   }
-  expect(of(camera.draw().lines, Part::kBrakeSpeed).size() == 2, "the actual speed is drawn on the box");
+  const auto actual = of(camera.draw().lines, Part::kBrakeSpeed);
+  expect(actual.size() == 2, "the actual speed is drawn on the box");
+  // On the ticks' scale: the entry speed is the full height, which is 6% of the frame's.
+  const float moved = camera.history.boxes()[0].velocity.dx;
+  expect(moved > 0 && moved < speed, "the box slowed on the brake's first step");
+  expect(
+      near(
+          std::abs(actual.back().to.y - actual.back().from.y),
+          2 * camera.frame().height() * 0.06F * moved / speed,
+          0.05F),
+      "the bar is as tall as the box's speed on this step");
   for (int i = 0; i < 8; ++i)
     camera.step(centered(5000, 1500, 1200, 300));
   expect(of(camera.draw().lines, Part::kBrakePlan).empty(), "a finished brake is not drawn");
+}
+
+// The x positions a drawn brake promises: its ticks in order, then its resting line.
+std::vector<float> promised_positions(const overlay::Drawing& drawing) {
+  std::vector<float> positions;
+  for (const auto& line : of(drawing.lines, Part::kBrakePlan))
+    if (positions.empty() || !near(positions.back(), line.from.x, 1e-4F))
+      positions.push_back(line.from.x);
+  return positions;
+}
+
+// A brake that the acceleration limit does not hold back does what it promised, so the box is on each
+// tick in turn. That holds from wherever the brake began: before the box moved on its first step, as a
+// brake asked for between steps does, or after it, as the brake that follows a catch-up window does.
+void a_brake_is_followed_from_where_it_began() {
+  PlayTrackerConfig config = make_config();
+  for (auto& box : config.living_boxes)
+    box.max_accel_x = 1000;
+  config.living_boxes[0].post_nonstop_stop_delay_count = 6;
+  const BBox far = centered(6500, 1500, 1200, 300);
+  for (const bool after_catch_up : {false, true}) {
+    Camera camera(config);
+    camera.settle(centered(1500, 1500, 1200, 300));
+    for (int i = 0; i < 6; ++i)
+      camera.step(far);
+    const auto fast = camera.tracker.get_live_box(0);
+    const float entry = fast->get_translation_state().current_speed_x;
+    expect(entry > 20, "the play region is moving");
+    if (after_catch_up) {
+      // A catch-up window of two frames; the brake begins on the step that ends it, after the box has moved.
+      fast->adjust_speed(0.0F, std::nullopt, 1.0F, /*nonstop_delay=*/2);
+      for (int i = 0; i < 8 && !camera.history.boxes()[0].brakes[0].active; ++i)
+        camera.step(far);
+    } else {
+      fast->begin_stop_delay(6, std::nullopt);
+      camera.step(far);
+    }
+    const std::string kind = after_catch_up ? "after a catch-up window" : "asked for between steps";
+    const auto& brake = camera.history.boxes()[0].brakes[0];
+    expect(brake.active && brake.frames == 6, "the brake " + kind + " is followed");
+    const float start = fast->bounding_box().center().x;
+    // The engine has applied one frame of the ramp already when the brake began before the move.
+    const float first = after_catch_up ? brake.speed : brake.speed * 5.0F / 6.0F;
+    expect(
+        near(start - camera.history.boxes()[0].center.x, 0.0F) &&
+            near(camera.history.boxes()[0].velocity.dx, first, 0.05F),
+        "the box moved at " + std::string(after_catch_up ? "its full speed" : "its first braked speed") +
+            " on that step");
+    const auto promised = promised_positions(camera.draw());
+    // Five ticks and the resting line; with the ramp's last step at zero speed the line is on the fifth tick
+    // when the brake began after the move.
+    expect(promised.size() >= 5, "the ramp is drawn " + kind);
+    // The first tick is where the first braked step ends: where the box already is when the brake began
+    // before the move, and one braked step ahead when it began after.
+    const size_t offset = after_catch_up ? 0 : 1;
+    expect(
+        near(promised[0], after_catch_up ? start + brake.speed * 5.0F / 6.0F : start, 0.05F),
+        "the first tick of the brake " + kind + " is where its first braked step ends");
+    for (size_t step = 1; step + offset < promised.size() && step <= 4; ++step) {
+      camera.step(far);
+      expect(
+          near(fast->bounding_box().center().x, promised[step - 1 + offset], 0.05F),
+          "the box is on tick " + std::to_string(step + offset) + " of the brake " + kind);
+    }
+  }
+}
+
+// A brake asked for before the box moves is followed from where the box was, however little the
+// acceleration limit lets its first step slow the box. This is the play region's overshoot brake with
+// the shipped limits: the first step keeps nearly all of the entry speed.
+void a_brake_the_acceleration_limit_holds_back_is_followed_from_where_the_box_was() {
+  for (const float limit : {1.1F, 0.0F}) {
+    PlayTrackerConfig config = make_config();
+    Camera camera(config);
+    camera.settle(centered(1500, 1500, 1200, 300));
+    for (int i = 0; i < 8; ++i)
+      camera.step(centered(6500, 1500, 1200, 300));
+    const auto fast = camera.tracker.get_live_box(0);
+    const auto& box = camera.applied.living_boxes[0];
+    // From here the play region can change its speed by `limit` a frame, and no more.
+    fast->set_translation_constraints(box.max_speed_x, box.max_speed_y, limit, box.max_accel_y);
+    const float before = fast->bounding_box().center().x;
+    const float entry = fast->get_translation_state().current_speed_x;
+    expect(entry > 20, "the play region is moving");
+    fast->begin_stop_delay(6, std::nullopt);
+    camera.step(centered(6500, 1500, 1200, 300));
+    const std::string kind = limit > 0 ? "a brake held back to a small step" : "a brake that cannot slow at all";
+    const float moved = camera.history.boxes()[0].velocity.dx;
+    // Nearer the entry speed than the first speed the brake promised, five sixths of it.
+    expect(
+        moved > entry * (1.0F - 1.0F / 12.0F) && moved <= entry + 1e-3F,
+        "the box kept nearly all of its speed on the first step of " + kind);
+    const auto& brake = camera.history.boxes()[0].brakes[0];
+    expect(brake.active && brake.frames == 6 && near(brake.speed, entry, 0.01F), kind + " is followed");
+    expect(near(brake.origin.x, before, 0.01F), kind + " starts where the box was before its first step");
+    // A linear ramp to zero over six frames travels 2.5 frames of the entry speed from there.
+    const auto plan = of(camera.draw().lines, Part::kBrakePlan);
+    expect(
+        !plan.empty() && near(plan.back().from.x, before + 2.5F * entry, 0.05F),
+        "the resting line of " + kind + " is where the promised ramp ends");
+  }
 }
 
 // Six skaters in a row. The first `moving` of them skate right at `speed`.
@@ -796,8 +1170,23 @@ void vote_shows_the_count_against_the_required_share() {
       fills[0].fill.r == motions[0].color.r && fills[0].fill.g == motions[0].color.g &&
           fills[0].fill.b == motions[0].color.b,
       "a winning share is drawn like the skaters that count");
-  expect(!of(drawing.circles, Part::kBreakawayLeader).empty(), "the leading skater is ringed");
-  expect(!of(drawing.lines, Part::kBreakawayTarget).empty(), "the target shift is drawn");
+  const auto leader = of(drawing.circles, Part::kBreakawayLeader);
+  expect(
+      leader.size() == 1 && near(leader[0].center.x, detection.breakaway_edge_center->x) &&
+          near(leader[0].center.y, detection.breakaway_edge_center->y),
+      "the leading skater is ringed");
+  // The shift arrow's shaft: from the middle of the group to the middle of the target the detector chose.
+  const Point group = camera.results.final_cluster_box.center(), chosen = detection.breakaway_target_bbox->center();
+  bool shift = false;
+  for (const auto& line : of(drawing.lines, Part::kBreakawayTarget))
+    shift |= near(line.from.x, group.x) && near(line.from.y, group.y) && near(line.to.x, chosen.x) &&
+        near(line.to.y, chosen.y);
+  expect(shift, "the target shift is drawn from the group's centre to the chosen target");
+  // The detector moves the target part of the way to the leading skater that counts.
+  const float lead = detection.breakaway_edge_center->x;
+  expect(
+      (chosen.x - group.x) * (lead - group.x) > 0 && std::abs(chosen.x - group.x) < std::abs(lead - group.x),
+      "the shift points from the group's centre toward the leading skater");
   // The detector gave the play region a catch-up window, and it is drawn like the breakaway.
   expect(camera.tracker.get_live_box(0)->get_translation_state().nonstop_delay.value_or(0) != 0, "catch-up is running");
   const auto chasing = of(drawing.rects, Part::kPlayRegion).back();
@@ -880,6 +1269,122 @@ void vote_needs_more_than_the_share_and_enough_skaters() {
   }
 }
 
+void a_leftward_vote_fills_to_the_left() {
+  PlayTrackerConfig config = make_config();
+  config.min_tracked_players = 4;
+  config.play_detector.min_considered_group_velocity = 3.0F;
+  Camera camera(config);
+  for (size_t frame = 0; frame < 30; ++frame)
+    skate(camera, frame, 4, -5.0F);
+  const auto& detection = *camera.results.play_detection;
+  expect(detection.moving_left == 4 && detection.moving_right == 0, "four of six skate left");
+  const auto drawing = camera.draw();
+  const auto fills = of(drawing.rects, Part::kVote);
+  const auto track = of(drawing.lines, Part::kVote)[1];
+  const float middle = (track.from.x + track.to.x) / 2, half = (track.to.x - track.from.x) / 2;
+  expect(
+      fills.size() == 1 && near(fills[0].box.right, middle, 0.05F) &&
+          near(fills[0].box.left, middle - half * 4.0F / 6.0F, 0.05F),
+      "a leftward share fills from the middle to the left");
+  int shafts = 0;
+  for (const auto& line : of(drawing.lines, Part::kSkaterMotion)) {
+    // A shaft is level; the barb at its tip is not.
+    if (!near(line.from.y, line.to.y))
+      continue;
+    ++shafts;
+    expect(line.to.x < line.from.x, "the arrows point left");
+  }
+  expect(shafts == 4, "one arrow for each skater that counts");
+}
+
+void a_skater_that_counts_always_has_an_arrow() {
+  PlayTrackerConfig config = make_config();
+  config.min_tracked_players = 4;
+  // Counted at a speed too low to show: ten frames of it are less than one mark.
+  config.play_detector.min_considered_group_velocity = 0.2F;
+  Camera camera(config);
+  for (size_t frame = 0; frame < 30; ++frame)
+    skate(camera, frame, 4, 0.3F);
+  const auto& detection = *camera.results.play_detection;
+  expect(detection.moving_right == 4, "the slow skaters count");
+  const float mark = camera.frame().width() * 0.006F;
+  expect(0.3F * 10 < mark, "their arrows would be shorter than a mark");
+  const auto arrows = of(camera.draw().lines, Part::kSkaterMotion);
+  expect(arrows.size() == 8, "each counted skater still has a shaft and a barb");
+  expect(near(arrows[0].to.x - arrows[0].from.x, mark, 0.01F), "drawn one mark long");
+}
+
+void a_removed_outlier_is_crossed_out() {
+  Camera camera(make_config());
+  camera.settle(centered(4000, 1500, 1200, 300), 5);
+  expect(of(camera.draw().lines, Part::kClusterOutlier).empty(), "no outlier, no cross");
+  // The engine's report of a skater it dropped from a group, as it leaves it in the step's results.
+  const BBox dropped(5200, 1400, 5240, 1520);
+  camera.results.removed_cluster_outlier_box[2] = dropped;
+  const auto cross = of(camera.draw().lines, Part::kClusterOutlier);
+  expect(cross.size() == 2, "a dropped skater gets a cross");
+  for (const auto& line : cross)
+    expect(
+        near(std::abs(line.to.x - line.from.x), dropped.width()) &&
+            near(std::abs(line.to.y - line.from.y), dropped.height()) &&
+            near((line.from.x + line.to.x) / 2, dropped.center().x) &&
+            near((line.from.y + line.to.y) / 2, dropped.center().y),
+        "each stroke is a diagonal of the skater's box");
+  expect(cross[0].from.y != cross[1].from.y, "the two strokes are the two diagonals");
+}
+
+void each_arena_edge_and_the_largest_size_are_marked() {
+  const float inset = 1.5F * 0.006F;
+  {
+    Camera right(make_config());
+    right.settle(centered(7800, 1500, 400, 300));
+    const BBox frame = right.frame();
+    expect(frame.right >= kArena.right - 1.0F && frame.left > kArena.left + 1.0F, "the frame is against the right end");
+    const auto pinned = of(right.draw().lines, Part::kPinnedEdge);
+    expect(
+        pinned.size() == 1 && near(pinned[0].from.x, frame.right - inset * frame.width(), 0.05F) &&
+            near(pinned[0].from.x, pinned[0].to.x),
+        "the right edge is marked just inside it");
+  }
+  {
+    Camera top(make_config());
+    top.settle(centered(4000, 150, 1200, 300));
+    const BBox frame = top.frame();
+    expect(frame.top <= kArena.top + 1.0F && frame.bottom < kArena.bottom - 1.0F, "the frame is against the top");
+    const auto pinned = of(top.draw().lines, Part::kPinnedEdge);
+    expect(
+        pinned.size() == 1 && near(pinned[0].from.y, frame.top + inset * frame.width(), 0.05F) &&
+            near(pinned[0].from.y, pinned[0].to.y),
+        "the top edge is marked just inside it");
+  }
+  {
+    Camera bottom(make_config());
+    bottom.settle(centered(4000, 2850, 1200, 300));
+    const BBox frame = bottom.frame();
+    expect(frame.bottom >= kArena.bottom - 1.0F && frame.top > kArena.top + 1.0F, "the frame is against the bottom");
+    const auto pinned = of(bottom.draw().lines, Part::kPinnedEdge);
+    expect(
+        pinned.size() == 1 && near(pinned[0].from.y, frame.bottom - inset * frame.width(), 0.05F) &&
+            near(pinned[0].from.y, pinned[0].to.y),
+        "the bottom edge is marked just inside it");
+  }
+  {
+    // Skaters from end to end and top to bottom: the frame is as large as it is allowed to be.
+    Camera wide(make_config());
+    wide.settle(centered(4000, 1500, 7900, 2900));
+    const BBox frame = wide.frame();
+    const auto& limits = wide.applied.living_boxes[1];
+    expect(
+        frame.width() >= limits.max_width - 0.5F || frame.height() >= limits.max_height - 0.5F,
+        "the frame is at its largest");
+    expect(!wide.tracker.get_live_box(1)->get_live_box_state().was_size_constrained, "and not at its smallest");
+    const auto limit = of(wide.draw().rects, Part::kPinnedEdge);
+    expect(
+        limit.size() == 1 && limit[0].box.left > frame.left && limit[0].box.right < frame.right,
+        "the largest size is marked");
+  }
+}
+
 // The engine reports whether it ran the freeze test for a box. It does not for
 // a box in a nonstop window. The breakaway detector gives that window to the
 // play region, which has no hold, so the follower is put in one here by hand.
@@ -945,6 +1450,28 @@ void edge_speed_allowance_follows_the_setting() {
   expect(
       near(bar.from.x, left + frame.width() * 0.16F * (frame.center().x - kArena.left) / kArena.width(), 0.05F),
       "the bar stands where the frame is along the rink");
+}
+
+// Scaled motion measures the frame's place along the rink across the rink mask's bounds, not the
+// arena the camera may crop from.
+void the_edge_speed_marker_stands_across_the_rink() {
+  PlayTrackerConfig config = make_config();
+  const BBox rink(1000, 200, 7000, 2800);
+  for (auto& box : config.living_boxes)
+    box.motion_arena = rink;
+  config.living_boxes[1].dynamic_acceleration_scaling = 0.6F;
+  Camera camera(config);
+  camera.settle(centered(2500, 1500, 1200, 300));
+  const BBox frame = camera.frame();
+  const auto tent = of(camera.draw().lines, Part::kEdgeSpeed);
+  expect(tent.size() == 6, "the tent is drawn");
+  const float left = frame.center().x - frame.width() * 0.16F / 2;
+  const float along_rink = (frame.center().x - rink.left) / rink.width();
+  const float along_arena = (frame.center().x - kArena.left) / kArena.width();
+  expect(std::abs(along_rink - along_arena) > 0.03F, "the two places differ in this scene");
+  expect(
+      near(tent.back().from.x, left + frame.width() * 0.16F * along_rink, 0.05F),
+      "the bar stands where the frame is across the rink");
 }
 
 void a_size_at_its_limit_is_marked() {
@@ -1022,15 +1549,24 @@ int main() {
     zoom_band_follows_a_live_threshold_change();
     pan_zones_are_the_engine_distances();
     pan_zone_shape_follows_the_measure();
+    scaled_motion_draws_the_zones_the_freeze_test_uses();
+    frame_counts_follow_the_cadence();
     pan_arrow_reaches_the_target_when_time_to_destination_limits_it();
     hard_stops_are_marked_and_fade();
     a_hard_stop_of_the_play_region_is_marked_too();
     brake_ramp_is_one_tick_per_promised_frame();
+    a_brake_is_followed_from_where_it_began();
+    a_brake_the_acceleration_limit_holds_back_is_followed_from_where_the_box_was();
     vote_shows_the_count_against_the_required_share();
     vote_needs_more_than_the_share_and_enough_skaters();
+    a_leftward_vote_fills_to_the_left();
+    a_skater_that_counts_always_has_an_arrow();
+    a_removed_outlier_is_crossed_out();
+    each_arena_edge_and_the_largest_size_are_marked();
     a_skipped_freeze_test_lights_neither_zone();
     cluster_boxes_are_drawn_translucent();
     edge_speed_allowance_follows_the_setting();
+    the_edge_speed_marker_stands_across_the_rink();
     a_size_at_its_limit_is_marked();
     replaced_crop_and_pinned_edges();
     nothing_to_frame_draws_no_camera();

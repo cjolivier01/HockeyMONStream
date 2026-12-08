@@ -737,7 +737,7 @@ hm::play_tracker::PlayTrackerResults DsPlayTrackerStepCpu(
   if (!boxes.empty())
     tracker->has_received_tracks = true;
   auto results = tracker->play_tracker->forward(ids, boxes);
-  tracker->overlay_history.Update(*tracker->play_tracker, tracker->play_tracker_config.living_boxes.size());
+  tracker->overlay_history.Update(*tracker->play_tracker, tracker->play_tracker_config);
   return results;
 }
 

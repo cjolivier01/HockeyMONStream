@@ -13,7 +13,16 @@ Experiments already consume.
 
 Positions and sizes are in panorama pixels, so they are true to the picture.
 Line widths are screen pixels, so the marks stay readable at any zoom. There is
-no text: the Play layer's metadata carries rectangles, lines and circles only.
+no text: every mark is a rectangle, a line or a circle.
+
+The camera's settings are written for a reference rink size and frame rate,
+and the camera converts them for the recording's rink and frame rate
+(`docs/camera-motion-scaling.md`). The marks show the converted values, the
+ones the camera is using. The hard-stop mark and the travel drawn for a speed
+are in the cadence of the settings: where this page says a hard-stop mark lasts
+24 frames or an arrow shows ten frames of travel, a recording at twice the
+reference frame rate takes 48 and 20 of its own frames, which is the same
+time. A brake's ticks are the tracker's own frames.
 
 ## Colours
 
@@ -39,7 +48,8 @@ no text: the Play layer's metadata carries rectangles, lines and circles only.
 
 With rink-aware framing on, the crop can differ from the follower box. Both are
 then drawn: the heavy rectangle is the crop, and the thresholds below belong to
-the thinner one, the camera's own box.
+the thinner one, the camera's own box. Camera Experiments draws the two the
+same way, for the recording and for a trial that uses rink-aware framing.
 
 ## Zoom
 
@@ -87,13 +97,13 @@ engine goes on asking for.
 
 | Mark | Meaning |
 | --- | --- |
-| Small orange circle at the frame centre | The freeze zone |
-| Large orange circle | The release zone |
+| Small orange circle or ellipse at the frame centre | The freeze zone |
+| Large orange circle or ellipse | The release zone |
 | White dot ringed in orange | The target: where the pan freeze test saw the destination centre. On an axis held against the arena it stays on the frame centre, as the test ignores that axis |
 | Thin orange line | Frame centre to target |
 | Orange arrow | Where the pan takes the centre at this speed in the rest of the time-to-destination frames. Its tip is on the target when that setting limits the speed, and short of it when the maximum speed or acceleration does. A held pan has none, and a short arrow is not drawn |
 | Pink bar across the direction of travel | A hard stop: the Program frame or the play region lost most of its speed in one frame. The more speed it lost, the longer the bar. It fades over 24 frames |
-| Orange tent at the bottom of the frame | How much of its speed and acceleration this rink position allows. The peak is centre ice; the shoulders are one minus the edge-scaling setting. The bar stands where the frame is along the rink, and its height is the engine's figure for that place, which the straight roof only approximates. A pink bar means the limits were lifted to catch a target far away |
+| Orange tent at the bottom of the frame | How much of its speed and acceleration this rink position allows. The peak is centre ice; the shoulders are one minus the edge-scaling setting. The bar stands where the frame is across the rink: across the rink mask's bounds when the camera's motion is scaled to the rink, and across the arena otherwise. Its height is the engine's figure for that place, which the straight roof only approximates. A pink bar means the limits were lifted to catch a target far away |
 
 One of the two zones is filled, and it is the one that matters now:
 
@@ -106,10 +116,18 @@ window to the play region, which has no hold of its own, so the Program frame
 keeps one zone filled through a breakaway.
 
 The zones are drawn by sampling the freeze test's own measure of distance,
-which the engine exposes, at the two distances the test compares it with. That
-measure is plain distance today, and the zones are circles. For any other
-measure they are 32-sided outlines, which have no fill; the zone that matters
-is then the heavier one.
+which the engine exposes, at the two distances the test compares it with. The
+zones are around the frame centre, and the test asks which of them the target
+is in.
+
+Where the camera's motion is not scaled, the measure is plain distance and the
+zones are circles. Scaled motion divides a vertical offset by the rink's height
+factor over its width factor. When those two factors differ, the zones are
+ellipses: wider than tall for a rink that is flatter than the reference rink.
+An ellipse is drawn as a 16-sided outline, heavier for the zone that matters,
+which is filled in eight level bands. The bands are level rectangles, so near
+the top and bottom of the zone their corners stand a little outside the
+outline.
 
 ## Braking
 
@@ -117,7 +135,7 @@ A brake promises to bring a box to rest over a number of frames. While one runs:
 
 | Mark | Meaning |
 | --- | --- |
-| Orange ticks | One per promised frame, and one every few frames for a brake longer than 24. Each is as tall as the share of the entry speed promised there |
+| Orange ticks | One per frame the brake promised, in the tracker's own frames, and one every few of them for a brake of more than 24. Each is as tall as the share of the entry speed promised there |
 | Long white line | Where the box should come to rest |
 | White bar on the box centre | The actual speed, on the same scale |
 
@@ -125,14 +143,19 @@ If the white bar stays tall while the ticks shrink, the brake is not braking:
 the deceleration it asks for is capped by the acceleration limit. The pink bar
 that follows is the speed that was left, dropped in one frame.
 
-This is drawn for the fast box's overshoot brake and for the follower's brake on
-a change of direction. A brake on a box that is barely moving is not drawn.
+This is drawn for a brake on either axis of any camera box: the play region's
+overshoot brake, a brake on a change of direction, and the brake that follows
+a catch-up window. The ramp starts where the box was before the brake's first
+frame, however little that frame slowed the box. The brake after a catch-up
+window is the exception: it begins on the frame the window ends, once the box
+has already moved, so its ramp starts where the box is. A brake on a box that
+is barely moving is not drawn.
 
 ## Breakaway detector
 
 | Mark | Meaning |
 | --- | --- |
-| Arrow on a skater | Its speed along the rink, as ten frames of travel. Pink arrows are fast enough to count; grey lines are not. A skater that is nearly still has no mark |
+| Arrow on a skater | Its speed along the rink, as ten frames of travel. Pink arrows are fast enough to count, and a skater that counts always has one, however short its travel. Grey lines are not fast enough, and a slower skater that is nearly still has no mark |
 | Bar above the play region | The vote. From the middle outwards, the share of the group that counts in each direction. At the top of the arena the bar is below the play region |
 | White notches on the bar | The share a breakaway needs. Greyed out when fewer than four skaters are voting, which is too few |
 | Pink bar past a notch | More than the needed share is moving one way: a breakaway is declared. A share that only reaches the notch is not enough |
@@ -171,10 +194,18 @@ The five breakaway detection controls are on the Motion tab and in Camera
 Experiments. A group share of 100 means a breakaway is never declared. With the
 HockeyMON runner they apply at the next Play.
 
+Three of the five have units, and a control holds them in the units of the
+configuration: the skater speed, the catch-up gain, which is per frame, and
+the nonstop frames. Startup and a live change convert them alike, by the
+rink's width and the frame rate. The group share and the speed-limit scale
+have none.
+
 ## Limits
 
 - The default AMD runner has no Play layer; see `docs/amd-gpu.md`.
 - The older `plot-play-tracking` display surface is given the same marks. It
-  scales line widths with its render scale and does not fill the pan zones.
+  scales line widths with its render scale, does not fill a circular pan zone,
+  and skips a mark thinner than one output pixel. The bands that fill an
+  elliptical zone are rectangles, which it does draw.
 - Camera Experiments keeps one drawing per sample in memory, within its
   existing 128 MiB bound per drawing set.

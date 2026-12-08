@@ -231,6 +231,14 @@ Tracker restore(const StartingState& state) {
   tracker.has_received_tracks = state.has_received_tracks;
   return tracker;
 }
+// A recorded checkpoint holds the camera the replay already has; the parity
+// check after each step shows it. What the boxes did on the frames before it is
+// still what the drawing needs, so the history stays with the replay.
+void restore_at_checkpoint(std::optional<Tracker>* reference, const StartingState& state) {
+  auto history = *reference ? std::move((*reference)->overlay_history) : gst_hm_playtracker::overlay::MotionHistory{};
+  *reference = restore(state);
+  (*reference)->overlay_history = std::move(history);
+}
 StartingState capture(const Tracker& tracker, const Frame& previous) {
   return {tracker.play_tracker->snapshot(), tracker.base_play_tracker_config, tracker.has_received_tracks, previous};
 }
@@ -306,12 +314,15 @@ std::optional<hm::BBox> framed(const hm::BBox& box) {
   return box;
 }
 
+// `recorded` marks the replay of the recording itself, whose drawing shows the
+// crop the recording published when rink-aware framing had replaced it.
 Frame step(
     Tracker* tracker,
     const Sample& sample,
     const Frame& previous,
     OverlayBuilder* drawing = nullptr,
-    RinkCameraGuide* guide = nullptr) {
+    RinkCameraGuide* guide = nullptr,
+    bool recorded = false) {
   Frame result = sample.original;
   result.native_follower.reset();
   result.fast = previous.fast;
@@ -357,8 +368,18 @@ Frame step(
           &*result.rink_camera);
     }
   }
-  if (drawing)
+  if (drawing) {
+    // As in live playback, the drawing gets the crop in place of the camera's
+    // own box where rink-aware framing replaced it, and shows both.
+    std::optional<hm::BBox> crop;
+    if (guide)
+      crop = result.follower;
+    else if (recorded && sample.original.native_follower)
+      crop = sample.original.follower;
+    if (crop && !output.tracking_boxes.empty())
+      output.tracking_boxes.back() = *crop;
     result.overlays = drawing->Build(*tracker, sample, output);
+  }
   return result;
 }
 void parity(const Frame& expected, const Frame& actual, double tolerance) {
@@ -773,7 +794,7 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
                   same_box(*live.config.arena_box, sample.arena) && box.name == live.config.name,
               "Checkpoint arena or box order differs");
         }
-        reference = restore(state);
+        restore_at_checkpoint(&reference, state);
       }
       require(reference.has_value(), "Missing initialization checkpoint");
       require(
@@ -786,7 +807,8 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         impl->width = sample.width;
         impl->height = sample.height;
       }
-      previous_reference = step(&*reference, sample, previous_reference, baseline ? original_drawing.get() : nullptr);
+      previous_reference =
+          step(&*reference, sample, previous_reference, baseline ? original_drawing.get() : nullptr, nullptr, true);
       sample.original.overlays = previous_reference.overlays;
       sample.original.tracking = previous_reference.tracking;
       parity(sample.original, previous_reference, 0.02);
@@ -1092,7 +1114,7 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::Prepare(
           require(
               box.config.arena_box && same_box(*box.config.arena_box, sample.arena),
               "Checkpoint arena differs from replay sample");
-        reference = restore(state);
+        restore_at_checkpoint(&reference, state);
       }
       if (!reference && exact)
         throw ReplayError("A native checkpoint is required at the recording/segment initialization boundary");
@@ -1117,7 +1139,8 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::Prepare(
         impl->height = sample.height;
         started = true;
       }
-      previous_reference = step(&*reference, sample, previous_reference, baseline ? original_drawing.get() : nullptr);
+      previous_reference =
+          step(&*reference, sample, previous_reference, baseline ? original_drawing.get() : nullptr, nullptr, true);
       sample.original.overlays = previous_reference.overlays;
       sample.original.tracking = previous_reference.tracking;
       parity(sample.original, previous_reference, exact ? 0.02 : options.legacy_tolerance_pixels);
