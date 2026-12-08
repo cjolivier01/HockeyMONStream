@@ -714,23 +714,24 @@ struct CameraExperimentDialog::Impl {
     const bool loading = state.busy || state.seeking;
     const bool active = calculating || loading || closing_result.has_value();
     const bool editable = !active && !playing;
+    const bool trial_editable = !active;
     const bool prepared = session && !source_dirty;
     prepare->setEnabled(editable);
-    apply->setEnabled(editable && prepared);
+    apply->setEnabled(trial_editable && prepared);
     cancel->setEnabled(active && !closing_result);
     cancel->setText(saving ? "Cancel saving" : "Cancel preparation");
     // A stopped preview owns a snapshot of its inputs. Source edits remain safe
     // while that graph is being released, without stealing focus on each key.
     settings->setEnabled(!calculating && !closing_result && !playing && (!loading || !preview_open));
-    parameter_tabs->setEnabled(editable);
+    parameter_tabs->setEnabled(trial_editable);
     legacy_arena->setEnabled(editable && legacy_source());
     legacy_config->setEnabled(editable && legacy_source());
-    rink_aware->setEnabled(editable && prepared && bool(rink_map));
+    rink_aware->setEnabled(trial_editable && prepared && bool(rink_map));
     for (auto* option : {rink_anticipate, rink_goals, rink_zoom})
-      option->setEnabled(editable && prepared && bool(rink_map) && rink_aware->isChecked());
-    fast->setEnabled(editable);
-    follower->setEnabled(editable);
-    trial_name->setEnabled(editable);
+      option->setEnabled(trial_editable && prepared && bool(rink_map) && rink_aware->isChecked());
+    fast->setEnabled(trial_editable);
+    follower->setEnabled(trial_editable);
+    trial_name->setEnabled(trial_editable);
     comparison->setEnabled(!active && prepared);
     plot->setEnabled(!calculating && !closing_result && prepared);
     timeline->setEnabled(!active && prepared && !playing);
@@ -741,7 +742,7 @@ struct CameraExperimentDialog::Impl {
     draw_play->setEnabled(!active);
     draw_rink->setEnabled(!active && prepared && bool(rink_mask));
     play->setEnabled(!calculating && !closing_result && prepared && (!loading || playing));
-    play->setText(playing ? "Pause" : "Play preview");
+    play->setText(playing ? "Pause" : preview_open ? "Resume preview" : "Play preview");
     play->setIcon(action_icon(playing ? ActionIcon::Pause : ActionIcon::Play));
     stop_preview->setEnabled((preview_open || preview_focused) && !closing_result);
     save->setEnabled(editable && prepared && uncropped->isChecked() && comparison->currentIndex() >= 2);
@@ -754,7 +755,7 @@ struct CameraExperimentDialog::Impl {
             : saving      ? "Saving trial…"
             : calculating ? "Preparing experiment…"
             : loading     ? "Loading or stopping preview…"
-            : playing     ? "Playing preview · Pause to edit camera settings"
+            : playing     ? "Playing preview · edits apply on the next Apply & replay"
                           : "");
   }
 
@@ -1482,7 +1483,7 @@ CameraExperimentDialog::CameraExperimentDialog(
   s.realtime->setChecked(preferences["realtime"].as<bool>());
   s.realtime->setToolTip(
       "Use video timestamps to play at normal speed, retaining late frames when processing is slow. "
-      "Pause or Stop to change this; it applies when you next press Play preview. "
+      "Pause or Stop to change this; it applies when you next play or resume the preview. "
       "Camera Experiments previews video only.");
   s.comparison = new QComboBox();
   s.comparison->setObjectName("experimentComparison");
@@ -1532,9 +1533,11 @@ CameraExperimentDialog::CameraExperimentDialog(
   auto* right_layout = new QVBoxLayout(right);
   right_layout->setContentsMargins(4, 0, 0, 0);
   auto* help = new QLabel(
-      camera_controls.empty()
-          ? "Enable only the parameters to change. Unchecked controls preserve their recorded values."
-          : "Trials start with the main window’s current camera controls. Uncheck a parameter to use its recorded value.");
+      QString(
+          camera_controls.empty()
+              ? "Enable only the parameters to change. Unchecked controls preserve their recorded values."
+              : "Trials start with the main window’s current camera controls. Uncheck a parameter to use its recorded value.") +
+      " Controls remain editable during playback and apply on the next Apply & replay.");
   help->setWordWrap(true);
   right_layout->addWidget(help);
   auto* targets = new QHBoxLayout();
@@ -1761,11 +1764,11 @@ CameraExperimentDialog::CameraExperimentDialog(
       return;
     }
     if (state.preview_open) {
-      const auto index = state.current;
       const bool realtime = state.realtime->isChecked();
-      state.preview.Submit([index, realtime](auto& engine, auto* error) {
+      state.preview.Submit([realtime](auto& engine, auto*) {
         engine.SetRealtime(realtime);
-        return engine.Seek(index, true, error);
+        engine.Resume();
+        return true;
       });
       state.playing = true;
       state.update_controls();

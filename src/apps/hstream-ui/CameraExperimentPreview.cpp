@@ -670,6 +670,25 @@ void CameraExperimentPreview::Pause() {
   }
 }
 
+void CameraExperimentPreview::Resume() {
+  auto& s = *impl_;
+  {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (s.playing || s.seeking || !s.frames)
+      return;
+    s.playing = true;
+  }
+  if (!s.rebuilding.valid() && s.graph) {
+    g_object_set(s.sink, "sync", s.realtime.load() ? TRUE : FALSE, nullptr);
+    if (s.raw) {
+      gst_element_set_state(s.sink, GST_STATE_PLAYING);
+      gst_element_set_locked_state(s.sink, FALSE);
+    } else {
+      gst_element_set_state(s.graph, GST_STATE_PLAYING);
+    }
+  }
+}
+
 void CameraExperimentPreview::RequestRedraw() {
   impl_->redraw_requested = true;
 }

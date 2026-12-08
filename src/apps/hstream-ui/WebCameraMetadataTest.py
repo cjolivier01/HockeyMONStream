@@ -216,7 +216,7 @@ def check(binary, replay, root, *, selected_media, dense=False):
                 "adaptive_zoom": False,
             }
             rejected = command("trial", "rejected", **trial)
-            assert "confirm the video source" in rejected["error"]
+            assert "confirm the video source" in rejected["error"].lower()
             command("source-confirm", confirmed=True)
             # Confirmation alone must not turn view/seek into a video-open command.
             command("view", view=0)

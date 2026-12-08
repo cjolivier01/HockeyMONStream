@@ -790,9 +790,17 @@ QJsonObject RunCameraExperiment(
             });
         } else {
           require(!state.busy && !state.seeking, "Wait for the current camera preview operation");
-          if (action == "play")
-            seek(state.frame.value_or(inspected_frame), true, false);
-          else if (action == "seek") {
+          if (action == "play") {
+            if (preview_open && output) {
+              preview.Submit([=](auto& target, auto*) {
+                target.SetRealtime(realtime);
+                target.Resume();
+                return true;
+              });
+            } else {
+              seek(state.frame.value_or(inspected_frame), true, false);
+            }
+          } else if (action == "seek") {
             require(!state.playing, "Pause the preview before stepping or seeking");
             seek(index(command, "frame", selected_frames()->size() - 1), false, false);
           } else if (action == "view") {
@@ -836,8 +844,7 @@ QJsonObject RunCameraExperiment(
                 return true;
               });
           } else if (action == "trial") {
-            require(
-                !state.playing && confirmed, "Pause the preview and confirm the video source before applying a trial");
+            require(confirmed, "Confirm the video source before applying a trial");
             require(
                 trials.size() + (boolean(command, "rink_aware") ? 2 : 1) <= std::numeric_limits<int>::max() - 2,
                 "Camera experiment history exceeds its trial limit");

@@ -1220,6 +1220,12 @@ bool e2e(const QStringList& raw_args) {
     std::cerr << "Playback pacing must be locked while the preview is playing\n";
     return false;
   }
+  auto* control_tabs = widget<QTabWidget>(dialog, "experimentControlTabs");
+  auto* tuning_value = widget<QDoubleSpinBox>(dialog, "experimentValue_Max_Speed_X_x10");
+  if (play->text() == "Pause" && (!control_tabs->isEnabled() || !apply->isEnabled() || !tuning_value->isEnabled())) {
+    std::cerr << "Tracking controls must remain editable during looping playback\n";
+    return false;
+  }
   const QString first_frame = widget<QLabel>(dialog, "experimentFrameStatus")->text();
   if (!wait_until(
           [&]() {
@@ -1298,12 +1304,20 @@ bool e2e(const QStringList& raw_args) {
   }
   if (play->text() == "Pause")
     play->click();
-  if (!wait_until([&] { return widget<QTabWidget>(dialog, "experimentControlTabs")->isEnabled(); }, 60000)) {
-    std::cerr << "Pause did not restore editable camera controls\n";
+  if (!wait_until([&] { return realtime->isEnabled() && play->text() == "Resume preview"; }, 60000)) {
+    std::cerr << "Pause did not produce a resumable preview\n";
     return false;
   }
-  if (!realtime->isEnabled())
+  play->click();
+  if (!wait_until([&] { return play->text() == "Pause" && screenshot->isEnabled(); }, 60000)) {
+    std::cerr << "Resume did not continue the retained preview\n";
     return false;
+  }
+  play->click();
+  if (!wait_until([&] { return realtime->isEnabled() && play->text() == "Resume preview"; }, 60000)) {
+    std::cerr << "A resumed preview could not be paused again\n";
+    return false;
+  }
   widget<QTabWidget>(dialog, "experimentControlTabs")->setCurrentIndex(1);
   auto* timeline = widget<QSlider>(dialog, "experimentTimeline");
   auto* target = widget<QWidget>(dialog, "experimentVideoTarget");

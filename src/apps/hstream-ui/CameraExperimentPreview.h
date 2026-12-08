@@ -50,11 +50,13 @@ class CameraExperimentPreview {
       std::size_t index = 0);
   bool Seek(std::size_t index, bool play, std::string* error);
   void Pause();
+  // Resume the retained graph and presentation operation without seeking.
+  void Resume();
   // Restore the retained GPU frame after the native window is resized/remapped.
   void RequestRedraw();
   void SetLoop(bool loop);
   void SetOverlays(bool players, bool play, bool rink);
-  // Applied on the next Seek/SetTrajectory, which establishes a new clock segment.
+  // Applied on the next Resume or Seek/SetTrajectory clock transition.
   void SetRealtime(bool realtime);
   Status Poll();
   bool Capture(const std::string& path, std::string* error);
