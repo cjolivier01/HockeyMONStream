@@ -194,6 +194,26 @@ int main() {
     for (const QString& path : {raw_hash, raw_question, raw_invalid})
       if (launch_uri("file://" + path) != std::vector<std::string>{path.toStdString()})
         throw std::runtime_error("A raw native special character was truncated or rejected");
+    QString encoded_hash = "file://" + raw_hash, encoded_question = "file://" + raw_question;
+    encoded_hash.replace('#', "%23");
+    encoded_question.replace('?', "%3F");
+    if (launch_uri(encoded_hash) != std::vector<std::string>{raw_hash.toStdString()} ||
+        launch_uri(encoded_question) != std::vector<std::string>{raw_question.toStdString()})
+      throw std::runtime_error("An encoded hash or question mark was not decoded");
+    const QString truncated_hash = touch("truncated-hash"), truncated_question = touch("truncated-question");
+    const QString missing_hash = truncated_hash + "#chapter.mp4",
+                  missing_question = truncated_question + "?chapter.mp4";
+    for (const QString& path : {missing_hash, missing_question})
+      if (launch_uri("file://" + path) != std::vector<std::string>{path.toStdString()})
+        throw std::runtime_error("A missing raw path selected a fragment/query-truncated file");
+    rejected_uri = false;
+    try {
+      launch_uri("file://localhost" + missing_hash);
+    } catch (const std::invalid_argument&) {
+      rejected_uri = true;
+    }
+    if (!rejected_uri)
+      throw std::runtime_error("A localhost URI selected a fragment-truncated file");
     const QString semicolon = touch("semi;name.mp4");
     if (launch_uri("file://" + semicolon) != std::vector<std::string>{semicolon.toStdString()})
       throw std::runtime_error("An escaped semicolon was not decoded to its literal chapter");
@@ -360,8 +380,9 @@ int main() {
         "resolved:\n"
         "  game: {videos: {left: [direct-left.mp4], right: [direct-right.mp4]}}\n"
         "  stitching: {mapping_backend: nona}\n"
-        "  rink: {camera: {fixed_edge_rotation_angle: 10}}\n"
-        "  pipeline: {ds-playtracker: {fixed-edge-rotation-angle-left: 17, fixed-edge-rotation-angle-right: 29}}\n";
+        "  rink: {camera: {fixed_edge_rotation_angle: null}}\n"
+        "  pipeline: {ds-playtracker: {fixed-edge-rotation-angle-left: 17, fixed-edge-rotation-angle-right: 29}}\n"
+        "input-layers: {baseline: {rink: {camera: {fixed_edge_rotation_angle: [8, 12]}}}}\n";
     hm::recording::Statement native_fallback_event(
         db.get(),
         "UPDATE config_events SET artifact_contents=? WHERE run_id='run-direct' AND kind='run-configuration'");
@@ -369,10 +390,41 @@ int main() {
     native_fallback_event.Execute();
     const auto native_fallback_session = hm::playtracker_replay::ReplaySession::Prepare(recording);
     if (!native_fallback_session.ok())
-      throw std::runtime_error(native_fallback_session.status().ToString());
+      throw std::runtime_error("Native override fallback: " + native_fallback_session.status().ToString());
     const auto& native_fallback_frame = (*native_fallback_session)->original().front();
     if (native_fallback_frame.edge_rotation_left != 17.0F || native_fallback_frame.edge_rotation_right != 29.0F)
       throw std::runtime_error("Recorded-only replay lost the resolved native fixed-edge angles");
+    YAML::Node inherited_launch = YAML::Load(native_fallback_launch);
+    inherited_launch["resolved"]["pipeline"].remove("ds-playtracker");
+    hm::recording::Statement inherited_event(
+        db.get(),
+        "UPDATE config_events SET artifact_contents=? WHERE run_id='run-direct' AND kind='run-configuration'");
+    inherited_event.Bind(1, YAML::Dump(inherited_launch));
+    inherited_event.Execute();
+    const auto inherited_session = hm::playtracker_replay::ReplaySession::Prepare(recording);
+    if (!inherited_session.ok())
+      throw std::runtime_error("Baseline inherited fallback: " + inherited_session.status().ToString());
+    const auto& inherited_frame = (*inherited_session)->original().front();
+    if (inherited_frame.edge_rotation_left != 8.0F || inherited_frame.edge_rotation_right != 12.0F)
+      throw std::runtime_error("Recorded-only replay lost baseline inherited fixed-edge angles");
+    inherited_launch["launch"]["start-time-ns"] = 0;
+    inherited_launch["input-layers"]["defaults"] = inherited_launch["input-layers"]["baseline"];
+    inherited_launch["input-layers"].remove("baseline");
+    bool rejected_amd = false;
+    try {
+      ExperimentLaunchConfiguration(YAML::Dump(inherited_launch));
+    } catch (const std::invalid_argument&) {
+      rejected_amd = true;
+    }
+    if (!rejected_amd)
+      throw std::runtime_error("An AMD launch envelope was accepted as a materialized NVIDIA envelope");
+    hm::recording::Statement amd_event(
+        db.get(),
+        "UPDATE config_events SET artifact_contents=? WHERE run_id='run-direct' AND kind='run-configuration'");
+    amd_event.Bind(1, YAML::Dump(inherited_launch));
+    amd_event.Execute();
+    if (hm::playtracker_replay::ReplaySession::Prepare(recording).ok())
+      throw std::runtime_error("Recorded-only replay accepted an AMD launch envelope");
     if (!(*direct_session)->output_generation().empty() ||
         ExperimentStitchingGenerationRequired(direct_format, true, true, (*direct_session)->output_generation()))
       throw std::runtime_error("A direct HockeyMON geometry revision was treated as a native output generation");

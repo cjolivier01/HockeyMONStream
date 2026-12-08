@@ -517,24 +517,36 @@ std::pair<float, float> archived_edge_angles(
   require(!contents.empty(), "Recorded-only replay requires archived fixed-edge camera rotation");
   const YAML::Node document = YAML::Load(contents);
   const std::string schema = document["schema"].as<std::string>("");
-  YAML::Node resolved = document;
+  const YAML::Node resolved = document["resolved"];
   if (!schema.empty()) {
-    resolved = document["resolved"];
     require(
         schema == "hstream-run-configuration-v1" && resolved && resolved.IsMap(),
         "The selected recording has an unsupported launch configuration");
+    const YAML::Node amd_launch = document["launch"];
+    const YAML::Node layers = document["input-layers"];
+    const YAML::Node defaults = layers ? layers["defaults"] : YAML::Node();
+    require(
+        (!amd_launch || !amd_launch.IsMap()) && (!defaults || !defaults.IsMap()),
+        "AMD launch recordings are not supported by Camera Experiments replay");
     hm::config::ProgramConfiguration launch;
     launch.values = resolved;
+    YAML::Node baseline = YAML::Clone(resolved);
+    if (layers && layers.IsMap()) {
+      if (layers["baseline"] && layers["baseline"].IsMap())
+        baseline = layers["baseline"];
+    }
     // The envelope already contains the final typed/private native values. No
     // input-layer ranks are needed to read that materialized configuration.
-    auto angles = hm::program::ResolveProgramTrackerEdgeAngles(launch, resolved);
+    // Null canonical angles inherit from the archived baseline, not from a
+    // second interpretation of the resolved null.
+    auto angles = hm::program::ResolveProgramTrackerEdgeAngles(launch, baseline);
     require(angles.ok(), "Invalid archived fixed-edge camera rotation: " + angles.status().ToString());
     return *angles;
   }
   require(
       document.IsMap() && document["game"] && document["game"].IsMap(),
       "The selected recording has an unsupported launch configuration");
-  const YAML::Node value = resolved["rink"]["camera"]["fixed_edge_rotation_angle"];
+  const YAML::Node value = document["rink"]["camera"]["fixed_edge_rotation_angle"];
   require(value && !value.IsNull(), "Recorded-only replay requires archived fixed-edge camera rotation");
   auto degrees = [](const YAML::Node& angle) {
     require(angle.IsScalar(), "Archived fixed-edge camera rotation must be numeric or [left, right]");

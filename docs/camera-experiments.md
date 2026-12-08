@@ -23,7 +23,8 @@ Hugin/rotation/canvas generation and exact artifact revision. Preparation report
 a mismatch instead of substituting a newer calibration. A selected segment whose
 geometry has no stitched-output identity, including a maskless segment, requires
 its uncropped stitched archive rather than launch-time rotation. Preparation does
-not recalibrate.
+not recalibrate. AMD launch envelopes are rejected because their pre-materialization
+precision and tone semantics differ from this NVIDIA replay path.
 
 For legacy and manually configured sources without an archived launch document,
 original-camera preview uses the effective seam blend and feather width from the
@@ -87,7 +88,9 @@ when it is absent, original-camera replay retains the selected or staged game's
 calibration fallback. Choose the matching stitched archive when replay must not
 depend on that calibration. Native launch entries keep raw paths for empty-authority file URIs when those files
 exist, with URI decoding as an encoded-file or `localhost` fallback, and are re-encoded
-without allowing a semicolon to split the playlist. Direct HockeyMON replay uses
+without allowing a semicolon to split the playlist. An unescaped hash/question
+delimiter cannot fall back to a truncated filename; percent-encoded delimiters
+decode normally. Direct HockeyMON replay uses
 the actual `source_video_paths`; two inputs map to Left/Right, while longer lists
 require an exact saved chapter partition. Offsets may be nested or top-level.
 Staged playlist aliases do not replace archived synchronization offsets.

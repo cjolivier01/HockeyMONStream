@@ -207,6 +207,11 @@ YAML::Node ExperimentLaunchConfiguration(const std::string& contents, bool* nati
     const YAML::Node resolved = document["resolved"];
     if (schema != "hstream-run-configuration-v1" || !resolved || !resolved.IsMap())
       throw std::invalid_argument("The selected recording has an unsupported launch configuration");
+    const YAML::Node amd_launch = document["launch"];
+    const YAML::Node layers = document["input-layers"];
+    const YAML::Node defaults = layers ? layers["defaults"] : YAML::Node();
+    if ((amd_launch && amd_launch.IsMap()) || (defaults && defaults.IsMap()))
+      throw std::invalid_argument("AMD launch recordings are not supported by Camera Experiments replay");
     return resolved;
   }
   const YAML::Node game = document["game"];
@@ -244,11 +249,17 @@ std::vector<std::string> ExperimentLaunchCameraFiles(
           files.push_back(raw);
           continue;
         }
+        // An unescaped fragment/query delimiter can truncate GLib's decoded
+        // path to an unrelated existing file. Only an exact raw file may use
+        // that spelling; percent-encoded delimiters still decode normally.
+        const bool literal_delimiter = raw.find_first_of("#?") != std::string::npos;
+        if (literal_delimiter && !url.host().isEmpty())
+          throw std::invalid_argument("Recorded camera URI has an unescaped fragment or query delimiter");
         GError* error = nullptr;
         gchar* decoded = g_filename_from_uri(uri.c_str(), nullptr, &error);
         if (error)
           g_error_free(error);
-        if (decoded && (!url.host().isEmpty() || std::filesystem::is_regular_file(decoded))) {
+        if (decoded && !literal_delimiter && (!url.host().isEmpty() || std::filesystem::is_regular_file(decoded))) {
           // Keep a decoded localhost target even when it is missing. A raw
           // localhost/... fallback would name an unrelated game-relative file.
           files.emplace_back(decoded);
