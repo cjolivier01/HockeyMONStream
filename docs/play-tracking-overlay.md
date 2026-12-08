@@ -148,8 +148,10 @@ overshoot brake, a brake on a change of direction, and the brake that follows
 a catch-up window. The ramp starts where the box was before the brake's first
 frame, however little that frame slowed the box. The brake after a catch-up
 window is the exception: it begins on the frame the window ends, once the box
-has already moved, so its ramp starts where the box is. A brake on a box that
-is barely moving is not drawn.
+has already moved, so its ramp starts where the box is. If the box also met
+the arena's edge on that frame, the engine has cut its speed since, and the
+ramp is drawn from where the box was. A brake on a box that is barely moving
+is not drawn.
 
 ## Breakaway detector
 

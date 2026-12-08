@@ -534,6 +534,22 @@ bool verify_breakaway_detection_units(const YAML::Node& original) {
           applied.nonstop_delay_count == 12,
       "Breakaway detection edited after a checkpoint is converted as before it");
 
+  // At half the reference frame rate a gain doubles. One that no longer fits a float is refused,
+  // and nothing changes.
+  auto slow = DsPlayTrackerCreateCpuTracker(crop, yaml, gst_hm_playtracker::CameraGeometry{rink, 15});
+  if (!expect(slow.ok(), "Create a scaled tracker at half the reference frame rate"))
+    return false;
+  const engine::PlayDetectorConfig slow_before = slow->play_tracker_config.play_detector;
+  DsPlayTrackerRuntimeTuning out_of_range;
+  out_of_range.apply_to_follower_box = false;
+  out_of_range.group_velocity_speed_ratio = std::numeric_limits<float>::max();
+  ok &= expect(
+      near(slow_before.group_velocity_speed_ratio, 0.6f) &&
+          !DsPlayTrackerApplyCpuRuntimeTuning(&*slow, out_of_range).ok() &&
+          same_detection(slow->play_tracker_config.play_detector, slow_before) &&
+          same_detection(slow->play_tracker->breakaway_detection(), slow_before),
+      "A converted gain that does not fit a float is refused without changing the tracker");
+
   // Accumulated updates stay in the units they arrived in, and a source created later converts
   // them once.
   DsPlayTrackerCtx context;
