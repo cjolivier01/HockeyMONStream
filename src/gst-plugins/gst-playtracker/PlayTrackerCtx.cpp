@@ -21,6 +21,7 @@
 #include <iostream>
 #include <limits>
 #include <set>
+#include <stdexcept>
 
 #include <stdio.h>
 #include <stdlib.h>
