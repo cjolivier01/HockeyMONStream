@@ -163,16 +163,18 @@ the change and after it.
 [https://github.com/cjolivier01/HockeyMONStream/pull/573](https://github.com/cjolivier01/HockeyMONStream/pull/573)
 
 With ONNX sessions on the CPU in a ROCm build, the rink model loaded on rocky
-and segmented a stitched frame: three loads and four inferences took 16 s.
-The same run at the base failed to load the model.
+and segmented a stitched frame. The smoke test loads it three times and took
+16 s in all. The same run at the base failed to load the model.
 [https://github.com/cjolivier01/HockeyMONStream/pull/574](https://github.com/cjolivier01/HockeyMONStream/pull/574)
 
 ### Work in progress
 
 Six units of milestone 8 are written and not merged. Each is a branch on
 `origin` with no pull request, stacked in this order on the `master` that
-holds the three merges of December 7. The top of the stack builds for ROCm,
-and its program, CLI and element tests pass on rocky:
+holds everything named above. The top of the stack builds for ROCm, and its
+program, CLI and element tests pass on rocky. A unit's pull request takes
+its row out of this table and its clause out of the milestone table's open
+column:
 
 | Branch | What it does | State |
 | --- | --- | --- |
