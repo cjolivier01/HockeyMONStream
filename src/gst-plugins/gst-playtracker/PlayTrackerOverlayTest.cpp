@@ -1123,6 +1123,71 @@ void a_brake_the_acceleration_limit_holds_back_is_followed_from_where_the_box_wa
   }
 }
 
+// A box that reaches the arena's edge on the step its catch-up window ends entered the brake with
+// the speed it was carrying, and the engine cuts that speed afterwards. The ramp is drawn from
+// where the box was, as every other brake's is, and not from where the edge left it.
+void a_brake_after_a_catch_up_window_that_reaches_the_arena_edge() {
+  PlayTrackerConfig config = make_config();
+  for (auto& box : config.living_boxes)
+    box.max_accel_x = 1000;
+  config.living_boxes[0].post_nonstop_stop_delay_count = 6;
+  const BBox beyond = centered(kArena.right - 100.0F, 1500, 1200, 300);
+  Camera camera(config);
+  camera.settle(centered(6000, 1500, 1200, 300));
+  const auto fast = camera.tracker.get_live_box(0);
+  // A catch-up window of one frame ends on the second step after this, and the brake begins there.
+  fast->adjust_speed(1000.0F, std::nullopt, 1.0F, /*nonstop_delay=*/1);
+  camera.step(beyond);
+  const float entry = fast->get_translation_state().current_speed_x;
+  expect(entry > 20, "the play region is moving to the right");
+  // Just inside the edge, so the step that ends the window carries it out whatever speed that
+  // step settles on, and the engine stops it there after the brake has taken that speed.
+  const float width = fast->bounding_box().width();
+  camera.tracker.set_bboxes({BBox(kArena.right - width - 2.0F, 1350, kArena.right - 2.0F, 1650)});
+  // Let the history see the box there, as it would have seen it arrive.
+  camera.history.Update(camera.tracker, camera.applied);
+  const float before = fast->bounding_box().center().x;
+  camera.step(beyond);
+  const auto& brake = camera.history.boxes()[0].brakes[0];
+  expect(brake.active && brake.frames == 6, "the brake after the catch-up window is followed");
+  expect(std::abs(brake.speed) > 1.0F, "it entered with the speed the box was carrying");
+  expect(near(fast->bounding_box().right, kArena.right, 0.5F), "the edge stopped the box on that step");
+  expect(
+      std::abs(fast->get_translation_state().current_speed_x - brake.speed) > std::abs(brake.speed) * 1e-3F,
+      "and cut its speed after the brake began");
+  expect(near(brake.origin.x, before, 0.01F), "so the ramp starts where the box was");
+  const auto plan = of(camera.draw().lines, Part::kBrakePlan);
+  expect(
+      !plan.empty() && near(plan.back().from.x, before + 2.5F * brake.speed, 0.05F),
+      "and its resting line is where the promised ramp ends");
+}
+
+// A box the arena's edge had already stopped keeps no speed, so the brake that follows its catch-up
+// window promises no ramp and nothing is drawn for it.
+void a_brake_after_a_catch_up_window_at_the_arena_edge() {
+  PlayTrackerConfig config = make_config();
+  for (auto& box : config.living_boxes)
+    box.max_accel_x = 1000;
+  config.living_boxes[0].post_nonstop_stop_delay_count = 6;
+  const BBox beyond = centered(kArena.right - 100.0F, 1500, 1200, 300);
+  Camera camera(config);
+  camera.settle(centered(6000, 1500, 1200, 300));
+  const auto fast = camera.tracker.get_live_box(0);
+  // A catch-up window of one frame ends on the second step after this, and the brake begins there.
+  fast->adjust_speed(1000.0F, std::nullopt, 1.0F, /*nonstop_delay=*/1);
+  camera.step(beyond);
+  expect(fast->get_translation_state().current_speed_x > 10, "the play region is moving to the right");
+  // Its right edge already on the arena's: the engine clears the speed before the window ends, so
+  // the brake takes none.
+  camera.tracker.set_bboxes({BBox(kArena.right - 1200.0F, 1350, kArena.right, 1650)});
+  camera.step(beyond);
+  const auto& brake = camera.history.boxes()[0].brakes[0];
+  expect(brake.active && brake.frames == 6, "the brake after the catch-up window is followed");
+  expect(near(fast->bounding_box().right, kArena.right, 0.5F), "the play region is held at the arena's edge");
+  expect(brake.speed == 0.0F, "and entered the brake with no speed");
+  expect(of(camera.draw().lines, Part::kBrakePlan).empty(), "so no ramp is drawn for it");
+}
+
 // A brake on the vertical axis is followed and drawn like one on the horizontal axis, with its ticks
 // down the box's path.
 void a_vertical_brake_is_drawn_down_the_path() {
@@ -1148,6 +1213,21 @@ void a_vertical_brake_is_drawn_down_the_path() {
       "the resting line lies across the path where the ramp ends");
   for (const auto& tick : plan)
     expect(near(tick.from.y, tick.to.y) && !near(tick.from.x, tick.to.x), "each mark lies across a vertical path");
+  // The speed bar stands on the box, across its path, as tall as the share of the entry speed the
+  // box kept on this step.
+  const auto actual = of(camera.draw().lines, Part::kBrakeSpeed);
+  const Point center = fast->bounding_box().center();
+  const float moved = history.velocity.dy;
+  expect(
+      actual.size() == 2 && near(actual.back().from.y, center.y) && near(actual.back().to.y, center.y),
+      "the speed bar lies across the vertical path, on the box");
+  expect(moved > 0 && moved < speed, "the box slowed on the brake's first step");
+  expect(
+      near(
+          std::abs(actual.back().to.x - actual.back().from.x),
+          2 * camera.frame().height() * 0.06F * moved / speed,
+          0.05F),
+      "and is as tall as the box's speed on this step");
 }
 
 // A skater moving at exactly the speed that counts does count, as the detector has it.
@@ -1602,6 +1682,8 @@ int main() {
     brake_ramp_is_one_tick_per_promised_frame();
     a_brake_is_followed_from_where_it_began();
     a_brake_the_acceleration_limit_holds_back_is_followed_from_where_the_box_was();
+    a_brake_after_a_catch_up_window_that_reaches_the_arena_edge();
+    a_brake_after_a_catch_up_window_at_the_arena_edge();
     a_vertical_brake_is_drawn_down_the_path();
     a_skater_at_the_counting_speed_counts();
     vote_shows_the_count_against_the_required_share();

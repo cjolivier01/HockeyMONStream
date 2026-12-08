@@ -439,16 +439,16 @@ int main(int argc, char** argv) {
       // box and not the crop the recording published.
       const auto& guided_original = (*guided)->original();
       const auto& guided_baseline = (*guided)->baseline();
-      check(guided_baseline.size() <= guided_original.size(), "the Baseline is a part of the recording");
+      check(guided_baseline.size() == guided_original.size(), "both replays cover the same samples");
       size_t compared = 0;
-      for (const auto& frame : guided_baseline) {
-        const auto recorded = std::find_if(guided_original.begin(), guided_original.end(), [&](const Frame& other) {
-          return other.sample_id == frame.sample_id;
-        });
-        if (recorded == guided_original.end() || !frame.overlays || !frame.follower || !recorded->native_follower)
+      for (size_t i = 0; i < guided_baseline.size(); ++i) {
+        const Frame& frame = guided_baseline[i];
+        const Frame& recorded = guided_original[i];
+        check(frame.sample_id == recorded.sample_id, "the two replays are paired by sample");
+        if (!frame.overlays || !frame.follower || !recorded.follower || !recorded.native_follower)
           continue;
         check(has(*frame.overlays, *frame.follower), "the Baseline draws the camera's own box");
-        check(!has(*frame.overlays, *recorded->follower), "and not the crop the recording published");
+        check(!has(*frame.overlays, *recorded.follower), "and not the crop the recording published");
         ++compared;
       }
       check(compared > 100, "the Baseline of the guided recording was compared");
