@@ -101,12 +101,12 @@ int main() {
         "  videos: {left: [stale-left.mp4], right: [stale-right.mp4]}\n"
         "  stitching: {frame_offsets: {left: 2.5, right: 0}}\n"
         "pipeline:\n"
-        "  source0: {uri-list: [file:///recorded/left-1.mp4, file:///recorded/left%202.mp4]}\n"
-        "  source1: {uri-list: [file:///recorded/right-1.mp4, file://localhost/recorded/localhost.mp4]}\n");
+        "  source0: {uri-list: [file:///recorded/left-1.mp4, file:///recorded/left-2.mp4]}\n"
+        "  source1: {uri-list: [file:///recorded/right-1.mp4]}\n");
     const auto left = ExperimentLaunchCameraFiles(launch_config, launch_config["game"], 0);
     const auto right = ExperimentLaunchCameraFiles(launch_config, launch_config["game"], 1);
-    if (left != std::vector<std::string>{"/recorded/left-1.mp4", "/recorded/left 2.mp4"} ||
-        right != std::vector<std::string>{"/recorded/right-1.mp4", "/recorded/localhost.mp4"})
+    if (left != std::vector<std::string>{"/recorded/left-1.mp4", "/recorded/left-2.mp4"} ||
+        right != std::vector<std::string>{"/recorded/right-1.mp4"})
       throw std::runtime_error("Historical replay did not use the actual launch chapter URIs");
     if (ExperimentLaunchCameraFiles(YAML::Load("{}"), launch_config["game"], 0) !=
         std::vector<std::string>{"stale-left.mp4"})
@@ -146,13 +146,49 @@ int main() {
     }
     if (!rejected_uri)
       throw std::runtime_error("A non-local file URI authority was accepted");
-    const auto semicolon = ExperimentLaunchCameraFiles(
-        YAML::Load("pipeline: {source0: {uri-list: [file:///tmp/left%3B1.mp4]}}"),
-        launch_config["game"],
-        0);
-    if (semicolon != std::vector<std::string>{"/tmp/left;1.mp4"} ||
-        ExperimentCameraUri(semicolon.front()) != "file:///tmp/left%3B1.mp4")
+    QTemporaryDir uri_directory;
+    if (!uri_directory.isValid())
+      return 18;
+    auto touch = [&](const QString& name) {
+      const QString path = uri_directory.filePath(name);
+      QFile file(path);
+      if (!file.open(QIODevice::WriteOnly))
+        throw std::runtime_error("Could not create URI fixture");
+      file.write("video");
+      return path;
+    };
+    auto launch_uri = [&](const QString& uri) {
+      YAML::Node document;
+      document["pipeline"]["source0"]["uri-list"].push_back(uri.toStdString());
+      return ExperimentLaunchCameraFiles(document, YAML::Node(), 0);
+    };
+    const QString literal_percent = touch("literal%20name.mp4"), decoded_space = touch("space name.mp4");
+    if (launch_uri("file://" + literal_percent) != std::vector<std::string>{literal_percent.toStdString()})
+      throw std::runtime_error("A raw native percent escape was decoded");
+    QString encoded_space_uri = "file://" + decoded_space;
+    encoded_space_uri.replace(' ', "%20");
+    if (launch_uri(encoded_space_uri) != std::vector<std::string>{decoded_space.toStdString()})
+      throw std::runtime_error("An encoded space was not decoded");
+    const QString literal_space = touch("literal name.mp4");
+    QString both_space_uri = "file://" + literal_space;
+    both_space_uri.replace(' ', "%20");
+    if (launch_uri(both_space_uri) != std::vector<std::string>{literal_percent.toStdString()})
+      throw std::runtime_error("A raw native path lost to an encoded fallback");
+    const QString raw_hash = touch("hash#name.mp4"), raw_question = touch("question?name.mp4"),
+                  raw_invalid = touch("bad%zzname.mp4");
+    for (const QString& path : {raw_hash, raw_question, raw_invalid})
+      if (launch_uri("file://" + path) != std::vector<std::string>{path.toStdString()})
+        throw std::runtime_error("A raw native special character was truncated or rejected");
+    const QString semicolon = touch("semi;name.mp4");
+    if (launch_uri("file://" + semicolon) != std::vector<std::string>{semicolon.toStdString()})
+      throw std::runtime_error("An escaped semicolon was not decoded to its literal chapter");
+    QString encoded_semicolon = "file://" + semicolon;
+    encoded_semicolon.replace(';', "%3B");
+    if (ExperimentCameraUri(semicolon.toStdString()) != encoded_semicolon.toStdString())
       throw std::runtime_error("An escaped semicolon was not preserved through playlist encoding");
+    const QString localhost = touch("localhost.mp4");
+    if (launch_uri("file://localhost" + localhost) != std::vector<std::string>{localhost.toStdString()})
+      throw std::runtime_error("A localhost launch URI was not resolved");
 
     auto generation = hm::stitching::stitched_output_generation_id("historical-hugin\n", 2.5, 4000, 2000);
     if (!generation.ok())
@@ -199,7 +235,10 @@ int main() {
         "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
         "VALUES('run-direct','game','now','hm','{}','{}',1)");
     direct_run.Execute();
-    const std::string direct_launch = "game: {videos: {left: [direct-left.mp4], right: [direct-right.mp4]}}\n";
+    const std::string direct_launch =
+        "source_video_paths: [actual-left.mp4, actual-right.mp4]\n"
+        "stitching: {frame_offsets: {left: 2.5, right: 0}}\n"
+        "game: {videos: {left: [direct-left.mp4], right: [direct-right.mp4]}}\n";
     hm::recording::Statement direct_event(
         db.get(),
         "INSERT INTO config_events(run_id,event_id,sample_boundary,kind,key,value,artifact_name,artifact_contents) "
@@ -239,8 +278,32 @@ int main() {
     if (!direct)
       throw std::runtime_error("The direct HockeyMON launch event is missing");
     const auto direct_resolved = ExperimentLaunchConfiguration(*direct, &direct_format);
-    if (direct_format || direct_resolved["game"]["videos"]["left"][0].as<std::string>() != "direct-left.mp4")
+    if (direct_format || ExperimentDirectHockeyMonCameraFiles(direct_resolved, direct_resolved["game"], 0, "") !=
+                             std::vector<std::string>{"actual-left.mp4"} ||
+        ExperimentDirectHockeyMonCameraFiles(direct_resolved, direct_resolved["game"], 1, "") !=
+            std::vector<std::string>{"actual-right.mp4"} ||
+        ExperimentCameraOffsetNs(direct_resolved, 0, 50, true) != 50000000)
       throw std::runtime_error("A direct HockeyMON launch configuration was rejected");
+    const YAML::Node partitioned = YAML::Load(
+        "source_video_paths: [left-1.mp4, left-2.mp4, right-1.mp4]\n"
+        "game: {videos: {left: [left-1.mp4, left-2.mp4], right: [right-1.mp4]}}");
+    if (ExperimentDirectHockeyMonCameraFiles(partitioned, partitioned["game"], 0, "") !=
+            std::vector<std::string>{"left-1.mp4", "left-2.mp4"} ||
+        ExperimentDirectHockeyMonCameraFiles(partitioned, partitioned["game"], 1, "") !=
+            std::vector<std::string>{"right-1.mp4"})
+      throw std::runtime_error("A matching direct chapter partition was rejected");
+    bool ambiguous_partition = false;
+    try {
+      ExperimentDirectHockeyMonCameraFiles(
+          partitioned,
+          YAML::Load("videos: {left: [stale-left.mp4], right: [stale-right.mp4]}"),
+          0,
+          "");
+    } catch (const std::invalid_argument&) {
+      ambiguous_partition = true;
+    }
+    if (!ambiguous_partition)
+      throw std::runtime_error("A stale direct chapter partition was accepted");
     if (ExperimentStitchingGenerationRequired(direct_format, true, true, ""))
       throw std::runtime_error("Direct HockeyMON replay lost its selected-game calibration fallback");
     recording.recompute = false;

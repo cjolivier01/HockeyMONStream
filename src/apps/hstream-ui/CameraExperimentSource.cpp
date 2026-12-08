@@ -231,16 +231,24 @@ std::vector<std::string> ExperimentLaunchCameraFiles(
       for (const auto& entry : launch) {
         const std::string uri = entry.as<std::string>();
         const QUrl url(QString::fromStdString(uri));
-        if (uri.rfind("file://", 0) != 0 || !url.isValid() || url.scheme() != "file" ||
+        if (uri.rfind("file://", 0) != 0 || url.scheme() != "file" ||
             (!url.host().isEmpty() && url.host().compare("localhost", Qt::CaseInsensitive) != 0))
           throw std::invalid_argument("Recorded camera URI is not a local file");
+        // Native launch events store file:// followed by the raw path. Prefer
+        // that exact file, and decode only a genuinely encoded URI fallback.
+        const std::string raw = uri.substr(7);
+        if (std::filesystem::is_regular_file(raw)) {
+          files.push_back(raw);
+          continue;
+        }
         GError* error = nullptr;
         gchar* decoded = g_filename_from_uri(uri.c_str(), nullptr, &error);
         if (error)
           g_error_free(error);
-        if (!decoded)
-          throw std::invalid_argument("Recorded camera URI is not a local file");
-        files.emplace_back(decoded);
+        if (decoded && std::filesystem::is_regular_file(decoded))
+          files.emplace_back(decoded);
+        else
+          files.push_back(raw);
         g_free(decoded);
       }
       return files;
@@ -253,6 +261,56 @@ std::vector<std::string> ExperimentLaunchCameraFiles(
   for (const auto& entry : saved)
     files.push_back(entry.as<std::string>());
   return files;
+}
+
+std::vector<std::string> ExperimentDirectHockeyMonCameraFiles(
+    const YAML::Node& resolved,
+    const YAML::Node& game,
+    unsigned camera,
+    const std::string& directory) {
+  if (camera >= 2)
+    throw std::invalid_argument("Camera index must be left or right");
+  const auto archived = resolved["source_video_paths"];
+  if (archived && archived.IsSequence() && archived.size() != 0) {
+    std::vector<std::string> actual;
+    for (const auto& entry : archived) {
+      const std::string path = entry.as<std::string>();
+      if (path.empty())
+        throw std::invalid_argument("Recorded launch camera path is empty");
+      actual.push_back(path);
+    }
+    if (actual.size() == 2)
+      return {actual[camera]};
+    if (actual.size() < 2)
+      throw std::invalid_argument("Direct recording does not have two launch cameras");
+    const auto saved_left = game["videos"]["left"].as<std::vector<std::string>>();
+    const auto saved_right = game["videos"]["right"].as<std::vector<std::string>>();
+    auto normalized = [&](const std::string& value) {
+      std::filesystem::path path(value);
+      if (path.is_relative())
+        path = std::filesystem::path(directory) / path;
+      return path.lexically_normal().string();
+    };
+    std::vector<std::string> saved = saved_left;
+    saved.insert(saved.end(), saved_right.begin(), saved_right.end());
+    if (saved.size() == actual.size()) {
+      const bool matches = std::equal(
+          saved.begin(),
+          saved.end(),
+          actual.begin(),
+          [&](const std::string& left, const std::string& right) {
+            return normalized(left) == normalized(right);
+          });
+      if (matches)
+        return camera == 0 ? saved_left : saved_right;
+    }
+    throw std::invalid_argument(
+        "Direct recording's launch chapters cannot be partitioned between cameras; select its uncropped stitched archive");
+  }
+  const auto saved = game["videos"][camera == 0 ? "left" : "right"];
+  if (!saved || !saved.IsSequence() || saved.size() == 0)
+    throw std::invalid_argument("The recording has no launch camera playlist");
+  return saved.as<std::vector<std::string>>();
 }
 
 bool ExperimentStitchingGenerationRequired(
@@ -300,7 +358,19 @@ double ExperimentCameraOffsetNs(
   if (camera >= 2)
     throw std::invalid_argument("Camera index must be left or right");
   const char* side = camera == 0 ? "left" : "right";
-  const auto offset = config["game"]["stitching"]["frame_offsets"][side];
+  YAML::Node offset;
+  if (const auto game = config["game"]; game && game.IsMap()) {
+    if (const auto stitching = game["stitching"]; stitching && stitching.IsMap()) {
+      if (const auto offsets = stitching["frame_offsets"]; offsets && offsets.IsMap())
+        offset = offsets[side];
+    }
+  }
+  if (!offset || offset.IsNull()) {
+    if (const auto stitching = config["stitching"]; stitching && stitching.IsMap()) {
+      if (const auto offsets = stitching["frame_offsets"]; offsets && offsets.IsMap())
+        offset = offsets[side];
+    }
+  }
   YAML::Node archived_offset;
   if (const auto pipeline = config["pipeline"]; pipeline && pipeline.IsMap()) {
     if (const auto stitcher = pipeline["hmstitcher"]; stitcher && stitcher.IsMap())
@@ -354,8 +424,13 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     const auto game = staged_media && archived ? staged_config["game"] : config["game"];
     for (unsigned i = 0; i < 2; ++i) {
       const char* side = i == 0 ? "left" : "right";
-      const auto files = archived ? ExperimentLaunchCameraFiles(config, game, i, staged_media)
-                                  : game["videos"][side].as<std::vector<std::string>>();
+      std::vector<std::string> files;
+      if (!archived)
+        files = game["videos"][side].as<std::vector<std::string>>();
+      else if (native_launch || staged_media)
+        files = ExperimentLaunchCameraFiles(config, game, i, staged_media);
+      else
+        files = ExperimentDirectHockeyMonCameraFiles(config, game, i, media.directory);
       if (files.empty())
         return absl::InvalidArgumentError(
             "The game needs its recorded left/right playlists and synchronization offsets");
@@ -364,7 +439,7 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
         fs::path path(entry);
         if (path.is_relative())
           path = fs::path(media.directory) / path;
-        if (!fs::is_regular_file(path))
+        if (!std::filesystem::is_regular_file(path))
           return absl::NotFoundError("Original camera chapter is missing: " + path.string());
         camera.files.push_back(path.string());
       }

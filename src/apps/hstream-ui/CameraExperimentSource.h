@@ -63,6 +63,14 @@ std::vector<std::string> ExperimentLaunchCameraFiles(
     unsigned camera,
     bool staged_media = false);
 
+// Resolves HockeyMON's ordered actual launch sources. Two inputs are Left/Right;
+// longer lists must match the saved chapter partition exactly.
+std::vector<std::string> ExperimentDirectHockeyMonCameraFiles(
+    const YAML::Node& resolved,
+    const YAML::Node& game,
+    unsigned camera,
+    const std::string& directory);
+
 // Resolves the previously configured left/right playlists and validates the
 // existing maps. Never recalibrates a historical experiment implicitly.
 absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
