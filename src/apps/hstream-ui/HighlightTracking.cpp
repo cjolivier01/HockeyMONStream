@@ -100,7 +100,7 @@ QStringList HighlightTrackingRuns(const QString& path, const QString& game, QStr
   try {
     Database db(string(path));
     db.Validate();
-    Statement s(db.get(), "SELECT run_id FROM runs WHERE game_id=? ORDER BY started_utc DESC");
+    Statement s(db.get(), "SELECT run_id FROM runs WHERE completed=1 AND game_id=? ORDER BY started_utc DESC");
     s.Bind(1, string(game));
     while (s.Next())
       result.append(qstring(s.Text(0)));

@@ -170,8 +170,9 @@ int main() {
                                       const QString& run,
                                       const QString& game,
                                       bool completed,
-                                      const QString& started = "2026-12-08T00:00:00Z") {
-    const QString path = published.filePath(QString("game_telemetry-%1.db").arg(generation));
+                                      const QString& started = "2026-12-08T00:00:00Z",
+                                      const QString& prefix = "game") {
+    const QString path = published.filePath(QString("%1_telemetry-%2.db").arg(prefix).arg(generation));
     if (!write_file(path, ""))
       throw std::runtime_error("Cannot create recording database fixture");
     hm::recording::Database db(path.toStdString(), true);
@@ -215,6 +216,33 @@ int main() {
         recordings[2].generation == 1 && recordings[2].run_id == "run-one" && recordings[2].panorama_path.isEmpty(),
         "older generations remain selectable and ambiguous archives stay unbound");
   }
+  recording_database(20, "run-merged-a", "game", true);
+  {
+    const QString path = published.filePath("game_telemetry-20.db");
+    hm::recording::Database db(path.toStdString(), true);
+    db.Exec(
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "SELECT 'run-merged-b',game_id,started_utc,producer,source_config,effective_config,completed FROM runs");
+  }
+  recording_database(21, "run-foreign", "game", true, "2026-12-08T00:00:00Z", "foreign");
+  ok &= expect(
+      write_file(published.filePath("game-stitched_output-with-audio-20.mp4"), "merged") &&
+          write_file(published.filePath("game-stitched_output-with-audio-21.mp4"), "foreign"),
+      "merged and foreign archive fixtures must be writable");
+  const auto ambiguous_identities = hm::ui::DiscoverCameraRecordings(published.path(), "game");
+  ok &= expect(ambiguous_identities.size() == 6, "merged and foreign completed runs remain discoverable");
+  int merged = 0, foreign = 0;
+  for (const auto& entry : ambiguous_identities) {
+    if (entry.generation == 20) {
+      ++merged;
+      ok &= expect(entry.panorama_path.isEmpty(), "a merged database cannot bind one archive to multiple runs");
+    }
+    if (entry.generation == 21) {
+      ++foreign;
+      ok &= expect(entry.panorama_path.isEmpty(), "a foreign database prefix cannot borrow the game's archive");
+    }
+  }
+  ok &= expect(merged == 2 && foreign == 1, "merged and foreign fixtures remain visible for explicit media selection");
   ok &= expect(
       hm::ui::DiscoverCameraRecordings(published.path(), "missing").isEmpty(),
       "recording discovery does not borrow another game's telemetry");

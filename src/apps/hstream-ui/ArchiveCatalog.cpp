@@ -203,19 +203,6 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
         entry.database_path = file.absoluteFilePath();
         entry.run_id = QString::fromStdString(runs.Text(0));
         entry.started_utc = QString::fromStdString(runs.Text(1));
-        const ArchiveEntry* panorama = nullptr;
-        bool ambiguous_panorama = false;
-        for (const auto& archive : archives) {
-          if (archive.kind != "stitched" || archive.generation != entry.generation)
-            continue;
-          if (panorama) {
-            ambiguous_panorama = true;
-            break;
-          }
-          panorama = &archive;
-        }
-        if (panorama && !ambiguous_panorama)
-          entry.panorama_path = panorama->path;
         result.push_back(entry);
       }
     } catch (const std::exception& error) {
@@ -227,6 +214,29 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
       return left.generation > right.generation;
     return left.started_utc > right.started_utc;
   });
+  const QString canonical_stem = QString::fromStdString(hm::recording::TelemetryDatabaseStem(game_id.toStdString()));
+  for (int index = 0; index < result.size(); ++index) {
+    auto& entry = result[index];
+    const bool unique_generation = (index == 0 || result[index - 1].generation != entry.generation) &&
+        (index + 1 == result.size() || result[index + 1].generation != entry.generation);
+    const QString prefix = canonical_stem + "-" + QString::number(entry.generation) + ".";
+    const QString filename = QFileInfo(entry.database_path).fileName();
+    const bool canonical_identity = filename == prefix + "db" || filename == prefix + "sqlite";
+    if (!unique_generation || !canonical_identity)
+      continue;
+    const ArchiveEntry* panorama = nullptr;
+    for (const auto& archive : archives) {
+      if (archive.kind != "stitched" || archive.generation != entry.generation)
+        continue;
+      if (panorama) {
+        panorama = nullptr;
+        break;
+      }
+      panorama = &archive;
+    }
+    if (panorama)
+      entry.panorama_path = panorama->path;
+  }
   return result;
 }
 

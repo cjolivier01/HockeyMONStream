@@ -20,9 +20,10 @@ inference. Native SQLite recordings use their archived launch configuration for
 camera order, chapter order, source starts, synchronization, blend, rotation,
 precision, and tone. The selected maps must also reproduce the recorded
 Hugin/rotation/canvas generation and exact artifact revision. Preparation reports
-a mismatch instead of substituting a newer calibration; select the recording's
-uncropped stitched archive when its historical maps are unavailable. Preparation
-does not recalibrate.
+a mismatch instead of substituting a newer calibration. A selected segment whose
+geometry has no stitched-output identity, including a maskless segment, requires
+its uncropped stitched archive rather than launch-time rotation. Preparation does
+not recalibrate.
 
 For legacy and manually configured sources without an archived launch document,
 original-camera preview uses the effective seam blend and feather width from the
@@ -46,9 +47,12 @@ outside that crop.
 publication generation with completed telemetry for the game. Each explicit
 version binds its exact database and native run UUID. Preparation freezes that
 selection. A unique stitched archive with the same generation is paired as its
-panorama candidate; ambiguous archives stay unbound. Manual database and legacy
-selections remain available as **Custom recording**. Versions without a stitched
-archive can still use compatible original cameras or metadata-only inspection.
+panorama candidate when a canonical game database has one completed selected-game
+run and an unambiguous stitched candidate. Merged databases, foreign-prefix
+databases and duplicate archives stay unbound and require explicit media
+selection. Manual database and legacy selections remain available as **Custom
+recording**. Versions without a stitched archive can still use compatible original
+cameras or metadata-only inspection.
 
 **Camera trajectory** defaults to **Current code + current config**. Preparation
 restores the selected recording's checkpoint and exact ordered player inputs.
@@ -67,6 +71,12 @@ or checkpoint implementation changes.
 
 The defaults come from `camera_experiments.recording_version: latest` and
 `camera_experiments.trajectory_mode: current` in the shared baseline.
+
+Source confirmation is bound to the exact database, native run, source geometry,
+panorama and recording kind. Changing any established member clears it. The first
+native-run discovery may fill an unknown run for the same confirmed database and
+media. A newly published Latest or a changed established run requires fresh
+confirmation before a current-config trial can start.
 
 ## Try a camera change
 

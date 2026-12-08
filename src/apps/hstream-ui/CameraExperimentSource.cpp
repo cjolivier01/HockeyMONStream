@@ -355,17 +355,15 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
           std::to_string(artifacts->canvas_size.height) + "; the recording uses " + std::to_string(width) + "x" +
           std::to_string(height) + ". Select the maps used for this recording.");
     if (archived) {
-      const std::string recorded_generation = output_generation.empty()
-          ? config["rink"]["stitched_output_generation"].as<std::string>("")
-          : output_generation;
-      if (!output_generation.empty()) {
-        auto rotation = hm::stitching::stitched_output_generation_rotation(output_generation, artifacts->generation_id);
-        if (!rotation.ok())
-          return rotation.status();
-        media.rotation = *rotation;
-      }
+      if (output_generation.empty())
+        return absl::FailedPreconditionError(
+            "The selected recording segment has no stitched-output identity; select its uncropped stitched archive");
+      auto rotation = hm::stitching::stitched_output_generation_rotation(output_generation, artifacts->generation_id);
+      if (!rotation.ok())
+        return rotation.status();
+      media.rotation = *rotation;
       auto generation = ValidateExperimentStitchingGeneration(
-          recorded_generation, artifacts->generation_id, media.rotation, width, height);
+          output_generation, artifacts->generation_id, media.rotation, width, height);
       if (!generation.ok())
         return generation;
     }

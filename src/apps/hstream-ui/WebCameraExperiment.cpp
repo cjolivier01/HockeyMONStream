@@ -331,7 +331,7 @@ void PublishCameraExperimentCatalog(
     std::size_t& published_views,
     std::uint64_t& revision,
     const QJsonObject& workflow) {
-  require(views.size() >= 2 && views.size() <= std::numeric_limits<int>::max(), "Invalid camera view count");
+  require(!views.empty() && views.size() <= std::numeric_limits<int>::max(), "Invalid camera view count");
   require(published_views <= views.size(), "Camera history cannot remove published views");
   const auto frame_count = views.front().frames ? views.front().frames->size() : 0;
   require(frame_count > 0 && frame_count <= 50000, "Invalid camera trajectory size");
