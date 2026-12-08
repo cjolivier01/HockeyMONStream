@@ -180,11 +180,14 @@ worker-state event so the browser can retire and reopen video in order.
 Camera Experiments accept sequential typed stdin commands for play/pause, Stop,
 frame seek, comparison view, overlays, repeat, real-time playback, source
 confirmation, parameter/rink-aware trials, Save and Close. Native events use
-`HSTREAM_CAMERA_EXPERIMENT ` and fence run, stage, generation and request. The
-browser presentation receipt must match the operation and original source PTS
-before a seek is ready. Stop retires the source while retaining the browser peer;
-Close retires the worker before server ownership is released. A bounded client
-lease sends abandoned sessions through the same supervised cleanup.
+`HSTREAM_CAMERA_EXPERIMENT ` and fence run, stage, generation and request. A
+deferred browser Play also carries `expected_request` from its automatic Baseline
+View acknowledgment. Native rejects that Play if another command has advanced
+the session; ordinary Play omits the optional field. The browser presentation
+receipt must match the operation and original source PTS before a seek is ready.
+Stop retires the source while retaining the browser peer; Close retires the
+worker before server ownership is released. A bounded client lease sends
+abandoned sessions through the same supervised cleanup.
 
 The native adapter writes a revisioned trajectory catalog separately from its
 frequent state messages. Save publishes `camera-trial-N.yaml` with an exact

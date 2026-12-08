@@ -8,7 +8,11 @@ namespace hm::gpu_preview {
 namespace {
 
 __global__ void write_rgba(
-    cudaSurfaceObject_t destination, const unsigned char* rgba, size_t pitch, unsigned width, unsigned height) {
+    cudaSurfaceObject_t destination,
+    const unsigned char* rgba,
+    size_t pitch,
+    unsigned width,
+    unsigned height) {
   const unsigned x = blockIdx.x * blockDim.x + threadIdx.x;
   const unsigned y = blockIdx.y * blockDim.y + threadIdx.y;
   if (x < width && y < height) {
@@ -33,6 +37,9 @@ cudaError_t WritePreviewTexture(
     cudaStream_t stream) {
   const dim3 block(32, 8);
   const dim3 grid((width + block.x - 1) / block.x, (height + block.y - 1) / block.y);
+  // GStreamer can reuse a thread whose previous CUDA context was destroyed.
+  // Judge this launch by its own error and the caller's completion event.
+  (void)cudaGetLastError();
   write_rgba<<<grid, block, 0, stream>>>(destination, static_cast<const unsigned char*>(rgba), pitch, width, height);
   return cudaGetLastError();
 }
