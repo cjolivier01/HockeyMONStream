@@ -719,6 +719,14 @@ int main(int argc, char** argv) {
             saved_detection["scale-speed-constraints"].as<float>() == 2.5f &&
             saved_detection["nonstop-delay-count"].as<int>() == 4,
         "saved trial records each breakaway detection override");
+    check(
+        (*session)->SaveTrial((directory / "skater-speed-trial.yaml").string(), *too_slow, binding).ok(),
+        "skater speed trial saves");
+    const auto saved_speed = YAML::LoadFile(
+        (directory / "skater-speed-trial.yaml").string())["tuning"]["play-tracker"]["hstream-runtime-tuning"];
+    check(
+        saved_speed.size() == 1 && saved_speed["min-considered-group-velocity"].as<float>() == 1000.0f,
+        "saved trial records the skater speed override, and only what the trial set");
     MediaBinding no_media;
     no_media.telemetry_origin_pts_ns = binding.telemetry_origin_pts_ns;
     check(

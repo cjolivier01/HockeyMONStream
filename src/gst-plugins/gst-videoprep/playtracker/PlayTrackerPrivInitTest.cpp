@@ -895,11 +895,31 @@ int main() {
 
   // Sparse breakaway detection updates that set different fields are separate
   // replay groups: a later one must not retire an earlier one from the history
-  // a reload replays. A refused value changes nothing.
-  const fs::path sparse_share =
-      write_sparse_runtime_config(tmpdir, "runtime_share.yaml", "group-ratio-threshold", 0.75f);
-  const fs::path sparse_nonstop =
-      write_sparse_runtime_config(tmpdir, "runtime_nonstop.yaml", "nonstop-delay-count", 9.0f);
+  // a reload replays. Each of the five arrives with the overshoot delay, and an
+  // update of the overshoot delay alone follows them all. A setting missing
+  // from the group key would leave its update in that last one's group, and
+  // the reload would lose it. A refused value changes nothing.
+  const auto write_tuning = [&tmpdir](const std::string& name, const std::string& fields) {
+    const fs::path path = tmpdir / name;
+    std::ofstream out(path);
+    out << "play-tracker:\n";
+    out << "  hstream-apply-to-fast-box: false\n";
+    out << "  hstream-apply-to-follower-box: true\n";
+    out << "  hstream-runtime-tuning:\n" << fields;
+    out << "  live-boxes:\n";
+    out << "    - name: current_roi\n";
+    out << "    - name: current_roi_aspect\n";
+    return path;
+  };
+  const std::vector<fs::path> breakaway_updates = {
+      write_tuning("runtime_share.yaml", "    group-ratio-threshold: 0.75\n    overshoot-stop-delay-count: 1\n"),
+      write_tuning("runtime_nonstop.yaml", "    nonstop-delay-count: 9\n    overshoot-stop-delay-count: 2\n"),
+      write_tuning(
+          "runtime_skater_speed.yaml", "    min-considered-group-velocity: 4.5\n    overshoot-stop-delay-count: 3\n"),
+      write_tuning("runtime_gain.yaml", "    group-velocity-speed-ratio: 0.5\n    overshoot-stop-delay-count: 4\n"),
+      write_tuning("runtime_limit_scale.yaml", "    scale-speed-constraints: 2.5\n    overshoot-stop-delay-count: 5\n"),
+      write_tuning("runtime_overshoot_delay.yaml", "    overshoot-stop-delay-count: 7\n"),
+  };
   const fs::path refused_share =
       write_sparse_runtime_config(tmpdir, "runtime_refused_share.yaml", "group-ratio-threshold", 0.25f);
   const auto breakaway_detection_tuned = [&priv] {
@@ -909,12 +929,17 @@ int main() {
     const auto& tracker = tuned->play_trackers.find(0)->second;
     const auto& detection = tracker.play_tracker->breakaway_detection();
     const auto& recorded = tracker.play_tracker_config.play_detector;
-    return detection.group_ratio_threshold == 0.75f && detection.nonstop_delay_count == 9 &&
-        detection.min_considered_group_velocity == 3.0f && recorded.group_ratio_threshold == 0.75f &&
-        recorded.nonstop_delay_count == 9;
+    const auto tuned_to = [](const hm::play_tracker::PlayDetectorConfig& value) {
+      return value.min_considered_group_velocity == 4.5f && value.group_ratio_threshold == 0.75f &&
+          value.group_velocity_speed_ratio == 0.5f && value.scale_speed_constraints == 2.5f &&
+          value.nonstop_delay_count == 9;
+    };
+    return tuned_to(detection) && tuned_to(recorded) && recorded.overshoot_stop_delay_count == 7;
   };
-  if (!priv.SetProperty(hm::Property("runtime-tuning-config-file", sparse_share.string())) ||
-      !priv.SetProperty(hm::Property("runtime-tuning-config-file", sparse_nonstop.string())) ||
+  bool breakaway_updates_applied = true;
+  for (const fs::path& update : breakaway_updates)
+    breakaway_updates_applied &= priv.SetProperty(hm::Property("runtime-tuning-config-file", update.string()));
+  if (!breakaway_updates_applied ||
       priv.SetProperty(hm::Property("runtime-tuning-config-file", refused_share.string())) ||
       !breakaway_detection_tuned()) {
     std::cerr << "live breakaway detection tuning was not applied to the running tracker\n";

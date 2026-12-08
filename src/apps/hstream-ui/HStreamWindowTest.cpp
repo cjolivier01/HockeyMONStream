@@ -16493,8 +16493,10 @@ bool test_preset_reload_with_missing_tracker() {
       "  stitch_frame_time: '00:00:07.125'\n"
       "rink:\n"
       "  tracking: {cam_ignore_largest: true, cam_ignore_largest_count: 3}\n"
-      // A share between two slider steps, and a skater speed equal to the baseline.
-      "  camera: {breakaway_detection: {group_ratio_threshold: 0.625, min_considered_group_velocity: 3.0}}\n"
+      // A share between two slider steps, a skater speed equal to the baseline, and the other three
+      // away from it.
+      "  camera: {breakaway_detection: {group_ratio_threshold: 0.625, min_considered_group_velocity: 3.0,\n"
+      "    group_velocity_speed_ratio: 0.45, scale_speed_constraints: 2.5, nonstop_delay_count: 7}}\n"
       "hstream_ui:\n"
       "  stitching_calibration: {frame_count: 4, control_points: 1700}\n"
       "  playback_start_time: '00:12:30.250'\n");
@@ -16535,7 +16537,10 @@ bool test_preset_reload_with_missing_tracker() {
     if (!expect(
             window.cameraControlValue("Ignore_Largest_Count") == 3 &&
                 window.cameraControlValue("Breakaway_Group_Share_x100") == 63 &&
-                window.cameraControlValue("Breakaway_Skater_Speed_x10") == 30,
+                window.cameraControlValue("Breakaway_Skater_Speed_x10") == 30 &&
+                window.cameraControlValue("Breakaway_Catch_Up_Gain_x100") == 45 &&
+                window.cameraControlValue("Breakaway_Speed_Limit_Scale_x10") == 25 &&
+                window.cameraControlValue("Breakaway_Nonstop_Frames") == 7,
             "Canonical tracker controls must still load when their native config is unavailable"))
       return false;
     if (run == 0) {
@@ -16566,13 +16571,22 @@ bool test_preset_reload_with_missing_tracker() {
       // Untouched breakaway detection is kept as written: the share is not
       // rounded to its slider step and the default-valued speed is not dropped.
       YAML::Node kept_share, kept_speed;
+      bool kept_others = true;
+      for (const auto& [key, value] :
+           {std::pair{"group_velocity_speed_ratio", 0.45},
+            std::pair{"scale_speed_constraints", 2.5},
+            std::pair{"nonstop_delay_count", 7.0}}) {
+        YAML::Node kept;
+        kept_others &= lookup_yaml_path(saved, {"rink", "camera", "breakaway_detection", key}, &kept) &&
+            kept.as<double>() == value;
+      }
       if (!expect(
               lookup_yaml_path(
                   saved, {"rink", "camera", "breakaway_detection", "group_ratio_threshold"}, &kept_share) &&
                   kept_share.as<double>() == 0.625 &&
                   lookup_yaml_path(
                       saved, {"rink", "camera", "breakaway_detection", "min_considered_group_velocity"}, &kept_speed) &&
-                  kept_speed.as<double>() == 3.0 &&
+                  kept_speed.as<double>() == 3.0 && kept_others &&
                   !lookup_yaml_path(saved, {"hstream_ui", "camera_controls", "Breakaway_Group_Share_x100"}, nullptr),
               "An unavailable tracker config must leave saved breakaway detection exactly as it was")) {
         std::cerr << saved << '\n';

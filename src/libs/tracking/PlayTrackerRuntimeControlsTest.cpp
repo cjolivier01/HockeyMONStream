@@ -87,6 +87,28 @@ void CheckBreakawayDetection(
           parsed->nonstop_delay_count == nonstop_frames,
       "The native tracker did not read every published breakaway detection setting");
 
+  // The speed-limit scale kept its default above, so it was published and not
+  // recorded. Changed, it is recorded at the tracker root in its own units,
+  // and a document that changes one setting publishes that one.
+  auto rescaled = values;
+  rescaled["Breakaway_Speed_Limit_Scale_x10"] = defaults.at("Breakaway_Speed_Limit_Scale_x10") + 12;
+  const double changed_scale = rescaled.at("Breakaway_Speed_Limit_Scale_x10") / 10;
+  const auto republished = hm::tracking::BuildPlaytrackerRuntimeControls(
+      source, rescaled, defaults, {"Breakaway_Speed_Limit_Scale_x10"}, false);
+  Check(republished.ok(), "A changed speed-limit scale was rejected");
+  const auto rescaled_tracker = (*republished)["play-tracker"];
+  Check(
+      rescaled_tracker["hstream-runtime-tuning"].size() == 1 &&
+          rescaled_tracker["hstream-runtime-tuning"]["scale-speed-constraints"].as<double>() == changed_scale &&
+          rescaled_tracker["scale-speed-constraints"].as<double>() == changed_scale,
+      "A changed speed-limit scale was not published and recorded in its own units");
+  const auto reparsed = DsPlayTrackerLoadRuntimeTuningContents(YAML::Dump(*republished));
+  Check(
+      reparsed.ok() && reparsed->scale_speed_constraints == static_cast<float>(changed_scale) &&
+          !reparsed->min_considered_group_velocity && !reparsed->group_ratio_threshold &&
+          !reparsed->group_velocity_speed_ratio && !reparsed->nonstop_delay_count,
+      "The native tracker did not read the one published setting alone");
+
   for (const auto& [id, value] :
        {std::pair{"Breakaway_Skater_Speed_x10", 0.0},
         std::pair{"Breakaway_Skater_Speed_x10", 1001.0},
