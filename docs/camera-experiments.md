@@ -238,9 +238,14 @@ rotation use the production cropper's coordinate transform for every layer.
 Changing drawings on a paused frame reuses one retained GPU output buffer; it does
 not seek, rerun inference, or reconstruct the source graph.
 Pausing keeps the image visible. Resizing or maximizing a paused preview redraws
-that same retained GPU frame without advancing playback.
+that same retained GPU frame without advancing playback. Pause and Resume keep
+the transport and preview geometry unchanged: Play reserves its widest label,
+and the progress and activity rows retain their space, so repeated clicks at one position do
+not resize or wrap the controls.
 
 Preparation and preview startup, seeks, loops, and teardown run in the background.
+Playcropper shutdown is idempotent across GStreamer's stop and finalization, so
+repeated preview replacement cannot synchronize a destroyed stream.
 **Play at normal speed** is checked by default, preserving timestamp-paced playback.
 Uncheck it to process the preview as fast as possible. It is grayed out while
 playing or loading; pause or stop first, then press **Play preview** to apply the
@@ -364,6 +369,7 @@ Relevant test targets:
 bazelisk test --config=opt --cpu=k8 \
   //src/libs/playtracker_replay:playtracker_replay_test \
   //src/gst-plugins/gst-videoprep/playtracker:playtracker_telemetry_csv_test \
+  //src/gst-plugins/gst-videoprep/playcropper:playcropper_player_overlay_test \
   //src/apps/hstream-ui:telemetry_csv_publisher_test \
   //src/apps/hstream-ui:camera_experiment_dialog_test
 ```

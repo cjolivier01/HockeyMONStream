@@ -749,8 +749,9 @@ struct CameraExperimentDialog::Impl {
     save->setEnabled(editable && prepared && uncropped->isChecked() && comparison->currentIndex() >= 2);
     capture->setEnabled(!active && prepared && frame_ready);
     loop->setEnabled(!calculating && !closing_result);
-    progress->setVisible(active && !preview_focused);
-    activity->setVisible((active || playing) && !preview_focused);
+    progress->setRange(0, active ? 0 : 1);
+    progress->setVisible(!preview_focused);
+    activity->setVisible(!preview_focused);
     activity->setText(
         closing_result    ? "Finishing background work before closing…"
             : saving      ? "Saving trial…"
@@ -1479,6 +1480,14 @@ CameraExperimentDialog::CameraExperimentDialog(
   next->setObjectName("experimentNext");
   s.play = new QPushButton(action_icon(ActionIcon::Play), "Play preview");
   s.play->setObjectName("experimentPlay");
+  int play_width = 0;
+  for (const char* text : {"Play preview", "Resume preview", "Pause"}) {
+    s.play->setText(text);
+    play_width = std::max(play_width, s.play->sizeHint().width());
+  }
+  // Label changes cannot resize the transport or move a repeated click target.
+  s.play->setMinimumWidth(play_width);
+  s.play->setText("Play preview");
   s.play->setEnabled(false);
   s.stop_preview = new QPushButton(action_icon(ActionIcon::Stop), "Stop");
   s.stop_preview->setObjectName("experimentStopPreview");
@@ -1674,6 +1683,9 @@ CameraExperimentDialog::CameraExperimentDialog(
   root->addWidget(s.progress);
   s.activity = new QLabel();
   s.activity->setObjectName("experimentActivity");
+  // Keep progress and activity rows mounted so Pause cannot reclaim preview height.
+  s.activity->setFixedHeight(s.activity->fontMetrics().height());
+  s.activity->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
   s.activity->hide();
   root->addWidget(s.activity);
   s.status = new QLabel(

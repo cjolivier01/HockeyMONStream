@@ -94,6 +94,9 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
   bool allocated() const {
     return player_overlay_compositor_ != nullptr;
   }
+  bool shutdown_complete() const {
+    return cuda_stream_ == nullptr;
+  }
   void Suppress() {
     overlay::Limits limits;
     limits.upload_bytes = 1;
@@ -426,7 +429,12 @@ int main(int argc, char** argv) {
     Run(stream, input, output, pa::kDrawPose, false, 0.3F, true);
 #endif
     Check(input.Pixels() == original, "Program overlay wrote the shared Stitched GPU input");
+    auto stopped = std::make_unique<Cropper>(stream);
+    stopped->Shutdown();
+    Check(stopped->shutdown_complete(), "Shutdown retained its completed stream for finalization");
     Cuda(cudaStreamDestroy(stream));
+    stream = nullptr;
+    stopped.reset();
     std::cout << "Actual cropper output-only pixels, exact transform, mandatory watermark, immutable tee metadata, "
                  "and completion fences passed\n";
     return 0;
