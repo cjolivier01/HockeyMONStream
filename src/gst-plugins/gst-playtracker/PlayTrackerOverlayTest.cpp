@@ -1123,6 +1123,51 @@ void a_brake_the_acceleration_limit_holds_back_is_followed_from_where_the_box_wa
   }
 }
 
+// A brake on the vertical axis is followed and drawn like one on the horizontal axis, with its ticks
+// down the box's path.
+void a_vertical_brake_is_drawn_down_the_path() {
+  Camera camera(make_config());
+  camera.settle(centered(4000, 900, 1200, 300));
+  for (int i = 0; i < 12; ++i)
+    camera.step(centered(4000, 2200, 1200, 300));
+  const auto fast = camera.tracker.get_live_box(0);
+  const float origin = fast->bounding_box().center().y;
+  const float speed = fast->get_translation_state().current_speed_y;
+  expect(speed > 5, "the play region is moving down");
+  fast->begin_stop_delay(std::nullopt, 6);
+  camera.step(centered(4000, 2200, 1200, 300));
+  const auto& history = camera.history.boxes()[0];
+  expect(!history.brakes[0].active, "no brake on the horizontal axis");
+  const auto& brake = history.brakes[1];
+  expect(brake.active && brake.frames == 6 && near(brake.speed, speed, 0.01F), "the vertical brake is followed");
+  expect(near(brake.origin.y, origin, 0.01F), "from where the box was");
+  const auto plan = of(camera.draw().lines, Part::kBrakePlan);
+  expect(plan.size() == 7, "one mark per promised frame");
+  expect(
+      near(plan.back().from.y, origin + 2.5F * speed, 0.05F) && near(plan.back().from.y, plan.back().to.y),
+      "the resting line lies across the path where the ramp ends");
+  for (const auto& tick : plan)
+    expect(near(tick.from.y, tick.to.y) && !near(tick.from.x, tick.to.x), "each mark lies across a vertical path");
+}
+
+// A skater moving at exactly the speed that counts does count, as the detector has it.
+void a_skater_at_the_counting_speed_counts() {
+  PlayTrackerConfig config = make_config();
+  config.min_tracked_players = 4;
+  config.play_detector.min_considered_group_velocity = 3.0F;
+  Camera camera(config);
+  for (size_t frame = 0; frame < 30; ++frame)
+    skate(camera, frame, 4, 3.0F);
+  const auto& detection = *camera.results.play_detection;
+  size_t at_the_speed = 0;
+  for (const auto& motion : detection.motions)
+    at_the_speed += motion.velocity.dx == 3.0F;
+  expect(at_the_speed == 4 && detection.moving_right == 4, "four skaters move at exactly the counting speed and count");
+  // A shaft and a barb for each of the four.
+  expect(
+      of(camera.draw().lines, Part::kSkaterMotion).size() == 8, "each of them has the arrow of a skater that counts");
+}
+
 // Six skaters in a row. The first `moving` of them skate right at `speed`.
 void skate(Camera& camera, size_t frame, size_t moving, float speed) {
   std::vector<size_t> ids;
@@ -1557,6 +1602,8 @@ int main() {
     brake_ramp_is_one_tick_per_promised_frame();
     a_brake_is_followed_from_where_it_began();
     a_brake_the_acceleration_limit_holds_back_is_followed_from_where_the_box_was();
+    a_vertical_brake_is_drawn_down_the_path();
+    a_skater_at_the_counting_speed_counts();
     vote_shows_the_count_against_the_required_share();
     vote_needs_more_than_the_share_and_enough_skaters();
     a_leftward_vote_fills_to_the_left();
