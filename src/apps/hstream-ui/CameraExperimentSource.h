@@ -31,11 +31,13 @@ absl::Status ValidateExperimentStitchingGeneration(
     unsigned width,
     unsigned height);
 
-// Resolves actual launch chapter URIs before considering the saved game list.
+// Resolves actual launch chapter URIs before the saved game list. Staged web
+// replay uses only its admitted private playlist aliases.
 std::vector<std::string> ExperimentLaunchCameraFiles(
     const YAML::Node& resolved,
     const YAML::Node& game,
-    unsigned camera);
+    unsigned camera,
+    bool staged_media = false);
 
 // Resolves the previously configured left/right playlists and validates the
 // existing maps. Never recalibrates a historical experiment implicitly.

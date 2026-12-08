@@ -109,6 +109,10 @@ int main() {
     if (ExperimentLaunchCameraFiles(YAML::Load("{}"), launch_config["game"], 0) !=
         std::vector<std::string>{"stale-left.mp4"})
       throw std::runtime_error("An older recording without launch URIs lost its saved playlist fallback");
+    const YAML::Node staged_game = YAML::Load("videos: {left: [inputs/admitted-left.mp4]}");
+    if (ExperimentLaunchCameraFiles(launch_config, staged_game, 0, true) !=
+        std::vector<std::string>{"inputs/admitted-left.mp4"})
+      throw std::runtime_error("Staged replay bypassed its admitted camera playlist aliases");
     bool rejected_uri = false;
     try {
       ExperimentLaunchCameraFiles(

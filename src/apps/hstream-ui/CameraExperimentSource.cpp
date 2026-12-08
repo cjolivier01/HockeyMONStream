@@ -196,24 +196,27 @@ absl::Status ResolveExperimentStitchingSettings(
 std::vector<std::string> ExperimentLaunchCameraFiles(
     const YAML::Node& resolved,
     const YAML::Node& game,
-    unsigned camera) {
+    unsigned camera,
+    bool staged_media) {
   if (camera >= 2)
     throw std::invalid_argument("Camera index must be left or right");
-  YAML::Node launch;
-  if (const auto pipeline = resolved["pipeline"]; pipeline && pipeline.IsMap()) {
-    const auto source = pipeline[camera == 0 ? "source0" : "source1"];
-    if (source && source.IsMap())
-      launch = source["uri-list"];
-  }
-  if (launch && launch.IsSequence() && launch.size() != 0) {
-    std::vector<std::string> files;
-    for (const auto& entry : launch) {
-      std::string uri = entry.as<std::string>();
-      if (uri.rfind("file://", 0) != 0)
-        throw std::invalid_argument("Recorded camera URI is not a local file");
-      files.push_back(uri.substr(7));
+  if (!staged_media) {
+    YAML::Node launch;
+    if (const auto pipeline = resolved["pipeline"]; pipeline && pipeline.IsMap()) {
+      const auto source = pipeline[camera == 0 ? "source0" : "source1"];
+      if (source && source.IsMap())
+        launch = source["uri-list"];
     }
-    return files;
+    if (launch && launch.IsSequence() && launch.size() != 0) {
+      std::vector<std::string> files;
+      for (const auto& entry : launch) {
+        std::string uri = entry.as<std::string>();
+        if (uri.rfind("file://", 0) != 0)
+          throw std::invalid_argument("Recorded camera URI is not a local file");
+        files.push_back(uri.substr(7));
+      }
+      return files;
+    }
   }
   const YAML::Node saved = game["videos"][camera == 0 ? "left" : "right"];
   if (!saved.IsSequence() || saved.size() == 0)
@@ -277,8 +280,8 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     const auto game = staged_media && archived ? staged_config["game"] : config["game"];
     for (unsigned i = 0; i < 2; ++i) {
       const char* side = i == 0 ? "left" : "right";
-      const auto files =
-          archived ? ExperimentLaunchCameraFiles(config, game, i) : game["videos"][side].as<std::vector<std::string>>();
+      const auto files = archived ? ExperimentLaunchCameraFiles(config, game, i, staged_media)
+                                  : game["videos"][side].as<std::vector<std::string>>();
       const auto offset = game["stitching"]["frame_offsets"][side];
       const auto archived_offset =
           config["pipeline"]["hmstitcher"][i == 0 ? "left-frame-offset-ns" : "right-frame-offset-ns"];
