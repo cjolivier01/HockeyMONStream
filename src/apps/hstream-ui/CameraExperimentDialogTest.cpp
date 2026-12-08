@@ -1057,6 +1057,41 @@ bool e2e(const QStringList& raw_args) {
     std::cerr << "Pausing the automatically prepared preview did not restore trial controls\n";
     return false;
   }
+  auto* resume_timeline = widget<QSlider>(dialog, "experimentTimeline");
+  QElapsedTimer pause_timer;
+  pause_timer.start();
+  while (pause_timer.elapsed() < 2000) {
+    QCoreApplication::processEvents();
+    QThread::msleep(2);
+  }
+  const int resume_start_frame = resume_timeline->value();
+  QElapsedTimer resumed;
+  resumed.start();
+  play->click();
+  int previous = resume_start_frame;
+  std::optional<int> first_jump;
+  while (resumed.elapsed() < 1000) {
+    QCoreApplication::processEvents();
+    const int current = resume_timeline->value();
+    if (current != previous) {
+      if (!first_jump)
+        first_jump = current - resume_start_frame;
+      previous = current;
+    }
+    QThread::msleep(2);
+  }
+  const int advanced = previous - resume_start_frame;
+  std::cout << "Resume cadence: paused_frame=" << resume_start_frame << " advanced=" << advanced
+            << " first_jump=" << first_jump.value_or(0) << '\n';
+  if (advanced < 5 || advanced > 75 || play->text() != "Pause") {
+    std::cerr << "Resume burst ahead of normal video rate after two seconds paused\n";
+    return false;
+  }
+  play->click();
+  if (!wait_until([&] { return play->text() == "Resume preview"; })) {
+    std::cerr << "Could not pause after the Resume cadence check\n";
+    return false;
+  }
   if (!require_confirmation(dialog))
     return false;
   for (auto* control : dialog.findChildren<QCheckBox*>())

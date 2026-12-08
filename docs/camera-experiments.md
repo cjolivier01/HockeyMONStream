@@ -241,7 +241,9 @@ Pausing keeps the image visible. Resizing or maximizing a paused preview redraws
 that same retained GPU frame without advancing playback. Pause and Resume keep
 the transport and preview geometry unchanged: Play reserves its widest label,
 and the progress and activity rows retain their space, so repeated clicks at one position do
-not resize or wrap the controls.
+not resize or wrap the controls. Pause also freezes the original-camera graph's
+running time, so Resume continues the queued frames at their normal rate without
+a catch-up burst.
 
 Preparation and preview startup, seeks, loops, and teardown run in the background.
 Playcropper shutdown is idempotent across GStreamer's stop and finalization, so

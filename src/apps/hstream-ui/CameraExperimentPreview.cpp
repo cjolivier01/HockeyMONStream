@@ -661,12 +661,11 @@ void CameraExperimentPreview::Pause() {
       impl_->pending_seek->second = false;
   }
   if (!impl_->rebuilding.valid() && impl_->graph) {
-    if (impl_->raw) {
+    if (impl_->raw)
       gst_element_set_locked_state(impl_->sink, TRUE);
-      gst_element_set_state(impl_->sink, GST_STATE_PAUSED);
-    } else {
-      gst_element_set_state(impl_->graph, GST_STATE_PAUSED);
-    }
+    // Freeze the graph clock as well as presentation so Resume cannot burst
+    // through frames that accumulated while the sink alone was paused.
+    gst_element_set_state(impl_->graph, GST_STATE_PAUSED);
   }
 }
 
@@ -686,6 +685,8 @@ bool CameraExperimentPreview::Resume(std::string* error) {
   GstStateChangeReturn changed = GST_STATE_CHANGE_FAILURE;
   if (s.raw) {
     changed = gst_element_set_state(s.sink, GST_STATE_PLAYING);
+    if (changed != GST_STATE_CHANGE_FAILURE)
+      changed = gst_element_set_state(s.graph, GST_STATE_PLAYING);
     gst_element_set_locked_state(s.sink, FALSE);
   } else {
     changed = gst_element_set_state(s.graph, GST_STATE_PLAYING);
