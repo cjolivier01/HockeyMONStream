@@ -83,7 +83,8 @@ identity. Direct HockeyMON resolved launch maps do not carry that native identit
 when it is absent, original-camera replay retains the selected or staged game's
 calibration fallback. Choose the matching stitched archive when replay must not
 depend on that calibration. Local chapter URIs are decoded for filesystem use and
-re-encoded without allowing an escaped semicolon to split the playlist.
+re-encoded without allowing an escaped semicolon to split the playlist. Staged
+playlist aliases do not replace the archived synchronization offsets.
 
 ## Try a camera change
 

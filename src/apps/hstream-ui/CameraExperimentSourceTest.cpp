@@ -97,7 +97,9 @@ int main() {
       return 9;
 
     const YAML::Node launch_config = YAML::Load(
-        "game: {videos: {left: [stale-left.mp4], right: [stale-right.mp4]}}\n"
+        "game:\n"
+        "  videos: {left: [stale-left.mp4], right: [stale-right.mp4]}\n"
+        "  stitching: {frame_offsets: {left: 2.5, right: 0}}\n"
         "pipeline:\n"
         "  source0: {uri-list: [file:///recorded/left-1.mp4, file:///recorded/left%202.mp4]}\n"
         "  source1: {uri-list: [file:///recorded/right-1.mp4, file://localhost/recorded/localhost.mp4]}\n");
@@ -109,10 +111,21 @@ int main() {
     if (ExperimentLaunchCameraFiles(YAML::Load("{}"), launch_config["game"], 0) !=
         std::vector<std::string>{"stale-left.mp4"})
       throw std::runtime_error("An older recording without launch URIs lost its saved playlist fallback");
-    const YAML::Node staged_game = YAML::Load("videos: {left: [inputs/admitted-left.mp4]}");
+    const YAML::Node staged_game =
+        YAML::Load("videos: {left: [inputs/admitted-left.mp4]}\nstitching: {frame_offsets: {left: 99}}");
     if (ExperimentLaunchCameraFiles(launch_config, staged_game, 0, true) !=
         std::vector<std::string>{"inputs/admitted-left.mp4"})
       throw std::runtime_error("Staged replay bypassed its admitted camera playlist aliases");
+    if (ExperimentCameraOffsetNs(launch_config, 0, 50, true) != 50000000)
+      throw std::runtime_error("Staged replay replaced the archived synchronization offset");
+    if (ExperimentCameraOffsetNs(
+            YAML::Load(
+                "game: {stitching: {frame_offsets: {left: 99}}}\n"
+                "pipeline: {hmstitcher: {left-frame-offset-ns: 123}}"),
+            0,
+            50,
+            true) != 123)
+      throw std::runtime_error("The archived native nanosecond offset did not take precedence");
     bool rejected_uri = false;
     try {
       ExperimentLaunchCameraFiles(

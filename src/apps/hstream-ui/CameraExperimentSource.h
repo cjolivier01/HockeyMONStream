@@ -47,6 +47,14 @@ YAML::Node ExperimentLaunchConfiguration(
     const std::string& contents,
     bool* native_launch = nullptr);
 
+// Converts the archived frame offset to native nanoseconds, preferring any
+// archived native nanosecond field over decimal source frames.
+double ExperimentCameraOffsetNs(
+    const YAML::Node& config,
+    unsigned camera,
+    double fps,
+    bool archived);
+
 // Resolves actual launch chapter URIs before the saved game list. Staged web
 // replay uses only its admitted private playlist aliases.
 std::vector<std::string> ExperimentLaunchCameraFiles(

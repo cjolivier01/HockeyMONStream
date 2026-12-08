@@ -292,6 +292,37 @@ absl::Status ValidateExperimentStitchingGeneration(
   return absl::OkStatus();
 }
 
+double ExperimentCameraOffsetNs(
+    const YAML::Node& config,
+    unsigned camera,
+    double fps,
+    bool archived) {
+  if (camera >= 2)
+    throw std::invalid_argument("Camera index must be left or right");
+  const char* side = camera == 0 ? "left" : "right";
+  const auto offset = config["game"]["stitching"]["frame_offsets"][side];
+  YAML::Node archived_offset;
+  if (const auto pipeline = config["pipeline"]; pipeline && pipeline.IsMap()) {
+    if (const auto stitcher = pipeline["hmstitcher"]; stitcher && stitcher.IsMap())
+      archived_offset = stitcher[camera == 0 ? "left-frame-offset-ns" : "right-frame-offset-ns"];
+  }
+  double ns = 0;
+  if (!std::isfinite(fps) || fps <= 0)
+    throw std::invalid_argument("Camera frame rate or synchronization offset is invalid");
+  if (archived && archived_offset && archived_offset.IsScalar()) {
+    ns = static_cast<double>(archived_offset.as<uint64_t>());
+  } else {
+    if (!offset || !offset.IsScalar())
+      throw std::invalid_argument("The game needs its recorded synchronization offsets");
+    // Match Configurator::apply_frame_offsets_and_sizes: offsets in YAML are
+    // decimal frames, not seconds, and conversion truncates to ns.
+    ns = offset.as<double>() / fps * GST_SECOND;
+  }
+  if (!std::isfinite(ns) || ns < 0 || ns > G_MAXINT64)
+    throw std::invalid_argument("Camera frame rate or synchronization offset is invalid");
+  return ns;
+}
+
 absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     const std::string& directory,
     unsigned width,
@@ -325,10 +356,7 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
       const char* side = i == 0 ? "left" : "right";
       const auto files = archived ? ExperimentLaunchCameraFiles(config, game, i, staged_media)
                                   : game["videos"][side].as<std::vector<std::string>>();
-      const auto offset = game["stitching"]["frame_offsets"][side];
-      const auto archived_offset =
-          config["pipeline"]["hmstitcher"][i == 0 ? "left-frame-offset-ns" : "right-frame-offset-ns"];
-      if (files.empty() || (!offset.IsScalar() && !(archived && archived_offset.IsScalar())))
+      if (files.empty())
         return absl::InvalidArgumentError(
             "The game needs its recorded left/right playlists and synchronization offsets");
       auto& camera = media.cameras[i];
@@ -363,17 +391,7 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
       const auto video = streams.first().toObject();
       const auto rate = video["avg_frame_rate"].toString().split('/');
       const double fps = rate.size() == 2 ? rate[0].toDouble() / rate[1].toDouble() : 0;
-      double ns = 0;
-      if (archived && archived_offset.IsScalar()) {
-        ns = static_cast<double>(archived_offset.as<uint64_t>());
-      } else {
-        // Match Configurator::apply_frame_offsets_and_sizes: offsets in YAML
-        // are decimal frames, not seconds, and conversion truncates to ns.
-        const double frames = offset.as<double>();
-        ns = frames / fps * GST_SECOND;
-      }
-      if (!std::isfinite(fps) || fps <= 0 || !std::isfinite(ns) || ns < 0 || ns > G_MAXINT64)
-        return absl::InvalidArgumentError("Camera frame rate or synchronization offset is invalid");
+      const double ns = ExperimentCameraOffsetNs(config, i, fps, static_cast<bool>(archived));
       const int camera_width = video["width"].toInt();
       const int camera_height = video["height"].toInt();
       if (camera_width <= 0 || camera_height <= 0)
