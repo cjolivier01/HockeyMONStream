@@ -31,6 +31,12 @@ absl::Status ValidateExperimentStitchingGeneration(
     unsigned width,
     unsigned height);
 
+// Resolves actual launch chapter URIs before considering the saved game list.
+std::vector<std::string> ExperimentLaunchCameraFiles(
+    const YAML::Node& resolved,
+    const YAML::Node& game,
+    unsigned camera);
+
 // Resolves the previously configured left/right playlists and validates the
 // existing maps. Never recalibrates a historical experiment implicitly.
 absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(

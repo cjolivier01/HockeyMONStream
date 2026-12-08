@@ -96,6 +96,29 @@ int main() {
             .ok())
       return 9;
 
+    const YAML::Node launch_config = YAML::Load(
+        "game: {videos: {left: [stale-left.mp4], right: [stale-right.mp4]}}\n"
+        "pipeline:\n"
+        "  source0: {uri-list: [file:///recorded/left-1.mp4, file:///recorded/left-2.mp4]}\n"
+        "  source1: {uri-list: [file:///recorded/right-1.mp4]}\n");
+    const auto left = ExperimentLaunchCameraFiles(launch_config, launch_config["game"], 0);
+    const auto right = ExperimentLaunchCameraFiles(launch_config, launch_config["game"], 1);
+    if (left != std::vector<std::string>{"/recorded/left-1.mp4", "/recorded/left-2.mp4"} ||
+        right != std::vector<std::string>{"/recorded/right-1.mp4"})
+      throw std::runtime_error("Historical replay did not use the actual launch chapter URIs");
+    if (ExperimentLaunchCameraFiles(YAML::Load("{}"), launch_config["game"], 0) !=
+        std::vector<std::string>{"stale-left.mp4"})
+      throw std::runtime_error("An older recording without launch URIs lost its saved playlist fallback");
+    bool rejected_uri = false;
+    try {
+      ExperimentLaunchCameraFiles(
+          YAML::Load("pipeline: {source0: {uri-list: [https://example.com/video]}}"), launch_config["game"], 0);
+    } catch (const std::invalid_argument&) {
+      rejected_uri = true;
+    }
+    if (!rejected_uri)
+      throw std::runtime_error("A non-local recorded camera URI was accepted");
+
     auto generation = hm::stitching::stitched_output_generation_id("historical-hugin\n", 2.5, 4000, 2000);
     if (!generation.ok())
       throw std::runtime_error(generation.status().ToString());

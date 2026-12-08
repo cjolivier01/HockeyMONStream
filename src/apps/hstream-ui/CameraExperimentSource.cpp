@@ -193,6 +193,37 @@ absl::Status ResolveExperimentStitchingSettings(
   }
 }
 
+std::vector<std::string> ExperimentLaunchCameraFiles(
+    const YAML::Node& resolved,
+    const YAML::Node& game,
+    unsigned camera) {
+  if (camera >= 2)
+    throw std::invalid_argument("Camera index must be left or right");
+  YAML::Node launch;
+  if (const auto pipeline = resolved["pipeline"]; pipeline && pipeline.IsMap()) {
+    const auto source = pipeline[camera == 0 ? "source0" : "source1"];
+    if (source && source.IsMap())
+      launch = source["uri-list"];
+  }
+  if (launch && launch.IsSequence() && launch.size() != 0) {
+    std::vector<std::string> files;
+    for (const auto& entry : launch) {
+      std::string uri = entry.as<std::string>();
+      if (uri.rfind("file://", 0) != 0)
+        throw std::invalid_argument("Recorded camera URI is not a local file");
+      files.push_back(uri.substr(7));
+    }
+    return files;
+  }
+  const YAML::Node saved = game["videos"][camera == 0 ? "left" : "right"];
+  if (!saved.IsSequence() || saved.size() == 0)
+    throw std::invalid_argument("The recording has no launch camera playlist");
+  std::vector<std::string> files;
+  for (const auto& entry : saved)
+    files.push_back(entry.as<std::string>());
+  return files;
+}
+
 absl::Status ValidateExperimentStitchingGeneration(
     const std::string& recorded_generation,
     const std::string& artifact_generation,
@@ -225,6 +256,8 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
   try {
     hm::playtracker_replay::StitchingMedia media;
     media.directory = fs::absolute(directory).string();
+    const QString manifest = QString::fromStdString(recording.manifest_path);
+    const bool sqlite_recording = manifest.endsWith(".db") || manifest.endsWith(".sqlite");
     QFile file(QString::fromStdString((fs::path(media.directory) / "_hockeymon/config.yaml").string()));
     if (!file.open(QIODevice::ReadOnly) || file.size() > 16 * 1024 * 1024)
       return absl::InvalidArgumentError("Select the game directory containing the recorded camera configuration");
@@ -244,16 +277,17 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     const auto game = staged_media && archived ? staged_config["game"] : config["game"];
     for (unsigned i = 0; i < 2; ++i) {
       const char* side = i == 0 ? "left" : "right";
-      const auto files = game["videos"][side];
+      const auto files =
+          archived ? ExperimentLaunchCameraFiles(config, game, i) : game["videos"][side].as<std::vector<std::string>>();
       const auto offset = game["stitching"]["frame_offsets"][side];
       const auto archived_offset =
           config["pipeline"]["hmstitcher"][i == 0 ? "left-frame-offset-ns" : "right-frame-offset-ns"];
-      if (!files.IsSequence() || files.size() == 0 || (!offset.IsScalar() && !(archived && archived_offset.IsScalar())))
+      if (files.empty() || (!offset.IsScalar() && !(archived && archived_offset.IsScalar())))
         return absl::InvalidArgumentError(
             "The game needs its recorded left/right playlists and synchronization offsets");
       auto& camera = media.cameras[i];
       for (const auto& entry : files) {
-        fs::path path(entry.as<std::string>());
+        fs::path path(entry);
         if (path.is_relative())
           path = fs::path(media.directory) / path;
         if (!fs::is_regular_file(path))
@@ -354,7 +388,7 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
           "These stitching maps produce " + std::to_string(artifacts->canvas_size.width) + "x" +
           std::to_string(artifacts->canvas_size.height) + "; the recording uses " + std::to_string(width) + "x" +
           std::to_string(height) + ". Select the maps used for this recording.");
-    if (archived) {
+    if (archived || sqlite_recording) {
       if (output_generation.empty())
         return absl::FailedPreconditionError(
             "The selected recording segment has no stitched-output identity; select its uncropped stitched archive");
