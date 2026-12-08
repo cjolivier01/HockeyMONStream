@@ -1332,20 +1332,72 @@ bool e2e(const QStringList& raw_args) {
         << "PASS: unequal-cadence repeat and end pause use actual decoded images; missing-sample seek fails bounded\n";
     return true;
   }
-  if (play->text() == "Pause")
+  const auto pause_resume_geometry = [&] {
+    QList<QRect> result;
+    for (const char* name :
+         {"experimentVideoTarget",
+          "experimentPlay",
+          "experimentProgress",
+          "experimentActivity",
+          "experimentCameraPlotPanel",
+          "experimentControlTabs",
+          "experimentStatus"}) {
+      auto* control = widget<QWidget>(dialog, name);
+      result.push_back(QRect(control->mapTo(&dialog, QPoint()), control->size()));
+    }
+    result.push_back(QRect(QPoint(), dialog.size()));
+    return result;
+  };
+  QList<QList<QRect>> pause_resume_geometries;
+  if (play->text() == "Pause") {
+    pause_resume_geometries.push_back(pause_resume_geometry());
     play->click();
+  }
   if (!wait_until([&] { return realtime->isEnabled() && play->text() == "Resume preview"; }, 60000)) {
     std::cerr << "Pause did not produce a resumable preview\n";
     return false;
   }
+  if (!widget<QProgressBar>(dialog, "experimentProgress")->isVisible() ||
+      widget<QProgressBar>(dialog, "experimentProgress")->maximum() != 1 ||
+      !widget<QLabel>(dialog, "experimentActivity")->isVisible()) {
+    std::cerr << "Pause did not retain static progress and activity rows\n";
+    return false;
+  }
+  pause_resume_geometries.push_back(pause_resume_geometry());
   play->click();
   if (!wait_until([&] { return play->text() == "Pause" && screenshot->isEnabled(); }, 60000)) {
     std::cerr << "Resume did not continue the retained preview\n";
     return false;
   }
+  pause_resume_geometries.push_back(pause_resume_geometry());
   play->click();
   if (!wait_until([&] { return realtime->isEnabled() && play->text() == "Resume preview"; }, 60000)) {
     std::cerr << "A resumed preview could not be paused again\n";
+    return false;
+  }
+  pause_resume_geometries.push_back(pause_resume_geometry());
+  play->click();
+  if (!wait_until([&] { return play->text() == "Pause" && screenshot->isEnabled(); }, 60000)) {
+    std::cerr << "The second Resume did not continue the retained preview\n";
+    return false;
+  }
+  pause_resume_geometries.push_back(pause_resume_geometry());
+  play->click();
+  if (!wait_until([&] { return realtime->isEnabled() && play->text() == "Resume preview"; }, 60000)) {
+    std::cerr << "A second resumed preview could not be paused again\n";
+    return false;
+  }
+  pause_resume_geometries.push_back(pause_resume_geometry());
+  for (const auto& geometry : pause_resume_geometries) {
+    if (geometry == pause_resume_geometries.front())
+      continue;
+    std::cerr << "Pause/Resume changed Camera Experiments geometry\n";
+    for (const auto& expected : pause_resume_geometries.front())
+      std::cerr << "  expected " << expected.x() << ',' << expected.y() << ' ' << expected.width() << 'x'
+                << expected.height() << '\n';
+    for (const auto& actual : geometry)
+      std::cerr << "  actual   " << actual.x() << ',' << actual.y() << ' ' << actual.width() << 'x' << actual.height()
+                << '\n';
     return false;
   }
   widget<QTabWidget>(dialog, "experimentControlTabs")->setCurrentIndex(1);

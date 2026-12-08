@@ -614,27 +614,29 @@ void PlayCropperPriv::Shutdown() {
     std::lock_guard<std::mutex> lock(scoreboard_camera_mutex_);
     scoreboard_camera_session_.reset();
   }
-  if (!player_overlay_compositor_)
-    return;
-  // GenerateOutput fences successful and failed submissions; retain explicit
-  // shutdown ownership before the base class releases its stream.
-  cudaSetDevice(m_gpuId);
-  if (cuda_stream_)
-    cudaStreamSynchronize(cuda_stream_);
-  const auto& counters = player_overlay_compositor_->counters();
-  g_printerr(
-      "HSTREAM_PLAYER_OVERLAY renders=%llu launches=%llu upload-bytes=%llu device-bytes=%llu "
-      "suppressed=%llu rejected-commands=%llu\n",
-      static_cast<unsigned long long>(counters.renders),
-      static_cast<unsigned long long>(counters.raster_launches),
-      static_cast<unsigned long long>(counters.h2d_bytes),
-      static_cast<unsigned long long>(counters.device_bytes),
-      static_cast<unsigned long long>(player_overlay_suppressions_),
-      static_cast<unsigned long long>(player_overlay_rejections_));
-  player_overlay_compositor_.reset();
-  player_overlay_suppressions_ = 0;
-  player_overlay_rejections_ = 0;
-  player_overlay_commands_.Clear();
+  if (player_overlay_compositor_) {
+    // GenerateOutput fences successful and failed submissions; retain explicit
+    // shutdown ownership before the base class releases its stream.
+    cudaSetDevice(m_gpuId);
+    if (cuda_stream_)
+      cudaStreamSynchronize(cuda_stream_);
+    const auto& counters = player_overlay_compositor_->counters();
+    g_printerr(
+        "HSTREAM_PLAYER_OVERLAY renders=%llu launches=%llu upload-bytes=%llu device-bytes=%llu "
+        "suppressed=%llu rejected-commands=%llu\n",
+        static_cast<unsigned long long>(counters.renders),
+        static_cast<unsigned long long>(counters.raster_launches),
+        static_cast<unsigned long long>(counters.h2d_bytes),
+        static_cast<unsigned long long>(counters.device_bytes),
+        static_cast<unsigned long long>(player_overlay_suppressions_),
+        static_cast<unsigned long long>(player_overlay_rejections_));
+    player_overlay_compositor_.reset();
+    player_overlay_suppressions_ = 0;
+    player_overlay_rejections_ = 0;
+    player_overlay_commands_.Clear();
+  }
+  // gst_videoprep_stop destroys the stream before finalization calls this again.
+  cuda_stream_ = nullptr;
 }
 
 absl::Status PlayCropperPriv::GenerateOutput(
