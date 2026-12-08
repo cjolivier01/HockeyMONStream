@@ -19,6 +19,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <set>
 
 #include <stdio.h>
@@ -101,8 +102,12 @@ absl::Status apply_runtime_tuning_to_tracker(
     // speed-limit scale have no units.
     if (tuning.min_considered_group_velocity)
       tuning.min_considered_group_velocity = scale.SpeedX(*tuning.min_considered_group_velocity);
-    if (tuning.group_velocity_speed_ratio)
-      tuning.group_velocity_speed_ratio = static_cast<float>(*tuning.group_velocity_speed_ratio / scale.frames);
+    if (tuning.group_velocity_speed_ratio) {
+      const double gain = *tuning.group_velocity_speed_ratio / scale.frames;
+      if (!std::isfinite(gain) || std::abs(gain) > std::numeric_limits<float>::max())
+        throw std::invalid_argument("Camera scaled value is not representable");
+      tuning.group_velocity_speed_ratio = static_cast<float>(gain);
+    }
     if (tuning.nonstop_delay_count)
       tuning.nonstop_delay_count = scale.Duration(*tuning.nonstop_delay_count);
   } catch (const std::exception& error) {
