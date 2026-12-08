@@ -791,13 +791,13 @@ QJsonObject RunCameraExperiment(
         } else {
           require(!state.busy && !state.seeking, "Wait for the current camera preview operation");
           if (action == "play") {
-            if (preview_open && output) {
-              preview.Submit([=](auto& target, auto*) {
+            if (preview_open && output && state.open) {
+              preview.Submit([=](auto& target, auto* failure) {
                 target.SetRealtime(realtime);
-                target.Resume();
-                return true;
+                return target.Resume(failure);
               });
             } else {
+              preview_open = false;
               seek(state.frame.value_or(inspected_frame), true, false);
             }
           } else if (action == "seek") {

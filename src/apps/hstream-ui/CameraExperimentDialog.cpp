@@ -1765,10 +1765,9 @@ CameraExperimentDialog::CameraExperimentDialog(
     }
     if (state.preview_open) {
       const bool realtime = state.realtime->isChecked();
-      state.preview.Submit([realtime](auto& engine, auto*) {
+      state.preview.Submit([realtime](auto& engine, auto* error) {
         engine.SetRealtime(realtime);
-        engine.Resume();
-        return true;
+        return engine.Resume(error);
       });
       state.playing = true;
       state.update_controls();

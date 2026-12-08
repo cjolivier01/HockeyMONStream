@@ -614,6 +614,16 @@ bool responsive_worker() {
           },
           150))
     return false;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    worker.Submit([](auto& preview, auto* error) { return preview.Resume(error); });
+    if (!wait_until(
+            [&] {
+              const auto state = worker.Poll();
+              return !state.busy && !state.open && state.error == "No retained preview is available to resume.";
+            },
+            2000))
+      return false;
+  }
   return true;
 }
 

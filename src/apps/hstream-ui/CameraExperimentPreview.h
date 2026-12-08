@@ -51,7 +51,7 @@ class CameraExperimentPreview {
   bool Seek(std::size_t index, bool play, std::string* error);
   void Pause();
   // Resume the retained graph and presentation operation without seeking.
-  void Resume();
+  bool Resume(std::string* error);
   // Restore the retained GPU frame after the native window is resized/remapped.
   void RequestRedraw();
   void SetLoop(bool loop);
