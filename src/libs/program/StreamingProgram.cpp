@@ -967,8 +967,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const char* reason = "source-eos";
   for (;;) {
     // A run with nothing left to play ends, and takes no further command: a
-    // pause now would hold a run that has finished.
-    if (!Take(r.reader.Peek()))
+    // pause now would hold a run that has finished. Only a run whose last
+    // pair reached the recording's end asks. The question reads the next
+    // pair, and a Stop that is already queued must neither wait for a picture
+    // it will not play nor fail with it.
+    if (r.start + stands >= r.reader.duration() && !Take(r.reader.Peek()))
       break;
     const auto command = control->Service();
     {
