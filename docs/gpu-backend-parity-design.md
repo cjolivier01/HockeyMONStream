@@ -1,6 +1,6 @@
 # One pipeline for NVIDIA and AMD
 
-## Status on December 3, 2026
+## Status on December 7, 2026
 
 The shipped ROCm CLI and desktop use the saved-calibration AMD Program
 pipeline. On the shared graph, two VA camera streams reach the same
@@ -10,6 +10,10 @@ the Program camera and the cropper. A separate archive branch preserves
 the uncropped 10-bit panorama. The opt-in `hstream-cli-streaming` target
 runs the shared graph for a saved stereo recording and writes its Program
 archives. Switching the installed CLI and desktop to this graph remains open.
+The shipped ROCm desktop's Play now also starts in a Wayland session, with
+GStreamer 1.28 and with a login environment made for an NVIDIA desktop.
+Stitching calibration on AMD comes next, ahead of the cutover:
+[what is there and what is planned](#stitching-calibration-on-amd).
 [Shipped AMD capabilities](amd-gpu.md) · [Element contracts and suites](gpu-backend-element-contracts.md)
 
 NVIDIA keeps its current launcher. AMD keeps its own launcher and connects it
@@ -25,8 +29,8 @@ NVIDIA application sources stay outside the AMD build.
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | The shipped FP16 model misses the 99% detector gate in both inference modes. |
-| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. The shared play tracker records its telemetry database, and a managed run publishes it with the archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes nothing seeks. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The streaming CLI's preview with its seek and mute, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
-| 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Automatic calibration, streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
+| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. The shared play tracker records its telemetry database, and a managed run publishes it with the archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes nothing seeks. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The streaming CLI's preview with its seek and mute, the diagnostic drawing switches, the runtime property and tone controls, the play tracker's camera at a seek, a detector interval and the terminal progress UI, all six [written on branches and not merged](#work-in-progress). Exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
+| 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. In a ROCm build an ONNX session asked for on the GPU runs on the CPU, so the rink model that calibration uses loads on an AMD host. | Automatic calibration, of which [the application's half](#stitching-calibration-on-amd) is missing. Streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
 on 1.30.0. Jetson stays on 1.32.0 for Orin, with a checksum-verified source
@@ -138,6 +142,154 @@ on team retrieval (117/128 on each) and identified 5/49 returning same-team
 players, compared with 7/49 for the reference. [Detector comparison](panorama-detector-qualification.md) ·
 [Appearance results](appearance-backend-qualification.md) ·
 [Sample licence and file list](../LICENSING.md#deepstream-mit-sample-material)
+
+The streaming runner pauses at a pair boundary, reports the default
+runner's rates and seeks in a run that writes nothing. On the RX 9060 XT its
+35 lifecycle cases and the default runner's 20 passed, and the NVIDIA outputs
+kept their hashes on x86-64 and on the Jetson. A follow-up takes a queued Stop
+before the next pair is read.
+[https://github.com/cjolivier01/HockeyMONStream/pull/563](https://github.com/cjolivier01/HockeyMONStream/pull/563) ·
+[https://github.com/cjolivier01/HockeyMONStream/pull/572](https://github.com/cjolivier01/HockeyMONStream/pull/572)
+
+On rocky, a Radeon 780M with GStreamer 1.28.2 in a GNOME Wayland session,
+the desktop's Play had stopped at once for four reasons. A completed
+calibration that kept its cleanup flag was refused. The login session named
+NVIDIA's VA driver. GStreamer's GL opened Wayland for an X11 window. GStreamer
+1.28 read a video meta that a header-only output buffer had lost. With the
+four fixed, the desktop's AMD Program check passed there on a virtual display:
+the preview reported ready and the run completed 30 frames. On ripper, with
+GStreamer 1.24.2, the same check gets no picture on a virtual display, before
+the change and after it.
+[https://github.com/cjolivier01/HockeyMONStream/pull/573](https://github.com/cjolivier01/HockeyMONStream/pull/573)
+
+With ONNX sessions on the CPU in a ROCm build, the rink model loaded on rocky
+and segmented a stitched frame: three loads and four inferences took 16 s.
+The same run at the base failed to load the model.
+[https://github.com/cjolivier01/HockeyMONStream/pull/574](https://github.com/cjolivier01/HockeyMONStream/pull/574)
+
+### Work in progress
+
+Six units of milestone 8 are written and not merged. Each is a branch on
+`origin` with no pull request, stacked in this order on the `master` that
+holds the three merges of December 7. The top of the stack builds for ROCm,
+and its program, CLI and element tests pass on rocky:
+
+| Branch | What it does | State |
+| --- | --- | --- |
+| `parity-streaming-rink-layer` | The desktop's previews from the streaming runner: Program with its layers and the mini-map, Stitched, and the source channels, with the selection protocol the desktop speaks. | One commit. Three pre-reviews; eight code and test points of the last are open, and eleven wording points of its documents. The side preview's end-of-stream wait still follows the run's poll period when that is the longer. A Stop while the preview's rink map is prepared starts a second projection for rink framing. Five tests can pass on a broken sink or bridge or fail on a correct one (`preview_window`, the bridge's failed preview, the sink's rearm, hide and exhausted pool). `preview_realtime` stamps a line when it reads it. On the RX 9060 XT its five preview cases and the default runner's two pass on the branch as it stands. |
+| `parity-streaming-drawing` | The four diagnostic drawing switches. | Two commits. The resolver follows the configurator's rule for layers and values. Six points about the lifecycle cases are open: a pinned private switch, the crop and rotation the position check assumes, which archive has the boxes, the outline's sides, the tile count over planes, and a V-plane fixture. |
+| `parity-streaming-controls` | Runtime property controls, live tone controls and the Pipeline tab's properties. | One commit. Seventeen points of one pre-review are open, among them: a batch that is not applied as a whole, rollback snapshots, value parsing that differs from NVIDIA's, and the default runner's refusal, which makes the desktop retry. |
+| `parity-streaming-seek-camera` | The play tracker's camera at a seek, seeded from a recording. | One commit, not reviewed. |
+| `parity-streaming-interval` | A detector interval other than every frame. | Two commits, not reviewed. |
+| `parity-streaming-progress-ui` | The terminal progress UI and its options. | One commit, not reviewed. |
+
+The reviews named above, their prompts and the evidence scripts are on the
+development hosts' shared home under `~/.hstream-parity/`, not in the
+repository.
+
+### Stitching calibration on AMD
+
+On December 6 the owner moved stitching calibration ahead of the cutover. It
+is milestone 9a with 9b: the shipped mask time is one second before the
+recording's end, so a calibration that cannot make a timed mask cannot play
+Program.
+
+What is already there:
+
+- The solve is in code a ROCm build compiles. `hmstitcher` carries the one-pass
+  and the configure-only calibration with no branch for HIP that leaves it out,
+  and `stitching_core` and `stitching` build for both backends. The element
+  prints the `HSTREAM_CALIBRATION stage=... status=...` records and the review
+  prompts, posts `hstream-stitching-calibration-phase` and
+  `hstream-stitching-calibration-complete`, and takes the owner from
+  `HSTREAM_CALIBRATION_INVALIDATION_ID`.
+- An ONNX session asked for on the GPU runs on the CPU in a ROCm build, so the
+  rink model loads on an AMD host.
+- `clean_stitching_artifacts` and `clean_stitching_artifacts_from_control_points`
+  are in the shared core.
+- The AMD check of a saved calibration accepts what the solver writes when it
+  commits a solve: `status: complete` with `artifacts_invalidated: true`.
+
+What is missing is the application's half. The desktop has no branch for AMD
+here: it sends the NVIDIA application's arguments and reads its records. In
+the order planned:
+
+1. **The clean helper.** `--clean` and `--clean-from-control-points`, with
+   `--clean-expected-invalidation-id` and the configure-stitching YAML as the
+   one `-c`. The desktop runs it as a process of its own before a calibration
+   that needs it. The AMD options parser knows neither option, so on a game
+   that was never calibrated the desktop stops at "Could not prepare the game
+   for stitching calibration" and the record stays pending.
+2. **The models.** The rink model is an asset the application YAML declares
+   and the repository may not redistribute. The AMD application has to ensure
+   it before a calibration, as the NVIDIA application does.
+3. **Sources of a game with no saved chapters or synchronization.**
+   `ProgramLaunchConfig` requires both. The NVIDIA configurator resolves
+   Left and Right, orientation and synchronization itself, through
+   `configure_orientation` and the synchronization functions of
+   `stitching_core`.
+4. **The alignment pass.** A graph of `VaStereoGraphSource`, `hmstitcher` and
+   a fake sink, positioned at the stitch frame time, with `one-pass-mode=1`, a
+   `calibration-run-generation` that is not empty, `calibration-frame-count`,
+   and `calibrate-field-mask=0` where the mask is timed. Before it, the saved
+   record has to hold the owner as pending with its backend claim
+   (`reserve_stitching_backend_generation_in_config`): the solver reads the
+   matcher, the projection and the frame plan from the game's `config.yaml`.
+   The pass ends at the element's completion message, checked against the
+   generation on disk and the run's scope, or at a bus error.
+5. **The timed mask pass.** The same graph positioned at the mask time,
+   resolved against the shorter synchronized camera, with `mask-preparation=1`,
+   `rink-mask-frame-time` and `rink-mask-frame-position-ns`. The stitcher
+   refuses a timed selection outside such a pass.
+6. **Program after it, in the same process.** The application prints
+   `HSTREAM_CALIBRATION stage=calibration status=complete` and, once Program
+   plays, `stage=playback-restart status=complete`. The desktop writes the
+   final state only after both.
+7. **The calibration mode and the rest.** `--stitching-calibration-only` with
+   its Stitched preview, which needs the previews unit above;
+   `--stitching-calibration-with-ice-mask`, `--force-reconfigure` and
+   `--show-scaled`; the reframe-only path; and patterns of AMD failures for
+   `CalibrationFailure`.
+
+The calibration graph is a stage of its own on NVIDIA too, so the plan is a
+library that builds it from the shared elements and that both AMD entry points
+call. It then stays as it is when the streaming runner becomes the ROCm CLI.
+
+Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify`, `nona` and
+`enblend`. rocky has `hugin-tools` 2025.0.1 and `enblend` 4.2 since December 7;
+ripper already had them.
+
+### Seen along the way
+
+- **The default AMD runner's preview holds the run to the display.** With the
+  screen blanked in a Wayland session, frames came about once a second. The
+  streaming runner's side previews do not wait for a surface; its Program
+  preview does.
+- **ripper's virtual display takes none of the preview's pictures.** With
+  GStreamer 1.24.2 and Mesa 25.2 the preview's own pipeline ends as
+  `not-negotiated` under `xvfb-run`, so the desktop's AMD check runs on rocky
+  only.
+- **A game copy got a new generation on another host.** A private copy that
+  rocky had played was given a new generation token by a plain CLI run on
+  ripper, and its rink mask then counted as stale. The identity file binds each
+  artifact's device number, which differs between hosts that mount the same
+  home. It was seen once and is not explained: desktop runs on both hosts had
+  played the same copy before.
+- **`//scripts:run_detector_precision_test` fails on `master`.** `run.sh` takes
+  the hockey-roles detector by default, and the test copies only the older
+  detector's configs.
+- **`stitching_experiment_dialog_test` failed once in a full run on rocky** and
+  passed five times alone.
+- **The ROCm desktop sets `GST_GL_WINDOW` once its application object
+  exists**, because Qt's `-platform` option decides the window system. Qt's
+  threads and the diagnostics writer run by then, and with glibc before 2.41
+  a `getenv` in another thread at that instant can read an array that was
+  just replaced. Setting the variable in the child's environment, and giving
+  the camera tabs' player an X11 display through its GL context, would avoid
+  the write.
+- **The CLI's refusal of a named window with another `GST_GL_WINDOW` has no
+  test**, and the element test of the header-only copy holds one video meta
+  with no frame flags.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
@@ -332,7 +484,7 @@ Sharing the NVIDIA application would require a separate decision.
 
 ## Where we are
 
-The counts below describe the original design baseline. The [December status](#status-on-december-3-2026) records subsequent merges.
+The counts below describe the original design baseline. The [December status](#status-on-december-7-2026) records subsequent merges.
 
 Measured on master at `cd0633469` against DeepStream 9.2. Lines are `wc -l`
 over C, C++ and CUDA sources and headers, tests excluded.
@@ -1402,7 +1554,7 @@ Configuration that asks for one on AMD is refused by name.
 ## Milestones
 
 The following entries define the scope and acceptance criteria of each milestone.
-The [December status](#status-on-december-3-2026) records delivered subsets.
+The [December status](#status-on-december-7-2026) records delivered subsets.
 The legacy AMD CLI stays tested through cutover.
 
 1. **Runtime discovery.** The CLI and the desktop select the private VA
@@ -1508,7 +1660,9 @@ The legacy AMD CLI stays tested through cutover.
    The streaming CLI then becomes the ROCm CLI.
 9. **Calibration family,** as deliveries a to d above, a and b together. Live
    rotation comes with 9b, because a changed output generation regenerates the
-   mask.
+   mask. On December 6 the owner moved a and b ahead of the cutover gate of
+   milestone 8; [Stitching calibration on AMD](#stitching-calibration-on-amd)
+   has what is there and the planned order.
 10. **Analytics and appearance tracking,** after its manifest.
 11. **Browser preview, jobs, cluster setup, Highlights, Camera Experiments,
     live I/O.** The browser overlay painter needs GL to GPU, which EGL DMA-BUF

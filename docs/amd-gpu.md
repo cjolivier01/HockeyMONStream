@@ -22,7 +22,7 @@ Program, 4K and mobile archives through the shared graph, together or alone.
 Its single HEVC archive has passed managed publication and cancellation on
 the RX 9060 XT.
 [Streaming archive command and limitations](#opt-in-streaming-program-archive-cli)
-[Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026) ·
+[Milestone status](gpu-backend-parity-design.md#status-on-december-7-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)
 
