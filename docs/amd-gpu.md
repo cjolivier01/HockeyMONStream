@@ -2295,6 +2295,13 @@ fail explicitly. The fenced selectable-browser overlay protocol, mask and
 next-Play mini-map consumer belong to the NVIDIA WebPreviewSession; no AMD browser-target or
 EGL/HIP interoperability qualification is implied.
 
+`PlayTrackerOverlay`, which builds the Play tracking marks, and the five live
+breakaway detection fields of the tracker's runtime tuning are in the shared
+play tracker and build for ROCm; their tests pass on `rocky`. No AMD
+application shows the Play layer, and neither sends tracker runtime tuning, so
+on AMD the breakaway settings are read at startup like the other tracker
+settings. Both remain in the gaps listed below.
+
 Signed end-relative calibration references are accepted when validating saved Program calibration identities. Fresh automatic calibration, including circular frame extraction, retains the existing AMD calibration limitation; this does not add a new AMD calibration graph.
 The shared CPU extraction, signed-reference planning, Defaults and experiment-store regressions pass on `ripper`.
 The full `hstream-web-job` executable still depends on `@local_cuda//:cuda`, so its native experiment-create regression is qualified on NVIDIA only.

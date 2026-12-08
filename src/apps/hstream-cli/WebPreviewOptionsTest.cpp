@@ -269,6 +269,10 @@ int main() {
         std::make_pair("\"Max_Speed_X_x10\":123", "\"Max_Speed_X_x10\":1.5"),
         std::make_pair("\"Max_Speed_X_x10\":123", "\"Max_Speed_X_x10\":true"),
         std::make_pair("\"Max_Speed_X_x10\":123", "\"unknown\":123"),
+        std::make_pair("\"Max_Speed_X_x10\":123", "\"Breakaway_Skater_Speed_x10\":0"),
+        std::make_pair("\"Max_Speed_X_x10\":123", "\"Breakaway_Group_Share_x100\":49"),
+        std::make_pair("\"Max_Speed_X_x10\":123", "\"Breakaway_Group_Share_x100\":62.5"),
+        std::make_pair("\"Max_Speed_X_x10\":123", "\"Breakaway_Nonstop_Frames\":121"),
         std::make_pair("\"Max_Speed_X_x10\":123", "\"Max_Speed_X_x10\":123,\"Max_Speed_X_x10\":0"),
         std::make_pair("\"Oversized_Player_Percent\":125.25", "\"Oversized_Player_Percent\":-1"),
         std::make_pair("\"requestId\":\"1234\"", "\"requestId\":\"01234\""),
@@ -279,6 +283,20 @@ int main() {
     invalid.replace(invalid.find(replacement.first), std::strlen(replacement.first), replacement.second);
     Check(!hm::preview::ParseWebCameraControls(invalid, *camera_defaults).ok(), "Unsafe camera controls were admitted");
   }
+  auto breakaway_json = camera_json;
+  breakaway_json.replace(
+      breakaway_json.find("\"Max_Speed_X_x10\":123"),
+      std::strlen("\"Max_Speed_X_x10\":123"),
+      "\"Breakaway_Skater_Speed_x10\":45,\"Breakaway_Group_Share_x100\":100,\"Breakaway_Catch_Up_Gain_x100\":0,"
+      "\"Breakaway_Speed_Limit_Scale_x10\":25,\"Breakaway_Nonstop_Frames\":7");
+  const auto breakaway = hm::preview::ParseWebCameraControls(breakaway_json, *camera_defaults);
+  Check(
+      breakaway.ok() && breakaway->controls.size() == 7 && breakaway->controls.at("Breakaway_Skater_Speed_x10") == 45 &&
+          breakaway->controls.at("Breakaway_Group_Share_x100") == 100 &&
+          breakaway->controls.at("Breakaway_Catch_Up_Gain_x100") == 0 &&
+          breakaway->controls.at("Breakaway_Speed_Limit_Scale_x10") == 25 &&
+          breakaway->controls.at("Breakaway_Nonstop_Frames") == 7,
+      "Breakaway detection controls were not admitted with the desktop sliders' identities and ranges");
   auto camera_reset = camera_json;
   camera_reset.replace(camera_reset.find("\"forceAllTargets\":false"), 23, "\"forceAllTargets\":true");
   const auto reset_request = hm::preview::ParseWebCameraControls(camera_reset, *camera_defaults);

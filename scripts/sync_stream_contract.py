@@ -27,6 +27,11 @@ CAMERA_KEYS = {
     "Overshoot_Stop_Delay_Frames": "rink.camera.breakaway_detection.overshoot_stop_delay_count",
     "Post_Nonstop_Stop_Delay_Frames": "rink.camera.breakaway_detection.post_nonstop_stop_delay_count",
     "Overshoot_Speed_Ratio_x100": "rink.camera.breakaway_detection.overshoot_scale_speed_ratio",
+    "Breakaway_Skater_Speed_x10": "rink.camera.breakaway_detection.min_considered_group_velocity",
+    "Breakaway_Group_Share_x100": "rink.camera.breakaway_detection.group_ratio_threshold",
+    "Breakaway_Catch_Up_Gain_x100": "rink.camera.breakaway_detection.group_velocity_speed_ratio",
+    "Breakaway_Speed_Limit_Scale_x10": "rink.camera.breakaway_detection.scale_speed_constraints",
+    "Breakaway_Nonstop_Frames": "rink.camera.breakaway_detection.nonstop_delay_count",
 }
 
 
@@ -773,7 +778,9 @@ def generate(root, *, native_revision=None, include_revision=True):
         ("flip_vertical", "Flip vertically", "scoreboardFlipVertical"),
     ):
         add("rink.scoreboard." + key, "Program scoreboard", label=label)
-        fields[-1].update(qt_control_id=identifier, qt_stage="program", qt_tab="Runtime")
+        fields[-1].update(
+            qt_control_id=identifier, qt_stage="program", qt_tab="Runtime"
+        )
 
     for key, choices in {
         "control_point_matcher": [
@@ -917,6 +924,7 @@ def generate(root, *, native_revision=None, include_revision=True):
                 "rink.camera.follower_box_scale_height",
                 "rink.camera.fixed_edge_rotation_angle",
                 "rink.camera.motion_overrides",
+                "rink.camera.motion_reference",
             }:
                 continue
             if isinstance(val, dict):
@@ -1329,7 +1337,7 @@ def generate(root, *, native_revision=None, include_revision=True):
                     else (
                         "Motion"
                         if item["id"].startswith(
-                            ("Max_", "Overshoot_", "Post_Nonstop_")
+                            ("Max_", "Overshoot_", "Post_Nonstop_", "Breakaway_")
                         )
                         else "Tracking"
                     )

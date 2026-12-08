@@ -19,6 +19,31 @@ float DsPlayTrackerZoomInThresholdMultiplier(int aggressiveness) {
   return 1.0f - normalized * (1.0f - kMinimumMultiplier);
 }
 
+absl::Status DsPlayTrackerValidateBreakawayDetection(
+    std::optional<double> min_considered_group_velocity,
+    std::optional<double> group_ratio_threshold,
+    std::optional<double> group_velocity_speed_ratio,
+    std::optional<double> scale_speed_constraints,
+    std::optional<double> nonstop_delay_count) {
+  // Each test is written so that a NaN fails it.
+  if (min_considered_group_velocity &&
+      !(std::isfinite(*min_considered_group_velocity) && *min_considered_group_velocity > 0))
+    return absl::InvalidArgumentError("min-considered-group-velocity must be finite and greater than zero");
+  if (group_ratio_threshold && !(*group_ratio_threshold >= 0.5 && *group_ratio_threshold <= 1.0))
+    return absl::InvalidArgumentError("group-ratio-threshold must be from 0.5 through 1");
+  if (group_velocity_speed_ratio && !(std::isfinite(*group_velocity_speed_ratio) && *group_velocity_speed_ratio >= 0))
+    return absl::InvalidArgumentError("group-velocity-speed-ratio must be finite and nonnegative");
+  if (scale_speed_constraints && !(std::isfinite(*scale_speed_constraints) && *scale_speed_constraints >= 0))
+    return absl::InvalidArgumentError("scale-speed-constraints must be finite and nonnegative");
+  if (nonstop_delay_count && !(*nonstop_delay_count >= 0))
+    return absl::InvalidArgumentError("nonstop-delay-count must be nonnegative");
+  // The tracker counts these frames in a signed 64-bit value. 2^63 is the
+  // first double at or above its maximum.
+  if (nonstop_delay_count && !(*nonstop_delay_count < 0x1p63))
+    return absl::InvalidArgumentError("nonstop-delay-count is too large for the tracker");
+  return absl::OkStatus();
+}
+
 namespace {
 
 absl::StatusOr<DsPlayTrackerRuntimeTuning> parse_runtime_tuning(const YAML::Node& document) {
@@ -63,6 +88,19 @@ absl::StatusOr<DsPlayTrackerRuntimeTuning> parse_runtime_tuning(const YAML::Node
          *zoom_in_aggressiveness > kMaximumZoomInAggressiveness)) {
       return absl::InvalidArgumentError("zoom-in-aggressiveness must be from 0 through 100");
     }
+    const std::optional<float> min_considered_group_velocity = read_float(runtime, "min-considered-group-velocity");
+    const std::optional<float> group_ratio_threshold = read_float(runtime, "group-ratio-threshold");
+    const std::optional<float> group_velocity_speed_ratio = read_float(runtime, "group-velocity-speed-ratio");
+    const std::optional<float> scale_speed_constraints = read_float(runtime, "scale-speed-constraints");
+    const std::optional<int> nonstop_delay_count = read_int(runtime, "nonstop-delay-count");
+    const absl::Status breakaway_detection = DsPlayTrackerValidateBreakawayDetection(
+        min_considered_group_velocity,
+        group_ratio_threshold,
+        group_velocity_speed_ratio,
+        scale_speed_constraints,
+        nonstop_delay_count);
+    if (!breakaway_detection.ok())
+      return breakaway_detection;
     const auto ignore_largest_count = read_int(runtime, "ignore-largest-bbox-count");
     const std::optional<double> oversized_percent = runtime["oversized-bbox-percent"]
         ? std::optional<double>(runtime["oversized-bbox-percent"].as<double>())
@@ -86,6 +124,11 @@ absl::StatusOr<DsPlayTrackerRuntimeTuning> parse_runtime_tuning(const YAML::Node
         .time_to_dest_speed_limit_frames = read_int(runtime, "time-to-dest-speed-limit-frames"),
         .overshoot_stop_delay_count = read_int(runtime, "overshoot-stop-delay-count"),
         .overshoot_scale_speed_ratio = read_float(runtime, "overshoot-scale-speed-ratio"),
+        .min_considered_group_velocity = min_considered_group_velocity,
+        .group_ratio_threshold = group_ratio_threshold,
+        .group_velocity_speed_ratio = group_velocity_speed_ratio,
+        .scale_speed_constraints = scale_speed_constraints,
+        .nonstop_delay_count = nonstop_delay_count,
         .max_speed_x = read_float(runtime, "max-speed-x"),
         .max_speed_y = read_float(runtime, "max-speed-y"),
         .max_accel_x = read_float(runtime, "max-accel-x"),

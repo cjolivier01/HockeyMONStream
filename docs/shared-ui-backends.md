@@ -50,7 +50,8 @@ The shared launcher uses `~/.config/hstream-ui/defaults.yaml` when present.
 Only storage paths survive from the legacy user file; an empty defaults document
 resets tuning to the baseline. Game settings override this user layer. Python
 Players drawing changes apply on the next run; native Program drawing can also
-change during playback. HockeyMON offers the supported standard analytics and
+change during playback. The five breakaway detection controls on the Motion tab
+are live on the native runner; HockeyMON takes them at its next run. HockeyMON offers the supported standard analytics and
 custom contracts; hockey pose/action models remain native-only. Its appearance
 menu retains both DeepStream and NVIDIA ReIdentificationNet selections. Encoded
 rink mini-maps currently require native Program processing; Python launch rejects

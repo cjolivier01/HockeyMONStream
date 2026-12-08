@@ -871,6 +871,39 @@ int main() {
     return 31;
   }
 
+  // Sparse breakaway detection updates that set different fields are separate
+  // replay groups: a later one must not retire an earlier one from the history
+  // a reload replays. A refused value changes nothing.
+  const fs::path sparse_share =
+      write_sparse_runtime_config(tmpdir, "runtime_share.yaml", "group-ratio-threshold", 0.75f);
+  const fs::path sparse_nonstop =
+      write_sparse_runtime_config(tmpdir, "runtime_nonstop.yaml", "nonstop-delay-count", 9.0f);
+  const fs::path refused_share =
+      write_sparse_runtime_config(tmpdir, "runtime_refused_share.yaml", "group-ratio-threshold", 0.25f);
+  const auto breakaway_detection_tuned = [&priv] {
+    DsPlayTrackerCtx* tuned = priv.contextForTesting();
+    if (!tuned || tuned->play_trackers.find(0) == tuned->play_trackers.end())
+      return false;
+    const auto& tracker = tuned->play_trackers.find(0)->second;
+    const auto& detection = tracker.play_tracker->breakaway_detection();
+    const auto& recorded = tracker.play_tracker_config.play_detector;
+    return detection.group_ratio_threshold == 0.75f && detection.nonstop_delay_count == 9 &&
+        detection.min_considered_group_velocity == 3.0f && recorded.group_ratio_threshold == 0.75f &&
+        recorded.nonstop_delay_count == 9;
+  };
+  if (!priv.SetProperty(hm::Property("runtime-tuning-config-file", sparse_share.string())) ||
+      !priv.SetProperty(hm::Property("runtime-tuning-config-file", sparse_nonstop.string())) ||
+      priv.SetProperty(hm::Property("runtime-tuning-config-file", refused_share.string())) ||
+      !breakaway_detection_tuned()) {
+    std::cerr << "live breakaway detection tuning was not applied to the running tracker\n";
+    return 54;
+  }
+  if (!priv.SetProperty(hm::Property("config-file", cfg.string())) || !generate_export_sample(priv, 6) ||
+      !breakaway_detection_tuned()) {
+    std::cerr << "base-config reload lost a live breakaway detection setting\n";
+    return 55;
+  }
+
   GstEvent* eos = gst_event_new_eos();
   const bool eos_handled = priv.HandleEvent(eos);
   gst_event_unref(eos);

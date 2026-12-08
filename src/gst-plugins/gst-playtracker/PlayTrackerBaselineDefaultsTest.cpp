@@ -1,10 +1,13 @@
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerCtx.h"
 #include "hstream/src/libs/common/PreviewOverlayMeta.h"
 
+#include "hockeymon/csrc/play_tracker/PlayTrackerSnapshot.h"
+
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <utility>
 
@@ -121,6 +124,224 @@ bool verify_player_exclusions(const YAML::Node& yaml) {
   return ok;
 }
 
+// Six skaters in a row: four skate right at `speed` pixels a frame, two stand still.
+hm::play_tracker::PlayTrackerResults skate(hm::play_tracker::PlayTracker& tracker, size_t frame, float speed) {
+  std::vector<size_t> ids;
+  std::vector<hm::BBox> boxes;
+  for (size_t i = 0; i < 6; ++i) {
+    const float left = 500.0f + 60.0f * i + (i < 4 ? speed * frame : 0.0f);
+    ids.push_back(i + 1);
+    boxes.emplace_back(left, 400, left + 25, 495);
+  }
+  return tracker.forward(ids, boxes);
+}
+
+absl::StatusOr<DsPlayTrackerRuntimeTuning> breakaway_tuning(const std::string& fields) {
+  return DsPlayTrackerLoadRuntimeTuningContents(
+      "play-tracker:\n  hstream-apply-to-follower-box: false\n  hstream-runtime-tuning:\n" + fields);
+}
+
+bool same_detection(const hm::play_tracker::PlayDetectorConfig& a, const hm::play_tracker::PlayDetectorConfig& b) {
+  return a.min_considered_group_velocity == b.min_considered_group_velocity &&
+      a.group_ratio_threshold == b.group_ratio_threshold &&
+      a.group_velocity_speed_ratio == b.group_velocity_speed_ratio &&
+      a.scale_speed_constraints == b.scale_speed_constraints && a.nonstop_delay_count == b.nonstop_delay_count;
+}
+
+// The five breakaway detection settings, tuned on a running tracker.
+bool verify_breakaway_detection_tuning(const YAML::Node& yaml) {
+  namespace engine = hm::play_tracker;
+  const hm::BBox arena(0, 0, 2000, 1000);
+  auto created = DsPlayTrackerCreateCpuTracker(arena, yaml);
+  if (!expect(created.ok(), "Create a tracker for breakaway detection tuning"))
+    return false;
+  auto& tracker = *created;
+  auto& native = *tracker.play_tracker;
+  const auto& applied = tracker.play_tracker_config.play_detector;
+  // Every accepted update leaves the wrapper's record equal to the tracker's own settings.
+  const auto apply = [&](const std::string& fields) {
+    const auto tuning = breakaway_tuning(fields);
+    return tuning.ok() && DsPlayTrackerApplyCpuRuntimeTuning(&tracker, *tuning).ok() &&
+        same_detection(applied, native.breakaway_detection());
+  };
+  bool ok = true;
+  size_t frame = 0;
+  engine::PlayTrackerResults results;
+  const auto declared = [&results] {
+    return results.play_detection && results.play_detection->breakaway_target_bbox.has_value();
+  };
+  // The camera starts behind the play, so a declared breakaway is chased.
+  const auto chase = [&] {
+    native.set_bboxes({hm::BBox(100, 300, 420, 480)});
+    results = skate(native, frame++, 5.0f);
+    return native.snapshot().living_boxes.front().translation.nonstop_delay;
+  };
+  for (; frame < 12; ++frame)
+    results = skate(native, frame, 5.0f);
+  ok &= expect(
+      declared() && results.play_detection->moving_right == 4,
+      "Four of six skaters at five pixels a frame are a breakaway under the configured detection");
+  ok &= expect(chase() == 2 && declared(), "A chased breakaway holds off stops for the configured frames");
+
+  ok &= expect(apply("    min-considered-group-velocity: 8.0\n"), "Apply a live breakaway skater speed");
+  results = skate(native, frame++, 5.0f);
+  ok &= expect(
+      !declared() && results.play_detection->moving_right == 0 && results.play_detection->motions.size() == 6,
+      "Skaters slower than the tuned speed must stop counting on the next frame, with their histories kept");
+  ok &= expect(
+      applied.min_considered_group_velocity == 8.0f && applied.group_ratio_threshold == 0.5f &&
+          applied.group_velocity_speed_ratio == 0.3f && applied.scale_speed_constraints == 3.0f &&
+          applied.nonstop_delay_count == 2,
+      "An update that sets one breakaway setting must keep the other four");
+
+  ok &= expect(
+      apply("    min-considered-group-velocity: 3.0\n    group-ratio-threshold: 0.8\n"),
+      "Apply a live breakaway group share");
+  results = skate(native, frame++, 5.0f);
+  ok &= expect(
+      !declared() && results.play_detection->moving_right == 4,
+      "Four of six skaters are not a breakaway once the group share is 0.8");
+  ok &= expect(apply("    group-ratio-threshold: 0.6\n"), "Lower the live breakaway group share");
+  results = skate(native, frame++, 5.0f);
+  ok &= expect(declared(), "Four of six skaters are a breakaway again at a group share of 0.6");
+
+  ok &= expect(
+      apply("    group-velocity-speed-ratio: 0.1\n    scale-speed-constraints: 4.5\n    nonstop-delay-count: 7\n"),
+      "Apply the live breakaway chase settings");
+  ok &= expect(
+      applied.min_considered_group_velocity == 3.0f && applied.group_ratio_threshold == 0.6f &&
+          applied.group_velocity_speed_ratio == 0.1f && applied.scale_speed_constraints == 4.5f &&
+          applied.nonstop_delay_count == 7,
+      "Each breakaway chase setting must reach its own tracker field");
+  ok &= expect(chase() == 7 && declared(), "The next chased breakaway holds off stops for the tuned frames");
+  const auto restored =
+      engine::PlayTracker::from_snapshot(engine::deserialize_snapshot(engine::serialize_snapshot(native.snapshot())));
+  ok &= expect(
+      same_detection(restored->breakaway_detection(), applied),
+      "A seek or replay checkpoint must carry the live breakaway detection");
+
+  for (const std::string field :
+       {"min-considered-group-velocity: 0",
+        "min-considered-group-velocity: -1",
+        "min-considered-group-velocity: .inf",
+        "group-ratio-threshold: 0.49",
+        "group-ratio-threshold: 1.01",
+        "group-ratio-threshold: .nan",
+        "group-velocity-speed-ratio: -0.1",
+        "scale-speed-constraints: -1",
+        "nonstop-delay-count: -1",
+        "nonstop-delay-count: 1.5"}) {
+    ok &=
+        expect(!breakaway_tuning("    " + field + "\n").ok(), "Breakaway detection the tracker refuses must not parse");
+  }
+  // Replay and tests build the structure directly. A refused value must leave
+  // the whole update unapplied, including the player filter it came with.
+  const std::string before = engine::serialize_snapshot(native.snapshot());
+  const engine::PlayDetectorConfig before_detection = applied;
+  const auto refused = [&](DsPlayTrackerRuntimeTuning tuning) {
+    tuning.apply_to_follower_box = false;
+    tuning.ignore_largest_bbox_count = 3;
+    tuning.ignore_referees = true;
+    return !DsPlayTrackerApplyCpuRuntimeTuning(&tracker, tuning).ok() &&
+        engine::serialize_snapshot(native.snapshot()) == before && same_detection(applied, before_detection) &&
+        tracker.play_tracker_config.ignore_largest_bbox_count != 3 && !tracker.ignore_referees;
+  };
+  DsPlayTrackerRuntimeTuning invalid;
+  invalid.min_considered_group_velocity = 0.0f;
+  ok &= expect(refused(invalid), "A zero skater speed must be refused without changing the tracker");
+  invalid = {};
+  invalid.group_ratio_threshold = 0.49f;
+  ok &= expect(refused(invalid), "A group share under one half must be refused without changing the tracker");
+  invalid = {};
+  invalid.group_ratio_threshold = 1.01f;
+  ok &= expect(refused(invalid), "A group share over one must be refused without changing the tracker");
+  invalid = {};
+  invalid.group_ratio_threshold = std::numeric_limits<float>::quiet_NaN();
+  ok &= expect(refused(invalid), "A group share that is not a number must be refused without changing the tracker");
+  invalid = {};
+  invalid.group_velocity_speed_ratio = -0.1f;
+  ok &= expect(refused(invalid), "A negative catch-up gain must be refused without changing the tracker");
+  invalid = {};
+  invalid.scale_speed_constraints = std::numeric_limits<float>::infinity();
+  ok &= expect(refused(invalid), "An infinite speed-limit scale must be refused without changing the tracker");
+  invalid = {};
+  invalid.nonstop_delay_count = -1;
+  ok &= expect(refused(invalid), "A negative nonstop frame count must be refused without changing the tracker");
+  ok &= expect(
+      apply("    group-ratio-threshold: 0.5\n    group-velocity-speed-ratio: 0\n    scale-speed-constraints: 0\n") &&
+          apply("    group-ratio-threshold: 1\n    nonstop-delay-count: 0\n"),
+      "The ends of each breakaway detection range must be accepted");
+
+  // Startup does not bound these values. The tracker takes all five together,
+  // so a configured share it refuses must be reported, never thrown, until an
+  // update replaces it.
+  YAML::Node loose_yaml = YAML::Clone(yaml);
+  loose_yaml["group-ratio-threshold"] = 0.3;
+  auto loose = DsPlayTrackerCreateCpuTracker(arena, loose_yaml);
+  const auto nonstop_only = breakaway_tuning("    nonstop-delay-count: 5\n");
+  const auto with_share = breakaway_tuning("    nonstop-delay-count: 5\n    group-ratio-threshold: 0.5\n");
+  if (expect(loose.ok() && nonstop_only.ok() && with_share.ok(), "Create a tracker with a low configured share")) {
+    const auto& loose_detection = loose->play_tracker->breakaway_detection();
+    const absl::Status status = DsPlayTrackerApplyCpuRuntimeTuning(&*loose, *nonstop_only);
+    ok &= expect(
+        !status.ok() && status.message().find("group-ratio-threshold") != std::string::npos &&
+            loose_detection.nonstop_delay_count == 2 &&
+            loose->play_tracker_config.play_detector.nonstop_delay_count == 2,
+        "A configured share the tracker refuses must fail the update by name and change nothing");
+    ok &= expect(
+        DsPlayTrackerApplyCpuRuntimeTuning(&*loose, *with_share).ok() &&
+            loose_detection.group_ratio_threshold == 0.5f && loose_detection.nonstop_delay_count == 5 &&
+            same_detection(loose_detection, loose->play_tracker_config.play_detector),
+        "An update that replaces the refused share must apply");
+  } else {
+    ok = false;
+  }
+
+  // The plugin path: every source changes or none does, and sparse updates
+  // accumulate for a source created later, such as after a seek.
+  DsPlayTrackerCtx context;
+  context.arena_box = arena;
+  for (size_t source = 0; source < 2; ++source) {
+    auto source_tracker = DsPlayTrackerCreateCpuTracker(arena, yaml);
+    if (!expect(source_tracker.ok(), "Create a source tracker for breakaway detection tuning"))
+      return false;
+    context.play_trackers[source] = std::move(*source_tracker);
+  }
+  const auto share = breakaway_tuning("    group-ratio-threshold: 0.8\n");
+  const auto nonstop = breakaway_tuning("    nonstop-delay-count: 7\n");
+  ok &= expect(
+      share.ok() && nonstop.ok() && DsPlayTrackerCtxApplyRuntimeTuning(&context, *share).ok() &&
+          DsPlayTrackerCtxApplyRuntimeTuning(&context, *nonstop).ok(),
+      "Apply sparse breakaway detection updates to every source");
+  DsPlayTrackerRuntimeTuning low_share;
+  low_share.apply_to_follower_box = false;
+  low_share.group_ratio_threshold = 0.2f;
+  low_share.nonstop_delay_count = 9;
+  ok &= expect(
+      !DsPlayTrackerCtxApplyRuntimeTuning(&context, low_share).ok(), "A refused share must fail for the whole context");
+  for (const auto& [source, source_tracker] : context.play_trackers) {
+    (void)source;
+    const auto& detection = source_tracker.play_tracker->breakaway_detection();
+    ok &= expect(
+        detection.group_ratio_threshold == 0.8f && detection.nonstop_delay_count == 7 &&
+            detection.min_considered_group_velocity == 3.0f &&
+            same_detection(detection, source_tracker.play_tracker_config.play_detector),
+        "Every source keeps the accepted breakaway detection and none takes the refused one");
+  }
+  const auto& accumulated = context.detector_runtime_tuning;
+  ok &= expect(
+      accumulated && accumulated->group_ratio_threshold == 0.8f && accumulated->nonstop_delay_count == 7 &&
+          !accumulated->min_considered_group_velocity,
+      "Accepted sparse updates accumulate; a refused one does not");
+  auto late = DsPlayTrackerCreateCpuTracker(arena, yaml);
+  ok &= expect(
+      late.ok() && accumulated && DsPlayTrackerApplyCpuRuntimeTuning(&*late, *accumulated).ok() &&
+          late->play_tracker->breakaway_detection().group_ratio_threshold == 0.8f &&
+          late->play_tracker->breakaway_detection().nonstop_delay_count == 7,
+      "A source created later must receive the accumulated breakaway detection");
+  return ok;
+}
+
 } // namespace
 
 int main() {
@@ -181,6 +402,7 @@ live-boxes:
   const auto& follower = config.living_boxes[1];
   bool ok = true;
   ok &= verify_player_exclusions(yaml);
+  ok &= verify_breakaway_detection_tuning(yaml);
   ok &= expect(!config.no_wide_start && !config.ignore_largest_bbox, "Global baseline booleans should be honored");
   for (const char* key : {"no-wide-start", "no_wide_start"}) {
     for (const auto& [value, expected] : {std::pair{"true", true}, {"false", false}, {"1", true}, {"0", false}}) {

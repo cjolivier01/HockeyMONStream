@@ -1367,6 +1367,9 @@ for line in sys.stdin:
   static void stopProcess(HStreamWindow* window) {
     window->stopPipeline();
   }
+  static void setActiveHockeyMonProgram(HStreamWindow* window, bool active) {
+    window->active_hockeymon_program_ = active;
+  }
   static void reportPlaybackSeekApplied(HStreamWindow* window, quint64 generation, qint64 position) {
     window->handlePlaybackSeekOutput(
         QString("HSTREAM_SEEK status=ok generation=%1 position_ns=%2").arg(generation).arg(position));
@@ -12979,6 +12982,11 @@ bool test_camera_controls(HStreamWindow* window) {
               window->cameraControlValue("Overshoot_Stop_Delay_Frames") == 6 &&
               window->cameraControlValue("Post_Nonstop_Stop_Delay_Frames") == 6 &&
               window->cameraControlValue("Overshoot_Speed_Ratio_x100") == 70 &&
+              window->cameraControlValue("Breakaway_Skater_Speed_x10") == 30 &&
+              window->cameraControlValue("Breakaway_Group_Share_x100") == 50 &&
+              window->cameraControlValue("Breakaway_Catch_Up_Gain_x100") == 30 &&
+              window->cameraControlValue("Breakaway_Speed_Limit_Scale_x10") == 30 &&
+              window->cameraControlValue("Breakaway_Nonstop_Frames") == 2 &&
               window->cameraControlValue("Stitch_Rotate_Degrees") == 90 &&
               window->cameraControlValue("Link_Fixed_Edge_Rotation_Left_Right") == 1 &&
               window->cameraControlValue("Left_Fixed_Edge_Rotation_Angle_x10") == 100 &&
@@ -13112,6 +13120,157 @@ bool test_camera_controls(HStreamWindow* window) {
           lift_shadow_black_point->isEnabled() && stitched_lift_shadow_black_point->isEnabled(),
           "Changing the mirrored shadow-lift slider should restore both black-point controls"))
     return false;
+  // Breakaway detection has five Motion sliders. Their save and reload use a
+  // game of their own so the tracker sidecars counted below are unaffected.
+  game_id->setText("ui-breakaway-detection-game");
+  activate(create);
+  {
+    struct BreakawaySlider {
+      const char* id;
+      int minimum;
+      int maximum;
+      int default_value;
+      int value;
+      const char* canonical;
+      const char* native;
+      double saved;
+      const char* help;
+    };
+    // The catch-up gain is saved as an exact zero, unlike the overshoot ratio's floor of 0.01.
+    const BreakawaySlider breakaway_sliders[] = {
+        {"Breakaway_Skater_Speed_x10",
+         1,
+         1000,
+         30,
+         45,
+         "min_considered_group_velocity",
+         "min-considered-group-velocity",
+         4.5,
+         "A skater counts toward a breakaway"},
+        {"Breakaway_Group_Share_x100",
+         50,
+         100,
+         50,
+         62,
+         "group_ratio_threshold",
+         "group-ratio-threshold",
+         0.62,
+         "Share of the tracked skaters"},
+        {"Breakaway_Catch_Up_Gain_x100",
+         0,
+         300,
+         30,
+         0,
+         "group_velocity_speed_ratio",
+         "group-velocity-speed-ratio",
+         0.0,
+         "How much of the group's speed"},
+        {"Breakaway_Speed_Limit_Scale_x10",
+         0,
+         100,
+         30,
+         25,
+         "scale_speed_constraints",
+         "scale-speed-constraints",
+         2.5,
+         "Multiplies the play region's speed"},
+        {"Breakaway_Nonstop_Frames",
+         0,
+         120,
+         2,
+         7,
+         "nonstop_delay_count",
+         "nonstop-delay-count",
+         7.0,
+         "Frames after a breakaway is seen"},
+    };
+    const auto breakaway_slider = [window](const BreakawaySlider& control) {
+      const std::string name = std::string("cameraSlider_") + control.id;
+      return require_child<QSlider>(window, name.c_str());
+    };
+    for (const auto& control : breakaway_sliders) {
+      auto* slider = breakaway_slider(control);
+      if (!slider ||
+          !expect(
+              slider->minimum() == control.minimum && slider->maximum() == control.maximum &&
+                  slider->value() == control.default_value && slider->isEnabled() &&
+                  slider->toolTip().startsWith(control.help),
+              std::string("Breakaway detection slider has the wrong range, default or help: ") + control.id))
+        return false;
+      slider->setValue(control.value);
+    }
+    if (!expect(save->isEnabled(), "Changing breakaway detection should enable Save Preset"))
+      return false;
+    activate(save);
+    const fs::path breakaway_config = fs::path(window->gameDirectoryText().toStdString()) / "_hockeymon/config.yaml";
+    const YAML::Node saved_breakaway = YAML::LoadFile(breakaway_config.string());
+    YAML::Node saved_sidecar;
+    if (!expect(
+            lookup_yaml_path(saved_breakaway, {"pipeline", "ds-playtracker", "config-file"}, &saved_sidecar) &&
+                saved_sidecar.IsScalar(),
+            "Saved breakaway detection should reference a tracker sidecar")) {
+      std::cerr << saved_breakaway << '\n';
+      return false;
+    }
+    // Startup maps the canonical keys, but a key in the game's own sidecar
+    // wins at the same layer, so the sidecar has to carry the values too.
+    const YAML::Node saved_tracker =
+        YAML::LoadFile((breakaway_config.parent_path().parent_path() / saved_sidecar.as<std::string>()).string());
+    for (const auto& control : breakaway_sliders) {
+      YAML::Node canonical, native, slider_units;
+      if (!expect(
+              lookup_yaml_path(
+                  saved_breakaway, {"rink", "camera", "breakaway_detection", control.canonical}, &canonical) &&
+                  canonical.IsScalar() && canonical.as<double>() == control.saved &&
+                  lookup_yaml_path(saved_tracker, {"play-tracker", control.native}, &native) && native.IsScalar() &&
+                  native.as<double>() == control.saved &&
+                  lookup_yaml_path(saved_breakaway, {"hstream_ui", "camera_controls", control.id}, &slider_units) &&
+                  slider_units.as<int>() == control.value,
+              std::string("Save Preset should store breakaway detection in the tracker's units: ") + control.id)) {
+        std::cerr << saved_breakaway << '\n' << saved_tracker << '\n';
+        return false;
+      }
+    }
+    YAML::Node saved_nonstop, native_nonstop;
+    if (!expect(
+            lookup_yaml_path(
+                saved_breakaway, {"rink", "camera", "breakaway_detection", "nonstop_delay_count"}, &saved_nonstop) &&
+                saved_nonstop.as<int>() == 7 &&
+                lookup_yaml_path(saved_tracker, {"play-tracker", "nonstop-delay-count"}, &native_nonstop) &&
+                native_nonstop.as<int>() == 7,
+            "The breakaway nonstop frame count should be saved as an integer"))
+      return false;
+    for (const auto& control : breakaway_sliders)
+      breakaway_slider(control)->setValue(control.default_value);
+    activate(create);
+    for (const auto& control : breakaway_sliders) {
+      if (!expect(
+              breakaway_slider(control)->value() == control.value,
+              std::string("Loading a saved preset should restore breakaway detection: ") + control.id))
+        return false;
+    }
+    if (!expect(!save->isEnabled(), "Reloaded breakaway detection should be the clean preset state"))
+      return false;
+    activate(reset);
+    for (const auto& control : breakaway_sliders) {
+      if (!expect(
+              breakaway_slider(control)->value() == control.default_value,
+              std::string("Reset should restore the breakaway detection default: ") + control.id))
+        return false;
+    }
+    activate(save);
+    const YAML::Node reset_breakaway = YAML::LoadFile(breakaway_config.string());
+    for (const auto& control : breakaway_sliders) {
+      if (!expect(
+              !lookup_yaml_path(
+                  reset_breakaway, {"rink", "camera", "breakaway_detection", control.canonical}, nullptr) &&
+                  !lookup_yaml_path(reset_breakaway, {"hstream_ui", "camera_controls", control.id}, nullptr),
+              std::string("Reset plus Save should remove the saved breakaway detection: ") + control.id)) {
+        std::cerr << reset_breakaway << '\n';
+        return false;
+      }
+    }
+  }
   game_id->setText("ui-camera-control-game");
   activate(create);
   bring_up_shadows->setValue(35);
@@ -13364,6 +13523,11 @@ bool test_camera_controls(HStreamWindow* window) {
     direct_overrides["rink"]["camera"]["breakaway_detection"]["overshoot_stop_delay_count"] = 8;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["post_nonstop_stop_delay_count"] = 9;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["overshoot_scale_speed_ratio"] = 0.83;
+    direct_overrides["rink"]["camera"]["breakaway_detection"]["min_considered_group_velocity"] = 4.5;
+    direct_overrides["rink"]["camera"]["breakaway_detection"]["group_ratio_threshold"] = 0.62;
+    direct_overrides["rink"]["camera"]["breakaway_detection"]["group_velocity_speed_ratio"] = 0.45;
+    direct_overrides["rink"]["camera"]["breakaway_detection"]["scale_speed_constraints"] = 2.5;
+    direct_overrides["rink"]["camera"]["breakaway_detection"]["nonstop_delay_count"] = 7;
     direct_overrides["stitching"]["post_stitch_rotate_degrees"] = 18;
     direct_overrides["pipeline"]["hmplaycropper"]["properties"]["shadow-lift"] = 35;
     direct_overrides["pipeline"]["hmplaycropper"]["properties"]["shadow-lift-black-point"] = true;
@@ -13383,6 +13547,11 @@ bool test_camera_controls(HStreamWindow* window) {
               window->cameraControlValue("Overshoot_Stop_Delay_Frames") == 8 &&
               window->cameraControlValue("Post_Nonstop_Stop_Delay_Frames") == 9 &&
               window->cameraControlValue("Overshoot_Speed_Ratio_x100") == 83 &&
+              window->cameraControlValue("Breakaway_Skater_Speed_x10") == 45 &&
+              window->cameraControlValue("Breakaway_Group_Share_x100") == 62 &&
+              window->cameraControlValue("Breakaway_Catch_Up_Gain_x100") == 45 &&
+              window->cameraControlValue("Breakaway_Speed_Limit_Scale_x10") == 25 &&
+              window->cameraControlValue("Breakaway_Nonstop_Frames") == 7 &&
               window->cameraControlValue("Stitch_Rotate_Degrees") == 72 &&
               window->cameraControlValue("Bring_Up_Shadows") == 35 && lift_shadow_black_point->isChecked() &&
               window->cameraControlValue("Exposure_x100") == 60 && stitched_bring_up_shadows->value() == 35 &&
@@ -13405,6 +13574,20 @@ bool test_camera_controls(HStreamWindow* window) {
   if (!expect(
           !lookup_yaml_path(after_direct_reset, {"rink", "camera", "stop_on_dir_change_delay"}, nullptr) &&
               !lookup_yaml_path(after_direct_reset, {"rink", "camera", "zoom_in_aggressiveness"}, nullptr) &&
+              !lookup_yaml_path(
+                  after_direct_reset,
+                  {"rink", "camera", "breakaway_detection", "min_considered_group_velocity"},
+                  nullptr) &&
+              !lookup_yaml_path(
+                  after_direct_reset, {"rink", "camera", "breakaway_detection", "group_ratio_threshold"}, nullptr) &&
+              !lookup_yaml_path(
+                  after_direct_reset,
+                  {"rink", "camera", "breakaway_detection", "group_velocity_speed_ratio"},
+                  nullptr) &&
+              !lookup_yaml_path(
+                  after_direct_reset, {"rink", "camera", "breakaway_detection", "scale_speed_constraints"}, nullptr) &&
+              !lookup_yaml_path(
+                  after_direct_reset, {"rink", "camera", "breakaway_detection", "nonstop_delay_count"}, nullptr) &&
               !lookup_yaml_path(after_direct_reset, {"stitching", "post_stitch_rotate_degrees"}, nullptr) &&
               !lookup_yaml_path(
                   after_direct_reset, {"pipeline", "hmplaycropper", "properties", "shadow-lift"}, nullptr) &&
@@ -14869,6 +15052,95 @@ bool test_camera_controls(HStreamWindow* window) {
     activate(stop);
     return false;
   }
+  // Each call sets the five breakaway detection sliders together, so they
+  // coalesce into one update that the native loader must read back.
+  const auto publish_breakaway = [&](const std::array<int, 5>& values) {
+    static constexpr std::array<const char*, 5> ids{
+        "Breakaway_Skater_Speed_x10",
+        "Breakaway_Group_Share_x100",
+        "Breakaway_Catch_Up_Gain_x100",
+        "Breakaway_Speed_Limit_Scale_x10",
+        "Breakaway_Nonstop_Frames"};
+    for (size_t i = 0; i < ids.size(); ++i) {
+      const std::string name = std::string("cameraSlider_") + ids[i];
+      auto* slider = require_child<QSlider>(window, name.c_str());
+      if (!slider)
+        return false;
+      slider->setValue(values[i]);
+    }
+    const auto published = [&] {
+      for (size_t i = 0; i < ids.size(); ++i) {
+        if (!window->logText().contains(
+                QString("camera control %1=%2 apply=live").arg(QString::fromLatin1(ids[i])).arg(values[i])))
+          return false;
+      }
+      const auto runtime = DsPlayTrackerLoadRuntimeTuning(newest_live_playtracker_config().string());
+      return runtime.ok() && runtime->min_considered_group_velocity == values[0] / 10.0f &&
+          runtime->group_ratio_threshold == values[1] / 100.0f &&
+          runtime->group_velocity_speed_ratio == values[2] / 100.0f &&
+          runtime->scale_speed_constraints == values[3] / 10.0f && runtime->nonstop_delay_count == values[4];
+    };
+    for (int i = 0; i < 100 && !published(); ++i) {
+      QApplication::processEvents();
+      QTest::qWait(10);
+    }
+    return published();
+  };
+  // The second update returns the sliders to their defaults. Reset Controls
+  // below then finds them unchanged, so only its own list can publish them.
+  if (!expect(
+          publish_breakaway({45, 62, 0, 25, 7}),
+          "Breakaway detection sliders should publish one acknowledged live update in the tracker's units") ||
+      !expect(
+          publish_breakaway({30, 50, 30, 30, 2}),
+          "Returning breakaway detection to its defaults while playing should publish the defaults")) {
+    std::cerr << YAML::LoadFile(newest_live_playtracker_config().string()) << '\n';
+    activate(stop);
+    return false;
+  }
+  {
+    // The HockeyMON runner refuses tuning fields it does not know, and it has
+    // none for breakaway detection. There the five are next-run choices, and
+    // the controls it does know stay live.
+    HStreamWindowTestAccess::setActiveHockeyMonProgram(window, true);
+    auto* share = require_child<QSlider>(window, "cameraSlider_Breakaway_Group_Share_x100");
+    auto* ratio = require_child<QSlider>(window, "cameraSlider_Overshoot_Speed_Ratio_x100");
+    if (!share || !ratio) {
+      activate(stop);
+      return false;
+    }
+    const int ratio_before = ratio->value();
+    share->setValue(71);
+    ratio->setValue(ratio_before + 3);
+    const QString ratio_live = QString("camera control Overshoot_Speed_Ratio_x100=%1 apply=live").arg(ratio_before + 3);
+    for (int i = 0; i < 100 && !window->logText().contains(ratio_live); ++i) {
+      QApplication::processEvents();
+      QTest::qWait(10);
+    }
+    const auto published = DsPlayTrackerLoadRuntimeTuning(newest_live_playtracker_config().string());
+    const bool kept_next_run =
+        window->logText().contains("camera control Breakaway_Group_Share_x100=71 apply=save/restart") &&
+        !window->logText().contains("camera control Breakaway_Group_Share_x100=71 apply=scheduled") &&
+        !window->logText().contains("camera control Breakaway_Group_Share_x100=71 apply=pending") &&
+        window->logText().contains(ratio_live) && published.ok() && !published->group_ratio_threshold.has_value() &&
+        published->overshoot_scale_speed_ratio.has_value();
+    share->setValue(50);
+    ratio->setValue(ratio_before);
+    const QString ratio_restored = QString("camera control Overshoot_Speed_Ratio_x100=%1 apply=live").arg(ratio_before);
+    const int restored_before = window->logText().count(ratio_restored);
+    for (int i = 0; i < 100 && window->logText().count(ratio_restored) == restored_before; ++i) {
+      QApplication::processEvents();
+      QTest::qWait(10);
+    }
+    HStreamWindowTestAccess::setActiveHockeyMonProgram(window, false);
+    if (!expect(
+            kept_next_run,
+            "With the HockeyMON runner a breakaway detection slider must stay a next-run choice while a control "
+            "that runner knows is still published live")) {
+      activate(stop);
+      return false;
+    }
+  }
   max_speed_y->setValue(480);
   for (int i = 0; i < 50; ++i) {
     QApplication::processEvents();
@@ -14979,6 +15251,18 @@ bool test_camera_controls(HStreamWindow* window) {
   if (!expect(
           reset_coalesced_all_dirty_controls,
           "Reset Controls during playback should restore every changed control on both previously tunable boxes")) {
+    std::cerr << live_playtracker << '\n';
+    activate(stop);
+    return false;
+  }
+  const auto reset_breakaway_runtime = DsPlayTrackerLoadRuntimeTuning(live_playtracker_config.string());
+  if (!expect(
+          reset_breakaway_runtime.ok() && reset_breakaway_runtime->min_considered_group_velocity == 3.0f &&
+              reset_breakaway_runtime->group_ratio_threshold == 0.5f &&
+              reset_breakaway_runtime->group_velocity_speed_ratio == 0.3f &&
+              reset_breakaway_runtime->scale_speed_constraints == 3.0f &&
+              reset_breakaway_runtime->nonstop_delay_count == 2,
+          "Reset Controls during playback should publish the breakaway detection defaults to the running tracker")) {
     std::cerr << live_playtracker << '\n';
     activate(stop);
     return false;
@@ -16209,6 +16493,8 @@ bool test_preset_reload_with_missing_tracker() {
       "  stitch_frame_time: '00:00:07.125'\n"
       "rink:\n"
       "  tracking: {cam_ignore_largest: true, cam_ignore_largest_count: 3}\n"
+      // A share between two slider steps, and a skater speed equal to the baseline.
+      "  camera: {breakaway_detection: {group_ratio_threshold: 0.625, min_considered_group_velocity: 3.0}}\n"
       "hstream_ui:\n"
       "  stitching_calibration: {frame_count: 4, control_points: 1700}\n"
       "  playback_start_time: '00:12:30.250'\n");
@@ -16247,13 +16533,51 @@ bool test_preset_reload_with_missing_tracker() {
       return false;
     }
     if (!expect(
-            window.cameraControlValue("Ignore_Largest_Count") == 3,
+            window.cameraControlValue("Ignore_Largest_Count") == 3 &&
+                window.cameraControlValue("Breakaway_Group_Share_x100") == 63 &&
+                window.cameraControlValue("Breakaway_Skater_Speed_x10") == 30,
             "Canonical tracker controls must still load when their native config is unavailable"))
       return false;
+    if (run == 0) {
+      // Tracker defaults are unknown, so a changed breakaway slider cannot be saved.
+      auto* share = require_child<QSlider>(&window, "cameraSlider_Breakaway_Group_Share_x100");
+      if (!share)
+        return false;
+      const auto saved_bytes = [&config_path] {
+        std::ifstream input(config_path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+      };
+      const std::string before_refused_save = saved_bytes();
+      share->setValue(70);
+      activate(save);
+      if (!expect(
+              save->isEnabled() && window.logText().contains("Could not save changed tracker controls") &&
+                  saved_bytes() == before_refused_save,
+              "A changed breakaway detection control must not be saved while the tracker config is unavailable")) {
+        std::cerr << window.logText().toStdString() << '\n';
+        return false;
+      }
+      share->setValue(63);
+    }
     if (run < 2) {
       auto_fov->setChecked(!auto_fov->isChecked());
       activate(save);
       const auto saved = YAML::LoadFile(config_path);
+      // Untouched breakaway detection is kept as written: the share is not
+      // rounded to its slider step and the default-valued speed is not dropped.
+      YAML::Node kept_share, kept_speed;
+      if (!expect(
+              lookup_yaml_path(
+                  saved, {"rink", "camera", "breakaway_detection", "group_ratio_threshold"}, &kept_share) &&
+                  kept_share.as<double>() == 0.625 &&
+                  lookup_yaml_path(
+                      saved, {"rink", "camera", "breakaway_detection", "min_considered_group_velocity"}, &kept_speed) &&
+                  kept_speed.as<double>() == 3.0 &&
+                  !lookup_yaml_path(saved, {"hstream_ui", "camera_controls", "Breakaway_Group_Share_x100"}, nullptr),
+              "An unavailable tracker config must leave saved breakaway detection exactly as it was")) {
+        std::cerr << saved << '\n';
+        return false;
+      }
       YAML::Node generated_keys;
       bool custom_reference_is_generated = false;
       if (lookup_yaml_path(saved, {"hstream_ui", "generated_runtime_keys"}, &generated_keys) &&
@@ -21032,12 +21356,14 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
       auto* speed = require_child<QSlider>(window, "cameraSlider_Max_Speed_X_x10");
       auto* delay = require_child<QSlider>(window, "cameraSlider_Overshoot_Stop_Delay_Frames");
       auto* ratio = require_child<QSlider>(window, "cameraSlider_Overshoot_Speed_Ratio_x100");
+      auto* share = require_child<QSlider>(window, "cameraSlider_Breakaway_Group_Share_x100");
+      auto* nonstop = require_child<QSlider>(window, "cameraSlider_Breakaway_Nonstop_Frames");
       auto* percentage = require_child<QDoubleSpinBox>(window, "cameraSpin_Oversized_Player_Percent");
       auto* ignore = require_child<QCheckBox>(window, "cameraCheck_Ignore_Oversized_Players");
       auto* fast = require_child<QCheckBox>(window, "cameraCheck_Apply_To_Fast_Box");
       auto* follower = require_child<QCheckBox>(window, "cameraCheck_Apply_To_Follower_Box");
       auto* reset = require_child<QPushButton>(window, "resetCameraButton");
-      if (!speed || !delay || !ratio || !percentage || !ignore || !fast || !follower || !reset)
+      if (!speed || !delay || !ratio || !share || !nonstop || !percentage || !ignore || !fast || !follower || !reset)
         return false;
       activate(pause);
       if (!wait_for([&] { return window->pipelineStateText() == "PAUSED"; }, "Qt pauses before camera edits"))
@@ -21048,6 +21374,8 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
       if (!expect(ratio->isEnabled(), "Qt enables Overshoot speed ratio only after its stop delay is zero"))
         return false;
       ratio->setValue(125);
+      share->setValue(71);
+      nonstop->setValue(9);
       ignore->setChecked(true);
       percentage->setValue(125.25);
       fast->setChecked(true);
@@ -21069,6 +21397,8 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
                 return log.contains("camera control Max_Speed_X_x10=123 apply=live") &&
                     log.contains("camera control Overshoot_Stop_Delay_Frames=0 apply=live") &&
                     log.contains("camera control Overshoot_Speed_Ratio_x100=125 apply=live") &&
+                    log.contains("camera control Breakaway_Group_Share_x100=71 apply=live") &&
+                    log.contains("camera control Breakaway_Nonstop_Frames=9 apply=live") &&
                     log.contains("camera control Oversized_Player_Percent=125.25 apply=live") &&
                     log.contains("player drawing layers=29 apply=live");
               },
@@ -21078,11 +21408,16 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
         return false;
       const auto before_reset = window->completeLogText().size();
       activate(reset);
+      // Reset has already moved the sliders; the defaults are whatever this fixture resolved.
+      if (!expect(share->value() != 71 && nonstop->value() != 9, "Qt live Reset moves the edited breakaway controls"))
+        return false;
+      const auto reset_share = QString("camera control Breakaway_Group_Share_x100=%1 apply=live").arg(share->value());
+      const auto reset_nonstop = QString("camera control Breakaway_Nonstop_Frames=%1 apply=live").arg(nonstop->value());
       if (!wait_for(
               [&] {
-                return window->completeLogText()
-                    .mid(before_reset)
-                    .contains("camera control Max_Speed_X_x10=0 apply=live");
+                const auto log = window->completeLogText().mid(before_reset);
+                return log.contains("camera control Max_Speed_X_x10=0 apply=live") && log.contains(reset_share) &&
+                    log.contains(reset_nonstop);
               },
               "Qt confirms live camera Reset"))
         return false;
