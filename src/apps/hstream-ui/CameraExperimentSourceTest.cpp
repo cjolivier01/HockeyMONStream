@@ -133,6 +133,13 @@ int main() {
     }
     if (!rejected_uri)
       throw std::runtime_error("A non-local file URI authority was accepted");
+    const auto semicolon = ExperimentLaunchCameraFiles(
+        YAML::Load("pipeline: {source0: {uri-list: [file:///tmp/left%3B1.mp4]}}"),
+        launch_config["game"],
+        0);
+    if (semicolon != std::vector<std::string>{"/tmp/left;1.mp4"} ||
+        ExperimentCameraUri(semicolon.front()) != "file:///tmp/left%3B1.mp4")
+      throw std::runtime_error("An escaped semicolon was not preserved through playlist encoding");
 
     auto generation = hm::stitching::stitched_output_generation_id("historical-hugin\n", 2.5, 4000, 2000);
     if (!generation.ok())
@@ -186,17 +193,60 @@ int main() {
         "VALUES('run-direct',1,1,'run-configuration','startup','','run-config.yaml',?)");
     direct_event.Bind(1, direct_launch);
     direct_event.Execute();
+    hm::recording::Statement direct_geometry(
+        db.get(),
+        "INSERT INTO geometries(run_id,geometry_id,width,height,coordinate_space,revision,mask_to_tracking) "
+        "VALUES('run-direct',1,640,360,'original_stitched_pixels',?,'[[1,0,0],[0,1,0]]')");
+    direct_geometry.Bind(1, std::string(64, 'a'));
+    direct_geometry.Execute();
+    hm::recording::Statement direct_frames(
+        db.get(),
+        "INSERT INTO frames(run_id,sample_id,source_id,source_frame,decoded_source_id,decoded_sequence,pts_ns,ntp_ns,"
+        "seek_epoch,reset_epoch,geometry_id,detection_count,track_count) VALUES "
+        "('run-direct',1,0,0,NULL,NULL,0,NULL,0,0,1,0,0),"
+        "('run-direct',2,0,1,NULL,NULL,1000000000,NULL,0,0,1,0,0)");
+    direct_frames.Execute();
+    hm::recording::Statement direct_replay_frames(
+        db.get(),
+        "INSERT INTO replay_frames(run_id,sample_id,arena_left,arena_top,arena_right,arena_bottom,stepped,"
+        "has_received_tracks,edge_rotation_left,edge_rotation_right) VALUES "
+        "('run-direct',1,0,0,640,360,1,1,0,0),('run-direct',2,0,0,640,360,1,1,0,0)");
+    direct_replay_frames.Execute();
     hm::playtracker_replay::PrepareOptions recording;
     recording.manifest_path = path.toStdString();
     recording.run_id = "run-one";
     const auto archived = CameraExperimentRecordingRunConfiguration(recording);
-    if (!archived || *archived != launch || !ExperimentLaunchConfiguration(*archived)["game"].IsMap())
+    bool native_format = false;
+    if (!archived || *archived != launch ||
+        !ExperimentLaunchConfiguration(*archived, &native_format)["game"].IsMap() || !native_format)
       throw std::runtime_error("The selected run's launch configuration was not retained");
     recording.run_id = "run-direct";
     const auto direct = CameraExperimentRecordingRunConfiguration(recording);
-    if (!direct || ExperimentLaunchConfiguration(*direct)["game"]["videos"]["left"][0].as<std::string>() !=
-                       "direct-left.mp4")
+    bool direct_format = true;
+    if (!direct)
+      throw std::runtime_error("The direct HockeyMON launch event is missing");
+    const auto direct_resolved = ExperimentLaunchConfiguration(*direct, &direct_format);
+    if (direct_format || direct_resolved["game"]["videos"]["left"][0].as<std::string>() != "direct-left.mp4")
       throw std::runtime_error("A direct HockeyMON launch configuration was rejected");
+    if (ExperimentStitchingGenerationRequired(direct_format, true, true, ""))
+      throw std::runtime_error("Direct HockeyMON replay lost its selected-game calibration fallback");
+    recording.recompute = false;
+    recording.start_seconds = 0;
+    recording.duration_seconds = 0.5;
+    const auto direct_session = hm::playtracker_replay::ReplaySession::Prepare(recording);
+    if (!direct_session.ok())
+      throw std::runtime_error(direct_session.status().ToString());
+    if (!(*direct_session)->output_generation().empty() ||
+        ExperimentStitchingGenerationRequired(
+            direct_format,
+            true,
+            true,
+            (*direct_session)->output_generation()))
+      throw std::runtime_error("A direct HockeyMON geometry revision was treated as a native output generation");
+    if (!ExperimentStitchingGenerationRequired(native_format, true, true, "") ||
+        !ExperimentStitchingGenerationRequired(false, true, false, "") ||
+        ExperimentStitchingGenerationRequired(false, false, false, ""))
+      throw std::runtime_error("Native or legacy launch generation policy changed");
     for (const std::string& invalid :
          {std::string("schema: hstream-run-configuration-v1\nresolved: []\n"),
           std::string("schema: hstream-run-configuration-v2\nresolved: {game: {}}\n"),

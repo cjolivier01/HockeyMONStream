@@ -193,9 +193,13 @@ absl::Status ResolveExperimentStitchingSettings(
   }
 }
 
-YAML::Node ExperimentLaunchConfiguration(const std::string& contents) {
+YAML::Node ExperimentLaunchConfiguration(
+    const std::string& contents,
+    bool* native_launch) {
   const YAML::Node document = YAML::Load(contents);
   const std::string schema = document["schema"].as<std::string>("");
+  if (native_launch)
+    *native_launch = !schema.empty();
   if (!schema.empty()) {
     const YAML::Node resolved = document["resolved"];
     if (schema != "hstream-run-configuration-v1" || !resolved || !resolved.IsMap())
@@ -251,6 +255,22 @@ std::vector<std::string> ExperimentLaunchCameraFiles(
   return files;
 }
 
+bool ExperimentStitchingGenerationRequired(
+    bool native_launch,
+    bool sqlite_recording,
+    bool archived,
+    const std::string& output_generation) {
+  return (native_launch && archived) || (sqlite_recording && !archived) || !output_generation.empty();
+}
+
+std::string ExperimentCameraUri(const std::string& path) {
+  return QUrl::fromLocalFile(QString::fromStdString(path))
+      .toString(QUrl::FullyEncoded)
+      .replace(';', "%3B")
+      .toUtf8()
+      .toStdString();
+}
+
 absl::Status ValidateExperimentStitchingGeneration(
     const std::string& recorded_generation,
     const std::string& artifact_generation,
@@ -292,8 +312,9 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     YAML::Node config = YAML::Load(media.config_contents);
     const YAML::Node staged_config = config;
     YAML::Node archived;
+    bool native_launch = false;
     if (const auto contents = CameraExperimentRecordingRunConfiguration(recording)) {
-      archived = ExperimentLaunchConfiguration(*contents);
+      archived = ExperimentLaunchConfiguration(*contents, &native_launch);
       config = archived;
       media.config_contents = *contents;
     }
@@ -413,7 +434,11 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
           "These stitching maps produce " + std::to_string(artifacts->canvas_size.width) + "x" +
           std::to_string(artifacts->canvas_size.height) + "; the recording uses " + std::to_string(width) + "x" +
           std::to_string(height) + ". Select the maps used for this recording.");
-    if (archived || sqlite_recording) {
+    if (ExperimentStitchingGenerationRequired(
+            native_launch,
+            sqlite_recording,
+            static_cast<bool>(archived),
+            output_generation)) {
       if (output_generation.empty())
         return absl::FailedPreconditionError(
             "The selected recording segment has no stitched-output identity; select its uncropped stitched archive");
@@ -486,7 +511,7 @@ bool CameraExperimentSource::Build(
     config.num_extra_surfaces = 1;
     QStringList uris;
     for (const auto& path : media.cameras[i].files)
-      uris.push_back(QUrl::fromLocalFile(QString::fromStdString(path)).toString(QUrl::FullyEncoded));
+      uris.push_back(QString::fromStdString(ExperimentCameraUri(path)));
     if (uris.empty())
       return fail(error, "The original camera playlist is empty");
     config.uri = g_strdup(uris.front().toUtf8().constData());

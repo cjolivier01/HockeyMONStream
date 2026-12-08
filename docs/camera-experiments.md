@@ -78,6 +78,13 @@ native-run discovery may fill an unknown run for the same confirmed database and
 media. A newly published Latest or a changed established run requires fresh
 confirmation before a current-config trial can start.
 
+Native launch envelopes require the selected segment's Hugin, rotation and canvas
+identity. Direct HockeyMON resolved launch maps do not carry that native identity;
+when it is absent, original-camera replay retains the selected or staged game's
+calibration fallback. Choose the matching stitched archive when replay must not
+depend on that calibration. Local chapter URIs are decoded for filesystem use and
+re-encoded without allowing an escaped semicolon to split the playlist.
+
 ## Try a camera change
 
 1. Click **Camera experiments** in the HStream window.

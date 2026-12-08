@@ -23,6 +23,17 @@ absl::Status ResolveExperimentStitchingSettings(
     const YAML::Node& baseline = YAML::Node(),
     const YAML::Node& user = YAML::Node());
 
+// Direct HockeyMON revisions are not native Hugin identities. They retain the
+// selected/staged calibration fallback when no native generation was recorded.
+bool ExperimentStitchingGenerationRequired(
+    bool native_launch,
+    bool sqlite_recording,
+    bool archived,
+    const std::string& output_generation);
+
+// Encodes one local path without allowing a semicolon to split the playlist.
+std::string ExperimentCameraUri(const std::string& path);
+
 // Checks that selected artifacts reproduce the recording's stitched output.
 absl::Status ValidateExperimentStitchingGeneration(
     const std::string& recorded_generation,
@@ -32,7 +43,9 @@ absl::Status ValidateExperimentStitchingGeneration(
     unsigned height);
 
 // Accepts native launch envelopes and HockeyMON's direct resolved game map.
-YAML::Node ExperimentLaunchConfiguration(const std::string& contents);
+YAML::Node ExperimentLaunchConfiguration(
+    const std::string& contents,
+    bool* native_launch = nullptr);
 
 // Resolves actual launch chapter URIs before the saved game list. Staged web
 // replay uses only its admitted private playlist aliases.
