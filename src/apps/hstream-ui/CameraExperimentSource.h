@@ -31,6 +31,9 @@ absl::Status ValidateExperimentStitchingGeneration(
     unsigned width,
     unsigned height);
 
+// Accepts native launch envelopes and HockeyMON's direct resolved game map.
+YAML::Node ExperimentLaunchConfiguration(const std::string& contents);
+
 // Resolves actual launch chapter URIs before the saved game list. Staged web
 // replay uses only its admitted private playlist aliases.
 std::vector<std::string> ExperimentLaunchCameraFiles(

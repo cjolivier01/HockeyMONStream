@@ -99,12 +99,12 @@ int main() {
     const YAML::Node launch_config = YAML::Load(
         "game: {videos: {left: [stale-left.mp4], right: [stale-right.mp4]}}\n"
         "pipeline:\n"
-        "  source0: {uri-list: [file:///recorded/left-1.mp4, file:///recorded/left-2.mp4]}\n"
-        "  source1: {uri-list: [file:///recorded/right-1.mp4]}\n");
+        "  source0: {uri-list: [file:///recorded/left-1.mp4, file:///recorded/left%202.mp4]}\n"
+        "  source1: {uri-list: [file:///recorded/right-1.mp4, file://localhost/recorded/localhost.mp4]}\n");
     const auto left = ExperimentLaunchCameraFiles(launch_config, launch_config["game"], 0);
     const auto right = ExperimentLaunchCameraFiles(launch_config, launch_config["game"], 1);
-    if (left != std::vector<std::string>{"/recorded/left-1.mp4", "/recorded/left-2.mp4"} ||
-        right != std::vector<std::string>{"/recorded/right-1.mp4"})
+    if (left != std::vector<std::string>{"/recorded/left-1.mp4", "/recorded/left 2.mp4"} ||
+        right != std::vector<std::string>{"/recorded/right-1.mp4", "/recorded/localhost.mp4"})
       throw std::runtime_error("Historical replay did not use the actual launch chapter URIs");
     if (ExperimentLaunchCameraFiles(YAML::Load("{}"), launch_config["game"], 0) !=
         std::vector<std::string>{"stale-left.mp4"})
@@ -122,6 +122,17 @@ int main() {
     }
     if (!rejected_uri)
       throw std::runtime_error("A non-local recorded camera URI was accepted");
+    rejected_uri = false;
+    try {
+      ExperimentLaunchCameraFiles(
+          YAML::Load("pipeline: {source0: {uri-list: [file://example.com/share/video.mp4]}}"),
+          launch_config["game"],
+          0);
+    } catch (const std::invalid_argument&) {
+      rejected_uri = true;
+    }
+    if (!rejected_uri)
+      throw std::runtime_error("A non-local file URI authority was accepted");
 
     auto generation = hm::stitching::stitched_output_generation_id("historical-hugin\n", 2.5, 4000, 2000);
     if (!generation.ok())
@@ -163,12 +174,42 @@ int main() {
         "VALUES('run-one',1,1,'run-configuration','startup','hstream-run-configuration-v1','run-config.yaml',?)");
     event.Bind(1, launch);
     event.Execute();
+    hm::recording::Statement direct_run(
+        db.get(),
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "VALUES('run-direct','game','now','hm','{}','{}',1)");
+    direct_run.Execute();
+    const std::string direct_launch = "game: {videos: {left: [direct-left.mp4], right: [direct-right.mp4]}}\n";
+    hm::recording::Statement direct_event(
+        db.get(),
+        "INSERT INTO config_events(run_id,event_id,sample_boundary,kind,key,value,artifact_name,artifact_contents) "
+        "VALUES('run-direct',1,1,'run-configuration','startup','','run-config.yaml',?)");
+    direct_event.Bind(1, direct_launch);
+    direct_event.Execute();
     hm::playtracker_replay::PrepareOptions recording;
     recording.manifest_path = path.toStdString();
     recording.run_id = "run-one";
     const auto archived = CameraExperimentRecordingRunConfiguration(recording);
-    if (!archived || *archived != launch)
+    if (!archived || *archived != launch || !ExperimentLaunchConfiguration(*archived)["game"].IsMap())
       throw std::runtime_error("The selected run's launch configuration was not retained");
+    recording.run_id = "run-direct";
+    const auto direct = CameraExperimentRecordingRunConfiguration(recording);
+    if (!direct || ExperimentLaunchConfiguration(*direct)["game"]["videos"]["left"][0].as<std::string>() !=
+                       "direct-left.mp4")
+      throw std::runtime_error("A direct HockeyMON launch configuration was rejected");
+    for (const std::string& invalid :
+         {std::string("schema: hstream-run-configuration-v1\nresolved: []\n"),
+          std::string("schema: hstream-run-configuration-v2\nresolved: {game: {}}\n"),
+          std::string("resolved: {game: {}}\n")}) {
+      bool rejected = false;
+      try {
+        ExperimentLaunchConfiguration(invalid);
+      } catch (const std::invalid_argument&) {
+        rejected = true;
+      }
+      if (!rejected)
+        throw std::runtime_error("A malformed or unsupported launch configuration was accepted");
+    }
     recording.run_id = "run-two";
     if (CameraExperimentRecordingRunConfiguration(recording))
       throw std::runtime_error("Launch configuration leaked across native run IDs");

@@ -193,6 +193,21 @@ absl::Status ResolveExperimentStitchingSettings(
   }
 }
 
+YAML::Node ExperimentLaunchConfiguration(const std::string& contents) {
+  const YAML::Node document = YAML::Load(contents);
+  const std::string schema = document["schema"].as<std::string>("");
+  if (!schema.empty()) {
+    const YAML::Node resolved = document["resolved"];
+    if (schema != "hstream-run-configuration-v1" || !resolved || !resolved.IsMap())
+      throw std::invalid_argument("The selected recording has an unsupported launch configuration");
+    return resolved;
+  }
+  const YAML::Node game = document["game"];
+  if (!document.IsMap() || !game || !game.IsMap())
+    throw std::invalid_argument("The selected recording has an unsupported launch configuration");
+  return document;
+}
+
 std::vector<std::string> ExperimentLaunchCameraFiles(
     const YAML::Node& resolved,
     const YAML::Node& game,
@@ -210,10 +225,19 @@ std::vector<std::string> ExperimentLaunchCameraFiles(
     if (launch && launch.IsSequence() && launch.size() != 0) {
       std::vector<std::string> files;
       for (const auto& entry : launch) {
-        std::string uri = entry.as<std::string>();
-        if (uri.rfind("file://", 0) != 0)
+        const std::string uri = entry.as<std::string>();
+        const QUrl url(QString::fromStdString(uri));
+        if (uri.rfind("file://", 0) != 0 || !url.isValid() || url.scheme() != "file" ||
+            (!url.host().isEmpty() && url.host().compare("localhost", Qt::CaseInsensitive) != 0))
           throw std::invalid_argument("Recorded camera URI is not a local file");
-        files.push_back(uri.substr(7));
+        GError* error = nullptr;
+        gchar* decoded = g_filename_from_uri(uri.c_str(), nullptr, &error);
+        if (error)
+          g_error_free(error);
+        if (!decoded)
+          throw std::invalid_argument("Recorded camera URI is not a local file");
+        files.emplace_back(decoded);
+        g_free(decoded);
       }
       return files;
     }
@@ -269,10 +293,8 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     const YAML::Node staged_config = config;
     YAML::Node archived;
     if (const auto contents = CameraExperimentRecordingRunConfiguration(recording)) {
-      archived = YAML::Load(*contents);
-      if (archived["schema"].as<std::string>("") != "hstream-run-configuration-v1" || !archived["resolved"].IsMap())
-        return absl::InvalidArgumentError("The selected recording has an unsupported launch configuration");
-      config = archived["resolved"];
+      archived = ExperimentLaunchConfiguration(*contents);
+      config = archived;
       media.config_contents = *contents;
     }
     // Web workers rebase admitted source-run media into the job root. Keep
