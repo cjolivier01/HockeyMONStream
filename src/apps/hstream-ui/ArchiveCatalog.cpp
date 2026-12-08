@@ -1,10 +1,12 @@
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
 
+#include "hstream/src/libs/recording/Database.h"
 #include "src/apps/hstream-ui/HighlightPlan.h"
 
 #include <algorithm>
 #include <limits>
 
+#include <QtCore/QDebug>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -158,9 +160,8 @@ QVector<ArchiveEntry> DiscoverArchives(const QString& game_dir, const QString& g
     ArchiveEntry entry;
     entry.path = path;
     entry.game_id = game_id;
-    entry.kind = (match.captured(1) == "tracking" || match.captured(1) == "program_8k")
-        ? QStringLiteral("program")
-        : match.captured(1);
+    entry.kind = (match.captured(1) == "tracking" || match.captured(1) == "program_8k") ? QStringLiteral("program")
+                                                                                        : match.captured(1);
     entry.generation = match.captured(2).isEmpty() ? 0 : match.captured(2).toLongLong();
     LoadArchiveSidecar(path, &entry);
     entries.push_back(entry);
@@ -173,6 +174,60 @@ QVector<ArchiveEntry> DiscoverArchives(const QString& game_dir, const QString& g
     return left.generation > right.generation;
   });
   return entries;
+}
+
+QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, const QString& game_id) {
+  QVector<CameraRecordingEntry> result;
+  const QString safe = safe_game_id(game_id);
+  if (safe.isEmpty() || game_dir.isEmpty())
+    return result;
+  const auto archives = DiscoverArchives(game_dir, game_id);
+  const QDir directory(game_dir);
+  const auto databases = directory.entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name);
+  for (const QFileInfo& file : databases) {
+    uint64_t generation = 0;
+    try {
+      const auto parsed = hm::recording::TelemetryDatabaseGeneration(file.fileName().toStdString());
+      if (!parsed || *parsed == 0 || *parsed > static_cast<uint64_t>(std::numeric_limits<qint64>::max()))
+        continue;
+      generation = *parsed;
+      hm::recording::Database db(file.absoluteFilePath().toStdString());
+      db.Validate();
+      hm::recording::Statement runs(
+          db.get(),
+          "SELECT run_id,started_utc FROM runs WHERE completed=1 AND game_id=? ORDER BY started_utc DESC LIMIT 10000");
+      runs.Bind(1, game_id.toStdString());
+      while (runs.Next()) {
+        CameraRecordingEntry entry;
+        entry.generation = static_cast<qint64>(generation);
+        entry.database_path = file.absoluteFilePath();
+        entry.run_id = QString::fromStdString(runs.Text(0));
+        entry.started_utc = QString::fromStdString(runs.Text(1));
+        const ArchiveEntry* panorama = nullptr;
+        bool ambiguous_panorama = false;
+        for (const auto& archive : archives) {
+          if (archive.kind != "stitched" || archive.generation != entry.generation)
+            continue;
+          if (panorama) {
+            ambiguous_panorama = true;
+            break;
+          }
+          panorama = &archive;
+        }
+        if (panorama && !ambiguous_panorama)
+          entry.panorama_path = panorama->path;
+        result.push_back(entry);
+      }
+    } catch (const std::exception& error) {
+      qWarning("Cannot inspect camera recording %s: %s", qPrintable(file.absoluteFilePath()), error.what());
+    }
+  }
+  std::stable_sort(result.begin(), result.end(), [](const auto& left, const auto& right) {
+    if (left.generation != right.generation)
+      return left.generation > right.generation;
+    return left.started_utc > right.started_utc;
+  });
+  return result;
 }
 
 bool LoadArchiveSidecar(const QString& archive_path, ArchiveEntry* entry, QString* error) {

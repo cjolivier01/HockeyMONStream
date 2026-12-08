@@ -262,6 +262,12 @@ absl::Status validate_stitched_output_generation_hugin(
     const std::string& output_generation,
     const std::string& expected_hugin_generation);
 
+// Returns the exact rotation carried by a generation whose Hugin identity has
+// already been selected, rejecting stale artifacts and malformed fields.
+absl::StatusOr<double> stitched_output_generation_rotation(
+    const std::string& output_generation,
+    const std::string& expected_hugin_generation);
+
 absl::Status validate_stitched_output_generation_dimensions(
     const std::string& output_generation,
     size_t width,

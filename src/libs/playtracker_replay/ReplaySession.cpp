@@ -248,7 +248,7 @@ class OverlayBuilder {
     require(bool(batch_), "Could not allocate replay drawing metadata");
   }
   std::shared_ptr<const hm::preview_overlay::OverlaySnapshot> Build(
-      const Tracker& tracker,
+      const Tracker* tracker,
       const Sample& sample,
       const hm::play_tracker::PlayTrackerResults& output) {
     auto* frame = nvds_acquire_frame_meta_from_pool(batch_.get());
@@ -279,16 +279,18 @@ class OverlayBuilder {
       nvds_add_obj_meta_to_frame(frame, object, nullptr);
     }
     require(colors_.Apply(frame), "Could not color recorded players");
-    // Only dimensions are used by shared drawing; this is not a video surface.
-    NvBufSurfaceParams dimensions{};
-    dimensions.width = sample.width;
-    dimensions.height = sample.height;
-    GstDsPlayTrackerFrame drawing;
-    drawing.frame_meta = frame;
-    drawing.input_surf_params = &dimensions;
-    drawing.play_tracker_results = output;
-    const auto status = DsPlayTrackerDrawCpuToDisplayMeta(tracker, sample.arena, drawing);
-    require(status.ok(), status.ToString());
+    if (tracker) {
+      // Only dimensions are used by shared drawing; this is not a video surface.
+      NvBufSurfaceParams dimensions{};
+      dimensions.width = sample.width;
+      dimensions.height = sample.height;
+      GstDsPlayTrackerFrame drawing;
+      drawing.frame_meta = frame;
+      drawing.input_surf_params = &dimensions;
+      drawing.play_tracker_results = output;
+      const auto status = DsPlayTrackerDrawCpuToDisplayMeta(*tracker, sample.arena, drawing);
+      require(status.ok(), status.ToString());
+    }
     require(hm::preview_overlay::add_overlay_snapshot_meta(frame), "Could not capture replay drawing");
     auto result =
         std::make_shared<hm::preview_overlay::OverlaySnapshot>(*hm::preview_overlay::find_overlay_snapshot_meta(frame));
@@ -378,7 +380,7 @@ Frame step(
       crop = sample.original.follower;
     if (crop && !output.tracking_boxes.empty())
       output.tracking_boxes.back() = *crop;
-    result.overlays = drawing->Build(*tracker, sample, output);
+    result.overlays = drawing->Build(tracker, sample, output);
   }
   return result;
 }
@@ -556,7 +558,7 @@ struct ReplaySession::Impl {
 ReplaySession::ReplaySession(std::shared_ptr<const Impl> impl) : impl_(std::move(impl)) {}
 
 std::string ReplaySession::starting_checkpoint() const {
-  return hm::play_tracker::serialize_snapshot(impl_->start.snapshot);
+  return impl_->options.recompute ? hm::play_tracker::serialize_snapshot(impl_->start.snapshot) : std::string();
 }
 
 absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
@@ -601,7 +603,9 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
     identity["source_config"] = source;
     identity["effective_config"] = effective;
     impl->manifest_contents = YAML::Dump(identity);
-    impl->provenance = "SQLite recording " + run + "; restored indexed native checkpoint and exact ordered inputs";
+    impl->provenance = "SQLite recording " + run +
+        (options.recompute ? "; restored indexed native checkpoint and exact ordered inputs"
+                           : "; recorded camera trajectory without native policy replay");
     Statement first(db.get(), "SELECT pts_ns FROM frames WHERE run_id=? ORDER BY sample_id LIMIT 1");
     first.Bind(1, run);
     require(first.Next() && !first.IsNull(0) && first.Int(0) >= 0, "Recording has no initial timestamp");
@@ -632,17 +636,20 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
       if (suffix != std::string::npos)
         impl->output_generation = revision.substr(0, suffix + 1);
     }
-    Statement checkpoint(
-        db.get(),
-        "SELECT c.sample_id FROM checkpoints c JOIN frames f USING(run_id,sample_id) WHERE c.run_id=? AND c.sample_id<=? AND f.source_id=? AND f.seek_epoch=? AND f.reset_epoch=? AND f.geometry_id=? ORDER BY c.sample_id DESC LIMIT 1");
-    checkpoint.Bind(1, run);
-    checkpoint.Bind(2, start);
-    checkpoint.Bind(3, source_id);
-    checkpoint.Bind(4, seek);
-    checkpoint.Bind(5, reset);
-    checkpoint.Bind(6, geometry);
-    require(checkpoint.Next(), "A native checkpoint is required before the selected sample in this segment");
-    const uint64_t warmup = checkpoint.Int(0);
+    uint64_t warmup = start;
+    if (options.recompute) {
+      Statement checkpoint(
+          db.get(),
+          "SELECT c.sample_id FROM checkpoints c JOIN frames f USING(run_id,sample_id) WHERE c.run_id=? AND c.sample_id<=? AND f.source_id=? AND f.seek_epoch=? AND f.reset_epoch=? AND f.geometry_id=? ORDER BY c.sample_id DESC LIMIT 1");
+      checkpoint.Bind(1, run);
+      checkpoint.Bind(2, start);
+      checkpoint.Bind(3, source_id);
+      checkpoint.Bind(4, seek);
+      checkpoint.Bind(5, reset);
+      checkpoint.Bind(6, geometry);
+      require(checkpoint.Next(), "A native checkpoint is required before the selected sample in this segment");
+      warmup = checkpoint.Int(0);
+    }
     if (options.prepare_overlays) {
       Statement mask(
           db.get(),
@@ -698,23 +705,26 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
     std::unique_ptr<OverlayBuilder> original_drawing, baseline_drawing;
     if (options.prepare_overlays) {
       original_drawing = std::make_unique<OverlayBuilder>();
-      baseline_drawing = std::make_unique<OverlayBuilder>();
+      if (options.recompute)
+        baseline_drawing = std::make_unique<OverlayBuilder>();
     }
-    Statement previous(
-        db.get(),
-        "SELECT sample_id,pts_ns FROM frames WHERE run_id=? AND sample_id<? AND source_id=? AND seek_epoch=? AND reset_epoch=? AND geometry_id=? ORDER BY sample_id DESC LIMIT 1");
-    previous.Bind(1, run);
-    previous.Bind(2, warmup);
-    previous.Bind(3, source_id);
-    previous.Bind(4, seek);
-    previous.Bind(5, reset);
-    previous.Bind(6, geometry);
-    if (previous.Next()) {
-      previous_reference.sample_id = previous.Int(0);
-      previous_reference.pts_ns = previous.Int(1);
-      camera(previous.Int(0), previous_reference);
-      if (previous_reference.native_follower)
-        previous_reference.follower = previous_reference.native_follower;
+    if (options.recompute) {
+      Statement previous(
+          db.get(),
+          "SELECT sample_id,pts_ns FROM frames WHERE run_id=? AND sample_id<? AND source_id=? AND seek_epoch=? AND reset_epoch=? AND geometry_id=? ORDER BY sample_id DESC LIMIT 1");
+      previous.Bind(1, run);
+      previous.Bind(2, warmup);
+      previous.Bind(3, source_id);
+      previous.Bind(4, seek);
+      previous.Bind(5, reset);
+      previous.Bind(6, geometry);
+      if (previous.Next()) {
+        previous_reference.sample_id = previous.Int(0);
+        previous_reference.pts_ns = previous.Int(1);
+        camera(previous.Int(0), previous_reference);
+        if (previous_reference.native_follower)
+          previous_reference.follower = previous_reference.native_follower;
+      }
     }
     Statement rows(
         db.get(),
@@ -741,7 +751,7 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
           "Selected range crosses a source, seek, reset or geometry boundary");
       if (previous_sample)
         require(sample.original.pts_ns > previous_sample->original.pts_ns, "Nonmonotonic recording timeline");
-      if (baseline && sample.original.pts_ns >= out) {
+      if (!impl->original.empty() && sample.original.pts_ns >= out) {
         impl->end_pts_ns = sample.original.pts_ns;
         reached_out = true;
         break;
@@ -779,7 +789,7 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         validate_box(box);
         sample.boxes.push_back(box);
       }
-      if (!rows.IsNull(16)) {
+      if (options.recompute && !rows.IsNull(16)) {
         require(rows.Int(18) == 1, "Unsupported native checkpoint schema");
         StartingState state;
         state.snapshot = hm::play_tracker::deserialize_snapshot(rows.Text(16));
@@ -796,35 +806,43 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         }
         restore_at_checkpoint(&reference, state);
       }
-      require(reference.has_value(), "Missing initialization checkpoint");
-      require(
-          reference->has_received_tracks == sample.has_received_tracks,
-          "Native wrapper state differs from recorded history");
-      if (!baseline && sample.original.sample_id >= start) {
-        impl->start = capture(*reference, previous_reference);
-        baseline = restore(impl->start);
-        previous_baseline = previous_reference;
-        impl->width = sample.width;
-        impl->height = sample.height;
-      }
-      previous_reference =
-          step(&*reference, sample, previous_reference, baseline ? original_drawing.get() : nullptr, nullptr, true);
-      sample.original.overlays = previous_reference.overlays;
-      sample.original.tracking = previous_reference.tracking;
-      parity(sample.original, previous_reference, 0.02);
-      if (baseline) {
-        retained_tracks += sample.ids.size();
+      if (options.recompute) {
+        require(reference.has_value(), "Missing initialization checkpoint");
         require(
-            impl->samples.size() < kMaxRangeSamples && retained_tracks <= kMaxRangeTracks,
-            "Selected range exceeds replay storage limit");
+            reference->has_received_tracks == sample.has_received_tracks,
+            "Native wrapper state differs from recorded history");
+        if (!baseline && sample.original.sample_id >= start) {
+          impl->start = capture(*reference, previous_reference);
+          baseline = restore(impl->start);
+          previous_baseline = previous_reference;
+        }
+        previous_reference =
+            step(&*reference, sample, previous_reference, baseline ? original_drawing.get() : nullptr, nullptr, true);
+        sample.original.overlays = previous_reference.overlays;
+        sample.original.tracking = previous_reference.tracking;
+        parity(sample.original, previous_reference, 0.02);
+      } else if (original_drawing) {
+        const hm::play_tracker::PlayTrackerResults output;
+        sample.original.overlays = original_drawing->Build(nullptr, sample, output);
+      }
+      if (baseline) {
         previous_baseline = step(&*baseline, sample, previous_baseline, baseline_drawing.get());
         previous_baseline.edge_rotation_left =
             impl->original.empty() ? sample.original.edge_rotation_left : impl->original.front().edge_rotation_left;
         previous_baseline.edge_rotation_right =
             impl->original.empty() ? sample.original.edge_rotation_right : impl->original.front().edge_rotation_right;
+      }
+      if (!options.recompute || baseline) {
+        impl->width = sample.width;
+        impl->height = sample.height;
+        retained_tracks += sample.ids.size();
+        require(
+            impl->samples.size() < kMaxRangeSamples && retained_tracks <= kMaxRangeTracks,
+            "Selected range exceeds replay storage limit");
         impl->samples.push_back(sample);
         impl->original.push_back(sample.original);
-        impl->baseline.push_back(previous_baseline);
+        if (baseline)
+          impl->baseline.push_back(previous_baseline);
       }
       previous_sample = std::move(sample);
     }
@@ -1181,6 +1199,7 @@ absl::StatusOr<TrialResult> ReplaySession::RunTrial(
     const RinkCameraSetup* rink_camera) const {
   try {
     check_cancel(cancelled);
+    require(impl_->options.recompute, "This session contains only the recorded camera trajectory");
     validate_tuning(tuning);
     Tracker tracker = restore(impl_->start);
     const auto status = DsPlayTrackerApplyCpuRuntimeTuning(&tracker, tuning);
@@ -1246,6 +1265,9 @@ const std::string& ReplaySession::rink_mask_png() const {
 const std::string& ReplaySession::rink_mask_unavailable_reason() const {
   return impl_->rink_mask_unavailable_reason;
 }
+const std::string& ReplaySession::output_generation() const {
+  return impl_->output_generation;
+}
 const std::string& ReplaySession::manifest_path() const {
   return impl_->options.manifest_path;
 }
@@ -1257,6 +1279,7 @@ absl::Status ReplaySession::SaveTrial(
     const std::atomic<bool>* cancelled) const {
   try {
     check_cancel(cancelled);
+    require(impl_->options.recompute, "Recorded-only sessions cannot save native replay trials");
     require(
         trial.frames.size() == impl_->samples.size() && !trial.frames.empty(), "Trial does not belong to this range");
     const bool has_media = !media.path.empty();

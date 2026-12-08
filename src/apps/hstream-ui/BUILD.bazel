@@ -475,7 +475,7 @@ cc_test(
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = cuda_dependencies(
         "camera_experiment_source_test",
-        [":camera_experiment_source", "@yaml-cpp"],
+        [":camera_experiment_source", "//src/libs/recording", "//src/libs/stitching:stitching", "@yaml-cpp"],
         testonly = True,
     ),
 )
@@ -835,7 +835,7 @@ cc_library(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
     visibility = ["//visibility:public"],
-    deps = [":highlight_plan", "@qt//:qt_core"],
+    deps = [":highlight_plan", "//src/libs/recording", "@qt//:qt_core"],
 )
 
 cc_test(
@@ -843,7 +843,7 @@ cc_test(
     srcs = ["ArchiveCatalogTest.cpp"],
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":archive_catalog", "@qt//:qt_core"],
+    deps = [":archive_catalog", "//src/libs/recording", "@qt//:qt_core"],
 )
 
 cc_library(
@@ -1177,7 +1177,7 @@ cc_test(
     data = ["//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
     deps = cuda_dependencies(
         "camera_experiment_dialog_test",
-        [":camera_experiment_dialog", ":camera_experiment_preview", "@qt//:qt_widgets", "@yaml-cpp"],
+        [":camera_experiment_dialog", ":camera_experiment_preview", "//src/libs/recording", "@qt//:qt_widgets", "@yaml-cpp"],
         testonly = True,
     ),
 )

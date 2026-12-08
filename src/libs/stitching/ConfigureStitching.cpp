@@ -4318,6 +4318,14 @@ absl::Status validate_stitched_output_generation_hugin(
   return validate_output_generation_hugin(output_generation, expected_hugin_generation);
 }
 
+absl::StatusOr<double> stitched_output_generation_rotation(
+    const std::string& output_generation,
+    const std::string& expected_hugin_generation) {
+  double rotation = 0.0;
+  HM_RETURN_IF_ERROR(validate_output_generation_hugin(output_generation, expected_hugin_generation, &rotation));
+  return rotation;
+}
+
 absl::Status validate_stitched_output_generation_dimensions(
     const std::string& output_generation,
     size_t width,

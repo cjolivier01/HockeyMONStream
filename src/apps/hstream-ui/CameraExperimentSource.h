@@ -10,6 +10,10 @@
 // Archived camera launch origin, shared by Qt and authenticated replay.
 std::optional<qint64> CameraExperimentRecordingSourceOrigin(const hm::playtracker_replay::PrepareOptions& options);
 
+// Full hstream-run-configuration-v1 text archived with the selected native run.
+std::optional<std::string> CameraExperimentRecordingRunConfiguration(
+    const hm::playtracker_replay::PrepareOptions& options);
+
 // Resolve persisted aliases/null defaults with the production configuration
 // semantics. Automatic grading requires every original chapter to be >=10 bit.
 absl::Status ResolveExperimentStitchingSettings(
@@ -19,12 +23,23 @@ absl::Status ResolveExperimentStitchingSettings(
     const YAML::Node& baseline = YAML::Node(),
     const YAML::Node& user = YAML::Node());
 
+// Checks that selected artifacts reproduce the recording's stitched output.
+absl::Status ValidateExperimentStitchingGeneration(
+    const std::string& recorded_generation,
+    const std::string& artifact_generation,
+    double rotation,
+    unsigned width,
+    unsigned height);
+
 // Resolves the previously configured left/right playlists and validates the
 // existing maps. Never recalibrates a historical experiment implicitly.
 absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     const std::string& directory,
     unsigned width,
-    unsigned height);
+    unsigned height,
+    const hm::playtracker_replay::PrepareOptions& recording,
+    bool staged_media = false,
+    const std::string& output_generation = {});
 
 // Production URI playlist pairing and stitching, with no inference, encoding,
 // audio output, or CPU video-frame access.

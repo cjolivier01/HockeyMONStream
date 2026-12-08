@@ -1,5 +1,9 @@
 #include "src/apps/hstream-ui/CameraExperimentSource.h"
+#include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 
+#include <QtCore/QFile>
+#include <QtCore/QTemporaryDir>
 #include <iostream>
 #include <stdexcept>
 
@@ -91,6 +95,59 @@ int main() {
             YAML::Load("pipeline: {hmstitcher: {properties: {high-bit-depth: invalid}}}"), false, &media)
             .ok())
       return 9;
+
+    auto generation = hm::stitching::stitched_output_generation_id("historical-hugin\n", 2.5, 4000, 2000);
+    if (!generation.ok())
+      throw std::runtime_error(generation.status().ToString());
+    auto rotation = hm::stitching::stitched_output_generation_rotation(*generation, "historical-hugin\n");
+    if (!rotation.ok() || *rotation != 2.5 ||
+        hm::stitching::stitched_output_generation_rotation(*generation, "different-hugin\n").ok())
+      throw std::runtime_error("The selected generation did not retain and validate its exact rotation");
+    if (!ValidateExperimentStitchingGeneration(*generation, "historical-hugin\n", 2.5, 4000, 2000).ok())
+      throw std::runtime_error("The exact historical stitching generation was rejected");
+    auto legacy_generation = hm::stitching::stitched_output_generation_id("historical-hugin\n", 2.5);
+    if (!legacy_generation.ok() ||
+        !ValidateExperimentStitchingGeneration(*legacy_generation, "historical-hugin\n", 2.5, 4000, 2000).ok())
+      throw std::runtime_error("A legacy historical stitching generation was rejected");
+    if (ValidateExperimentStitchingGeneration(*generation, "different-hugin\n", 2.5, 4000, 2000).ok() ||
+        ValidateExperimentStitchingGeneration(*generation, "historical-hugin\n", 0, 4000, 2000).ok() ||
+        ValidateExperimentStitchingGeneration("", "historical-hugin\n", 2.5, 4000, 2000).ok())
+      throw std::runtime_error("A mismatched historical stitching generation was accepted");
+
+    QTemporaryDir directory;
+    if (!directory.isValid())
+      return 16;
+    const QString path = directory.filePath("game_telemetry-1.db");
+    QFile empty(path);
+    if (!empty.open(QIODevice::WriteOnly))
+      return 17;
+    empty.close();
+    hm::recording::Database db(path.toStdString(), true);
+    db.Exec(hm::recording::Schema());
+    hm::recording::Statement run(
+        db.get(),
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "VALUES('run-one','game','now','hstream','{}','{}',1)");
+    run.Execute();
+    const std::string launch = "schema: hstream-run-configuration-v1\nresolved: {game: {videos: {}}}\n";
+    hm::recording::Statement event(
+        db.get(),
+        "INSERT INTO config_events(run_id,event_id,sample_boundary,kind,key,value,artifact_name,artifact_contents) "
+        "VALUES('run-one',1,1,'run-configuration','startup','hstream-run-configuration-v1','run-config.yaml',?)");
+    event.Bind(1, launch);
+    event.Execute();
+    hm::playtracker_replay::PrepareOptions recording;
+    recording.manifest_path = path.toStdString();
+    recording.run_id = "run-one";
+    const auto archived = CameraExperimentRecordingRunConfiguration(recording);
+    if (!archived || *archived != launch)
+      throw std::runtime_error("The selected run's launch configuration was not retained");
+    recording.run_id = "run-two";
+    if (CameraExperimentRecordingRunConfiguration(recording))
+      throw std::runtime_error("Launch configuration leaked across native run IDs");
+    recording.manifest_path = directory.filePath("hstream_telemetry.json").toStdString();
+    if (CameraExperimentRecordingRunConfiguration(recording))
+      throw std::runtime_error("A legacy manifest produced a SQLite launch configuration");
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

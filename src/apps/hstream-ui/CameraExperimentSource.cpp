@@ -25,9 +25,8 @@
 #include <mutex>
 #include <sstream>
 
-// Telemetry PTS usually begins at zero even when the original cameras started
-// later. Use the archived launch origin to bind the selected source moment.
-std::optional<qint64> CameraExperimentRecordingSourceOrigin(const hm::playtracker_replay::PrepareOptions& options) {
+std::optional<std::string> CameraExperimentRecordingRunConfiguration(
+    const hm::playtracker_replay::PrepareOptions& options) {
   if (!QString::fromStdString(options.manifest_path).endsWith(".db") &&
       !QString::fromStdString(options.manifest_path).endsWith(".sqlite"))
     return std::nullopt;
@@ -40,7 +39,16 @@ std::optional<qint64> CameraExperimentRecordingSourceOrigin(const hm::playtracke
   config.Bind(1, options.run_id);
   if (!config.Next())
     return std::nullopt;
-  const YAML::Node recorded = YAML::Load(config.Text(0));
+  return config.Text(0);
+}
+
+// Telemetry PTS usually begins at zero even when the original cameras started
+// later. Use the archived launch origin to bind the selected source moment.
+std::optional<qint64> CameraExperimentRecordingSourceOrigin(const hm::playtracker_replay::PrepareOptions& options) {
+  const auto archived = CameraExperimentRecordingRunConfiguration(options);
+  if (!archived)
+    return std::nullopt;
+  const YAML::Node recorded = YAML::Load(*archived);
   const YAML::Node launch = recorded["launch"];
   if (launch && launch.IsMap() && launch["start-time-ns"])
     return launch["start-time-ns"].as<uint64_t>() / 1000000;
@@ -185,10 +193,34 @@ absl::Status ResolveExperimentStitchingSettings(
   }
 }
 
+absl::Status ValidateExperimentStitchingGeneration(
+    const std::string& recorded_generation,
+    const std::string& artifact_generation,
+    double rotation,
+    unsigned width,
+    unsigned height) {
+  if (recorded_generation.empty())
+    return absl::FailedPreconditionError(
+        "The recording has no stitched-output identity; select its uncropped stitched archive");
+  auto generation = hm::stitching::stitched_output_generation_id(artifact_generation, rotation, width, height);
+  auto generation_without_dimensions = hm::stitching::stitched_output_generation_id(artifact_generation, rotation);
+  if (!generation.ok())
+    return generation.status();
+  if (!generation_without_dimensions.ok())
+    return generation_without_dimensions.status();
+  if (recorded_generation != *generation && recorded_generation != *generation_without_dimensions)
+    return absl::FailedPreconditionError(
+        "The selected stitching maps or rotation differ from this recording; select its uncropped stitched archive");
+  return absl::OkStatus();
+}
+
 absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     const std::string& directory,
     unsigned width,
-    unsigned height) {
+    unsigned height,
+    const hm::playtracker_replay::PrepareOptions& recording,
+    bool staged_media,
+    const std::string& output_generation) {
   namespace fs = std::filesystem;
   try {
     hm::playtracker_replay::StitchingMedia media;
@@ -197,13 +229,26 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     if (!file.open(QIODevice::ReadOnly) || file.size() > 16 * 1024 * 1024)
       return absl::InvalidArgumentError("Select the game directory containing the recorded camera configuration");
     media.config_contents = file.readAll().toStdString();
-    const YAML::Node config = YAML::Load(media.config_contents);
-    const auto game = config["game"];
+    YAML::Node config = YAML::Load(media.config_contents);
+    const YAML::Node staged_config = config;
+    YAML::Node archived;
+    if (const auto contents = CameraExperimentRecordingRunConfiguration(recording)) {
+      archived = YAML::Load(*contents);
+      if (archived["schema"].as<std::string>("") != "hstream-run-configuration-v1" || !archived["resolved"].IsMap())
+        return absl::InvalidArgumentError("The selected recording has an unsupported launch configuration");
+      config = archived["resolved"];
+      media.config_contents = *contents;
+    }
+    // Web workers rebase admitted source-run media into the job root. Keep
+    // archived timing/render settings, but open only those staged playlists.
+    const auto game = staged_media && archived ? staged_config["game"] : config["game"];
     for (unsigned i = 0; i < 2; ++i) {
       const char* side = i == 0 ? "left" : "right";
       const auto files = game["videos"][side];
       const auto offset = game["stitching"]["frame_offsets"][side];
-      if (!files.IsSequence() || files.size() == 0 || !offset.IsScalar())
+      const auto archived_offset =
+          config["pipeline"]["hmstitcher"][i == 0 ? "left-frame-offset-ns" : "right-frame-offset-ns"];
+      if (!files.IsSequence() || files.size() == 0 || (!offset.IsScalar() && !(archived && archived_offset.IsScalar())))
         return absl::InvalidArgumentError(
             "The game needs its recorded left/right playlists and synchronization offsets");
       auto& camera = media.cameras[i];
@@ -238,8 +283,15 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
       const auto video = streams.first().toObject();
       const auto rate = video["avg_frame_rate"].toString().split('/');
       const double fps = rate.size() == 2 ? rate[0].toDouble() / rate[1].toDouble() : 0;
-      const double frames = offset.as<double>();
-      const double ns = frames / fps * GST_SECOND;
+      double ns = 0;
+      if (archived && archived_offset.IsScalar()) {
+        ns = static_cast<double>(archived_offset.as<uint64_t>());
+      } else {
+        // Match Configurator::apply_frame_offsets_and_sizes: offsets in YAML
+        // are decimal frames, not seconds, and conversion truncates to ns.
+        const double frames = offset.as<double>();
+        ns = frames / fps * GST_SECOND;
+      }
       if (!std::isfinite(fps) || fps <= 0 || !std::isfinite(ns) || ns < 0 || ns > G_MAXINT64)
         return absl::InvalidArgumentError("Camera frame rate or synchronization offset is invalid");
       const int camera_width = video["width"].toInt();
@@ -248,8 +300,6 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
         return absl::InvalidArgumentError("Camera video dimensions are invalid");
       camera.width = camera_width;
       camera.height = camera_height;
-      // Match Configurator::apply_frame_offsets_and_sizes: offsets in YAML
-      // are decimal frames, not seconds, and conversion truncates to ns.
       camera.offset_ns = static_cast<std::uint64_t>(ns);
     }
     bool automatic_high_bit_depth = true;
@@ -265,10 +315,19 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     const auto user = hm::user_config::load_or_create();
     if (!user.ok())
       return user.status();
-    const auto settings =
-        ResolveExperimentStitchingSettings(config, automatic_high_bit_depth, &media, baseline->values, *user);
+    const auto settings = ResolveExperimentStitchingSettings(
+        config,
+        automatic_high_bit_depth,
+        &media,
+        archived ? YAML::Node() : baseline->values,
+        archived ? YAML::Node() : *user);
     if (!settings.ok())
       return settings;
+    if (archived) {
+      const auto cap = config["pipeline"]["hmstitcher"]["properties"]["max-output-width"];
+      if (cap && !cap.IsNull())
+        media.max_output_width = cap.as<size_t>();
+    }
     {
       // Replay the published maps at their original cap, even when current
       // next-run settings ask for a different one. The subsequent locked load
@@ -281,7 +340,7 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
       auto provenance = hm::stitching::HuginProject::ReadCanvasProvenanceLocked(media.directory);
       if (!provenance.ok())
         return provenance.status();
-      if (provenance->has_value())
+      if (provenance->has_value() && !media.max_output_width)
         media.max_output_width = (**provenance).max_output_width;
     }
     auto artifacts = hm::stitching::lock_validated_stitching_artifacts(media.directory, media.max_output_width);
@@ -295,6 +354,21 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
           "These stitching maps produce " + std::to_string(artifacts->canvas_size.width) + "x" +
           std::to_string(artifacts->canvas_size.height) + "; the recording uses " + std::to_string(width) + "x" +
           std::to_string(height) + ". Select the maps used for this recording.");
+    if (archived) {
+      const std::string recorded_generation = output_generation.empty()
+          ? config["rink"]["stitched_output_generation"].as<std::string>("")
+          : output_generation;
+      if (!output_generation.empty()) {
+        auto rotation = hm::stitching::stitched_output_generation_rotation(output_generation, artifacts->generation_id);
+        if (!rotation.ok())
+          return rotation.status();
+        media.rotation = *rotation;
+      }
+      auto generation = ValidateExperimentStitchingGeneration(
+          recorded_generation, artifacts->generation_id, media.rotation, width, height);
+      if (!generation.ok())
+        return generation;
+    }
     gchar* digest = g_compute_checksum_for_string(
         G_CHECKSUM_SHA256, artifacts->artifact_revision.data(), artifacts->artifact_revision.size());
     media.artifact_revision = digest;

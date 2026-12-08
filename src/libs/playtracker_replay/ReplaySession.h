@@ -58,6 +58,10 @@ struct PrepareOptions {
   double legacy_tolerance_pixels{0.5};
   // Experiments opt in; fast-forwarded playback seeks keep the lightweight path.
   bool prepare_overlays{false};
+  // Recorded-only sessions read the archived trajectory without restoring or
+  // stepping the native policy. Recomputed sessions retain the full checkpoint
+  // and trajectory-verification path.
+  bool recompute{true};
 };
 
 struct CameraMedia {
@@ -134,6 +138,8 @@ class ReplaySession {
   // Historical PNG from the selected database geometry, never the current game's mask.
   const std::string& rink_mask_png() const;
   const std::string& rink_mask_unavailable_reason() const;
+  // Exact stitched-output generation for the selected source/geometry segment.
+  const std::string& output_generation() const;
   // Native state immediately before the first selected sample, after replay
   // from the nearest indexed checkpoint. No video decoding is involved.
   std::string starting_checkpoint() const;

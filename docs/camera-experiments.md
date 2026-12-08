@@ -16,11 +16,16 @@ are required. See [telemetry databases](telemetry-database.md) for the shared fo
 Keep the **original camera chapters, game `config.yaml`, and stitching maps used
 for the recording**. Experiment preview can decode and stitch those sources on
 the GPU for just the selected passage, without saving a stitched movie or rerunning
-inference. The configured camera order, chapter order and synchronization offsets
-are reused. Existing maps must produce the recorded canvas; preparation does not
-recalibrate them. Preserve historical maps if you later change the stitching.
+inference. Native SQLite recordings use their archived launch configuration for
+camera order, chapter order, source starts, synchronization, blend, rotation,
+precision, and tone. The selected maps must also reproduce the recorded
+Hugin/rotation/canvas generation and exact artifact revision. Preparation reports
+a mismatch instead of substituting a newer calibration; select the recording's
+uncropped stitched archive when its historical maps are unavailable. Preparation
+does not recalibrate.
 
-Original-camera preview uses the effective seam blend and feather width from the
+For legacy and manually configured sources without an archived launch document,
+original-camera preview uses the effective seam blend and feather width from the
 baseline, user settings, and selected game's configuration. Native stitcher aliases
 take precedence within each layer. Preparation freezes the resolved settings, and
 saved trials record them alongside the other stitching settings. Unsupported blend
@@ -35,11 +40,40 @@ in the recorded canvas and the cropper scales them to the archive's resolution.
 A Program archive contains only the old camera view and cannot reveal pixels
 outside that crop.
 
+## Choose a recording and trajectory
+
+**Recording version** defaults to **Latest**, meaning the highest positive numeric
+publication generation with completed telemetry for the game. Each explicit
+version binds its exact database and native run UUID. Preparation freezes that
+selection. A unique stitched archive with the same generation is paired as its
+panorama candidate; ambiguous archives stay unbound. Manual database and legacy
+selections remain available as **Custom recording**. Versions without a stitched
+archive can still use compatible original cameras or metadata-only inspection.
+
+**Camera trajectory** defaults to **Current code + current config**. Preparation
+restores the selected recording's checkpoint and exact ordered player inputs.
+After source confirmation, it creates a trial with the current Camera controls
+copied from the main window. The recorded original and historical-config
+recomputed baseline remain available for comparison. Later trials retain their
+independent overrides.
+
+**Recorded telemetry** instead reads the archived fast/Program camera rectangles
+without deserializing checkpoints, stepping the current native policy, or
+requiring current-code trajectory parity. It supports video, frame inspection,
+recorded player boxes, and the archived rink mask. Replay trials, Save trial,
+rink-aware trials, and the computed Play-tracking diagnostic overlay are
+unavailable in this mode. This keeps old recordings viewable after native policy
+or checkpoint implementation changes.
+
+The defaults come from `camera_experiments.recording_version: latest` and
+`camera_experiments.trajectory_mode: current` in the shared baseline.
+
 ## Try a camera change
 
 1. Click **Camera experiments** in the HStream window.
-2. Select the completed **DriveGPT recording** database. For a merged database,
-   select the game/run in **Recording**. Choose **Original cameras ·
+2. Keep **Latest** or select a **Recording version**. For a merged database,
+   select the native run in **Recording**. Keep **Current code + current config**
+   or select **Recorded telemetry**. Choose **Original cameras ·
    stitch during replay** and the original game directory, or **Saved uncropped
    panorama** and an existing archive.
 3. Check **Playback start**, inherited from the main window and editable only in

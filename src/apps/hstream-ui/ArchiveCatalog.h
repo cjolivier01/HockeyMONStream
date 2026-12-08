@@ -23,6 +23,16 @@ struct ArchiveEntry {
   int height{0};
 };
 
+// One completed native run in a published telemetry generation. A stitched
+// archive is optional because original-camera replay can supply the video.
+struct CameraRecordingEntry {
+  qint64 generation{0};
+  QString database_path;
+  QString run_id;
+  QString started_utc;
+  QString panorama_path;
+};
+
 // Label for an archive kind, as shown in the UI.
 QString ArchiveKindDisplayName(const QString& kind);
 
@@ -33,6 +43,10 @@ QString ArchiveSidecarPath(const QString& archive_path);
 // program_4k, then stitched, each with the newest generation first. Entries
 // still guarded by a .hstream-pin reservation are skipped.
 QVector<ArchiveEntry> DiscoverArchives(const QString& game_dir, const QString& game_id);
+
+// Completed positive-generation recordings for game_id, newest numeric
+// generation first. Invalid, incomplete and other-game databases are skipped.
+QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, const QString& game_id);
 
 // Fills the sidecar-backed fields of entry. Returns false and sets error when
 // no sidecar exists or it cannot be read; the entry is left untouched in that
