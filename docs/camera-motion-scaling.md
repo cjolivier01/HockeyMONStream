@@ -7,7 +7,7 @@ bounding rectangle of the calibration rink mask. The reference lives in
 ```yaml
 width: 6800.0
 height: 2337.5
-fps: 30.0
+fps: 29.97
 ```
 
 These approximate the original uncropped 8000 × 2750 panorama, less 15% on
