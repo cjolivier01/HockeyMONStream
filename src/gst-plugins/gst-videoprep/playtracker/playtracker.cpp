@@ -235,6 +235,13 @@ absl::Status PlayTrackerPriv::PreCapsInit(DSCustom_CreateParams* params) {
 };
 
 absl::Status PlayTrackerPriv::PostCapsInit(DSCustom_CreateParams* params) {
+  int fps_n = 0, fps_d = 0;
+  if (!params->m_inCaps ||
+      !gst_structure_get_fraction(gst_caps_get_structure(params->m_inCaps, 0), "framerate", &fps_n, &fps_d) ||
+      fps_n <= 0 || fps_d <= 0)
+    return absl::InvalidArgumentError("Play tracking requires a positive negotiated frame rate");
+  init_params_.fps = double(fps_n) / fps_d;
+
   // Transform In-Place (but still asynchronously)
   m_transformMode = false;
   // No buffers for us

@@ -32,6 +32,7 @@ class ProgramRinkFilter {
       int height,
       const std::vector<detection::Proposal>& detections) const;
   hm::BBox arena() const;
+  hm::BBox rink() const;
 
  private:
   struct Impl;
@@ -41,9 +42,12 @@ class ProgramRinkFilter {
 
 class ProgramCamera {
  public:
-  static absl::StatusOr<std::unique_ptr<ProgramCamera>> Create(const hm::BBox& arena, const YAML::Node& config);
+  static absl::StatusOr<std::unique_ptr<ProgramCamera>> Create(
+      const hm::BBox& arena,
+      const YAML::Node& config,
+      std::optional<hm::BBox> rink = std::nullopt);
   ~ProgramCamera();
-  absl::StatusOr<std::optional<hm::BBox>> Process(const std::vector<Observation>& tracks);
+  absl::StatusOr<std::optional<hm::BBox>> Process(const std::vector<Observation>& tracks, double fps = 0);
   absl::Status Reset();
 
  private:
@@ -69,7 +73,8 @@ class ProgramTracking {
       uint64_t sequence,
       int width,
       int height,
-      const std::vector<detection::Proposal>& detections);
+      const std::vector<detection::Proposal>& detections,
+      double fps = 0);
   // Clears observation and camera history after a discontinuity; track IDs are
   // never reused. A failed reset leaves the object retired.
   absl::Status Reset();

@@ -62,6 +62,37 @@ live-boxes:
     scale-dest-width: 1.45
     scale-dest-height: 1.45
 )");
+    auto scaled_yaml = YAML::Clone(yaml);
+    scaled_yaml["motion-reference-width"] = 2000;
+    scaled_yaml["motion-reference-height"] = 1000;
+    scaled_yaml["motion-reference-fps"] = 30;
+    const hm::BBox rink(500, 400, 4500, 3400), canvas(0, 0, 5000, 4000);
+    auto scaled_camera = hm::tracking::ProgramCamera::Create(canvas, scaled_yaml, rink);
+    Check(scaled_camera.ok(), "Create camera with explicit rink geometry");
+    Check(!(*scaled_camera)->Process({}, 0).ok(), "Reject absent source FPS");
+    Check((*scaled_camera)->Reset().ok(), "Reset after invalid source FPS");
+    const auto scaled_config = gst_hm_playtracker::create_play_tracker_config(
+        canvas, scaled_yaml, true, gst_hm_playtracker::CameraGeometry{rink, 60});
+    hm::play_tracker::PlayTracker expected_camera(canvas, scaled_config);
+    for (int frame = 0; frame < 60; ++frame) {
+      std::vector<hm::tracking::Observation> tracks;
+      std::vector<size_t> ids;
+      std::vector<hm::BBox> boxes;
+      for (size_t id = 1; id <= 5; ++id) {
+        const float x = 1800 + id * 100 + frame * 4;
+        ids.push_back(id);
+        boxes.emplace_back(x, 1500, x + 40, 1700);
+        tracks.push_back({id, {x, 1500, x + 40, 1700, .9f, 0, 0}});
+      }
+      const auto actual = (*scaled_camera)->Process(tracks, 60);
+      const auto expected = expected_camera.forward(ids, boxes).tracking_boxes.back();
+      Check(
+          actual.ok() && actual->has_value() && std::abs((**actual).left - expected.left) < .001f &&
+              std::abs((**actual).top - expected.top) < .001f &&
+              std::abs((**actual).width() - expected.width()) < .001f,
+          "Program adapter must use actual FPS and unpadded rink bounds");
+    }
+    Check(!(*scaled_camera)->Process({}, 30).ok(), "Reject a cadence change with retained velocity state");
     auto motion_yaml = YAML::Clone(yaml);
     motion_yaml["live-boxes"][1]["max-speed-x"] = 40;
     motion_yaml["live-boxes"][1]["hstream-motion-overrides"]["max-speed-x"] = 12.3;

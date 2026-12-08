@@ -299,11 +299,15 @@ void adjust_config(const BBox& arena_box, PlayTrackerConfig& pt_config, const st
 PlayTrackerConfig create_play_tracker_config(
     const BBox& arena_box,
     const YAML::Node& yaml,
-    bool apply_motion_overrides) {
+    bool apply_motion_overrides,
+    std::optional<CameraGeometry> geometry) {
   PlayTrackerConfig config;
   hm::utils::ConfigLocator locator{
       .ignored{
           "camera-name",
+          "motion-reference-width",
+          "motion-reference-height",
+          "motion-reference-fps",
           "follower-box-min-height-ratio",
           "hstream-apply-to-fast-box",
           "hstream-apply-to-follower-box",
@@ -340,7 +344,12 @@ PlayTrackerConfig create_play_tracker_config(
   config.ignore_left_and_right_extremes = false; // EXPERIMENTAL
 
   const std::string camera_name = yaml["camera-name"].as<std::string>();
-  adjust_config(arena_box, config, camera_name);
+  const BBox tuning_arena = geometry
+      ? BBox(0, 0, yaml["motion-reference-width"].as<float>(), yaml["motion-reference-height"].as<float>())
+      : arena_box;
+  if (geometry)
+    config.play_detector.fps_speed_scale = 1;
+  adjust_config(tuning_arena, config, camera_name);
   const float max_speed_ratio_x = yaml["max-speed-ratio-x"].as<float>();
   const float max_speed_ratio_y = yaml["max-speed-ratio-y"].as<float>();
   const float max_accel_ratio_x = yaml["max-accel-ratio-x"].as<float>();
@@ -356,7 +365,7 @@ PlayTrackerConfig create_play_tracker_config(
     box.max_accel_h *= max_accel_ratio_y;
   }
   if (!config.living_boxes.empty()) {
-    config.living_boxes.back().min_height = arena_box.height() * yaml["follower-box-min-height-ratio"].as<float>();
+    config.living_boxes.back().min_height = tuning_arena.height() * yaml["follower-box-min-height-ratio"].as<float>();
   }
   for (size_t i = 0; i < live_box_yamls.size() && i < config.living_boxes.size(); ++i) {
     const std::optional<FloatValue> fixed_aspect_ratio =
@@ -416,7 +425,23 @@ PlayTrackerConfig create_play_tracker_config(
     follower.size_ratio_thresh_shrink_dh *= multiplier;
   }
 
+  if (geometry) {
+    const auto scale = hm::play_tracker::MotionScale::FromReference(
+        geometry->rink,
+        geometry->fps,
+        yaml["motion-reference-width"].as<double>(),
+        yaml["motion-reference-height"].as<double>(),
+        yaml["motion-reference-fps"].as<double>());
+    hm::play_tracker::ScaleCameraMotion(config, scale, geometry->rink, arena_box);
+  }
   return config;
+}
+
+hm::play_tracker::MotionScale camera_motion_scale(const hm::play_tracker::PlayTrackerConfig& config) {
+  if (config.living_boxes.empty())
+    throw std::invalid_argument("Camera motion scaling requires a live box");
+  const auto& box = config.living_boxes.front();
+  return {box.sticky_pixel_scale, box.sticky_pixel_scale * box.translation_y_scale, box.motion_frame_scale};
 }
 
 } // namespace gst_hm_playtracker

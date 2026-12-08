@@ -70,9 +70,34 @@ absl::Status validate_runtime_tuning_target(
 
 absl::Status apply_runtime_tuning_to_tracker(
     DsPlayTrackerCtx::PlayTracker* tracker_context,
-    const DsPlayTrackerRuntimeTuning& tuning) {
+    const DsPlayTrackerRuntimeTuning& reference_tuning) {
   if (!tracker_context || !tracker_context->play_tracker) {
     return absl::FailedPreconditionError("playtracker runtime tuning target is not initialized");
+  }
+  auto tuning = reference_tuning;
+  try {
+    const auto scale = camera_motion_scale(tracker_context->play_tracker_config);
+    for (auto* duration :
+         {&tuning.stop_on_dir_change_delay,
+          &tuning.cancel_hysteresis_frames,
+          &tuning.stop_delay_cooldown_frames,
+          &tuning.post_nonstop_stop_delay_count,
+          &tuning.time_to_dest_speed_limit_frames,
+          &tuning.overshoot_stop_delay_count})
+      if (*duration)
+        **duration = scale.Duration(**duration);
+    if (tuning.overshoot_scale_speed_ratio)
+      tuning.overshoot_scale_speed_ratio = scale.Damping(*tuning.overshoot_scale_speed_ratio);
+    if (tuning.max_speed_x)
+      tuning.max_speed_x = scale.SpeedX(*tuning.max_speed_x);
+    if (tuning.max_speed_y)
+      tuning.max_speed_y = scale.SpeedY(*tuning.max_speed_y);
+    if (tuning.max_accel_x)
+      tuning.max_accel_x = scale.AccelX(*tuning.max_accel_x);
+    if (tuning.max_accel_y)
+      tuning.max_accel_y = scale.AccelY(*tuning.max_accel_y);
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(error.what());
   }
   absl::Status status = validate_runtime_tuning_target(*tracker_context, tuning);
   if (!status.ok()) {
@@ -320,7 +345,8 @@ hm::play_tracker::PlayTracker* get_or_create_play_tracker(DsPlayTrackerCtx* ctx,
     try {
       YAML::Node yaml = YAML::LoadFile(ctx->initParams.play_tracker_config_file);
       if (yaml["play-tracker"]) {
-        auto initialized = DsPlayTrackerCreateCpuTracker(arena_box, yaml["play-tracker"]);
+        auto initialized = DsPlayTrackerCreateCpuTracker(
+            arena_box, yaml["play-tracker"], CameraGeometry{ctx->rink_box, ctx->initParams.fps});
         if (!initialized.ok()) {
           g_printerr("Could not initialize playtracker: %s\n", initialized.status().ToString().c_str());
           return nullptr;
@@ -657,14 +683,16 @@ absl::Status DsPlayTrackerRestoreCameraSeekState(
 }
 
 absl::StatusOr<DsPlayTrackerCtx::PlayTracker> DsPlayTrackerCreateCpuTracker(
-    const hm::BBox& arena, const YAML::Node& yaml) {
+    const hm::BBox& arena,
+    const YAML::Node& yaml,
+    std::optional<gst_hm_playtracker::CameraGeometry> geometry) {
   try {
     DsPlayTrackerCtx::PlayTracker result;
-    result.play_tracker_config = gst_hm_playtracker::create_play_tracker_config(arena, yaml);
+    result.play_tracker_config = gst_hm_playtracker::create_play_tracker_config(arena, yaml, true, geometry);
     // Archived replay configs predate role filtering; their observations were already selected.
     result.ignore_referees = yaml["ignore-referees"] && yaml["ignore-referees"].as<bool>();
     result.ignore_goalies = yaml["ignore-goalies"] && yaml["ignore-goalies"].as<bool>();
-    result.base_play_tracker_config = gst_hm_playtracker::create_play_tracker_config(arena, yaml, false);
+    result.base_play_tracker_config = gst_hm_playtracker::create_play_tracker_config(arena, yaml, false, geometry);
     if (!result.base_play_tracker_config.living_boxes.empty()) {
       const int zoom = yaml["zoom-in-aggressiveness"]
           ? yaml["zoom-in-aggressiveness"].as<int>() : kDefaultZoomInAggressiveness;
@@ -716,19 +744,20 @@ DsPlayTrackerReplayInput DsPlayTrackerCaptureReplayInput(
 bool DsPlayTrackerProcessFrame(DsPlayTrackerCtx* ctx, GstDsPlayTrackerFrame& frame, cudaStream_t stream) {
   frame.native_program.reset();
   frame.processing_error = absl::OkStatus();
-  // We always do our calculations wrt the original image, since we tune based upon the camera
-  // type, which is generally tied to the resolution. We scale in the play tracker when possible, but
-  // it isn't perfectly scalable atm.
+  // Tracks and mask bounds share original-panorama coordinates. Reference
+  // tuning is converted once using the unpadded rink extent and caps cadence.
 
   DsPlayTrackerCtx::PlayTracker* play_tracker_ctx{nullptr};
 
   if (!gst_hm_playtracker::has_play_tracker(ctx, frame.frame_meta->source_id)) {
+    ctx->rink_box = hm::BBox(0, 0, 0, 0);
     ctx->arena_box = hm::BBox(0, 0, frame.frame_meta->source_frame_width, frame.frame_meta->source_frame_height);
 #ifdef HAS_NVDS_CUSTOMUSERMETA
     const hm::fieldmask::FieldMaskPayload* fieldmask_payload =
         hm::fieldmask::FieldMaskPayload::get_payload<hm::fieldmask::FieldMaskPayload>(frame.frame_meta);
     if (fieldmask_payload) {
       const cv::Rect2i& field_box = fieldmask_payload->field_box();
+      ctx->rink_box = hm::BBox(field_box.x, field_box.y, field_box.x + field_box.width, field_box.y + field_box.height);
       ctx->arena_box = gst_hm_playtracker::program_camera_arena(
           ctx->arena_box, hm::BBox(field_box.x, field_box.y,
                                   field_box.x + field_box.width, field_box.y + field_box.height));
@@ -740,8 +769,11 @@ bool DsPlayTrackerProcessFrame(DsPlayTrackerCtx* ctx, GstDsPlayTrackerFrame& fra
 #endif
     }
 #endif
-    if (!gst_hm_playtracker::get_or_create_play_tracker(ctx, frame.frame_meta->source_id, ctx->arena_box))
+    if (!gst_hm_playtracker::get_or_create_play_tracker(ctx, frame.frame_meta->source_id, ctx->arena_box)) {
+      frame.processing_error = absl::FailedPreconditionError(
+          "Camera initialization failed: valid rink-mask extents, frame rate and reference configuration are required");
       return false;
+    }
     play_tracker_ctx = &ctx->play_trackers.at(frame.frame_meta->source_id);
   } else {
     play_tracker_ctx = &ctx->play_trackers.at(frame.frame_meta->source_id);

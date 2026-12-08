@@ -1,3 +1,4 @@
+#include "hockeymon/csrc/play_tracker/PlayTrackerSnapshot.h"
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerCtx.h"
 #include "hstream/src/libs/common/PreviewOverlayMeta.h"
 
@@ -120,6 +121,76 @@ bool verify_player_exclusions(const YAML::Node& yaml) {
           "Drawing disabled should filter without producing overlay metadata");
     }
     nvds_destroy_batch_meta(batch);
+  }
+  return ok;
+}
+
+bool verify_motion_units(const YAML::Node& original) {
+  auto yaml = YAML::Clone(original);
+  yaml["motion-reference-width"] = 6800.;
+  yaml["motion-reference-height"] = 2337.5;
+  yaml["motion-reference-fps"] = 30.;
+  const hm::BBox rink(300, 250, 13900, 4925);
+  const hm::BBox crop(0, 0, 15000, 5500);
+  auto tracker = DsPlayTrackerCreateCpuTracker(crop, yaml, gst_hm_playtracker::CameraGeometry{rink, 60});
+  if (!expect(tracker.ok(), "Scaled CPU tracker must initialize"))
+    return false;
+  const auto initial = tracker->play_tracker_config;
+  auto larger =
+      DsPlayTrackerCreateCpuTracker(hm::BBox(0, 0, 20000, 9000), yaml, gst_hm_playtracker::CameraGeometry{rink, 60});
+  if (!expect(larger.ok(), "Padded CPU tracker must initialize"))
+    return false;
+  bool ok = true;
+  const auto& a = initial.living_boxes.back();
+  const auto& b = larger->play_tracker_config.living_boxes.back();
+  ok &= expect(
+      near(a.max_speed_y, b.max_speed_y) && near(a.min_height, b.min_height) && near(a.max_accel_x, b.max_accel_x),
+      "Non-rink canvas padding must not change camera tuning");
+  ok &= expect(
+      a.stop_translation_on_dir_change_delay == 20 && a.resizing_stop_on_dir_change_delay == 8 &&
+          initial.play_detector.max_positions == 60 && initial.play_detector.max_velocity_positions == 20 &&
+          near(initial.play_detector.min_considered_group_velocity, 3),
+      "Reference units must reach the native engine");
+  DsPlayTrackerRuntimeTuning tuning;
+  tuning.max_speed_x = 13;
+  tuning.max_accel_y = 7;
+  tuning.stop_on_dir_change_delay = 12;
+  tuning.overshoot_scale_speed_ratio = .49f;
+  tuning.overshoot_stop_delay_count = 8;
+  ok &= expect(DsPlayTrackerApplyCpuRuntimeTuning(&*tracker, tuning).ok(), "Scaled live controls accepted");
+  const auto& live = tracker->play_tracker_config.living_boxes.back();
+  ok &= expect(
+      near(live.max_speed_x, 13) && near(live.max_accel_y, 3.5) && live.stop_translation_on_dir_change_delay == 24 &&
+          tracker->play_tracker_config.play_detector.overshoot_stop_delay_count == 16 &&
+          near(tracker->play_tracker_config.play_detector.overshoot_scale_speed_ratio, .7),
+      "Live controls use the same reference units as startup");
+  tuning.max_speed_x = 0;
+  tuning.max_accel_y = 0;
+  ok &= expect(
+      DsPlayTrackerApplyCpuRuntimeTuning(&*tracker, tuning).ok() &&
+          near(tracker->play_tracker_config.living_boxes.back().max_speed_x, a.max_speed_x) &&
+          near(tracker->play_tracker_config.living_boxes.back().max_accel_y, a.max_accel_y),
+      "Reset restores scaled base constraints without scaling twice");
+  ok &= expect(
+      !DsPlayTrackerCreateCpuTracker(crop, yaml, gst_hm_playtracker::CameraGeometry{rink, 0}).ok() &&
+          !DsPlayTrackerCreateCpuTracker(crop, yaml, gst_hm_playtracker::CameraGeometry{hm::BBox(0, 0, 0, 0), 30}).ok(),
+      "Unknown FPS and empty rink must fail scaling");
+  yaml["live-boxes"][1]["stop-translation-on-dir-change-delay"] = 3;
+  for (double fps : {25., 45., 60000. / 1001}) {
+    auto fractional = DsPlayTrackerCreateCpuTracker(crop, yaml, gst_hm_playtracker::CameraGeometry{rink, fps});
+    if (!expect(fractional.ok(), "Fractional reference duration tracker"))
+      return false;
+    const int startup_delay = fractional->play_tracker_config.living_boxes.back().stop_translation_on_dir_change_delay;
+    // A checkpoint must preserve the exact conversion used for runtime edits.
+    fractional->play_tracker_config = hm::play_tracker::deserialize_snapshot(
+                                          hm::play_tracker::serialize_snapshot(fractional->play_tracker->snapshot()))
+                                          .config;
+    DsPlayTrackerRuntimeTuning edit;
+    edit.stop_on_dir_change_delay = 3;
+    ok &= expect(
+        DsPlayTrackerApplyCpuRuntimeTuning(&*fractional, edit).ok() &&
+            fractional->play_tracker_config.living_boxes.back().stop_translation_on_dir_change_delay == startup_delay,
+        "Startup, live and restored durations must round identically");
   }
   return ok;
 }
@@ -402,6 +473,7 @@ live-boxes:
   const auto& follower = config.living_boxes[1];
   bool ok = true;
   ok &= verify_player_exclusions(yaml);
+  ok &= verify_motion_units(yaml);
   ok &= verify_breakaway_detection_tuning(yaml);
   ok &= expect(!config.no_wide_start && !config.ignore_largest_bbox, "Global baseline booleans should be honored");
   for (const char* key : {"no-wide-start", "no_wide_start"}) {

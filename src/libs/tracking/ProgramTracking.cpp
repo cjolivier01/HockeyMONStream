@@ -12,7 +12,7 @@ struct ProgramRinkFilter::Impl {
   cv::Size size;
   size_t maximum_detections;
   cv::Point2f centroid;
-  hm::BBox arena;
+  hm::BBox arena, rink;
   float raise, lower;
 };
 ProgramRinkFilter::ProgramRinkFilter(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -30,6 +30,9 @@ absl::StatusOr<std::unique_ptr<ProgramRinkFilter>> ProgramRinkFilter::Create(
     impl->maximum_detections = maximum_detections;
     cv::Rect field;
     impl->centroid = detection::compute_centroid(mask, field);
+    impl->rink = hm::BBox(field.x, field.y, field.x + field.width, field.y + field.height);
+    if (impl->rink.empty())
+      return absl::InvalidArgumentError("Camera requires a nonempty rink mask");
     impl->mask = detection::convert_to_bit_mask(mask);
     impl->arena = gst_hm_playtracker::program_camera_arena(
         hm::BBox(0, 0, mask.cols, mask.rows),
@@ -40,6 +43,9 @@ absl::StatusOr<std::unique_ptr<ProgramRinkFilter>> ProgramRinkFilter::Create(
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Program mask preparation: ") + error.what());
   }
+}
+hm::BBox ProgramRinkFilter::rink() const {
+  return impl_->rink;
 }
 hm::BBox ProgramRinkFilter::arena() const {
   return impl_->arena;
@@ -71,6 +77,9 @@ absl::StatusOr<std::vector<detection::Proposal>> ProgramRinkFilter::Process(
 
 struct ProgramCamera::Impl {
   hm::BBox arena;
+  std::optional<hm::BBox> rink;
+  YAML::Node yaml;
+  double fps{0};
   hm::play_tracker::PlayTrackerConfig config;
   std::unique_ptr<hm::play_tracker::PlayTracker> camera;
   bool observed{false}, retired{false};
@@ -79,20 +88,28 @@ struct ProgramCamera::Impl {
 };
 ProgramCamera::ProgramCamera(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 ProgramCamera::~ProgramCamera() = default;
-absl::StatusOr<std::unique_ptr<ProgramCamera>> ProgramCamera::Create(const hm::BBox& arena, const YAML::Node& config) {
+absl::StatusOr<std::unique_ptr<ProgramCamera>> ProgramCamera::Create(
+    const hm::BBox& arena,
+    const YAML::Node& config,
+    std::optional<hm::BBox> rink) {
   try {
     std::string error;
     if (!gst_hm_playtracker::validate_numeric_yaml_fields(config, &error))
       return absl::InvalidArgumentError(error);
     auto impl = std::make_unique<Impl>();
     impl->arena = arena;
+    impl->rink = rink;
+    impl->yaml = YAML::Clone(config);
     impl->ignore_referees = config["ignore-referees"].as<bool>();
     impl->ignore_goalies = config["ignore-goalies"].as<bool>();
     if (const auto roles = config["person-roles"]) {
       impl->referee = roles["referee"].as<int>();
       impl->goalie = roles["goalie"].as<int>();
     }
-    impl->config = gst_hm_playtracker::create_play_tracker_config(arena, config);
+    const auto geometry = rink
+        ? std::optional<gst_hm_playtracker::CameraGeometry>({*rink, config["motion-reference-fps"].as<double>()})
+        : std::nullopt;
+    impl->config = gst_hm_playtracker::create_play_tracker_config(arena, config, true, geometry);
     if (impl->config.living_boxes.empty())
       return absl::InvalidArgumentError("Program requires a configured camera follower");
     impl->camera = std::make_unique<hm::play_tracker::PlayTracker>(arena, impl->config);
@@ -113,12 +130,22 @@ absl::Status ProgramCamera::Reset() {
     return absl::InternalError(std::string("Program camera reset: ") + error.what());
   }
 }
-absl::StatusOr<std::optional<hm::BBox>> ProgramCamera::Process(const std::vector<Observation>& tracks) {
+absl::StatusOr<std::optional<hm::BBox>> ProgramCamera::Process(const std::vector<Observation>& tracks, double fps) {
   auto& impl = *impl_;
   if (impl.retired)
     return absl::FailedPreconditionError("Reset Program camera after processing failure");
   impl.retired = true;
   try {
+    if (impl.rink) {
+      if (!std::isfinite(fps) || fps <= 0 || (impl.fps && std::abs(impl.fps - fps) > 1e-6))
+        return absl::InvalidArgumentError("Program camera requires a fixed positive source frame rate");
+      if (!impl.fps) {
+        impl.config = gst_hm_playtracker::create_play_tracker_config(
+            impl.arena, impl.yaml, true, gst_hm_playtracker::CameraGeometry{*impl.rink, fps});
+        impl.camera = std::make_unique<hm::play_tracker::PlayTracker>(impl.arena, impl.config);
+        impl.fps = fps;
+      }
+    }
     std::vector<size_t> ids;
     std::vector<hm::BBox> boxes;
     for (const auto& track : tracks) {
@@ -165,7 +192,10 @@ absl::StatusOr<std::unique_ptr<ProgramTracking>> ProgramTracking::Create(
   auto association = NativeTracker::Create(tracker);
   if (!association.ok())
     return association.status();
-  auto follower = ProgramCamera::Create((*filter)->arena(), camera);
+  auto follower = ProgramCamera::Create(
+      (*filter)->arena(),
+      camera,
+      camera["motion-reference-fps"] ? std::optional<hm::BBox>((*filter)->rink()) : std::nullopt);
   if (!follower.ok())
     return follower.status();
   auto impl = std::make_unique<Impl>();
@@ -188,7 +218,8 @@ absl::StatusOr<ProgramObservation> ProgramTracking::Process(
     uint64_t sequence,
     int width,
     int height,
-    const std::vector<detection::Proposal>& detections) {
+    const std::vector<detection::Proposal>& detections,
+    double fps) {
   auto& impl = *impl_;
   if (impl.retired)
     return absl::FailedPreconditionError("Reset Program tracking after processing failure");
@@ -199,7 +230,7 @@ absl::StatusOr<ProgramObservation> ProgramTracking::Process(
   auto tracks = impl.tracker->Update(sequence, *filtered);
   if (!tracks.ok())
     return tracks.status();
-  auto crop = impl.camera->Process(*tracks);
+  auto crop = impl.camera->Process(*tracks, fps);
   if (!crop.ok())
     return crop.status();
   impl.retired = false;

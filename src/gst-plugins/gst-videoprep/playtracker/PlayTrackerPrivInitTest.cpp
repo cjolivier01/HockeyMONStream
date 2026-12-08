@@ -71,10 +71,15 @@ std::string read_file(const fs::path& path) {
   return contents.str();
 }
 
+const cv::Mat& default_test_mask() {
+  static const cv::Mat mask(1080, 3840, CV_8UC1, cv::Scalar(255));
+  return mask;
+}
+
 bool generate_export_sample(
     TestPlayTrackerPriv& priv,
     uint64_t frame_number,
-    const cv::Mat& mask = {},
+    const cv::Mat& mask = default_test_mask(),
     int canvas_width = 3840,
     bool with_player = true) {
   NvDsBatchMeta* batch = nvds_create_batch_meta(1);
@@ -212,6 +217,9 @@ fs::path write_minimal_config(const fs::path& dir) {
   std::ofstream out(cfg);
   out << "play-tracker:\n";
   out << "  camera-name: GoPro\n";
+  out << "  motion-reference-width: 3840\n";
+  out << "  motion-reference-height: 1080\n";
+  out << "  motion-reference-fps: 30\n";
   out << "  no-wide-start: true\n";
   out << "  ignore-largest-bbox: true\n";
   out << "  fps-speed-scale: 1.0\n";
@@ -411,7 +419,8 @@ bool verify_camera_seek_handoff(hm::DSCustom_CreateParams params) {
       std::vector<size_t> ids;
       std::vector<hm::BBox> boxes;
       reference->forward(ids, boxes);
-      return generate_export_sample(replacement, frame, {}, 3840, false) && context->pending_seek_checkpoint.empty() &&
+      return generate_export_sample(replacement, frame, default_test_mask(), 3840, false) &&
+          context->pending_seek_checkpoint.empty() &&
           hm::play_tracker::serialize_snapshot(context->play_trackers.at(0).play_tracker->snapshot()) ==
           hm::play_tracker::serialize_snapshot(reference->snapshot());
     };
@@ -436,7 +445,8 @@ bool verify_camera_seek_handoff(hm::DSCustom_CreateParams params) {
     const bool released = replacement.HandleEvent(flush);
     gst_event_unref(flush);
     if (!released || !context->pending_seek_checkpoint.empty() ||
-        !generate_export_sample(replacement, 20, {}, 3840, false) || context->play_trackers.at(0).has_received_tracks)
+        !generate_export_sample(replacement, 20, default_test_mask(), 3840, false) ||
+        context->play_trackers.at(0).has_received_tracks)
       return false;
   }
   // A valid serialized checkpoint with a different role must fail its first
@@ -454,7 +464,7 @@ bool verify_camera_seek_handoff(hm::DSCustom_CreateParams params) {
   {
     TestPlayTrackerPriv rejected(0, 1);
     if (!rejected.PreCapsInit(&params).ok() || !rejected.PostCapsInit(&params).ok() ||
-        generate_export_sample(rejected, 1, {}, 3840, false) ||
+        generate_export_sample(rejected, 1, default_test_mask(), 3840, false) ||
         rejected.contextForTesting()->pending_seek_checkpoint.empty())
       return false;
   }
@@ -481,7 +491,7 @@ bool verify_camera_seek_handoff(hm::DSCustom_CreateParams params) {
   {
     TestPlayTrackerPriv empty_replacement(0, 1);
     if (!empty_replacement.PreCapsInit(&params).ok() || !empty_replacement.PostCapsInit(&params).ok() ||
-        !generate_export_sample(empty_replacement, 1, {}, 3840, false) ||
+        !generate_export_sample(empty_replacement, 1, default_test_mask(), 3840, false) ||
         empty_replacement.contextForTesting()->play_trackers.at(0).has_received_tracks)
       return false;
   }
@@ -621,6 +631,12 @@ int main() {
   initial_frame_meta->pipeline_width = 3840;
   initial_frame_meta->pipeline_height = 1080;
   nvds_add_frame_meta_to_batch(initial_batch, initial_frame_meta);
+  hm::fieldmask::FieldMaskPayload::create_and_add<hm::fieldmask::FieldMaskPayload>(
+      initial_frame_meta,
+      cv::Point2f(1920, 540),
+      cv::Rect2i(0, 0, 3840, 1080),
+      cv::Mat(1080, 3840, CV_8UC1, cv::Scalar(255)),
+      "test-mask");
   NvBufSurfaceParams initial_surface{};
   initial_surface.width = 3840;
   initial_surface.height = 1080;
@@ -786,6 +802,12 @@ int main() {
   post_seek_frame_meta->source_frame_width = 3840;
   post_seek_frame_meta->source_frame_height = 1080;
   nvds_add_frame_meta_to_batch(post_seek_batch, post_seek_frame_meta);
+  hm::fieldmask::FieldMaskPayload::create_and_add<hm::fieldmask::FieldMaskPayload>(
+      post_seek_frame_meta,
+      cv::Point2f(1920, 540),
+      cv::Rect2i(0, 0, 3840, 1080),
+      cv::Mat(1080, 3840, CV_8UC1, cv::Scalar(255)),
+      "test-mask");
   NvBufSurfaceParams post_seek_surface{};
   post_seek_surface.width = 3840;
   post_seek_surface.height = 1080;
@@ -1036,7 +1058,7 @@ int main() {
       !geometry_priv.PreCapsInit(&params).ok() || !geometry_priv.PostCapsInit(&params).ok() ||
       !generate_export_sample(geometry_priv, 1, mask_a) || !generate_export_sample(geometry_priv, 2, mask_a) ||
       !generate_export_sample(geometry_priv, 3, mask_b) || !generate_export_sample(geometry_priv, 4, mask_b) ||
-      !generate_export_sample(geometry_priv, 5) || !generate_export_sample(geometry_priv, 6, {}, 4000)) {
+      !generate_export_sample(geometry_priv, 5, {}) || !generate_export_sample(geometry_priv, 6, {}, 4000)) {
     std::cerr << "could not record geometry boundary regression\n";
     return 42;
   }

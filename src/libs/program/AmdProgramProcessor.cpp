@@ -48,7 +48,8 @@ absl::StatusOr<AmdProgramFrame> AmdProgramProcessor::Process(uint64_t sequence, 
   auto detected = impl.detector->Process(**frame);
   if (!detected.ok())
     return detected.status();
-  auto observed = impl.tracking->Process(sequence, width(), height(), *detected);
+  auto observed = impl.tracking->Process(
+      sequence, width(), height(), *detected, double((*frame)->source_info().fps_n) / (*frame)->source_info().fps_d);
   if (!observed.ok())
     return observed.status();
   impl.frame = std::move(*frame);

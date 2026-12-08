@@ -111,7 +111,11 @@ cc_library(
     ],
 )
 
-RINK_CAMERA_LIVE_TEST_DEPS = [":playtracker_context", "//src/libs/stitching:stitched_output_generation_meta"]
+RINK_CAMERA_LIVE_TEST_DEPS = [
+    ":playtracker_context",
+    "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
+    "//src/libs/stitching:stitched_output_generation_meta",
+]
 
 cc_test(
     name = "rink_camera_live_test",

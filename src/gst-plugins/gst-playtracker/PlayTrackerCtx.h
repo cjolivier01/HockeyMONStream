@@ -35,6 +35,7 @@ struct DsPlayTrackerInitParams {
   // Stuff we own, even if we don;t know (or care) what it is
   std::vector<std::shared_ptr<hm::ManagedObject>> owned_objects;
   std::string play_tracker_config_file;
+  double fps{0};
   bool draw{false};
   bool color_players{false};
   // Prepared once before frames; absent means zero map work in the frame path.
@@ -68,6 +69,7 @@ struct DsPlayTrackerCtx {
   // source_id -> play_tracker
   std::unordered_map<size_t, PlayTracker> play_trackers;
   hm::BBox arena_box;
+  hm::BBox rink_box;
   // Consumed before the first replacement frame advances the camera policy.
   std::string pending_seek_checkpoint;
   bool pending_seek_has_tracks{false};
@@ -87,7 +89,9 @@ struct DsPlayTrackerReplayInput {
 };
 
 absl::StatusOr<DsPlayTrackerCtx::PlayTracker> DsPlayTrackerCreateCpuTracker(
-    const hm::BBox& arena, const YAML::Node& play_tracker_yaml);
+    const hm::BBox& arena,
+    const YAML::Node& play_tracker_yaml,
+    std::optional<gst_hm_playtracker::CameraGeometry> geometry = std::nullopt);
 absl::Status DsPlayTrackerApplyCpuRuntimeTuning(
     DsPlayTrackerCtx::PlayTracker* tracker, const DsPlayTrackerRuntimeTuning& tuning);
 hm::play_tracker::PlayTrackerResults DsPlayTrackerStepCpu(
