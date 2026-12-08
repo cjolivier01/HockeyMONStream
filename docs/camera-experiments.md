@@ -282,8 +282,12 @@ Each view has an immutable manifest of frame chunks, bounded to 4 MiB and 1,024
 records. A dense frame's player list can span records and chunks; no points or
 frames are dropped. The browser fetches only Recorded and the selected trajectory,
 retains their exact values, and uses the native frame count for seeking while data
-loads. Plot columns retain Qt's integer bucketing, extrema, gaps and first
-available player sample. Adding trials never rewrites earlier trajectories, and
+loads. Automatic Play binds its automatic Baseline View acknowledgment through a
+native request fence, so another tab's newer command rejects the stale Play.
+Preview and acknowledgment reads share response ordering, and cancellation or
+source-confirmation revocation retires the deferred intent. Plot columns retain
+Qt's integer bucketing, extrema, gaps and first available player sample. Adding
+trials never rewrites earlier trajectories, and
 there is no separate 128-trial cap or cumulative trajectory/catalog byte ceiling.
 A failed publication removes its new files and retains the prior selectable
 history. Saved YAML downloads use bounded reads of the exact native receipt's

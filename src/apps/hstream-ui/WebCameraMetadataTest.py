@@ -226,7 +226,13 @@ def check(binary, replay, root, *, selected_media, dense=False):
             assert (
                 not state["open"] and not state["playing"] and state["operation"] == "0"
             )
+            rejected = command("play", "rejected", expected_request=1)
+            assert "changed before deferred Play" in rejected["error"]
             if not selected_media:
+                rejected = command(
+                    "play", "rejected", expected_request=rejected["request"]
+                )
+                assert "prepare the recording again" in rejected["error"]
                 # Breakaway detection overrides take the desktop sliders' bounds,
                 # and a saved trial records the ones it used.
                 breakaway = {"group-ratio-threshold": 1.0, "nonstop-delay-count": 4}
