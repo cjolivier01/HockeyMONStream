@@ -7776,16 +7776,20 @@ void HStreamWindow::configureControlHelp() {
       {"Overshoot_Speed_Ratio_x100",
        "Overshoot speed multiplier in hundredths; 70 means 0.70 times the configured speed."},
       {"Breakaway_Skater_Speed_x10",
-       "A skater counts toward a breakaway when moving along the rink faster than this, in pixels per frame."},
+       "A skater counts toward a breakaway when moving along the rink faster than this, in pixels per frame. The "
+       "native runner takes it for a rink of the reference width at the reference frame rate "
+       "(rink.camera.motion_reference) and converts it for the recording."},
       {"Breakaway_Group_Share_x100",
        "Share of the tracked skaters that must move the same way before a breakaway is declared. At 100 a breakaway "
        "is never declared."},
       {"Breakaway_Catch_Up_Gain_x100",
-       "How much of the group's speed is added to the play region's speed on each frame it trails a breakaway."},
+       "How much of the group's speed is added to the play region's speed on each frame it trails a breakaway. The "
+       "native runner takes it for a frame at the reference frame rate."},
       {"Breakaway_Speed_Limit_Scale_x10",
        "Multiplies the play region's speed and acceleration limits for the speed a breakaway adds."},
       {"Breakaway_Nonstop_Frames",
-       "Frames after a breakaway is seen during which the play region does not slow for a change of direction."},
+       "Frames after a breakaway is seen during which the play region does not slow for a change of direction. The "
+       "native runner counts them at the reference frame rate."},
       {"Max_Speed_X_x10", "Horizontal tracking speed override in tenths; zero keeps the underlying configured value."},
       {"Max_Speed_Y_x10", "Vertical tracking speed override in tenths; zero keeps the underlying configured value."},
       {"Max_Accel_X_x10",

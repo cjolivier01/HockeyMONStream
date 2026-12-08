@@ -63,6 +63,13 @@ cudaError_t cudaDraw(
   int top = scale * rect.top;
   int right = scale * (rect.left + rect.width);
   int bottom = scale * (rect.top + rect.height);
+  // A mark thinner than one output pixel has nothing to draw. The renderer
+  // refuses a box without area, and that must not fail the frame. A box given
+  // with its edges the other way round still goes to the renderer, which
+  // swaps them.
+  if (right == left || bottom == top) {
+    return cudaError_t::cudaSuccess;
+  }
   float4 fillColor = bg_color(rect);
   float4 borderColor =
       make_float4(rect.border_color.red, rect.border_color.green, rect.border_color.blue, rect.border_color.alpha);

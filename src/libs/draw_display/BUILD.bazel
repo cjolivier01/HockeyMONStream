@@ -107,6 +107,17 @@ cc_library(
     }),
 )
 
+DRAW_DISPLAY_META_TEST_DEPS = [":draw_display"]
+
+cc_test(
+    name = "draw_display_meta_test",
+    srcs = ["DrawDisplayMetaTest.cpp"],
+    deps = select({
+        "//:use_hip": DRAW_DISPLAY_META_TEST_DEPS,
+        "//conditions:default": cuda_dependencies("draw_display_meta_test", DRAW_DISPLAY_META_TEST_DEPS, testonly = True),
+    }),
+)
+
 cc_test(
     name = "rink_mini_map_test",
     tags = ["nvidia-only"],

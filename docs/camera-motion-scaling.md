@@ -53,6 +53,14 @@ Live controls retain reference units in their configuration and protocol.
 overrides restore the already-scaled native base. Qt and browser controls use
 the same commands. Changing the reference itself requires a new run.
 
+The five breakaway detection controls follow the same rule. A live edit of the
+skater speed, the catch-up gain or the nonstop frames is converted as
+`ScaleCameraMotion` converts the configured value at startup: the speed by
+`sx/f`, the gain by `1/f` and the frame count by `f`. The group share and the
+speed-limit scale have no units. Camera Experiments applies a trial's
+overrides through `DsPlayTrackerApplyCpuRuntimeTuning` too. The Play tracking
+overlay draws from the converted values; see `docs/play-tracking-overlay.md`.
+
 New native replay checkpoints use schema 2 and retain derived spatial/time
 units and rink geometry alongside effective tuning. Historical schema-1
 checkpoints remain readable with identity units and their original behavior.

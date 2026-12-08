@@ -80,7 +80,8 @@ struct Drawing {
   std::vector<Circle> circles;
 };
 
-// Frames a hard-stop mark stays visible.
+// Frames a hard-stop mark stays visible, at the cadence the camera's tuning is
+// written for. Scaled motion keeps the mark for as long at any frame rate.
 inline constexpr int kHardStopFrames = 24;
 
 // What each camera box did on the frames before this one, which the engine does
@@ -110,12 +111,15 @@ class MotionHistory {
     // The box's width, and whether the last step changed it.
     float width{0.0F};
     bool resized{false};
+    // Whether a breakaway catch-up window was running after the last step.
+    bool catching_up{false};
     std::vector<Stop> stops;
     // X, then Y.
     std::array<Brake, 2> brakes;
   };
 
-  void Update(const hm::play_tracker::PlayTracker& tracker, size_t box_count);
+  // `applied` is the configuration in force on `tracker`.
+  void Update(const hm::play_tracker::PlayTracker& tracker, const hm::play_tracker::PlayTrackerConfig& applied);
   void Reset() {
     boxes_.clear();
   }

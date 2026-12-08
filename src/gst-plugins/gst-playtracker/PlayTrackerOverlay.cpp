@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace gst_hm_playtracker::overlay {
 namespace {
@@ -34,7 +35,11 @@ constexpr float kDefaultReachFrames = 10.0F;
 // Frames of travel drawn for each skater's speed.
 constexpr float kSkaterReachFrames = 10.0F;
 constexpr int kMaxBrakeTicks = 24;
-constexpr int kZoneSegments = 32;
+// Sides of a pan zone that is not a circle, and the rectangles that fill it.
+// Camera Experiments keeps every frame's marks, so these are no more than the
+// shape needs: a 16-sided outline is within two percent of its ellipse.
+constexpr int kZoneSegments = 16;
+constexpr int kZoneBands = 8;
 
 constexpr Color with_alpha(Color color, int alpha) {
   color.a = static_cast<uint8_t>(alpha < 0 ? 0 : alpha > 255 ? 255 : alpha);
@@ -43,6 +48,15 @@ constexpr Color with_alpha(Color color, int alpha) {
 
 bool active(const std::optional<hm::IntValue>& delay) {
   return delay.has_value() && *delay != 0;
+}
+
+// Frames the tracker processes for each frame of the cadence its tuning is
+// written for: one unless the camera's motion was scaled to the frame rate. The
+// constants above that count frames, or are per frame, are in that cadence, so
+// a mark lasts as long and reaches as far at any frame rate.
+float cadence(const pt::AllLivingBoxConfig& config) {
+  const double frames = config.motion_frame_scale;
+  return std::isfinite(frames) && frames > 0 ? static_cast<float>(frames) : 1.0F;
 }
 
 class Pen {
@@ -261,7 +275,8 @@ void draw_zoom(
   const bool resized = motion != nullptr && motion->resized;
   const int frames = static_cast<int>(config.resizing_time_to_dest_speed_limit_frames);
   // The step that set this speed has already been applied to the frame.
-  const float reach_frames = frames > 0 ? static_cast<float>(std::max(frames - 1, 1)) : kDefaultReachFrames;
+  const float reach_frames =
+      frames > 0 ? static_cast<float>(std::max(frames - 1, 1)) : kDefaultReachFrames * cadence(config);
   const auto moving = [&](const ZoomAxis& axis) { return resized && std::abs(axis.speed) > 1e-3F; };
 
   if (!config.fixed_aspect_ratio.has_value()) {
@@ -320,19 +335,52 @@ void draw_zoom(
   }
 }
 
+// Fills a closed outline with level bands, each as wide as the outline is at
+// the band's middle. The bands touch and do not overlap, so a translucent fill
+// is even.
+void fill_outline(Pen& pen, const std::vector<Point>& outline, Color fill) {
+  float top = outline.front().y, bottom = top;
+  for (const Point& point : outline) {
+    top = std::min(top, point.y);
+    bottom = std::max(bottom, point.y);
+  }
+  const float height = (bottom - top) / kZoneBands;
+  if (!(height > 0))
+    return;
+  for (int band = 0; band < kZoneBands; ++band) {
+    const float y = top + height * (static_cast<float>(band) + 0.5F);
+    float left = std::numeric_limits<float>::max(), right = std::numeric_limits<float>::lowest();
+    for (size_t i = 0; i < outline.size(); ++i) {
+      const Point& a = outline[i];
+      const Point& b = outline[(i + 1) % outline.size()];
+      if ((a.y <= y) == (b.y <= y))
+        continue;
+      const float x = a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y);
+      left = std::min(left, x);
+      right = std::max(right, x);
+    }
+    if (right > left)
+      pen.fill(BBox(left, y - height / 2, right, y + height / 2), fill);
+  }
+}
+
 // The set of target offsets at one freeze-test distance, drawn around the frame
 // centre. The engine's own measure is sampled, so the shape is whatever the
-// test really uses: a circle today. An outline has no fill, so a lit zone that
-// is not a circle is the heavier one.
+// test really uses: a circle when both axes count alike, and an ellipse when
+// the camera's motion was scaled to a rink whose height and width differ from
+// the reference rink's by different factors.
 void draw_pan_zone(Pen& pen, const pt::ILivingBox& box, Point center, float size, Part part, bool lit, Color fill) {
   const ZoneShape shape = PanZoneShape(
       [&box](const PointDiff& offset) { return box.get_sticky_translation_distance(offset); }, center, size);
   pen.part(part);
   const Color color = lit ? kPan : with_alpha(kPan, 110);
-  if (shape.radius > 0)
+  if (shape.radius > 0) {
     pen.ring(center, shape.radius, color, lit ? fill : Color{0, 0, 0, 0});
-  else if (!shape.outline.empty())
+  } else if (!shape.outline.empty()) {
+    if (lit)
+      fill_outline(pen, shape.outline, fill);
     pen.loop(shape.outline, lit ? 3.0F : 1.5F, color);
+  }
 }
 
 void draw_pan(
@@ -376,7 +424,8 @@ void draw_pan(
     // passed at this speed. The tip sits on the target when that setting is
     // the limit. The step that set this speed has already been applied.
     const int frames = static_cast<int>(config.time_to_dest_speed_limit_frames);
-    const float reach = frames > 0 ? static_cast<float>(std::max(frames - 1, 1)) : kDefaultReachFrames;
+    const float reach =
+        frames > 0 ? static_cast<float>(std::max(frames - 1, 1)) : kDefaultReachFrames * cadence(config);
     const Point tip{center.x + state.current_speed_x * reach, center.y + state.current_speed_y * reach};
     if (hm::norm(tip - center) > mark * 4.0F) {
       pen.part(Part::kPanSpeed);
@@ -389,9 +438,11 @@ void draw_pan(
   pen.disc(center, mark * 0.6F, kPan);
 
   // How much of its speed and acceleration this rink position allows: full at
-  // centre ice, down to one minus the edge-scaling setting at the ends.
+  // centre ice, down to one minus the edge-scaling setting at the ends. Scaled
+  // motion measures the position across the rink; otherwise across the arena.
   const float edge_scaling = std::abs(config.dynamic_acceleration_scaling);
-  if (edge_scaling > 1e-6F && arena.width() > 0) {
+  const BBox rink = config.motion_arena.value_or(arena);
+  if (edge_scaling > 1e-6F && rink.width() > 0) {
     pen.part(Part::kEdgeSpeed);
     const float width = frame.width() * 0.16F, height = frame.height() * 0.07F;
     const float left = center.x - width / 2, base = frame.bottom - frame.height() * 0.05F;
@@ -405,28 +456,31 @@ void draw_pan(
     pen.line({left + width / 2, base - height}, {left + width, base - shoulder}, 1.5F, outline);
     pen.line({left, base}, {left + width, base}, 1.5F, with_alpha(kPan, 130));
     const float allowed = state.last_arena_edge_center_position_scale;
-    const float x = left + width * std::clamp((center.x - arena.left) / arena.width(), 0.0F, 1.0F);
+    const float x = left + width * std::clamp((center.x - rink.left) / rink.width(), 0.0F, 1.0F);
     // Above one the engine has lifted its limits to catch a target far away.
     pen.line({x, base}, {x, base - height * std::clamp(allowed, 0.0F, 1.0F)}, 4.0F, allowed > 1.0F ? kAlert : kPan);
   }
 }
 
 // A box that lost most of its speed within one frame: a bar across its
-// direction of travel, longer the more speed it lost, fading out.
-void draw_hard_stops(Pen& pen, const MotionHistory::Box& motion, float mark) {
+// direction of travel, longer the more speed it lost, fading out. `frames` is
+// the box's cadence.
+void draw_hard_stops(Pen& pen, const MotionHistory::Box& motion, float mark, float frames) {
   pen.part(Part::kHardStop);
+  const float shown = static_cast<float>(kHardStopFrames) * frames;
   for (const auto& stop : motion.stops) {
     const float lost = hm::norm(stop.lost);
-    if (!(lost > 0) || stop.age >= kHardStopFrames)
+    const float age = static_cast<float>(stop.age);
+    if (!(lost > 0) || age >= shown)
       continue;
     const float ux = stop.lost.dx / lost, uy = stop.lost.dy / lost;
-    const float half = std::max(lost * 5.0F, mark * 4.0F);
+    const float half = std::max(lost * frames * 5.0F, mark * 4.0F);
     const Point front{stop.at.x + ux * mark * 2.5F, stop.at.y + uy * mark * 2.5F};
     pen.line(
         {front.x - uy * half, front.y + ux * half},
         {front.x + uy * half, front.y - ux * half},
         6.0F,
-        with_alpha(kAlert, 255 - 255 * stop.age / kHardStopFrames));
+        with_alpha(kAlert, static_cast<int>(255.0F - 255.0F * age / shown)));
   }
 }
 
@@ -475,18 +529,22 @@ void draw_vote(
     const BBox& region,
     const BBox& arena,
     float unit,
-    float mark) {
-  // Each skater's speed along the rink. Pink ones are fast enough to count.
+    float mark,
+    float frames) {
+  // Each skater's speed along the rink. Pink ones are fast enough to count, and
+  // always have an arrow; the others need to be moving visibly to get a line.
   pen.part(Part::kSkaterMotion);
   for (const auto& motion : detection.motions) {
-    const float reach = motion.velocity.dx * kSkaterReachFrames;
-    if (std::abs(reach) < mark)
+    const float reach = motion.velocity.dx * kSkaterReachFrames * frames;
+    const bool counts = std::abs(motion.velocity.dx) >= config.min_considered_group_velocity;
+    if (!counts && std::abs(reach) < mark)
       continue;
-    const Point to{motion.center.x + reach, motion.center.y};
-    if (std::abs(motion.velocity.dx) >= config.min_considered_group_velocity)
-      pen.arrow(motion.center, to, 3.0F, kAlert, mark * 2.0F, false, true);
-    else
-      pen.line(motion.center, to, 2.0F, with_alpha(kDim, 230));
+    if (counts) {
+      const float shown = std::copysign(std::max(std::abs(reach), mark), reach);
+      pen.arrow(motion.center, {motion.center.x + shown, motion.center.y}, 3.0F, kAlert, mark * 2.0F, false, true);
+    } else {
+      pen.line(motion.center, {motion.center.x + reach, motion.center.y}, 2.0F, with_alpha(kDim, 230));
+    }
   }
 
   const size_t total = detection.motions.size();
@@ -569,10 +627,14 @@ ZoneShape PanZoneShape(const std::function<float(const PointDiff&)>& measure, Po
     shape.radius = size / along_x;
     return shape;
   }
+  // The directions are spread evenly once each axis is divided by the measure
+  // along it. That puts the corners of an ellipse where every side is equally
+  // close to the curve, however flat the ellipse. Each direction is then scaled
+  // by the measure itself, so a corner is on the zone whatever its shape.
   shape.outline.reserve(kZoneSegments);
   for (int i = 0; i < kZoneSegments; ++i) {
     const float angle = 2.0F * 3.14159265358979323846F * static_cast<float>(i) / kZoneSegments;
-    const PointDiff direction{std::cos(angle), std::sin(angle)};
+    const PointDiff direction{std::cos(angle) / along_x, std::sin(angle) / along_y};
     const float along = measure(direction);
     if (!(along > 0)) {
       shape.outline.clear();
@@ -583,19 +645,25 @@ ZoneShape PanZoneShape(const std::function<float(const PointDiff&)>& measure, Po
   return shape;
 }
 
-void MotionHistory::Update(const pt::PlayTracker& tracker, size_t box_count) {
+void MotionHistory::Update(const pt::PlayTracker& tracker, const pt::PlayTrackerConfig& applied) {
+  const size_t box_count = applied.living_boxes.size();
   boxes_.resize(box_count);
   for (size_t index = 0; index < box_count; ++index) {
     const auto live = tracker.get_live_box(index);
     const BBox box = live->bounding_box();
     const Point center = box.center();
     Box& history = boxes_[index];
+    const float frames = cadence(applied.living_boxes[index]);
 
     for (auto& stop : history.stops)
       ++stop.age;
     history.stops.erase(
         std::remove_if(
-            history.stops.begin(), history.stops.end(), [](const Stop& stop) { return stop.age >= kHardStopFrames; }),
+            history.stops.begin(),
+            history.stops.end(),
+            [frames](const Stop& stop) {
+              return static_cast<float>(stop.age) >= static_cast<float>(kHardStopFrames) * frames;
+            }),
         history.stops.end());
 
     // Sizes are recomputed every step, so compare with a tolerance.
@@ -605,26 +673,39 @@ void MotionHistory::Update(const pt::PlayTracker& tracker, size_t box_count) {
     const PointDiff velocity = history.seen ? center - history.center : PointDiff{0.0F, 0.0F};
     if (history.moved) {
       const float before = hm::norm(history.velocity), after = hm::norm(velocity);
-      if (before - after > box.width() * kHardStopFrameWidthRatio && after < kHardStopRemainingRatio * before)
+      if (before - after > box.width() * kHardStopFrameWidthRatio / frames && after < kHardStopRemainingRatio * before)
         history.stops.push_back({history.center, history.velocity, 0});
     }
 
     const pt::TranslationState& state = live->get_translation_state();
-    const auto follow = [&](Brake& brake, const std::optional<hm::IntValue>& delay, hm::IntValue counter, float decel) {
-      if (!active(delay)) {
-        brake.active = false;
-        return;
-      }
-      // The counter reads one after the step a brake began on.
-      if (counter <= 1 && history.seen) {
-        brake.active = true;
-        brake.origin = history.center;
-        brake.frames = static_cast<int>(std::min<hm::IntValue>(*delay, 100000));
-        brake.speed = -decel * static_cast<float>(brake.frames);
-      }
-    };
-    follow(history.brakes[0], state.stop_delay_x, state.stop_delay_x_counter, state.stop_decel_x);
-    follow(history.brakes[1], state.stop_delay_y, state.stop_delay_y_counter, state.stop_decel_y);
+    // The catch-up window ran after the last step and has ended on this one.
+    const bool window_ended = history.catching_up && !active(state.nonstop_delay);
+    const auto follow =
+        [&](int axis, const std::optional<hm::IntValue>& delay, hm::IntValue counter, float decel, float speed) {
+          Brake& brake = history.brakes[axis];
+          if (!active(delay)) {
+            brake.active = false;
+            return;
+          }
+          // The counter reads one after the step a brake began on.
+          if (counter <= 1 && history.seen) {
+            brake.active = true;
+            brake.frames = static_cast<int>(std::min<hm::IntValue>(*delay, 100000));
+            brake.speed = -decel * static_cast<float>(brake.frames);
+            // Most brakes begin before the box moves, and this step was their
+            // first: the ramp starts where the box was, however little of the
+            // promised slowing the acceleration limit let through. The brake that
+            // follows a catch-up window begins after the move, on the step the
+            // window ends. The engine's speed is then still the speed the brake
+            // entered with, and the whole ramp is ahead of the box.
+            brake.origin = history.center;
+            if (window_ended && std::abs(speed - brake.speed) <= 1e-4F * std::abs(brake.speed))
+              (axis == 0 ? brake.origin.x : brake.origin.y) = axis == 0 ? center.x : center.y;
+          }
+        };
+    follow(0, state.stop_delay_x, state.stop_delay_x_counter, state.stop_decel_x, state.current_speed_x);
+    follow(1, state.stop_delay_y, state.stop_delay_y_counter, state.stop_decel_y, state.current_speed_y);
+    history.catching_up = active(state.nonstop_delay);
 
     history.moved = history.seen;
     history.velocity = velocity;
@@ -672,7 +753,8 @@ Drawing Build(
             region,
             view.arena,
             unit,
-            mark);
+            mark,
+            cadence(applied.living_boxes.front()));
       // The play region the camera follows. Pink while a breakaway catch-up
       // window keeps it from stopping.
       pen.part(Part::kPlayRegion);
@@ -720,7 +802,7 @@ Drawing Build(
       const auto* moved = motion(index);
       if (!moved)
         continue;
-      draw_hard_stops(pen, *moved, mark);
+      draw_hard_stops(pen, *moved, mark, cadence(applied.living_boxes[index]));
       const Point center = tracker.get_live_box(index)->bounding_box().center();
       draw_brake(pen, moved->brakes[0], 0, center, moved->velocity.dx, frame.height() * 0.06F, mark);
       draw_brake(pen, moved->brakes[1], 1, center, moved->velocity.dy, frame.height() * 0.06F, mark);

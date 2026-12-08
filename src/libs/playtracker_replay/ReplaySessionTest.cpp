@@ -52,17 +52,28 @@ std::string fixture(
     double fps = 10,
     bool guided = false,
     std::size_t ticks = 300,
-    bool continuous = false) {
+    bool continuous = false,
+    bool zooming = false) {
   fs::create_directories(directory);
   const hm::BBox arena(40, 0, width - 40, height);
-  auto created = DsPlayTrackerCreateCpuTracker(arena, YAML::Load(kConfig)["play-tracker"]);
+  // A zooming recording keeps the frame's dead bands and spreads its skaters
+  // steadily, so that the frame's size changes on every step.
+  std::string config = kConfig;
+  if (zooming) {
+    for (const std::string key : {"sticky-translation: ", "sticky-sizing: "}) {
+      const auto at = config.find(key + "false");
+      check(at != std::string::npos, "fixture config has the follower's dead-band switches");
+      config.replace(at + key.size(), 5, "true");
+    }
+  }
+  auto created = DsPlayTrackerCreateCpuTracker(arena, YAML::Load(config)["play-tracker"]);
   check(created.ok(), created.status().ToString());
   auto tracker = std::move(*created);
   Exporter exporter;
   const auto status = exporter.Start(
       directory.string(),
-      hm::playtracker::TelemetryConfigArtifact{"original.yaml", kConfig},
-      hm::playtracker::TelemetryConfigArtifact{"effective.yaml", kConfig});
+      hm::playtracker::TelemetryConfigArtifact{"original.yaml", config},
+      hm::playtracker::TelemetryConfigArtifact{"effective.yaml", config});
   check(status.ok(), status.ToString());
   auto geometry = std::make_shared<hm::playtracker::TelemetryGeometry>();
   geometry->width = width;
@@ -97,7 +108,7 @@ std::string fixture(
       checkpoint = true;
     }
     if (!continuous && tick == 250) {
-      auto next = DsPlayTrackerCreateCpuTracker(arena, YAML::Load(kConfig)["play-tracker"]);
+      auto next = DsPlayTrackerCreateCpuTracker(arena, YAML::Load(config)["play-tracker"]);
       tracker = std::move(*next);
       check(exporter.TryRecordDiscontinuity({"seek", "seek", "25", {}, {}}), "write seek");
       checkpoint = true;
@@ -113,7 +124,8 @@ std::string fixture(
     std::vector<hm::BBox> boxes;
     if (tick >= 3 && tick != 81 && tick != 82) {
       for (size_t player = 0; player < 12; ++player) {
-        const float x = 1750 + 900 * std::sin(tick * 0.02) + (int(player % 4) - 2) * 130;
+        const float x = zooming ? 1750 + (int(player % 4) - 2) * (130 + 4.0F * tick)
+                                : 1750 + 900 * std::sin(tick * 0.02) + (int(player % 4) - 2) * 130;
         const float y = 750 + (player / 4) * 140;
         ids.push_back(player + 1);
         boxes.emplace_back(x, y, x + 44, y + 95);
@@ -397,6 +409,95 @@ int main(int argc, char** argv) {
         overlay->coordinate_width == (*drawing_session)->width() &&
             overlay->coordinate_height == (*drawing_session)->height(),
         "drawing stays in recorded canvas coordinates");
+    {
+      // A recording made with rink-aware framing published a crop that is not the camera's own box. Its
+      // Original drawing shows both, as live playback does.
+      auto guided_options = drawing_options;
+      guided_options.manifest_path = fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+          directory / "guided-drawing", false, false, 3840, 2160, 10, true);
+      auto guided = ReplaySession::Prepare(guided_options);
+      check(guided.ok(), guided.status().ToString());
+      const auto has = [](const hm::preview_overlay::OverlaySnapshot& drawing, const hm::BBox& box) {
+        return std::any_of(drawing.play_rects.begin(), drawing.play_rects.end(), [&](const NvOSD_RectParams& rect) {
+          return std::abs(rect.left - box.left) < 0.02F && std::abs(rect.top - box.top) < 0.02F &&
+              std::abs(rect.width - box.width()) < 0.02F && std::abs(rect.height - box.height()) < 0.02F;
+        });
+      };
+      size_t checked = 0;
+      for (const auto& frame : (*guided)->original()) {
+        if (!frame.follower || !frame.native_follower || !frame.overlays)
+          continue;
+        check(
+            std::abs(frame.follower->left - frame.native_follower->left) > 1.0F,
+            "the recorded crop is not the camera's own box");
+        check(has(*frame.overlays, *frame.follower), "the Original drawing shows the crop the recording published");
+        check(has(*frame.overlays, *frame.native_follower), "and the camera's own box beside it");
+        ++checked;
+      }
+      check(checked > 100, "the guided recording has a crop on its frames");
+      // Without rink-aware framing there is one rectangle for the frame, at the camera's own box.
+      const auto& plain = (*drawing_session)->original()[10];
+      check(
+          plain.follower && !plain.native_follower && has(*plain.overlays, *plain.follower),
+          "a plain recording draws its frame");
+      // A trial with rink-aware framing draws the crop its framing chose and the camera's own box,
+      // which is the box the same trial has without framing.
+      check((*drawing_session)->RinkCameraRotation(*rink_map).ok(), "the drawing session binds the rink map");
+      RinkCameraSetup framing{rink_map, {true, true, true}};
+      DsPlayTrackerRuntimeTuning untouched;
+      untouched.update_motion_tuning = false;
+      const auto framed = (*drawing_session)->RunTrial("rink framing", untouched, nullptr, &framing);
+      check(framed.ok(), framed.status().ToString());
+      const auto& unframed = (*drawing_session)->baseline();
+      check(framed->frames.size() == unframed.size(), "the framed trial has the baseline's frames");
+      size_t replaced = 0;
+      for (size_t i = 0; i < framed->frames.size(); ++i) {
+        const auto& frame = framed->frames[i];
+        if (!frame.follower || !unframed[i].follower || !frame.overlays)
+          continue;
+        if (std::abs(frame.follower->left - unframed[i].follower->left) <= 1.0F &&
+            std::abs(frame.follower->width() - unframed[i].follower->width()) <= 1.0F)
+          continue;
+        check(has(*frame.overlays, *frame.follower), "a trial's drawing shows the crop its rink framing chose");
+        check(has(*frame.overlays, *unframed[i].follower), "and the camera's own box beside it");
+        ++replaced;
+      }
+      check(replaced > 0, "rink framing replaced the trial's crop on some frames");
+    }
+    {
+      // The recording has a checkpoint every 30 ticks. The Original replay is restored at each of them and
+      // the Baseline at none, and both are the same camera. Here the frame starts wide and closes in on a
+      // slowly spreading group, so its size changes on every step, and it is drawn as changing in both
+      // views: on the step after a checkpoint as on any other.
+      auto zooming_options = drawing_options;
+      zooming_options.manifest_path = fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+          directory / "zooming-database", false, false, 3840, 2160, 10, false, 150, true, true);
+      zooming_options.start_seconds = 3.5;
+      zooming_options.duration_seconds = 9;
+      auto zooming = ReplaySession::Prepare(zooming_options);
+      check(zooming.ok(), zooming.status().ToString());
+      const auto& original = (*zooming)->original();
+      const auto& replayed = (*zooming)->baseline();
+      check(same_frames(original, replayed, 0.02), "the zooming recording replays to the same camera");
+      size_t after_checkpoint = 0, resizing = 0;
+      for (size_t i = 2; i < original.size(); ++i) {
+        const auto& a = original[i].overlays;
+        const auto& b = replayed[i].overlays;
+        check(a && b, "both views have a drawing");
+        check(
+            original[i].follower && original[i - 1].follower && replayed[i].follower,
+            "the camera has a frame on every sample compared");
+        resizing += std::abs(original[i].follower->width() - original[i - 1].follower->width()) > 0.01F;
+        // Sample ids follow the ticks; a checkpoint is recorded on every thirtieth.
+        after_checkpoint += original[i].sample_id % 30 == 1;
+        check(
+            a->play_rects.size() == b->play_rects.size() && a->play_lines.size() == b->play_lines.size() &&
+                a->play_circles.size() == b->play_circles.size(),
+            "Original is drawn like Baseline at sample " + std::to_string(original[i].sample_id));
+      }
+      check(after_checkpoint >= 2, "the range crosses recorded checkpoints");
+      check(resizing + 2 == original.size(), "the frame's size changes on every step compared");
+    }
     DsPlayTrackerRuntimeTuning filtered;
     filtered.ignore_largest_bbox_count = 2;
     auto filtered_trial = (*drawing_session)->RunTrial("filtered", filtered);
@@ -618,6 +719,14 @@ int main(int argc, char** argv) {
             saved_detection["scale-speed-constraints"].as<float>() == 2.5f &&
             saved_detection["nonstop-delay-count"].as<int>() == 4,
         "saved trial records each breakaway detection override");
+    check(
+        (*session)->SaveTrial((directory / "skater-speed-trial.yaml").string(), *too_slow, binding).ok(),
+        "skater speed trial saves");
+    const auto saved_speed = YAML::LoadFile(
+        (directory / "skater-speed-trial.yaml").string())["tuning"]["play-tracker"]["hstream-runtime-tuning"];
+    check(
+        saved_speed.size() == 1 && saved_speed["min-considered-group-velocity"].as<float>() == 1000.0f,
+        "saved trial records the skater speed override, and only what the trial set");
     MediaBinding no_media;
     no_media.telemetry_origin_pts_ns = binding.telemetry_origin_pts_ns;
     check(

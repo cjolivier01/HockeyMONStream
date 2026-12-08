@@ -171,6 +171,45 @@ bool verify_motion_units(const YAML::Node& original) {
           near(tracker->play_tracker_config.living_boxes.back().max_speed_x, a.max_speed_x) &&
           near(tracker->play_tracker_config.living_boxes.back().max_accel_y, a.max_accel_y),
       "Reset restores scaled base constraints without scaling twice");
+  // The overshoot ratio's control goes to two. At twice the reference frame rate a ratio of 1.25 a
+  // reference frame is its square root a frame, live and at startup.
+  DsPlayTrackerRuntimeTuning above_one;
+  above_one.overshoot_scale_speed_ratio = 1.25f;
+  ok &= expect(
+      DsPlayTrackerApplyCpuRuntimeTuning(&*tracker, above_one).ok() &&
+          near(tracker->play_tracker_config.play_detector.overshoot_scale_speed_ratio, std::sqrt(1.25f)),
+      "A live overshoot ratio above one is converted like one below it");
+  // A seek restores the camera from a checkpoint and keeps its live tuning. The record of the two
+  // overshoot settings must come back with it: an update that then sets one takes the other from
+  // that record.
+  DsPlayTrackerRuntimeTuning overshoot;
+  overshoot.overshoot_stop_delay_count = 8;
+  overshoot.overshoot_scale_speed_ratio = .49f;
+  ok &= expect(DsPlayTrackerApplyCpuRuntimeTuning(&*tracker, overshoot).ok(), "Set both live overshoot settings");
+  ok &= expect(
+      DsPlayTrackerRestoreCameraSeekState(
+          &*tracker, hm::play_tracker::serialize_snapshot(tracker->play_tracker->snapshot()), true, true)
+          .ok(),
+      "Restore the camera as a seek does");
+  const auto& restored_detector = tracker->play_tracker_config.play_detector;
+  ok &= expect(
+      restored_detector.overshoot_stop_delay_count == 16 && near(restored_detector.overshoot_scale_speed_ratio, .7),
+      "A seek keeps the record of the live overshoot settings");
+  DsPlayTrackerRuntimeTuning delay_only;
+  delay_only.overshoot_stop_delay_count = 5;
+  ok &= expect(
+      DsPlayTrackerApplyCpuRuntimeTuning(&*tracker, delay_only).ok() &&
+          restored_detector.overshoot_stop_delay_count == 10 &&
+          near(restored_detector.overshoot_scale_speed_ratio, .7) &&
+          near(*tracker->play_tracker->snapshot().detector.overshoot_scale_override, .7),
+      "An overshoot delay set after a seek keeps the live overshoot ratio");
+  auto configured_above_one = YAML::Clone(yaml);
+  configured_above_one["overshoot-scale-speed-ratio"] = 1.25;
+  const auto started =
+      DsPlayTrackerCreateCpuTracker(crop, configured_above_one, gst_hm_playtracker::CameraGeometry{rink, 60});
+  ok &= expect(
+      started.ok() && near(started->play_tracker_config.play_detector.overshoot_scale_speed_ratio, std::sqrt(1.25f)),
+      "A configured overshoot ratio above one starts a scaled tracker");
   ok &= expect(
       !DsPlayTrackerCreateCpuTracker(crop, yaml, gst_hm_playtracker::CameraGeometry{rink, 0}).ok() &&
           !DsPlayTrackerCreateCpuTracker(crop, yaml, gst_hm_playtracker::CameraGeometry{hm::BBox(0, 0, 0, 0), 30}).ok(),
@@ -402,14 +441,123 @@ bool verify_breakaway_detection_tuning(const YAML::Node& yaml) {
   const auto& accumulated = context.detector_runtime_tuning;
   ok &= expect(
       accumulated && accumulated->group_ratio_threshold == 0.8f && accumulated->nonstop_delay_count == 7 &&
-          !accumulated->min_considered_group_velocity,
+          !accumulated->min_considered_group_velocity && !accumulated->group_velocity_speed_ratio &&
+          !accumulated->scale_speed_constraints,
       "Accepted sparse updates accumulate; a refused one does not");
+  // The other three accumulate the same way, one update each.
+  for (const std::string fields :
+       {"    min-considered-group-velocity: 4.5\n",
+        "    group-velocity-speed-ratio: 0.6\n",
+        "    scale-speed-constraints: 2.5\n"}) {
+    const auto update = breakaway_tuning(fields);
+    ok &= expect(
+        update.ok() && DsPlayTrackerCtxApplyRuntimeTuning(&context, *update).ok(),
+        "Apply each remaining breakaway detection setting as its own sparse update");
+  }
+  ok &= expect(
+      accumulated && accumulated->min_considered_group_velocity == 4.5f && accumulated->group_ratio_threshold == 0.8f &&
+          accumulated->group_velocity_speed_ratio == 0.6f && accumulated->scale_speed_constraints == 2.5f &&
+          accumulated->nonstop_delay_count == 7,
+      "Each of the five breakaway detection settings accumulates in its own field");
   auto late = DsPlayTrackerCreateCpuTracker(arena, yaml);
   ok &= expect(
       late.ok() && accumulated && DsPlayTrackerApplyCpuRuntimeTuning(&*late, *accumulated).ok() &&
+          late->play_tracker->breakaway_detection().min_considered_group_velocity == 4.5f &&
           late->play_tracker->breakaway_detection().group_ratio_threshold == 0.8f &&
+          late->play_tracker->breakaway_detection().group_velocity_speed_ratio == 0.6f &&
+          late->play_tracker->breakaway_detection().scale_speed_constraints == 2.5f &&
           late->play_tracker->breakaway_detection().nonstop_delay_count == 7,
-      "A source created later must receive the accumulated breakaway detection");
+      "A source created later must receive all five accumulated breakaway detection settings");
+  return ok;
+}
+
+// Three of the five settings have units: the skater speed, the gain, which is per frame, and the
+// nonstop frames. This rink is twice the reference rink's width and three times its height, and the
+// frame rate four times its rate, so each conversion gives a value the others do not.
+bool verify_breakaway_detection_units(const YAML::Node& original) {
+  namespace engine = hm::play_tracker;
+  auto yaml = YAML::Clone(original);
+  yaml["motion-reference-width"] = 6800.;
+  yaml["motion-reference-height"] = 2337.5;
+  yaml["motion-reference-fps"] = 30.;
+  const hm::BBox rink(300, 250, 13900, 7262.5);
+  const hm::BBox crop(0, 0, 15000, 8000);
+  const gst_hm_playtracker::CameraGeometry geometry{rink, 120};
+  auto created = DsPlayTrackerCreateCpuTracker(crop, yaml, geometry);
+  if (!expect(created.ok(), "Create a scaled tracker for breakaway detection units"))
+    return false;
+  auto& tracker = *created;
+  const engine::PlayDetectorConfig startup = tracker.play_tracker_config.play_detector;
+  const auto& applied = tracker.play_tracker_config.play_detector;
+  bool ok = true;
+  ok &= expect(
+      near(startup.min_considered_group_velocity, 1.5f) && near(startup.group_velocity_speed_ratio, 0.075f) &&
+          startup.nonstop_delay_count == 8 && startup.group_ratio_threshold == 0.5f &&
+          startup.scale_speed_constraints == 3.0f &&
+          same_detection(startup, tracker.play_tracker->breakaway_detection()),
+      "Startup converts the skater speed, the gain and the nonstop frames, and not the share or the limit scale");
+  const auto apply = [&](const std::string& fields) {
+    const auto tuning = breakaway_tuning(fields);
+    return tuning.ok() && DsPlayTrackerApplyCpuRuntimeTuning(&tracker, *tuning).ok() &&
+        same_detection(applied, tracker.play_tracker->breakaway_detection());
+  };
+  ok &= expect(
+      apply(
+          "    min-considered-group-velocity: 3.0\n    group-ratio-threshold: 0.5\n"
+          "    group-velocity-speed-ratio: 0.3\n    scale-speed-constraints: 3.0\n    nonstop-delay-count: 2\n") &&
+          same_detection(applied, startup),
+      "The configured breakaway detection, sent live, must leave the tracker as it started");
+  ok &= expect(
+      apply(
+          "    min-considered-group-velocity: 8.0\n    group-ratio-threshold: 0.6\n"
+          "    group-velocity-speed-ratio: 0.1\n    scale-speed-constraints: 4.5\n    nonstop-delay-count: 7\n") &&
+          near(applied.min_considered_group_velocity, 4.0f) && applied.group_ratio_threshold == 0.6f &&
+          near(applied.group_velocity_speed_ratio, 0.025f) && applied.scale_speed_constraints == 4.5f &&
+          applied.nonstop_delay_count == 28,
+      "Live breakaway detection is in the units of the configuration");
+  ok &= expect(
+      apply("    group-ratio-threshold: 0.7\n") && near(applied.min_considered_group_velocity, 4.0f) &&
+          near(applied.group_velocity_speed_ratio, 0.025f) && applied.nonstop_delay_count == 28 &&
+          applied.group_ratio_threshold == 0.7f,
+      "A setting an update keeps must not be converted again");
+  ok &= expect(
+      apply("    nonstop-delay-count: 0\n") && applied.nonstop_delay_count == 0, "Zero nonstop frames stay zero");
+
+  // A seek or a replay restores the configuration from a checkpoint, and edits after it must be
+  // converted as before it.
+  tracker.play_tracker_config =
+      engine::deserialize_snapshot(engine::serialize_snapshot(tracker.play_tracker->snapshot())).config;
+  ok &= expect(
+      apply(
+          "    min-considered-group-velocity: 5.0\n    group-velocity-speed-ratio: 0.2\n    nonstop-delay-count: 3\n") &&
+          near(applied.min_considered_group_velocity, 2.5f) && near(applied.group_velocity_speed_ratio, 0.05f) &&
+          applied.nonstop_delay_count == 12,
+      "Breakaway detection edited after a checkpoint is converted as before it");
+
+  // Accumulated updates stay in the units they arrived in, and a source created later converts
+  // them once.
+  DsPlayTrackerCtx context;
+  context.arena_box = crop;
+  auto first = DsPlayTrackerCreateCpuTracker(crop, yaml, geometry);
+  if (!expect(first.ok(), "Create a scaled source tracker"))
+    return false;
+  context.play_trackers[0] = std::move(*first);
+  const auto update = breakaway_tuning("    min-considered-group-velocity: 8.0\n    nonstop-delay-count: 7\n");
+  ok &= expect(
+      update.ok() && DsPlayTrackerCtxApplyRuntimeTuning(&context, *update).ok() && context.detector_runtime_tuning &&
+          context.detector_runtime_tuning->min_considered_group_velocity == 8.0f &&
+          context.detector_runtime_tuning->nonstop_delay_count == 7,
+      "Accumulated breakaway detection keeps the units it arrived in");
+  auto late = DsPlayTrackerCreateCpuTracker(crop, yaml, geometry);
+  ok &= expect(
+      late.ok() && context.detector_runtime_tuning &&
+          DsPlayTrackerApplyCpuRuntimeTuning(&*late, *context.detector_runtime_tuning).ok() &&
+          same_detection(
+              late->play_tracker->breakaway_detection(),
+              context.play_trackers[0].play_tracker->breakaway_detection()) &&
+          near(late->play_tracker->breakaway_detection().min_considered_group_velocity, 4.0f) &&
+          late->play_tracker->breakaway_detection().nonstop_delay_count == 28,
+      "A source created later converts the accumulated breakaway detection once");
   return ok;
 }
 
@@ -475,6 +623,7 @@ live-boxes:
   ok &= verify_player_exclusions(yaml);
   ok &= verify_motion_units(yaml);
   ok &= verify_breakaway_detection_tuning(yaml);
+  ok &= verify_breakaway_detection_units(yaml);
   ok &= expect(!config.no_wide_start && !config.ignore_largest_bbox, "Global baseline booleans should be honored");
   for (const char* key : {"no-wide-start", "no_wide_start"}) {
     for (const auto& [value, expected] : {std::pair{"true", true}, {"false", false}, {"1", true}, {"0", false}}) {

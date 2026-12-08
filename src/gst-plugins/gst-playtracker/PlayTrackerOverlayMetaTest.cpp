@@ -35,7 +35,7 @@ bool same(const NvOSD_ColorParams& written, const overlay::Color& color) {
 
 const BBox kArena(0, 0, 8000, 3000);
 
-PlayTrackerConfig make_config() {
+PlayTrackerConfig make_config(const BBox& arena = kArena) {
   PlayTrackerConfig config;
   config.no_wide_start = true;
   config.ignore_largest_bbox = false;
@@ -44,11 +44,11 @@ PlayTrackerConfig make_config() {
   config.play_detector.min_considered_group_velocity = 3.0F;
   AllLivingBoxConfig fast;
   fast.name = "fast";
-  fast.arena_box = kArena;
+  fast.arena_box = arena;
   fast.min_width = 200;
   fast.min_height = 100;
-  fast.max_width = 8000;
-  fast.max_height = 3000;
+  fast.max_width = arena.width();
+  fast.max_height = arena.height();
   fast.max_speed_x = 60;
   fast.max_speed_y = 20;
   fast.max_accel_x = 6;
@@ -235,7 +235,7 @@ void marks_off_the_picture_are_clipped_or_dropped() {
     std::vector<size_t> ids{1, 2, 3};
     std::vector<BBox> boxes{BBox(0, 1400, 40, 1520), BBox(630, 1400, 670, 1520), BBox(1260, 1400, 1300, 1520)};
     results = tracker.play_tracker->forward(ids, boxes);
-    tracker.overlay_history.Update(*tracker.play_tracker, config.living_boxes.size());
+    tracker.overlay_history.Update(*tracker.play_tracker, config);
   }
   NvDsBatchMeta* batch = nvds_create_batch_meta(1);
   NvDsFrameMeta* frame_meta = batch ? nvds_acquire_frame_meta_from_pool(batch) : nullptr;
@@ -288,12 +288,85 @@ void marks_off_the_picture_are_clipped_or_dropped() {
   nvds_destroy_batch_meta(batch);
 }
 
+// The tracker works in source-frame coordinates and the drawing is on the pipeline image. Here that
+// image is half the source frame's size, and the arena is smaller than the picture, so it is outlined.
+void a_smaller_pipeline_image_and_an_inner_arena() {
+  const BBox arena(400, 200, 7600, 2800);
+  const PlayTrackerConfig config = make_config(arena);
+  DsPlayTrackerCtx context;
+  context.arena_box = arena;
+  auto& tracker = context.play_trackers[0];
+  tracker.base_play_tracker_config = config;
+  tracker.play_tracker_config = config;
+  tracker.play_tracker = std::make_unique<PlayTracker>(arena, config);
+  PlayTrackerResults results;
+  for (size_t step = 0; step < 40; ++step) {
+    std::vector<size_t> ids;
+    std::vector<BBox> boxes;
+    for (size_t i = 0; i < 6; ++i) {
+      const float left = 3000.0F + 200.0F * i + (i < 4 ? 5.0F * step : 0.0F);
+      ids.push_back(i + 1);
+      boxes.emplace_back(left, 1400, left + 40, 1520);
+    }
+    results = DsPlayTrackerStepCpu(&tracker, ids, boxes);
+  }
+  NvDsBatchMeta* batch = nvds_create_batch_meta(1);
+  NvDsFrameMeta* frame_meta = batch ? nvds_acquire_frame_meta_from_pool(batch) : nullptr;
+  expect(batch && frame_meta, "DeepStream metadata is available");
+  frame_meta->source_id = 0;
+  frame_meta->source_frame_width = 8000;
+  frame_meta->source_frame_height = 3000;
+  nvds_add_frame_meta_to_batch(batch, frame_meta);
+  NvBufSurfaceParams surface{};
+  surface.width = 4000;
+  surface.height = 1500;
+  GstDsPlayTrackerFrame frame;
+  frame.frame_meta = frame_meta;
+  frame.input_surf_params = &surface;
+  frame.play_tracker_results = results;
+  expect(DsPlayTrackerDrawCpuToDisplayMeta(tracker, arena, frame).ok(), "the drawing is written");
+
+  overlay::View view;
+  view.arena = arena;
+  view.draw_arena = true;
+  view.scale_x = 0.5F;
+  view.scale_y = 0.5F;
+  const overlay::Drawing drawing =
+      overlay::Build(*tracker.play_tracker, tracker.play_tracker_config, results, tracker.overlay_history, view);
+  const Written written = read(frame_meta);
+  expect(!written.rects.empty() && written.rects.size() == drawing.rects.size(), "every rectangle is written");
+  // The arena comes first, at half the tracker's coordinates.
+  expect(
+      near(written.rects[0].left, 200) && near(written.rects[0].top, 100) && near(written.rects[0].width, 3600) &&
+          near(written.rects[0].height, 1300),
+      "an arena smaller than the picture is outlined, on the pipeline image's scale");
+  for (size_t i = 0; i < drawing.rects.size(); ++i)
+    expect(
+        near(written.rects[i].left, drawing.rects[i].box.left) &&
+            near(written.rects[i].top, drawing.rects[i].box.top) &&
+            near(written.rects[i].width, drawing.rects[i].box.width()),
+        "rectangle " + std::to_string(i) + " is on the pipeline image's scale");
+  expect(written.lines.size() == drawing.lines.size(), "every line is written");
+  for (size_t i = 0; i < drawing.lines.size(); ++i)
+    expect(
+        written.lines[i].x1 == static_cast<unsigned>(drawing.lines[i].from.x) &&
+            written.lines[i].y2 == static_cast<unsigned>(drawing.lines[i].to.y),
+        "line " + std::to_string(i) + " is on the pipeline image's scale");
+  const BBox camera = tracker.play_tracker->get_live_box(1)->bounding_box();
+  bool program_frame = false;
+  for (const auto& rect : written.rects)
+    program_frame |= near(rect.left, camera.left / 2, 0.05) && near(rect.width, camera.width() / 2, 0.05);
+  expect(program_frame, "the Program frame is drawn at half its tracker coordinates");
+  nvds_destroy_batch_meta(batch);
+}
+
 } // namespace
 
 int main() {
   try {
     writes_the_drawing_in_order();
     marks_off_the_picture_are_clipped_or_dropped();
+    a_smaller_pipeline_image_and_an_inner_arena();
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << '\n';
     return 1;

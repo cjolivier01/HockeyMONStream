@@ -96,6 +96,15 @@ absl::Status apply_runtime_tuning_to_tracker(
       tuning.max_accel_x = scale.AccelX(*tuning.max_accel_x);
     if (tuning.max_accel_y)
       tuning.max_accel_y = scale.AccelY(*tuning.max_accel_y);
+    // The three breakaway detection settings ScaleCameraMotion converts at
+    // startup, converted the same way. The share of the group and the
+    // speed-limit scale have no units.
+    if (tuning.min_considered_group_velocity)
+      tuning.min_considered_group_velocity = scale.SpeedX(*tuning.min_considered_group_velocity);
+    if (tuning.group_velocity_speed_ratio)
+      tuning.group_velocity_speed_ratio = static_cast<float>(*tuning.group_velocity_speed_ratio / scale.frames);
+    if (tuning.nonstop_delay_count)
+      tuning.nonstop_delay_count = scale.Duration(*tuning.nonstop_delay_count);
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(error.what());
   }
@@ -673,6 +682,14 @@ absl::Status DsPlayTrackerRestoreCameraSeekState(
     tracker->play_tracker_config = seed->config;
     for (size_t i = 0; i < seed->living_boxes.size(); ++i)
       tracker->play_tracker_config.living_boxes[i] = seed->living_boxes[i].config;
+    // The engine keeps a live overshoot delay and ratio beside its
+    // configuration. A later update that sets one of the two takes the other
+    // from this record.
+    auto& detector = tracker->play_tracker_config.play_detector;
+    if (seed->detector.overshoot_stop_delay_override)
+      detector.overshoot_stop_delay_count = *seed->detector.overshoot_stop_delay_override;
+    if (seed->detector.overshoot_scale_override)
+      detector.overshoot_scale_speed_ratio = *seed->detector.overshoot_scale_override;
   }
   tracker->play_tracker = std::move(restored);
   tracker->overlay_history.Reset();
@@ -720,7 +737,7 @@ hm::play_tracker::PlayTrackerResults DsPlayTrackerStepCpu(
   if (!boxes.empty())
     tracker->has_received_tracks = true;
   auto results = tracker->play_tracker->forward(ids, boxes);
-  tracker->overlay_history.Update(*tracker->play_tracker, tracker->play_tracker_config.living_boxes.size());
+  tracker->overlay_history.Update(*tracker->play_tracker, tracker->play_tracker_config);
   return results;
 }
 
