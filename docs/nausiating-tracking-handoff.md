@@ -20,7 +20,7 @@ The literature review suggested a causal dead zone with hysteresis, easing, and 
 
 ## Scaling now implemented
 
-The shared reference is in `configs/baseline.yaml` at `rink.camera.motion_reference`: 6800 × 2337.5 at 30 FPS. This approximates the historical 8000 × 2750 panorama minus 15% per axis. It is configurable in YAML and has no UI control; HockeyMON's baseline copy is synchronized.
+The shared reference is in `configs/baseline.yaml` at `rink.camera.motion_reference`: 6800 × 2337.5 at 29.97 FPS. This approximates the historical 8000 × 2750 panorama minus 15% per axis. It is configurable in YAML and has no UI control; HockeyMON's baseline copy is synchronized.
 
 Native NVIDIA and AMD Program tracking use the unpadded mask bounds and delivered source FPS. Distances scale by each rink axis; speeds by axis and FPS; accelerations by axis and FPS squared; frame durations and history scale by FPS; repeated damping is converted per second. The crop area remains separate from motion geometry. Startup tuning, runtime edits, reset, and seek-checkpoint units are handled consistently. Schema-1 checkpoints keep their prior identity behavior; schema 2 stores the derived units.
 
