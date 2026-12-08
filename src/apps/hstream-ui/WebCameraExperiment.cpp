@@ -566,6 +566,7 @@ QJsonObject RunCameraExperiment(
          {"mask_available", bool(mask)},
          {"source_confirmed", confirmed},
          {"media_available", !media.path.empty()},
+         {"video_origin_pts_ns", QString::number(media.video_origin_pts_ns)},
          {"rink_available", bool(rink_map)},
          {"rink_reason", QString::fromStdString(rink_reason)}},
         views,

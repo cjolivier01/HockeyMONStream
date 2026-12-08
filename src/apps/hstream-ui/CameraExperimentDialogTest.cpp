@@ -2,6 +2,7 @@
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
 #include "src/apps/hstream-ui/CameraExperimentCaptureTest.h"
 #include "src/apps/hstream-ui/CameraExperimentPreviewWorker.h"
+#include "src/apps/hstream-ui/CameraExperimentTime.h"
 
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
@@ -309,6 +310,20 @@ bool legacy_source_controls() {
 }
 
 bool smoke() {
+  for (const auto& [nanoseconds, expected] : std::vector<std::pair<std::uint64_t, QString>>{
+           {0, "00:00.00"},
+           {1175230000000ULL, "19:35.23"},
+           {1175234999999ULL, "19:35.23"},
+           {1175235000000ULL, "19:35.24"},
+           {59995000000ULL, "01:00.00"},
+           {3723450000000ULL, "01:02:03.45"}}) {
+    const QString actual = hm::ui::format_camera_experiment_video_time(nanoseconds);
+    if (actual != expected) {
+      std::cerr << "Camera video time formatting failed: " << actual.toStdString() << " != " << expected.toStdString()
+                << '\n';
+      return false;
+    }
+  }
   CameraExperimentDialog first({}, nullptr, {}, 420000);
   CameraExperimentDialog second;
   auto* playback_start = widget<QDoubleSpinBox>(first, "experimentPlaybackStart");
@@ -1429,7 +1444,7 @@ bool e2e(const QStringList& raw_args) {
       // native preview frame label as well as completed screenshot readiness.
       const QString expected = QString("frame %1 / %2").arg(frame + 1).arg(timeline->maximum() + 1);
       return screenshot->isEnabled() && timeline->value() == frame &&
-          widget<QLabel>(dialog, "experimentFrameStatus")->text().split("  ·  ").value(2) == expected;
+          widget<QLabel>(dialog, "experimentFrameStatus")->text().split("  ·  ").value(3) == expected;
     };
     return wait_until([&]() { return presented_frame() || status->styleSheet().contains("#b42318"); }, 60000) &&
         presented_frame();
@@ -1563,7 +1578,7 @@ bool e2e(const QStringList& raw_args) {
   // end-to-start transition and several fresh wrapped frames. A Play bug that
   // restarts at zero must not satisfy the automatic-repeat check.
   const auto acknowledged_frame = [&] {
-    const QString label = widget<QLabel>(dialog, "experimentFrameStatus")->text().split("  ·  ").value(2);
+    const QString label = widget<QLabel>(dialog, "experimentFrameStatus")->text().split("  ·  ").value(3);
     const QStringList parts = label.mid(6).split(" / ");
     bool frame_ok = false, count_ok = false;
     const int frame = parts.value(0).toInt(&frame_ok) - 1;

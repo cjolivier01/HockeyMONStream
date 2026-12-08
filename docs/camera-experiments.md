@@ -76,6 +76,12 @@ outside that crop.
    offsets and stitching revision. **Screenshot**
    captures the displayed frame and experiment controls.
 
+The frame status begins with the selected video's time as `MM:SS.xx`, extending
+to `HH:MM:SS.xx` after an hour. It uses the same media/time binding as preview;
+the following sample time remains elapsed telemetry time within the selected
+range. The native browser catalog carries `video_origin_pts_ns` so the browser
+label uses that identical binding.
+
 Saving runs on a background worker. **Cancel saving** requests cancellation and
 retains the prepared trial; closing the dialog cancels and waits for the worker
 to retire. Cancellation observed at the serializer's prepublication checks

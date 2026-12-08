@@ -12,6 +12,7 @@
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
 #include "src/apps/hstream-ui/CameraExperimentPreviewWorker.h"
 #include "src/apps/hstream-ui/CameraExperimentSource.h"
+#include "src/apps/hstream-ui/CameraExperimentTime.h"
 #include "src/apps/hstream-ui/CameraPlotSeries.h"
 
 #include <QtCore/QDebug>
@@ -1107,6 +1108,8 @@ struct CameraExperimentDialog::Impl {
     capture->setEnabled(false);
     timeline->setRange(0, selected->empty() ? 0 : static_cast<int>(selected->size() - 1));
     timeline->setValue(static_cast<int>(current));
+    if (!selected->empty())
+      binding = media_binding();
     save->setEnabled(index >= 2 && uncropped->isChecked() && !source_dirty && !work.valid());
     update_frame();
     if (!source_dirty && (preview_open || replay_now)) {
@@ -1118,7 +1121,20 @@ struct CameraExperimentDialog::Impl {
     if (!selected || selected->empty() || current >= selected->size())
       return;
     const auto& frame = selected->at(current);
-    QString text = QString("Sample %1  ·  %2 s  ·  frame %3 / %4")
+    std::optional<std::uint64_t> video_pts;
+    if (binding.video_origin_pts_ns != std::numeric_limits<std::uint64_t>::max()) {
+      if (frame.pts_ns >= binding.telemetry_origin_pts_ns) {
+        const std::uint64_t delta = frame.pts_ns - binding.telemetry_origin_pts_ns;
+        if (delta <= std::numeric_limits<std::uint64_t>::max() - binding.video_origin_pts_ns)
+          video_pts = binding.video_origin_pts_ns + delta;
+      } else {
+        const std::uint64_t delta = binding.telemetry_origin_pts_ns - frame.pts_ns;
+        if (delta <= binding.video_origin_pts_ns)
+          video_pts = binding.video_origin_pts_ns - delta;
+      }
+    }
+    QString text = QString("%1  ·  Sample %2  ·  %3 s  ·  frame %4 / %5")
+                       .arg(video_pts ? hm::ui::format_camera_experiment_video_time(*video_pts) : QString("--:--.--"))
                        .arg(frame.sample_id)
                        .arg((frame.pts_ns - selected->front().pts_ns) / 1e9, 0, 'f', 3)
                        .arg(current + 1)
@@ -1707,7 +1723,13 @@ CameraExperimentDialog::CameraExperimentDialog(
   connect(s.run_id, &QComboBox::currentIndexChanged, this, [this]() { impl_->invalidate_source(); });
   for (QDoubleSpinBox* source : {s.in, s.duration, s.playback_start})
     connect(source, &QDoubleSpinBox::valueChanged, this, [this]() { impl_->invalidate_source(); });
-  connect(s.video_origin, &QDoubleSpinBox::valueChanged, this, [this]() { impl_->close_preview(); });
+  connect(s.video_origin, &QDoubleSpinBox::valueChanged, this, [this]() {
+    impl_->close_preview();
+    if (impl_->selected && !impl_->selected->empty()) {
+      impl_->binding = impl_->media_binding();
+      impl_->update_frame();
+    }
+  });
   connect(s.uncropped, &QCheckBox::toggled, this, [this](bool checked) {
     if (!checked)
       impl_->close_preview();
