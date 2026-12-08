@@ -697,7 +697,9 @@ void MotionHistory::Update(const pt::PlayTracker& tracker, const pt::PlayTracker
             // promised slowing the acceleration limit let through. The brake that
             // follows a catch-up window begins after the move, on the step the
             // window ends. The engine's speed is then still the speed the brake
-            // entered with, and the whole ramp is ahead of the box.
+            // entered with, and the whole ramp is ahead of the box. A box that
+            // met the arena's edge on that step has had its speed cut since,
+            // and is followed from where it was like the others.
             brake.origin = history.center;
             if (window_ended && std::abs(speed - brake.speed) <= 1e-4F * std::abs(brake.speed))
               (axis == 0 ? brake.origin.x : brake.origin.y) = axis == 0 ? center.x : center.y;
