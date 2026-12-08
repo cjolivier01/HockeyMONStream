@@ -756,12 +756,27 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         reached_out = true;
         break;
       }
-      require(!rows.IsNull(8), "Missing exact native replay inputs");
+      const bool native_replay = !rows.IsNull(8);
+      require(native_replay || !options.recompute, "Missing exact native replay inputs");
       sample.width = rows.Int(6);
       sample.height = rows.Int(7);
       require(
           sample.width && sample.height && sample.width <= 32768 && sample.height <= 32768, "Invalid recording canvas");
-      sample.arena = hm::BBox(rows.Real(8), rows.Real(9), rows.Real(10), rows.Real(11));
+      if (native_replay) {
+        sample.arena = hm::BBox(rows.Real(8), rows.Real(9), rows.Real(10), rows.Real(11));
+        sample.stepped = rows.Int(12);
+        sample.has_received_tracks = rows.Int(13);
+        sample.original.edge_rotation_left = rows.Real(14);
+        sample.original.edge_rotation_right = rows.Real(15);
+      } else {
+        // Ordinary HockeyMON archives camera/track observations without native
+        // checkpoints. Recorded-only replay uses those rows directly.
+        sample.arena = hm::BBox(0, 0, sample.width, sample.height);
+        sample.stepped = false;
+        sample.has_received_tracks = false;
+        sample.original.edge_rotation_left = 0;
+        sample.original.edge_rotation_right = 0;
+      }
       validate_box(sample.arena);
       require(
           sample.arena.left >= 0 && sample.arena.top >= 0 && sample.arena.right <= sample.width &&
@@ -769,23 +784,26 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
           "Historical arena lies outside canvas");
       if (previous_sample)
         require(same_box(sample.arena, previous_sample->arena), "Selected range crosses an arena boundary");
-      sample.stepped = rows.Int(12);
-      sample.has_received_tracks = rows.Int(13);
-      sample.original.edge_rotation_left = rows.Real(14);
-      sample.original.edge_rotation_right = rows.Real(15);
       require(
           std::isfinite(sample.original.edge_rotation_left) && std::isfinite(sample.original.edge_rotation_right),
           "Invalid camera rotation");
       camera(sample.original.sample_id, sample.original);
       Statement tracks(
           db.get(),
-          "SELECT tracking_id,left,top,right,bottom FROM replay_tracks WHERE run_id=? AND sample_id=? ORDER BY ordinal");
+          native_replay
+              ? "SELECT tracking_id,left,top,right,bottom FROM replay_tracks WHERE run_id=? AND sample_id=? ORDER BY ordinal"
+              : "SELECT tracking_id,left,top,width,height FROM tracks WHERE run_id=? AND sample_id=? ORDER BY ordinal");
       tracks.Bind(1, run);
       tracks.Bind(2, sample.original.sample_id);
       while (tracks.Next()) {
         require(sample.ids.size() < 4096, "Excessive tracks in recording frame");
         sample.ids.push_back(u64(tracks.Text(0)));
-        hm::BBox box(tracks.Real(1), tracks.Real(2), tracks.Real(3), tracks.Real(4));
+        hm::BBox box = native_replay ? hm::BBox(tracks.Real(1), tracks.Real(2), tracks.Real(3), tracks.Real(4))
+                                     : hm::BBox(
+                                           tracks.Real(1),
+                                           tracks.Real(2),
+                                           tracks.Real(1) + tracks.Real(3),
+                                           tracks.Real(2) + tracks.Real(4));
         validate_box(box);
         sample.boxes.push_back(box);
       }

@@ -67,7 +67,9 @@ requiring current-code trajectory parity. It supports video, frame inspection,
 recorded player boxes, and the archived rink mask. Replay trials, Save trial,
 rink-aware trials, and the computed Play-tracking diagnostic overlay are
 unavailable in this mode. This keeps old recordings viewable after native policy
-or checkpoint implementation changes.
+or checkpoint implementation changes. When native replay rows are absent,
+recorded-only mode uses the archived camera and track rows directly, with a
+full-canvas arena and zero launch rotation.
 
 The defaults come from `camera_experiments.recording_version: latest` and
 `camera_experiments.trajectory_mode: current` in the shared baseline.
@@ -82,8 +84,8 @@ Native launch envelopes require the selected segment's Hugin, rotation and canva
 identity. Direct HockeyMON resolved launch maps do not carry that native identity;
 when it is absent, original-camera replay retains the selected or staged game's
 calibration fallback. Choose the matching stitched archive when replay must not
-depend on that calibration. Native launch entries keep raw paths when those files
-exist, with URI decoding only as an encoded-file fallback, and are re-encoded
+depend on that calibration. Native launch entries keep raw paths for empty-authority file URIs when those files
+exist, with URI decoding as an encoded-file or `localhost` fallback, and are re-encoded
 without allowing a semicolon to split the playlist. Direct HockeyMON replay uses
 the actual `source_video_paths`; two inputs map to Left/Right, while longer lists
 require an exact saved chapter partition. Offsets may be nested or top-level.

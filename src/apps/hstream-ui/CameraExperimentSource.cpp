@@ -237,7 +237,7 @@ std::vector<std::string> ExperimentLaunchCameraFiles(
         // Native launch events store file:// followed by the raw path. Prefer
         // that exact file, and decode only a genuinely encoded URI fallback.
         const std::string raw = uri.substr(7);
-        if (std::filesystem::is_regular_file(raw)) {
+        if (url.host().isEmpty() && std::filesystem::is_regular_file(raw)) {
           files.push_back(raw);
           continue;
         }

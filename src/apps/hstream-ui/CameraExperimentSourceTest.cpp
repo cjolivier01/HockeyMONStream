@@ -2,7 +2,9 @@
 #include "hstream/src/libs/recording/Database.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 
+#include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QTemporaryDir>
 #include <iostream>
 #include <stdexcept>
@@ -189,6 +191,19 @@ int main() {
     const QString localhost = touch("localhost.mp4");
     if (launch_uri("file://localhost" + localhost) != std::vector<std::string>{localhost.toStdString()})
       throw std::runtime_error("A localhost launch URI was not resolved");
+    const QString previous_directory = QDir::currentPath();
+    if (!QDir::setCurrent(uri_directory.path()))
+      throw std::runtime_error("Could not enter URI fixture directory");
+    QFile authority_path("localhost" + localhost);
+    if (!QDir().mkpath(QFileInfo(authority_path).path()))
+      throw std::runtime_error("Could not create authority-prefixed fixture directory");
+    if (!authority_path.open(QIODevice::WriteOnly))
+      throw std::runtime_error("Could not create authority-prefixed raw fixture");
+    authority_path.write("unrelated");
+    authority_path.close();
+    QDir::setCurrent(previous_directory);
+    if (launch_uri("file://localhost" + localhost) != std::vector<std::string>{localhost.toStdString()})
+      throw std::runtime_error("A localhost authority-prefixed raw path replaced the decoded file");
 
     auto generation = hm::stitching::stitched_output_generation_id("historical-hugin\n", 2.5, 4000, 2000);
     if (!generation.ok())
@@ -258,12 +273,16 @@ int main() {
         "('run-direct',1,0,0,NULL,NULL,0,NULL,0,0,1,0,0),"
         "('run-direct',2,0,1,NULL,NULL,1000000000,NULL,0,0,1,0,0)");
     direct_frames.Execute();
-    hm::recording::Statement direct_replay_frames(
+    hm::recording::Statement direct_cameras(
         db.get(),
-        "INSERT INTO replay_frames(run_id,sample_id,arena_left,arena_top,arena_right,arena_bottom,stepped,"
-        "has_received_tracks,edge_rotation_left,edge_rotation_right) VALUES "
-        "('run-direct',1,0,0,640,360,1,1,0,0),('run-direct',2,0,0,640,360,1,1,0,0)");
-    direct_replay_frames.Execute();
+        "INSERT INTO cameras(run_id,sample_id,role,left,top,width,height) VALUES "
+        "('run-direct',1,'fast',5,10,50,25),('run-direct',1,'program',10,20,100,50)");
+    direct_cameras.Execute();
+    hm::recording::Statement direct_tracks(
+        db.get(),
+        "INSERT INTO tracks(run_id,sample_id,ordinal,tracking_id,left,top,width,height,score,class_id,attributes_json) "
+        "VALUES('run-direct',1,0,'17',1,2,30,40,0.9,0,'{}')");
+    direct_tracks.Execute();
     hm::playtracker_replay::PrepareOptions recording;
     recording.manifest_path = path.toStdString();
     recording.run_id = "run-one";
@@ -307,11 +326,17 @@ int main() {
     if (ExperimentStitchingGenerationRequired(direct_format, true, true, ""))
       throw std::runtime_error("Direct HockeyMON replay lost its selected-game calibration fallback");
     recording.recompute = false;
+    recording.prepare_overlays = true;
     recording.start_seconds = 0;
     recording.duration_seconds = 0.5;
     const auto direct_session = hm::playtracker_replay::ReplaySession::Prepare(recording);
     if (!direct_session.ok())
       throw std::runtime_error(direct_session.status().ToString());
+    const auto& direct_frame = (*direct_session)->original().front();
+    if ((*direct_session)->original().size() != 1 || !direct_frame.follower || direct_frame.follower->left != 10 ||
+        direct_frame.follower->top != 20 || direct_frame.follower->right != 110 || direct_frame.follower->bottom != 70 ||
+        !direct_frame.overlays || direct_frame.overlays->player_rects.size() != 1)
+      throw std::runtime_error("Recorded-only replay did not use archived camera and track rows");
     if (!(*direct_session)->output_generation().empty() ||
         ExperimentStitchingGenerationRequired(
             direct_format,
