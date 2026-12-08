@@ -207,10 +207,9 @@ YAML::Node ExperimentLaunchConfiguration(const std::string& contents, bool* nati
     const YAML::Node resolved = document["resolved"];
     if (schema != "hstream-run-configuration-v1" || !resolved || !resolved.IsMap())
       throw std::invalid_argument("The selected recording has an unsupported launch configuration");
-    const YAML::Node amd_launch = document["launch"];
     const YAML::Node layers = document["input-layers"];
     const YAML::Node defaults = layers ? layers["defaults"] : YAML::Node();
-    if ((amd_launch && amd_launch.IsMap()) || (defaults && defaults.IsMap()))
+    if (defaults && defaults.IsMap())
       throw std::invalid_argument("AMD launch recordings are not supported by Camera Experiments replay");
     return resolved;
   }
@@ -228,12 +227,15 @@ std::vector<std::string> ExperimentLaunchCameraFiles(
   if (camera >= 2)
     throw std::invalid_argument("Camera index must be left or right");
   if (!staged_media) {
-    YAML::Node launch;
-    if (const auto pipeline = resolved["pipeline"]; pipeline && pipeline.IsMap()) {
+    const YAML::Node launch = [&]() -> YAML::Node {
+      const auto pipeline = resolved["pipeline"];
+      if (!pipeline || !pipeline.IsMap())
+        return {};
       const auto source = pipeline[camera == 0 ? "source0" : "source1"];
-      if (source && source.IsMap())
-        launch = source["uri-list"];
-    }
+      if (!source || !source.IsMap())
+        return {};
+      return source["uri-list"];
+    }();
     if (launch && launch.IsSequence() && launch.size() != 0) {
       std::vector<std::string> files;
       for (const auto& entry : launch) {
@@ -370,24 +372,30 @@ double ExperimentCameraOffsetNs(const YAML::Node& config, unsigned camera, doubl
   if (camera >= 2)
     throw std::invalid_argument("Camera index must be left or right");
   const char* side = camera == 0 ? "left" : "right";
-  YAML::Node offset;
-  if (const auto game = config["game"]; game && game.IsMap()) {
-    if (const auto stitching = game["stitching"]; stitching && stitching.IsMap()) {
-      if (const auto offsets = stitching["frame_offsets"]; offsets && offsets.IsMap())
-        offset = offsets[side];
-    }
-  }
-  if (!offset || offset.IsNull()) {
-    if (const auto stitching = config["stitching"]; stitching && stitching.IsMap()) {
-      if (const auto offsets = stitching["frame_offsets"]; offsets && offsets.IsMap())
-        offset = offsets[side];
-    }
-  }
-  YAML::Node archived_offset;
-  if (const auto pipeline = config["pipeline"]; pipeline && pipeline.IsMap()) {
-    if (const auto stitcher = pipeline["hmstitcher"]; stitcher && stitcher.IsMap())
-      archived_offset = stitcher[camera == 0 ? "left-frame-offset-ns" : "right-frame-offset-ns"];
-  }
+  const auto saved_offset = [&](const YAML::Node& root) -> YAML::Node {
+    if (!root || !root.IsMap())
+      return {};
+    const auto stitching = root["stitching"];
+    if (!stitching || !stitching.IsMap())
+      return {};
+    const auto offsets = stitching["frame_offsets"];
+    if (!offsets || !offsets.IsMap())
+      return {};
+    return offsets[side];
+  };
+  const YAML::Node game = config["game"];
+  const YAML::Node nested_offset = game && game.IsMap() ? saved_offset(game) : YAML::Node();
+  const YAML::Node top_level_offset = saved_offset(config);
+  const YAML::Node& offset = nested_offset && !nested_offset.IsNull() ? nested_offset : top_level_offset;
+  const YAML::Node archived_offset = [&]() -> YAML::Node {
+    const auto pipeline = config["pipeline"];
+    if (!pipeline || !pipeline.IsMap())
+      return {};
+    const auto stitcher = pipeline["hmstitcher"];
+    if (!stitcher || !stitcher.IsMap())
+      return {};
+    return stitcher[camera == 0 ? "left-frame-offset-ns" : "right-frame-offset-ns"];
+  }();
   double ns = 0;
   if (!std::isfinite(fps) || fps <= 0)
     throw std::invalid_argument("Camera frame rate or synchronization offset is invalid");
@@ -423,12 +431,12 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
       return absl::InvalidArgumentError("Select the game directory containing the recorded camera configuration");
     media.config_contents = file.readAll().toStdString();
     YAML::Node config = YAML::Load(media.config_contents);
-    const YAML::Node staged_config = config;
-    YAML::Node archived;
+    const YAML::Node staged_config = YAML::Clone(config);
+    std::optional<YAML::Node> archived;
     bool native_launch = false;
     if (const auto contents = CameraExperimentRecordingRunConfiguration(recording)) {
-      archived = ExperimentLaunchConfiguration(*contents, &native_launch);
-      config = archived;
+      archived.emplace(ExperimentLaunchConfiguration(*contents, &native_launch));
+      config = *archived;
       media.config_contents = *contents;
     }
     // Web workers rebase admitted source-run media into the job root. Keep

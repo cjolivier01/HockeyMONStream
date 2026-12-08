@@ -70,8 +70,9 @@ rink-aware trials, and the computed Play-tracking diagnostic overlay are
 unavailable in this mode. This keeps old recordings viewable after native policy
 or checkpoint implementation changes. When native replay rows are absent,
 recorded-only mode uses the archived camera and track rows directly, with a
-full-canvas arena and the launch configuration's fixed-edge rotation. Missing
-rotation provenance fails preparation for those frames.
+full-canvas arena and the launch configuration's fixed-edge rotation. Archived
+property and camera-policy events update those angles at their sample boundaries.
+Missing rotation provenance fails preparation for those frames.
 
 The defaults come from `camera_experiments.recording_version: latest` and
 `camera_experiments.trajectory_mode: current` in the shared baseline.
@@ -117,8 +118,9 @@ Staged playlist aliases do not replace archived synchronization offsets.
    checkbox after checking identity and alignment; matching dimensions alone
    cannot establish that sources contain the same footage.
 5. Click **Prepare historical start**, or click **Play preview** to perform the same
-   preparation and then start the recomputed baseline automatically. Preparation
-   queries the nearest preceding checkpoint and advances through the original
+   preparation and then start the recomputed baseline automatically. Play-before-
+   Prepare waits for the first actual native camera state and does not also arm a
+   current-config trial. Preparation queries the nearest preceding checkpoint and advances through the original
    inputs to the selected boundary. It verifies the recorded camera trajectory
    before making the session available. The **Visual timeline** redraws from the
    prepared trajectories before automatic playback opens.

@@ -126,6 +126,9 @@ int main() {
     if (ExperimentLaunchCameraFiles(YAML::Load("{}"), launch_config["game"], 0) !=
         std::vector<std::string>{"stale-left.mp4"})
       throw std::runtime_error("An older recording without launch URIs lost its saved playlist fallback");
+    if (ExperimentLaunchCameraFiles(YAML::Load("pipeline: {source0: {uri: other}}"), launch_config["game"], 0) !=
+        std::vector<std::string>{"stale-left.mp4"})
+      throw std::runtime_error("A source without launch URIs lost its saved playlist fallback");
     const YAML::Node staged_game =
         YAML::Load("videos: {left: [inputs/admitted-left.mp4]}\nstitching: {frame_offsets: {left: 99}}");
     if (ExperimentLaunchCameraFiles(launch_config, staged_game, 0, true) !=
@@ -141,6 +144,15 @@ int main() {
             50,
             true) != 123)
       throw std::runtime_error("The archived native nanosecond offset did not take precedence");
+    if (ExperimentCameraOffsetNs(
+            YAML::Load(
+                "game: {stitching: {frame_offsets: {left: 99}}}\n"
+                "stitching: {frame_offsets: {right: 4}}\n"
+                "pipeline: {hmstitcher: {properties: {high-bit-depth: auto}}}"),
+            1,
+            50,
+            true) != 80000000)
+      throw std::runtime_error("Missing nested/native offset keys did not reach the top-level frame offset");
     bool rejected_uri = false;
     try {
       ExperimentLaunchCameraFiles(
@@ -382,7 +394,8 @@ int main() {
         "  stitching: {mapping_backend: nona}\n"
         "  rink: {camera: {fixed_edge_rotation_angle: null}}\n"
         "  pipeline: {ds-playtracker: {fixed-edge-rotation-angle-left: 17, fixed-edge-rotation-angle-right: 29}}\n"
-        "input-layers: {baseline: {rink: {camera: {fixed_edge_rotation_angle: [8, 12]}}}}\n";
+        "input-layers: {baseline: {rink: {camera: {fixed_edge_rotation_angle: [8, 12]}}}}\n"
+        "launch: {stage-index: 0, gpu-override: 0, ui-preview: false, start-time-ns: 0}\n";
     hm::recording::Statement native_fallback_event(
         db.get(),
         "UPDATE config_events SET artifact_contents=? WHERE run_id='run-direct' AND kind='run-configuration'");
@@ -425,6 +438,31 @@ int main() {
     amd_event.Execute();
     if (hm::playtracker_replay::ReplaySession::Prepare(recording).ok())
       throw std::runtime_error("Recorded-only replay accepted an AMD launch envelope");
+    hm::recording::Statement direct_restore_event(
+        db.get(),
+        "UPDATE config_events SET artifact_contents=? WHERE run_id='run-direct' AND kind='run-configuration'");
+    direct_restore_event.Bind(1, direct_launch);
+    direct_restore_event.Execute();
+    db.Exec(
+        "INSERT INTO frames(run_id,sample_id,source_id,source_frame,decoded_source_id,decoded_sequence,pts_ns,ntp_ns,"
+        "seek_epoch,reset_epoch,geometry_id,detection_count,track_count) VALUES "
+        "('run-direct',3,0,2,NULL,NULL,2000000000,NULL,0,0,1,0,0),"
+        "('run-direct',4,0,3,NULL,NULL,3000000000,NULL,0,0,1,0,0)");
+    db.Exec(
+        "INSERT INTO config_events(run_id,event_id,sample_boundary,kind,key,value,artifact_name,artifact_contents) VALUES "
+        "('run-direct',100,2,'property','fixed-edge-rotation-angle-left','41','',''),"
+        "('run-direct',101,3,'camera-policy','snapshot',"
+        "'{\"camera\":{\"fixed_edge_rotation_angle\":[22,28]}}','','')");
+    recording.duration_seconds = 2.5;
+    const auto changed_angles_session = hm::playtracker_replay::ReplaySession::Prepare(recording);
+    if (!changed_angles_session.ok())
+      throw std::runtime_error(changed_angles_session.status().ToString());
+    const auto& changed_angles = (*changed_angles_session)->original();
+    if (changed_angles.size() != 3 || changed_angles[0].edge_rotation_left != 12.5F ||
+        changed_angles[0].edge_rotation_right != 35.0F || changed_angles[1].edge_rotation_left != 41.0F ||
+        changed_angles[1].edge_rotation_right != 35.0F || changed_angles[2].edge_rotation_left != 22.0F ||
+        changed_angles[2].edge_rotation_right != 28.0F)
+      throw std::runtime_error("Recorded-only replay did not apply archived angle events at their frame boundaries");
     if (!(*direct_session)->output_generation().empty() ||
         ExperimentStitchingGenerationRequired(direct_format, true, true, (*direct_session)->output_generation()))
       throw std::runtime_error("A direct HockeyMON geometry revision was treated as a native output generation");

@@ -502,6 +502,23 @@ std::vector<Event> events(const std::string& path, const std::atomic<bool>* canc
   return result;
 }
 
+std::pair<float, float> angle_values(const YAML::Node& value) {
+  require(value && !value.IsNull(), "Archived fixed-edge camera rotation is missing");
+  auto degrees = [](const YAML::Node& angle) {
+    require(angle.IsScalar(), "Archived fixed-edge camera rotation must be numeric or [left, right]");
+    const float result = angle.as<float>();
+    require(std::isfinite(result), "Archived fixed-edge camera rotation must be finite");
+    return result;
+  };
+  if (value.IsScalar()) {
+    const float angle = degrees(value);
+    return {angle, angle};
+  }
+  require(
+      value.IsSequence() && value.size() == 2, "Archived fixed-edge camera rotation must be numeric or [left, right]");
+  return {degrees(value[0]), degrees(value[1])};
+}
+
 std::pair<float, float> archived_edge_angles(
     hm::recording::Database& db,
     const std::string& run,
@@ -522,12 +539,9 @@ std::pair<float, float> archived_edge_angles(
     require(
         schema == "hstream-run-configuration-v1" && resolved && resolved.IsMap(),
         "The selected recording has an unsupported launch configuration");
-    const YAML::Node amd_launch = document["launch"];
     const YAML::Node layers = document["input-layers"];
     const YAML::Node defaults = layers ? layers["defaults"] : YAML::Node();
-    require(
-        (!amd_launch || !amd_launch.IsMap()) && (!defaults || !defaults.IsMap()),
-        "AMD launch recordings are not supported by Camera Experiments replay");
+    require(!defaults || !defaults.IsMap(), "AMD launch recordings are not supported by Camera Experiments replay");
     hm::config::ProgramConfiguration launch;
     launch.values = resolved;
     YAML::Node baseline = YAML::Clone(resolved);
@@ -547,20 +561,7 @@ std::pair<float, float> archived_edge_angles(
       document.IsMap() && document["game"] && document["game"].IsMap(),
       "The selected recording has an unsupported launch configuration");
   const YAML::Node value = document["rink"]["camera"]["fixed_edge_rotation_angle"];
-  require(value && !value.IsNull(), "Recorded-only replay requires archived fixed-edge camera rotation");
-  auto degrees = [](const YAML::Node& angle) {
-    require(angle.IsScalar(), "Archived fixed-edge camera rotation must be numeric or [left, right]");
-    const float result = angle.as<float>();
-    require(std::isfinite(result), "Archived fixed-edge camera rotation must be finite");
-    return result;
-  };
-  if (value.IsScalar()) {
-    const float angle = degrees(value);
-    return {angle, angle};
-  }
-  require(
-      value.IsSequence() && value.size() == 2, "Archived fixed-edge camera rotation must be numeric or [left, right]");
-  return {degrees(value[0]), degrees(value[1])};
+  return angle_values(value);
 }
 } // namespace
 
@@ -793,9 +794,47 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         "SELECT f.sample_id,f.pts_ns,f.source_id,f.seek_epoch,f.reset_epoch,f.geometry_id,g.width,g.height,r.arena_left,r.arena_top,r.arena_right,r.arena_bottom,r.stepped,r.has_received_tracks,r.edge_rotation_left,r.edge_rotation_right,c.state,c.base_state,c.schema_version FROM frames f JOIN geometries g USING(run_id,geometry_id) LEFT JOIN replay_frames r USING(run_id,sample_id) LEFT JOIN checkpoints c USING(run_id,sample_id) WHERE f.run_id=? AND f.sample_id>=? ORDER BY f.sample_id");
     rows.Bind(1, run);
     rows.Bind(2, warmup);
+    Statement angle_events(
+        db.get(),
+        "SELECT sample_boundary,kind,key,value FROM config_events WHERE run_id=? AND "
+        "(kind='camera-policy' OR (kind='property' AND key IN "
+        "('fixed-edge-rotation-angle','fixed-edge-rotation-angle-left','fixed-edge-rotation-angle-right'))) "
+        "ORDER BY event_id");
+    angle_events.Bind(1, run);
+    struct AngleEvent {
+      uint64_t boundary;
+      std::string kind, key, value;
+    };
+    std::optional<AngleEvent> pending_angle_event;
     std::optional<Tracker> reference, baseline;
     std::optional<Sample> previous_sample;
     std::optional<std::pair<float, float>> recorded_angles;
+    auto apply_recorded_angle_events = [&](uint64_t sample_id) {
+      for (;;) {
+        if (!pending_angle_event && angle_events.Next()) {
+          const auto boundary = angle_events.Int(0);
+          require(boundary >= 0, "Negative fixed-edge event boundary");
+          pending_angle_event =
+              AngleEvent{uint64_t(boundary), angle_events.Text(1), angle_events.Text(2), angle_events.Text(3)};
+        }
+        if (!pending_angle_event || pending_angle_event->boundary > sample_id)
+          return;
+        if (pending_angle_event->kind == "property") {
+          const float angle = finite_float(pending_angle_event->value);
+          if (pending_angle_event->key != "fixed-edge-rotation-angle-right")
+            recorded_angles->first = angle;
+          if (pending_angle_event->key != "fixed-edge-rotation-angle-left")
+            recorded_angles->second = angle;
+        } else {
+          const YAML::Node policy = YAML::Load(pending_angle_event->value);
+          const YAML::Node camera = policy["camera"];
+          const YAML::Node value = camera ? camera["fixed_edge_rotation_angle"] : YAML::Node();
+          if (value && !value.IsNull())
+            *recorded_angles = angle_values(value);
+        }
+        pending_angle_event.reset();
+      }
+    };
     size_t retained_tracks = 0;
     bool reached_out = false;
     while (rows.Next()) {
@@ -839,6 +878,7 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         sample.has_received_tracks = false;
         if (!recorded_angles)
           recorded_angles = archived_edge_angles(db, run, effective);
+        apply_recorded_angle_events(sample.original.sample_id);
         sample.original.edge_rotation_left = recorded_angles->first;
         sample.original.edge_rotation_right = recorded_angles->second;
       }
