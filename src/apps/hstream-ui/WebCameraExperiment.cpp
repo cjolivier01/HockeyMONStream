@@ -81,6 +81,8 @@ void command_fields(const QJsonObject& command, const QString& action) {
     add({"realtime"});
   else if (action == "overlays")
     add({"players", "play", "rink"});
+  else if (action == "play")
+    add({"expected_request"});
   else if (action == "trial")
     add(
         {"name",
@@ -92,10 +94,11 @@ void command_fields(const QJsonObject& command, const QString& action) {
          "frame_goals",
          "adaptive_zoom"});
   else
-    require(
-        action == "play" || action == "pause" || action == "stop" || action == "close",
-        "Unsupported camera experiment command");
-  require(std::size_t(command.size()) == allowed.size(), "Camera command has missing or unsupported fields");
+    require(action == "pause" || action == "stop" || action == "close", "Unsupported camera experiment command");
+  require(
+      std::size_t(command.size()) == allowed.size() ||
+          (action == "play" && std::size_t(command.size()) + 1 == allowed.size()),
+      "Camera command has missing or unsupported fields");
   for (auto field = command.begin(); field != command.end(); ++field)
     require(allowed.count(field.key()), "Unsupported native camera command field");
 }
@@ -763,6 +766,7 @@ QJsonObject RunCameraExperiment(
         require(
             RequiredString(command, "run", 64).toStdString() == request.run_id && index(command, "generation", 1) == 1,
             "Camera command belongs to another session");
+        const auto previous_request = last_request;
         last_request = request_id;
         const auto action = RequiredString(command, "action", 32);
         command_fields(command, action);
@@ -791,6 +795,10 @@ QJsonObject RunCameraExperiment(
         } else {
           require(!state.busy && !state.seeking, "Wait for the current camera preview operation");
           if (action == "play") {
+            if (command.contains("expected_request"))
+              require(
+                  index(command, "expected_request", 9007199254740991ULL) == previous_request,
+                  "Camera state changed before deferred Play");
             if (preview_open && output && state.open) {
               preview.Submit([=](auto& target, auto* failure) {
                 target.SetRealtime(realtime);

@@ -124,6 +124,12 @@ Save cannot substitute for cancellation/Close coverage.
 
 ## Validation scope
 
+`PreviewTexture.cu` clears an earlier per-thread CUDA error immediately before
+its launch. GStreamer can reuse a thread after the preceding graph's context was
+destroyed; that stale error must not fail the replacement graph. The direct
+`preview_texture_test` seeds a stale error, and the dialog GPU case covers
+automatic baseline playback and repeated Stop/reopen transitions.
+
 The default CPU suite includes the standalone `--capture-driver-test` regressions:
 acknowledgment success, stale/wrong identities, malformed and oversized records,
 timeout, changing checkpoint state, live event-loop timers, and invalid control

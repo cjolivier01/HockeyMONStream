@@ -55,9 +55,12 @@ outside that crop.
    archive sidecar use its own source-time origin. Confirm the source and geometry
    checkbox after checking identity and alignment; matching dimensions alone
    cannot establish that sources contain the same footage.
-5. Click **Prepare historical start**. Preparation queries the nearest preceding checkpoint and
-   advances through the original inputs to the selected boundary. It verifies the
-   recorded camera trajectory before making the session available.
+5. Click **Prepare historical start**, or click **Play preview** to perform the same
+   preparation and then start the recomputed baseline automatically. Preparation
+   queries the nearest preceding checkpoint and advances through the original
+   inputs to the selected boundary. It verifies the recorded camera trajectory
+   before making the session available. The **Visual timeline** redraws from the
+   prepared trajectories before automatic playback opens.
 6. The experiment starts with a snapshot of the main window's current camera
    settings, including player filtering and the selected fast/Program boxes.
    These parameters are enabled for the trial; uncheck any parameter to retain
@@ -279,7 +282,7 @@ optional imported policy. The service preserves their original filenames in an
 immutable private bundle and stages the same files for native reconstruction;
 the browser never sends server paths. Empty optional CSV/replay companions are
 preserved. Imports use the existing private asset size/quota limits, and do not
-start a replay until **Prepare historical start** is clicked.
+start a replay until **Prepare historical start** or **Play preview** is clicked.
 
 Browser **Screenshot** captures the dialog controls, timeline, and one frozen
 displayed frame into a PNG. This explicit action performs one browser video
@@ -290,8 +293,12 @@ Each view has an immutable manifest of frame chunks, bounded to 4 MiB and 1,024
 records. A dense frame's player list can span records and chunks; no points or
 frames are dropped. The browser fetches only Recorded and the selected trajectory,
 retains their exact values, and uses the native frame count for seeking while data
-loads. Plot columns retain Qt's integer bucketing, extrema, gaps and first
-available player sample. Adding trials never rewrites earlier trajectories, and
+loads. Automatic Play binds its automatic Baseline View acknowledgment through a
+native request fence, so another tab's newer command rejects the stale Play.
+Preview and acknowledgment reads share response ordering, and cancellation or
+source-confirmation revocation retires the deferred intent. Plot columns retain
+Qt's integer bucketing, extrema, gaps and first available player sample. Adding
+trials never rewrites earlier trajectories, and
 there is no separate 128-trial cap or cumulative trajectory/catalog byte ceiling.
 A failed publication removes its new files and retains the prior selectable
 history. Saved YAML downloads use bounded reads of the exact native receipt's

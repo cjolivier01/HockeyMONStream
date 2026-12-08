@@ -41,9 +41,17 @@ int main() {
   cudaSurfaceObject_t destination{};
   check(cudaCreateSurfaceObject(&destination, &resource), "create surface");
   check(hm::gpu_preview::WritePreviewTexture(destination, device + offset, pitch, width, height, nullptr), "write");
+  if (cudaSetDevice(-1) != cudaErrorInvalidDevice) {
+    std::fputs("Could not seed a stale CUDA thread error\n", stderr);
+    return 1;
+  }
+  check(
+      hm::gpu_preview::WritePreviewTexture(destination, device + offset, pitch, width, height, nullptr),
+      "write after stale thread error");
   check(cudaStreamSynchronize(nullptr), "finish write");
   check(cudaDestroySurfaceObject(destination), "destroy surface");
-  check(cudaMemcpy2DFromArray(actual.data(), row_bytes, array, 0, 0, row_bytes, height, cudaMemcpyDeviceToHost), "read");
+  check(
+      cudaMemcpy2DFromArray(actual.data(), row_bytes, array, 0, 0, row_bytes, height, cudaMemcpyDeviceToHost), "read");
   check(cudaFreeArray(array), "free destination");
   check(cudaFree(device), "free source");
   if (expected != actual) {

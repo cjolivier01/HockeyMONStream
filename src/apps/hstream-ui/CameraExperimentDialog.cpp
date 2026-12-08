@@ -629,6 +629,7 @@ struct CameraExperimentDialog::Impl {
   bool playing{false};
   bool changing_selection{false};
   bool source_dirty{false};
+  bool play_after_prepare{false};
   std::size_t current{0};
   std::pair<unsigned, unsigned> media_size;
   QString prepared_media;
@@ -741,7 +742,7 @@ struct CameraExperimentDialog::Impl {
     draw_players->setEnabled(!active);
     draw_play->setEnabled(!active);
     draw_rink->setEnabled(!active && prepared && bool(rink_mask));
-    play->setEnabled(!calculating && !closing_result && prepared && (!loading || playing));
+    play->setEnabled(!calculating && !closing_result && (!loading || playing));
     play->setText(playing ? "Pause" : preview_open ? "Resume preview" : "Play preview");
     play->setIcon(action_icon(playing ? ActionIcon::Pause : ActionIcon::Play));
     stop_preview->setEnabled((preview_open || preview_focused) && !closing_result);
@@ -779,7 +780,6 @@ struct CameraExperimentDialog::Impl {
       return;
     source_dirty = true;
     apply->setEnabled(false);
-    play->setEnabled(false);
     capture->setEnabled(false);
     save->setEnabled(false);
     close_preview();
@@ -848,9 +848,10 @@ struct CameraExperimentDialog::Impl {
     return DsPlayTrackerLoadRuntimeTuningContents(YAML::Dump(root));
   }
 
-  void prepare_session() {
+  void prepare_session(bool play_when_ready = false) {
     if (work.valid())
       return;
+    play_after_prepare = false;
     replay::PrepareOptions options;
     options.prepare_overlays = true;
     options.manifest_path = manifest->text().trimmed().toStdString();
@@ -876,6 +877,7 @@ struct CameraExperimentDialog::Impl {
     }
     const QString media = source_path();
     const bool raw = original_cameras();
+    play_after_prepare = play_when_ready;
     cancellation = std::make_shared<std::atomic<bool>>(false);
     auto token = cancellation;
     close_preview();
@@ -1186,6 +1188,9 @@ struct CameraExperimentDialog::Impl {
       } catch (...) {
         result.error = "Experiment preparation failed.";
       }
+      const bool start_playback = play_after_prepare;
+      const bool prepared_session = bool(result.session);
+      play_after_prepare = false;
       const bool cancelled = cancellation && cancellation->load();
       if (!result.saved_message.isEmpty()) {
         // A cancellation after atomic publication cannot undo a completed Save.
@@ -1247,6 +1252,8 @@ struct CameraExperimentDialog::Impl {
       }
       saving = false;
       busy(false);
+      if (start_playback && prepared_session && !cancelled && session && !source_dirty)
+        open_preview(true, current);
     }
     const auto state = preview.Poll();
     if (preview_open) {
@@ -1669,7 +1676,8 @@ CameraExperimentDialog::CameraExperimentDialog(
   s.activity->setObjectName("experimentActivity");
   s.activity->hide();
   root->addWidget(s.activity);
-  s.status = new QLabel("Select a completed DriveGPT recording and a short range, then prepare its historical start.");
+  s.status = new QLabel(
+      "Select a completed DriveGPT recording and a short range, then prepare its historical start or press Play preview.");
   s.status->setObjectName("experimentStatus");
   s.status->setWordWrap(true);
   root->addWidget(s.status);
@@ -1771,6 +1779,8 @@ CameraExperimentDialog::CameraExperimentDialog(
       });
       state.playing = true;
       state.update_controls();
+    } else if (!state.session || state.source_dirty) {
+      state.prepare_session(true);
     } else {
       state.open_preview(true, state.current);
     }
