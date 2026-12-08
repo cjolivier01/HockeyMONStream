@@ -55,9 +55,12 @@ outside that crop.
    archive sidecar use its own source-time origin. Confirm the source and geometry
    checkbox after checking identity and alignment; matching dimensions alone
    cannot establish that sources contain the same footage.
-5. Click **Prepare historical start**. Preparation queries the nearest preceding checkpoint and
-   advances through the original inputs to the selected boundary. It verifies the
-   recorded camera trajectory before making the session available.
+5. Click **Prepare historical start**, or click **Play preview** to perform the same
+   preparation and then start the recomputed baseline automatically. Preparation
+   queries the nearest preceding checkpoint and advances through the original
+   inputs to the selected boundary. It verifies the recorded camera trajectory
+   before making the session available. The **Visual timeline** redraws from the
+   prepared trajectories before automatic playback opens.
 6. The experiment starts with a snapshot of the main window's current camera
    settings, including player filtering and the selected fast/Program boxes.
    These parameters are enabled for the trial; uncheck any parameter to retain
@@ -268,7 +271,7 @@ optional imported policy. The service preserves their original filenames in an
 immutable private bundle and stages the same files for native reconstruction;
 the browser never sends server paths. Empty optional CSV/replay companions are
 preserved. Imports use the existing private asset size/quota limits, and do not
-start a replay until **Prepare historical start** is clicked.
+start a replay until **Prepare historical start** or **Play preview** is clicked.
 
 Browser **Screenshot** captures the dialog controls, timeline, and one frozen
 displayed frame into a PNG. This explicit action performs one browser video

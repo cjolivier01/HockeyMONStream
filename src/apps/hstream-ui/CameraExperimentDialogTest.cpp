@@ -502,7 +502,12 @@ bool smoke() {
   if (!first_value->isEnabled() || widget<QCheckBox>(second, "experimentOverride_Max_Speed_X_x10")->isChecked())
     return false;
   widget<QLineEdit>(first, "experimentManifest")->setText("/missing/hstream_telemetry.json");
-  widget<QPushButton>(first, "experimentPrepare")->click();
+  auto* initial_play = widget<QPushButton>(first, "experimentPlay");
+  if (!initial_play->isEnabled()) {
+    std::cerr << "Play was unavailable before historical preparation\n";
+    return false;
+  }
+  initial_play->click();
   if (!widget<QProgressBar>(first, "experimentProgress")->isVisible() ||
       widget<QTabWidget>(first, "experimentControlTabs")->isEnabled() ||
       widget<QLineEdit>(first, "experimentManifest")->isEnabled() ||
@@ -1004,9 +1009,27 @@ bool e2e(const QStringList& raw_args) {
   auto* prepare = widget<QPushButton>(dialog, "experimentPrepare");
   auto* apply = widget<QPushButton>(dialog, "experimentApply");
   auto* status = widget<QLabel>(dialog, "experimentStatus");
-  prepare->click();
-  if (!wait_until([&]() { return prepare->isEnabled(); }) || !apply->isEnabled()) {
-    std::cerr << "Prepare failed: " << status->text().toStdString() << '\n';
+  auto* play = widget<QPushButton>(dialog, "experimentPlay");
+  auto* comparison = widget<QComboBox>(dialog, "experimentComparison");
+  auto* screenshot = widget<QPushButton>(dialog, "experimentScreenshot");
+  auto* plot = widget<QWidget>(dialog, "experimentCameraPlot");
+  const QImage unprepared_plot = plot->grab().toImage();
+  bool automatic_playing = false;
+  play->click();
+  if (!wait_until([&]() {
+        automatic_playing = automatic_playing || play->text() == "Pause";
+        return (automatic_playing && screenshot->isEnabled() && comparison->count() == 2) ||
+            status->styleSheet().contains("#b42318");
+      }) ||
+      !screenshot->isEnabled() || comparison->currentIndex() != 1 || unprepared_plot == plot->grab().toImage()) {
+    std::cerr << "Play did not prepare, redraw the trajectory plot and start the baseline preview: "
+              << status->text().toStdString() << '\n';
+    return false;
+  }
+  if (play->text() == "Pause")
+    play->click();
+  if (!wait_until([&]() { return prepare->isEnabled() && apply->isEnabled(); }) || play->text() == "Pause") {
+    std::cerr << "Pausing the automatically prepared preview did not restore trial controls\n";
     return false;
   }
   if (!require_confirmation(dialog))
@@ -1024,8 +1047,6 @@ bool e2e(const QStringList& raw_args) {
   camera_capture_test::write_json(
       QDir(artifacts).filePath("control-context-trial.json"), camera_control_snapshot(dialog));
   apply->click();
-  auto* comparison = widget<QComboBox>(dialog, "experimentComparison");
-  auto* screenshot = widget<QPushButton>(dialog, "experimentScreenshot");
   if (!widget<QProgressBar>(dialog, "experimentProgress")->isVisible() ||
       widget<QTabWidget>(dialog, "experimentControlTabs")->isEnabled() ||
       widget<QLineEdit>(dialog, "experimentManifest")->isEnabled())
@@ -1199,7 +1220,6 @@ bool e2e(const QStringList& raw_args) {
     return true;
   };
   // Require visible frame progress before using screenshots as playback evidence.
-  auto* play = widget<QPushButton>(dialog, "experimentPlay");
   auto* realtime = widget<QCheckBox>(dialog, "experimentRealtimePlayback");
   if (play->text() == "Pause" && realtime->isEnabled()) {
     std::cerr << "Playback pacing must be locked while the preview is playing\n";
@@ -1292,7 +1312,6 @@ bool e2e(const QStringList& raw_args) {
   widget<QTabWidget>(dialog, "experimentControlTabs")->setCurrentIndex(1);
   auto* timeline = widget<QSlider>(dialog, "experimentTimeline");
   auto* target = widget<QWidget>(dialog, "experimentVideoTarget");
-  auto* plot = widget<QWidget>(dialog, "experimentCameraPlot");
   if (handshake.enabled() && requested_overlay_frame >= 0) {
     if (requested_overlay_frame > timeline->maximum())
       throw std::runtime_error("Paused geometry frame is outside the prepared range");
@@ -1730,7 +1749,7 @@ bool e2e(const QStringList& raw_args) {
     return false;
   }
   std::cout
-      << "PASS: historical preparation, parameter trial, actual GPU playback, visible paused resize/maximize, visual timeline seek/resume, paused frame step, original comparison, range loop, end pause, screenshots, trial Save/Cancel, stale trial save invalidation\n";
+      << "PASS: Play-triggered historical preparation and plot redraw, parameter trial, actual GPU playback, visible paused resize/maximize, visual timeline seek/resume, paused frame step, original comparison, range loop, end pause, screenshots, trial Save/Cancel, stale trial save invalidation\n";
   std::cout << "Longest UI heartbeat gap: " << longest_gap << " ms\n";
   if (longest_gap > 1000) {
     std::cerr << "Experiment blocked the UI event loop for more than one second\n";
