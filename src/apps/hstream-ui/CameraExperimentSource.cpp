@@ -114,7 +114,8 @@ absl::Status ResolveExperimentStitchingSettings(
     bool automatic_high_bit_depth,
     hm::playtracker_replay::StitchingMedia* media,
     const YAML::Node& baseline,
-    const YAML::Node& user) {
+    const YAML::Node& user,
+    bool resolved_native_launch) {
   try {
     const auto blend = hm::stitching::ResolveBlendSettings(baseline, user, config);
     if (!blend.ok())
@@ -158,13 +159,17 @@ absl::Status ResolveExperimentStitchingSettings(
           (std::string(ui_name) == "Bring_Up_Shadows"              ? "shadow_lift_percent"
                : std::string(ui_name) == "Lift_Shadow_Black_Point" ? "lift_shadow_black_point"
                                                                    : "exposure");
-      const std::vector<std::string> paths = {
-          tone_key,
-          std::string("hstream_ui.camera_controls.") + ui_name,
-          "pipeline." + active + ".properties." + native_name,
-          "pipeline." + other + ".properties." + native_name};
-      for (size_t i = 0; i < paths.size(); ++i) {
-        const auto value = hm::get_node(config, paths[i]);
+      const std::string ui_path = std::string("hstream_ui.camera_controls.") + ui_name;
+      const std::string active_path = "pipeline." + active + ".properties." + native_name;
+      const std::string other_path = "pipeline." + other + ".properties." + native_name;
+      // Native launch envelopes archive the values the configurator already
+      // selected and wrote into both elements. Those active values are final;
+      // their lower-precedence canonical inputs must not win a second time.
+      const std::vector<std::string> paths = resolved_native_launch
+          ? std::vector<std::string>{active_path, other_path, tone_key, ui_path}
+          : std::vector<std::string>{tone_key, ui_path, active_path, other_path};
+      for (const auto& path : paths) {
+        const auto value = hm::get_node(config, path);
         if (!value || value->IsNull())
           continue;
         if (boolean) {
@@ -174,9 +179,9 @@ absl::Status ResolveExperimentStitchingSettings(
             return 1.0;
           if (raw == "false" || raw == "0")
             return 0.0;
-          throw std::invalid_argument(paths[i] + " must be true, false, 1, or 0");
+          throw std::invalid_argument(path + " must be true, false, 1, or 0");
         }
-        return value->as<double>() / (i == 1 && hundredths ? 100.0 : 1.0);
+        return value->as<double>() / (path == ui_path && hundredths ? 100.0 : 1.0);
       }
       return 0.0;
     };
@@ -193,9 +198,7 @@ absl::Status ResolveExperimentStitchingSettings(
   }
 }
 
-YAML::Node ExperimentLaunchConfiguration(
-    const std::string& contents,
-    bool* native_launch) {
+YAML::Node ExperimentLaunchConfiguration(const std::string& contents, bool* native_launch) {
   const YAML::Node document = YAML::Load(contents);
   const std::string schema = document["schema"].as<std::string>("");
   if (native_launch)
@@ -245,10 +248,15 @@ std::vector<std::string> ExperimentLaunchCameraFiles(
         gchar* decoded = g_filename_from_uri(uri.c_str(), nullptr, &error);
         if (error)
           g_error_free(error);
-        if (decoded && std::filesystem::is_regular_file(decoded))
+        if (decoded && (!url.host().isEmpty() || std::filesystem::is_regular_file(decoded))) {
+          // Keep a decoded localhost target even when it is missing. A raw
+          // localhost/... fallback would name an unrelated game-relative file.
           files.emplace_back(decoded);
-        else
+        } else if (url.host().isEmpty()) {
           files.push_back(raw);
+        } else {
+          throw std::invalid_argument("Recorded localhost camera URI could not be decoded");
+        }
         g_free(decoded);
       }
       return files;
@@ -295,10 +303,7 @@ std::vector<std::string> ExperimentDirectHockeyMonCameraFiles(
     saved.insert(saved.end(), saved_right.begin(), saved_right.end());
     if (saved.size() == actual.size()) {
       const bool matches = std::equal(
-          saved.begin(),
-          saved.end(),
-          actual.begin(),
-          [&](const std::string& left, const std::string& right) {
+          saved.begin(), saved.end(), actual.begin(), [&](const std::string& left, const std::string& right) {
             return normalized(left) == normalized(right);
           });
       if (matches)
@@ -350,11 +355,7 @@ absl::Status ValidateExperimentStitchingGeneration(
   return absl::OkStatus();
 }
 
-double ExperimentCameraOffsetNs(
-    const YAML::Node& config,
-    unsigned camera,
-    double fps,
-    bool archived) {
+double ExperimentCameraOffsetNs(const YAML::Node& config, unsigned camera, double fps, bool archived) {
   if (camera >= 2)
     throw std::invalid_argument("Camera index must be left or right");
   const char* side = camera == 0 ? "left" : "right";
@@ -493,7 +494,8 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
         automatic_high_bit_depth,
         &media,
         archived ? YAML::Node() : baseline->values,
-        archived ? YAML::Node() : *user);
+        archived ? YAML::Node() : *user,
+        native_launch);
     if (!settings.ok())
       return settings;
     if (archived) {
@@ -528,10 +530,7 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
           std::to_string(artifacts->canvas_size.height) + "; the recording uses " + std::to_string(width) + "x" +
           std::to_string(height) + ". Select the maps used for this recording.");
     if (ExperimentStitchingGenerationRequired(
-            native_launch,
-            sqlite_recording,
-            static_cast<bool>(archived),
-            output_generation)) {
+            native_launch, sqlite_recording, static_cast<bool>(archived), output_generation)) {
       if (output_generation.empty())
         return absl::FailedPreconditionError(
             "The selected recording segment has no stitched-output identity; select its uncropped stitched archive");

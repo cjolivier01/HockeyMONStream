@@ -69,7 +69,8 @@ rink-aware trials, and the computed Play-tracking diagnostic overlay are
 unavailable in this mode. This keeps old recordings viewable after native policy
 or checkpoint implementation changes. When native replay rows are absent,
 recorded-only mode uses the archived camera and track rows directly, with a
-full-canvas arena and zero launch rotation.
+full-canvas arena and the launch configuration's fixed-edge rotation. Missing
+rotation provenance fails preparation for those frames.
 
 The defaults come from `camera_experiments.recording_version: latest` and
 `camera_experiments.trajectory_mode: current` in the shared baseline.

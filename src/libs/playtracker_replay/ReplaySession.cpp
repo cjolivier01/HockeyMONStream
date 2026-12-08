@@ -15,6 +15,7 @@
 
 #include "hockeymon/csrc/play_tracker/PlayTrackerSnapshot.h"
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerCtx.h"
+#include "hstream/src/libs/program/ProgramTrackerEdgeAngles.h"
 #include "hstream/src/libs/recording/Database.h"
 #include "yaml-cpp/yaml.h"
 
@@ -500,6 +501,55 @@ std::vector<Event> events(const std::string& path, const std::atomic<bool>* canc
   }
   return result;
 }
+
+std::pair<float, float> archived_edge_angles(
+    hm::recording::Database& db,
+    const std::string& run,
+    const std::string& effective_config) {
+  std::string contents = effective_config;
+  hm::recording::Statement config(
+      db.get(),
+      "SELECT artifact_contents FROM config_events WHERE run_id=? AND kind='run-configuration' "
+      "AND length(artifact_contents)<=16777216 ORDER BY event_id LIMIT 1");
+  config.Bind(1, run);
+  if (config.Next())
+    contents = config.Text(0);
+  require(!contents.empty(), "Recorded-only replay requires archived fixed-edge camera rotation");
+  const YAML::Node document = YAML::Load(contents);
+  const std::string schema = document["schema"].as<std::string>("");
+  YAML::Node resolved = document;
+  if (!schema.empty()) {
+    resolved = document["resolved"];
+    require(
+        schema == "hstream-run-configuration-v1" && resolved && resolved.IsMap(),
+        "The selected recording has an unsupported launch configuration");
+    hm::config::ProgramConfiguration launch;
+    launch.values = resolved;
+    // The envelope already contains the final typed/private native values. No
+    // input-layer ranks are needed to read that materialized configuration.
+    auto angles = hm::program::ResolveProgramTrackerEdgeAngles(launch, resolved);
+    require(angles.ok(), "Invalid archived fixed-edge camera rotation: " + angles.status().ToString());
+    return *angles;
+  }
+  require(
+      document.IsMap() && document["game"] && document["game"].IsMap(),
+      "The selected recording has an unsupported launch configuration");
+  const YAML::Node value = resolved["rink"]["camera"]["fixed_edge_rotation_angle"];
+  require(value && !value.IsNull(), "Recorded-only replay requires archived fixed-edge camera rotation");
+  auto degrees = [](const YAML::Node& angle) {
+    require(angle.IsScalar(), "Archived fixed-edge camera rotation must be numeric or [left, right]");
+    const float result = angle.as<float>();
+    require(std::isfinite(result), "Archived fixed-edge camera rotation must be finite");
+    return result;
+  };
+  if (value.IsScalar()) {
+    const float angle = degrees(value);
+    return {angle, angle};
+  }
+  require(
+      value.IsSequence() && value.size() == 2, "Archived fixed-edge camera rotation must be numeric or [left, right]");
+  return {degrees(value[0]), degrees(value[1])};
+}
 } // namespace
 
 absl::Status ValidatePanoramaGeometry(uint32_t width, uint32_t height, uint32_t canvas_width, uint32_t canvas_height) {
@@ -733,6 +783,7 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
     rows.Bind(2, warmup);
     std::optional<Tracker> reference, baseline;
     std::optional<Sample> previous_sample;
+    std::optional<std::pair<float, float>> recorded_angles;
     size_t retained_tracks = 0;
     bool reached_out = false;
     while (rows.Next()) {
@@ -774,8 +825,10 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         sample.arena = hm::BBox(0, 0, sample.width, sample.height);
         sample.stepped = false;
         sample.has_received_tracks = false;
-        sample.original.edge_rotation_left = 0;
-        sample.original.edge_rotation_right = 0;
+        if (!recorded_angles)
+          recorded_angles = archived_edge_angles(db, run, effective);
+        sample.original.edge_rotation_left = recorded_angles->first;
+        sample.original.edge_rotation_right = recorded_angles->second;
       }
       validate_box(sample.arena);
       require(
@@ -798,12 +851,10 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
       while (tracks.Next()) {
         require(sample.ids.size() < 4096, "Excessive tracks in recording frame");
         sample.ids.push_back(u64(tracks.Text(0)));
-        hm::BBox box = native_replay ? hm::BBox(tracks.Real(1), tracks.Real(2), tracks.Real(3), tracks.Real(4))
-                                     : hm::BBox(
-                                           tracks.Real(1),
-                                           tracks.Real(2),
-                                           tracks.Real(1) + tracks.Real(3),
-                                           tracks.Real(2) + tracks.Real(4));
+        hm::BBox box = native_replay
+            ? hm::BBox(tracks.Real(1), tracks.Real(2), tracks.Real(3), tracks.Real(4))
+            : hm::BBox(
+                  tracks.Real(1), tracks.Real(2), tracks.Real(1) + tracks.Real(3), tracks.Real(2) + tracks.Real(4));
         validate_box(box);
         sample.boxes.push_back(box);
       }

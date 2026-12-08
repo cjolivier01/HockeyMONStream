@@ -93,6 +93,19 @@ int main() {
         "pipeline: {hmstitcher: {properties: {exposure: 0.9, shadow-lift-black-point: 1}}}");
     if (media.exposure != 0.34 || media.shadow_lift != 60 || media.shadow_lift_black_point)
       return 13;
+    const auto resolved_tone = ResolveExperimentStitchingSettings(
+        YAML::Load(
+            "video_out: {tone: {exposure: 0.2, shadow_lift_percent: 80, lift_shadow_black_point: false}}\n"
+            "hstream_ui: {camera_controls: {Exposure_x100: 30, Bring_Up_Shadows: 70, Lift_Shadow_Black_Point: false}}\n"
+            "pipeline: {hmstitcher: {properties: {high-bit-depth: false, exposure: 0, shadow-lift: 0, shadow-lift-black-point: 0}}, "
+            "hmplaycropper: {properties: {exposure: 0.75, shadow-lift: 12, shadow-lift-black-point: 1}}}"),
+        false,
+        &media,
+        YAML::Node(),
+        YAML::Node(),
+        true);
+    if (!resolved_tone.ok() || media.exposure != 0.75 || media.shadow_lift != 12 || !media.shadow_lift_black_point)
+      throw std::runtime_error("Archived launch inputs overrode the resolved active native tone values");
     if (ResolveExperimentStitchingSettings(
             YAML::Load("pipeline: {hmstitcher: {properties: {high-bit-depth: invalid}}}"), false, &media)
             .ok())
@@ -204,6 +217,9 @@ int main() {
     QDir::setCurrent(previous_directory);
     if (launch_uri("file://localhost" + localhost) != std::vector<std::string>{localhost.toStdString()})
       throw std::runtime_error("A localhost authority-prefixed raw path replaced the decoded file");
+    if (!QFile::remove(localhost) ||
+        launch_uri("file://localhost" + localhost) != std::vector<std::string>{localhost.toStdString()})
+      throw std::runtime_error("A missing localhost target fell back to an authority-prefixed raw path");
 
     auto generation = hm::stitching::stitched_output_generation_id("historical-hugin\n", 2.5, 4000, 2000);
     if (!generation.ok())
@@ -253,6 +269,7 @@ int main() {
     const std::string direct_launch =
         "source_video_paths: [actual-left.mp4, actual-right.mp4]\n"
         "stitching: {frame_offsets: {left: 2.5, right: 0}}\n"
+        "rink: {camera: {fixed_edge_rotation_angle: [12.5, 35]}}\n"
         "game: {videos: {left: [direct-left.mp4], right: [direct-right.mp4]}}\n";
     hm::recording::Statement direct_event(
         db.get(),
@@ -288,8 +305,8 @@ int main() {
     recording.run_id = "run-one";
     const auto archived = CameraExperimentRecordingRunConfiguration(recording);
     bool native_format = false;
-    if (!archived || *archived != launch ||
-        !ExperimentLaunchConfiguration(*archived, &native_format)["game"].IsMap() || !native_format)
+    if (!archived || *archived != launch || !ExperimentLaunchConfiguration(*archived, &native_format)["game"].IsMap() ||
+        !native_format)
       throw std::runtime_error("The selected run's launch configuration was not retained");
     recording.run_id = "run-direct";
     const auto direct = CameraExperimentRecordingRunConfiguration(recording);
@@ -297,8 +314,9 @@ int main() {
     if (!direct)
       throw std::runtime_error("The direct HockeyMON launch event is missing");
     const auto direct_resolved = ExperimentLaunchConfiguration(*direct, &direct_format);
-    if (direct_format || ExperimentDirectHockeyMonCameraFiles(direct_resolved, direct_resolved["game"], 0, "") !=
-                             std::vector<std::string>{"actual-left.mp4"} ||
+    if (direct_format ||
+        ExperimentDirectHockeyMonCameraFiles(direct_resolved, direct_resolved["game"], 0, "") !=
+            std::vector<std::string>{"actual-left.mp4"} ||
         ExperimentDirectHockeyMonCameraFiles(direct_resolved, direct_resolved["game"], 1, "") !=
             std::vector<std::string>{"actual-right.mp4"} ||
         ExperimentCameraOffsetNs(direct_resolved, 0, 50, true) != 50000000)
@@ -314,10 +332,7 @@ int main() {
     bool ambiguous_partition = false;
     try {
       ExperimentDirectHockeyMonCameraFiles(
-          partitioned,
-          YAML::Load("videos: {left: [stale-left.mp4], right: [stale-right.mp4]}"),
-          0,
-          "");
+          partitioned, YAML::Load("videos: {left: [stale-left.mp4], right: [stale-right.mp4]}"), 0, "");
     } catch (const std::invalid_argument&) {
       ambiguous_partition = true;
     }
@@ -334,15 +349,32 @@ int main() {
       throw std::runtime_error(direct_session.status().ToString());
     const auto& direct_frame = (*direct_session)->original().front();
     if ((*direct_session)->original().size() != 1 || !direct_frame.follower || direct_frame.follower->left != 10 ||
-        direct_frame.follower->top != 20 || direct_frame.follower->right != 110 || direct_frame.follower->bottom != 70 ||
-        !direct_frame.overlays || direct_frame.overlays->player_rects.size() != 1)
+        direct_frame.follower->top != 20 || direct_frame.follower->right != 110 ||
+        direct_frame.follower->bottom != 70 || !direct_frame.overlays ||
+        direct_frame.overlays->player_rects.size() != 1)
       throw std::runtime_error("Recorded-only replay did not use archived camera and track rows");
+    if (direct_frame.edge_rotation_left != 12.5F || direct_frame.edge_rotation_right != 35.0F)
+      throw std::runtime_error("Recorded-only replay lost its archived fixed-edge camera rotation");
+    const std::string native_fallback_launch =
+        "schema: hstream-run-configuration-v1\n"
+        "resolved:\n"
+        "  game: {videos: {left: [direct-left.mp4], right: [direct-right.mp4]}}\n"
+        "  stitching: {mapping_backend: nona}\n"
+        "  rink: {camera: {fixed_edge_rotation_angle: 10}}\n"
+        "  pipeline: {ds-playtracker: {fixed-edge-rotation-angle-left: 17, fixed-edge-rotation-angle-right: 29}}\n";
+    hm::recording::Statement native_fallback_event(
+        db.get(),
+        "UPDATE config_events SET artifact_contents=? WHERE run_id='run-direct' AND kind='run-configuration'");
+    native_fallback_event.Bind(1, native_fallback_launch);
+    native_fallback_event.Execute();
+    const auto native_fallback_session = hm::playtracker_replay::ReplaySession::Prepare(recording);
+    if (!native_fallback_session.ok())
+      throw std::runtime_error(native_fallback_session.status().ToString());
+    const auto& native_fallback_frame = (*native_fallback_session)->original().front();
+    if (native_fallback_frame.edge_rotation_left != 17.0F || native_fallback_frame.edge_rotation_right != 29.0F)
+      throw std::runtime_error("Recorded-only replay lost the resolved native fixed-edge angles");
     if (!(*direct_session)->output_generation().empty() ||
-        ExperimentStitchingGenerationRequired(
-            direct_format,
-            true,
-            true,
-            (*direct_session)->output_generation()))
+        ExperimentStitchingGenerationRequired(direct_format, true, true, (*direct_session)->output_generation()))
       throw std::runtime_error("A direct HockeyMON geometry revision was treated as a native output generation");
     if (!ExperimentStitchingGenerationRequired(native_format, true, true, "") ||
         !ExperimentStitchingGenerationRequired(false, true, false, "") ||
@@ -361,6 +393,9 @@ int main() {
       if (!rejected)
         throw std::runtime_error("A malformed or unsupported launch configuration was accepted");
     }
+    db.Exec("DELETE FROM config_events WHERE run_id='run-direct'");
+    if (hm::playtracker_replay::ReplaySession::Prepare(recording).ok())
+      throw std::runtime_error("Recorded-only replay accepted missing fixed-edge rotation provenance");
     recording.run_id = "run-two";
     if (CameraExperimentRecordingRunConfiguration(recording))
       throw std::runtime_error("Launch configuration leaked across native run IDs");
