@@ -192,6 +192,7 @@ def check(binary, replay, root, *, selected_media, dense=False):
             if dense:
                 assert catalog["frame_count"] == 18000, catalog["frame_count"]
             assert catalog["media_available"] is selected_media
+            assert catalog["video_origin_pts_ns"] == "0"
             command("view", view=1)
             command("seek", frame=catalog["frame_count"] - 1)
             state = wait(
@@ -215,7 +216,7 @@ def check(binary, replay, root, *, selected_media, dense=False):
                 "adaptive_zoom": False,
             }
             rejected = command("trial", "rejected", **trial)
-            assert "confirm the video source" in rejected["error"]
+            assert "confirm the video source" in rejected["error"].lower()
             command("source-confirm", confirmed=True)
             # Confirmation alone must not turn view/seek into a video-open command.
             command("view", view=0)

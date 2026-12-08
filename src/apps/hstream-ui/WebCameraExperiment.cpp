@@ -569,6 +569,7 @@ QJsonObject RunCameraExperiment(
          {"mask_available", bool(mask)},
          {"source_confirmed", confirmed},
          {"media_available", !media.path.empty()},
+         {"video_origin_pts_ns", QString::number(media.video_origin_pts_ns)},
          {"rink_available", bool(rink_map)},
          {"rink_reason", QString::fromStdString(rink_reason)}},
         views,
@@ -798,7 +799,15 @@ QJsonObject RunCameraExperiment(
               require(
                   index(command, "expected_request", 9007199254740991ULL) == previous_request,
                   "Camera state changed before deferred Play");
-            seek(state.frame.value_or(inspected_frame), true, false);
+            if (preview_open && output && state.open) {
+              preview.Submit([=](auto& target, auto* failure) {
+                target.SetRealtime(realtime);
+                return target.Resume(failure);
+              });
+            } else {
+              preview_open = false;
+              seek(state.frame.value_or(inspected_frame), true, false);
+            }
           } else if (action == "seek") {
             require(!state.playing, "Pause the preview before stepping or seeking");
             seek(index(command, "frame", selected_frames()->size() - 1), false, false);
@@ -843,8 +852,7 @@ QJsonObject RunCameraExperiment(
                 return true;
               });
           } else if (action == "trial") {
-            require(
-                !state.playing && confirmed, "Pause the preview and confirm the video source before applying a trial");
+            require(confirmed, "Confirm the video source before applying a trial");
             require(
                 trials.size() + (boolean(command, "rink_aware") ? 2 : 1) <= std::numeric_limits<int>::max() - 2,
                 "Camera experiment history exceeds its trial limit");

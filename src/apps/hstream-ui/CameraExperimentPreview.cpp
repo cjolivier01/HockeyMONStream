@@ -670,6 +670,34 @@ void CameraExperimentPreview::Pause() {
   }
 }
 
+bool CameraExperimentPreview::Resume(std::string* error) {
+  auto& s = *impl_;
+  {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (s.playing)
+      return true;
+    if (s.seeking || s.rebuilding.valid())
+      return fail(error, "Wait for the current preview operation before resuming.");
+    if (!s.frames || !s.graph)
+      return fail(error, "No retained preview is available to resume.");
+    s.playing = true;
+  }
+  g_object_set(s.sink, "sync", s.realtime.load() ? TRUE : FALSE, nullptr);
+  GstStateChangeReturn changed = GST_STATE_CHANGE_FAILURE;
+  if (s.raw) {
+    changed = gst_element_set_state(s.sink, GST_STATE_PLAYING);
+    gst_element_set_locked_state(s.sink, FALSE);
+  } else {
+    changed = gst_element_set_state(s.graph, GST_STATE_PLAYING);
+  }
+  if (changed == GST_STATE_CHANGE_FAILURE) {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.playing = false;
+    return fail(error, "Could not resume the retained preview.");
+  }
+  return true;
+}
+
 void CameraExperimentPreview::RequestRedraw() {
   impl_->redraw_requested = true;
 }

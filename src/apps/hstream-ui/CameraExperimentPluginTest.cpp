@@ -35,6 +35,13 @@ int main(int argc, char** argv) {
     std::cerr << "Camera plugin came from outside the executable's runfiles: " << actual.toStdString() << '\n';
     return 1;
   }
+  CameraExperimentPreview preview;
+  error.clear();
+  if (preview.Resume(&error) || error.empty()) {
+    std::cerr << "Resume without a retained preview was not rejected\n";
+    return 1;
+  }
   std::cout << "Camera plugin loaded from " << actual.toStdString() << '\n';
+  std::cout << "Resume without a retained preview rejected: " << error << '\n';
   return 0;
 }

@@ -305,7 +305,8 @@ bool tests() {
   require(
       parsed.values.at("Max_Speed_X_x10") == 15 && parsed.playback_start_ms == 250 && !parsed.complete,
       "Control snapshot did not preserve raw units");
-  const QString frame_label = "Sample 104  ·  0.100 s  ·  frame 4 / 18000  ·  Program (12.0, 34.0) 480×270";
+  const QString frame_label =
+      "19:35.23  ·  Sample 104  ·  0.100 s  ·  frame 4 / 18000  ·  Program (12.0, 34.0) 480×270";
   require(confirmed_frame(frame_label, 18000, true) == 3, "Production Camera frame label was not recognized");
   for (const auto& label :
        {QString("Sample 104"),

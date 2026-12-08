@@ -12,6 +12,7 @@
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
 #include "src/apps/hstream-ui/CameraExperimentPreviewWorker.h"
 #include "src/apps/hstream-ui/CameraExperimentSource.h"
+#include "src/apps/hstream-ui/CameraExperimentTime.h"
 #include "src/apps/hstream-ui/CameraPlotSeries.h"
 
 #include <QtCore/QDebug>
@@ -714,23 +715,24 @@ struct CameraExperimentDialog::Impl {
     const bool loading = state.busy || state.seeking;
     const bool active = calculating || loading || closing_result.has_value();
     const bool editable = !active && !playing;
+    const bool trial_editable = !active;
     const bool prepared = session && !source_dirty;
     prepare->setEnabled(editable);
-    apply->setEnabled(editable && prepared);
+    apply->setEnabled(trial_editable && prepared);
     cancel->setEnabled(active && !closing_result);
     cancel->setText(saving ? "Cancel saving" : "Cancel preparation");
     // A stopped preview owns a snapshot of its inputs. Source edits remain safe
     // while that graph is being released, without stealing focus on each key.
     settings->setEnabled(!calculating && !closing_result && !playing && (!loading || !preview_open));
-    parameter_tabs->setEnabled(editable);
+    parameter_tabs->setEnabled(trial_editable);
     legacy_arena->setEnabled(editable && legacy_source());
     legacy_config->setEnabled(editable && legacy_source());
-    rink_aware->setEnabled(editable && prepared && bool(rink_map));
+    rink_aware->setEnabled(trial_editable && prepared && bool(rink_map));
     for (auto* option : {rink_anticipate, rink_goals, rink_zoom})
-      option->setEnabled(editable && prepared && bool(rink_map) && rink_aware->isChecked());
-    fast->setEnabled(editable);
-    follower->setEnabled(editable);
-    trial_name->setEnabled(editable);
+      option->setEnabled(trial_editable && prepared && bool(rink_map) && rink_aware->isChecked());
+    fast->setEnabled(trial_editable);
+    follower->setEnabled(trial_editable);
+    trial_name->setEnabled(trial_editable);
     comparison->setEnabled(!active && prepared);
     plot->setEnabled(!calculating && !closing_result && prepared);
     timeline->setEnabled(!active && prepared && !playing);
@@ -741,7 +743,7 @@ struct CameraExperimentDialog::Impl {
     draw_play->setEnabled(!active);
     draw_rink->setEnabled(!active && prepared && bool(rink_mask));
     play->setEnabled(!calculating && !closing_result && (!loading || playing));
-    play->setText(playing ? "Pause" : "Play preview");
+    play->setText(playing ? "Pause" : preview_open ? "Resume preview" : "Play preview");
     play->setIcon(action_icon(playing ? ActionIcon::Pause : ActionIcon::Play));
     stop_preview->setEnabled((preview_open || preview_focused) && !closing_result);
     save->setEnabled(editable && prepared && uncropped->isChecked() && comparison->currentIndex() >= 2);
@@ -754,7 +756,7 @@ struct CameraExperimentDialog::Impl {
             : saving      ? "Saving trial…"
             : calculating ? "Preparing experiment…"
             : loading     ? "Loading or stopping preview…"
-            : playing     ? "Playing preview · Pause to edit camera settings"
+            : playing     ? "Playing preview · edits apply on the next Apply & replay"
                           : "");
   }
 
@@ -1109,6 +1111,8 @@ struct CameraExperimentDialog::Impl {
     capture->setEnabled(false);
     timeline->setRange(0, selected->empty() ? 0 : static_cast<int>(selected->size() - 1));
     timeline->setValue(static_cast<int>(current));
+    if (!selected->empty())
+      binding = media_binding();
     save->setEnabled(index >= 2 && uncropped->isChecked() && !source_dirty && !work.valid());
     update_frame();
     if (!source_dirty && (preview_open || replay_now)) {
@@ -1120,7 +1124,20 @@ struct CameraExperimentDialog::Impl {
     if (!selected || selected->empty() || current >= selected->size())
       return;
     const auto& frame = selected->at(current);
-    QString text = QString("Sample %1  ·  %2 s  ·  frame %3 / %4")
+    std::optional<std::uint64_t> video_pts;
+    if (binding.video_origin_pts_ns != std::numeric_limits<std::uint64_t>::max()) {
+      if (frame.pts_ns >= binding.telemetry_origin_pts_ns) {
+        const std::uint64_t delta = frame.pts_ns - binding.telemetry_origin_pts_ns;
+        if (delta <= std::numeric_limits<std::uint64_t>::max() - binding.video_origin_pts_ns)
+          video_pts = binding.video_origin_pts_ns + delta;
+      } else {
+        const std::uint64_t delta = binding.telemetry_origin_pts_ns - frame.pts_ns;
+        if (delta <= binding.video_origin_pts_ns)
+          video_pts = binding.video_origin_pts_ns - delta;
+      }
+    }
+    QString text = QString("%1  ·  Sample %2  ·  %3 s  ·  frame %4 / %5")
+                       .arg(video_pts ? hm::ui::format_camera_experiment_video_time(*video_pts) : QString("--:--.--"))
                        .arg(frame.sample_id)
                        .arg((frame.pts_ns - selected->front().pts_ns) / 1e9, 0, 'f', 3)
                        .arg(current + 1)
@@ -1473,7 +1490,7 @@ CameraExperimentDialog::CameraExperimentDialog(
   s.realtime->setChecked(preferences["realtime"].as<bool>());
   s.realtime->setToolTip(
       "Use video timestamps to play at normal speed, retaining late frames when processing is slow. "
-      "Pause or Stop to change this; it applies when you next press Play preview. "
+      "Pause or Stop to change this; it applies when you next play or resume the preview. "
       "Camera Experiments previews video only.");
   s.comparison = new QComboBox();
   s.comparison->setObjectName("experimentComparison");
@@ -1523,9 +1540,11 @@ CameraExperimentDialog::CameraExperimentDialog(
   auto* right_layout = new QVBoxLayout(right);
   right_layout->setContentsMargins(4, 0, 0, 0);
   auto* help = new QLabel(
-      camera_controls.empty()
-          ? "Enable only the parameters to change. Unchecked controls preserve their recorded values."
-          : "Trials start with the main window’s current camera controls. Uncheck a parameter to use its recorded value.");
+      QString(
+          camera_controls.empty()
+              ? "Enable only the parameters to change. Unchecked controls preserve their recorded values."
+              : "Trials start with the main window’s current camera controls. Uncheck a parameter to use its recorded value.") +
+      " Controls remain editable during playback and apply on the next Apply & replay.");
   help->setWordWrap(true);
   right_layout->addWidget(help);
   auto* targets = new QHBoxLayout();
@@ -1715,7 +1734,13 @@ CameraExperimentDialog::CameraExperimentDialog(
   connect(s.run_id, &QComboBox::currentIndexChanged, this, [this]() { impl_->invalidate_source(); });
   for (QDoubleSpinBox* source : {s.in, s.duration, s.playback_start})
     connect(source, &QDoubleSpinBox::valueChanged, this, [this]() { impl_->invalidate_source(); });
-  connect(s.video_origin, &QDoubleSpinBox::valueChanged, this, [this]() { impl_->close_preview(); });
+  connect(s.video_origin, &QDoubleSpinBox::valueChanged, this, [this]() {
+    impl_->close_preview();
+    if (impl_->selected && !impl_->selected->empty()) {
+      impl_->binding = impl_->media_binding();
+      impl_->update_frame();
+    }
+  });
   connect(s.uncropped, &QCheckBox::toggled, this, [this](bool checked) {
     if (!checked)
       impl_->close_preview();
@@ -1747,11 +1772,10 @@ CameraExperimentDialog::CameraExperimentDialog(
       return;
     }
     if (state.preview_open) {
-      const auto index = state.current;
       const bool realtime = state.realtime->isChecked();
-      state.preview.Submit([index, realtime](auto& engine, auto* error) {
+      state.preview.Submit([realtime](auto& engine, auto* error) {
         engine.SetRealtime(realtime);
-        return engine.Seek(index, true, error);
+        return engine.Resume(error);
       });
       state.playing = true;
       state.update_controls();

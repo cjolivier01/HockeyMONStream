@@ -67,17 +67,28 @@ outside that crop.
    its historical value instead. Edit the settings, give the trial a name, and
    click **Apply & replay**. If **Video source confirmation** is unchecked, replay
    points to that checkbox before calculating a trial or advancing its number.
+   Tracking controls and **Apply & replay** remain available during looping
+   playback; the next replay uses the edited values. Source, Save, and
+   playback-rate controls retain their pause requirements.
 7. Use **View** to compare the recorded original, recomputed baseline, and named
    trials. **Repeat range**, the timeline, and the frame buttons revisit the same
    passage. A frame step completes when the GPU renderer presents its matching
    video frame. Click the **Visual timeline** to seek directly to a frame and
-   inspect it paused, then press **Play preview** to continue from there. The
-   timeline compares the original and selected Program camera's horizontal position.
+   inspect it paused, then press **Resume preview** to continue from there.
+   Pause retains the current graph and presentation operation; Resume continues
+   without seeking or rebuilding it. The timeline compares the original and
+   selected Program camera's horizontal position.
 8. **Save trial** writes a YAML descriptor with the starting checkpoint, selected
    inputs, overrides, camera trajectory, and media/time binding. Original-camera
    bindings include the prepared config, chapter identities, synchronization
    offsets and stitching revision. **Screenshot**
    captures the displayed frame and experiment controls.
+
+The frame status begins with the selected video's time as `MM:SS.xx`, extending
+to `HH:MM:SS.xx` after an hour. It uses the same media/time binding as preview;
+the following sample time remains elapsed telemetry time within the selected
+range. The native browser catalog carries `video_origin_pts_ns` so the browser
+label uses that identical binding.
 
 Saving runs on a background worker. **Cancel saving** requests cancellation and
 retains the prepared trial; closing the dialog cancels and waits for the worker
