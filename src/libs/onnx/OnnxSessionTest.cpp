@@ -7,6 +7,8 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <sstream>
+#include <string>
 #include <vector>
 
 namespace {
@@ -221,6 +223,70 @@ int main() {
     }
     std::filesystem::remove_all(dir);
   }
+
+#ifdef HSTREAM_USE_HIP
+  {
+    // An AMD build's runtime has no provider for its GPU. A session asked for on the GPU runs on the CPU:
+    // with the graph it was given, or with the CPU's where the caller names one, and without the memory
+    // fallback's callback.
+    std::string made = (std::filesystem::temp_directory_path() / "hstream-amd-provider-XXXXXX").string();
+    if (!::mkdtemp(made.data()))
+      return 1;
+    const std::filesystem::path dir = made;
+    const auto model = dir / "add.onnx";
+    std::ofstream(model, std::ios::binary).write(reinterpret_cast<const char*>(kAddModel), sizeof(kAddModel));
+    const std::vector<hm::onnx::TensorContract> contract{
+        {"left", ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, {1, 2}}, {"right", ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, {1, 2}}};
+    const float left[] = {1.25f, -2.0f};
+    const float right[] = {3.0f, 0.5f};
+    const std::vector<hm::onnx::FloatInput> inputs{{"left", {1, 2}, left, 2}, {"right", {1, 2}, right, 2}};
+    int fallbacks = 0;
+    const auto sums_on_cpu = [&](const std::filesystem::path& gpu, const hm::onnx::CpuFallbackOptions& fallback) {
+      auto session = hm::onnx::Session::Create(
+          gpu.string(), contract, {output_contract()}, false, hm::onnx::ExecutionProvider::kCuda, {}, fallback);
+      if (!session.ok()) {
+        std::cerr << session.status() << '\n';
+        return false;
+      }
+      auto result = (*session)->RunFloatInputs(inputs);
+      if (!result.ok())
+        return false;
+      auto values = result->front().float_data();
+      return (*session)->execution_provider() == hm::onnx::ExecutionProvider::kCpu && values.ok() &&
+          (*values)[0] == 4.25f && (*values)[1] == -1.5f;
+    };
+    // What the session library says of each request goes to the log stream.
+    std::ostringstream said;
+    auto* log = std::clog.rdbuf(said.rdbuf());
+    const bool given = sums_on_cpu(model, {});
+    const bool named = sums_on_cpu(dir / "gpu-only.onnx", {model.string(), [&] { ++fallbacks; }});
+    // Both graphs are there, and only the CPU's has the two inputs the session is asked for.
+    const auto other = dir / "identity.onnx";
+    std::ofstream(other, std::ios::binary).write(reinterpret_cast<const char*>(kIdentityModel), sizeof(kIdentityModel));
+    const bool preferred = sums_on_cpu(other, {model.string(), [&] { ++fallbacks; }});
+    const bool absent =
+        !hm::onnx::Session::Create(
+             (dir / "missing.onnx").string(), contract, {output_contract()}, false, hm::onnx::ExecutionProvider::kCuda)
+             .ok();
+    std::clog.rdbuf(log);
+    ok &= expect(given, "a GPU session of an AMD build must run its graph on the CPU");
+    ok &= expect(named, "a GPU session of an AMD build must take the CPU's graph where one is named");
+    ok &= expect(preferred, "a GPU session of an AMD build must take the CPU's graph over the one it was given");
+    ok &= expect(fallbacks == 0, "a missing provider must not be reported as a memory fallback");
+    ok &= expect(absent, "a graph that is not there must still fail");
+    const std::string record = "HSTREAM_ONNX_FALLBACK provider=cpu reason=no-amd-provider model=";
+    size_t records = 0;
+    for (size_t at = said.str().find(record + model.string() + "\n"); at != std::string::npos;
+         at = said.str().find(record + model.string() + "\n", at + 1))
+      ++records;
+    const bool reported =
+        records == 3 && said.str().find(record + (dir / "missing.onnx").string() + "\n") != std::string::npos;
+    ok &= expect(reported, "each GPU request of an AMD build must be reported with the graph the CPU runs");
+    if (!given || !named || !preferred || !absent || !reported)
+      std::cerr << said.str();
+    std::filesystem::remove_all(dir);
+  }
+#endif
 
   auto empty_count = hm::onnx::checked_element_count({2, 0});
   ok &= expect(empty_count.ok() && *empty_count == 0, "zero-sized output tensors must be representable");
