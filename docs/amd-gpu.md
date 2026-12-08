@@ -510,6 +510,16 @@ the CLI checks the result and stops with exit code 78 if the runtime still
 lost. The private MIGraphX core described under MIGraphX and Mesa library
 isolation is selected in the same pass.
 
+The CLI and the desktop then remove a `LIBVA_DRIVER_NAME` that names another
+vendor's driver, and say so on stderr as `AMD session: ...`. libva takes the
+driver of a render node from the node's kernel driver, and that variable
+replaces the choice for every node a process opens. A login session set up for
+an NVIDIA desktop, in a home that an AMD host shares, names `nvidia`; the VA
+plugin then registers no decoder for the AMD GPU, and the run stops with
+`Missing MP4/VA decoder, postprocessor or appsink`. `radeonsi`, which libva
+would choose itself, is left as it is. Every other value is removed, the empty
+one included: libva 2.23 takes that for a name too and fails to initialize.
+
 An explicit prefix that is unusable fails startup with exit code 78; it never
 falls back to the cache or the system. A cached runtime built for another
 GStreamer core, for example after a distribution upgrade, is skipped. When
@@ -1906,7 +1916,12 @@ and `00:01:02.099` agree without rounding distinct references together.
 current saved configuration while the processor holds the Hugin artifact-load
 lock, and carries the owner into rink-mask loading. A replacement calibration
 during source/model preparation therefore fails startup. These arguments do
-not trigger automatic calibration.
+not trigger automatic calibration. The revision check passes when the saved
+owner is the requested one and its status is `complete`. It does not read the
+record's `artifacts_invalidated` flag: the solver sets that when it commits a
+solve as complete, and the desktop keeps it when it records that solve's
+finished rink mask, so the flag does not say that a complete calibration cannot
+be played.
 
 `VaProgramSink` observes glimagesink's draw callback and fences the GL thread
 from the processing owner before announcing `ready`. Submitted buffers and
@@ -1915,7 +1930,20 @@ An activation watermark excludes queued old frames from readiness; seeking
 resets that watermark with the output timeline. Disabling fences earlier draws
 and draws black on subsequent exposes. Audio mute remains independently
 controlled. The CLI selects EGL before creating GStreamer threads because GLX
-cannot negotiate the P010 DMA-BUF path. No video is mapped or read back.
+cannot negotiate the P010 DMA-BUF path. For a launch that names a window, the
+desktop's or `--render-window-id`, it selects GStreamer's X11 window system as
+well (`GST_GL_WINDOW=x11`): the window is an X11 window named by its ID. In a
+Wayland session, with the variable unset, GStreamer's GL opened the Wayland
+display on rocky and took that ID for a Wayland surface, which crashed the run.
+Such a launch takes the variable unset, empty or `x11`, and refuses another
+value. A preview with a window of its own keeps GStreamer's choice. The
+desktop asks Qt which platform it chose, once its application object exists.
+Where that is `xcb`, which the desktop asks for itself when `QT_QPA_PLATFORM`
+is empty and `DISPLAY` is set, it sets the variable to `x11` for itself and
+for the CLI it starts, since its camera tabs' player draws into its windows
+the same way. It replaces another value there and says so on stderr. On any
+other Qt platform it leaves the variable alone. No video is mapped or read
+back.
 
 `NativePreviewSurface` clears native sink children as well as its own surface
 on resize/remap. This includes glimagesink's child window while its process is
@@ -1933,7 +1961,10 @@ Program, and requires native readiness plus nonempty track observations.
 This does not qualify other tabs, optional live controls, archive jobs or
 physical monitor/speaker output. The first model compilation can take longer
 than cached startup; a private virtual X11 display and null ALSA device are
-sufficient for protocol qualification.
+sufficient for protocol qualification on a host whose software GL takes the
+preview's DMA-BUF pictures. rocky's does, with GStreamer 1.28.2 and Mesa 26.0.
+On ripper, with GStreamer 1.24.2 and Mesa 25.2, the preview's own pipeline ends
+as `not-negotiated` on such a display, and the check gets no picture.
 
 The native NVIDIA CLI's typed `set-tone-controls` transaction and
 `query-tone-controls` capability/readback are not implemented

@@ -76,10 +76,14 @@ absl::Status ValidateProgramCalibrationSelection(const YAML::Node& saved, const 
     if (request.invalidation_id) {
       const auto owner = get_node(saved, "hstream_ui.stitching_calibration.invalidation_id");
       const auto state = get_node(saved, "hstream_ui.stitching_calibration.status");
-      const auto invalidated = get_node(saved, "hstream_ui.stitching_calibration.artifacts_invalidated");
+      // The status says whether the calibration is complete. `artifacts_invalidated`
+      // beside it records a cleanup. The solver sets it when it commits a solve as
+      // complete, and the desktop keeps it when it records that solve's finished rink
+      // mask, so it does not say that a complete calibration cannot be played. The
+      // artifacts themselves are checked against their generation when they are loaded.
       if (request.invalidation_id->empty() || !owner || !owner->IsScalar() ||
           owner->as<std::string>() != *request.invalidation_id || !state || !state->IsScalar() ||
-          state->as<std::string>() != "complete" || (invalidated && invalidated->as<bool>()))
+          state->as<std::string>() != "complete")
         return absl::FailedPreconditionError(
             "AMD playback requires the requested completed calibration revision; automatic calibration is unavailable");
     }

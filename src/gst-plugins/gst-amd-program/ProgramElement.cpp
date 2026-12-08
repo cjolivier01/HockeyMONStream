@@ -1,5 +1,7 @@
 #include "hstream/src/gst-plugins/gst-amd-program/ProgramElement.h"
 
+#include <gst/video/gstvideometa.h>
+
 #include <atomic>
 #include <exception>
 #include <mutex>
@@ -240,6 +242,18 @@ absl::StatusOr<GstBuffer*> WritableHeader(GstBuffer* input) {
   if (!gst_buffer_copy_into(header.get(), input, GST_BUFFER_COPY_METADATA, 0, -1) ||
       !gst_buffer_add_parent_buffer_meta(header.get(), input))
     return absl::ResourceExhaustedError("Cannot retain output buffer metadata and pool ownership");
+  // The copy above leaves out a meta that describes the memories, because it
+  // was not asked to copy them. The header has the same memories in the same
+  // order, so a picture's plane layout holds for it as it stands, and the
+  // video meta's own copy brings it over whole. Without it a GL upload of
+  // GStreamer 1.28 reads a video meta that is not there.
+  gpointer state = nullptr;
+  while (auto* video = gst_buffer_iterate_meta_filtered(input, &state, GST_VIDEO_META_API_TYPE)) {
+    GstMetaTransformCopy whole{FALSE, 0, static_cast<gsize>(-1)};
+    if (!video->info->transform_func ||
+        !video->info->transform_func(header.get(), video, input, _gst_meta_transform_copy, &whole))
+      return absl::ResourceExhaustedError("Cannot retain the output picture's plane layout");
+  }
   return header.release();
 }
 bool RegisterProgramPlugin() {

@@ -66,9 +66,25 @@ int main() {
     auto pending = YAML::Clone(saved);
     pending["hstream_ui"]["stitching_calibration"]["status"] = "pending";
     Check(!ValidateProgramCalibrationSelection(pending, requested).ok(), "Pending calibration accepted");
-    pending = YAML::Clone(saved);
-    pending["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
-    Check(!ValidateProgramCalibrationSelection(pending, requested).ok(), "Invalidated calibration accepted");
+    // A cleanup records what it did to a pending calibration's artifacts. Pending is refused with the
+    // record or without it.
+    for (const bool cleaned : {false, true}) {
+      pending["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = cleaned;
+      Check(!ValidateProgramCalibrationSelection(pending, requested).ok(), "Pending calibration with a cleanup record");
+    }
+    // The solver commits a solve as complete and leaves that record set, and a later rink mask pass may
+    // leave it too. The status decides: such a calibration is the completed revision that was asked for.
+    for (const auto* mask : {"pending", "complete"}) {
+      auto solved = YAML::Clone(saved);
+      solved["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
+      solved["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = mask;
+      Check(
+          ValidateProgramCalibrationSelection(solved, requested).ok(),
+          "A completed calibration that kept its cleanup record was refused");
+      Check(
+          !ValidateProgramCalibrationSelection(solved, {"219", "replacement"}).ok(),
+          "A completed calibration that kept its cleanup record was accepted for another owner");
+    }
     Check(!ValidateProgramCalibrationSelection(YAML::Node(), requested).ok(), "Missing calibration accepted");
     Check(YAML::Dump(saved) == original, "Validation mutated the launch snapshot");
 

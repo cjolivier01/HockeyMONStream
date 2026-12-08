@@ -26,6 +26,8 @@ bool RegisterProgramPlugin();
 // Takes ownership. Creates only a writable buffer header when a sink still
 // retains the original; refs the exact memories and pins the original pool
 // buffer until downstream releases the new header. Never maps/copies pixels.
+// The header keeps the original's video meta, which describes those memories:
+// a consumer that imports them, such as a GL upload, reads the layout there.
 absl::StatusOr<GstBuffer*> WritableHeader(GstBuffer* input);
 absl::StatusOr<GstElement*> CreateElement(
     const char* factory,
