@@ -59,6 +59,7 @@ int main() {
             bundled->values["plot"].IsMap() && bundled->values["aspen"].IsMap() &&
             bundled->values["stitching"].IsMap() && bundled->values["model"].IsMap() &&
             camera["stop_on_dir_change_delay"].as<int>() == 10 &&
+            camera["motion_reference"]["fps"].as<double>() == 29.97 &&
             camera["breakaway_detection"]["overshoot_stop_delay_count"].as<int>() == 6,
         "Bundled baseline should preserve the complete top-level config and camera defaults");
   }
