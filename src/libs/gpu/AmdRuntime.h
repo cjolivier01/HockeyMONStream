@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -122,6 +123,22 @@ absl::Status UseAmdRuntime(
     char** argv,
     std::vector<std::string>* notes,
     std::filesystem::path* selected_va_plugin = nullptr);
+
+// Whether `name`, a value of LIBVA_DRIVER_NAME, is one this backend must not
+// obey. The backend decodes and encodes on the AMD GPU's render node, where
+// libva takes Mesa's driver from the node's kernel driver. The variable
+// replaces that choice for every node the process opens. A session set up for
+// an NVIDIA desktop names `nvidia`, and the VA plugin then finds no decoder on
+// the AMD node. Every value is such a one but `radeonsi`, which libva would
+// choose itself. The empty value is one too: libva looks for a driver of that
+// name and finds none.
+bool ForeignVaDriverName(const std::string& name);
+
+// Removes such a LIBVA_DRIVER_NAME from this process, and so from the ones it
+// starts. Call with UseAmdRuntime, before any thread exists and before
+// GStreamer scans its plugins. Returns what it did, for the startup log, or
+// nothing where it left the environment alone.
+std::optional<std::string> UseAmdVaDriver();
 
 // Check the plugin registry after gst_init. A selected private plugin must load
 // from that exact file, even if the registry also contains a system copy.

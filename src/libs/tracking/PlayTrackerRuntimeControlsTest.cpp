@@ -1,7 +1,11 @@
 #include "hstream/src/libs/tracking/PlayTrackerRuntimeControls.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <utility>
+
+#include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerRuntimeConfig.h"
 
 namespace {
 void Check(bool condition, const char* message) {
@@ -9,6 +13,121 @@ void Check(bool condition, const char* message) {
     std::cerr << message << '\n';
     std::abort();
   }
+}
+
+// The five breakaway detection sliders, from the baseline through the published
+// document to the fields the native tracker reads.
+void CheckBreakawayDetection(
+    const YAML::Node& baseline,
+    const YAML::Node& source,
+    const hm::tracking::CameraControlValues& defaults) {
+  const auto canonical = baseline["rink"]["camera"]["breakaway_detection"];
+  Check(
+      defaults.at("Breakaway_Skater_Speed_x10") ==
+              std::llround(canonical["min_considered_group_velocity"].as<double>() * 10) &&
+          defaults.at("Breakaway_Group_Share_x100") ==
+              std::llround(canonical["group_ratio_threshold"].as<double>() * 100) &&
+          defaults.at("Breakaway_Catch_Up_Gain_x100") ==
+              std::llround(canonical["group_velocity_speed_ratio"].as<double>() * 100) &&
+          defaults.at("Breakaway_Speed_Limit_Scale_x10") ==
+              std::llround(canonical["scale_speed_constraints"].as<double>() * 10) &&
+          defaults.at("Breakaway_Nonstop_Frames") == canonical["nonstop_delay_count"].as<int>(),
+      "Breakaway detection defaults were not read from the canonical baseline keys");
+
+  auto values = defaults;
+  values["Breakaway_Skater_Speed_x10"] = defaults.at("Breakaway_Skater_Speed_x10") + 15;
+  values["Breakaway_Group_Share_x100"] = 62;
+  // Zero is a real gain, unlike the overshoot ratio's floor of 0.01.
+  values["Breakaway_Catch_Up_Gain_x100"] = 0;
+  values["Breakaway_Nonstop_Frames"] = defaults.at("Breakaway_Nonstop_Frames") + 5;
+  const auto published = hm::tracking::BuildPlaytrackerRuntimeControls(
+      source,
+      values,
+      defaults,
+      {"Breakaway_Skater_Speed_x10",
+       "Breakaway_Group_Share_x100",
+       "Breakaway_Catch_Up_Gain_x100",
+       "Breakaway_Speed_Limit_Scale_x10",
+       "Breakaway_Nonstop_Frames"},
+      false);
+  Check(published.ok(), "Valid breakaway detection controls were rejected");
+  const auto tracker = (*published)["play-tracker"];
+  const auto delta = tracker["hstream-runtime-tuning"];
+  const double skater_speed = values.at("Breakaway_Skater_Speed_x10") / 10;
+  const double speed_limit_scale = defaults.at("Breakaway_Speed_Limit_Scale_x10") / 10;
+  const int nonstop_frames = static_cast<int>(values.at("Breakaway_Nonstop_Frames"));
+  Check(
+      delta.size() == 5 && delta["min-considered-group-velocity"].as<double>() == skater_speed &&
+          delta["group-ratio-threshold"].as<double>() == 0.62 &&
+          delta["group-velocity-speed-ratio"].as<double>() == 0 &&
+          delta["scale-speed-constraints"].as<double>() == speed_limit_scale &&
+          delta["nonstop-delay-count"].as<int>() == nonstop_frames,
+      "Breakaway detection sliders changed units on the way to the tracker");
+  // Detector settings belong to the tracker, not to either camera box. Only
+  // the changed ones join the two overshoot keys at its root.
+  Check(
+      tracker["min-considered-group-velocity"].as<double>() == skater_speed &&
+          tracker["group-ratio-threshold"].as<double>() == 0.62 &&
+          tracker["group-velocity-speed-ratio"].as<double>() == 0 &&
+          tracker["nonstop-delay-count"].as<int>() == nonstop_frames && !tracker["scale-speed-constraints"].IsDefined(),
+      "Changed breakaway detection settings were not recorded at the tracker root");
+  for (const auto& box : tracker["live-boxes"])
+    Check(
+        !box["group-ratio-threshold"].IsDefined() && !box["nonstop-delay-count"].IsDefined(),
+        "A detector setting was written to a camera box");
+
+  // The native parser ignores keys it does not know, so a renamed key would
+  // otherwise vanish without an error.
+  const auto parsed = DsPlayTrackerLoadRuntimeTuningContents(YAML::Dump(*published));
+  Check(parsed.ok(), "The native tracker rejected the published breakaway detection document");
+  Check(
+      parsed->min_considered_group_velocity == static_cast<float>(skater_speed) &&
+          parsed->group_ratio_threshold == 0.62f && parsed->group_velocity_speed_ratio == 0.0f &&
+          parsed->scale_speed_constraints == static_cast<float>(speed_limit_scale) &&
+          parsed->nonstop_delay_count == nonstop_frames,
+      "The native tracker did not read every published breakaway detection setting");
+
+  for (const auto& [id, value] :
+       {std::pair{"Breakaway_Skater_Speed_x10", 0.0},
+        std::pair{"Breakaway_Skater_Speed_x10", 1001.0},
+        std::pair{"Breakaway_Group_Share_x100", 49.0},
+        std::pair{"Breakaway_Group_Share_x100", 101.0},
+        std::pair{"Breakaway_Catch_Up_Gain_x100", -1.0},
+        std::pair{"Breakaway_Catch_Up_Gain_x100", 301.0},
+        std::pair{"Breakaway_Speed_Limit_Scale_x10", -1.0},
+        std::pair{"Breakaway_Speed_Limit_Scale_x10", 101.0},
+        std::pair{"Breakaway_Nonstop_Frames", -1.0},
+        std::pair{"Breakaway_Nonstop_Frames", 121.0},
+        std::pair{"Breakaway_Nonstop_Frames", 2.5}}) {
+    auto rejected = defaults;
+    rejected[id] = value;
+    Check(
+        !hm::tracking::BuildPlaytrackerRuntimeControls(source, rejected, defaults, {id}, false).ok(),
+        "A breakaway detection value outside its slider range was published");
+  }
+
+  auto configured = YAML::Clone(baseline);
+  auto configured_detection = configured["rink"]["camera"]["breakaway_detection"];
+  configured_detection["min_considered_group_velocity"] = 4.5;
+  configured_detection["group_ratio_threshold"] = 0.75;
+  configured_detection["group_velocity_speed_ratio"] = 1.25;
+  configured_detection["scale_speed_constraints"] = 0;
+  configured_detection["nonstop_delay_count"] = 9;
+  const auto read = hm::tracking::ReadPlaytrackerControlValues(configured);
+  Check(
+      read.ok() && read->at("Breakaway_Skater_Speed_x10") == 45 && read->at("Breakaway_Group_Share_x100") == 75 &&
+          read->at("Breakaway_Catch_Up_Gain_x100") == 125 && read->at("Breakaway_Speed_Limit_Scale_x10") == 0 &&
+          read->at("Breakaway_Nonstop_Frames") == 9,
+      "Configured breakaway detection was not read back in slider units");
+  // The tracker refuses a share below one half, so it cannot be a control value.
+  configured_detection["group_ratio_threshold"] = 0.4;
+  Check(
+      !hm::tracking::ReadPlaytrackerControlValues(configured).ok(),
+      "A group share the tracker rejects was accepted as a control value");
+  configured_detection.remove("group_ratio_threshold");
+  Check(
+      !hm::tracking::ReadPlaytrackerControlValues(configured).ok(),
+      "A missing breakaway detection default was silently supplied");
 }
 } // namespace
 
@@ -119,5 +238,6 @@ play-tracker:
         !hm::tracking::ReadPlaytrackerControlValues(canonical, &materialized).ok(),
         "Incomplete native role state silently fell back to canonical values");
   }
+  CheckBreakawayDetection(baseline, source, defaults);
   return 0;
 }

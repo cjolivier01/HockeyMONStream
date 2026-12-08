@@ -537,10 +537,13 @@ def picture_levels(archive):
 
 
 def pause_and_resume(args):
-    """A launch that is paused at its twelfth pair, stopped for a second, resumed, and asked to end ten pairs on.
+    """A launch that is paused at its twelfth pair, stopped for a second and resumed. Ten pairs on it is paused
+    again and, when it acknowledges that, resumed and asked to end in one write.
 
     Returns its exit status, what it printed, the pairs it reported, how far the exchange got, which is
-    `ending` once the run was asked to end, and the pairs it had reported when it was asked.
+    `ending` once the run was asked to end, and the pairs it had reported when it acknowledged the second
+    pause. The runner prints that acknowledgement after the record of every pair the source was given, so
+    the count is the run's own and not how far this reader had come.
     """
     process = subprocess.Popen(args, env=clean_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -574,9 +577,8 @@ def pause_and_resume(args):
                     send("@process-pause 9")
                     state = "asked"
                 elif state == "resumed" and frames >= resumed_at + 10:
-                    send("@quit")
-                    state = "ending"
-                    asked_at = frames
+                    send("@process-pause 10")
+                    state = "asked again"
             elif "HSTREAM_PROCESS_PAUSE status=prepared generation=9" in line and state == "asked":
                 # The desktop stops the process when it reads this line.
                 os.kill(process.pid, signal.SIGSTOP)
@@ -588,6 +590,10 @@ def pause_and_resume(args):
             elif "HSTREAM_PROCESS_PAUSE status=resumed generation=9" in line and state == "paused":
                 resumed_at = frames
                 state = "resumed"
+            elif "HSTREAM_PROCESS_PAUSE status=prepared generation=10" in line and state == "asked again":
+                asked_at = frames
+                send("@process-resume 10\n@quit")
+                state = "ending"
         return process.wait(timeout=30), log, frames, state, asked_at
     finally:
         if process.poll() is None:
@@ -689,16 +695,23 @@ def stitched_case(cli, game, start, directory, case):
     paused = None
     if alone:
         # With the stitched archive alone, no output takes the Program path's picture, and a pause waits for
-        # that path's own end. The run is paused, stopped, resumed and asked to end. It must acknowledge
-        # the pause and the resume, end within sixty pairs of the request, and publish as many pictures as
-        # the pairs it reported. Sixty pairs are a second of video: the pairs in work when the request came
-        # are far fewer, and a run that went on to its limit of 20 s would report over a thousand more.
+        # that path's own end. The run is paused, stopped and resumed, and ten pairs on paused again; at that
+        # acknowledgement it is resumed and asked to end in one write. It must acknowledge both pauses and
+        # the first resume, report at most sixty pairs after the second acknowledgement, and publish as many
+        # pictures as the pairs it reported. The count at an acknowledgement is the run's own: every pair
+        # the source was given is reported before it. Sixty pairs are a second of video. The launch has a
+        # clip end 20 s after its start, so that the run says why it ended: `interrupted` where a stop was
+        # requested, `end-boundary` or `source-eos` where it reached its clip end or the recording's end
+        # without one.
         args, _, held = launch(case + "-paused")
-        status, text, paused, state, asked_at = pause_and_resume(args + ["-t=20"])
+        status, text, paused, state, asked_at = pause_and_resume(
+            args + ["--clip-end-time=" + str(Decimal(start) + 20)])
         assert status == 0 and state == "ending", (case, status, state, "".join(text)[-2000:])
         finished = [line for line in text if line.startswith("HSTREAM_AMD_COMPLETE ")]
         assert len(finished) == 1 and ("frames=%d " % paused) in finished[0], (case, finished, paused)
         assert 22 <= asked_at <= paused <= asked_at + 60, (case, "the run did not end at its stop", asked_at, paused)
+        ended = [line.strip().split("reason=", 1)[1] for line in text if line.startswith("HSTREAM_CLIP_RESULT ")]
+        assert ended == ["interrupted"], (case, "the run did not end by its stop", ended)
         verify_clip(held, paused)
     print(json.dumps(dict(case=case, exit=code, frames=reported, panorama=[width, height], encoded=list(encoded),
                           detail=None if detail is None else round(detail), exposure=toned,
@@ -1018,7 +1031,7 @@ def seek_case(cli, game, start, directory, case):
         # which can differ from this one's by the rounding of a nanosecond.
         found = [int(line.rsplit("=", 1)[1]) for line in held.stdout.splitlines()
                  if line.startswith("HSTREAM_SEEK status=ok generation=1 position_ns=")]
-        assert len(found) == 1 and abs(found[0] - (place + 1000)) <= 1000, (
+        assert len(found) == 1 and abs(found[0] - (place + 1000)) <= 2, (
             case, "the seek did not find the last pair", found, place + 1000)
         assert "HSTREAM_PROCESS_PAUSE status=prepared" not in held.stdout, (
             case, "a run at the recording's end took a pause")

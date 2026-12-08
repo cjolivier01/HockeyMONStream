@@ -227,7 +227,16 @@ def check(binary, replay, root, *, selected_media, dense=False):
                 not state["open"] and not state["playing"] and state["operation"] == "0"
             )
             if not selected_media:
-                command("trial", **trial)
+                # Breakaway detection overrides take the desktop sliders' bounds,
+                # and a saved trial records the ones it used.
+                breakaway = {"group-ratio-threshold": 1.0, "nonstop-delay-count": 4}
+                rejected = command(
+                    "trial",
+                    "rejected",
+                    **{**trial, "tuning": {"group-ratio-threshold": 0.4}},
+                )
+                assert "group-ratio-threshold" in rejected["error"], rejected
+                command("trial", **{**trial, "tuning": breakaway})
                 catalog = json.loads(
                     (root / "camera-experiment-catalog.json").read_text()
                 )
@@ -304,6 +313,10 @@ def check(binary, replay, root, *, selected_media, dense=False):
                 committed_token = token()
                 saved = command("save", save_token=committed_token)
                 descriptor = yaml.safe_load((root / saved["saved"]).read_text())
+                assert (
+                    descriptor["tuning"]["play-tracker"]["hstream-runtime-tuning"]
+                    == breakaway
+                )
                 assert descriptor["media"]["kind"] == "none"
                 assert (
                     "path" not in descriptor["media"]

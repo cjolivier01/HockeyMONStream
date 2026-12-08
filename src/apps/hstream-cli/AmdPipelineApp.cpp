@@ -1115,6 +1115,8 @@ int main(int argc, char** argv) {
     std::cerr << "hstream-cli runtime setup failed: " << runtime << '\n';
     return 78;
   }
+  // A session set up for another vendor's GPU can name its VA driver for every process.
+  const auto va_driver = hm::gpu::UseAmdVaDriver();
   hm::diagnostics::Initialize("hstream-cli", argc ? argv[0] : nullptr);
   g_set_print_handler(+[](const gchar* message) {
     hm::diagnostics::Log("stdout", message ? message : "");
@@ -1145,6 +1147,8 @@ int main(int argc, char** argv) {
   // collision has its cause beside it.
   for (const auto& note : runtime_notes)
     g_printerr("AMD runtime: %s. `make perf-rocm` prepares the private builds.\n", note.c_str());
+  if (va_driver)
+    g_printerr("AMD session: %s.\n", va_driver->c_str());
   int result = 0;
   std::filesystem::path owned_game;
   std::string owned_token;
@@ -1163,6 +1167,17 @@ int main(int argc, char** argv) {
           !platform || !*platform || std::string(platform) == "egl",
           "AMD Program preview requires GST_GL_PLATFORM=egl");
       g_setenv("GST_GL_PLATFORM", "egl", TRUE);
+      // A window the launch names is an X11 window, named by its ID. In a
+      // Wayland session GStreamer's GL would open the Wayland display instead
+      // and take that ID for a Wayland surface. A preview with a window of its
+      // own keeps GStreamer's choice.
+      if (args.window || !args.preview_windows.empty()) {
+        const auto* window = g_getenv("GST_GL_WINDOW");
+        Require(
+            !window || !*window || std::string(window) == "x11",
+            "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11");
+        g_setenv("GST_GL_WINDOW", "x11", TRUE);
+      }
     }
     XInitThreads();
     gst_init(&argc, &argv);

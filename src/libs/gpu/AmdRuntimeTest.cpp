@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -537,6 +538,37 @@ void TestMigraphx(const fs::path& root) {
 }
 } // namespace
 
+// A VA driver the session names for every process is not this backend's to obey.
+void TestVaDriver() {
+  using hm::gpu::ForeignVaDriverName;
+  using hm::gpu::UseAmdVaDriver;
+  Check(!ForeignVaDriverName("radeonsi"), "The AMD driver's name was foreign");
+  // libva takes an empty value for a name as well, and finds no driver of it.
+  for (const char* name : {"nvidia", "iHD", "i965", "nouveau", "radeonsi ", "RADEONSI", ""})
+    Check(ForeignVaDriverName(name), std::string("Another driver's name was taken: \"") + name + "\"");
+  const auto value = [] {
+    const char* found = ::getenv("LIBVA_DRIVER_NAME");
+    return found ? std::optional<std::string>(found) : std::nullopt;
+  };
+  // Mesa's AMD driver and an unset variable are left as they are, and nothing is said.
+  ::setenv("LIBVA_DRIVER_NAME", "radeonsi", 1);
+  Check(!UseAmdVaDriver() && value() == std::string("radeonsi"), "The AMD driver's name was removed or reported");
+  ::unsetenv("LIBVA_DRIVER_NAME");
+  Check(!UseAmdVaDriver() && !value(), "An unset driver name was reported");
+  // Another vendor's is removed, and the log is told which. So is an empty one.
+  ::setenv("LIBVA_DRIVER_NAME", "nvidia", 1);
+  auto said = UseAmdVaDriver();
+  Check(
+      said && said->find("LIBVA_DRIVER_NAME=nvidia is not used") == 0 && !value(),
+      "Another vendor's driver name stayed in the environment, or its removal was not said");
+  Check(!UseAmdVaDriver(), "A removal was reported twice");
+  ::setenv("LIBVA_DRIVER_NAME", "", 1);
+  said = UseAmdVaDriver();
+  Check(
+      said && said->find("LIBVA_DRIVER_NAME=\"\" is not used") == 0 && !value(),
+      "An empty driver name stayed in the environment, or its removal was not said");
+}
+
 int main() {
   char directory[] = "/tmp/hstream-amd-runtime-XXXXXX";
   if (!::mkdtemp(directory)) {
@@ -549,6 +581,7 @@ int main() {
   try {
     TestVa(root);
     TestMigraphx(root);
+    TestVaDriver();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     result = 1;

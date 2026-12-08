@@ -49,7 +49,8 @@ absl::StatusOr<CameraControlValues> ReadPlaytrackerControlValues(
              {"Ignore_Largest_Count", "rink.tracking.cam_ignore_largest_count"},
              {"Zoom_In_Aggressiveness", "rink.camera.zoom_in_aggressiveness"},
              {"Overshoot_Stop_Delay_Frames", "rink.camera.breakaway_detection.overshoot_stop_delay_count"},
-             {"Post_Nonstop_Stop_Delay_Frames", "rink.camera.breakaway_detection.post_nonstop_stop_delay_count"}})
+             {"Post_Nonstop_Stop_Delay_Frames", "rink.camera.breakaway_detection.post_nonstop_stop_delay_count"},
+             {"Breakaway_Nonstop_Frames", "rink.camera.breakaway_detection.nonstop_delay_count"}})
       result[id] = required(path).as<int>();
     result["Cancel_Stop_On_Opposite_Direction"] = required("rink.camera.cancel_stop_on_opposite_dir").as<bool>();
     result["Ignore_Oversized_Players"] = required("rink.tracking.cam_ignore_oversized").as<bool>();
@@ -60,7 +61,14 @@ absl::StatusOr<CameraControlValues> ReadPlaytrackerControlValues(
     for (const auto& [id, path, scale] :
          {std::tuple{"Oversized_Player_Percent", "rink.tracking.cam_oversized_percent", 1.0},
           std::tuple{
-              "Overshoot_Speed_Ratio_x100", "rink.camera.breakaway_detection.overshoot_scale_speed_ratio", 100.0}}) {
+              "Overshoot_Speed_Ratio_x100", "rink.camera.breakaway_detection.overshoot_scale_speed_ratio", 100.0},
+          std::tuple{
+              "Breakaway_Skater_Speed_x10", "rink.camera.breakaway_detection.min_considered_group_velocity", 10.0},
+          std::tuple{"Breakaway_Group_Share_x100", "rink.camera.breakaway_detection.group_ratio_threshold", 100.0},
+          std::tuple{
+              "Breakaway_Catch_Up_Gain_x100", "rink.camera.breakaway_detection.group_velocity_speed_ratio", 100.0},
+          std::tuple{
+              "Breakaway_Speed_Limit_Scale_x10", "rink.camera.breakaway_detection.scale_speed_constraints", 10.0}}) {
       const double number = required(path).as<double>() * scale;
       if (!std::isfinite(number) || number < 0 || (scale != 1.0 && number > std::numeric_limits<int>::max()))
         throw std::invalid_argument(std::string("Invalid camera control ") + path);
@@ -175,7 +183,14 @@ absl::StatusOr<YAML::Node> BuildPlaytrackerRuntimeControls(
       if (spec.runtime_key)
         tuning[spec.runtime_key] = NativeValue(spec, values.at(id));
     }
-    for (const char* id : {"Overshoot_Stop_Delay_Frames", "Overshoot_Speed_Ratio_x100"}) {
+    for (const char* id :
+         {"Overshoot_Stop_Delay_Frames",
+          "Overshoot_Speed_Ratio_x100",
+          "Breakaway_Skater_Speed_x10",
+          "Breakaway_Group_Share_x100",
+          "Breakaway_Catch_Up_Gain_x100",
+          "Breakaway_Speed_Limit_Scale_x10",
+          "Breakaway_Nonstop_Frames"}) {
       const auto& spec = by_id.at(id);
       if (values.at(id) != defaults.at(id))
         tracker[spec.runtime_key] = NativeValue(spec, values.at(id));

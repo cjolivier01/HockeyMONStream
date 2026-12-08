@@ -1,9 +1,11 @@
 #include "hstream/src/gst-plugins/gst-amd-program/ProgramElement.h"
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
+#include <gst/video/video.h>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
@@ -14,6 +16,13 @@ namespace {
 void Check(bool ok, const char* message) {
   if (!ok)
     throw std::runtime_error(message);
+}
+// A video meta's callbacks that are not GStreamer's defaults. Nothing calls them.
+gboolean MapNothing(GstVideoMeta*, guint, GstMapInfo*, gpointer*, gint*, GstMapFlags) {
+  return FALSE;
+}
+gboolean UnmapNothing(GstVideoMeta*, guint, GstMapInfo*) {
+  return FALSE;
 }
 struct Counts {
   unsigned reset{}, frames{};
@@ -124,6 +133,49 @@ void Run() {
     Check(!freed, "Output handoff released its source pool buffer early");
     gst_buffer_unref(*header);
     Check(freed, "Output handoff leaked its source pool buffer");
+  }
+  {
+    // A picture's plane layout goes with the header: a consumer that imports the memories reads it there.
+    // 64x48 with four columns and two rows of padding: 50 rows of luma and 25 of chroma, 68 bytes each.
+    auto* picture = gst_buffer_new_allocate(nullptr, 32 + 68 * (50 + 25), nullptr);
+    gsize offsets[GST_VIDEO_MAX_PLANES] = {32, 32 + 68 * 50};
+    gint strides[GST_VIDEO_MAX_PLANES] = {68, 68};
+    auto* written = gst_buffer_add_video_meta_full(
+        picture, GST_VIDEO_FRAME_FLAG_NONE, GST_VIDEO_FORMAT_NV12, 64, 48, 2, offsets, strides);
+    GstVideoAlignment alignment;
+    gst_video_alignment_reset(&alignment);
+    alignment.padding_right = 4;
+    alignment.padding_bottom = 2;
+    alignment.stride_align[0] = alignment.stride_align[1] = 3;
+    Check(written && gst_video_meta_set_alignment(written, alignment), "Cannot describe the test picture");
+    Check(
+        written->alignment.padding_right == 4 && written->alignment.padding_bottom == 2 &&
+            written->alignment.stride_align[0] == 3 && written->alignment.stride_align[1] == 3,
+        "The test picture's alignment is not the one it was given");
+    written->id = 3;
+    // Callbacks of the test's own: the defaults are the same for every meta, and would hide a copy that drops them.
+    written->map = MapNothing;
+    written->unmap = UnmapNothing;
+    auto header = hm::program::gst::WritableHeader(gst_buffer_ref(picture));
+    Check(header.ok() && *header != picture, "A shared picture was handed on as it was");
+    const auto* kept = gst_buffer_get_video_meta(*header);
+    Check(
+        kept && kept != written && kept->buffer == *header && kept->id == 3 && kept->format == GST_VIDEO_FORMAT_NV12 &&
+            kept->width == 64 && kept->height == 48 && kept->n_planes == 2 && kept->offset[0] == 32 &&
+            kept->offset[1] == 32 + 68 * 50 && kept->stride[0] == 68 && kept->stride[1] == 68 &&
+            std::memcmp(&kept->alignment, &written->alignment, sizeof(GstVideoAlignment)) == 0 &&
+            kept->map == MapNothing && kept->unmap == UnmapNothing,
+        "Output handoff lost the picture's plane layout");
+    gpointer state = nullptr;
+    int metas = 0;
+    while (gst_buffer_iterate_meta_filtered(*header, &state, GST_VIDEO_META_API_TYPE))
+      ++metas;
+    Check(metas == 1, "Output handoff described the picture more than once");
+    gst_buffer_unref(*header);
+    // A picture nobody else holds is handed on as it is, layout and all.
+    auto own = hm::program::gst::WritableHeader(picture);
+    Check(own.ok() && *own == picture && gst_buffer_get_video_meta(*own) != nullptr, "A writable picture was replaced");
+    gst_buffer_unref(*own);
   }
   Check(hm::program::gst::RegisterProgramPlugin(), "Cannot register plugin");
   auto* unconfigured = gst_element_factory_make("hmamdinfer", nullptr);

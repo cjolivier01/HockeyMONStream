@@ -2,6 +2,7 @@
 
 #include <opencv2/opencv.hpp>
 #include <unistd.h>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -574,6 +575,49 @@ int main(int argc, char** argv) {
         descriptor["frames"].size() == 150 &&
             descriptor["media"]["telemetry_origin_pts_ns"].as<uint64_t>() == 2000000000,
         "saved trial includes exact input range and manual media mapping");
+    // Breakaway detection is a trial override like the other camera settings.
+    const auto declares_breakaway = [](const std::vector<Frame>& frames) {
+      return std::any_of(
+          frames.begin(), frames.end(), [](const Frame& frame) { return frame.tracking.breakaway_target.has_value(); });
+    };
+    check(declares_breakaway(baseline->frames), "fixture skaters move together fast enough for a breakaway");
+    DsPlayTrackerRuntimeTuning full_share;
+    full_share.group_ratio_threshold = 1.0f;
+    full_share.group_velocity_speed_ratio = 0.5f;
+    full_share.scale_speed_constraints = 2.5f;
+    full_share.nonstop_delay_count = 4;
+    const auto no_breakaway = (*session)->RunTrial("no breakaway", full_share);
+    check(no_breakaway.ok(), no_breakaway.status().ToString());
+    check(
+        !declares_breakaway(no_breakaway->frames) && !same_frames(no_breakaway->frames, baseline->frames),
+        "a group share of one never declares a breakaway, which changes the trajectory");
+    DsPlayTrackerRuntimeTuning fast_skaters;
+    fast_skaters.min_considered_group_velocity = 1000.0f;
+    const auto too_slow = (*session)->RunTrial("too slow", fast_skaters);
+    check(
+        too_slow.ok() && !declares_breakaway(too_slow->frames) && same_frames(too_slow->frames, no_breakaway->frames),
+        "skaters under the trial speed never count toward a breakaway");
+    DsPlayTrackerRuntimeTuning low_share, still_skaters, negative_frames;
+    low_share.group_ratio_threshold = 0.4f;
+    still_skaters.min_considered_group_velocity = 0.0f;
+    negative_frames.nonstop_delay_count = -1;
+    for (const auto& refused : {low_share, still_skaters, negative_frames})
+      check(!(*session)->RunTrial("refused", refused).ok(), "breakaway detection the tracker refuses fails the trial");
+    const auto after_refusal = (*session)->RunTrial("baseline after refusal", unchanged);
+    check(
+        after_refusal.ok() && same_frames(after_refusal->frames, baseline->frames),
+        "a refused breakaway trial leaves the saved start unchanged");
+    check(
+        (*session)->SaveTrial((directory / "breakaway-trial.yaml").string(), *no_breakaway, binding).ok(),
+        "breakaway trial saves");
+    const auto saved_detection = YAML::LoadFile(
+        (directory / "breakaway-trial.yaml").string())["tuning"]["play-tracker"]["hstream-runtime-tuning"];
+    check(
+        saved_detection.size() == 4 && saved_detection["group-ratio-threshold"].as<float>() == 1.0f &&
+            saved_detection["group-velocity-speed-ratio"].as<float>() == 0.5f &&
+            saved_detection["scale-speed-constraints"].as<float>() == 2.5f &&
+            saved_detection["nonstop-delay-count"].as<int>() == 4,
+        "saved trial records each breakaway detection override");
     MediaBinding no_media;
     no_media.telemetry_origin_pts_ns = binding.telemetry_origin_pts_ns;
     check(

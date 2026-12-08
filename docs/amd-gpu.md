@@ -22,7 +22,7 @@ Program, 4K and mobile archives through the shared graph, together or alone.
 Its single HEVC archive has passed managed publication and cancellation on
 the RX 9060 XT.
 [Streaming archive command and limitations](#opt-in-streaming-program-archive-cli)
-[Milestone status](gpu-backend-parity-design.md#status-on-december-3-2026) ·
+[Milestone status](gpu-backend-parity-design.md#status-on-december-7-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)
 
@@ -509,6 +509,16 @@ and a newer runtime in the cache does not replace it. After the re-execution
 the CLI checks the result and stops with exit code 78 if the runtime still
 lost. The private MIGraphX core described under MIGraphX and Mesa library
 isolation is selected in the same pass.
+
+The CLI and the desktop then remove a `LIBVA_DRIVER_NAME` that names another
+vendor's driver, and say so on stderr as `AMD session: ...`. libva takes the
+driver of a render node from the node's kernel driver, and that variable
+replaces the choice for every node a process opens. A login session set up for
+an NVIDIA desktop, in a home that an AMD host shares, names `nvidia`; the VA
+plugin then registers no decoder for the AMD GPU, and the run stops with
+`Missing MP4/VA decoder, postprocessor or appsink`. `radeonsi`, which libva
+would choose itself, is left as it is. Every other value is removed, the empty
+one included: libva 2.23 takes that for a name too and fails to initialize.
 
 An explicit prefix that is unusable fails startup with exit code 78; it never
 falls back to the cache or the system. A cached runtime built for another
@@ -1316,6 +1326,20 @@ The CLI and desktop now compose these components with cached model preparation,
 audio and managed archives, as described below. Automatic calibration remains
 unavailable on AMD; playback requires saved reviewed calibration.
 
+The models that calibration and the desktop run through ONNX Runtime run on the
+CPU in a ROCm build. The runtime both builds link has a CUDA provider and a CPU
+one, and none for an AMD GPU. `onnx/Session` serves a session asked for on the
+GPU from the CPU there, with the CPU's graph where its caller names one, and
+prints `HSTREAM_ONNX_FALLBACK provider=cpu reason=no-amd-provider`. It does not
+probe or load CUDA from an AMD process. The rink model behind camera
+orientation and the ice mask, and the neural matchers, ask for the GPU by
+default. SuperPoint has a graph of its own for the GPU. With
+`stitching.control_point_execution_provider: cuda` and the stock model paths,
+that file must still be among the models, because its path is resolved before
+the session is made. `cpu` there asks for the CPU's graph alone. So does
+`HM_FEATURE_MATCHER_ONNX_MODEL` where neither provider's own variable is set:
+it then names one graph for both.
+
 ## Shared Program configuration
 
 `common/ConfigPath` resolves and updates YAML paths without depending on GPU or
@@ -1906,7 +1930,12 @@ and `00:01:02.099` agree without rounding distinct references together.
 current saved configuration while the processor holds the Hugin artifact-load
 lock, and carries the owner into rink-mask loading. A replacement calibration
 during source/model preparation therefore fails startup. These arguments do
-not trigger automatic calibration.
+not trigger automatic calibration. The revision check passes when the saved
+owner is the requested one and its status is `complete`. It does not read the
+record's `artifacts_invalidated` flag: the solver sets that when it commits a
+solve as complete, and the desktop keeps it when it records that solve's
+finished rink mask, so the flag does not say that a complete calibration cannot
+be played.
 
 `VaProgramSink` observes glimagesink's draw callback and fences the GL thread
 from the processing owner before announcing `ready`. Submitted buffers and
@@ -1915,7 +1944,20 @@ An activation watermark excludes queued old frames from readiness; seeking
 resets that watermark with the output timeline. Disabling fences earlier draws
 and draws black on subsequent exposes. Audio mute remains independently
 controlled. The CLI selects EGL before creating GStreamer threads because GLX
-cannot negotiate the P010 DMA-BUF path. No video is mapped or read back.
+cannot negotiate the P010 DMA-BUF path. For a launch that names a window, the
+desktop's or `--render-window-id`, it selects GStreamer's X11 window system as
+well (`GST_GL_WINDOW=x11`): the window is an X11 window named by its ID. In a
+Wayland session, with the variable unset, GStreamer's GL opened the Wayland
+display on rocky and took that ID for a Wayland surface, which crashed the run.
+Such a launch takes the variable unset, empty or `x11`, and refuses another
+value. A preview with a window of its own keeps GStreamer's choice. The
+desktop asks Qt which platform it chose, once its application object exists.
+Where that is `xcb`, which the desktop asks for itself when `QT_QPA_PLATFORM`
+is empty and `DISPLAY` is set, it sets the variable to `x11` for itself and
+for the CLI it starts, since its camera tabs' player draws into its windows
+the same way. It replaces another value there and says so on stderr. On any
+other Qt platform it leaves the variable alone. No video is mapped or read
+back.
 
 `NativePreviewSurface` clears native sink children as well as its own surface
 on resize/remap. This includes glimagesink's child window while its process is
@@ -1933,7 +1975,10 @@ Program, and requires native readiness plus nonempty track observations.
 This does not qualify other tabs, optional live controls, archive jobs or
 physical monitor/speaker output. The first model compilation can take longer
 than cached startup; a private virtual X11 display and null ALSA device are
-sufficient for protocol qualification.
+sufficient for protocol qualification on a host whose software GL takes the
+preview's DMA-BUF pictures. rocky's does, with GStreamer 1.28.2 and Mesa 26.0.
+On ripper, with GStreamer 1.24.2 and Mesa 25.2, the preview's own pipeline ends
+as `not-negotiated` on such a display, and the check gets no picture.
 
 The native NVIDIA CLI's typed `set-tone-controls` transaction and
 `query-tone-controls` capability/readback are not implemented
@@ -2249,6 +2294,13 @@ The AMD local preview still supports only Player boxes: Play/Rink settings
 fail explicitly. The fenced selectable-browser overlay protocol, mask and
 next-Play mini-map consumer belong to the NVIDIA WebPreviewSession; no AMD browser-target or
 EGL/HIP interoperability qualification is implied.
+
+`PlayTrackerOverlay`, which builds the Play tracking marks, and the five live
+breakaway detection fields of the tracker's runtime tuning are in the shared
+play tracker and build for ROCm; their tests pass on `rocky`. No AMD
+application shows the Play layer, and neither sends tracker runtime tuning, so
+on AMD the breakaway settings are read at startup like the other tracker
+settings. Both remain in the gaps listed below.
 
 Signed end-relative calibration references are accepted when validating saved Program calibration identities. Fresh automatic calibration, including circular frame extraction, retains the existing AMD calibration limitation; this does not add a new AMD calibration graph.
 The shared CPU extraction, signed-reference planning, Defaults and experiment-store regressions pass on `ripper`.
@@ -2631,11 +2683,16 @@ outside the run is moved to the nearer end of it.
 A seek that moves the run ends the parser's turn, in both AMD runners: the
 run looks at where the seek put it before the next queued command is taken. A
 pause queued behind a seek to the recording's end is so not taken, and the
-run ends. A seek the run refuses moves nothing and leaves the parser its
-turn: a Stop queued behind it before the first pair is taken with it, and the
-run still writes no archive. The streaming runner also looks for the
-recording's end before each look for a command, so a pause queued behind a
-seek to the last pair is not taken either: the run plays that pair and ends.
+run ends. A seek the run refuses moves nothing and does not end the parser's
+turn. A Stop queued behind it before the first pair is so taken in the same
+turn, and the run writes no archive, where the turn's input budget holds both
+commands: `runtime.amd.maximum_runtime_command_bytes`, 8192 as shipped. Once
+its last pair has reached the recording's end, the streaming runner also
+looks for that end before its next look for a command, so a pause queued
+behind a seek that lands on the last pair is not taken either: the run plays
+that pair and ends. Before that the runner looks for its commands before it
+reads the next pair, so a Stop that this look takes does not wait for that
+pair.
 
 At a seek the runner does what the contracts ask of a graph owner, in this
 order. It waits until the outputs have taken every pair the source was given,

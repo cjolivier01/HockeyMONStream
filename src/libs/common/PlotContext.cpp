@@ -56,8 +56,11 @@ void PlotContext::reset() {
 }
 
 void PlotContext::apply() {
-  for (NvDsDisplayMeta* display_meta : display_metas_) {
-    // Attach display metadata to the frame
+  // The frame's list is built by prepending. Attach the last chunk first so the
+  // list reads in the order the primitives were drawn; a later chunk must not
+  // end up underneath an earlier one.
+  for (auto chunk = display_metas_.rbegin(); chunk != display_metas_.rend(); ++chunk) {
+    NvDsDisplayMeta* display_meta = *chunk;
     assert(
         (display_meta->num_rects + display_meta->num_lines + display_meta->num_circles + display_meta->num_arrows +
          display_meta->num_labels) > 0);

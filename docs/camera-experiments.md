@@ -213,7 +213,8 @@ while playing or paused. Player boxes use the recorded observations, with stable
 colors and gray `IGNORED` labels for the selected camera policy's exclusions.
 Play tracking uses the same camera boxes, thresholds, clusters, and movement
 geometry as the live preview, computed for Original, Baseline, or the selected
-trial. These drawing choices stay in this dialog and do not change camera policy.
+trial. [Play tracking overlay](play-tracking-overlay.md) explains each mark.
+These drawing choices stay in this dialog and do not change camera policy.
 
 The rink mask comes from the selected database's archived geometry, not the
 current game's calibration. Missing, invalid, or unsupported archived masks disable
