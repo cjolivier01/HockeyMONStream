@@ -569,15 +569,18 @@ ArchivedEdgeAngles archived_edge_angles(
       "The selected recording has an unsupported launch configuration");
   const YAML::Node stitching_config = document["stitching"];
   const YAML::Node mapping = stitching_config ? stitching_config["mapping_backend"] : YAML::Node();
-  if (mapping && mapping.IsScalar()) {
-    const auto backend = stitching::ParseMappingBackend(mapping.as<std::string>());
-    require(backend.ok(), backend.status().ToString());
-    if (*backend == stitching::MappingBackend::kNona) {
-      const auto framing = stitching::read_stitch_projection_framing(document);
-      require(framing.ok(), framing.status().ToString());
-      if (framing->has_leveling_rotation())
-        return {{0.0F, 0.0F}, true};
-    }
+  require(!mapping || mapping.IsNull() || mapping.IsScalar(), "Direct mapping backend must be a string or null");
+  auto backend = stitching::MappingBackend::kNona;
+  if (mapping && !mapping.IsNull()) {
+    const auto parsed = stitching::ParseMappingBackend(mapping.as<std::string>());
+    require(parsed.ok(), parsed.status().ToString());
+    backend = *parsed;
+  }
+  if (backend == stitching::MappingBackend::kNona) {
+    const auto framing = stitching::read_stitch_projection_framing(document);
+    require(framing.ok(), framing.status().ToString());
+    if (framing->has_leveling_rotation())
+      return {{0.0F, 0.0F}, true};
   }
   const YAML::Node value = document["rink"]["camera"]["fixed_edge_rotation_angle"];
   return {angle_values(value), false};

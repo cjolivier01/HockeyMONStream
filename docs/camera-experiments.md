@@ -72,8 +72,8 @@ or checkpoint implementation changes. When native replay rows are absent,
 recorded-only mode uses the archived camera and track rows directly, with a
 full-canvas arena and the launch configuration's fixed-edge rotation. Archived
 property and camera-policy events update those angles at their sample boundaries.
-Direct NONA camera-space leveling suppresses fixed-edge correction across every
-frame and event. Missing rotation provenance fails preparation for those frames.
+Direct NONA camera-space leveling, including an omitted or null mapping backend,
+suppresses fixed-edge correction across every frame and event. Missing rotation provenance fails preparation for those frames.
 
 The defaults come from `camera_experiments.recording_version: latest` and
 `camera_experiments.trajectory_mode: current` in the shared baseline.
