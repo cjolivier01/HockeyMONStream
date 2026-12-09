@@ -73,6 +73,33 @@ live-boxes:
     Check((*scaled_camera)->Reset().ok(), "Reset after invalid source FPS");
     const auto scaled_config = gst_hm_playtracker::create_play_tracker_config(
         canvas, scaled_yaml, true, gst_hm_playtracker::CameraGeometry{rink, 60});
+    // The widest shot stays the picture. Deriving it from the reference rink
+    // instead would cap the frame at the rink's own height, which a 16:9
+    // aspect turns into a narrower frame than the canvas allows.
+    for (const auto& box : scaled_config.living_boxes) {
+      Check(
+          std::abs(box.max_width - canvas.width()) < .001f &&
+              std::abs(box.max_height - canvas.height()) < .001f,
+          "Scaled camera size limits must follow the canvas, not the rink");
+    }
+    Check(
+        std::abs(scaled_config.living_boxes.back().min_height - rink.height() * .3f) < .001f,
+        "Scaled tightest frame must follow the rink");
+    // The rink above exceeds the reference on both axes, so a conversion of
+    // the limits would saturate at the same clamp and this would hold either
+    // way. Repeat it against a reference larger than the rink, where the two
+    // differ, so a regression in the engine's half is caught here too.
+    auto small_rink_yaml = YAML::Clone(scaled_yaml);
+    small_rink_yaml["motion-reference-width"] = 8000;
+    small_rink_yaml["motion-reference-height"] = 6000;
+    const auto small_rink_config = gst_hm_playtracker::create_play_tracker_config(
+        canvas, small_rink_yaml, true, gst_hm_playtracker::CameraGeometry{rink, 60});
+    for (const auto& box : small_rink_config.living_boxes) {
+      Check(
+          std::abs(box.max_width - canvas.width()) < .001f &&
+              std::abs(box.max_height - canvas.height()) < .001f,
+          "Size limits must follow the canvas when the rink is under the reference");
+    }
     hm::play_tracker::PlayTracker expected_camera(canvas, scaled_config);
     for (int frame = 0; frame < 60; ++frame) {
       std::vector<hm::tracking::Observation> tracks;

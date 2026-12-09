@@ -240,7 +240,17 @@ bool supported_camera(const std::string& name) {
   return CAMERA_TYPE_MAX_SPEEDS.count(name) != 0;
 }
 
-void adjust_config(const BBox& arena_box, PlayTrackerConfig& pt_config, const std::string& camera) {
+// `arena_box` carries the tuning units: the reference rink when camera motion
+// is scaled to it, the image itself otherwise. `size_bounds` is always the
+// image the crop is taken from, because the widest shot is bound by the
+// picture. Writing the reference rink into the size limits instead lets
+// ScaleCameraMotion convert them back into the rink's own height, which a
+// fixed aspect ratio then turns into a narrower frame than the picture allows.
+void adjust_config(
+    const BBox& arena_box,
+    PlayTrackerConfig& pt_config,
+    const std::string& camera,
+    const BBox& size_bounds) {
   const float max_camera_speed = CAMERA_TYPE_MAX_SPEEDS.at(camera);
   const float scale = pt_config.play_detector.fps_speed_scale;
   const float camera_box_max_speed_x = std::max(arena_box.width() / max_camera_speed, 12.0f);
@@ -260,14 +270,14 @@ void adjust_config(const BBox& arena_box, PlayTrackerConfig& pt_config, const st
     bcfg.max_speed_h = camera_box_max_speed_y * 1.5 / scale / 1.8;
     bcfg.max_accel_w = camera_box_max_accel_x * 1.1 / scale;
     bcfg.max_accel_h = camera_box_max_accel_y * 1.1 / scale;
-    bcfg.max_width = arena_box.width();
-    bcfg.max_height = arena_box.height();
+    bcfg.max_width = size_bounds.width();
+    bcfg.max_height = size_bounds.height();
     bcfg.min_height = 10;
     ((ResizingConfig*)&bcfg)->stop_resizing_on_dir_change = false;
     ((TranslatingBoxConfig*)&bcfg)->stop_translation_on_dir_change = false;
     bcfg.sticky_sizing = false;
     bcfg.sticky_translation = false;
-    bcfg.arena_box = arena_box;
+    bcfg.arena_box = size_bounds;
   }
   // "Do the final box
   if (!pt_config.living_boxes.empty()) {
@@ -282,14 +292,14 @@ void adjust_config(const BBox& arena_box, PlayTrackerConfig& pt_config, const st
     bcfg.max_speed_h = camera_box_max_speed_y / scale / 1.8;
     bcfg.max_accel_w = camera_box_max_accel_x / scale;
     bcfg.max_accel_h = camera_box_max_accel_y / scale;
-    bcfg.max_width = arena_box.width();
-    bcfg.max_height = arena_box.height();
+    bcfg.max_width = size_bounds.width();
+    bcfg.max_height = size_bounds.height();
     bcfg.min_height = arena_box.height() / 5;
     ((ResizingConfig*)&bcfg)->stop_resizing_on_dir_change = true;
     ((TranslatingBoxConfig*)&bcfg)->stop_translation_on_dir_change = true;
     bcfg.sticky_sizing = true;
     bcfg.sticky_translation = true;
-    bcfg.arena_box = arena_box;
+    bcfg.arena_box = size_bounds;
 
     bcfg.dynamic_acceleration_scaling = true; // EXPERIMENTA
     // bcfg.dynamic_acceleration_scaling = false;
@@ -349,7 +359,7 @@ PlayTrackerConfig create_play_tracker_config(
       : arena_box;
   if (geometry)
     config.play_detector.fps_speed_scale = 1;
-  adjust_config(tuning_arena, config, camera_name);
+  adjust_config(tuning_arena, config, camera_name, arena_box);
   const float max_speed_ratio_x = yaml["max-speed-ratio-x"].as<float>();
   const float max_speed_ratio_y = yaml["max-speed-ratio-y"].as<float>();
   const float max_accel_ratio_x = yaml["max-accel-ratio-x"].as<float>();

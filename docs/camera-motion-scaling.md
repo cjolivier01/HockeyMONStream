@@ -15,7 +15,8 @@ each axis. They are configurable through the normal YAML layers. They are
 not UI controls. HockeyMON's bundled baseline contains the identical values.
 
 For `sx = rink_width / reference_width`, `sy = rink_height / reference_height`
-and `f = processed_fps / reference_fps`, pixel distances scale by their axis,
+and `f = processed_fps / reference_fps`, pixel distances scale by their axis
+(except the two maximum box dimensions, which are image pixels — see below),
 speeds by `sx/f` or `sy/f`, and accelerations by `sx/f²` or `sy/f²`.
 Frame-count durations scale by `f`, rounded to the nearest frame; a positive
 duration remains at least one frame, and zero retains its disabled meaning.
@@ -47,6 +48,33 @@ four-percent padding and full-height permissible camera arena remain crop
 boundaries. They do not determine speed, acceleration, or minimum follower
 height. Detection coordinates and video remain in their original pixel
 coordinates; there are no extra frame copies or mask scans in steady state.
+
+The widest shot is one of those crop constraints, so `adjust_config` writes
+the permissible camera arena into the boxes' `max-width`/`max-height` and
+`MotionScale` only clamps them to it. This is the one place where canvas
+padding does reach the camera, because that arena keeps the full source
+height: a taller canvas permits a taller frame. It is not motion tuning, and
+the distance and frame-count conversions above remain padding-independent.
+
+Converting those two from the reference rink instead pins the frame to the
+rink's own height, and the follower's fixed 16:9 aspect turns that into a
+narrower frame: on a 2520-pixel rink in a 2991-pixel canvas the widest crop
+falls from 5317 × 2991 to 4480 × 2520, 16% of the horizontal field of view,
+which drops the goal off the end of the frame. The minimum still converts,
+because how tight the camera may zoom is a fraction of the ice. Note that
+`max-width`/`max-height` authored by hand under a live box are therefore read
+as image pixels; no shipped configuration sets them.
+
+`rink.camera.max_speed_ratio_*` and `max_accel_ratio_*` multiply the speeds
+and accelerations the arena and camera profile produce. They are applied in
+reference units, before this conversion, so the response they set is the same
+physical speed and acceleration at any cadence. The baseline ships 1.5 and
+2.5; `configs/baseline.yaml` records what was measured and on which recording, and
+what changes for a 29.97 FPS source. `create_play_tracker_config` applies
+them to every live box after `adjust_config` returns, so they also raise the
+zoom speeds `max_speed_w`/`max_speed_h`, and with them the pan-freeze radius
+and the braking threshold, which `TranslatingBox` derives from
+`max_speed_x`.
 
 Live controls retain reference units in their configuration and protocol.
 `DsPlayTrackerApplyCpuRuntimeTuning` converts incoming edits once; zero motion
