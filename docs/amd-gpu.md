@@ -2586,6 +2586,18 @@ them. The archive differs from the NVIDIA application's:
   runner's. The samples count their time from the run's first pair, which lies
   up to one frame after `launch.start-time-ns`.
 
+Camera Experiments refuses this archive. `ReplaySession` and
+`CameraExperimentSource` read an `input-layers.defaults` map as its mark and
+stop, because the precision and tone this runner resolves before
+materialization do not mean what the NVIDIA replay path those two implement
+reads them to mean. The limit follows the database and not the host: an NVIDIA
+desktop refuses an AMD run's database too, so a game this runner recorded has
+no original-camera replay on either backend. Lifting it means mapping this
+archive's pre-materialization semantics onto that reader, not widening the
+check. `docs/camera-experiments.md` states the same limit from the dialog's
+side. The Camera Experiments buttons being disabled in the ROCm desktop build,
+above, is the separate half of this gap.
+
 The database is closed as complete only at the end of a complete run. Every
 output must have ended, and the application must have checked each archive's
 video track: its frame count, codec and size. The runner then stops its bus

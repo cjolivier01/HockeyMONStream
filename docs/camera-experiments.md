@@ -24,7 +24,10 @@ a mismatch instead of substituting a newer calibration. A selected segment whose
 geometry has no stitched-output identity, including a maskless segment, requires
 its uncropped stitched archive rather than launch-time rotation. Preparation does
 not recalibrate. AMD launch envelopes are rejected because their pre-materialization
-precision and tone semantics differ from this NVIDIA replay path.
+precision and tone semantics differ from this NVIDIA replay path; that refusal
+reads the archived envelope rather than the host, so an NVIDIA desktop refuses an
+AMD run's database too. [AMD GPU support](amd-gpu.md) records the gap from the
+recording side.
 
 For legacy and manually configured sources without an archived launch document,
 original-camera preview uses the effective seam blend and feather width from the
