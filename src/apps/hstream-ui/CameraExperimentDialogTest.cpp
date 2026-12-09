@@ -1057,41 +1057,84 @@ bool e2e(const QStringList& raw_args) {
     std::cerr << "Pausing the automatically prepared preview did not restore trial controls\n";
     return false;
   }
-  auto* resume_timeline = widget<QSlider>(dialog, "experimentTimeline");
-  QElapsedTimer pause_timer;
-  pause_timer.start();
-  while (pause_timer.elapsed() < 2000) {
-    QCoreApplication::processEvents();
-    QThread::msleep(2);
-  }
-  const int resume_start_frame = resume_timeline->value();
-  QElapsedTimer resumed;
-  resumed.start();
-  play->click();
-  int previous = resume_start_frame;
-  std::optional<int> first_jump;
-  while (resumed.elapsed() < 1000) {
-    QCoreApplication::processEvents();
-    const int current = resume_timeline->value();
-    if (current != previous) {
-      if (!first_jump)
-        first_jump = current - resume_start_frame;
-      previous = current;
+  const auto check_resume_cadence = [&](const char* context, qint64 measurement_ms) {
+    auto* resume_timeline = widget<QSlider>(dialog, "experimentTimeline");
+    // A freshly prerolled graph can begin with decoder latency. Let normal
+    // playback catch up before measuring the effects of this Pause.
+    play->click();
+    QElapsedTimer warmup;
+    warmup.start();
+    while (warmup.elapsed() < 1000) {
+      QCoreApplication::processEvents();
+      QThread::msleep(2);
     }
-    QThread::msleep(2);
-  }
-  const int advanced = previous - resume_start_frame;
-  std::cout << "Resume cadence: paused_frame=" << resume_start_frame << " advanced=" << advanced
-            << " first_jump=" << first_jump.value_or(0) << '\n';
-  if (advanced < 5 || advanced > 75 || play->text() != "Pause") {
-    std::cerr << "Resume burst ahead of normal video rate after two seconds paused\n";
+    play->click();
+    if (!wait_until([&] { return play->text() == "Resume preview"; })) {
+      std::cerr << "Could not establish steady playback before the Resume cadence check\n";
+      return false;
+    }
+    QElapsedTimer settle;
+    settle.start();
+    while (settle.elapsed() < 200) {
+      QCoreApplication::processEvents();
+      QThread::msleep(2);
+    }
+    const int pause_started = resume_timeline->value();
+    QElapsedTimer pause_timer;
+    pause_timer.start();
+    while (pause_timer.elapsed() < 2000) {
+      QCoreApplication::processEvents();
+      QThread::msleep(2);
+    }
+    const int resume_start_frame = resume_timeline->value();
+    if (resume_start_frame != pause_started) {
+      std::cerr << "Paused playback advanced before Resume\n";
+      return false;
+    }
+    QElapsedTimer resumed;
+    resumed.start();
+    play->click();
+    int previous = resume_start_frame;
+    long advanced = 0;
+    std::optional<int> first_jump;
+    bool backwards = false;
+    while (resumed.elapsed() < measurement_ms) {
+      QCoreApplication::processEvents();
+      const int current = resume_timeline->value();
+      if (current != previous) {
+        const int delta = current - previous;
+        if (delta > 0)
+          advanced += delta;
+        else if (current == 0 && previous == resume_timeline->maximum())
+          ++advanced; // One actual loop boundary, not a backwards seek.
+        else
+          backwards = true;
+        if (!first_jump)
+          first_jump = delta;
+        previous = current;
+      }
+      QThread::msleep(2);
+    }
+    const double rate = (resume_timeline->maximum() + 1) / args[6].toDouble();
+    const double expected = rate * measurement_ms / 1000.0;
+    const long minimum = std::max(1L, static_cast<long>(std::floor(expected * 0.25)));
+    const long maximum = static_cast<long>(std::ceil(expected * 1.25 + 2));
+    std::cout << "Resume cadence " << context << ": paused_frame=" << resume_start_frame << " advanced=" << advanced
+              << " first_jump=" << first_jump.value_or(0) << " allowed=" << minimum << ".." << maximum << '\n';
+    if (!std::isfinite(rate) || rate <= 0 || backwards || advanced < minimum || advanced > maximum ||
+        play->text() != "Pause") {
+      std::cerr << "Resume advanced outside the source-rate bound after two seconds paused\n";
+      return false;
+    }
+    play->click();
+    if (!wait_until([&] { return play->text() == "Resume preview"; })) {
+      std::cerr << "Could not pause after the Resume cadence check\n";
+      return false;
+    }
+    return true;
+  };
+  if (!check_resume_cadence("automatic preview", 1000))
     return false;
-  }
-  play->click();
-  if (!wait_until([&] { return play->text() == "Resume preview"; })) {
-    std::cerr << "Could not pause after the Resume cadence check\n";
-    return false;
-  }
   if (!require_confirmation(dialog))
     return false;
   for (auto* control : dialog.findChildren<QCheckBox*>())
@@ -1565,6 +1608,8 @@ bool e2e(const QStringList& raw_args) {
     return false;
   }
   if (!click_plot_frame(comparison_frame)) // Clicking during playback also pauses on the requested frame.
+    return false;
+  if (!check_resume_cadence("paused plot seek", 500))
     return false;
   auto seek_frame = [&](int frame) {
     timeline->setValue(frame);

@@ -654,18 +654,28 @@ bool CameraExperimentPreview::Seek(std::size_t index, bool play, std::string* er
 }
 
 void CameraExperimentPreview::Pause() {
+  bool seeking = false;
   {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     impl_->playing = false;
+    seeking = impl_->seeking;
     if (impl_->pending_seek)
       impl_->pending_seek->second = false;
   }
   if (!impl_->rebuilding.valid() && impl_->graph) {
-    if (impl_->raw)
+    GstStateChangeReturn changed = GST_STATE_CHANGE_SUCCESS;
+    if (impl_->raw) {
       gst_element_set_locked_state(impl_->sink, TRUE);
-    // Freeze the graph clock as well as presentation so Resume cannot burst
-    // through frames that accumulated while the sink alone was paused.
-    gst_element_set_state(impl_->graph, GST_STATE_PAUSED);
+      changed = gst_element_set_state(impl_->sink, GST_STATE_PAUSED);
+    }
+    if (changed != GST_STATE_CHANGE_FAILURE && !seeking)
+      // Freeze the graph clock as well as presentation so Resume cannot burst
+      // through frames that accumulated while the sink alone was paused.
+      changed = gst_element_set_state(impl_->graph, GST_STATE_PAUSED);
+    if (changed == GST_STATE_CHANGE_FAILURE) {
+      std::lock_guard<std::mutex> lock(impl_->mutex);
+      impl_->error = "Could not pause the retained camera preview.";
+    }
   }
 }
 
@@ -805,18 +815,20 @@ CameraExperimentPreview::Status CameraExperimentPreview::Poll() {
   GstClockTime pts = GST_CLOCK_TIME_NONE;
   const bool acknowledged = s.sink && s.output->Presented(&generation, &pts);
   std::optional<std::pair<std::size_t, bool>> next_seek;
-  bool pause_at_end = false;
+  bool pause_at_end = false, pause_after_presented = false;
   {
     std::lock_guard<std::mutex> lock(s.mutex);
     if (acknowledged && generation == s.generation) {
       s.presented = s.find_frame(pts);
       if (s.presented && (!s.seeking || *s.presented == s.target || s.playing)) {
-        if (s.seeking)
+        if (s.seeking) {
           g_print(
               "HSTREAM_EXPERIMENT_PRESENTED generation=%" G_GUINT64_FORMAT " pts=%" G_GUINT64_FORMAT " frame=%zu\n",
               generation,
               pts,
               *s.presented);
+          pause_after_presented = !s.playing;
+        }
         s.seeking = false;
       }
     }
@@ -848,6 +860,17 @@ CameraExperimentPreview::Status CameraExperimentPreview::Poll() {
         pause_at_end = true;
     } else if (ended && s.playing && !s.last_admitted && !next_seek) {
       s.error = "The video ended before a selected sample was decoded. Check the media binding and range.";
+      pause_at_end = true;
+    }
+  }
+  if (pause_after_presented) {
+    // Preroll requires a running graph. Once the retained frame is
+    // acknowledged, freeze its clock outside the preview mutex.
+    const auto changed = s.graph ? gst_element_set_state(s.graph, GST_STATE_PAUSED) : GST_STATE_CHANGE_FAILURE;
+    if (changed == GST_STATE_CHANGE_FAILURE) {
+      std::lock_guard<std::mutex> lock(s.mutex);
+      s.error = "Could not pause the original-camera preview after preroll.";
+      next_seek.reset();
       pause_at_end = true;
     }
   }

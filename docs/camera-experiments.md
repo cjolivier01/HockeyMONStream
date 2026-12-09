@@ -243,7 +243,9 @@ the transport and preview geometry unchanged: Play reserves its widest label,
 and the progress and activity rows retain their space, so repeated clicks at one position do
 not resize or wrap the controls. Pause also freezes the original-camera graph's
 running time, so Resume continues the queued frames at their normal rate without
-a catch-up burst.
+adding a catch-up burst. A paused original-camera seek finishes presenting its
+exact target before the graph enters `PAUSED`; preroll does not leave its clock
+running behind the retained image.
 
 Preparation and preview startup, seeks, loops, and teardown run in the background.
 Playcropper shutdown is idempotent across GStreamer's stop and finalization, so
