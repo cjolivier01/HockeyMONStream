@@ -62,6 +62,8 @@ struct PlayerPipeline {
 
   bool video_pad_linked = false;
   std::atomic<bool> audio_pad_linked{false};
+  std::atomic<bool> silent_display_eos_received{false};
+  std::atomic<bool> encode_eos_received{false};
   bool playback_announced = false;
   guint bus_watch_id = 0;
 
@@ -88,6 +90,8 @@ struct PlayerPipeline {
     audio_sink = nullptr;
     video_pad_linked = false;
     audio_pad_linked.store(false, std::memory_order_release);
+    silent_display_eos_received.store(false, std::memory_order_release);
+    encode_eos_received.store(false, std::memory_order_release);
     playback_announced = false;
     bus_watch_id = 0;
   }
@@ -136,6 +140,7 @@ struct AppState {
   guint limit_timer_id = 0;
   guint gui_close_deadline_id = 0;
   guint64 duration_ns = GST_CLOCK_TIME_NONE;
+  std::atomic<guint64> pipeline_generation{0};
   bool user_dragging_seek = false;
   bool updating_seek = false;
   bool updating_rate = false;
@@ -361,17 +366,48 @@ static GstPadProbeReturn on_video_timeline_buffer(GstPad* /*pad*/, GstPadProbeIn
 static gboolean gui_close_complete_cb(gpointer user_data);
 static void schedule_end_of_stream(AppState* app);
 
+struct VideoEosRequest {
+  AppState* app;
+  guint64 generation;
+};
+
 static gboolean video_only_eos_cb(gpointer user_data) {
-  schedule_end_of_stream(static_cast<AppState*>(user_data));
+  auto* request = static_cast<VideoEosRequest*>(user_data);
+  AppState* app = request->app;
+  const guint64 generation = request->generation;
+  delete request;
+  if (app && app->gst.pipeline && app->pipeline_generation.load(std::memory_order_acquire) == generation) {
+    schedule_end_of_stream(app);
+  }
   return G_SOURCE_REMOVE;
+}
+
+static void queue_video_only_eos(AppState* app) {
+  if (!app) {
+    return;
+  }
+  g_idle_add(video_only_eos_cb, new VideoEosRequest{app, app->pipeline_generation.load(std::memory_order_acquire)});
+}
+
+static void maybe_queue_silent_recording_eos(AppState* app) {
+  if (app && !app->record_out.empty() && app->gst.silent_display_eos_received.load(std::memory_order_acquire) &&
+      app->gst.encode_eos_received.load(std::memory_order_acquire)) {
+    queue_video_only_eos(app);
+  }
 }
 
 static GstPadProbeReturn on_video_sink_event(GstPad* /*pad*/, GstPadProbeInfo* info, gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
   GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
-  if (app && event && GST_EVENT_TYPE(event) == GST_EVENT_EOS &&
-      !app->gst.audio_pad_linked.load(std::memory_order_acquire)) {
-    g_idle_add(video_only_eos_cb, app);
+  if (!app || !event || GST_EVENT_TYPE(event) != GST_EVENT_EOS ||
+      app->gst.audio_pad_linked.load(std::memory_order_acquire)) {
+    return GST_PAD_PROBE_OK;
+  }
+  if (app->record_out.empty()) {
+    queue_video_only_eos(app);
+  } else {
+    app->gst.silent_display_eos_received.store(true, std::memory_order_release);
+    maybe_queue_silent_recording_eos(app);
   }
   return GST_PAD_PROBE_OK;
 }
@@ -379,8 +415,11 @@ static GstPadProbeReturn on_video_sink_event(GstPad* /*pad*/, GstPadProbeInfo* i
 static GstPadProbeReturn on_encode_sink_event(GstPad* /*pad*/, GstPadProbeInfo* info, gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
   GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
-  if (app && event && GST_EVENT_TYPE(event) == GST_EVENT_EOS &&
-      app->stop_after_current.load(std::memory_order_acquire)) {
+  if (!app || !event || GST_EVENT_TYPE(event) != GST_EVENT_EOS) {
+    return GST_PAD_PROBE_OK;
+  }
+  app->gst.encode_eos_received.store(true, std::memory_order_release);
+  if (app->stop_after_current.load(std::memory_order_acquire)) {
     // qtmux has already written the trailer when its downstream EOS arrives.
     if (app->main_loop) {
       g_main_loop_quit(app->main_loop);
@@ -388,6 +427,8 @@ static GstPadProbeReturn on_encode_sink_event(GstPad* /*pad*/, GstPadProbeInfo* 
     if (app->gui_close_pending.exchange(false, std::memory_order_acq_rel)) {
       g_idle_add(gui_close_complete_cb, app);
     }
+  } else {
+    maybe_queue_silent_recording_eos(app);
   }
   return GST_PAD_PROBE_OK;
 }
@@ -486,6 +527,7 @@ static void destroy_pipeline(AppState* app) {
   if (!app) {
     return;
   }
+  app->pipeline_generation.fetch_add(1, std::memory_order_acq_rel);
   if (app->advance_source_id != 0) {
     g_source_remove(app->advance_source_id);
     app->advance_source_id = 0;

@@ -97,4 +97,5 @@ The manual smoke target requires an NVIDIA GPU, DeepStream, and a real X11
 display. It exercises headless and embedded GUI playback against the exact kind
 of 4K Program file that exposed the original segmentation fault, video-only
 media and its natural EOS across a two-item playlist, a relative input path,
-and a timed GUI recording whose H.264 MP4 is read back with `ffprobe`.
+a no-time-limit silent recording, and a timed GUI recording whose H.264 MP4
+files are read back with `ffprobe`.

@@ -89,6 +89,28 @@ check_log "Natural video-only playlist" "$playlist_log"
   exit 1
 }
 
+natural_recording="$scratch/natural-silent-recording.mp4"
+natural_recording_log="$scratch/video-player-natural-silent-recording.log"
+rm -f "$natural_recording"
+timeout --signal=TERM --kill-after=5s 35s "$player" --headless \
+  --input "$video_only" --record-out "$natural_recording" >"$natural_recording_log" 2>&1 || {
+  rc=$?
+  tail -100 "$natural_recording_log" >&2
+  echo "Natural silent recording failed with exit code $rc" >&2
+  exit "$rc"
+}
+check_log "Natural silent recording" "$natural_recording_log"
+ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height \
+  -show_entries format=duration -of default=noprint_wrappers=1 "$natural_recording" \
+  >"$scratch/natural-silent-recording-probe.txt" || {
+  tail -100 "$natural_recording_log" >&2
+  echo "Natural silent recording did not produce a readable MP4" >&2
+  exit 1
+}
+grep -q 'codec_name=h264' "$scratch/natural-silent-recording-probe.txt"
+grep -q 'width=3840' "$scratch/natural-silent-recording-probe.txt"
+grep -q 'height=2160' "$scratch/natural-silent-recording-probe.txt"
+
 recording="$scratch/gui-recording.mp4"
 recording_log="$scratch/video-player-gui-recording.log"
 rm -f "$recording"
