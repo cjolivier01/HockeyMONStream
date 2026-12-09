@@ -584,10 +584,10 @@ QJsonObject RunCameraExperiment(
          {"mask_available", bool(mask)},
          {"source_confirmed", confirmed},
          {"media_available", !media.path.empty()},
-         {"video_origin_pts_ns", QString::number(media.video_origin_pts_ns)},
          {"replay_enabled", options.recompute},
          {"trajectory_mode", trajectory_mode},
          {"recording_version", request.payload.value("recording_version")},
+         {"video_origin_pts_ns", QString::number(media.video_origin_pts_ns)},
          {"rink_available", bool(rink_map)},
          {"rink_reason", QString::fromStdString(rink_reason)}},
         views,
@@ -874,8 +874,7 @@ QJsonObject RunCameraExperiment(
               });
           } else if (action == "trial") {
             require(options.recompute, "Recorded-only sessions cannot create replay trials");
-            require(
-                !state.playing && confirmed, "Pause the preview and confirm the video source before applying a trial");
+            require(confirmed, "Confirm the video source before applying a trial");
             require(
                 trials.size() + (boolean(command, "rink_aware") ? 2 : 1) <= std::numeric_limits<int>::max() - 2,
                 "Camera experiment history exceeds its trial limit");

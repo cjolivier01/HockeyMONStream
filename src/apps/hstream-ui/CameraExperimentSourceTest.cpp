@@ -558,6 +558,22 @@ int main() {
       throw std::runtime_error("An oversized launch event silently fell back to current configuration");
     if (hm::playtracker_replay::ReplaySession::Prepare(recording).ok())
       throw std::runtime_error("Recorded-only replay used effective config after an oversized launch event");
+    std::string multibyte_padding = "\xC3\xA9";
+    for (int i = 0; i < 23; ++i)
+      multibyte_padding += multibyte_padding;
+    const std::string multibyte_launch = direct_launch + "#" + multibyte_padding;
+    oversized_event.Bind(1, multibyte_launch);
+    oversized_event.Execute();
+    rejected_oversized_launch = false;
+    try {
+      CameraExperimentRecordingRunConfiguration(recording);
+    } catch (const std::invalid_argument&) {
+      rejected_oversized_launch = true;
+    }
+    if (!rejected_oversized_launch)
+      throw std::runtime_error("A multibyte launch event bypassed the byte-size limit");
+    if (hm::playtracker_replay::ReplaySession::Prepare(recording).ok())
+      throw std::runtime_error("Recorded-only replay accepted a multibyte oversized launch event");
     effective_fallback.Bind(1, "{}");
     effective_fallback.Execute();
     db.Exec("DELETE FROM config_events WHERE run_id='run-direct'");

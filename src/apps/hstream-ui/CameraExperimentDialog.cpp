@@ -638,8 +638,8 @@ struct CameraExperimentDialog::Impl {
   bool playing{false};
   bool changing_selection{false};
   bool source_dirty{false};
-  bool play_after_prepare{false};
   bool selecting_recording_version{false};
+  bool play_after_prepare{false};
   std::size_t current{0};
   std::pair<unsigned, unsigned> media_size;
   QString prepared_media;
@@ -792,6 +792,7 @@ struct CameraExperimentDialog::Impl {
       return;
     source_dirty = true;
     apply->setEnabled(false);
+    play->setEnabled(false);
     capture->setEnabled(false);
     save->setEnabled(false);
     close_preview();
@@ -1836,8 +1837,7 @@ CameraExperimentDialog::CameraExperimentDialog(
   s.activity->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
   s.activity->hide();
   root->addWidget(s.activity);
-  s.status = new QLabel(
-      "Select a completed DriveGPT recording and a short range, then prepare its historical start or press Play preview.");
+  s.status = new QLabel("Select a completed DriveGPT recording and a short range, then prepare its historical start.");
   s.status->setObjectName("experimentStatus");
   s.status->setWordWrap(true);
   root->addWidget(s.status);

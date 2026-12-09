@@ -34,7 +34,7 @@ std::optional<std::string> CameraExperimentRecordingRunConfiguration(
   db.Validate();
   hm::recording::Statement config(
       db.get(),
-      "SELECT artifact_contents,length(artifact_contents) FROM config_events "
+      "SELECT artifact_contents,octet_length(artifact_contents) FROM config_events "
       "WHERE run_id=? AND kind='run-configuration' ORDER BY event_id LIMIT 1");
   config.Bind(1, options.run_id);
   if (!config.Next())
