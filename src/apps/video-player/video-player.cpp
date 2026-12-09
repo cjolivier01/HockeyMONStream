@@ -1545,20 +1545,6 @@ static void on_playlist_row_activated(
   (void)view;
 }
 
-static void activate_selected_playlist_item(AppState* app) {
-  if (!app || !app->ui.playlist_selection || recording_playlist_locked(app)) {
-    return;
-  }
-  GtkTreeIter iter;
-  if (!gtk_tree_selection_get_selected(app->ui.playlist_selection, nullptr, &iter)) {
-    return;
-  }
-  GtkTreePath* path = gtk_tree_model_get_path(GTK_TREE_MODEL(app->ui.playlist_store), &iter);
-  GtkTreeViewColumn* column = gtk_tree_view_get_column(GTK_TREE_VIEW(app->ui.playlist_view), 0);
-  on_playlist_row_activated(GTK_TREE_VIEW(app->ui.playlist_view), path, column, app);
-  gtk_tree_path_free(path);
-}
-
 static void on_remove_playlist_item(GtkButton* /*button*/, gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
   if (!app || !app->ui.playlist_selection || recording_playlist_locked(app)) {
@@ -1792,6 +1778,12 @@ static gboolean on_key_press(GtkWidget* /*widget*/, GdkEventKey* event, gpointer
     }
   }
 
+  if (gtk_widget_is_focus(app->ui.playlist_view) && (key == GDK_KEY_Up || key == GDK_KEY_Down)) {
+    // Preserve ordinary row navigation in the playlist. Volume shortcuts apply
+    // everywhere else in the window.
+    return FALSE;
+  }
+
   switch (key) {
     case GDK_KEY_space:
       on_play_pause_clicked(nullptr, app);
@@ -1835,10 +1827,6 @@ static gboolean on_key_press(GtkWidget* /*widget*/, GdkEventKey* event, gpointer
       on_remove_playlist_item(nullptr, app);
       break;
     case GDK_KEY_Return:
-      if (gtk_widget_is_focus(app->ui.playlist_view)) {
-        activate_selected_playlist_item(app);
-        break;
-      }
       return FALSE;
     case GDK_KEY_r:
       cycle_repeat_mode(app);
