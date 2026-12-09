@@ -1,25 +1,83 @@
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
 
+cc_library(
+    name = "video_player_utils",
+    srcs = ["VideoPlayerUtils.cpp"],
+    hdrs = ["VideoPlayerUtils.h"],
+    copts = ["-std=c++17"],
+    deps = ["@glib"],
+)
+
+cc_library(
+    name = "video_player_gtk",
+    srcs = ["VideoPlayerGtk.cpp"],
+    hdrs = ["VideoPlayerGtk.h"],
+    copts = ["-std=c++17"],
+    deps = ["@gtk3"],
+)
+
 cc_binary(
-  name = "video-player",
-  tags = ["nvidia-only"],
-  target_compatible_with = NVIDIA_ONLY,
-  srcs = [
-    "video-player.cpp",
-  ],
-  deps = [
-    "@glib",
-    "@gstreamer",
-    "@gtk3",
-  ],
-  copts = [
-    "-std=c++17",
-    "-Wno-error=write-strings",
-  ],
-  linkopts = [
-    "-lX11",
-    "-ldl",
-    "-lm",
-  ],
-  visibility = ["//visibility:public"],
+    name = "video-player",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["video-player.cpp"],
+    deps = [
+        ":video_player_gtk",
+        ":video_player_utils",
+        "@glib",
+        "@gstreamer",
+        "@gtk3",
+    ],
+    copts = [
+        "-std=c++17",
+        "-Wno-error=write-strings",
+    ],
+    linkopts = [
+        "-lX11",
+        "-ldl",
+        "-lm",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "video_player_utils_test",
+    srcs = ["VideoPlayerUtilsTest.cpp"],
+    copts = ["-std=c++17"],
+    deps = [":video_player_utils"],
+)
+
+cc_test(
+    name = "video_player_gtk_test",
+    srcs = ["VideoPlayerGtkTest.cpp"],
+    copts = ["-std=c++17"],
+    env = {"GDK_BACKEND": "x11"},
+    env_inherit = [
+        "DISPLAY",
+        "XAUTHORITY",
+    ],
+    tags = ["local", "manual", "requires-x11"],
+    deps = [":video_player_gtk"],
+)
+
+sh_test(
+    name = "video_player_4k_smoke_test",
+    srcs = ["video_player_smoke_test.sh"],
+    args = ["$(location :video-player)"],
+    data = [":video-player"],
+    env_inherit = [
+        "DISPLAY",
+        "GDK_BACKEND",
+        "HSTREAM_VIDEO_PLAYER_TEST_MEDIA",
+        "XAUTHORITY",
+    ],
+    tags = [
+        "local",
+        "manual",
+        "requires-deepstream-hw",
+        "requires-gpu",
+        "nvidia-only",
+    ],
+    target_compatible_with = NVIDIA_ONLY,
+    timeout = "short",
 )
