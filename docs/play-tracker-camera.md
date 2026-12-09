@@ -59,9 +59,10 @@ profile and then multiplied by `max_speed_ratio_x`.
 The **time-to-destination cap** is `|distance| / time_to_dest_speed_limit_frames`
 (`TranslatingBox.cpp:264-298`). It is the tighter of the two whenever the
 distance is under `frames x max_speed_x`. With the shipped follower settings
-that is about 1020 reference pixels, **15% of the reference rink width** — and
-since the pan hold radius is at most a quarter of that, *every* approach into
-the hold is governed by the cap and never by the ceiling.
+that is about 612 reference pixels, **9% of the reference rink width** — and
+since the pan hold radius is at most 255 reference pixels, 42% of that,
+*every* approach into the hold is governed by the cap and never by the
+ceiling.
 
 The practical consequence: in that range, changing `max_speed_x` or its ratio
 changes nothing at all. Changing `time_to_dest_speed_limit_frames` changes
@@ -202,7 +203,7 @@ zoom is a fraction of the ice.
 
 1. `max_speed_x` widens the pan hold as well as raising the speed — but only
    above a follower width of about 2550 reference pixels.
-2. Below about 1020 reference pixels of travel, the time-to-destination cap
+2. Below about 612 reference pixels of travel, the time-to-destination cap
    governs and `max_speed_x` is irrelevant.
 3. `zoom_in_aggressiveness` touches shrink only. Zoom-out readiness is not
    configurable at all.

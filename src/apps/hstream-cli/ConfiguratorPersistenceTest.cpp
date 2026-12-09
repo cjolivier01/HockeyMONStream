@@ -2773,7 +2773,7 @@ int main() {
             !incomplete_effective["play-tracker"]["no-wide-start"].as<bool>() &&
             incomplete_effective["play-tracker"]["live-boxes"][1]["sticky-translation-gaussian-mult"].as<double>() ==
                 9.5 &&
-            incomplete_effective["play-tracker"]["live-boxes"][0]["time-to-dest-speed-limit-frames"].as<int>() == 20,
+            incomplete_effective["play-tracker"]["live-boxes"][0]["time-to-dest-speed-limit-frames"].as<int>() == 12,
         "complete-configuration=false must still underlay every missing tracker field from bundled baseline");
 
     {

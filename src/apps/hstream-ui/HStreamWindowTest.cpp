@@ -12977,12 +12977,12 @@ bool test_camera_controls(HStreamWindow* window) {
               window->cameraControlValue("Cancel_Stop_On_Opposite_Direction") == 1 &&
               window->cameraControlValue("Stop_Cancel_Hysteresis_Frames") == 2 &&
               window->cameraControlValue("Stop_Delay_Cooldown_Frames") == 2 &&
-              window->cameraControlValue("Time_To_Dest_Speed_Limit_Frames") == 20 &&
+              window->cameraControlValue("Time_To_Dest_Speed_Limit_Frames") == 12 &&
               window->cameraControlValue("Zoom_In_Aggressiveness") == 25 &&
               window->cameraControlValue("Overshoot_Stop_Delay_Frames") == 6 &&
               window->cameraControlValue("Post_Nonstop_Stop_Delay_Frames") == 6 &&
               window->cameraControlValue("Overshoot_Speed_Ratio_x100") == 70 &&
-              window->cameraControlValue("Breakaway_Skater_Speed_x10") == 30 &&
+              window->cameraControlValue("Breakaway_Skater_Speed_x10") == 45 &&
               window->cameraControlValue("Breakaway_Group_Share_x100") == 50 &&
               window->cameraControlValue("Breakaway_Catch_Up_Gain_x100") == 30 &&
               window->cameraControlValue("Breakaway_Speed_Limit_Scale_x10") == 30 &&
@@ -13141,11 +13141,11 @@ bool test_camera_controls(HStreamWindow* window) {
         {"Breakaway_Skater_Speed_x10",
          1,
          1000,
-         30,
          45,
+         62,
          "min_considered_group_velocity",
          "min-considered-group-velocity",
-         4.5,
+         6.2,
          "A skater counts toward a breakaway"},
         {"Breakaway_Group_Share_x100",
          50,
@@ -13523,7 +13523,7 @@ bool test_camera_controls(HStreamWindow* window) {
     direct_overrides["rink"]["camera"]["breakaway_detection"]["overshoot_stop_delay_count"] = 8;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["post_nonstop_stop_delay_count"] = 9;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["overshoot_scale_speed_ratio"] = 0.83;
-    direct_overrides["rink"]["camera"]["breakaway_detection"]["min_considered_group_velocity"] = 4.5;
+    direct_overrides["rink"]["camera"]["breakaway_detection"]["min_considered_group_velocity"] = 6.0;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["group_ratio_threshold"] = 0.62;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["group_velocity_speed_ratio"] = 0.45;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["scale_speed_constraints"] = 2.5;
@@ -13547,7 +13547,7 @@ bool test_camera_controls(HStreamWindow* window) {
               window->cameraControlValue("Overshoot_Stop_Delay_Frames") == 8 &&
               window->cameraControlValue("Post_Nonstop_Stop_Delay_Frames") == 9 &&
               window->cameraControlValue("Overshoot_Speed_Ratio_x100") == 83 &&
-              window->cameraControlValue("Breakaway_Skater_Speed_x10") == 45 &&
+              window->cameraControlValue("Breakaway_Skater_Speed_x10") == 60 &&
               window->cameraControlValue("Breakaway_Group_Share_x100") == 62 &&
               window->cameraControlValue("Breakaway_Catch_Up_Gain_x100") == 45 &&
               window->cameraControlValue("Breakaway_Speed_Limit_Scale_x10") == 25 &&
@@ -15089,10 +15089,10 @@ bool test_camera_controls(HStreamWindow* window) {
   // The second update returns the sliders to their defaults. Reset Controls
   // below then finds them unchanged, so only its own list can publish them.
   if (!expect(
-          publish_breakaway({45, 62, 0, 25, 7}),
+          publish_breakaway({55, 62, 0, 25, 7}),
           "Breakaway detection sliders should publish one acknowledged live update in the tracker's units") ||
       !expect(
-          publish_breakaway({30, 50, 30, 30, 2}),
+          publish_breakaway({45, 50, 30, 30, 2}),
           "Returning breakaway detection to its defaults while playing should publish the defaults")) {
     std::cerr << YAML::LoadFile(newest_live_playtracker_config().string()) << '\n';
     activate(stop);
@@ -15257,7 +15257,7 @@ bool test_camera_controls(HStreamWindow* window) {
   }
   const auto reset_breakaway_runtime = DsPlayTrackerLoadRuntimeTuning(live_playtracker_config.string());
   if (!expect(
-          reset_breakaway_runtime.ok() && reset_breakaway_runtime->min_considered_group_velocity == 3.0f &&
+          reset_breakaway_runtime.ok() && reset_breakaway_runtime->min_considered_group_velocity == 4.5f &&
               reset_breakaway_runtime->group_ratio_threshold == 0.5f &&
               reset_breakaway_runtime->group_velocity_speed_ratio == 0.3f &&
               reset_breakaway_runtime->scale_speed_constraints == 3.0f &&
@@ -16495,7 +16495,7 @@ bool test_preset_reload_with_missing_tracker() {
       "  tracking: {cam_ignore_largest: true, cam_ignore_largest_count: 3}\n"
       // A share between two slider steps, a skater speed equal to the baseline, and the other three
       // away from it.
-      "  camera: {breakaway_detection: {group_ratio_threshold: 0.625, min_considered_group_velocity: 3.0,\n"
+      "  camera: {breakaway_detection: {group_ratio_threshold: 0.625, min_considered_group_velocity: 4.5,\n"
       "    group_velocity_speed_ratio: 0.45, scale_speed_constraints: 2.5, nonstop_delay_count: 7}}\n"
       "hstream_ui:\n"
       "  stitching_calibration: {frame_count: 4, control_points: 1700}\n"
@@ -16537,7 +16537,7 @@ bool test_preset_reload_with_missing_tracker() {
     if (!expect(
             window.cameraControlValue("Ignore_Largest_Count") == 3 &&
                 window.cameraControlValue("Breakaway_Group_Share_x100") == 63 &&
-                window.cameraControlValue("Breakaway_Skater_Speed_x10") == 30 &&
+                window.cameraControlValue("Breakaway_Skater_Speed_x10") == 45 &&
                 window.cameraControlValue("Breakaway_Catch_Up_Gain_x100") == 45 &&
                 window.cameraControlValue("Breakaway_Speed_Limit_Scale_x10") == 25 &&
                 window.cameraControlValue("Breakaway_Nonstop_Frames") == 7,
@@ -16586,7 +16586,7 @@ bool test_preset_reload_with_missing_tracker() {
                   kept_share.as<double>() == 0.625 &&
                   lookup_yaml_path(
                       saved, {"rink", "camera", "breakaway_detection", "min_considered_group_velocity"}, &kept_speed) &&
-                  kept_speed.as<double>() == 3.0 && kept_others &&
+                  kept_speed.as<double>() == 4.5 && kept_others &&
                   !lookup_yaml_path(saved, {"hstream_ui", "camera_controls", "Breakaway_Group_Share_x100"}, nullptr),
               "An unavailable tracker config must leave saved breakaway detection exactly as it was")) {
         std::cerr << saved << '\n';

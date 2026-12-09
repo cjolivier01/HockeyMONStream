@@ -40,7 +40,7 @@ play-tracker:
             play_tracker["ignore-largest-bbox-count"].as<int>() == 1 &&
             !play_tracker["ignore-oversized-bboxes"].as<bool>() &&
             play_tracker["oversized-bbox-percent"].as<double>() == 100.0 &&
-            play_tracker["min-considered-group-velocity"].as<double>() == 3.0 &&
+            play_tracker["min-considered-group-velocity"].as<double>() == 4.5 &&
             play_tracker["group-ratio-threshold"].as<double>() == 0.5 &&
             play_tracker["group-velocity-speed-ratio"].as<double>() == 0.3 &&
             play_tracker["scale-speed-constraints"].as<double>() == 3.0 &&
@@ -53,7 +53,7 @@ play-tracker:
             play_tracker["max-accel-ratio-y"].as<double>() == 2.5 &&
             play_tracker["follower-box-min-height-ratio"].as<double>() == 0.2 &&
             play_tracker["zoom-in-aggressiveness"].as<int>() == 25 &&
-            fast["time-to-dest-speed-limit-frames"].as<int>() == 20 &&
+            fast["time-to-dest-speed-limit-frames"].as<int>() == 12 &&
             fast["time-to-dest-stop-speed-threshold"].as<double>() == 0.25 &&
             fast["resizing-stop-on-dir-change-delay"].as<int>() == 4 &&
             fast["resizing-cancel-stop-on-opposite-dir"].as<bool>() &&
@@ -141,7 +141,7 @@ play-tracker:
             (*reordered)["play-tracker"]["live-boxes"][0]["name"].as<std::string>() == "current_roi" &&
             (*reordered)["play-tracker"]["live-boxes"][0]["preserve-fast"].as<int>() == 1 &&
             (*reordered)["play-tracker"]["live-boxes"][1]["preserve-extra"].as<bool>() &&
-            (*reordered)["play-tracker"]["live-boxes"][1]["time-to-dest-speed-limit-frames"].as<int>() == 20 &&
+            (*reordered)["play-tracker"]["live-boxes"][1]["time-to-dest-speed-limit-frames"].as<int>() == 12 &&
             (*reordered)["play-tracker"]["live-boxes"][2]["name"].as<std::string>() == "current_roi_aspect" &&
             (*reordered)["play-tracker"]["live-boxes"][2]["sticky-translation-gaussian-mult"].as<double>() == 5.0 &&
             one_box_effective.ok() && (*one_box_effective)["play-tracker"]["live-boxes"].size() == 1 &&

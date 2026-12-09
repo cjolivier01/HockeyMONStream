@@ -76,6 +76,28 @@ zoom speeds `max_speed_w`/`max_speed_h`, and with them the pan-freeze radius
 and the braking threshold, which `TranslatingBox` derives from
 `max_speed_x`.
 
+Those ratios are not the only thing governing the camera on a rush.
+`TranslatingBox` also caps speed at distance divided by
+`time-to-dest-speed-limit-frames`, separately from `max_speed_x`, and the cap
+is the lower of the two for any distance below `frames × max_speed_x`. On a
+full-size rink at the shipped 12 that is about 970 pixels for the Program
+crop and 1460 for the fast box. Camera-to-destination offsets sit well inside
+that almost always, so this cap rather than the speed ceiling sets the
+approach speed nearly all the time; shortening it loosens the whole approach,
+and it shows up on a rush because that is where the camera has furthest to
+travel. The breakaway catch-up does not extend it: the detector asks for
+three times the ceiling, but the box's own step re-clamps to `max_speed_x` on
+the same tick before anything moves.
+
+It is a duration, so the conversion doubles it at 59.94 FPS. The baseline
+ships 12 reference frames, 0.40 seconds at any cadence, because at 20 the
+camera stopped leading a rush at all and sat on the middle of the pack. See
+the comment in `configs/baseline.yaml` for the measurements, for the larger
+stop jerk that shortening it costs, and for why the breakaway detector's
+`min_considered_group_velocity` moved with it: a shorter time-to-destination
+on its own spends the camera's new willingness to travel on settled play,
+and a harder breakaway is what keeps it for rushes.
+
 Live controls retain reference units in their configuration and protocol.
 `DsPlayTrackerApplyCpuRuntimeTuning` converts incoming edits once; zero motion
 overrides restore the already-scaled native base. Qt and browser controls use
