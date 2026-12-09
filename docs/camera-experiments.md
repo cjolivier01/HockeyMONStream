@@ -116,6 +116,24 @@ Experiments use their own controls and tracker instances, independent of live
 Program controls and presets. Changes in an open experiment do not change the
 main window, and later main-window changes do not overwrite the experiment.
 
+Every parameter opens at the camera's current configuration. Qt passes the
+main window's live control values into the dialog, which widens a slider whose
+saved value is outside its presentation range and ticks that parameter's box;
+the browser does the same by reading the rendered Program Controls form by
+`data-qt-control-id` when the dialog opens. Untick a parameter to leave it at
+its recorded value.
+
+Camera Experiments has no parameter defaults of its own. Where there is no
+such form to read — the published contract default, the browser's pre-open
+state, and a dialog opened with no main window — each control resolves from
+the canonical `rink.camera` or `rink.tracking` key it maps to, scaled into the
+units its slider shows. The baseline has no `camera_experiments.controls`
+block to restate them, and the control list comes from `CameraControlSpecs.h`.
+`ReadCameraExperimentControlDefaults` resolves this for Qt and
+`sync_stream_contract.py` for the browser; both reject a canonical value that
+is missing or outside the control's slider range rather than clamping it into
+one.
+
 ## Rink-aware framing experiment
 
 With **Original cameras** selected, prepare a recording whose calibration matches

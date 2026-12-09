@@ -2,6 +2,7 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/tracking/PlayTrackerRuntimeControls.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
 #include "src/apps/hstream-ui/HighlightPlan.h"
@@ -618,6 +619,11 @@ struct CameraExperimentDialog::Impl {
   bool preview_focused{false};
   std::vector<Control> controls;
   std::map<QString, double> initial_controls;
+  // The configured starting value for every control, before the main
+  // window's own controls are copied over it. Kept as doubles because
+  // Oversized_Player_Percent's canonical value need not be whole and its
+  // widget is built to carry it; CameraSliderSpec::default_value is an int.
+  hm::tracking::CameraControlValues resolved_defaults;
   QString trial_prefix;
   std::shared_ptr<replay::ReplaySession> session;
   std::vector<replay::TrialResult> trials;
@@ -806,7 +812,13 @@ struct CameraExperimentDialog::Impl {
       value->setMaximumWidth(180);
     }
     value->setSingleStep(1.0 / spec.divisor);
-    value->setValue(spec.default_value / static_cast<double>(spec.divisor));
+    // Prefer the resolved double over the spec's int, so a canonical value
+    // that is not whole reaches this widget the way it reaches the main
+    // window's own percentage field and the published contract.
+    const auto resolved = resolved_defaults.find(spec.id);
+    value->setValue(
+        (resolved != resolved_defaults.end() ? resolved->second : spec.default_value) /
+        static_cast<double>(spec.divisor));
     value->setEnabled(false);
     value->setToolTip(
         "Enable this override to change it at the selected start frame. Unchecked controls retain recorded values.");
@@ -1296,6 +1308,13 @@ CameraExperimentDialog::CameraExperimentDialog(
   const auto preferences = baseline->values["camera_experiments"];
   if (!preferences || !preferences.IsMap())
     throw std::runtime_error("Missing required camera_experiments baseline preferences");
+  // Parameter starting values come from the same canonical keys Program
+  // reads; the baseline states no dialog-specific defaults. `preferences`
+  // above is only the dialog's own choices, such as the two target boxes.
+  const auto control_defaults = hm::tracking::ReadCameraExperimentControlDefaults(baseline->values);
+  if (!control_defaults.ok())
+    throw std::runtime_error(control_defaults.status().ToString());
+  s.resolved_defaults = *control_defaults;
   setWindowTitle("HStream · Camera experiments");
   setObjectName("cameraExperimentDialog");
   configure_preview_dialog_window(this);
@@ -1574,12 +1593,23 @@ CameraExperimentDialog::CameraExperimentDialog(
   auto* tabs = new QTabWidget();
   s.parameter_tabs = tabs;
   tabs->setObjectName("experimentControlTabs");
-  const auto defaults = [&preferences](const QString& id) {
+  const auto defaults = [&preferences, &control_defaults](const QString& id) {
     if (id == "Apply_To_Fast_Box")
       return int(preferences["apply_to_fast_box"].as<bool>());
     if (id == "Apply_To_Follower_Box")
       return int(preferences["apply_to_follower_box"].as<bool>());
-    return preferences["controls"][id.toStdString()].as<int>();
+    // CameraSliderSpec::default_value is an int, narrowed as
+    // PlaytrackerControlSpecs narrows the same values: clamp into int range,
+    // then truncate. The clamp is the guard that matters, because
+    // ValidPlaytrackerControlValue exempts Oversized_Player_Percent from any
+    // maximum and a bare cast of a huge double is undefined. The widgets do
+    // not read this for their starting value -- add_control prefers the
+    // resolved double, so a fractional percent reaches the spin box intact,
+    // as it does the main window's own percentage field.
+    return static_cast<int>(std::clamp(
+        control_defaults->at(id.toStdString()),
+        static_cast<double>(std::numeric_limits<int>::min()),
+        static_cast<double>(std::numeric_limits<int>::max())));
   };
   auto control_tab = [&](const QString& label, const std::vector<CameraSliderSpec>& specs) {
     auto* content = new QWidget();

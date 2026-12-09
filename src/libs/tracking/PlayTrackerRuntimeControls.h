@@ -18,6 +18,12 @@ absl::StatusOr<CameraControlValues> ReadPlaytrackerControlValues(
     const YAML::Node& resolved,
     const YAML::Node* materialized_tracker = nullptr);
 
+// Camera Experiments starting values: the subset of ReadPlaytrackerControlValues
+// the dialog shows, so the dialog has no defaults of its own. That reader has
+// already rejected a canonical value outside its control's slider range, rather
+// than clamping it into one. The control list comes from CameraControlSpecs.h.
+absl::StatusOr<CameraControlValues> ReadCameraExperimentControlDefaults(const YAML::Node& resolved);
+
 bool ValidPlaytrackerControlValue(const CameraSliderSpec& spec, double value);
 
 // Every default comes from the caller's resolved baseline. Unknown, missing
