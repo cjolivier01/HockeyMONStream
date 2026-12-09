@@ -70,9 +70,13 @@ bazel-bin/src/apps/video-player/video-player \
 
 `--time-limit` uses wall-clock seconds and also closes the GUI for display
 regressions. Unsynchronized headless playback can process more media time than
-that limit. Recording accepts exactly one input and writes a video-only H.264
-MP4 branch at 8 Mbit/s. A timed headless recording receives EOS and has a bounded
-shutdown; ordinary timed playback closes without waiting for EOS.
+that limit. Recording accepts exactly one input for the process lifetime;
+playlist additions are disabled after recording starts. It writes a video-only
+H.264 MP4 branch at 8 Mbit/s. Seeking and playback-rate changes are disabled
+while recording; Close finalizes the file, and Stop does not seek a finalized
+muxer back to zero. Headless and GUI recording stops inject EOS into the encode
+branch and wait for `qtmux` to write the trailer, with a bounded failure path.
+Ordinary timed playback closes without waiting for EOS.
 
 ## Tests
 
@@ -86,5 +90,7 @@ HSTREAM_VIDEO_PLAYER_TEST_MEDIA="$HOME/Videos/<game>/<game>-program_4k_output-wi
 ```
 
 The manual smoke target requires an NVIDIA GPU, DeepStream, and a real X11
-display. It exercises both headless and embedded GUI playback against the exact
-kind of 4K Program file that exposed the original segmentation fault.
+display. It exercises headless and embedded GUI playback against the exact kind
+of 4K Program file that exposed the original segmentation fault, video-only
+media, a relative input path, and a timed GUI recording whose H.264 MP4 is read
+back with `ffprobe`.

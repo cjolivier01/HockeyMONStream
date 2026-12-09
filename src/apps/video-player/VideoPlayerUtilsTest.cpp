@@ -1,5 +1,7 @@
 #include "VideoPlayerUtils.h"
 
+#include <glib.h>
+
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -32,6 +34,16 @@ int main() {
   expect(media_uri_from_input("rtsp://camera/live") == "rtsp://camera/live", "Network URIs pass through");
   expect(media_uri_from_input("https://example.test/a.mp4") == "https://example.test/a.mp4", "HTTP URIs pass through");
   expect(media_uri_from_input("/tmp/a b.mp4") == "file:///tmp/a%20b.mp4", "Local paths are escaped");
+  gchar* cwd = g_get_current_dir();
+  gchar* absolute = g_build_filename(cwd, "clip.mp4", nullptr);
+  gchar* relative_uri = g_filename_to_uri(absolute, nullptr, nullptr);
+  expect(relative_uri != nullptr, "Expected absolute URI conversion succeeds");
+  if (relative_uri) {
+    expect(media_uri_from_input("clip.mp4") == relative_uri, "Relative paths resolve from the working directory");
+  }
+  g_free(relative_uri);
+  g_free(absolute);
+  g_free(cwd);
   std::string error;
   expect(media_uri_from_input("", &error).empty() && !error.empty(), "Empty input reports an error");
   expect(media_title_from_uri("file:///tmp/a%20b.mp4") == "a b.mp4", "File titles use the basename");

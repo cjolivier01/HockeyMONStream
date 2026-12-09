@@ -107,6 +107,7 @@ struct AppState {
   GMainLoop* main_loop = nullptr;
   guint ui_timer_id = 0;
   guint limit_timer_id = 0;
+  guint gui_close_deadline_id = 0;
   guint64 duration_ns = GST_CLOCK_TIME_NONE;
   bool user_dragging_seek = false;
   bool updating_seek = false;
@@ -114,6 +115,7 @@ struct AppState {
   bool pipeline_error = false;
   guint advance_source_id = 0;
   std::atomic<bool> stop_after_current{false};
+  std::atomic<bool> gui_close_pending{false};
   bool fullscreen = false;
   bool muted = false;
   bool shuffle = false;
@@ -122,6 +124,7 @@ struct AppState {
   guintptr x11_window_handle = 0;
   std::string current_uri;
   std::string record_out;
+  bool recording_started = false;
   std::vector<PlaylistItem> playlist;
   std::vector<int> play_order;
   int current_index = -1;
@@ -308,6 +311,10 @@ static void on_pad_added(GstElement* /*src*/, GstPad* new_pad, gpointer user_dat
       g_printerr("Failed to link decoded audio to the audio chain.\n");
     } else {
       app->gst.audio_pad_linked = true;
+      // Silent media leaves the audio sink locked out of preroll. Activate it
+      // only when a real audio pad arrives so video-only files can play.
+      gst_element_set_locked_state(app->gst.audio_sink, FALSE);
+      gst_element_sync_state_with_parent(app->gst.audio_sink);
     }
     gst_object_unref(sink_pad);
   }
@@ -324,13 +331,20 @@ static GstPadProbeReturn on_video_timeline_buffer(GstPad* /*pad*/, GstPadProbeIn
   return GST_PAD_PROBE_OK;
 }
 
+static gboolean gui_close_complete_cb(gpointer user_data);
+
 static GstPadProbeReturn on_encode_sink_event(GstPad* /*pad*/, GstPadProbeInfo* info, gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
   GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
   if (app && event && GST_EVENT_TYPE(event) == GST_EVENT_EOS &&
-      app->stop_after_current.load(std::memory_order_acquire) && app->main_loop) {
+      app->stop_after_current.load(std::memory_order_acquire)) {
     // qtmux has already written the trailer when its downstream EOS arrives.
-    g_main_loop_quit(app->main_loop);
+    if (app->main_loop) {
+      g_main_loop_quit(app->main_loop);
+    }
+    if (app->gui_close_pending.exchange(false, std::memory_order_acq_rel)) {
+      g_idle_add(gui_close_complete_cb, app);
+    }
   }
   return GST_PAD_PROBE_OK;
 }
@@ -349,6 +363,10 @@ static bool query_position_seconds(AppState* app, double* seconds) {
 
 static bool seek_to_seconds(AppState* app, double seconds, GstSeekFlags extra_flags = GST_SEEK_FLAG_KEY_UNIT) {
   if (!app || !app->gst.pipeline) {
+    return false;
+  }
+  if (!app->record_out.empty()) {
+    set_status(app, "Seeking and speed changes are disabled while recording");
     return false;
   }
   const gint64 target = static_cast<gint64>(std::llround(std::max(0.0, seconds) * GST_SECOND));
@@ -610,6 +628,7 @@ static bool build_pipeline(AppState* app, const std::string& uri, bool with_ui_v
           nullptr)) {
     g_printerr("Failed to link audio; continuing without audio output.\n");
   }
+  gst_element_set_locked_state(app->gst.audio_sink, TRUE);
 
   GstPad* timeline_pad = gst_element_get_static_pad(app->gst.video_queue, "sink");
   if (!timeline_pad) {
@@ -726,6 +745,9 @@ static bool play_index(AppState* app, int index) {
   update_playlist_view(app);
   update_window_title(app);
   PlaylistItem& item = app->playlist[index];
+  if (!app->record_out.empty()) {
+    app->recording_started = true;
+  }
   if (item.duration_ns == GST_CLOCK_TIME_NONE) {
     set_status(app, "Opening media");
     item.duration_ns = discover_media_duration(item.uri);
@@ -796,9 +818,11 @@ static gboolean play_deferred_index(gpointer user_data) {
     }
   } else if (app->gst.pipeline) {
     gst_element_set_state(app->gst.pipeline, GST_STATE_PAUSED);
-    seek_to_seconds(app, 0.0);
+    if (app->record_out.empty()) {
+      seek_to_seconds(app, 0.0);
+    }
     update_play_pause_ui(app, false);
-    set_status(app, "Playback finished");
+    set_status(app, app->record_out.empty() ? "Playback finished" : "Recording finished");
   }
   return G_SOURCE_REMOVE;
 }
@@ -933,6 +957,32 @@ static gboolean ui_update_cb(gpointer user_data) {
   return G_SOURCE_CONTINUE;
 }
 
+enum class RecordingEosResult {
+  kSent,
+  kAlreadyComplete,
+  kError,
+};
+
+static RecordingEosResult inject_recording_eos(AppState* app) {
+  if (!app || !app->gst.encode_queue) {
+    return RecordingEosResult::kError;
+  }
+  GstPad* queue_sink = gst_element_get_static_pad(app->gst.encode_queue, "sink");
+  GstPad* branch_source = queue_sink ? gst_pad_get_peer(queue_sink) : nullptr;
+  if (queue_sink) {
+    gst_object_unref(queue_sink);
+  }
+  const bool event_sent = branch_source && gst_pad_push_event(branch_source, gst_event_new_eos());
+  const GstFlowReturn branch_flow = branch_source ? gst_pad_get_last_flow_return(branch_source) : GST_FLOW_ERROR;
+  if (branch_source) {
+    gst_object_unref(branch_source);
+  }
+  if (event_sent) {
+    return RecordingEosResult::kSent;
+  }
+  return branch_flow == GST_FLOW_EOS ? RecordingEosResult::kAlreadyComplete : RecordingEosResult::kError;
+}
+
 static gboolean headless_force_quit_cb(gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
   if (app && app->main_loop) {
@@ -960,33 +1010,81 @@ static gboolean headless_timeout_cb(gpointer user_data) {
   } else {
     g_print("Time limit reached; sending EOS to finish the recording.\n");
     if (app->gst.pipeline) {
-      // Inject EOS into the encode branch so qtmux writes the MP4 trailer.
-      // The filesink's own EOS acknowledgement then ends the bounded wait.
-      GstPad* queue_sink = gst_element_get_static_pad(app->gst.encode_queue, "sink");
-      GstPad* branch_source = queue_sink ? gst_pad_get_peer(queue_sink) : nullptr;
-      if (queue_sink) {
-        gst_object_unref(queue_sink);
-      }
-      const bool event_sent = branch_source && gst_pad_push_event(branch_source, gst_event_new_eos());
-      const GstFlowReturn branch_flow = branch_source ? gst_pad_get_last_flow_return(branch_source) : GST_FLOW_ERROR;
-      if (!event_sent && branch_flow == GST_FLOW_EOS) {
-        // A short input can finish before the wall-clock limit. Its trailer is
-        // already complete, so a second EOS is unnecessary.
+      const RecordingEosResult result = inject_recording_eos(app);
+      if (result == RecordingEosResult::kAlreadyComplete) {
         g_main_loop_quit(app->main_loop);
-      } else if (!event_sent) {
+      } else if (result == RecordingEosResult::kError) {
         g_printerr("Failed to inject EOS into the recording branch.\n");
         app->pipeline_error = true;
         g_main_loop_quit(app->main_loop);
+      } else {
+        g_timeout_add_seconds(5, headless_force_quit_cb, app);
       }
-      if (branch_source) {
-        gst_object_unref(branch_source);
-      }
-      g_timeout_add_seconds(5, headless_force_quit_cb, app);
     } else if (app->main_loop) {
       g_main_loop_quit(app->main_loop);
     }
   }
   return G_SOURCE_REMOVE;
+}
+
+static gboolean gui_close_deadline_cb(gpointer user_data) {
+  AppState* app = static_cast<AppState*>(user_data);
+  if (!app) {
+    return G_SOURCE_REMOVE;
+  }
+  app->gui_close_deadline_id = 0;
+  if (app->gui_close_pending.exchange(false, std::memory_order_acq_rel)) {
+    g_printerr("Timed GUI recording did not finish; closing the pipeline.\n");
+    app->pipeline_error = true;
+    if (app->ui.window) {
+      gtk_widget_destroy(app->ui.window);
+    }
+  }
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean gui_close_complete_cb(gpointer user_data) {
+  AppState* app = static_cast<AppState*>(user_data);
+  if (!app) {
+    return G_SOURCE_REMOVE;
+  }
+  if (app->gui_close_deadline_id != 0) {
+    g_source_remove(app->gui_close_deadline_id);
+    app->gui_close_deadline_id = 0;
+  }
+  if (app->ui.window) {
+    gtk_widget_destroy(app->ui.window);
+  }
+  return G_SOURCE_REMOVE;
+}
+
+static void request_window_close(AppState* app) {
+  if (!app || !app->ui.window) {
+    return;
+  }
+  if (app->record_out.empty() || !app->gst.pipeline) {
+    gtk_widget_destroy(app->ui.window);
+    return;
+  }
+  if (app->gui_close_pending.load(std::memory_order_acquire)) {
+    return;
+  }
+
+  set_status(app, "Finishing recording");
+  app->stop_after_current.store(true, std::memory_order_release);
+  app->gui_close_pending.store(true, std::memory_order_release);
+  const RecordingEosResult result = inject_recording_eos(app);
+  if (result == RecordingEosResult::kSent) {
+    app->gui_close_deadline_id = g_timeout_add_seconds(5, gui_close_deadline_cb, app);
+    return;
+  }
+
+  app->gui_close_pending.store(false, std::memory_order_release);
+  if (result == RecordingEosResult::kError) {
+    g_printerr("Failed to inject EOS into the GUI recording branch.\n");
+    app->pipeline_error = true;
+  }
+  gtk_widget_destroy(app->ui.window);
 }
 
 static gboolean gui_timeout_cb(gpointer user_data) {
@@ -995,10 +1093,8 @@ static gboolean gui_timeout_cb(gpointer user_data) {
     return G_SOURCE_REMOVE;
   }
   app->limit_timer_id = 0;
-  g_print("Time limit reached; closing the player.\n");
-  if (app->ui.window) {
-    gtk_widget_destroy(app->ui.window);
-  }
+  g_print("Time limit reached; finishing the player.\n");
+  request_window_close(app);
   return G_SOURCE_REMOVE;
 }
 
@@ -1038,6 +1134,11 @@ static gboolean on_video_area_draw(GtkWidget* /*widget*/, cairo_t* cairo, gpoint
   return FALSE;
 }
 
+static gboolean on_window_delete(GtkWidget* /*widget*/, GdkEvent* /*event*/, gpointer user_data) {
+  request_window_close(static_cast<AppState*>(user_data));
+  return TRUE;
+}
+
 static void on_window_destroy(GtkWidget* /*widget*/, gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
   if (!app) {
@@ -1052,7 +1153,13 @@ static void on_window_destroy(GtkWidget* /*widget*/, gpointer user_data) {
     g_source_remove(app->limit_timer_id);
     app->limit_timer_id = 0;
   }
+  if (app->gui_close_deadline_id != 0) {
+    g_source_remove(app->gui_close_deadline_id);
+    app->gui_close_deadline_id = 0;
+  }
+  app->gui_close_pending.store(false, std::memory_order_release);
   destroy_pipeline(app);
+  app->ui.window = nullptr;
   gtk_main_quit();
 }
 
@@ -1142,6 +1249,10 @@ static void on_stop_clicked(GtkButton* /*button*/, gpointer user_data) {
   if (!app || !app->gst.pipeline) {
     return;
   }
+  if (!app->record_out.empty()) {
+    set_status(app, "Close the player to finish the recording");
+    return;
+  }
   gst_element_set_state(app->gst.pipeline, GST_STATE_PAUSED);
   seek_to_seconds(app, 0.0);
   update_play_pause_ui(app, false);
@@ -1183,11 +1294,18 @@ static int append_media(AppState* app, const std::vector<std::string>& inputs) {
   if (!app || inputs.empty()) {
     return -1;
   }
+  if (!app->record_out.empty() && (app->recording_started || inputs.size() != 1)) {
+    const char* message = "Recording accepts one input; playlist additions are disabled";
+    g_printerr("%s\n", message);
+    set_status(app, message);
+    return -1;
+  }
   int first_added = -1;
   for (const std::string& input : inputs) {
     std::string error;
     const std::string uri = media_uri_from_input(input, &error);
     if (uri.empty()) {
+      g_printerr("Could not open %s: %s\n", input.c_str(), error.c_str());
       set_status(app, error.c_str());
       continue;
     }
@@ -1535,7 +1653,7 @@ static gboolean on_key_press(GtkWidget* /*widget*/, GdkEventKey* event, gpointer
         on_media_info_clicked(nullptr, app);
         return TRUE;
       case GDK_KEY_q:
-        gtk_widget_destroy(app->ui.window);
+        request_window_close(app);
         return TRUE;
       default:
         return FALSE;
@@ -1653,6 +1771,7 @@ static void build_ui(AppState* app) {
   app->ui.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(app->ui.window), "HStream Video Player");
   gtk_window_set_default_size(GTK_WINDOW(app->ui.window), 1280, 720);
+  g_signal_connect(app->ui.window, "delete-event", G_CALLBACK(on_window_delete), app);
   g_signal_connect(app->ui.window, "destroy", G_CALLBACK(on_window_destroy), app);
   g_signal_connect(app->ui.window, "key-press-event", G_CALLBACK(on_key_press), app);
   g_signal_connect(app->ui.window, "window-state-event", G_CALLBACK(on_window_state_changed), app);

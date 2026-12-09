@@ -47,7 +47,9 @@ std::string media_uri_from_input(const std::string& input, std::string* error) {
   }
 
   GError* uri_error = nullptr;
-  gchar* uri = g_filename_to_uri(input.c_str(), nullptr, &uri_error);
+  gchar* absolute = g_canonicalize_filename(input.c_str(), nullptr);
+  gchar* uri = g_filename_to_uri(absolute, nullptr, &uri_error);
+  g_free(absolute);
   if (!uri) {
     if (error) {
       *error = uri_error ? uri_error->message : "Could not convert the path to a URI";
