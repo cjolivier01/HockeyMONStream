@@ -463,6 +463,20 @@ int main() {
         changed_angles[1].edge_rotation_right != 35.0F || changed_angles[2].edge_rotation_left != 22.0F ||
         changed_angles[2].edge_rotation_right != 28.0F)
       throw std::runtime_error("Recorded-only replay did not apply archived angle events at their frame boundaries");
+    YAML::Node leveled_launch = YAML::Load(direct_launch);
+    leveled_launch["stitching"]["mapping_backend"] = "nona";
+    leveled_launch["stitching"]["projection_framing"]["rotation_degrees"] = YAML::Load("[0, -5, 2]");
+    hm::recording::Statement leveled_event(
+        db.get(),
+        "UPDATE config_events SET artifact_contents=? WHERE run_id='run-direct' AND kind='run-configuration'");
+    leveled_event.Bind(1, YAML::Dump(leveled_launch));
+    leveled_event.Execute();
+    const auto leveled_session = hm::playtracker_replay::ReplaySession::Prepare(recording);
+    if (!leveled_session.ok())
+      throw std::runtime_error(leveled_session.status().ToString());
+    for (const auto& frame : (*leveled_session)->original())
+      if (frame.edge_rotation_left != 0.0F || frame.edge_rotation_right != 0.0F)
+        throw std::runtime_error("Recorded-only replay applied fixed-edge correction after NONA leveling");
     if (!(*direct_session)->output_generation().empty() ||
         ExperimentStitchingGenerationRequired(direct_format, true, true, (*direct_session)->output_generation()))
       throw std::runtime_error("A direct HockeyMON geometry revision was treated as a native output generation");

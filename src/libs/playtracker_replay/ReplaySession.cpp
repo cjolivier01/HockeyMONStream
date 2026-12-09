@@ -17,6 +17,8 @@
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerCtx.h"
 #include "hstream/src/libs/program/ProgramTrackerEdgeAngles.h"
 #include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 #include "yaml-cpp/yaml.h"
 
 namespace hm::playtracker_replay {
@@ -519,7 +521,12 @@ std::pair<float, float> angle_values(const YAML::Node& value) {
   return {degrees(value[0]), degrees(value[1])};
 }
 
-std::pair<float, float> archived_edge_angles(
+struct ArchivedEdgeAngles {
+  std::pair<float, float> values;
+  bool suppress_rotation{false};
+};
+
+ArchivedEdgeAngles archived_edge_angles(
     hm::recording::Database& db,
     const std::string& run,
     const std::string& effective_config) {
@@ -555,13 +562,25 @@ std::pair<float, float> archived_edge_angles(
     // second interpretation of the resolved null.
     auto angles = hm::program::ResolveProgramTrackerEdgeAngles(launch, baseline);
     require(angles.ok(), "Invalid archived fixed-edge camera rotation: " + angles.status().ToString());
-    return *angles;
+    return {*angles, false};
   }
   require(
       document.IsMap() && document["game"] && document["game"].IsMap(),
       "The selected recording has an unsupported launch configuration");
+  const YAML::Node stitching_config = document["stitching"];
+  const YAML::Node mapping = stitching_config ? stitching_config["mapping_backend"] : YAML::Node();
+  if (mapping && mapping.IsScalar()) {
+    const auto backend = stitching::ParseMappingBackend(mapping.as<std::string>());
+    require(backend.ok(), backend.status().ToString());
+    if (*backend == stitching::MappingBackend::kNona) {
+      const auto framing = stitching::read_stitch_projection_framing(document);
+      require(framing.ok(), framing.status().ToString());
+      if (framing->has_leveling_rotation())
+        return {{0.0F, 0.0F}, true};
+    }
+  }
   const YAML::Node value = document["rink"]["camera"]["fixed_edge_rotation_angle"];
-  return angle_values(value);
+  return {angle_values(value), false};
 }
 } // namespace
 
@@ -808,7 +827,7 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
     std::optional<AngleEvent> pending_angle_event;
     std::optional<Tracker> reference, baseline;
     std::optional<Sample> previous_sample;
-    std::optional<std::pair<float, float>> recorded_angles;
+    std::optional<ArchivedEdgeAngles> recorded_angles;
     auto apply_recorded_angle_events = [&](uint64_t sample_id) {
       for (;;) {
         if (!pending_angle_event && angle_events.Next()) {
@@ -822,15 +841,15 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         if (pending_angle_event->kind == "property") {
           const float angle = finite_float(pending_angle_event->value);
           if (pending_angle_event->key != "fixed-edge-rotation-angle-right")
-            recorded_angles->first = angle;
+            recorded_angles->values.first = angle;
           if (pending_angle_event->key != "fixed-edge-rotation-angle-left")
-            recorded_angles->second = angle;
+            recorded_angles->values.second = angle;
         } else {
           const YAML::Node policy = YAML::Load(pending_angle_event->value);
           const YAML::Node camera = policy["camera"];
           const YAML::Node value = camera ? camera["fixed_edge_rotation_angle"] : YAML::Node();
           if (value && !value.IsNull())
-            *recorded_angles = angle_values(value);
+            recorded_angles->values = angle_values(value);
         }
         pending_angle_event.reset();
       }
@@ -879,8 +898,9 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         if (!recorded_angles)
           recorded_angles = archived_edge_angles(db, run, effective);
         apply_recorded_angle_events(sample.original.sample_id);
-        sample.original.edge_rotation_left = recorded_angles->first;
-        sample.original.edge_rotation_right = recorded_angles->second;
+        sample.original.edge_rotation_left = recorded_angles->suppress_rotation ? 0.0F : recorded_angles->values.first;
+        sample.original.edge_rotation_right =
+            recorded_angles->suppress_rotation ? 0.0F : recorded_angles->values.second;
       }
       validate_box(sample.arena);
       require(
