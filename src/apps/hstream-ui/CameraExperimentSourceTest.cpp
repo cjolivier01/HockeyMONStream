@@ -539,6 +539,10 @@ int main() {
       if (!rejected)
         throw std::runtime_error("A malformed or unsupported launch configuration was accepted");
     }
+    hm::recording::Statement effective_fallback(
+        db.get(), "UPDATE runs SET effective_config=? WHERE run_id='run-direct'");
+    effective_fallback.Bind(1, direct_launch);
+    effective_fallback.Execute();
     hm::recording::Statement oversized_event(
         db.get(),
         "UPDATE config_events SET artifact_contents=? WHERE run_id='run-direct' AND kind='run-configuration'");
@@ -552,6 +556,10 @@ int main() {
     }
     if (!rejected_oversized_launch)
       throw std::runtime_error("An oversized launch event silently fell back to current configuration");
+    if (hm::playtracker_replay::ReplaySession::Prepare(recording).ok())
+      throw std::runtime_error("Recorded-only replay used effective config after an oversized launch event");
+    effective_fallback.Bind(1, "{}");
+    effective_fallback.Execute();
     db.Exec("DELETE FROM config_events WHERE run_id='run-direct'");
     if (hm::playtracker_replay::ReplaySession::Prepare(recording).ok())
       throw std::runtime_error("Recorded-only replay accepted missing fixed-edge rotation provenance");

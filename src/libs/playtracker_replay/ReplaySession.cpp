@@ -533,11 +533,14 @@ ArchivedEdgeAngles archived_edge_angles(
   std::string contents = effective_config;
   hm::recording::Statement config(
       db.get(),
-      "SELECT artifact_contents FROM config_events WHERE run_id=? AND kind='run-configuration' "
-      "AND length(artifact_contents)<=16777216 ORDER BY event_id LIMIT 1");
+      "SELECT artifact_contents,length(artifact_contents) FROM config_events "
+      "WHERE run_id=? AND kind='run-configuration' ORDER BY event_id LIMIT 1");
   config.Bind(1, run);
-  if (config.Next())
+  if (config.Next()) {
+    require(!config.IsNull(0) && !config.IsNull(1), "Recorded-only replay requires an archived launch configuration");
+    require(config.Int(1) <= int64_t(kMaxArtifact), "Archived launch configuration exceeds 16 MiB");
     contents = config.Text(0);
+  }
   require(!contents.empty(), "Recorded-only replay requires archived fixed-edge camera rotation");
   const YAML::Node document = YAML::Load(contents);
   const std::string schema = document["schema"].as<std::string>("");
