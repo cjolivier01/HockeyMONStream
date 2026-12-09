@@ -140,6 +140,8 @@ class ReplaySession {
   const std::string& rink_mask_unavailable_reason() const;
   // Exact stitched-output generation for the selected source/geometry segment.
   const std::string& output_generation() const;
+  // Direct HockeyMON rotation archived with that selected geometry, when present.
+  const std::optional<double>& post_stitch_rotation() const;
   // Native state immediately before the first selected sample, after replay
   // from the nearest indexed checkpoint. No video decoding is involved.
   std::string starting_checkpoint() const;

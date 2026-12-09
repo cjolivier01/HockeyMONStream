@@ -476,7 +476,13 @@ QJsonObject RunCameraExperiment(
   const auto source = RequiredString(request.payload, "media_kind", 32);
   if (source == "original-cameras") {
     media.stitching = take(PrepareExperimentSources(
-        request.game.string(), session->width(), session->height(), options, true, session->output_generation()));
+        request.game.string(),
+        session->width(),
+        session->height(),
+        options,
+        true,
+        session->output_generation(),
+        session->post_stitch_rotation()));
     media.path = (request.game / "_hockeymon/config.yaml").string();
     media.width = session->width();
     media.height = session->height();

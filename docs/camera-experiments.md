@@ -94,8 +94,13 @@ without allowing a semicolon to split the playlist. An unescaped hash/question
 delimiter cannot fall back to a truncated filename; percent-encoded delimiters
 decode normally. Direct HockeyMON replay uses
 the actual `source_video_paths`; two inputs map to Left/Right, while longer lists
-require an exact saved chapter partition. Offsets may be nested or top-level.
-Staged playlist aliases do not replace archived synchronization offsets.
+require an exact saved chapter partition. Direct normalized launches preserve
+conflicting top-level offsets over nested values; native-envelope fallback keeps
+nested precedence. Original-camera replay uses the selected direct geometry's
+archived post-stitch rotation when present instead of its launch-time rotation.
+Staged playlist aliases do not replace archived synchronization offsets. An
+existing launch event over 16 MiB fails preparation instead of falling back to
+current configuration.
 
 ## Try a camera change
 

@@ -897,7 +897,7 @@ struct CameraExperimentDialog::Impl {
     const QString media = source_path();
     const bool raw = original_cameras();
     std::optional<DsPlayTrackerRuntimeTuning> initial_tuning;
-    if (options.recompute && !legacy_source() && uncropped->isChecked()) {
+    if (!play_when_ready && options.recompute && !legacy_source() && uncropped->isChecked()) {
       auto values = tuning();
       if (!values.ok()) {
         show_status(QString::fromStdString(values.status().ToString()), true);
@@ -957,7 +957,8 @@ struct CameraExperimentDialog::Impl {
             result.session->height(),
             options,
             false,
-            result.session->output_generation());
+            result.session->output_generation(),
+            result.session->post_stitch_rotation());
         if (!sources.ok())
           result.error = sources.status().ToString();
         else {

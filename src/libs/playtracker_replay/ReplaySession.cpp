@@ -637,6 +637,7 @@ struct ReplaySession::Impl {
   std::string rink_mask_png;
   std::string rink_mask_unavailable_reason{"This recording has no archived rink mask."};
   std::string output_generation;
+  std::optional<double> post_stitch_rotation;
   uint32_t width{0}, height{0};
   uint64_t end_pts_ns{0};
 };
@@ -720,6 +721,15 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
       const auto suffix = revision.find("\n:");
       if (suffix != std::string::npos)
         impl->output_generation = revision.substr(0, suffix + 1);
+      const auto json = revision.find_first_not_of(" \t\r\n");
+      if (impl->output_generation.empty() && json != std::string::npos && revision[json] == '{') {
+        const YAML::Node document = YAML::Load(revision);
+        const YAML::Node rotation = document["stitching"]["post_stitch_rotate_degrees"];
+        if (rotation && !rotation.IsNull()) {
+          impl->post_stitch_rotation = rotation.as<double>();
+          require(std::isfinite(*impl->post_stitch_rotation), "Archived stitching rotation is invalid");
+        }
+      }
     }
     uint64_t warmup = start;
     if (options.recompute) {
@@ -1411,6 +1421,9 @@ const std::string& ReplaySession::rink_mask_unavailable_reason() const {
 }
 const std::string& ReplaySession::output_generation() const {
   return impl_->output_generation;
+}
+const std::optional<double>& ReplaySession::post_stitch_rotation() const {
+  return impl_->post_stitch_rotation;
 }
 const std::string& ReplaySession::manifest_path() const {
   return impl_->options.manifest_path;

@@ -761,7 +761,28 @@ bool require_confirmation(CameraExperimentDialog& dialog) {
   return true;
 }
 
+bool play_before_prepare_uses_baseline(const QString& manifest) {
+  CameraExperimentDialog dialog;
+  dialog.show();
+  widget<QLineEdit>(dialog, "experimentManifest")->setText(manifest);
+  widget<QDoubleSpinBox>(dialog, "experimentDuration")->setValue(1);
+  widget<QCheckBox>(dialog, "experimentUncropped")->setChecked(true);
+  auto* prepare = widget<QPushButton>(dialog, "experimentPrepare");
+  auto* comparison = widget<QComboBox>(dialog, "experimentComparison");
+  widget<QPushButton>(dialog, "experimentPlay")->click();
+  if (!wait_until([&] { return prepare->isEnabled(); }) || comparison->count() != 2 ||
+      comparison->itemText(0) != "Recorded original" || comparison->itemText(1) != "Recomputed baseline" ||
+      comparison->currentText() != "Recomputed baseline" ||
+      !widget<QLabel>(dialog, "experimentStatus")->text().contains("Video preview requires an X11 display")) {
+    std::cerr << "Play before Prepare did not play the recomputed baseline without a current-config trial\n";
+    return false;
+  }
+  return true;
+}
+
 bool confirmation(const QString& manifest) {
+  if ((manifest.endsWith(".db") || manifest.endsWith(".sqlite")) && !play_before_prepare_uses_baseline(manifest))
+    return false;
   CameraExperimentDialog dialog;
   dialog.show();
   widget<QLineEdit>(dialog, "experimentManifest")->setText(manifest);

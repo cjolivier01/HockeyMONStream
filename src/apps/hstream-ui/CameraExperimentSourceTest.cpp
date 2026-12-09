@@ -57,6 +57,16 @@ int main() {
         "stitching: {post_stitch_rotate_degrees: invalid}");
     if (media.rotation != 4.5)
       return 3;
+    const auto segment_rotation = ResolveExperimentStitchingSettings(
+        YAML::Load("stitching: {post_stitch_rotate_degrees: 5}"),
+        false,
+        &media,
+        YAML::Node(),
+        YAML::Node(),
+        false,
+        30.0);
+    if (!segment_rotation.ok() || media.rotation != 30)
+      throw std::runtime_error("The selected direct geometry did not override launch-time rotation");
     for (bool automatic : {false, true}) {
       resolve("pipeline: {hmstitcher: {properties: {high-bit-depth: auto}}}", automatic);
       if (media.high_bit_depth != automatic)
@@ -153,6 +163,13 @@ int main() {
             50,
             true) != 80000000)
       throw std::runtime_error("Missing nested/native offset keys did not reach the top-level frame offset");
+    const YAML::Node conflicting_offsets = YAML::Load(
+        "game: {stitching: {frame_offsets: {left: 99}}}\n"
+        "stitching: {frame_offsets: {left: 4}}");
+    if (ExperimentCameraOffsetNs(conflicting_offsets, 0, 50, true, true) != 80000000)
+      throw std::runtime_error("Direct HockeyMON normalization did not preserve its top-level offset");
+    if (ExperimentCameraOffsetNs(conflicting_offsets, 0, 50, true) != 1980000000)
+      throw std::runtime_error("The native envelope fallback changed its nested offset precedence");
     bool rejected_uri = false;
     try {
       ExperimentLaunchCameraFiles(
@@ -300,7 +317,7 @@ int main() {
     direct_run.Execute();
     const std::string direct_launch =
         "source_video_paths: [actual-left.mp4, actual-right.mp4]\n"
-        "stitching: {frame_offsets: {left: 2.5, right: 0}}\n"
+        "stitching: {frame_offsets: {left: 2.5, right: 0}, post_stitch_rotate_degrees: 5}\n"
         "rink: {camera: {fixed_edge_rotation_angle: [12.5, 35]}}\n"
         "game: {videos: {left: [direct-left.mp4], right: [direct-right.mp4]}}\n";
     hm::recording::Statement direct_event(
@@ -315,12 +332,21 @@ int main() {
         "VALUES('run-direct',1,640,360,'original_stitched_pixels',?,'[[1,0,0],[0,1,0]]')");
     direct_geometry.Bind(1, std::string(64, 'a'));
     direct_geometry.Execute();
+    hm::recording::Statement later_geometry(
+        db.get(),
+        "INSERT INTO geometries(run_id,geometry_id,width,height,coordinate_space,revision,mask_to_tracking) "
+        "VALUES('run-direct',2,640,360,'original_stitched_pixels',?,'[[1,0,0],[0,1,0]]')");
+    later_geometry.Bind(
+        1, "{\"stitching\":{\"post_stitch_rotate_degrees\":30,\"stitched_geometry_revision\":\"later\"}}");
+    later_geometry.Execute();
     hm::recording::Statement direct_frames(
         db.get(),
         "INSERT INTO frames(run_id,sample_id,source_id,source_frame,decoded_source_id,decoded_sequence,pts_ns,ntp_ns,"
         "seek_epoch,reset_epoch,geometry_id,detection_count,track_count) VALUES "
         "('run-direct',1,0,0,NULL,NULL,0,NULL,0,0,1,0,0),"
-        "('run-direct',2,0,1,NULL,NULL,1000000000,NULL,0,0,1,0,0)");
+        "('run-direct',2,0,1,NULL,NULL,1000000000,NULL,0,0,1,0,0),"
+        "('run-direct',5,0,4,NULL,NULL,4000000000,NULL,0,0,2,0,0),"
+        "('run-direct',6,0,5,NULL,NULL,5000000000,NULL,0,0,2,0,0)");
     direct_frames.Execute();
     hm::recording::Statement direct_cameras(
         db.get(),
@@ -463,6 +489,15 @@ int main() {
         changed_angles[1].edge_rotation_right != 35.0F || changed_angles[2].edge_rotation_left != 22.0F ||
         changed_angles[2].edge_rotation_right != 28.0F)
       throw std::runtime_error("Recorded-only replay did not apply archived angle events at their frame boundaries");
+    recording.start_seconds = 4;
+    recording.duration_seconds = 0.5;
+    const auto rotated_session = hm::playtracker_replay::ReplaySession::Prepare(recording);
+    if (!rotated_session.ok())
+      throw std::runtime_error(rotated_session.status().ToString());
+    if (!(*rotated_session)->post_stitch_rotation() || *(*rotated_session)->post_stitch_rotation() != 30)
+      throw std::runtime_error("The selected direct geometry lost its archived post-stitch rotation");
+    recording.start_seconds = 0;
+    recording.duration_seconds = 2.5;
     YAML::Node leveled_launch = YAML::Load(direct_launch);
     leveled_launch["stitching"]["mapping_backend"] = "nona";
     leveled_launch["stitching"]["projection_framing"]["rotation_degrees"] = YAML::Load("[0, -5, 2]");
@@ -504,6 +539,19 @@ int main() {
       if (!rejected)
         throw std::runtime_error("A malformed or unsupported launch configuration was accepted");
     }
+    hm::recording::Statement oversized_event(
+        db.get(),
+        "UPDATE config_events SET artifact_contents=? WHERE run_id='run-direct' AND kind='run-configuration'");
+    oversized_event.Bind(1, std::string(16 * 1024 * 1024 + 1, 'x'));
+    oversized_event.Execute();
+    bool rejected_oversized_launch = false;
+    try {
+      CameraExperimentRecordingRunConfiguration(recording);
+    } catch (const std::invalid_argument&) {
+      rejected_oversized_launch = true;
+    }
+    if (!rejected_oversized_launch)
+      throw std::runtime_error("An oversized launch event silently fell back to current configuration");
     db.Exec("DELETE FROM config_events WHERE run_id='run-direct'");
     if (hm::playtracker_replay::ReplaySession::Prepare(recording).ok())
       throw std::runtime_error("Recorded-only replay accepted missing fixed-edge rotation provenance");

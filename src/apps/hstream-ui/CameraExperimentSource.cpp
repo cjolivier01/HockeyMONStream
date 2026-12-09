@@ -34,11 +34,15 @@ std::optional<std::string> CameraExperimentRecordingRunConfiguration(
   db.Validate();
   hm::recording::Statement config(
       db.get(),
-      "SELECT artifact_contents FROM config_events WHERE run_id=? AND kind='run-configuration' "
-      "AND length(artifact_contents)<=16777216 ORDER BY event_id LIMIT 1");
+      "SELECT artifact_contents,length(artifact_contents) FROM config_events "
+      "WHERE run_id=? AND kind='run-configuration' ORDER BY event_id LIMIT 1");
   config.Bind(1, options.run_id);
   if (!config.Next())
     return std::nullopt;
+  if (config.IsNull(0) || config.IsNull(1))
+    throw std::invalid_argument("The selected recording's launch configuration is missing");
+  if (config.Int(1) > 16777216)
+    throw std::invalid_argument("The selected recording's launch configuration exceeds 16 MiB");
   return config.Text(0);
 }
 
@@ -115,7 +119,8 @@ absl::Status ResolveExperimentStitchingSettings(
     hm::playtracker_replay::StitchingMedia* media,
     const YAML::Node& baseline,
     const YAML::Node& user,
-    bool resolved_native_launch) {
+    bool resolved_native_launch,
+    std::optional<double> recorded_rotation) {
   try {
     const auto blend = hm::stitching::ResolveBlendSettings(baseline, user, config);
     if (!blend.ok())
@@ -136,6 +141,8 @@ absl::Status ResolveExperimentStitchingSettings(
         break;
       }
     }
+    if (recorded_rotation)
+      media->rotation = *recorded_rotation;
     media->high_bit_depth = automatic_high_bit_depth;
     for (const char* path :
          {"pipeline.hmstitcher.properties.high-bit-depth", "hstream_ui.camera_controls.Use_10_Bit_Grading"}) {
@@ -368,7 +375,12 @@ absl::Status ValidateExperimentStitchingGeneration(
   return absl::OkStatus();
 }
 
-double ExperimentCameraOffsetNs(const YAML::Node& config, unsigned camera, double fps, bool archived) {
+double ExperimentCameraOffsetNs(
+    const YAML::Node& config,
+    unsigned camera,
+    double fps,
+    bool archived,
+    bool direct_hockeymon) {
   if (camera >= 2)
     throw std::invalid_argument("Camera index must be left or right");
   const char* side = camera == 0 ? "left" : "right";
@@ -386,7 +398,11 @@ double ExperimentCameraOffsetNs(const YAML::Node& config, unsigned camera, doubl
   const YAML::Node game = config["game"];
   const YAML::Node nested_offset = game && game.IsMap() ? saved_offset(game) : YAML::Node();
   const YAML::Node top_level_offset = saved_offset(config);
-  const YAML::Node& offset = nested_offset && !nested_offset.IsNull() ? nested_offset : top_level_offset;
+  // Direct HockeyMON normalization preserves an existing top-level value when
+  // it migrates nested stitching settings. Native fallback retains its mapping.
+  const YAML::Node& offset = direct_hockeymon
+      ? (top_level_offset && !top_level_offset.IsNull() ? top_level_offset : nested_offset)
+      : (nested_offset && !nested_offset.IsNull() ? nested_offset : top_level_offset);
   const YAML::Node archived_offset = [&]() -> YAML::Node {
     const auto pipeline = config["pipeline"];
     if (!pipeline || !pipeline.IsMap())
@@ -419,7 +435,8 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     unsigned height,
     const hm::playtracker_replay::PrepareOptions& recording,
     bool staged_media,
-    const std::string& output_generation) {
+    const std::string& output_generation,
+    std::optional<double> post_stitch_rotation) {
   namespace fs = std::filesystem;
   try {
     hm::playtracker_replay::StitchingMedia media;
@@ -486,7 +503,8 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
       const auto video = streams.first().toObject();
       const auto rate = video["avg_frame_rate"].toString().split('/');
       const double fps = rate.size() == 2 ? rate[0].toDouble() / rate[1].toDouble() : 0;
-      const double ns = ExperimentCameraOffsetNs(config, i, fps, static_cast<bool>(archived));
+      const double ns =
+          ExperimentCameraOffsetNs(config, i, fps, static_cast<bool>(archived), archived && !native_launch);
       const int camera_width = video["width"].toInt();
       const int camera_height = video["height"].toInt();
       if (camera_width <= 0 || camera_height <= 0)
@@ -514,7 +532,8 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
         &media,
         archived ? YAML::Node() : baseline->values,
         archived ? YAML::Node() : *user,
-        native_launch);
+        native_launch,
+        archived && !native_launch ? post_stitch_rotation : std::optional<double>{});
     if (!settings.ok())
       return settings;
     if (archived) {

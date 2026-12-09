@@ -22,7 +22,8 @@ absl::Status ResolveExperimentStitchingSettings(
     hm::playtracker_replay::StitchingMedia* media,
     const YAML::Node& baseline = YAML::Node(),
     const YAML::Node& user = YAML::Node(),
-    bool resolved_native_launch = false);
+    bool resolved_native_launch = false,
+    std::optional<double> recorded_rotation = std::nullopt);
 
 // Direct HockeyMON revisions are not native Hugin identities. They retain the
 // selected/staged calibration fallback when no native generation was recorded.
@@ -48,7 +49,12 @@ YAML::Node ExperimentLaunchConfiguration(const std::string& contents, bool* nati
 
 // Converts the archived frame offset to native nanoseconds, preferring any
 // archived native nanosecond field over decimal source frames.
-double ExperimentCameraOffsetNs(const YAML::Node& config, unsigned camera, double fps, bool archived);
+double ExperimentCameraOffsetNs(
+    const YAML::Node& config,
+    unsigned camera,
+    double fps,
+    bool archived,
+    bool direct_hockeymon = false);
 
 // Resolves actual launch chapter URIs before the saved game list. Staged web
 // replay uses only its admitted private playlist aliases.
@@ -74,7 +80,8 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     unsigned height,
     const hm::playtracker_replay::PrepareOptions& recording,
     bool staged_media = false,
-    const std::string& output_generation = {});
+    const std::string& output_generation = {},
+    std::optional<double> post_stitch_rotation = std::nullopt);
 
 // Production URI playlist pairing and stitching, with no inference, encoding,
 // audio output, or CPU video-frame access.
