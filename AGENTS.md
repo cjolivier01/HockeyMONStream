@@ -176,6 +176,12 @@ Native preview widgets share `NativePreviewSurface`: while an external sink owns
   `PlayTrackerCtx` uses the same conversion for live commands; checkpoints retain
   the derived units. Crop bounds stay separate. The configurable reference lives
   only in the shared baseline, without UI controls. See `docs/camera-motion-scaling.md`.
+  `docs/play-tracker-camera.md` owns the decision logic those settings feed:
+  the cluster, fast and follower boxes, the two independent speed limits, the
+  pan hold, the zoom asymmetry, which box a breakaway command reaches, and the
+  couplings where one setting silently moves another behaviour. Read it before
+  changing a `rink.camera` value, and update it in the same change that alters
+  a stage, a setting's reach or unit class, or a coupling.
 
 - `common/RuntimeControlConfig.*` normalizes legacy UI/AMD aliases per input layer. Canonical motion overrides live under `rink.camera.motion_overrides`, tone under `video_out.tone`, launch preferences under `playback`, and capture under `telemetry.enabled`. `ProgramCameraMapping` applies motion at startup on both GPU backends; Qt/browser retain presentation IDs and scaling but save canonical values. See `docs/canonical-runtime-controls.md`.
 
