@@ -79,5 +79,5 @@ sh_test(
         "nvidia-only",
     ],
     target_compatible_with = NVIDIA_ONLY,
-    timeout = "short",
+    timeout = "moderate",
 )

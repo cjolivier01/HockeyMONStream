@@ -26,7 +26,7 @@ check_log() {
 run_playback() {
   local label=$1 input=$2 mode=$3
   local log="$scratch/video-player-$label.log"
-  local args=(--input "$input" --time-limit 4)
+  local args=(--input "$input" --time-limit 6)
   if [[ $mode == headless ]]; then
     args+=(--headless)
   fi
@@ -64,6 +64,31 @@ relative_log="$scratch/video-player-relative.log"
 }
 check_log "Relative-path playback" "$relative_log"
 
+natural_log="$scratch/video-player-natural-eos.log"
+timeout --signal=TERM --kill-after=5s 30s "$player" --headless --input "$video_only" \
+  >"$natural_log" 2>&1 || {
+  rc=$?
+  tail -100 "$natural_log" >&2
+  echo "Natural video-only EOS failed with exit code $rc" >&2
+  exit "$rc"
+}
+check_log "Natural video-only EOS" "$natural_log"
+
+playlist_log="$scratch/video-player-natural-playlist.log"
+timeout --signal=TERM --kill-after=5s 45s "$player" --headless \
+  --input "$video_only" --input "$video_only" >"$playlist_log" 2>&1 || {
+  rc=$?
+  tail -100 "$playlist_log" >&2
+  echo "Natural video-only playlist failed with exit code $rc" >&2
+  exit "$rc"
+}
+check_log "Natural video-only playlist" "$playlist_log"
+[[ $(grep -c 'Playback started:' "$playlist_log") -eq 2 ]] || {
+  tail -100 "$playlist_log" >&2
+  echo "The silent playlist did not start both items" >&2
+  exit 1
+}
+
 recording="$scratch/gui-recording.mp4"
 recording_log="$scratch/video-player-gui-recording.log"
 rm -f "$recording"
@@ -86,4 +111,4 @@ grep -q 'width=3840' "$scratch/gui-recording-probe.txt"
 grep -q 'height=2160' "$scratch/gui-recording-probe.txt"
 cat "$scratch/gui-recording-probe.txt"
 
-echo "4K, video-only, relative-path, and timed-GUI-recording checks passed"
+echo "4K, video-only, natural-EOS, relative-path, and timed-GUI-recording checks passed"

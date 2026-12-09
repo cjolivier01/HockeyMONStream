@@ -61,9 +61,36 @@ struct PlayerPipeline {
   GstElement* audio_sink = nullptr;
 
   bool video_pad_linked = false;
-  bool audio_pad_linked = false;
+  std::atomic<bool> audio_pad_linked{false};
   bool playback_announced = false;
   guint bus_watch_id = 0;
+
+  void reset() {
+    pipeline = nullptr;
+    source = nullptr;
+    video_queue = nullptr;
+    video_convert = nullptr;
+    video_caps = nullptr;
+    video_tee = nullptr;
+    display_queue = nullptr;
+    display_convert = nullptr;
+    display_caps = nullptr;
+    video_sink = nullptr;
+    encode_queue = nullptr;
+    encoder = nullptr;
+    h264parse = nullptr;
+    mux = nullptr;
+    encode_sink = nullptr;
+    audio_queue = nullptr;
+    audio_convert = nullptr;
+    audio_resample = nullptr;
+    audio_volume = nullptr;
+    audio_sink = nullptr;
+    video_pad_linked = false;
+    audio_pad_linked.store(false, std::memory_order_release);
+    playback_announced = false;
+    bus_watch_id = 0;
+  }
 };
 
 struct AppUi {
@@ -332,6 +359,22 @@ static GstPadProbeReturn on_video_timeline_buffer(GstPad* /*pad*/, GstPadProbeIn
 }
 
 static gboolean gui_close_complete_cb(gpointer user_data);
+static void schedule_end_of_stream(AppState* app);
+
+static gboolean video_only_eos_cb(gpointer user_data) {
+  schedule_end_of_stream(static_cast<AppState*>(user_data));
+  return G_SOURCE_REMOVE;
+}
+
+static GstPadProbeReturn on_video_sink_event(GstPad* /*pad*/, GstPadProbeInfo* info, gpointer user_data) {
+  AppState* app = static_cast<AppState*>(user_data);
+  GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
+  if (app && event && GST_EVENT_TYPE(event) == GST_EVENT_EOS &&
+      !app->gst.audio_pad_linked.load(std::memory_order_acquire)) {
+    g_idle_add(video_only_eos_cb, app);
+  }
+  return GST_PAD_PROBE_OK;
+}
 
 static GstPadProbeReturn on_encode_sink_event(GstPad* /*pad*/, GstPadProbeInfo* info, gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
@@ -455,7 +498,7 @@ static void destroy_pipeline(AppState* app) {
     gst_element_set_state(app->gst.pipeline, GST_STATE_NULL);
     gst_object_unref(app->gst.pipeline);
   }
-  app->gst = PlayerPipeline{};
+  app->gst.reset();
   app->duration_ns = GST_CLOCK_TIME_NONE;
   app->decoded_position_ns.store(-1, std::memory_order_release);
 }
@@ -619,6 +662,13 @@ static bool build_pipeline(AppState* app, const std::string& uri, bool with_ui_v
     gst_pad_add_probe(final_input, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, on_encode_sink_event, app, nullptr);
     gst_object_unref(final_input);
   }
+  GstPad* display_input = gst_element_get_static_pad(app->gst.video_sink, "sink");
+  if (!display_input) {
+    g_printerr("Failed to find the display EOS pad.\n");
+    return false;
+  }
+  gst_pad_add_probe(display_input, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, on_video_sink_event, app, nullptr);
+  gst_object_unref(display_input);
   if (!gst_element_link_many(
           app->gst.audio_queue,
           app->gst.audio_convert,
@@ -730,8 +780,17 @@ static guint64 discover_media_duration(const std::string& uri) {
   return duration;
 }
 
+static bool recording_playlist_locked(AppState* app) {
+  if (!app || app->record_out.empty() || !app->recording_started) {
+    return false;
+  }
+  g_printerr("Playlist changes are disabled while recording\n");
+  set_status(app, "Playlist changes are disabled while recording");
+  return true;
+}
+
 static bool play_index(AppState* app, int index) {
-  if (!app || index < 0 || index >= static_cast<int>(app->playlist.size())) {
+  if (!app || index < 0 || index >= static_cast<int>(app->playlist.size()) || recording_playlist_locked(app)) {
     return false;
   }
   app->current_index = index;
@@ -1261,6 +1320,9 @@ static void on_stop_clicked(GtkButton* /*button*/, gpointer user_data) {
 
 static void on_previous_clicked(GtkButton* /*button*/, gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
+  if (recording_playlist_locked(app)) {
+    return;
+  }
   double position = 0.0;
   if (query_position_seconds(app, &position) && position > 3.0) {
     seek_to_seconds(app, 0.0);
@@ -1274,6 +1336,9 @@ static void on_previous_clicked(GtkButton* /*button*/, gpointer user_data) {
 
 static void on_next_clicked(GtkButton* /*button*/, gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
+  if (recording_playlist_locked(app)) {
+    return;
+  }
   const int index = adjacent_playlist_index(app, 1);
   if (index >= 0) {
     play_index(app, index);
@@ -1428,7 +1493,7 @@ static void on_playlist_row_activated(
     GtkTreeViewColumn* /*column*/,
     gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
-  if (!app || !path) {
+  if (!app || !path || recording_playlist_locked(app)) {
     return;
   }
   gint* indices = gtk_tree_path_get_indices(path);
@@ -1438,9 +1503,23 @@ static void on_playlist_row_activated(
   (void)view;
 }
 
+static void activate_selected_playlist_item(AppState* app) {
+  if (!app || !app->ui.playlist_selection || recording_playlist_locked(app)) {
+    return;
+  }
+  GtkTreeIter iter;
+  if (!gtk_tree_selection_get_selected(app->ui.playlist_selection, nullptr, &iter)) {
+    return;
+  }
+  GtkTreePath* path = gtk_tree_model_get_path(GTK_TREE_MODEL(app->ui.playlist_store), &iter);
+  GtkTreeViewColumn* column = gtk_tree_view_get_column(GTK_TREE_VIEW(app->ui.playlist_view), 0);
+  on_playlist_row_activated(GTK_TREE_VIEW(app->ui.playlist_view), path, column, app);
+  gtk_tree_path_free(path);
+}
+
 static void on_remove_playlist_item(GtkButton* /*button*/, gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
-  if (!app || !app->ui.playlist_selection) {
+  if (!app || !app->ui.playlist_selection || recording_playlist_locked(app)) {
     return;
   }
   GtkTreeIter iter;
@@ -1481,7 +1560,7 @@ static void on_remove_playlist_item(GtkButton* /*button*/, gpointer user_data) {
 
 static void on_clear_playlist(GtkButton* /*button*/, gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
-  if (!app) {
+  if (!app || recording_playlist_locked(app)) {
     return;
   }
   destroy_pipeline(app);
@@ -1515,6 +1594,10 @@ static void on_shuffle_toggled(GtkToggleButton* button, gpointer user_data) {
   if (!app) {
     return;
   }
+  if (recording_playlist_locked(app)) {
+    gtk_toggle_button_set_active(button, app->shuffle ? TRUE : FALSE);
+    return;
+  }
   app->shuffle = gtk_toggle_button_get_active(button) == TRUE;
   rebuild_play_order(app);
   set_status(app, app->shuffle ? "Shuffle enabled" : "Shuffle disabled");
@@ -1525,11 +1608,15 @@ static void on_repeat_changed(GtkComboBox* combo, gpointer user_data) {
   if (!app) {
     return;
   }
+  if (recording_playlist_locked(app)) {
+    gtk_combo_box_set_active(combo, static_cast<int>(app->repeat_mode));
+    return;
+  }
   app->repeat_mode = static_cast<RepeatMode>(std::clamp(gtk_combo_box_get_active(combo), 0, 2));
 }
 
 static void cycle_repeat_mode(AppState* app) {
-  if (!app || !app->ui.repeat_combo) {
+  if (!app || !app->ui.repeat_combo || recording_playlist_locked(app)) {
     return;
   }
   const int next = (static_cast<int>(app->repeat_mode) + 1) % 3;
@@ -1655,6 +1742,9 @@ static gboolean on_key_press(GtkWidget* /*widget*/, GdkEventKey* event, gpointer
       case GDK_KEY_q:
         request_window_close(app);
         return TRUE;
+      case GDK_KEY_Delete:
+        on_clear_playlist(nullptr, app);
+        return TRUE;
       default:
         return FALSE;
     }
@@ -1699,6 +1789,15 @@ static gboolean on_key_press(GtkWidget* /*widget*/, GdkEventKey* event, gpointer
     case GDK_KEY_s:
       on_stop_clicked(nullptr, app);
       break;
+    case GDK_KEY_Delete:
+      on_remove_playlist_item(nullptr, app);
+      break;
+    case GDK_KEY_Return:
+      if (gtk_widget_is_focus(app->ui.playlist_view)) {
+        activate_selected_playlist_item(app);
+        break;
+      }
+      return FALSE;
     case GDK_KEY_r:
       cycle_repeat_mode(app);
       break;
@@ -1861,6 +1960,7 @@ static void build_ui(AppState* app) {
   app->ui.playlist_selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(app->ui.playlist_view));
   gtk_tree_selection_set_mode(app->ui.playlist_selection, GTK_SELECTION_SINGLE);
   g_signal_connect(app->ui.playlist_view, "row-activated", G_CALLBACK(on_playlist_row_activated), app);
+  g_signal_connect(app->ui.playlist_view, "key-press-event", G_CALLBACK(on_key_press), app);
   gtk_container_add(GTK_CONTAINER(playlist_scroller), app->ui.playlist_view);
 
   GtkWidget* playlist_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
@@ -1940,6 +2040,7 @@ static void build_ui(AppState* app) {
   gtk_box_pack_start(GTK_BOX(root), app->ui.status_label, FALSE, FALSE, 0);
 
   gtk_widget_show_all(app->ui.window);
+  gtk_widget_grab_focus(app->ui.playlist_view);
   update_volume_ui(app);
 }
 
@@ -2063,9 +2164,9 @@ int main(int argc, char** argv) {
     if (app.limit_timer_id != 0) {
       g_source_remove(app.limit_timer_id);
     }
+    destroy_pipeline(&app);
     app.main_loop = nullptr;
     g_main_loop_unref(loop);
-    destroy_pipeline(&app);
     return app.pipeline_error ? 1 : 0;
   }
 
