@@ -13,6 +13,7 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QScopeGuard>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
@@ -1058,7 +1059,22 @@ bool e2e(const QStringList& raw_args) {
     return false;
   }
   const auto check_resume_cadence = [&](const char* context, qint64 measurement_ms) {
+    // This source-rate bound assumes video and telemetry cadences match. The
+    // unequal-rate mode has its own exact decoded-image/end checks below.
+    if (args.contains("--unequal-cadence"))
+      return true;
     auto* resume_timeline = widget<QSlider>(dialog, "experimentTimeline");
+    bool duration_ok = false;
+    const double duration = args[6].toDouble(&duration_ok);
+    const double rate = (resume_timeline->maximum() + 1) / duration;
+    if (!duration_ok || !std::isfinite(duration) || duration <= 0 || !std::isfinite(rate) || rate <= 0) {
+      std::cerr << "Resume cadence needs a finite, positive recording duration\n";
+      return false;
+    }
+    auto* repeat = widget<QCheckBox>(dialog, "experimentLoop");
+    const bool restore_repeat = repeat->isChecked();
+    repeat->setChecked(false);
+    const auto repeat_guard = qScopeGuard([&] { repeat->setChecked(restore_repeat); });
     // A freshly prerolled graph can begin with decoder latency. Let normal
     // playback catch up before measuring the effects of this Pause.
     play->click();
@@ -1105,8 +1121,6 @@ bool e2e(const QStringList& raw_args) {
         const int delta = current - previous;
         if (delta > 0)
           advanced += delta;
-        else if (current == 0 && previous == resume_timeline->maximum())
-          ++advanced; // One actual loop boundary, not a backwards seek.
         else
           backwards = true;
         if (!first_jump)
@@ -1115,14 +1129,12 @@ bool e2e(const QStringList& raw_args) {
       }
       QThread::msleep(2);
     }
-    const double rate = (resume_timeline->maximum() + 1) / args[6].toDouble();
     const double expected = rate * measurement_ms / 1000.0;
     const long minimum = std::max(1L, static_cast<long>(std::floor(expected * 0.25)));
     const long maximum = static_cast<long>(std::ceil(expected * 1.25 + 2));
     std::cout << "Resume cadence " << context << ": paused_frame=" << resume_start_frame << " advanced=" << advanced
               << " first_jump=" << first_jump.value_or(0) << " allowed=" << minimum << ".." << maximum << '\n';
-    if (!std::isfinite(rate) || rate <= 0 || backwards || advanced < minimum || advanced > maximum ||
-        play->text() != "Pause") {
+    if (backwards || advanced < minimum || advanced > maximum || play->text() != "Pause") {
       std::cerr << "Resume advanced outside the source-rate bound after two seconds paused\n";
       return false;
     }

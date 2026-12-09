@@ -668,10 +668,11 @@ void CameraExperimentPreview::Pause() {
       gst_element_set_locked_state(impl_->sink, TRUE);
       changed = gst_element_set_state(impl_->sink, GST_STATE_PAUSED);
     }
-    if (changed != GST_STATE_CHANGE_FAILURE && !seeking)
-      // Freeze the graph clock as well as presentation so Resume cannot burst
-      // through frames that accumulated while the sink alone was paused.
+    if (changed != GST_STATE_CHANGE_FAILURE && (!impl_->raw || !seeking)) {
+      // Raw seeks finish decoder recovery before Poll pauses their graph.
+      // Saved panoramas already support ordinary paused preroll.
       changed = gst_element_set_state(impl_->graph, GST_STATE_PAUSED);
+    }
     if (changed == GST_STATE_CHANGE_FAILURE) {
       std::lock_guard<std::mutex> lock(impl_->mutex);
       impl_->error = "Could not pause the retained camera preview.";
@@ -827,7 +828,7 @@ CameraExperimentPreview::Status CameraExperimentPreview::Poll() {
               generation,
               pts,
               *s.presented);
-          pause_after_presented = !s.playing;
+          pause_after_presented = s.raw && !s.playing;
         }
         s.seeking = false;
       }
