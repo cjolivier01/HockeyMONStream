@@ -564,6 +564,7 @@ cc_library(
     deps = [
         "//src/libs/common:game_storage",
         "//src/libs/tracking:camera_control_specs",
+        "//src/libs/tracking:playtracker_runtime_controls",
         "//src/libs/common:baseline_config",
         ":value_control_wheel",
         "//src/apps/apps-common:rink_mask_image",

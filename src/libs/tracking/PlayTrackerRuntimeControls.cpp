@@ -27,6 +27,21 @@ YAML::Node NativeValue(const CameraSliderSpec& spec, double value) {
     return YAML::Node(static_cast<double>(value) / spec.divisor);
   return YAML::Node(static_cast<int>(value));
 }
+
+// The parameter overrides the Camera Experiments dialog offers: Program's
+// tracking, motion and player groups. Its two target selectors are checkboxes
+// above those tabs and have no runtime key, and the role filters are Program's.
+std::vector<std::string> ExperimentControlIds() {
+  const auto ignored = [](const char*) { return 0; };
+  auto specs = tracking_control_specs(ignored);
+  for (const auto& group : {motion_control_specs(ignored), player_control_specs(ignored)})
+    specs.insert(specs.end(), group.begin(), group.end());
+  std::vector<std::string> ids;
+  for (const auto& spec : specs)
+    if (spec.runtime_key)
+      ids.push_back(spec.id);
+  return ids;
+}
 } // namespace
 
 absl::StatusOr<CameraControlValues> ReadPlaytrackerControlValues(
@@ -99,6 +114,23 @@ absl::StatusOr<CameraControlValues> ReadPlaytrackerControlValues(
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Invalid resolved camera controls: ") + error.what());
   }
+}
+
+absl::StatusOr<CameraControlValues> ReadCameraExperimentControlDefaults(const YAML::Node& resolved) {
+  const auto canonical = ReadPlaytrackerControlValues(resolved);
+  if (!canonical.ok())
+    return canonical.status();
+  // ReadPlaytrackerControlValues has already run every value through
+  // PlaytrackerControlSpecs, so a canonical value its slider cannot show has
+  // failed above. This selects the subset the dialog shows.
+  CameraControlValues result;
+  try {
+    for (const auto& id : ExperimentControlIds())
+      result[id] = canonical->at(id);
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(std::string("Invalid camera experiment control defaults: ") + error.what());
+  }
+  return result;
 }
 
 bool ValidPlaytrackerControlValue(const CameraSliderSpec& spec, double value) {

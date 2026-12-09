@@ -36,6 +36,9 @@
 #include <QtWidgets/QTabWidget>
 #include <QtWidgets/QToolButton>
 
+#include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/tracking/PlayTrackerRuntimeControls.h"
+
 #include <yaml-cpp/yaml.h>
 
 #include <atomic>
@@ -554,8 +557,31 @@ bool smoke() {
   CameraExperimentDialog small_percentage({}, nullptr, {{"Oversized_Player_Percent", 0.004}});
   if (widget<QDoubleSpinBox>(small_percentage, "experimentValue_Oversized_Player_Percent")->value() != 0.004)
     return false;
+  // The percentage a dialog with no main window opens at need not be whole:
+  // the main window's own field and the published contract both carry the raw
+  // double, so nothing in this path may truncate it. This pins the resolver;
+  // the widget reads the same map through Impl::resolved_defaults, and
+  // exercising that end would need an HM_CONFIG_ROOT fixture this test has no
+  // other use for.
+  {
+    const auto baseline = hm::baseline_config::load();
+    if (!baseline.ok())
+      return false;
+    auto fractional = YAML::Clone(baseline->values);
+    fractional["rink"]["tracking"]["cam_oversized_percent"] = 175.5;
+    const auto resolved = hm::tracking::ReadCameraExperimentControlDefaults(fractional);
+    if (!resolved.ok() || resolved->at("Oversized_Player_Percent") != 175.5) {
+      std::cerr << "A fractional configured percentage did not survive resolution\n";
+      return false;
+    }
+  }
+  // A dialog opened without supplied controls starts at the configured
+  // camera, so compare against its own starting value rather than a literal:
+  // one dialog's edit must not reach another.
+  auto* independent = widget<QDoubleSpinBox>(second, "experimentValue_Ignore_Largest_Count");
+  const double independent_start = independent->value();
   widget<QDoubleSpinBox>(seeded, "experimentValue_Ignore_Largest_Count")->setValue(3);
-  if (widget<QDoubleSpinBox>(second, "experimentValue_Ignore_Largest_Count")->value() != 0)
+  if (independent->value() != independent_start || independent_start == 3)
     return false;
   second.show();
   widget<QLineEdit>(second, "experimentManifest")->setText("/missing/hstream_telemetry.json");
