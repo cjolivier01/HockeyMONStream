@@ -47,10 +47,10 @@ play-tracker:
             play_tracker["nonstop-delay-count"].as<int>() == 2 &&
             play_tracker["overshoot-scale-speed-ratio"].as<double>() == 0.7 &&
             play_tracker["overshoot-stop-delay-count"].as<int>() == 6 &&
-            play_tracker["max-speed-ratio-x"].as<double>() == 1.0 &&
-            play_tracker["max-speed-ratio-y"].as<double>() == 1.0 &&
-            play_tracker["max-accel-ratio-x"].as<double>() == 1.0 &&
-            play_tracker["max-accel-ratio-y"].as<double>() == 1.0 &&
+            play_tracker["max-speed-ratio-x"].as<double>() == 1.5 &&
+            play_tracker["max-speed-ratio-y"].as<double>() == 1.5 &&
+            play_tracker["max-accel-ratio-x"].as<double>() == 2.5 &&
+            play_tracker["max-accel-ratio-y"].as<double>() == 2.5 &&
             play_tracker["follower-box-min-height-ratio"].as<double>() == 0.2 &&
             play_tracker["zoom-in-aggressiveness"].as<int>() == 25 &&
             fast["time-to-dest-speed-limit-frames"].as<int>() == 20 &&

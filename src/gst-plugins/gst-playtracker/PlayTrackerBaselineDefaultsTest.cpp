@@ -145,7 +145,14 @@ bool verify_motion_units(const YAML::Node& original) {
   const auto& b = larger->play_tracker_config.living_boxes.back();
   ok &= expect(
       near(a.max_speed_y, b.max_speed_y) && near(a.min_height, b.min_height) && near(a.max_accel_x, b.max_accel_x),
-      "Non-rink canvas padding must not change camera tuning");
+      "Non-rink canvas padding must not change camera motion tuning");
+  // How wide the camera may go is a crop limit rather than motion tuning: it
+  // follows the picture the crop is taken from, so a larger canvas does permit
+  // a larger frame. Pinned here because the assertion above does not cover it.
+  ok &= expect(
+      near(a.max_width, 15000) && near(a.max_height, 5500) && near(b.max_width, 20000) &&
+          near(b.max_height, 9000),
+      "Camera size limits must follow each canvas");
   ok &= expect(
       a.stop_translation_on_dir_change_delay == 20 && a.resizing_stop_on_dir_change_delay == 8 &&
           initial.play_detector.max_positions == 60 && initial.play_detector.max_velocity_positions == 20 &&
