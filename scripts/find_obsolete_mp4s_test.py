@@ -50,7 +50,7 @@ class PlexLinksTest(unittest.TestCase):
         return [[cell.strip() for cell in line.split('│')[1:4]]
                 for line in output.splitlines() if line.count('│') >= 4]
 
-    def test_labels_share_generation_cleanup_and_plex_selection(self):
+    def test_labels_share_generation_cleanup_but_have_separate_plex_links(self):
         old = self.video('game/game-program_8k_output-with-audio--first_trial-8.mp4')
         sidecar = self.video(str(old.relative_to(self.root)) + '.hstream-archive.json')
         current = self.video('game/game-program_8k_output-with-audio--camera_2-10.mp4')
@@ -64,7 +64,9 @@ class PlexLinksTest(unittest.TestCase):
         self.assertEqual(successors[old], current)
         self.assertEqual(successors[old_csv], new_csv)
         symlink_plex_programs(self.root, self.plex)
-        self.assertEqual((self.plex / 'game.mp4').resolve(), current)
+        self.assertEqual({p.name for p in self.plex.iterdir()}, {'game--first_trial.mp4', 'game--camera_2.mp4'})
+        self.assertEqual((self.plex / 'game--first_trial.mp4').resolve(), old)
+        self.assertEqual((self.plex / 'game--camera_2.mp4').resolve(), current)
         result = self.run_cli('--dry-run')
         self.assertIn(str(sidecar.relative_to(self.root)), result.stderr)
         self.assertTrue(all(path.exists() for path in (old, sidecar, current, source)))
@@ -81,7 +83,74 @@ class PlexLinksTest(unittest.TestCase):
         current = self.video('game/game-program_8k_output-with-audio--foo_stitched_output-2.mp4')
         self.assertEqual(find_obsolete_mp4s(self.root), [old])
         symlink_plex_programs(self.root, self.plex)
-        self.assertEqual((self.plex / 'game.mp4').resolve(), current)
+        self.assertEqual((self.plex / 'game--foo_tracking_output.mp4').resolve(), old)
+        self.assertEqual((self.plex / 'game--foo_stitched_output.mp4').resolve(), current)
+
+    def test_each_label_and_unlabeled_group_uses_generation_then_format(self):
+        self.video('game/program_4k_output-9.mp4')
+        unlabeled = self.video('game/program_mobile_output-10.mp4')
+        self.video('game/program_8k_output--trial-11.mp4')
+        self.video('game/program_4k_output--trial-11.mp4')
+        trial = self.video('game/program_4k_output-with-audio--trial-11.mp4')
+        self.video('game/program_mobile_output-with-audio--trial-11.mp4')
+        self.video('game/program_4k_output--older-1.mp4')
+        older = self.video('game/program_8k_output--older-2.mp4')
+        self.video('game/program_8k_output--123.mp4')
+        numeric = self.video('game/program_8k_output--123-7.mp4')
+        self.video('game/stitched_output--trial-99.mp4')
+        self.video('game/program_8k_output--trial-100.mkv')
+        expected = {'game.mp4': unlabeled, 'game--trial.mp4': trial,
+                    'game--older.mp4': older, 'game--123.mp4': numeric}
+        self.assertEqual(symlink_plex_programs(self.root, self.plex), set(expected.values()))
+        self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()}, expected)
+
+    def test_republishing_labels_keeps_other_groups_and_retires_old_aliases(self):
+        old = self.video('game/program_8k_output--trial-1.mp4')
+        other = self.video('game/program_8k_output--other-3.mp4')
+        vanished = self.video('game/program_8k_output--vanished-4.mp4')
+        # Migrate the former single-per-game link too.
+        (self.plex / 'game.mp4').symlink_to(old)
+        (self.plex / 'old-alias.mp4').symlink_to(old)
+        symlink_plex_programs(self.root, self.plex)
+        current = self.video('game/program_8k_output--trial-12.mp4')
+        vanished.unlink()
+        symlink_plex_programs(self.root, self.plex)
+        self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()},
+                         {'game--trial.mp4': current, 'game--other.mp4': other})
+
+    def test_a_label_collision_preserves_all_links_and_blocks_cleanup(self):
+        chosen = self.video('game/program_8k_output-3.mp4')
+        labeled = self.video('game/program_8k_output--trial-4.mp4')
+        alias = self.plex / 'old.mp4'
+        alias.symlink_to(chosen)
+        collision = self.plex / 'game--trial.mp4'
+        collision.write_text('keep')
+        failed = self.run_cli('--clean', '--force', '--symlink-plex', check=False)
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn('cannot sweep games that were not published: game', failed.stderr)
+        self.assertEqual({p.name for p in self.plex.iterdir()}, {'old.mp4', 'game--trial.mp4'})
+        self.assertEqual(collision.read_text(), 'keep')
+        self.assertTrue(chosen.is_file() and labeled.is_file())
+
+    def test_labeled_dry_run_and_cleanup_spare_every_published_group(self):
+        old = self.video('game/program_8k_output--trial-1.mp4')
+        trial = self.video('game/program_8k_output--trial-2.mp4')
+        other = self.video('game/program_8k_output--other-3.mp4')
+        unlabeled = self.video('game/program_8k_output-4.mp4')
+        sidecars = [self.video(str(path.relative_to(self.root)) + '.hstream-archive.json')
+                    for path in (trial, other, unlabeled)]
+        trial.chmod(0o600)
+        dry = self.run_cli('--dry-run', '--symlink-plex')
+        self.assertEqual(list(self.plex.iterdir()), [])
+        self.assertEqual(stat.S_IMODE(trial.stat().st_mode), 0o600)
+        self.assertIn('would remove 1 file\n', dry.stderr)
+        cleaned = self.run_cli('--clean', '--force', '--symlink-plex')
+        self.assertIn('removed 1 file\n', cleaned.stderr)
+        self.assertFalse(old.exists())
+        self.assertTrue(all(path.is_file() for path in (trial, other, unlabeled, *sidecars)))
+        self.assertEqual({p.resolve() for p in self.plex.iterdir()}, {trial, other, unlabeled})
+        # A separate cleanup still compares generations across labels.
+        self.assertEqual(set(find_obsolete_mp4s(self.root)), {trial, other})
 
     def test_latest_generation_then_4k_and_shallow_scan(self):
         self.video('sharks/tracking_output-2.mp4')

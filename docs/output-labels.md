@@ -32,8 +32,16 @@ telemetry and companions. Explicit numbered output filenames retain their index.
 Unlabeled existing exports remain readable by Highlights, Camera Experiments and
 other archive consumers.
 
-`scripts/find_obsolete_mp4s.py` compares generations across labels. Its dry run,
-confirmed cleanup, origin-sidecar pairing and Plex selection use the numeric
-index. A label does not protect an older output from cleanup. Original camera
-files are outside its export-name patterns. `~/Videos/find_obsolete_mp4s.py` may
-point to this tracked script; no separate copy needs maintenance.
+`scripts/find_obsolete_mp4s.py` compares generations across labels for cleanup.
+A label does not protect an older output from cleanup. Original camera files
+are outside its export-name patterns. `~/Videos/find_obsolete_mp4s.py` may point
+to this tracked script; no separate copy needs maintenance.
+
+`--symlink-plex` selects the largest numeric index separately for each label,
+including an unlabeled group. Plex links are named `GAME-ID--LABEL.mp4` and
+`GAME-ID.mp4`, respectively, so labeled experiments can be compared. Within
+each group's newest generation it prefers 4K, then 8K/tracking, then mobile;
+audio wins within the same preference. Old links into that game are replaced
+by the selected set. As before, combining `--clean` with `--symlink-plex`
+spares the linked videos and their origin sidecars; cleanup alone still
+compares generations across labels.
