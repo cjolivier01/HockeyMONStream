@@ -849,7 +849,7 @@ cc_library(
         ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",
         ":diagnostic_drawing", ":pipeline_inspector", ":program_handoff_sink", ":rink_framing", ":rotation_controls",
         ":runtime_control", ":runtime_properties", ":scoreboard_cropper_properties",
-        ":va_program_bridge",
+        ":tone_controls", ":va_program_bridge",
         ":va_program_sink", ":va_sink_conversion", ":va_stereo_graph_source", ":va_stitched_archive_branch",
         "//src/apps/apps-common:encoder_dimension_fit", "//src/apps/apps-common:hstream_batch_demux",
         "//src/apps/apps-common:preview_route_owner", "//src/apps/apps-common:rink_mask_image",

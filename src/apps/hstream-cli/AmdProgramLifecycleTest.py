@@ -1006,9 +1006,13 @@ def player_drawing_read(case, plain, boxed, debugged, database, frames):
             drawn_boxes[sample] = boxes
         elif not boxes:
             bare += 1
-    # Some frames have their boxes, and at least one has no tracked player: the picture is drawn on only where
-    # the players are.
-    assert drawn > 0 and bare > 0, (case, drawn, bare)
+    # That the picture is drawn on only where the players are is held above, on every frame: a changed
+    # square away from a box is a stray one, and a frame the recording gives no player is a frame where
+    # every square is away from a box. What this interval must supply is the other half: one frame whose
+    # tracked players are in the picture, or there is no drawing to read at all. How many frames have none
+    # is a property of the footage, not of the drawing.
+    assert drawn > 0, (case, "no tracked player is in the picture over this interval; the drawing is not "
+                       "read at all. Choose a start time whose players the detector finds.", counted, bare)
     # The debug switch adds the play tracker's drawing, which no archive shows: no square of its picture is
     # drawn on beside the players' one.
     _, _, beside = tile_levels(debugged, boxed, tile, PLAYER_DRAWING_OVER)
@@ -1016,31 +1020,37 @@ def player_drawing_read(case, plain, boxed, debugged, database, frames):
     assert apart <= level, (case, "the debug switch changed the archive", apart)
     # Which of the two archives carries the boxes. The differences above are the same either way, so the
     # strokes are read as colour: the cropper draws each box in a colour of the players' palette, and the ice
-    # and the boards under it are near grey. The top stroke of the widest box of one frame, in both archives,
-    # as the mean distance between a pixel's greatest and least of red, green and blue.
-    coloured = None
+    # and the boards under it are near grey. The top stroke of one box, in both archives, as the mean distance
+    # between a pixel's greatest and least of red, green and blue. Every drawn box is a candidate, widest
+    # first within its frame, and the first whose strip is wide enough and inside the picture is read: how
+    # wide a box the interval holds is a property of the footage, and a short one holds few.
+    coloured, candidates = None, 0
     for sample, boxes in sorted(drawn_boxes.items()):
-        widest = max(boxes, key=lambda box: box[2] - box[0])
-        left, top, right, _ = (int(round(value)) for value in widest)
-        # Even sides and even offsets: the crop of a 4:2:0 picture rounds an odd one, and the reading
-        # below counts on the size it asked for.
-        at_left, at_top = max(left, 0) & ~1, max(0, int(top - line)) & ~1
-        strip = ((min(right, width) - at_left) & ~1, (int(2 * line) + 2) & ~1, at_left, at_top)
-        if strip[0] < 8 * tile or strip[1] < 2 or at_top + strip[1] > height or at_left + strip[0] > width:
-            continue
+        for box in sorted(boxes, key=lambda box: box[0] - box[2]):
+            candidates += 1
+            left, top, right, _ = (int(round(value)) for value in box)
+            # Even sides and even offsets: the crop of a 4:2:0 picture rounds an odd one, and the reading
+            # below counts on the size it asked for.
+            at_left, at_top = max(left, 0) & ~1, max(0, int(top - line)) & ~1
+            strip = ((min(right, width) - at_left) & ~1, (int(2 * line) + 2) & ~1, at_left, at_top)
+            if strip[0] < 8 * tile or strip[1] < 2 or at_top + strip[1] > height or at_left + strip[0] > width:
+                continue
 
-        def saturation(archive):
-            frame = region_pixels(archive, strip)[sample - 1]
-            return sum(max(frame[at:at + 3]) - min(frame[at:at + 3]) for at in range(0, len(frame), 3)) / (
-                len(frame) / 3)
+            def saturation(archive):
+                frame = region_pixels(archive, strip)[sample - 1]
+                return sum(max(frame[at:at + 3]) - min(frame[at:at + 3]) for at in range(0, len(frame), 3)) / (
+                    len(frame) / 3)
 
-        coloured = (saturation(boxed), saturation(plain))
-        break
+            coloured = (saturation(boxed), saturation(plain))
+            break
+        if coloured:
+            break
+    assert coloured, (case, "no drawn box of this interval is wide enough to read its colour; choose a longer "
+                      "interval or a start time with a player nearer the camera", candidates, drawn, players)
     # The strip is ten pixels tall over a line of four, so the drawn one is about twice as coloured as the
     # picture under it rather than many times: 9.3 against 4.6 on the fixture this runs against. The bound
     # sits at 7.4, a fifth below the drawn reading, and the other order fails it by far.
-    assert coloured and coloured[0] > 1.4 * coloured[1] + 1, (
-        case, "the plain archive carries the strokes", coloured)
+    assert coloured[0] > 1.4 * coloured[1] + 1, (case, "the plain archive carries the strokes", coloured)
     return dict(case=case, frames=frames, drawn=drawn, bare=bare, boxes=players, least=round(least, 3),
                 side_least=round(side_least, 3), hidden=hidden, debug=apart,
                 coloured=[round(value, 1) for value in coloured])
@@ -1108,10 +1118,12 @@ def player_drawing_case(cli, game, start, directory, case):
 def dialogue(args, env, steps, limit=200):
     """Run a launch as the desktop does: read what it prints, and answer each expected line with the next command.
 
-    A step is a pair. Its first part says which line the step waits for: a text the line holds, or a function
-    of the line that returns something true for it. Its second part is the command to send then: a text, a
-    function of what the first part returned, or nothing. Returns the exit code, the lines printed, and the
-    number of steps taken. A run that is still alive at the limit is ended.
+    A step is a pair. Its first part says which line the step waits for: a text the line begins with, or a
+    function of the line that returns something true for it. The desktop anchors what it reads at the start
+    of a line, so a text is matched there and nowhere else; one that ends in a newline is the whole line,
+    which is how a value is held to the one that was asked for. Its second part is the command to send then:
+    a text, a function of what the first part returned, or nothing. Returns the exit code, the lines printed,
+    and the number of steps taken. A run that is still alive at the limit is ended.
     """
     process = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -1137,7 +1149,7 @@ def dialogue(args, env, steps, limit=200):
             if step == len(steps):
                 continue
             expected, answer = steps[step]
-            found = (expected in line) if isinstance(expected, str) else expected(line)
+            found = line.startswith(expected) if isinstance(expected, str) else expected(line)
             if not found:
                 continue
             command = answer(found) if callable(answer) else answer
@@ -1175,13 +1187,13 @@ def runtime_controls_case(cli, game, start, directory, case):
     detector = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"
     game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
 
-    def archive(path, commands, extra=()):
+    def archive(path, commands, extra=(), exposure=0):
         done = subprocess.run(
             [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE", "--start-time=" + start,
              "-t=0.1", detector, "--options=video_out.output_video_path=" + str(path),
              # The launch names the exposure and the drawing switches, so that the measures below do not depend
              # on what the game saved.
-             "--options=video_out.tone.exposure=0",
+             "--options=video_out.tone.exposure=" + str(exposure),
              "--options=plot.debug_play_tracker=false,plot.plot_moving_boxes=false,"
              "plot.plot_individual_player_tracking=false", *extra],
             env=clean_environment(), input=commands, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -1191,12 +1203,22 @@ def runtime_controls_case(cli, game, start, directory, case):
         return done.stdout
 
     plain, toned = directory / (case + "-plain.mp4"), directory / (case + "-toned.mp4")
+    launched = directory / (case + "-launched.mp4")
     archive(plain, "")
-    # An exposure of 0.3 is a gain of 2 ** 0.15, about 1.11, as in the launch setting the stitched case reads.
+    # The exposure sent to the running graph is the one the launch would have set. The command is read
+    # before the first pair, so the two archives are of the same pictures, and what the exposure does to
+    # this footage, which is clipped at the top like any other, is measured by the pair rather than
+    # assumed. The run without it is the control: the tone must do something here, or the pair proves
+    # nothing.
     said = archive(toned, "@set-properties hmstitcher0 exposure=0.3\n")
     assert "runtime property hmstitcher0 exposure=0.3\n" in said, (case, said[-2000:])
-    gain = picture_levels(toned)[0] / picture_levels(plain)[0]
-    assert 1.07 < gain < 1.16, (case, "the exposure sent to the running graph", gain)
+    archive(launched, "", exposure=0.3)
+    levels = {name: picture_levels(path)[0] for name, path in
+              (("plain", plain), ("toned", toned), ("launched", launched))}
+    gain = levels["toned"] / levels["plain"]
+    assert levels["launched"] - levels["plain"] > 1, (case, "the exposure does not show in this footage", levels)
+    assert abs(levels["toned"] - levels["launched"]) < 0.25 * (levels["launched"] - levels["plain"]), (
+        case, "the exposure sent to the running graph is not the one the launch sets", levels)
 
     # The players' drawing sent to a running graph draws what the launch's switch draws. One run is told to
     # draw the boxes before it reads its first pair, and records its telemetry. Another is launched with the
@@ -1211,20 +1233,33 @@ def runtime_controls_case(cli, game, start, directory, case):
     assert "HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=1\n" in said, (case, said[-2000:])
     archive(switched, "", ["--options=plot.plot_individual_player_tracking=true"])
     frames = int(video_stream(plain)["nb_frames"])
-    for path in (toned, told, switched):
+    for path in (toned, launched, told, switched):
         verify_clip(path, frames)
     boxes = player_drawing_read(case, plain, told, switched, recordings / (name + "_telemetry-1.db"), frames)
 
     prefix = "HSTREAM_PIPELINE_INSPECTOR "
 
-    def record(kind, request, status="ok"):
-        """A step's first part: the inspector's record of that kind and request, parsed."""
+    def record(kind, request, status="ok", session=(0, 1)):
+        """A step's first part: the inspector's record of that kind, request and session, parsed.
+
+        The desktop keeps a record only while it belongs to the session it asked in, so the stage and the
+        generation are part of what is waited for. A stale answer carries the session of the request that
+        was refused.
+        """
         def match(line):
             if not line.startswith(prefix):
                 return None
             parsed = json.loads(line[len(prefix):])
             wanted = parsed["version"] == 1 and parsed["kind"] == kind and parsed["requestId"] == request
-            return parsed if wanted and parsed["status"] == status else None
+            if not (wanted and parsed["status"] == status):
+                return None
+            # A run opens one session record per session and nothing distinguishes them but the session
+            # itself, so that one is waited for. Every other record answers one request, and a session
+            # other than the one asked in is a failure of this step rather than of a later one.
+            if kind == "session":
+                return parsed if (parsed["stage"], parsed["generation"]) == session else None
+            assert (parsed["stage"], parsed["generation"]) == session, (case, kind, request, parsed)
+            return parsed
         return match
 
     def token(text):
@@ -1259,16 +1294,16 @@ def runtime_controls_case(cli, game, start, directory, case):
     properties = "@inspect-properties %d 0 %d 0 "
     steps = [
         # The run says its precision, which tells the desktop that the tone controls are the stitcher's.
-        ("HSTREAM_HIGH_BIT_DEPTH mode=forced-on enabled=1 sources=0 unknown=0 minimum-source-bit-depth=0", None),
-        (record("session", 0), lambda parsed: (parsed["stage"], parsed["generation"]) == (0, 1) and "@inspect-pipeline 1 0 1"),
+        ("HSTREAM_HIGH_BIT_DEPTH mode=forced-on enabled=1 sources=0 unknown=0 minimum-source-bit-depth=0\n", None),
+        (record("session", 0), "@inspect-pipeline 1 0 1"),
         (record("graph", 1), graph),
         (record("properties", 2), first_properties),
         (record("set-result", 3), lambda parsed: (properties % (4, 1)) + token(found["stitcher"])),
         # The Pipeline tab's set is what the element then holds. A batch of two is acknowledged one by one.
         (record("properties", 4),
          lambda parsed: exposure(parsed, 0.5) and "@set-properties hmstitcher0 exposure=0.2;hmstitcher0 shadow-lift=10"),
-        ("runtime property hmstitcher0 exposure=0.2", None),
-        ("runtime property hmstitcher0 shadow-lift=10", "@set-properties hmstitcher0 exposure=0.1;hmstitcher0 nothing=1"),
+        ("runtime property hmstitcher0 exposure=0.2\n", None),
+        ("runtime property hmstitcher0 shadow-lift=10\n", "@set-properties hmstitcher0 exposure=0.1;hmstitcher0 nothing=1"),
         # A batch with a property the element does not have changes nothing.
         ("runtime command failed: hmstitcher0 nothing", (properties % (5, 1)) + token("x")),
         (record("properties", 5, "error"), lambda parsed: (properties % (6, 1)) + token(found["stitcher"])),
@@ -1278,20 +1313,21 @@ def runtime_controls_case(cli, game, start, directory, case):
         # range is refused.
         ("runtime command failed: playcropper0 scoreboard-reselect", "@set-property hmstitcher0 exposure=9"),
         ("runtime command failed: hmstitcher0 exposure", "@set-property dsplaytracker0 dynamic-acceleration-scaling=1.5"),
-        ("runtime property dsplaytracker0 dynamic-acceleration-scaling=1.5", "@set-player-drawing 1 1"),
-        ("HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=1", "@set-player-drawing 1 0"),
-        ("HSTREAM_PLAYER_DRAWING status=failed generation=1 layers=0 reason=stale-generation", "@inspect-pipeline 7 0 9"),
-        (record("graph", 7, "error"),
+        ("runtime property dsplaytracker0 dynamic-acceleration-scaling=1.5\n", "@set-player-drawing 1 1"),
+        ("HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=1\n", "@set-player-drawing 1 0"),
+        ("HSTREAM_PLAYER_DRAWING status=failed generation=1 layers=0 reason=stale-generation\n",
+         "@inspect-pipeline 7 0 9"),
+        (record("graph", 7, "error", (0, 9)),
          lambda parsed: parsed["message"].startswith("Stale pipeline inspector") and "@seek 0 1"),
         # A seek replaces the cameras' elements, and the tab's next session says so. The last session's
         # requests are stale, and the stitcher keeps what it was told.
         ("HSTREAM_SEEK status=ok generation=1 position_ns=", None),
-        (record("session", 0), lambda parsed: parsed["generation"] == 2 and "@inspect-pipeline 8 0 1"),
-        (record("graph", 8, "error"),
+        (record("session", 0, session=(0, 2)), "@inspect-pipeline 8 0 1"),
+        (record("graph", 8, "error", (0, 1)),
          lambda parsed: parsed["message"].startswith("Stale pipeline inspector") and "@inspect-pipeline 9 0 2"),
-        (record("graph", 9), lambda parsed: (properties % (10, 2)) + token(
+        (record("graph", 9, session=(0, 2)), lambda parsed: (properties % (10, 2)) + token(
             {node["name"]: node["path"] for node in parsed["nodes"]}["hmstitcher0"])),
-        (record("properties", 10), lambda parsed: exposure(parsed, 0.2) and "@quit"),
+        (record("properties", 10, session=(0, 2)), lambda parsed: exposure(parsed, 0.2) and "@quit"),
     ]
     code, log, taken = dialogue(
         [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start, "-t=20",

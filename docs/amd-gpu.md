@@ -3081,11 +3081,23 @@ stitcher is `hmstitcher0`, the play tracker `dsplaytracker0` and the cropper
   several assignments separated by `;`. `program/RuntimeProperties` applies
   one command's assignments together or not at all. Each is checked first:
   the list must admit it, the graph must hold the element, and the property
-  must be one the element lets change while it plays. Then each is set in
-  order, and a failure puts back what was set before it. An assignment that
-  was applied is answered `runtime property ELEMENT PROPERTY=VALUE`, with the
-  value as it was sent. A command that failed is answered once, with `runtime
-  command failed:` and the element, the property and the reason.
+  must be one the element lets change while it plays, and its value must
+  convert and be in range. Then each is set in order, and a failure puts back
+  what was set before it. An assignment that was applied is answered `runtime
+  property ELEMENT PROPERTY=VALUE`, with the value as it was sent. A command
+  that failed is answered once, with `runtime command failed:` and the
+  element, the property and the reason.
+- A command of several assignments is put back whole, so every property in
+  one must be able to go back to what it was. The NVIDIA application refuses
+  a batch holding a property it cannot read; this runner refuses the same,
+  and also one whose getter does not answer with what its setter wrote.
+  `runtime-tuning-config-file` is the first kind, and the tracker takes the
+  file as it is set. `fixed-edge-rotation-angle` is the second: it writes the
+  left and the right angle and reads one number, so putting back what it read
+  would lose a launch that gave the sides different values. So is the
+  cropper's `player-drawing-layers`, which reads zero until the first live
+  mask is set. Each is still set by a command of one, which has nothing
+  before it to put back.
 - The list is the NVIDIA application's, `RuntimePropertyAllowlist.h`, less
   three properties this runner has no owner for yet. `stitched-output-epoch`
   belongs to live rotation. `scoreboard-perspective-polygon` and
@@ -3107,6 +3119,13 @@ stitcher is `hmstitcher0`, the play tracker `dsplaytracker0` and the cropper
   angles to the play tracker and the cropper, as those elements' own
   properties, as the NVIDIA application does. A property then reads what its
   element applies.
+- A tone edit the desktop addresses to `playcropper0` is applied to the
+  stitcher. The desktop picks the element from the precision record, and a
+  run it has not read one from yet sends the cropper, which has the same
+  videoprep properties: the edit would adjust the Program picture a second
+  time, after the panorama the stitched archive keeps. The answer names the
+  element the command named, failures too, since that is what the desktop
+  matches its own pending edit against.
 - `@set-player-drawing GENERATION LAYERS` has the cropper draw the layers on
   the Program picture. It is answered `HSTREAM_PLAYER_DRAWING status=applied
   generation=G layers=L`. A generation that is not newer than the last one
@@ -3114,6 +3133,13 @@ stitcher is `hmstitcher0`, the play tracker `dsplaytracker0` and the cropper
   the boxes are among the layers, the runner keeps the play tracker's players
   bit set, which colours the tracked players. The other four layers draw
   player analytics, which this runner does not compute.
+- The cropper's `player-drawing-layers` can also be set by name or by the
+  Pipeline tab, as it can on NVIDIA. All three go through one owner here: a
+  command that wrote it is followed by a read of what the element now holds,
+  and the play tracker's bit is computed from that, so boxes a property
+  command turned on are coloured like the ones `@set-player-drawing` turns
+  on. Before the first live mask the property reads zero whatever the launch
+  asked the cropper to draw, so that zero is not written back as a mask.
 - The Pipeline tab. `program/PipelineInspector` answers `@inspect-pipeline`,
   `@inspect-properties` and `@inspect-set-property` with
   `HSTREAM_PIPELINE_INSPECTOR` records, from what
@@ -3123,6 +3149,16 @@ stitcher is `hmstitcher0`, the play tracker `dsplaytracker0` and the cropper
   request of another session is answered as stale. The tab can set a property
   that can be read, that its element declares changeable while playing, and
   whose value is a switch, a number or a choice. A text value is never sent.
+  It can set only what the property commands above admit: the tab offers no
+  other property for editing and refuses one with `This run does not change
+  this property`, so one reader cannot write what the other is fenced from.
+- Reading a property calls its element's getter on the thread servicing the
+  command, and `gst_videoprep_fixate_caps` writes the stitcher's and the
+  cropper's output dimensions on the streaming thread while the first pair
+  negotiates. The NVIDIA application publishes its session at the same point,
+  once the graph plays and before data flows, and its Pipeline tab reads
+  through `GstPropertyService` the same way: the exposure is the element's,
+  shared by both runners, and is not narrowed here for one of them.
 
 The typed `set-tone-controls` transaction is still not implemented, and the
 session record does not offer it. The default runner refuses the property

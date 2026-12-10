@@ -170,7 +170,25 @@ struct Unref {
 };
 } // namespace
 
-PipelineInspector::PipelineInspector(GstElement* graph, int64_t stage) : graph_(graph), stage_(stage) {}
+PipelineInspector::PipelineInspector(
+    GstElement* graph,
+    int64_t stage,
+    std::function<bool(std::string_view element, std::string_view property)> allowed)
+    : graph_(graph), stage_(stage), allowed_(std::move(allowed)) {}
+
+// What the run admits. The path is the element's path in the graph: its
+// parts are separated by `/`, and each is the length of a name, a colon and
+// the name itself, so that a name holding a separator is still one part. The
+// last part's name is what a command addresses the element by. An inspector
+// built without a predicate admits whatever its own rules do.
+bool PipelineInspector::Admitted(const std::string& path, const std::string& property) const {
+  if (!allowed_)
+    return true;
+  const auto slash = path.find_last_of('/');
+  const auto part = slash == std::string::npos ? std::string_view(path) : std::string_view(path).substr(slash + 1);
+  const auto colon = part.find(':');
+  return allowed_(colon == std::string_view::npos ? part : part.substr(colon + 1), property);
+}
 
 std::string PipelineInspector::Session() {
   ++generation_;
@@ -273,9 +291,12 @@ std::string PipelineInspector::Answer(std::string_view command) {
       record.Text("maximum", property.maximum_value);
       record.Flag("readable", property.readable);
       record.Flag("writable", property.writable);
-      record.Flag("editable", Editable(property));
+      record.Flag("editable", Editable(property) && Admitted(path, property.name));
       record.Flag("secret", property.secret);
-      record.Text("editReason", EditReason(property));
+      record.Text(
+          "editReason",
+          Editable(property) && !Admitted(path, property.name) ? "This run does not change this property"
+                                                               : EditReason(property));
       record.Name("choices");
       json_builder_begin_array(record.builder());
       for (const auto& choice : property.enum_values) {
@@ -295,6 +316,8 @@ std::string PipelineInspector::Answer(std::string_view command) {
       properties->begin(), properties->end(), [&](const auto& candidate) { return candidate.name == name; });
   if (property == properties->end() || !Editable(*property))
     return Failure(kind, request, "This property cannot be changed while the run plays", session);
+  if (!Admitted(path, name))
+    return Failure(kind, request, "This run does not change this property", session);
   const auto set = pipeline::setElementPropertyFromString(element.get(), name, value);
   if (!set.ok())
     return Failure(kind, request, std::string(set.message()), session);

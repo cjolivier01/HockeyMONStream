@@ -21,12 +21,14 @@ struct Probe {
   gdouble level;
   gint mode, frozen, triggers, sets;
   gboolean flag;
+  // Two sides written, one number read, as the camera's angle behaves.
+  gint angle_left, angle_right, angle_read;
   gboolean ok;
 };
 struct ProbeClass {
   GstElementClass parent;
 };
-enum { kLevel = 1, kMode, kTrigger, kFrozen, kBlack, kReport };
+enum { kLevel = 1, kMode, kTrigger, kFrozen, kBlack, kAngle, kReport };
 G_DEFINE_TYPE(Probe, probe, GST_TYPE_ELEMENT)
 void probe_set(GObject* object, guint id, const GValue* value, GParamSpec*) {
   auto* self = reinterpret_cast<Probe*>(object);
@@ -43,6 +45,8 @@ void probe_set(GObject* object, guint id, const GValue* value, GParamSpec*) {
     self->frozen = g_value_get_int(value);
   } else if (id == kBlack) {
     self->flag = g_value_get_boolean(value);
+  } else if (id == kAngle) {
+    self->angle_left = self->angle_right = self->angle_read = g_value_get_int(value);
   }
 }
 void probe_get(GObject* object, guint id, GValue* value, GParamSpec*) {
@@ -55,6 +59,8 @@ void probe_get(GObject* object, guint id, GValue* value, GParamSpec*) {
     g_value_set_int(value, self->frozen);
   else if (id == kBlack)
     g_value_set_boolean(value, self->flag);
+  else if (id == kAngle)
+    g_value_set_int(value, self->angle_read);
   else if (id == kReport)
     g_value_set_boolean(value, self->ok);
 }
@@ -80,6 +86,17 @@ void probe_class_init(ProbeClass* type) {
       kBlack,
       g_param_spec_boolean(
           "shadow-lift-black-point", "", "", FALSE,
+          static_cast<GParamFlags>(G_PARAM_READWRITE | GST_PARAM_MUTABLE_PLAYING)));
+  g_object_class_install_property(
+      object,
+      kAngle,
+      g_param_spec_int(
+          "fixed-edge-rotation-angle",
+          "",
+          "",
+          -90,
+          90,
+          0,
           static_cast<GParamFlags>(G_PARAM_READWRITE | GST_PARAM_MUTABLE_PLAYING)));
   g_object_class_install_property(
       object, kReport, g_param_spec_boolean("last-property-set-ok", "", "", TRUE, G_PARAM_READABLE));
@@ -184,23 +201,24 @@ int main(int argc, char** argv) {
     // A later assignment is not tried after a failure.
     status = ApplyRuntimeProperties(graph, {{"first", "level", "0.75"}, {"second", "mode", "6"}}, any);
     Check(!status.ok() && b->mode == 3, "an assignment after a failed one was applied");
-    // A value outside the property's own range is refused before anything is written, so the write-only
-    // property before it never fires: it is the one a failed batch could not put back.
-    a->sets = 0;
-    status = ApplyRuntimeProperties(graph, {{"first", "trigger", "true"}, {"first", "level", "2"}}, any);
+    // A value outside the property's own range is refused before anything is written.
+    a->sets = b->sets = 0;
+    status = ApplyRuntimeProperties(graph, {{"second", "mode", "1"}, {"first", "level", "2"}}, any);
     Check(
-        !status.ok() && status.message().find("first level") != std::string::npos && a->triggers == 0 &&
-            a->sets == 0 && a->level == 0.25,
+        !status.ok() && status.message().find("first level") != std::string::npos && b->mode == 3 && a->sets == 0 &&
+            b->sets == 0 && a->level == 0.25,
         "a value out of range was not refused before the batch was written: " + status.ToString());
-    // The element refusing a value it did take is the one case that still writes and puts back. The
-    // write-only property fires there, and cannot be put back.
+    // A batch of several must be undoable whole, so one holding a property that can only be written is
+    // refused before anything fires, as the NVIDIA application refuses it. The write-only property is
+    // reached by a command of one, which has nothing before it to put back.
     a->sets = 0;
     status = ApplyRuntimeProperties(graph, {{"first", "trigger", "true"}, {"first", "level", "0.9"}}, any);
     Check(
-        !status.ok() && a->triggers == 1 && a->sets == 3 && a->level == 0.25,
-        "a write-only property in a batch the element refused: sets " + std::to_string(a->sets));
+        !status.ok() && status.message().find("first trigger") != std::string::npos && a->triggers == 0 &&
+            a->sets == 0 && a->level == 0.25,
+        "a write-only property in a batch of several: sets " + std::to_string(a->sets));
     status = ApplyRuntimeProperties(graph, {{"first", "trigger", "true"}}, any);
-    Check(status.ok() && a->triggers == 2, "a write-only property: " + status.ToString());
+    Check(status.ok() && a->triggers == 1, "a write-only property: " + status.ToString());
     // Rollback runs backwards: one property twice, the second value refused, leaves the first value, not
     // the one before the batch.
     Check(ApplyRuntimeProperties(graph, {{"first", "level", "0.1"}}, any).ok(), "the level was not set");
@@ -243,6 +261,25 @@ int main(int argc, char** argv) {
       status = ApplyRuntimeProperties(graph, {{"second", "mode", based}}, any);
       Check(!status.ok() && b->mode == 3, std::string("a number in another base was taken: ") + based);
     }
+
+    // A property whose read is not its write cannot be put back either, and a batch of several holding
+    // one is refused with the write-only properties. The angle writes both sides and reads one number,
+    // so putting back what it read would lose a launch that gave the sides different values.
+    a->angle_left = -5;
+    a->angle_right = 7;
+    a->angle_read = -5;
+    a->sets = 0;
+    status =
+        ApplyRuntimeProperties(graph, {{"first", "fixed-edge-rotation-angle", "20"}, {"first", "level", "0.9"}}, any);
+    Check(
+        !status.ok() && status.message().find("first fixed-edge-rotation-angle") != std::string::npos && a->sets == 0 &&
+            a->angle_left == -5 && a->angle_right == 7,
+        "a batch of several took the angle, which it could not put back: " + status.ToString());
+    // On its own it is set, and both sides take the value.
+    Check(
+        ApplyRuntimeProperties(graph, {{"first", "fixed-edge-rotation-angle", "20"}}, any).ok() &&
+            a->angle_left == 20 && a->angle_right == 20,
+        "the angle was refused on its own");
 
     // Nothing to apply, no graph and no list of what is allowed are errors, not successes.
     const std::vector<PropertyAssignment> none, mode = {{"second", "mode", "1"}};

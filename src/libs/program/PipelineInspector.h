@@ -3,6 +3,7 @@
 #include <gst/gst.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -22,8 +23,15 @@ namespace hm::program {
 // elements and their properties come from `pipeline::GstPropertyService`.
 class PipelineInspector {
  public:
-  // `graph` outlives the inspector.
-  PipelineInspector(GstElement* graph, int64_t stage);
+  // `graph` outlives the inspector. `allowed`, where it is given, is the
+  // run's own answer to what a command may change: the tab offers and sets
+  // only what it admits, so the tab cannot reach a property the run refuses
+  // by name, such as a queue's leaky mode on a branch that holds one buffer
+  // or a key an element shares with another of its class and ignores.
+  PipelineInspector(
+      GstElement* graph,
+      int64_t stage,
+      std::function<bool(std::string_view element, std::string_view property)> allowed = {});
 
   // Opens a session, or opens the next one after the graph's elements have
   // changed, and returns its record:
@@ -56,6 +64,8 @@ class PipelineInspector {
  private:
   GstElement* graph_;
   int64_t stage_;
+  std::function<bool(std::string_view element, std::string_view property)> allowed_;
+  bool Admitted(const std::string& path, const std::string& property) const;
   uint64_t generation_ = 0;
 };
 } // namespace hm::program

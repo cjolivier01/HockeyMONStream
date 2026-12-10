@@ -38,6 +38,18 @@ struct Unref {
   }
 };
 
+// Whether what this property reads back is what a rollback should write.
+// Two of the allowed properties answer with something else, so putting them
+// back would install a value the element never had:
+//   `fixed-edge-rotation-angle` writes the left and the right angle and
+//   reads one cached number, so a launch with different sides would lose the
+//   pair; and the cropper's `player-drawing-layers` reads zero until the
+//   first live mask is set, so putting that zero back would turn off boxes
+//   the launch asked for.
+bool Restorable(const std::string& property) {
+  return property != "fixed-edge-rotation-angle" && property != "player-drawing-layers";
+}
+
 // One checked assignment: the element, the property, and the value it had.
 struct Checked {
   std::unique_ptr<GstElement, Unref> element;
@@ -96,6 +108,16 @@ absl::Status ApplyRuntimeProperties(
       return absl::NotFoundError(named + ": the element has no such property");
     if (!pipeline::propertyMutableInCurrentState(entry.spec, GST_STATE_PLAYING))
       return absl::FailedPreconditionError(named + " cannot be changed while the graph plays");
+    // A batch of several is put back whole or not at all, so every property
+    // in one must be able to go back to what it was. The NVIDIA application
+    // refuses a batch that holds a property it cannot read; one whose getter
+    // does not answer with what its setter wrote cannot be put back either,
+    // and is refused the same way. `runtime-tuning-config-file` is the first
+    // kind: the tracker takes the file as it is set, and a later assignment
+    // that the element refuses would otherwise leave the new tuning in force.
+    // A command of one assignment has nothing before it to put back.
+    if (assignments.size() > 1 && (!(entry.spec->flags & G_PARAM_READABLE) || !Restorable(assignment.property)))
+      return absl::FailedPreconditionError(named + " cannot be put back, and a batch of several must be undoable");
     // A boolean takes the values the NVIDIA application's named commands
     // take, and no others: `2` and, for the tone's black point, `yes` are
     // refused there, and the shared converter would take all three.
@@ -137,7 +159,7 @@ absl::Status ApplyRuntimeProperties(
     const auto& assignment = assignments[index];
     auto& entry = checked[index];
     auto* object = G_OBJECT(entry.element.get());
-    if (entry.spec->flags & G_PARAM_READABLE) {
+    if ((entry.spec->flags & G_PARAM_READABLE) && Restorable(assignment.property)) {
       g_value_init(&entry.before, G_PARAM_SPEC_VALUE_TYPE(entry.spec));
       g_object_get_property(object, entry.spec->name, &entry.before);
     }

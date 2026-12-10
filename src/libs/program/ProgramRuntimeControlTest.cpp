@@ -316,13 +316,18 @@ int main() {
       fixture.Send("@set-player-drawing 4 95\n");
       Check(fixture.control->Service().ok() && fixture.drawings == std::vector<uint32_t>({1, 31}), "the layer mask");
       fixture.WaitMessage("HSTREAM_PLAYER_DRAWING status=applied generation=4 layers=31\n");
-      // A generation that is not newer is refused, and nothing is drawn for it.
-      for (const auto* stale : {"@set-player-drawing 4 0\n", "@set-player-drawing 2 0\n"}) {
+      // A generation that is not newer is refused, and nothing is drawn for it. The whole answer is
+      // held, the refused generation included: answering the last accepted one, or zero, would pass a
+      // search for its two halves.
+      const std::vector<std::pair<std::string, int>> stale_requests = {
+          {"@set-player-drawing 4 0\n", 4}, {"@set-player-drawing 2 0\n", 2}};
+      for (const auto& stale : stale_requests) {
         fixture.messages.clear();
-        fixture.Send(stale);
+        fixture.Send(stale.first.c_str());
         Check(fixture.control->Service().ok() && fixture.drawings.size() == 2, "a stale drawing was applied");
-        fixture.WaitMessage("status=failed generation=");
-        fixture.WaitMessage("layers=0 reason=stale-generation\n");
+        fixture.WaitMessage(
+            "HSTREAM_PLAYER_DRAWING status=failed generation=" + std::to_string(stale.second) +
+            " layers=0 reason=stale-generation\n");
       }
       // A line that is no such command is answered with generation 0.
       for (const auto* malformed :

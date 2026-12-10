@@ -23,14 +23,15 @@
 #include "hstream/src/gst-plugins/gst-fieldmask/SavedFieldMask.h"
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
-#include "hstream/src/libs/media/Mp4AudioReader.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
+#include "hstream/src/libs/media/Mp4AudioReader.h"
 #include "hstream/src/libs/program/PipelineInspector.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/ProgramRuntimeControl.h"
 #include "hstream/src/libs/program/RotationControls.h"
 #include "hstream/src/libs/program/RuntimeProperties.h"
 #include "hstream/src/libs/program/ScoreboardCropperProperties.h"
+#include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/program/VaProgramBridge.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
@@ -284,6 +285,12 @@ ProgramElements AddProgramElements(
       0u,
       "plugin-private-config",
       stitch_properties.str().c_str(),
+      // The private string above is what the stitcher reads, and the typed
+      // property is what a reader of the graph sees. Setting only the first
+      // left the Pipeline tab saying high-bit-depth stitching was off while
+      // the record beside it said it was on.
+      "high-bit-depth",
+      TRUE,
       nullptr);
   // The tone is given as the stitcher's own properties, as the NVIDIA
   // application gives it. A property then reads what the element applies:
@@ -1021,7 +1028,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   });
   // The desktop's Pipeline tab reads this graph. Its session opens once the
   // graph plays, and a seek, which replaces the camera chain, opens the next.
-  PipelineInspector inspector(graph.get(), 0);
+  // The tab offers and sets only what this run's own list admits, so it
+  // cannot reach a queue's leaky mode on a one-buffer branch, or a key an
+  // element of the shared videoprep class ignores.
+  PipelineInspector inspector(graph.get(), 0, r.runtime_property);
   // What a seek resets. A lambda of C++17 cannot capture a structured binding.
   GstElement* const seek_tracker = tracker;
   GstElement* const seek_cropper = scoreboard_camera ? crop : nullptr;
@@ -1153,10 +1163,14 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   GstElement* const play_tracker = camera;
   GstElement* const cropper = crop;
   const bool map_players = (r.rink_map && !handoffs.empty()) || (r.preview && r.preview->rink_map);
-  // Whether `@set-player-drawing` last asked the cropper for the players'
-  // boxes. The play tracker colours the tracked players while its players bit
-  // is set, and the boxes are drawn in those colours.
+  // Whether the cropper was last asked for the players' boxes. The play
+  // tracker colours the tracked players while its players bit is set, and the
+  // boxes are drawn in those colours.
   bool drawn_boxes = false;
+  // The layers last set on the cropper by a command, if one has been. The
+  // property reads zero until then, whatever the launch asked the cropper to
+  // draw, so there is no value to compare a read against before that.
+  std::optional<guint> live_layers;
   // The play tracker freezes its own drawing with the players while its play
   // bit is set, as the NVIDIA application sets it for its Play layer.
   //
@@ -1209,6 +1223,36 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
             channel.c_str(),
             file.c_str(),
             OneLine(status.ToString()).c_str());
+  };
+  // The one owner of the Program picture's player drawing. The cropper draws
+  // the layers it is given; the play tracker colours the tracked players, and
+  // marks the ones its camera excludes, while its players bit is set. Three
+  // commands can reach that property — `@set-player-drawing`, a property
+  // command by name, and the Pipeline tab — so each goes through here and the
+  // bit is computed from what the element actually holds.
+  const auto apply_player_drawing = [&](guint layers) {
+    live_layers = layers;
+    drawn_boxes = (layers & 1u) != 0;
+    guint flags = 0;
+    g_object_get(play_tracker, "preview-overlay-flags", &flags, nullptr);
+    const bool layer = shown && r.overlays->selection().players;
+    flags = layer || map_players || drawn_boxes ? flags | 1u : flags & ~1u;
+    g_object_set(play_tracker, "preview-overlay-flags", flags, nullptr);
+    g_object_set(cropper, "player-drawing-layers", layers, nullptr);
+  };
+  // After a command that could have written the cropper's layers by another
+  // route. The property reads back what was last set on it, so a value this
+  // runner did not write is adopted here, and the play tracker's bit follows
+  // the picture the cropper now draws. A command that wrote something else
+  // reads back what this runner already holds and changes nothing; before any
+  // live mask the property reads zero, which is not a mask and must not be
+  // written back as one, since that would turn off the launch's own boxes.
+  const auto adopt_player_drawing = [&] {
+    guint layers = 0;
+    g_object_get(cropper, "player-drawing-layers", &layers, nullptr);
+    if (live_layers ? *live_layers == layers : layers == 0)
+      return;
+    apply_player_drawing(layers);
   };
   const auto set_layers = [&](bool players, bool play, bool rink) -> absl::Status {
     guint flags = 0;
@@ -1385,37 +1429,57 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
            // the value as it was sent.
            [&](const std::string& text, bool several) -> absl::Status {
              const auto assignments = ParsePropertyAssignments(text, several);
+             // This run holds the tone on the stitcher, and the record above
+             // says so. A desktop that sends a tone edit before it reads that
+             // record addresses the cropper, where the same videoprep
+             // property exists and would adjust the Program picture a second
+             // time, after the panorama the stitched archive keeps. Such an
+             // edit is applied where this run holds it. The answer names the
+             // element the command named, which is what the desktop matches
+             // its own pending edit against.
+             auto routed = assignments.ok() ? *assignments : std::vector<PropertyAssignment>{};
+             for (auto& assignment : routed)
+               if (assignment.element == "playcropper0")
+                 for (const auto& tone : kToneControls)
+                   if (assignment.property == tone.property)
+                     assignment.element = "hmstitcher0";
              const auto status = !assignments.ok() ? assignments.status()
                  : !r.runtime_property             ? absl::UnimplementedError("this run takes no runtime properties")
-                                       : ApplyRuntimeProperties(graph.get(), *assignments, r.runtime_property);
+                                                   : ApplyRuntimeProperties(graph.get(), routed, r.runtime_property);
              // The desktop anchors both of these at the start of a line, so
              // they are framed as the `HSTREAM_` records are. Their text is
              // what it reads, and is not changed.
              if (!status.ok()) {
-               hm::WriteRuntimeRecord(("runtime command failed: " + std::string(status.message())).c_str());
+               std::string said(status.message());
+               // A reason names the element it was applied to. Say the one
+               // the command named instead, so the desktop can tell which of
+               // its own edits failed.
+               for (size_t index = 0; index < routed.size(); ++index) {
+                 const auto& sent = (*assignments)[index];
+                 if (routed[index].element == sent.element)
+                   continue;
+                 const auto applied = routed[index].element + " " + routed[index].property;
+                 const auto named = sent.element + " " + sent.property;
+                 for (auto at = said.find(applied); at != std::string::npos; at = said.find(applied, at + named.size()))
+                   said.replace(at, applied.size(), named);
+               }
+               hm::WriteRuntimeRecord(("runtime command failed: " + said).c_str());
                return absl::OkStatus();
              }
+             adopt_player_drawing();
              for (const auto& assignment : *assignments)
                hm::WriteRuntimeRecord(
                    ("runtime property " + assignment.element + " " + assignment.property + "=" + assignment.value)
                        .c_str());
              return absl::OkStatus();
            },
-           // The cropper draws the layers on the Program picture. The boxes
-           // take the players' colours, which the play tracker gives while
-           // its players bit is set.
            [&](uint32_t layers) -> absl::StatusOr<bool> {
-             drawn_boxes = (layers & 1u) != 0;
-             guint flags = 0;
-             g_object_get(play_tracker, "preview-overlay-flags", &flags, nullptr);
-             const bool layer = shown && r.overlays->selection().players;
-             flags = layer || map_players || drawn_boxes ? flags | 1u : flags & ~1u;
-             g_object_set(play_tracker, "preview-overlay-flags", flags, nullptr);
-             g_object_set(cropper, "player-drawing-layers", guint(layers), nullptr);
+             apply_player_drawing(guint(layers));
              return true;
            },
            [&](const std::string& line) -> absl::Status {
              g_print("%s", inspector.Answer(line).c_str());
+             adopt_player_drawing();
              return absl::OkStatus();
            }}));
   // While the run is paused no picture comes, and nothing else looks at an

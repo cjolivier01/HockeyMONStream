@@ -19,6 +19,9 @@ struct Probe {
   GstElement parent;
   gchar* password;
   gchar* notes;
+  gint token_count;
+  gint page_count;
+  gint sheet_count;
 };
 struct ProbeClass {
   GstElementClass parent;
@@ -26,12 +29,20 @@ struct ProbeClass {
 G_DEFINE_TYPE(Probe, probe, GST_TYPE_ELEMENT)
 void probe_set(GObject* object, guint id, const GValue* value, GParamSpec*) {
   auto* self = reinterpret_cast<Probe*>(object);
+  if (id == 3 || id == 4 || id == 5) {
+    (id == 3 ? self->token_count : id == 4 ? self->page_count : self->sheet_count) = g_value_get_int(value);
+    return;
+  }
   gchar** field = id == 1 ? &self->password : &self->notes;
   g_free(*field);
   *field = g_value_dup_string(value);
 }
 void probe_get(GObject* object, guint id, GValue* value, GParamSpec*) {
   auto* self = reinterpret_cast<Probe*>(object);
+  if (id == 3 || id == 4 || id == 5) {
+    g_value_set_int(value, id == 3 ? self->token_count : id == 4 ? self->page_count : self->sheet_count);
+    return;
+  }
   g_value_set_string(value, id == 1 ? self->password : self->notes);
 }
 void probe_class_init(ProbeClass* type) {
@@ -41,8 +52,19 @@ void probe_class_init(ProbeClass* type) {
   const auto live = static_cast<GParamFlags>(G_PARAM_READWRITE | GST_PARAM_MUTABLE_PLAYING);
   g_object_class_install_property(object, 1, g_param_spec_string("password", "", "", "", live));
   g_object_class_install_property(object, 2, g_param_spec_string("notes", "", "", "", live));
+  // A number whose name is a secret's. Text alone is redacted whatever it is called, so only a property
+  // of another type can tell the name rule from that one; its value differs from its default, so a leak
+  // of either field would show.
+  g_object_class_install_property(object, 3, g_param_spec_int("token-count", "", "", 0, 99, 7, live));
+  g_object_class_install_property(object, 4, g_param_spec_int("page-count", "", "", 0, 99, 1, live));
+  // A second plain number, so that a list a run fences can be seen to admit one and refuse the other.
+  g_object_class_install_property(object, 5, g_param_spec_int("sheet-count", "", "", 0, 99, 2, live));
 }
-void probe_init(Probe*) {}
+void probe_init(Probe* self) {
+  self->token_count = 42;
+  self->page_count = 1;
+  self->sheet_count = 2;
+}
 
 // One record, parsed.
 struct Reply {
@@ -208,10 +230,49 @@ int main(int argc, char** argv) {
               json_array_get_length(json_object_get_array_member(leaky, "choices")) == 3,
           "a choice without its values");
     }
+    // What the run refuses by name is neither offered nor set, though its type and flags would allow
+    // it. An inspector given no list admits whatever its own rules do, which the cases above use.
+    // The list is asked with the name a command addresses the element by, which the path carries as its
+    // last part, after that part's length and a colon.
+    {
+      std::vector<std::pair<std::string, std::string>> asked;
+      hm::program::PipelineInspector fenced(graph, 0, [&](std::string_view element, std::string_view property) {
+        asked.emplace_back(element, property);
+        return element == "probe" && property != "page-count";
+      });
+      const Reply opened(fenced.Session());
+      const auto generation = std::to_string(json_object_get_int_member(opened.object, "generation"));
+      const Reply listed(fenced.Answer("inspect-properties 11 0 " + generation + " 0 " + Encoded(probe_path)));
+      Check(!asked.empty(), "the run's list was not asked");
+      for (const auto& [element, property] : asked)
+        Check(element == "probe", "the list was asked for " + element + ", not probe");
+      JsonObject* refused = Named(listed.List("properties"), "name", "page-count");
+      JsonObject* offered = Named(listed.List("properties"), "name", "sheet-count");
+      Check(
+          refused && !json_object_get_boolean_member(refused, "editable") &&
+              std::string(json_object_get_string_member(refused, "editReason")) ==
+                  "This run does not change this property",
+          "a property the run refuses was offered");
+      Check(offered && json_object_get_boolean_member(offered, "editable"), "a property the run admits was refused");
+      const Reply set(fenced.Answer(
+          "inspect-set-property 12 0 " + generation + " 0 " + Encoded(probe_path) + " " + Encoded("page-count") + " " +
+          Encoded("3")));
+      Check(
+          set.Text("status") == "error" && set.Text("message") == "This run does not change this property",
+          "a property the run refuses was set");
+      const Reply allowed(fenced.Answer(
+          "inspect-set-property 13 0 " + generation + " 0 " + Encoded(probe_path) + " " + Encoded("sheet-count") + " " +
+          Encoded("3")));
+      Check(allowed.Text("status") == "ok", "a property the run admits was not set");
+      Check(
+          reinterpret_cast<Probe*>(probe_element)->sheet_count == 3,
+          "the set the run admits did not reach the element");
+    }
+
     // A secret property's value is never sent: one the service knows by its name, and any text.
     {
       const Reply reply(properties(probe_path, 9));
-      for (const char* name : {"password", "notes"}) {
+      for (const char* name : {"password", "notes", "token-count"}) {
         JsonObject* secret = Named(reply.List("properties"), "name", name);
         Check(
             secret && std::string(json_object_get_string_member(secret, "value")) == "[redacted]" &&
