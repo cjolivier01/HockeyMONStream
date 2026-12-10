@@ -17,6 +17,7 @@
 #include <QtCore/QTimer>
 #include <QtTest/QTest>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QComboBox>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QLineEdit>
 
@@ -95,6 +96,17 @@ struct HStreamWindowTestAccess {
       writeFile(config_path, quoted);
       window.loadSavedControlConfig();
       require(window.saved_output_label_ == literal, "External quoted label loads without a control edit");
+      window.updateScoreboardControls();
+      auto* position = window.scoreboard_position_combo_;
+      require(position->isEnabled(), "Idle scoreboard placement supports immediate saves");
+      position->setCurrentIndex((position->currentIndex() + 1) % position->count());
+      const auto immediate = YAML::LoadFile(config_path.toStdString());
+      require(
+          immediate["rink"]["scoreboard"]["position"].as<std::string>() ==
+                  position->currentData().toString().toStdString() &&
+              immediate["output"]["label"].as<std::string>() == literal &&
+              immediate["output"]["label"].Tag() == "!",
+          "Immediate scoreboard saves preserve externally quoted labels through the shared YAML writer");
       require(window.savePreset(), "Resave without editing the externally quoted label");
       require(
           YAML::LoadFile(config_path.toStdString())["output"]["label"].Tag() == "tag:yaml.org,2002:str",
