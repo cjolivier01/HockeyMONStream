@@ -6711,7 +6711,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   action_bar->addWidget(submit_program_button_);
   action_bar->addWidget(pause_button_);
   action_bar->addWidget(restart_stage_button_);
-  action_bar->addWidget(apply_camera_button_);
   action_bar->addWidget(save_preset_button_);
   action_bar->addWidget(reset);
   action_bar->addWidget(reset_defaults_button_);
@@ -8444,6 +8443,8 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
     synchronizeStitchedColorControls();
   }
   layout->addWidget(control_tabs);
+  if (program_stage)
+    layout->addWidget(apply_camera_button_, 0, Qt::AlignRight);
   parent->addWidget(group);
 }
 
