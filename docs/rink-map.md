@@ -197,8 +197,10 @@ which sweaters they wear. Without a home-sweater mapping, DARK/LIGHT sides
 retain dark/light fills. A game where nothing has been named keeps the track
 colours, so a run with teams off looks as it always did. The setting applies
 on the next playback and works independently of player boxes.
-Desktop preview requires the embedded NVIDIA X11 renderer on x86; the browser
-uses its existing selectable NVIDIA GPU surface. **Mini-map size** offers
+On NVIDIA the desktop preview requires the embedded X11 renderer on x86, and
+the browser uses its existing selectable NVIDIA GPU surface. On AMD the opt-in streaming
+runner draws it on its Program preview and on its Stitched preview, and the
+default runner's preview has none. **Mini-map size** offers
 Icon, Compact, Standard and Large. Icon is half Compact's width and height.
 **Mini-map position** defaults to Upper right and
 also offers Upper left and Lower left. Existing saved placement is retained. These preferences apply on the next playback and keep the complete panel

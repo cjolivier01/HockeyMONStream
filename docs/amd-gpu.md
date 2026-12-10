@@ -60,11 +60,13 @@ unmanaged file output; it does not qualify managed receipts or full AMD parity.
 
 `src/apps/apps-common/PreviewRouteOwner.*` is portable CPU control code and does
 not depend on CUDA, HIP, Qt or X11. The NVIDIA CLI uses it for existing desktop
-route activation. It does not add AMD source/Stitched branches or WebRTC;
-those consumers and their capability reports remain unfinished. No HIP surface
+route activation, and the opt-in streaming AMD runner selects its Program,
+Stitched and source previews through it; the default AMD CLI has Program alone
+and its own selection. It adds no WebRTC on AMD: that consumer and its
+capability reports remain unfinished. No HIP surface
 or pointer is passed to the NVIDIA preview implementation.
-`PreviewRouteGraph` is also CPU/GStreamer-only; its NVIDIA CLI integration does
-not add AMD source/Stitched route construction. `SelectedPreviewStream` and
+`PreviewRouteGraph` is also CPU/GStreamer-only; the streaming AMD runner builds
+its preview branches itself and does not use it. `SelectedPreviewStream` and
 `PreviewTransportFrames` likewise isolate events and
 identity without GPU calls; they do not supply an AMD consumer. The independent
 `PreviewGpuSurface` prototype accepts CUDA-device NVMM and remains unavailable
@@ -1250,8 +1252,9 @@ so passing a PCI symlink alias can trigger an error while starting elements.
 
 These tests qualify components. The CLI integration described below composes
 raw-camera pairing/stitching and saved Program startup. Later sections describe
-model caching and desktop Program routing. Additional preview channels and
-installed runtime discovery remain pending.
+model caching and desktop Program routing. Additional preview channels for
+the default CLI and installed runtime discovery remain pending; the opt-in
+streaming runner's channels are described with it below.
 
 
 ## Raw-camera Program qualification
@@ -1915,6 +1918,10 @@ runtime packaging remains pending.
 
 ### Desktop Program preview
 
+This section describes the default ROCm CLI. The opt-in streaming runner's
+previews, which add the Stitched and source channels, are described with that
+runner below.
+
 The ROCm CLI accepts the desktop's `--ui-preview-windows=CHANNEL:XID,...` and
 `--ui-preview-active=CHANNEL|none` protocol. Program is the available video
 channel. Selecting a mapped Source/Stitched tab deactivates Program and reports
@@ -2002,10 +2009,11 @@ the existing `HSTREAM_UI_PREVIEW_OVERLAYS=players` launch contract. Runtime
 `@set-preview-overlays GENERATION PLAYERS PLAY RINK` uses the shared strict
 parser and generation state; successful requests receive `status=applied`.
 Unsupported Play/Rink layers and stale requests receive `status=failed` and
-leave the previous selection intact. These two diagnostic layers remain pending.
-Team affiliation and the rink mini-map also remain unavailable in the AMD
-preview; the mini-map's navy Home and orange Away markers currently use the NVIDIA
-preview path.
+leave the previous selection intact. These two diagnostic layers remain pending
+in the default CLI, as does its preview's rink mini-map; the opt-in streaming
+runner draws all three. Team affiliation remains unavailable in either AMD
+preview, so the mini-map's navy Home and orange Away markers are drawn by the
+NVIDIA preview alone.
 
 `ProgramPreviewBoxes` retains bounded CPU metadata and shared track-color leases,
 then maps player boxes through the same source/crop/rotation geometry as the
@@ -2280,7 +2288,8 @@ tracking, so its map has the outline and no players.
 The existing AMD team/jersey inference and RTSP/WebRTC output gaps remain;
 tracked-player map dots are available for AMD file encoding. The portable map
 accepts team/jersey results when supplied; it never invents missing labels.
-The local AMD preview minimap is still a separate port gap.
+The default AMD CLI's preview still has no minimap; the opt-in streaming
+runner's Program and Stitched previews draw it.
 
 `//src/gst-plugins/gst-rink-map:rink_map_gpu_test` validates 720p/4K P010 output
 on both backends, including real GPU pixel changes, timing, stale-map suppression
@@ -2290,8 +2299,9 @@ metadata; `defaults_preset_test` covers UI save/inheritance/reset.
 Qt and both CLI backends now resolve initial Player boxes / Play tracking /
 Rink mask selections from required `preview_overlays` baseline settings. An
 explicit `HSTREAM_UI_PREVIEW_OVERLAYS` launch selection replaces those values.
-The AMD local preview still supports only Player boxes: Play/Rink settings
-fail explicitly. The fenced selectable-browser overlay protocol, mask and
+The default AMD runner's preview still supports only Player boxes: Play/Rink
+settings fail explicitly. The opt-in streaming runner draws Play and Rink
+too. The fenced selectable-browser overlay protocol, mask and
 next-Play mini-map consumer belong to the NVIDIA WebPreviewSession; no AMD browser-target or
 EGL/HIP interoperability qualification is implied.
 
@@ -2437,6 +2447,7 @@ shipped settings:
 | `ENCODE_PROGRAM_MOBILE_FILE` | H.264, Program fitted inside `video_out.program_mobile` with its `interpolation` |
 | `ENCODE_STITCHED_FILE` | HEVC Main 10, the uncropped panorama fitted to what the encoder takes |
 | `FAKE` | The same conversion at the Program size, written nowhere |
+| `RENDER` | Program in a window, with the recorded track where the run reads one |
 
 The settings resolve as they do for the default runner. A sink's own
 `interpolation-method`, and the mobile sink's `max-output-width` and
@@ -2458,13 +2469,16 @@ averages a reduction of 1.75x or more. With the shipped `runtime.amd.output`
 the Program and 4K sizes are both 3840x2160, so of the Program outputs only
 the mobile copy is resized.
 
-Every output reads the recorded camera audio through a reader of its own, and
-each archive carries it. `FAKE` reads it and drops it, so a run without
-archives meets the audio faults a run with them would. A game configured
+Every archive, `FAKE` and the Program preview read the recorded camera audio,
+each through a reader of its own. An archive carries it and the Program
+preview plays it. `FAKE` reads it and drops it, so a run without
+archives meets the audio faults a run with them would. The Stitched and source
+previews read none. A game configured
 without audio gets video alone. Without `--time-limit` or `--clip-end-time`
 the run ends with the recording. A pair counts as completed, and its
 `HSTREAM_AMD_FRAME` and progress records are printed, when every output has
-accepted it. The runner checks each finished archive's frame count, codec and
+accepted it; a Stitched or source preview that is not shown, or has failed,
+accepts a pair without converting its picture. The runner checks each finished archive's frame count, codec and
 size on its anonymous descriptor before committing any of them.
 
 The stitched archive is not a copy of Program. When it is selected the
@@ -2661,12 +2675,15 @@ same managed publication and cleanup transaction as the default CLI.
 The runner takes `@process-pause N` and `@process-resume N` as the default
 runner does, on any run. The acknowledgement of a pause is the last step of
 it. The runner first waits until every output has taken every pair the source
-was given: its bridge has handed the picture and the pair's audio to the
-output's own pipeline. An archive's muxer may still hold the last picture
+was given: its bridge has handed what the output takes of the pair to the
+output's own pipeline. An archive, `FAKE` and the Program preview take the
+picture and the pair's audio. A Stitched or source preview takes the picture
+alone, and lets it go without converting it while it shows nothing. An archive's muxer may still hold the last picture
 then, until the next one gives it its length. A run with no Program output
 still works on each pair in the Program path, and the runner waits for that
-path's end too. It then pauses each output's own pipeline and stops the
-scoreboard camera's clock, and then answers `status=prepared`. If the wait or
+path's end too. It then pauses each output's own pipeline, except a preview whose bridge has
+already kept a failure, and stops the scoreboard camera's clock, and then
+answers `status=prepared`. If the wait or
 a pause fails, the pause is not acknowledged, and the error ends the run. A
 resume starts the outputs and the clock again in the same order.
 
@@ -2677,9 +2694,14 @@ ends a paused run without an archive. So does the loss of the command stream,
 unless a Stop is already pending when the run looks at it: the Stop then has
 its way. So does a failure of the graph or of an output's own pipeline: a
 paused run looks for both each time its wait for a command has passed a poll
-period.
-`@set-render-audio-muted` answers with no branch: no output of this runner
-plays the recorded audio.
+period. A Stitched or source preview's pipeline is the exception: its failure
+is kept as the preview's own, as described with the previews below.
+`@set-render-audio-muted 0|1` answers with one branch where the run has a
+Program preview and reads the recorded track, and with none otherwise. A run
+reads no track where the resolved audio block is off, which
+`pipeline.hmaudio.enable` decides unless a numbered block overrides it at a
+higher layer. Where audio resolves on and the selected MP4 has no track, the
+start fails instead.
 
 Each pair that every output has taken prints one `HSTREAM_PROGRESS` record,
 the default runner's: the place in the run, the estimated time left, the
@@ -2690,7 +2712,7 @@ pairs, which arrive in the order the outputs finish them. The rates start
 when the run is ready for its first pair. A resume starts them again, and so
 does `@reset-progress-rate` with a newer generation.
 
-A run that writes nothing seeks, as the default runner's does:
+A run that writes no archive and records no telemetry seeks, as the default runner's does:
 `@seek POSITION_NS GENERATION` to a place in the run, and
 `@seek-relative DELTA_NS GENERATION` from where it is. The control parser the
 two runners share answers `playback-paused` while the run is paused, and
@@ -2732,10 +2754,10 @@ draws the scoreboard camera tells the cropper the frame, on the game's clock,
 of the pair the seek found: the run's first pair's frame and the pairs
 between the two. The place that was asked for does not enter it, so two seeks
 that find the same pair give the cropper the same frame. A run that reads the
-recorded track tells each bridge where the track stands at the new first
-pair, which is that pair's time plus the audio camera's synchronisation
-offset (`SetAudioOrigin`). A new place with no pair has neither to tell. The
-play tracker keeps its camera through the flush, as
+recorded track tells each bridge that takes it where the track stands at the
+new first pair, which is that pair's time plus the audio camera's
+synchronisation offset (`SetAudioOrigin`). A new place with no pair has
+neither to tell. The play tracker keeps its camera through the flush, as
 it does on NVIDIA; it is not seeded from a recording, which the NVIDIA
 application does when it finds a compatible one.
 
@@ -2750,5 +2772,233 @@ record then shows the horizon, and its rates go on counting. A run that a
 seek puts at the recording's end completes with the pairs it had before the
 seek, which is none where the seek came before the first.
 
-Preview, live input and alternate application YAMLs are outside this entry
-point.
+`RENDER` shows Program's picture in a window as the run plays, as the default
+runner does. It is one more Program output: its bridge converts the cropper's
+picture to a P010 VA surface, and the same `VaProgramSink` the default runner
+uses presents it through GL. Where the run reads the recorded track that sink
+plays it on the ALSA device, and with `--render-realtime`, or normal-speed
+playback configured, it paces the run to the source clock. Neither depends on
+which channel is shown: Program's bridge converts every picture and its sink
+takes every one, shown or not.
+
+The runner takes the desktop's preview launch arguments, its preview launch
+variables and its preview commands. Other commands the desktop sends, such as
+`@set-property playcropper0 scoreboard-position=...`, this runtime's parser
+answers as unsupported, as the default one does. The desktop itself cannot yet start this runner for playback: it
+names an application YAML, which this entry point refuses. The cases that
+qualify the previews launch the runner with the desktop's arguments and
+without that file.
+
+A launch gives the previews their windows in one of two ways, which do not go
+together.
+
+- `--render-window-id=XID` names Program's window, and `RENDER` without it
+  leaves the sink to open one. The window is never hidden. The run has no
+  channels: `@set-preview-active CHANNEL GENERATION` answers `unavailable` for
+  every channel and for `none`, as it does in a run without `RENDER`.
+- `--ui-preview-windows=CHANNEL:XID,... --ui-preview-active=CHANNEL|none` is
+  the desktop's launch; the list must name `program`. A channel then has a
+  route where the list gives it a window and the run has a picture for it:
+  `program`, `stitched`, `source0` and `source1`. The launch's parser also
+  takes a window for `source2`; a stereo game has no picture for it, and it
+  has no route. Every channel starts hidden, Program's too, and the launch's
+  channel is selected as the first request, number 1: `none` leaves every
+  window dark.
+
+The run takes the desktop's commands as the default runner does:
+
+- `@set-preview-active CHANNEL GENERATION`, with a generation above zero. The
+  selection is made by
+  `PreviewRouteOwner`, the owner the NVIDIA application selects through, and
+  the answers are its answers, as `HSTREAM_PREVIEW channel=CHANNEL
+  status=STATUS generation=GENERATION` records. A request that is not newer
+  than the last one taken is `stale`. The shown channel asked for again is
+  armed again and answers `activated`. Another route is shown in place of the
+  one before: the one before answers `deactivated` under the new request, as
+  the NVIDIA renderer does when it is switched off, and the new one
+  `activated`. A channel with no route answers `unavailable`, and `none`
+  answers `deactivated`; either switches the shown channel off, which says so
+  the same way, and leaves no channel shown. The desktop takes a channel to
+  be the active one until it is told otherwise. The record matters where no
+  replacement becomes ready: a later ordinary tab change would otherwise
+  trust the old active channel and send nothing. Where a replacement does
+  become ready the desktop makes that one active, and recovery and
+  render-toggle requests go out in any case.
+  `status=ready` follows once the shown channel's window has drawn a picture
+  of a pair the source was given after the request, with the number of the
+  request that armed the channel and the channel's picture size. The answer
+  is also given while the run is paused, for a picture handed over before
+  the pause, and at the run's end for a picture drawn by then. A Stitched or
+  source window that has been hidden draws no picture older than the selection
+  that shows it again, not even one its sink still holds: its next draw of
+  such a picture clears the window instead. No picture of a selection made
+  during a pause comes before the resume. The shown channel asked for again
+  keeps the pictures it has been shown since it was hidden last. Program's
+  sink draws the picture it holds until a newer one comes, and is not `ready`
+  before that one. A selection asks for no draw by itself: what a window
+  shows changes at its next draw.
+- `@set-preview-overlays GENERATION PLAYERS PLAY RINK`, with a generation
+  above zero and each of the three `0`
+  or `1`. It draws the Players, Play and Rink layers on Program and on
+  Stitched; a source channel has none. `HSTREAM_UI_PREVIEW_OVERLAYS` names the
+  layers a run starts with: `players`, `play`, `rink`, or several.
+- `@set-render-audio-muted 0|1`, and the `HSTREAM_RENDER_AUDIO_MUTED` start
+  state. The answer counts one branch where the run has a Program preview
+  and reads the recorded track, and none otherwise.
+- Pause, and seek. A preview does not keep a run from seeking; an archive
+  beside it does, and so does a recording of the run's telemetry. A seek
+  starts the previews' timelines again. Where the new place has a pair, the
+  shown channel answers `ready` again, with the same number, once it has drawn
+  a picture of it.
+
+A Stitched or source preview waits for no surface: a picture that comes while
+its window still has every surface is left out, and the pair is taken. It can
+still hold the run up, since the run counts the slowest output and this one
+waits for its conversion like any other; what it cannot do is wait for a
+window that has stopped taking pictures. Its sink's own waits, the stream's
+end among them, get a quarter of the time the run gives each of its waits,
+and its poll interval comes down with them where the run's own is longer. A failure of its
+conversion or of its own sink, after it has opened, is kept by its bridge: a
+picture it cannot convert, or a window that is gone. The bridge stops the
+window's pictures, converts nothing more, and goes on taking each pair as a
+hidden preview does, so the run and an archive beside it go on. It does not
+unmap the window: the last picture can stay on it until Qt, which owns the
+window, takes the failure record and hides its own. The channel answers
+`status=failed` with the failure where the readiness poll finds it while that
+channel is still the one shown, and `status=failed` to each newer request for
+it. A request that arrives first clears the selection, and its answer carries
+the route owner's own reason instead of the sink's text. What the graph hands a preview
+is not the preview's own: caps it cannot take, or a frame without its
+metadata, end its branch and the run, as they do for any output. A failure of
+Program's own preview ends the run, as a failure of any other Program output
+does, and so does a preview that cannot open at the start.
+
+The layers are drawn in a preview's bridge, on its VA surface, and nowhere
+else: an archive beside the preview never has them. On Stitched they lie
+under the brand mark and the mini-map, which the bridge draws after them. On
+Program they lie under the mini-map; Program's mark is already in the
+cropper's picture, and a layer can cover it there, as the NVIDIA preview's
+layers can. The play tracker freezes
+the tracked players on each frame while its players bit is set, the same
+snapshot the encoded rink map reads, and the cropper leaves its transform on
+the frame. `VaPreviewLayers` maps each player's box through that transform
+and draws its outline in the track's colour. A player the camera ignores is
+grey and labelled, and a goalie or a referee is named, with the shared label
+the NVIDIA preview uses. The default runner draws the boxes from its own
+tracker's observations.
+
+The Play layer is the play tracker's own drawing: the rectangles, lines,
+arrows and circles it would have the NVIDIA preview draw. The play tracker
+freezes them in the same snapshot while its play bit is set, which the runner
+sets with the layer. `VaPreviewLayers` draws each as the NVIDIA preview's
+scene builder shapes it from that snapshot: a rectangle's ground and its
+border, a line, an arrow with its heads, and a circle of 48 sides with its
+ground. The NVIDIA preview measures a line's width in pixels of its window.
+Here a width of one is the picture's height over 1080, held between a half
+and eight pixels. A picture whose boxes and Play drawing are more than the
+command list holds, or more than the compositor's budget, is shown without
+either; a Rink tint already on it stays. On stderr
+`HSTREAM_PREVIEW_OVERLAY status=suppressed` says when that starts, and
+`status=drawn` when it ends.
+
+The Rink layer tints the ice green, 28% where the saved field mask covers
+it, as the NVIDIA preview does. It needs the mask and no tracked player. The
+runner reads the mask when the layer is first asked for. It is
+`rink_mask_0.png` of the stitched output the run produces, read under the
+calibration's locks against that output's generation, with the NVIDIA
+preview's loader and its bounds. A mask that cannot be read is said once
+for each of Program and Stitched the run has, as
+`HSTREAM_PREVIEW_OVERLAY channel=CHANNEL rink-mask=FILE
+status=validation-failed`, and the layer then draws nothing for the rest of
+the run. A preview's bridge copies the mask to the GPU at the first picture it
+tints, which is one it converts with the layer on and whose canvas is the
+mask's, and keeps the copy also while the layer is off. `program/MaskTint`
+blends the tint on the preview's VA surface, under the other layers, through
+the cropper's transform or over the whole panorama. A preview prints
+`HSTREAM_PREVIEW_OVERLAY channel=CHANNEL rink-mask=FILE status=loaded` once,
+when it has made that copy. Program converts every picture, shown or not.
+Stitched converts the ones it shows. A GPU that cannot take the copy leaves the pictures
+without their tint and is asked again after the NVIDIA preview's delays, 2 s
+at first and up to 30 s; `status=texture-upload-failed retry=Ns` says so,
+once until a copy is made.
+
+The Stitched channel shows the whole panorama, where the desktop gave it a
+window. Its branch takes the picture the play tracker passes on, behind a tee,
+a queue of one and a batch demux, as the NVIDIA application's Stitched preview
+takes its picture there. The cropper reads the same picture, and neither
+writes to it or to its metadata. `FittedPreviewSize` fits the panorama inside
+the Program picture's size, in the panorama's shape and with even sides:
+3840x1012 for a 12348x3258 panorama beside a 3840x2160 Program picture. The
+branch's bridge averages the panorama down to that size on a P010 VA surface
+of its own. It draws the layers scaled to the whole panorama, and over them
+the brand mark and the mini-map, since the panorama carries neither. A second
+`VaProgramSink` presents it in the Stitched window. That sink presents unpaced, each
+picture when it comes rather than at the run's rate, and has no audio. It
+does not promise every picture: one that arrives while its pool is full is
+left out, and one already pushed is cleared instead of drawn where the
+channel is hidden before its draw. While Stitched is not selected its
+bridge takes each picture and converts none, nor one that was on its way when
+the channel was selected.
+
+A source channel, `source0` or `source1`, shows that camera's picture as the
+stitcher is given it: decoded, turned and flipped as the game has it, in
+packed RGB. A tee before the stitcher gives the pair of pictures to each
+channel's branch, which takes its camera's picture of the pair behind a queue
+of one and a batch demux. The stitcher reads the same pair, and neither writes
+to it or to its metadata. `VaProgramBridge::CreateCameraPreview` fits the
+picture inside the Program picture's size with `FittedPreviewSize`, on a VA
+surface and a `VaProgramSink` of its own, in the channel's window. The
+picture has its camera's own size: the caps of the branch are the pair's, and
+name one size for two cameras that may differ. Nothing is
+drawn on it, neither layers nor mini-map: the players are not known there, and
+the brand mark belongs to Program and to the panorama. Like the Stitched
+preview it is shown as it comes, has no audio, and converts nothing while its
+channel is not selected.
+
+`HSTREAM_AMD_PREVIEW_OFFSCREEN=1` makes either runner's preview draw into no
+window: `VaOffscreenDisplay` opens the GPU's render node through GBM and EGL,
+and each sink draws there what it would draw in its window. A hidden channel
+still draws no picture. Nothing is shown and
+nothing is read back. It is for qualifying the preview and its protocol on a
+host without an accelerated X11 display; the window numbers of a launch then
+only name its channels, and the CLI selects GStreamer's `surfaceless` window
+system with GLES 2 in place of X11, whatever `GST_GL_WINDOW` names. A
+streaming run then also prints
+`HSTREAM_AMD_PREVIEW_DRAWN channel=CHANNEL pictures=N cleared=M` for each of
+its previews, once its outputs have ended without an error: how many of its
+window's draws drew a picture, and how many cleared the window instead. A run
+stopped before its first pair prints none. A draw can repeat a picture.
+Without the variable the preview draws in an X11 window.
+
+The runner takes the launch variables of the desktop's **Show rink mini-map
+during playback**. `HSTREAM_UI_PREVIEW_RINK_MAP=1` asks for the map; the value
+must be `1`, and the run must have `RENDER`. `HSTREAM_UI_PREVIEW_RINK_MAP_RUN`
+is the number of the run the desktop starts.
+`HSTREAM_UI_PREVIEW_RINK_MAP_SIZE` and `HSTREAM_UI_PREVIEW_RINK_MAP_POSITION`
+are the map's size and place, and the configuration's
+`hstream_ui.preview_rink_map.size` and `position` where a launch leaves one
+out; a size or a place the map does not have fails the start. The application
+prepares the game's reviewed map and answers
+`HSTREAM_RINK_MAP status=ready teams=unknown run=N`, or
+`status=unavailable run=N` with the reason. A stop ends the tools of that
+preparation where the preview is what asks for it; a launch that also writes
+the map into its archives prepares it for them first, without a stop, and the
+preview takes that result. A stop seen when the preview's own load gives up
+ends the start, so that rink-aware framing does not load the same map again
+behind it. Without the map the run
+goes on and its previews have none, unless rink-aware framing is on: that
+needs the same map and fails the start without it. Program's bridge and
+Stitched's draw the prepared map with the drawer the archives use, from the
+same frozen players; a source channel has no map. Each prints
+`HSTREAM_RINK_MAP_FRAME channel=program run=N`, or `channel=stitched`, as the
+NVIDIA preview does: the answer for the first picture it converts, `ready` or
+the reason it is not, and after that an answer other than the last one it
+printed, at most once a second. `ready` is said when the compositor has taken
+the map's drawing for a picture, which is before the picture is finished and
+handed to the sink; a picture whose drawing ran out of the compositor's budget
+is said to be without its map. The previews' map is their own: an archive
+beside them carries a map only when `output.rink-map` asks. The default
+runner's preview has no map.
+
+Live input and alternate application YAMLs are outside this entry point. The
+default runner has the Program channel and the Players layer alone.

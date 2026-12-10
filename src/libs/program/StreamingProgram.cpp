@@ -9,13 +9,17 @@
 #include <chrono>
 #include <condition_variable>
 #include <fstream>
+#include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string_view>
 #include <thread>
 
 #include "absl/cleanup/cleanup.h"
+#include "hstream/src/apps/apps-common/EncoderDimensionFit.h"
 #include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
+#include "hstream/src/apps/apps-common/PreviewRouteOwner.h"
 #include "hstream/src/gst-plugins/gst-fieldmask/SavedFieldMask.h"
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
@@ -185,6 +189,13 @@ GstPadProbeReturn RequireTenBitPanorama(GstPad* pad, GstPadProbeInfo* info, gpoi
   }
   return GST_PAD_PROBE_OK;
 }
+// A record is one line.
+std::string OneLine(std::string_view text) {
+  std::string line(text);
+  std::replace_if(line.begin(), line.end(), [](char c) { return c == '\n' || c == '\r'; }, ' ');
+  return line;
+}
+
 std::string CameraAngles(float left, float right) {
   return ";fixed-edge-rotation-angle-left=" + SerializeFixedEdgeRotationAngle(left) +
       ";fixed-edge-rotation-angle-right=" + SerializeFixedEdgeRotationAngle(right);
@@ -193,8 +204,10 @@ std::string CameraAngles(float left, float right) {
 struct ProgramElements {
   // panorama is the tee after the stitcher, where a stitched archive is asked
   // for, and colour the caps filter that tells the Program path's converter
-  // the panorama's colorimetry once the cameras' is known.
-  GstElement *stitch, *tracker, *camera, *crop, *panorama, *colour;
+  // the panorama's colorimetry once the cameras' is known. tracked is the tee
+  // after the play tracker, where the Stitched preview is asked for. cameras
+  // is the tee before the stitcher, where a source channel's preview is.
+  GstElement *stitch, *tracker, *camera, *crop, *panorama, *colour, *tracked, *cameras;
   bool scoreboard_camera;
   std::vector<GstElement*> handoffs; // One for each Program output, in the request's order.
 };
@@ -236,7 +249,7 @@ ProgramElements AddProgramElements(
   std::vector<GstElement*> handoffs;
   // Budget serialized setup and per-camera stream events alongside queued frames.
   for (const auto& output : r.outputs)
-    if (!output.panorama)
+    if (!output.panorama && output.camera < 0)
       handoffs.push_back(Add(graph, NewProgramHandoffSink(8 + amd.reader_queue_frames), "Program handoff"));
   // This runner stitches in high bit depth, and there the tone controls
   // belong to the stitcher, as the NVIDIA configurator places them: the
@@ -282,7 +295,7 @@ ProgramElements AddProgramElements(
       "plugin-private-config",
       camera_properties.c_str(),
       nullptr);
-  if (r.rink_map) {
+  if (r.rink_map || (r.preview && r.preview->rink_map)) {
     // The map shows the tracked players. The play tracker freezes them on
     // each frame, in the panorama's coordinates, when the players bit is set,
     // as the NVIDIA application sets it for its encoded rink map.
@@ -322,7 +335,12 @@ ProgramElements AddProgramElements(
       crop_properties.str().c_str(),
       nullptr);
   GstElement *panorama = nullptr, *colour = nullptr;
-  if (handoffs.size() != r.outputs.size()) {
+  const auto stitched = [&](bool preview) {
+    return std::any_of(r.outputs.begin(), r.outputs.end(), [preview](const StreamingOutput& output) {
+      return output.panorama && (output.kind == VaProgramSinkKind::kPreview) == preview;
+    });
+  };
+  if (stitched(false)) {
     // The stitched archive takes the stitcher's ten-bit panorama, so the
     // stitcher gives that to a tee. The Program path works in eight-bit RGBA
     // and converts a copy of its own behind a queue of one, as the NVIDIA
@@ -365,9 +383,22 @@ ProgramElements AddProgramElements(
   } else {
     Require(gst_element_link(stitch, infer), "Cannot link the stitcher and the detector");
   }
-  Require(
-      gst_element_link_many(infer, mask, tracker, camera, crop, demux, nullptr),
-      "Cannot link streaming Program elements");
+  GstElement* tracked = nullptr;
+  if (stitched(true)) {
+    // The Stitched preview shows the panorama with its tracked players, so it
+    // takes the picture the play tracker passes on, as the NVIDIA
+    // application's Stitched preview does. The cropper and the preview's
+    // branch read that picture and its metadata, and neither writes to them:
+    // the cropper's output carries a copy of the metadata of its own.
+    tracked = Add(graph, gst_element_factory_make("tee", nullptr), "tee");
+    Require(
+        gst_element_link_many(infer, mask, tracker, camera, tracked, crop, demux, nullptr),
+        "Cannot link streaming Program elements");
+  } else {
+    Require(
+        gst_element_link_many(infer, mask, tracker, camera, crop, demux, nullptr),
+        "Cannot link streaming Program elements");
+  }
   Pad src(gst_element_request_pad_simple(demux, "src_0"), gst_object_unref);
   // With no Program output the Program path still runs, for the camera and its
   // telemetry, and its picture is dropped where it leaves the cropper.
@@ -398,7 +429,17 @@ ProgramElements AddProgramElements(
   Pad meta(gst_element_get_static_pad(tracker, "src"), gst_object_unref);
   gst_pad_add_probe(meta.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnTracks, &observed, nullptr);
 
-  return {stitch, tracker, camera, crop, panorama, colour, scoreboard.camera, std::move(handoffs)};
+  // A source channel shows a camera's picture as the stitcher is given it:
+  // the pair of them, behind a tee. The stitcher and the previews' branches
+  // read the pair and its metadata, and none writes to them: the stitcher's
+  // output carries metadata of its own.
+  GstElement* cameras = nullptr;
+  if (std::any_of(
+          r.outputs.begin(), r.outputs.end(), [](const StreamingOutput& output) { return output.camera >= 0; })) {
+    cameras = Add(graph, gst_element_factory_make("tee", nullptr), "tee");
+    Require(gst_element_link(cameras, stitch), "Cannot link the cameras and the stitcher");
+  }
+  return {stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard.camera, std::move(handoffs)};
 }
 
 StreamingProgramResult Render(const StreamingProgramRequest& r) {
@@ -406,6 +447,31 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const auto& amd = launch.amd;
   Require(!r.outputs.empty(), "Streaming Program needs an output");
   Require(bool(r.progress) && bool(r.reset_rates), "Streaming Program needs its playback record");
+  // The previews of one picture: Program's with camera -1 and no panorama,
+  // the panorama's, or a camera's.
+  const auto previews = [&](bool panorama, int camera) {
+    return std::count_if(r.outputs.begin(), r.outputs.end(), [&](const StreamingOutput& output) {
+      return output.kind == VaProgramSinkKind::kPreview && output.panorama == panorama && output.camera == camera;
+    });
+  };
+  Require(
+      previews(false, -1) <= 1 && (previews(false, -1) == 1) == (r.preview != nullptr),
+      "A Program preview is one output with its window and its settings");
+  // The Stitched preview is one of the desktop's channels, beside Program's:
+  // the Program preview keeps the run's pace and plays its audio.
+  Require(
+      previews(true, -1) <= previews(false, -1) && (!previews(true, -1) || r.preview->channels.count("stitched")),
+      "A Stitched preview is one output beside the Program preview, where the desktop has its channel");
+  // So is each camera's, on its source channel.
+  for (const auto& output : r.outputs)
+    Require(
+        output.camera < 0 ||
+            (output.camera < 2 && !output.panorama && output.kind == VaProgramSinkKind::kPreview &&
+             previews(false, output.camera) == 1 && r.preview &&
+             r.preview->channels.count("source" + std::to_string(output.camera))),
+        "A camera's preview is one output beside the Program preview, where the desktop has its source channel");
+  Require(r.overlays != nullptr, "Streaming Program needs its preview layers");
+  Require(r.preview || !r.overlays->selection().any(), "Only a preview draws the diagnostic layers");
   // A recording is not closed as complete over archives nobody read back.
   Require(
       r.verify || !r.telemetry ||
@@ -452,7 +518,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
 
   Object graph(gst_pipeline_new("streaming-program"), gst_object_unref);
   Require(bool(graph), "Could not create Program graph");
-  const auto [stitch, tracker, camera, crop, panorama, colour, scoreboard_camera, handoffs] =
+  const auto [stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard_camera, handoffs] =
       AddProgramElements(graph.get(), r, camera_config, canvas, observed);
 
   VaStereoSourceConfig source_config{};
@@ -463,7 +529,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     const auto& track = r.reader.video_info(i);
     source_config.cameras[i] = {launch.flips[i], track.displayWidth(), track.displayHeight()};
   }
-  Pad entry(gst_element_get_static_pad(stitch, "sink"), gst_object_unref);
+  Pad entry(gst_element_get_static_pad(cameras ? cameras : stitch, "sink"), gst_object_unref);
   auto source = Take(VaStereoGraphSource::Create(graph.get(), entry.get(), source_config, r.reader, r.start));
   auto* first = Take(r.reader.Peek());
   Require(first, "The requested start has no complete stereo frame");
@@ -563,24 +629,38 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   std::vector<std::unique_ptr<VaProgramBridge>> owned;
   std::vector<std::unique_ptr<VaStitchedArchiveBranch>> branches;
   std::vector<VaProgramBridge*> bridges;
+  // The Program preview's and the Stitched preview's, where the run has them.
+  VaProgramBridge *shown = nullptr, *stitched = nullptr;
+  // Every preview by the desktop's channel, with the size of its picture, and
+  // the previews that take no audio.
+  struct Channel {
+    VaProgramBridge* bridge;
+    int width, height;
+  };
+  std::map<std::string, Channel> channels;
+  std::set<VaProgramBridge*> silent;
   size_t program_output = 0;
   for (size_t index = 0; index < r.outputs.size(); ++index) {
     const auto& output = r.outputs[index];
     const bool archive = output.kind == VaProgramSinkKind::kHevcMp4 || output.kind == VaProgramSinkKind::kH264Mp4;
+    const bool preview = output.kind == VaProgramSinkKind::kPreview;
     Require(
-        archive || output.kind == VaProgramSinkKind::kDiscard, "Unsupported streaming Program output " + output.name);
+        archive || preview || output.kind == VaProgramSinkKind::kDiscard,
+        "Unsupported streaming Program output " + output.name);
     Require(
-        !output.panorama || (output.kind == VaProgramSinkKind::kHevcMp4 && output.interpolation && panorama),
+        !output.panorama || preview || (output.kind == VaProgramSinkKind::kHevcMp4 && output.interpolation && panorama),
         "The stitched archive is an HEVC archive with a filter");
     // The stitched archive describes the stitcher's whole panorama; its branch
     // fits that to the encoder, and the fit must be the size the caller named.
+    // The Stitched preview's sink has the fitted size itself.
+    const bool whole = output.panorama && !preview;
     GstVideoInfo video{};
     Require(
         gst_video_info_set_format(
             &video,
             output.kind == VaProgramSinkKind::kH264Mp4 ? GST_VIDEO_FORMAT_NV12 : GST_VIDEO_FORMAT_P010_10LE,
-            output.panorama ? canvas.first : output.width,
-            output.panorama ? canvas.second : output.height),
+            whole ? canvas.first : output.width,
+            whole ? canvas.second : output.height),
         "Invalid size for Program output " + output.name);
     video.fps_n = slower.fps_n;
     video.fps_d = slower.fps_d;
@@ -593,33 +673,94 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         amd.output_pool_frames,
         amd.operation_timeout_ns,
         amd.cancellation_poll_ns,
-        false,
+        // The Program preview keeps the run's pace. The Stitched preview and
+        // a camera's show each picture as it comes.
+        preview && !output.panorama && output.camera < 0 && r.preview->realtime,
         archive ? output.output_fd : -1,
         output.bitrate_kbps,
         output.keyframe_interval,
         amd.maximum_encoded_packet_bytes,
-        0,
-        nullptr,
+        !preview                 ? 0
+            : output.panorama    ? r.preview->stitched_window
+            : output.camera >= 0 ? r.preview->camera_windows[output.camera]
+                                 : r.preview->window,
+        preview ? r.preview->gl_context : nullptr,
         std::nullopt};
     // An output that writes nothing still reads and takes the recorded track,
     // so a run without archives finds the audio faults a run with them would.
+    // The Stitched preview and a camera's have none: the Program preview
+    // plays it.
+    const bool beside = preview && (output.panorama || output.camera >= 0);
+    // A Stitched or source preview must not hold the run. It waits for no
+    // surface, and its sink's own waits, of which the stream's end is one,
+    // get a quarter of the time the run gives each of its waits. Its poll
+    // interval comes down with them: the run's own can be longer than this
+    // quarter, and a wait that polls once at its deadline is no shorter.
+    if (beside) {
+      sink.operation_timeout = amd.operation_timeout_ns / 4;
+      sink.cancellation_poll = std::min(sink.cancellation_poll, sink.operation_timeout);
+    }
     std::optional<VaBridgeAudio> audio;
-    if (r.audio) {
+    if (r.audio && !beside) {
       audio = VaBridgeAudio{r.audio->reader, launch.chapters[r.audio->camera], origin + r.audio_offset};
       sink.audio = VaProgramAudioConfig{
           *audio_format,
           r.audio->queue_samples,
           r.audio->bitrate,
           r.audio->alsa_device,
-          false,
+          preview && r.preview->muted,
           r.audio->paced_playback};
     }
     const auto completed = [&delivered, index](uint64_t sequence, GstClockTime pts, GstClockTime duration) {
       delivered(index, sequence, pts, duration);
     };
     // Each archive draws the rink map on its own picture, at the size it is
-    // encoded at. An output that writes nothing is not drawn on.
-    const auto rink_map = r.rink_map && archive ? std::optional<VaBridgeRinkMap>(*r.rink_map) : std::nullopt;
+    // encoded at. An output that writes nothing is not drawn on. Each preview
+    // draws the previews' map and reports it under its own channel.
+    auto rink_map = preview     ? r.preview->rink_map
+        : r.rink_map && archive ? std::optional<VaBridgeRinkMap>(*r.rink_map)
+                                : std::nullopt;
+    if (beside) {
+      // The picture's own size: the panorama's, or the camera's as the
+      // stitcher is given it.
+      const bool whole_panorama = output.panorama;
+      const auto size = whole_panorama ? canvas
+                                       : std::make_pair(
+                                             source_config.cameras[output.camera].display_width,
+                                             source_config.cameras[output.camera].display_height);
+      Require(
+          Take(FittedPreviewSize(size.first, size.second, r.program.width, r.program.height)) ==
+              std::make_pair(output.width, output.height),
+          "A preview's size is not its picture fitted to the Program picture");
+      if (rink_map)
+        rink_map->preview_channel = "stitched";
+      // The branch holds one picture behind a queue of one, as each Program
+      // output's does, and takes its frame from the batch: the panorama's one
+      // frame, or this camera's of the pair.
+      auto* queue = Add(graph.get(), gst_element_factory_make("queue", nullptr), "queue");
+      auto* frames = Add(graph.get(), gst_element_factory_make("hstreambatchdemux", nullptr), "hstreambatchdemux");
+      auto* handoff = Add(graph.get(), NewProgramHandoffSink(8 + amd.reader_queue_frames), "preview handoff");
+      g_object_set(queue, "max-size-buffers", 1u, "max-size-bytes", 0u, "max-size-time", guint64(0), nullptr);
+      const auto pad = "src_" + std::to_string(whole_panorama ? 0 : output.camera);
+      Pad picture(gst_element_request_pad_simple(frames, pad.c_str()), gst_object_unref);
+      Pad taken(gst_element_get_static_pad(handoff, "sink"), gst_object_unref);
+      Require(
+          gst_element_link_many(whole_panorama ? tracked : cameras, queue, frames, nullptr) && picture && taken &&
+              gst_pad_link(picture.get(), taken.get()) == GST_PAD_LINK_OK,
+          "Cannot link the preview of " + output.name);
+      const auto filter = output.interpolation ? Take(playcropper::VaArchiveFilter(*output.interpolation))
+                                               : gpu::RgbResizeFilter::kArea;
+      owned.push_back(Take(
+          whole_panorama ? VaProgramBridge::CreateStitchedPreview(handoff, sink, filter, canvas, completed, rink_map)
+                         : VaProgramBridge::CreateCameraPreview(handoff, sink, filter, completed)));
+      bridges.push_back(owned.back().get());
+      silent.insert(owned.back().get());
+      if (whole_panorama)
+        stitched = owned.back().get();
+      channels[whole_panorama ? "stitched" : "source" + std::to_string(output.camera)] = {
+          owned.back().get(), output.width, output.height};
+      continue;
+    }
     if (output.panorama) {
       Require(
           Take(
@@ -642,6 +783,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     owned.push_back(
         Take(VaProgramBridge::Create(handoffs[program_output++], sink, filter, std::move(audio), completed, rink_map)));
     bridges.push_back(owned.back().get());
+    if (preview) {
+      shown = owned.back().get();
+      channels["program"] = {shown, r.program.width, r.program.height};
+    }
   }
   const auto cancel_outputs = [&] {
     for (auto* bridge : bridges)
@@ -750,6 +895,79 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       r.reset_rates();
     return absl::OkStatus();
   };
+  // The desktop's preview channels, where the run was launched with them. The
+  // route owner is the one the NVIDIA application selects through, and has
+  // its rules: a request no newer than the last is stale, the selected
+  // channel asked for again is armed again, and a channel that has no route
+  // switches the selected one off and is unavailable. A route here is a
+  // channel whose window has a picture in this run: Program, Stitched, and
+  // each of the two cameras. A selection shows pictures from the next pair
+  // the source is given, and is reported ready when the window has drawn one
+  // of them, under the request that armed it. A window of the run's own,
+  // launched without the desktop's channels, has no route and is always
+  // shown.
+  const bool desktop = r.preview && !r.preview->channels.empty();
+  GstClockTime next_preview_time = 0;
+  bool preview_waiting = false;
+  uint64_t preview_armed = 0;
+  // A failure of Program's bridge inside a route's callback, which the
+  // owner's answer has no place for: it is the run's. A Stitched or source
+  // preview's failure is its own. Its bridge keeps it, its route is not
+  // active after it, and the desktop is told once for each channel.
+  absl::Status route_failure;
+  std::set<std::string> failed_channels;
+  // The owner's callbacks borrow everything above, so it is declared after
+  // them and goes first.
+  preview::RouteOwner routes;
+  for (const auto& [name, channel] : channels) {
+    if (!desktop)
+      break;
+    auto* bridge = channel.bridge;
+    const bool beside = silent.count(bridge) != 0;
+    const std::string shown_as = name;
+    const auto show = [&, bridge, beside](bool visible) {
+      const auto status = bridge->SetPreviewVisible(visible, next_preview_time);
+      if (!status.ok() && !beside && route_failure.ok())
+        route_failure = status;
+      return status.ok();
+    };
+    const auto arm = [&](std::uint64_t request) {
+      preview_armed = request;
+      preview_waiting = true;
+    };
+    preview::RouteOwner::Route route;
+    // A preview has one gate: whether its window shows its pictures. A route
+    // whose window could not be shown is not active.
+    const auto opened = std::make_shared<bool>(true);
+    route.ingress = [](bool, std::uint64_t) {};
+    route.drain = [show, opened](bool open, std::uint64_t) {
+      const bool done = show(open);
+      if (open)
+        *opened = done;
+    };
+    route.active = [&, bridge, opened] { return route_failure.ok() && *opened && bridge->PreviewFailure().ok(); };
+    route.prepare = arm;
+    // The selected channel asked for again answers ready again, for a
+    // picture from here on.
+    route.rearm = [show, arm](std::uint64_t request) {
+      if (!show(true))
+        return false;
+      arm(request);
+      return true;
+    };
+    // The desktop holds a channel to be the active one until it is told
+    // otherwise. This is the record the NVIDIA renderer gives for a channel
+    // it has switched off, under the request that switched it off.
+    route.quiesce = [shown_as](std::uint64_t request) {
+      g_print(
+          "HSTREAM_PREVIEW channel=%s status=deactivated generation=%" G_GUINT64_FORMAT
+          " message=GPU preview hidden and idle\n",
+          shown_as.c_str(),
+          request);
+      return true;
+    };
+    Require(routes.register_route(name, std::move(route)), "Cannot register the preview route of " + name);
+  }
   // A seek ends one run of pairs and starts another. These are the pairs and
   // the video time of the runs before the current one, and the video time of
   // the current one: from its first pair to the end of the last pair the
@@ -762,7 +980,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // clocks, which can differ from this one by a nanosecond.
   GstClockTime stands = 0;
   const bool encoding = std::any_of(r.outputs.begin(), r.outputs.end(), [](const StreamingOutput& output) {
-    return output.kind != VaProgramSinkKind::kDiscard;
+    return output.kind == VaProgramSinkKind::kHevcMp4 || output.kind == VaProgramSinkKind::kH264Mp4;
   });
   // What a seek resets. A lambda of C++17 cannot capture a structured binding.
   GstElement* const seek_tracker = tracker;
@@ -864,13 +1082,23 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       reached = *next ? (*next)->time - r.start : horizon;
     }
     stands = reached;
-    // The recorded track is read from the new first pair's time.
+    // The recorded track is read from the new first pair's time, by every
+    // output that takes it: the Stitched preview and a camera's take none.
     if (r.audio && *next)
       for (auto* bridge : bridges) {
+        if (silent.count(bridge))
+          continue;
         status = bridge->SetAudioOrigin(origin + r.audio_offset);
         if (!status.ok())
           return status;
       }
+    // The previews' timelines start again, and so does the wait for the
+    // selected one's picture.
+    next_preview_time = 0;
+    // A channel that has already failed is not waited on again: its bridge
+    // answers not ready for good, and each pair would ask it over a command
+    // of its own.
+    preview_waiting = !routes.selected_channel().empty() && !failed_channels.count(routes.selected_channel());
     // Rates measured before the jump do not hold after it.
     r.reset_rates();
     g_print(
@@ -878,6 +1106,151 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         generation,
         reached);
     return true;
+  };
+  // The players the preview boxes and the encoded rink map show are frozen
+  // on each frame by the play tracker, while its players bit is set.
+  GstElement* const play_tracker = camera;
+  const bool map_players = (r.rink_map && !handoffs.empty()) || (r.preview && r.preview->rink_map);
+  // The play tracker freezes its own drawing with the players while its play
+  // bit is set, as the NVIDIA application sets it for its Play layer.
+  //
+  // The Rink layer tints the ice with the saved field mask of the stitched
+  // output this run produces. The mask is read once, when the layer is first
+  // asked for, under the calibration's locks and against that output's
+  // generation, as the NVIDIA preview reads it. A mask that cannot be read is
+  // said once, in the NVIDIA preview's record, and the layer then draws
+  // nothing.
+  std::shared_ptr<const gpu_preview::RinkMaskImage> rink_mask;
+  std::string rink_mask_file;
+  bool rink_mask_tried = false;
+  const auto load_rink_mask = [&] {
+    if (rink_mask_tried)
+      return;
+    rink_mask_tried = true;
+    std::string file = (launch.game / "_hockeymon" / "rink_mask_0.png").string();
+    gpu_preview::RinkMaskLoadResult loaded;
+    const auto status = stitching::visit_current_field_mask(
+        launch.game.string(),
+        observed.generation,
+        r.calibration.invalidation_id.value_or(""),
+        [&](const std::string& path) {
+          file = path;
+          gpu_preview::RinkMaskLoadOptions options;
+          options.downsample_to_texture_budget = true;
+          options.maximum_source_dimension = std::max<std::uint32_t>(
+              gpu_preview::kMaximumRinkMaskDimension,
+              static_cast<std::uint32_t>(std::max(canvas.first, canvas.second)));
+          options.maximum_source_pixels = gpu_preview::kMaximumPreviewRinkMaskSourcePixels;
+          options.maximum_resource_bytes = gpu_preview::kMaximumPreviewRinkMaskResourceBytes;
+          loaded = gpu_preview::load_rink_mask_png(path, {}, {}, options);
+          if (!loaded)
+            return absl::FailedPreconditionError(loaded.message);
+          if (!gpu_preview::rink_mask_dimensions_match(
+                  loaded.image, static_cast<std::uint32_t>(canvas.first), static_cast<std::uint32_t>(canvas.second)))
+            return absl::FailedPreconditionError("field mask dimensions do not exactly match the live stitched canvas");
+          return absl::OkStatus();
+        });
+    if (status.ok()) {
+      rink_mask = std::make_shared<const gpu_preview::RinkMaskImage>(std::move(loaded.image));
+      rink_mask_file = file;
+      return;
+    }
+    // The desktop reads this record, so it goes where its lines are framed.
+    for (const auto& [channel, preview] : channels)
+      if (channel == "program" || channel == "stitched")
+        g_print(
+            "HSTREAM_PREVIEW_OVERLAY channel=%s rink-mask=%s status=validation-failed message=%s\n",
+            channel.c_str(),
+            file.c_str(),
+            OneLine(status.ToString()).c_str());
+  };
+  const auto set_layers = [&](bool players, bool play, bool rink) -> absl::Status {
+    guint flags = 0;
+    g_object_get(play_tracker, "preview-overlay-flags", &flags, nullptr);
+    flags = players || map_players ? flags | 1u : flags & ~1u;
+    flags = play ? flags | 2u : flags & ~2u;
+    g_object_set(play_tracker, "preview-overlay-flags", flags, nullptr);
+    if (rink)
+      load_rink_mask();
+    const auto mask = rink ? rink_mask : nullptr;
+    // Each preview says that it has the mask when it has put it on its
+    // device, which is at the first picture it tints, or that its device
+    // could not take it. This is how both records begin.
+    const auto record = [&](const char* channel) {
+      return mask ? "HSTREAM_PREVIEW_OVERLAY channel=" + std::string(channel) + " rink-mask=" + rink_mask_file
+                  : std::string();
+    };
+    const auto status = shown->SetPreviewLayers(players, play, mask, record("program"));
+    return status.ok() && stitched ? stitched->SetPreviewLayers(players, play, mask, record("stitched")) : status;
+  };
+  const auto select_preview = [&](const std::string& channel, uint64_t generation) -> absl::Status {
+    if (!desktop) {
+      g_print(
+          "HSTREAM_PREVIEW channel=%s status=unavailable generation=%" G_GUINT64_FORMAT
+          " message=Desktop preview windows were not configured\n",
+          channel.c_str(),
+          generation);
+      return absl::OkStatus();
+    }
+    const auto result = routes.select_current(channel, generation, {});
+    if (!route_failure.ok())
+      return route_failure;
+    // With no channel selected, nothing is waited for.
+    if (routes.selected_channel().empty())
+      preview_waiting = false;
+    using Status = preview::RouteOwner::Status;
+    // This answer tells the desktop of a channel that has failed.
+    if (result.status == Status::kFailed)
+      failed_channels.insert(channel);
+    const char* status = result.status == Status::kActivated ? "activated"
+        : result.status == Status::kDeactivated              ? "deactivated"
+        : result.status == Status::kUnavailable              ? "unavailable"
+        : result.status == Status::kStale                    ? "stale"
+                                                             : "failed";
+    g_print(
+        "HSTREAM_PREVIEW channel=%s status=%s generation=%" G_GUINT64_FORMAT " message=%s\n",
+        channel.c_str(),
+        status,
+        generation,
+        result.reason.c_str());
+    return absl::OkStatus();
+  };
+  const auto publish_preview_ready = [&]() -> absl::Status {
+    const auto& name = routes.selected_channel();
+    if (name.empty())
+      return absl::OkStatus();
+    const auto& selected = channels.at(name);
+    // A Stitched or source preview that fails while it is the one shown: the
+    // desktop is told, once, under the newest request, and the run goes on.
+    if (silent.count(selected.bridge) && !failed_channels.count(name)) {
+      const auto failure = selected.bridge->PreviewFailure();
+      if (!failure.ok()) {
+        failed_channels.insert(name);
+        preview_waiting = false;
+        g_print(
+            "HSTREAM_PREVIEW channel=%s status=failed generation=%" G_GUINT64_FORMAT " message=%s\n",
+            name.c_str(),
+            static_cast<guint64>(routes.operation_generation()),
+            OneLine(failure.message()).c_str());
+        return absl::OkStatus();
+      }
+    }
+    if (!preview_waiting)
+      return absl::OkStatus();
+    const auto ready = selected.bridge->PreviewReady();
+    if (!ready.ok())
+      return ready.status();
+    if (*ready) {
+      preview_waiting = false;
+      g_print(
+          "HSTREAM_PREVIEW channel=%s status=ready generation=%" G_GUINT64_FORMAT
+          " message=First GPU frame presented resolution=%dx%d\n",
+          name.c_str(),
+          preview_armed,
+          selected.width,
+          selected.height);
+    }
+    return absl::OkStatus();
   };
   auto shutdown = absl::MakeCleanup([&] {
     stop_monitor();
@@ -898,9 +1271,16 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
           amd.maximum_runtime_command_bytes,
           amd.cancellation_poll_ns,
           {set_paused,
-           // The recorded audio of this runner's outputs goes into archives or
-           // nowhere. No output plays it, so none is muted.
-           [](bool) -> absl::StatusOr<size_t> { return size_t{0}; },
+           // The preview plays the recorded audio. Archives carry it whatever
+           // the preview does.
+           [&](bool muted) -> absl::StatusOr<size_t> {
+             if (!shown || !r.audio)
+               return size_t{0};
+             const auto status = shown->SetAudioMuted(muted);
+             if (!status.ok())
+               return status;
+             return size_t{1};
+           },
            [](const auto& line) { g_print("%s", line.c_str()); },
            // While the run is paused it waits here for a command. A failure
            // of the graph ends that wait, as a stop does.
@@ -930,23 +1310,27 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
              return absl::OkStatus();
            },
            seek,
-           [](const std::string& channel, uint64_t generation) {
-             g_print(
-                 "HSTREAM_PREVIEW channel=%s status=unavailable generation=%" G_GUINT64_FORMAT
-                 " message=Archive has no preview\n",
-                 channel.c_str(),
-                 generation);
-             return absl::OkStatus();
-           },
-           [](const pipeline_internal::PreviewOverlayCommand& command) {
+           select_preview,
+           [&](const pipeline_internal::PreviewOverlayCommand& command) -> absl::Status {
              const auto& s = command.selection;
+             const char* reason = !r.overlays->is_fresh(command) ? "stale-generation"
+                 : !shown                                        ? "preview-unavailable"
+                                                                 : nullptr;
+             if (!reason) {
+               const auto status = set_layers(s.players, s.play, s.rink);
+               if (!status.ok())
+                 return status;
+               r.overlays->commit(command);
+             }
              g_print(
-                 "HSTREAM_PREVIEW_OVERLAYS status=failed generation=%" G_GUINT64_FORMAT
-                 " players=%u play=%u rink=%u reason=preview-unavailable\n",
+                 "HSTREAM_PREVIEW_OVERLAYS status=%s generation=%" G_GUINT64_FORMAT " players=%u play=%u rink=%u%s%s\n",
+                 reason ? "failed" : "applied",
                  command.generation,
                  unsigned(s.players),
                  unsigned(s.play),
-                 unsigned(s.rink));
+                 unsigned(s.rink),
+                 reason ? " reason=" : "",
+                 reason ? reason : "");
              return absl::OkStatus();
            },
            r.stop}));
@@ -959,9 +1343,22 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       if (!status.ok())
         return status;
     }
-    return absl::OkStatus();
+    // A picture handed over before the pause can be drawn during it, and the
+    // selection waiting for it is answered then.
+    return publish_preview_ready();
   });
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
+  if (shown && r.overlays->selection().any())
+    Check(set_layers(r.overlays->selection().players, r.overlays->selection().play, r.overlays->selection().rink));
+  if (shown && desktop) {
+    // Every channel starts hidden, Program's too, and the first selection
+    // shows the one the run starts on: no other window draws, and `none`
+    // leaves them all dark. The protocol is announced before that selection
+    // is answered.
+    Check(shown->SetPreviewVisible(false, 0));
+    g_print("HSTREAM_PREVIEW_RUNTIME status=ready channel=%s generation=1\n", r.preview->active.c_str());
+    Check(select_preview(r.preview->active, 1));
+  }
   // The rates count from here, as the default runner's do: the preparation is not part of them.
   r.reset_rates();
   const char* reason = "source-eos";
@@ -1004,6 +1401,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     stands = timing.time + timing.duration - r.start;
     const auto completed = earlier_video + covered;
     ++submitted;
+    next_preview_time = timing.time - origin + 1;
+    Check(publish_preview_ready());
     if (r.clip_end && timing.time >= *r.clip_end) {
       reason = "end-boundary";
       break;
@@ -1030,6 +1429,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
             std::to_string(submitted) + ")");
     Check(pipeline_status);
   }
+  // The last pictures may be the ones a waiting selection was to show.
+  Check(publish_preview_ready());
   Check(source->End());
   {
     std::unique_lock lock(mutex);
@@ -1040,6 +1441,22 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   }
   for (auto* bridge : bridges)
     Check(bridge->Wait());
+  // Every preview has drawn all it was given. A selection that was waiting
+  // for one of the last pictures is answered now.
+  Check(publish_preview_ready());
+  // A run that draws into no window says what each preview's draws did: how
+  // many let a picture be drawn and how many cleared the window instead. A
+  // channel that was never selected has drawn no picture, and a window
+  // without channels has never been cleared.
+  if (r.preview && r.preview->gl_context)
+    for (const auto& [name, channel] : channels) {
+      const auto draws = Take(channel.bridge->PreviewDrawn());
+      g_print(
+          "HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%" G_GUINT64_FORMAT " cleared=%" G_GUINT64_FORMAT "\n",
+          name.c_str(),
+          static_cast<guint64>(draws.pictures),
+          static_cast<guint64>(draws.cleared));
+    }
   Require(observed.frames == submitted, "Streaming Program frame count changed before publication");
   // Every output has ended. The caller checks what they wrote before the run
   // is declared complete.
@@ -1091,6 +1508,18 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   return {frames, observed.tracks, r.drain() ? "interrupted" : reason, database};
 }
 } // namespace
+
+absl::StatusOr<std::pair<int, int>> FittedPreviewSize(int width, int height, int program_width, int program_height) {
+  if (width < 2 || height < 2 || program_width < 2 || program_height < 2)
+    return absl::InvalidArgumentError("A preview needs a picture and a Program picture");
+  EncoderDimensionLimits bounds;
+  bounds.max_width = static_cast<guint>(program_width);
+  bounds.max_height = static_cast<guint>(program_height);
+  const auto fit = fit_encoder_dimensions(static_cast<guint>(width), static_cast<guint>(height), bounds);
+  if (!fit)
+    return absl::InvalidArgumentError("The picture does not fit the Program picture's size as a preview");
+  return std::make_pair(static_cast<int>(fit->first), static_cast<int>(fit->second));
+}
 
 absl::StatusOr<StreamingProgramResult> RunStreamingProgram(const StreamingProgramRequest& request) {
   try {

@@ -2,10 +2,12 @@
 #include "hstream/src/libs/common/PackedFrameColor.h"
 #include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
+#include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
 #include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/program/ProgramArchiveConfig.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
+#include "hstream/src/libs/program/VaOffscreenDisplay.h"
 
 #include <fcntl.h>
 #include <gstnvdsmeta.h>
@@ -13,6 +15,8 @@
 #include <chrono>
 #include <cstring>
 #include <future>
+#include <mutex>
+#include <thread>
 
 namespace {
 using namespace hm::program;
@@ -326,6 +330,164 @@ void Archive(bool moved) {
           std::to_string(energy));
 }
 // Exercise selection from the effective config through a real encoder branch.
+// The Stitched preview and a source channel's: a preview of the whole
+// panorama, or of one camera's picture, that converts nothing while it is
+// hidden. It draws offscreen, into no window.
+void HiddenPreview(bool whole_panorama) {
+  const auto display = Take(VaOffscreenDisplay::Create(Take(hm::gpu::VaOutputPool::RenderNodeForDevice(0))));
+  auto config = Config();
+  config.kind = VaProgramSinkKind::kPreview;
+  config.gl_context = display->context();
+  const auto filter = hm::gpu::RgbResizeFilter::kArea;
+  const std::pair<int, int> panorama{768, 384};
+  {
+    // It is a preview, shown as it comes, without audio, and never enlarged.
+    Graph refused;
+    auto archive = config, paced = config;
+    archive.kind = VaProgramSinkKind::kDiscard;
+    paced.realtime = true;
+    for (const auto& [sink, size] :
+         {std::make_pair(archive, panorama),
+          std::make_pair(paced, panorama),
+          std::make_pair(config, std::make_pair(382, 192))})
+      Check(
+          absl::IsInvalidArgument(
+              VaProgramBridge::CreateStitchedPreview(refused.branch, sink, filter, size, {}).status()),
+          "a Stitched preview that is no unpaced preview of a larger panorama was opened");
+    for (const auto& sink : {archive, paced})
+      Check(
+          absl::IsInvalidArgument(VaProgramBridge::CreateCameraPreview(refused.branch, sink, filter, {}).status()),
+          "a camera's preview that is no unpaced preview was opened");
+  }
+  Graph graph;
+  std::mutex mutex;
+  std::vector<uint64_t> taken;
+  const auto count = [&] {
+    std::lock_guard<std::mutex> lock(mutex);
+    return taken.size();
+  };
+  const auto completed = [&](uint64_t sequence, GstClockTime, GstClockTime) {
+    std::lock_guard<std::mutex> lock(mutex);
+    taken.push_back(sequence);
+  };
+  auto bridge = Take(
+      whole_panorama ? VaProgramBridge::CreateStitchedPreview(graph.branch, config, filter, panorama, completed)
+                     : VaProgramBridge::CreateCameraPreview(graph.branch, config, filter, completed));
+  graph.Play(panorama.first, panorama.second);
+  const auto wait = [&](size_t frames) {
+    for (int i = 0; i < 500 && count() < frames; ++i)
+      std::this_thread::sleep_for(10ms);
+    Check(count() == frames, "the hidden preview did not take a picture");
+  };
+  // It starts hidden. Each picture is taken, in its turn, and none is shown.
+  // One whose descriptor cannot be converted is taken too: nothing reads it.
+  graph.Push(Frame(0, &kRgb709, panorama.first, panorama.second));
+  graph.Push(Frame(40 * GST_MSECOND, &kRgb709, panorama.first, panorama.second, Damage::kLayout));
+  graph.Push(Frame(80 * GST_MSECOND, &kRgb709, panorama.first, panorama.second));
+  wait(3);
+  Check(!Take(bridge->PreviewReady()), "a hidden preview showed a picture");
+  // Selected for pictures from 160 ms on, it takes an older one that was on
+  // its way without reading it: a damaged one does not stop it.
+  if (whole_panorama)
+    Ok(bridge->SetPreviewLayers(true, true));
+  Ok(bridge->SetPreviewVisible(true, 160 * GST_MSECOND));
+  graph.Push(Frame(120 * GST_MSECOND, &kRgb709, panorama.first, panorama.second, Damage::kLayout));
+  wait(4);
+  Check(!Take(bridge->PreviewReady()), "a preview showed a picture older than its selection");
+  // It shows the next picture, and says so once that one is drawn. A
+  // camera's picture has the camera's own size, which the caps of its branch
+  // do not name: they are the pair's.
+  const auto picture = whole_panorama ? panorama : std::make_pair(640, 320);
+  bool ready = false;
+  size_t frames = 4;
+  for (; frames < 60 && !ready; ++frames) {
+    graph.Push(Frame(frames * 40 * GST_MSECOND, &kRgb709, picture.first, picture.second));
+    wait(frames + 1);
+    for (int i = 0; i < 20 && !ready; ++i) {
+      ready = Take(bridge->PreviewReady());
+      if (!ready)
+        std::this_thread::sleep_for(10ms);
+    }
+  }
+  Check(ready, "a selected preview did not show a picture");
+  // Hidden again, it is back to taking pictures it does not read.
+  Ok(bridge->SetPreviewVisible(false, 0));
+  graph.Push(Frame(frames * 40 * GST_MSECOND, &kRgb709, panorama.first, panorama.second, Damage::kLayout));
+  wait(++frames);
+  Check(!Take(bridge->PreviewReady()), "a preview hidden again still says it shows a picture");
+  // Selected, the same picture is read, and cannot be converted. That is the
+  // preview's own failure and not its branch's: it keeps what it failed with,
+  // takes the pair, and shows nothing more. It refuses to be selected again,
+  // and a pause, a look at its pipeline and the pairs after it go on as for a
+  // hidden preview.
+  Ok(bridge->PreviewFailure());
+  Ok(bridge->SetPreviewVisible(true, 0));
+  // The damage is the surface's format, which the bridge reads before it asks
+  // the pool for a surface. A layout the conversion finds instead would go
+  // unseen whenever both surfaces of this pool are still held, and the pair
+  // would rightly count unread.
+  graph.Push(Frame(frames * 40 * GST_MSECOND, &kRgb709, panorama.first, panorama.second, Damage::kColor));
+  wait(++frames);
+  Check(
+      absl::IsInvalidArgument(bridge->PreviewFailure()),
+      "a preview that could not convert a picture did not keep the failure");
+  Check(!Take(bridge->PreviewReady()), "a preview that has failed says it shows a picture");
+  Check(absl::IsFailedPrecondition(bridge->SetPreviewVisible(true, 0)), "a preview that has failed was selected");
+  Ok(bridge->Poll());
+  Ok(bridge->SetPaused(true));
+  Ok(bridge->SetPaused(false));
+  graph.Push(Frame(frames * 40 * GST_MSECOND, &kRgb709, panorama.first, panorama.second));
+  wait(++frames);
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    for (size_t i = 0; i < taken.size(); ++i)
+      Check(taken[i] == i, "the preview's pictures were not taken in their order");
+    taken.clear();
+  }
+  // A seek goes on without it: the pairs of the new place are taken from
+  // their first, and the stream's end is no error.
+  const auto sequence = gst_util_seqnum_next();
+  Ok(bridge->BeginSeek(sequence));
+  graph.Flush(sequence);
+  graph.Push(Frame(0, &kRgb709, panorama.first, panorama.second));
+  wait(1);
+  graph.Event(gst_event_new_eos());
+  Ok(bridge->Wait());
+  Check(!Take(bridge->PreviewReady()), "a preview that has failed says after its end that it showed a picture");
+  Check(absl::IsInvalidArgument(bridge->PreviewFailure()), "a failed preview lost its failure at its end");
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    Check(taken == std::vector<uint64_t>{0}, "a failed preview did not take the new place's first pair as its first");
+  }
+}
+
+// A preview keeps what its selection had drawn past the end of its stream.
+// The run asks after the end, when the last pictures have been drawn: a
+// selection that was waiting for one of them is answered then.
+void PreviewEnd() {
+  const auto display = Take(VaOffscreenDisplay::Create(Take(hm::gpu::VaOutputPool::RenderNodeForDevice(0))));
+  auto config = Config();
+  config.kind = VaProgramSinkKind::kPreview;
+  config.gl_context = display->context();
+  const std::pair<int, int> panorama{768, 384};
+  for (const bool selected : {true, false}) {
+    Graph graph;
+    auto bridge = Take(
+        VaProgramBridge::CreateStitchedPreview(graph.branch, config, hm::gpu::RgbResizeFilter::kArea, panorama, {}));
+    graph.Play(panorama.first, panorama.second);
+    if (selected)
+      Ok(bridge->SetPreviewVisible(true, 0));
+    for (int i = 0; i < 3; ++i)
+      graph.Push(Frame(i * 40 * GST_MSECOND, &kRgb709, panorama.first, panorama.second));
+    graph.Event(gst_event_new_eos());
+    Ok(bridge->Wait());
+    Check(
+        Take(bridge->PreviewReady()) == selected,
+        selected ? "a preview that drew its pictures does not say so after its end"
+                 : "a hidden preview says after its end that it showed a picture");
+  }
+}
+
 void ConfiguredMobile(const hm::config::ProgramConfiguration& effective) {
   hm::media::test::Directory dir;
   const auto program = Take(ResolveProgramOutputConfig(effective));
@@ -358,6 +520,10 @@ void ConfiguredMobile(const hm::config::ProgramConfiguration& effective) {
 }
 } // namespace
 int main(int argc, char** argv) {
+  // The Stitched preview draws into no window: see VaOffscreenDisplay.
+  g_setenv("GST_GL_WINDOW", "surfaceless", TRUE);
+  g_setenv("GST_GL_PLATFORM", "egl", TRUE);
+  g_setenv("GST_GL_API", "gles2", TRUE);
   gst_init(&argc, &argv);
   try {
     Check(argc == 2, "Expected baseline YAML");
@@ -380,6 +546,9 @@ int main(int argc, char** argv) {
       Archive(false);
       Archive(true);
       ConfiguredMobile(effective);
+      HiddenPreview(true);
+      HiddenPreview(false);
+      PreviewEnd();
       return 0;
     });
   } catch (const std::exception& error) {

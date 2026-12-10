@@ -443,6 +443,115 @@ static int Exercise() {
       wait_ready();
       Check(!preview_sink->SetPreviewVisible(false, 0).ok(), "Completed preview accepted visibility changes");
       preview_sink.reset();
+      // A picture older than the selection. A preview that draws any picture
+      // draws it, as it draws the one it held when it was selected. A fenced
+      // one, which draws none older than its selection, clears its window
+      // instead. Neither is ready before a picture of the selection, which
+      // both draw.
+      for (const bool fenced : {false, true}) {
+        preview_sink = Take(hm::program::VaProgramSink::Create(preview));
+        const auto draws = [&] { return Take(preview_sink->PreviewDrawn()); };
+        // The sink draws a buffer for its preroll as well as for its render, so its count of draws carries
+        // one more than the count of pictures pushed, and a wait for one more draw can be met by the
+        // picture before. Every reading below is taken once the GL thread has stopped moving the counts.
+        const auto quiesced = [&] {
+          const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+          auto last = draws();
+          for (;;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            const auto now = draws();
+            if ((now.pictures == last.pictures && now.cleared == last.cleared) ||
+                std::chrono::steady_clock::now() >= deadline)
+              return now;
+            last = now;
+          }
+        };
+        const auto settle = [&](uint64_t total) {
+          const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+          while (draws().pictures + draws().cleared < total && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+          Check(draws().pictures + draws().cleared >= total, "The preview did not come to draw its picture");
+        };
+        const GstClockTime selected = 10 * 40 * GST_MSECOND;
+        Check(
+            !preview_sink->SetPreviewVisible(true, selected, selected + 1).ok(),
+            "A fence later than the selection was accepted");
+        Status(preview_sink->SetPreviewVisible(true, selected, fenced ? selected : 0));
+        submit(0);
+        settle(1);
+        const auto old = quiesced();
+        Check(!Take(preview_sink->PreviewReady()), "A picture older than the selection made the preview ready");
+        Check(
+            fenced ? !old.pictures && old.cleared : old.pictures && !old.cleared,
+            fenced ? "A fenced preview drew a picture older than its selection"
+                   : "A preview that is not fenced cleared a picture older than its selection");
+        // A new selection with the fence of the first one, which is what the
+        // bridge gives this sink when a shown channel is asked for again.
+        // Three pictures tell the two thresholds apart, since a picture can
+        // only come after the last one: one under the fence, which a fenced
+        // preview clears and a sink that dropped the fence would draw; one at
+        // the fence and under the new selection, which is drawn without
+        // making it ready; and one at the new selection. Which fence the
+        // bridge chooses is not tested here: its own interface reports
+        // readiness against the selection, not the fence.
+        Status(preview_sink->SetPreviewVisible(true, 20 * 40 * GST_MSECOND, fenced ? selected : 0));
+        const auto rearmed = old;
+        submit(5);
+        settle(rearmed.pictures + rearmed.cleared + 1);
+        const auto after_low = quiesced();
+        Check(
+            fenced ? after_low.cleared > rearmed.cleared && after_low.pictures == rearmed.pictures
+                   : after_low.pictures > rearmed.pictures,
+            "A preview given a fence under its selection did not honour it");
+        Check(!Take(preview_sink->PreviewReady()), "A picture under the fence made the preview ready");
+        const auto again = after_low;
+        submit(10);
+        settle(again.pictures + again.cleared + 1);
+        const auto after_fence = quiesced();
+        Check(
+            after_fence.pictures > again.pictures && after_fence.cleared == again.cleared,
+            "A preview asked for again cleared a picture it had been shown since its first selection");
+        Check(!Take(preview_sink->PreviewReady()), "A picture older than the second selection made it ready");
+        submit(20);
+        wait_ready();
+        // A hidden preview clears its window, whatever state its owner
+        // found the output in.
+        if (fenced)
+          preview_sink->HidePreview();
+        else
+          Status(preview_sink->SetPreviewVisible(false, 0));
+        // A draw that had begun may finish as it was: hiding deliberately
+        // lets a callback that already read the visible epoch run to its end.
+        const auto before = quiesced();
+        submit(21);
+        settle(before.pictures + before.cleared + 1);
+        Check(
+            draws().pictures == before.pictures && draws().cleared > before.cleared, "A hidden preview drew a picture");
+        preview_sink.reset();
+      }
+      {
+        // A preview that does not wait for a surface is given none while both
+        // are in use, and one again when one has come back.
+        preview_sink = Take(hm::program::VaProgramSink::Create(preview));
+        Buffer first(Take(preview_sink->TryAcquire()), gst_buffer_unref);
+        Buffer second(Take(preview_sink->TryAcquire()), gst_buffer_unref);
+        Check(first && second, "A preview with free surfaces was given none");
+        // It answers at once. The configured operation timeout is ten
+        // seconds: an implementation that waited it out and then returned no
+        // surface would pass the rest of this, and would again let a side
+        // preview hold a pair while a pause or a seek waits.
+        const auto asked = std::chrono::steady_clock::now();
+        Check(!Take(preview_sink->TryAcquire()), "A preview with no free surface was given one");
+        Check(
+            std::chrono::steady_clock::now() - asked < std::chrono::seconds(1),
+            "A preview with no free surface waited for one");
+        first.reset();
+        Buffer third(Take(preview_sink->TryAcquire()), gst_buffer_unref);
+        Check(third != nullptr, "A surface that came back was not given again");
+        second.reset();
+        third.reset();
+        preview_sink.reset();
+      }
       preview.audio = hm::program::VaProgramAudioConfig{
           {48000, 2},
           8192,

@@ -50,6 +50,25 @@ struct VaProgramBridge::Impl {
   // What to draw, and the drawer, which lives on the worker with the stream.
   std::optional<VaBridgeRinkMap> rink_config;
   std::optional<playcropper::VaArchiveRinkMap> rink_map;
+  // A preview's diagnostic layers: which are drawn, and the drawer, which
+  // lives on the worker with the stream.
+  bool players_layer = false, play_layer = false;
+  std::optional<playcropper::VaPreviewLayers> layers;
+  // The Rink layer's mask and its drawer, which lives on the worker too.
+  std::shared_ptr<const gpu_preview::RinkMaskImage> rink_image;
+  std::optional<playcropper::VaPreviewRinkMask> rink_tint;
+  bool rink_layer = false;
+  // A Stitched or source preview converts nothing while it is hidden, nor a
+  // picture older than its selection: `visible_from` is the selection's first
+  // time on the output's timeline. Its window draws no picture older than
+  // `drawn_from`, the first time of the selection that made it visible: the
+  // shown channel asked for again keeps the pictures it has been shown since.
+  // Worker only.
+  bool idle_hidden = false, visible = true;
+  GstClockTime visible_from = 0, drawn_from = 0;
+  // A camera's picture has the camera's own size. The caps of its branch are
+  // the pair's, which name one size for two cameras that may differ.
+  bool own_size = false;
   std::optional<VaBridgeAudio> audio_config;
   FrameCompleted completed;
   std::thread worker;
@@ -59,6 +78,14 @@ struct VaProgramBridge::Impl {
   std::condition_variable changed;
   bool opened = false, ended = false, draining = false, cancelled = false, acknowledging = false;
   absl::Status completion, response;
+  // A preview that has ended: whether its selection had drawn a picture by
+  // then, and what its window's draws had done. The sink that knew is gone.
+  std::optional<bool> final_ready;
+  std::optional<VaProgramSink::PreviewDraws> final_draws;
+  // A Stitched or source preview's failure is its own. It shows nothing more
+  // and goes on taking each pair, converting none, so the run and the outputs
+  // beside it are not held. The worker writes this once, with the mutex held.
+  absl::Status side_failure;
   std::function<absl::Status()> command;
   uint64_t generation = 0;
   // Owned and destroyed on worker. Holding mutex pins these pointers for a
@@ -90,12 +117,69 @@ struct VaProgramBridge::Impl {
     gst_object_unref(handoff);
   }
 
-  absl::StatusOr<Buffer> Convert(GstBuffer* buffer, const draw_display::RinkMapFrame* rink_frame) {
+  // Worker only: it is the one writer.
+  bool Failed() const {
+    return !side_failure.ok();
+  }
+  // Keeps a Stitched or source preview's failure, and says whether it did.
+  // It does not where the failure is the run's: another kind of output's, or
+  // what the run's own cancellation made of an operation. Worker only, without
+  // the mutex.
+  bool KeepFailure(const absl::Status& status) {
+    if (status.ok() || !idle_hidden)
+      return false;
+    bool first;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      if (cancelled)
+        return false;
+      first = side_failure.ok();
+      if (first)
+        side_failure = status;
+    }
+    // The window draws nothing more, whatever its sink still holds or is
+    // still given.
+    if (first)
+      sink->HidePreview();
+    return true;
+  }
+  // What a command answers on a preview that has failed. It is a refusal, and
+  // leaves the worker running.
+  absl::Status FailedAnswer() const {
+    return absl::FailedPreconditionError("The preview has failed: " + std::string(side_failure.message()));
+  }
+  // A command's result on the sink: a Stitched or source preview's failure is
+  // kept and answered as the refusal above. A refusal by the sink stays one.
+  absl::Status Soft(const absl::Status& status) {
+    return !absl::IsFailedPrecondition(status) && KeepFailure(status) ? FailedAnswer() : status;
+  }
+
+  absl::StatusOr<Buffer> Convert(
+      GstBuffer* buffer,
+      const draw_display::RinkMapFrame* rink_frame,
+      const NvDsFrameMeta* layers_frame) {
+    // The diagnostic layers lie under the mini-map, and under the brand mark
+    // where it is drawn here, on the panorama: the Rink layer's tint first,
+    // then the players' boxes and the play tracker's drawing. Program's mark
+    // came with the cropper's picture, and a layer can cover it, as the
+    // NVIDIA preview's layers can.
+    std::function<absl::Status(const playcropper::YuvOutput&)> under;
+    if (layers_frame && (rink_layer || players_layer || play_layer))
+      under = [&](const playcropper::YuvOutput& picture) -> absl::Status {
+        if (rink_layer) {
+          const auto tinted = rink_tint->Draw(picture, layers_frame, stream->value, panorama);
+          if (!tinted.ok())
+            return tinted;
+        }
+        if (players_layer || play_layer)
+          return layers->Draw(picture, layers_frame, stream->value, players_layer, play_layer, panorama);
+        return absl::OkStatus();
+      };
     Descriptor descriptor{buffer};
     auto* source = descriptor.Read();
     if (!source || !source->surfaceList || source->batchSize != 1 || !input_info.finfo ||
-        source->surfaceList[0].width != static_cast<unsigned>(input_info.width) ||
-        source->surfaceList[0].height != static_cast<unsigned>(input_info.height))
+        (!own_size && (source->surfaceList[0].width != static_cast<unsigned>(input_info.width) ||
+                       source->surfaceList[0].height != static_cast<unsigned>(input_info.height))))
       return absl::InvalidArgumentError("Program surface disagrees with its negotiated caps");
     const auto format = dsbase::SdkEnumCode(source->surfaceList[0].colorFormat);
     const auto expected = GST_VIDEO_INFO_FORMAT(&input_info);
@@ -106,14 +190,18 @@ struct VaProgramBridge::Impl {
          format != NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_2020))
       return absl::InvalidArgumentError("Program surface format differs from its caps");
     if (panorama && (input_info.width != panorama->first || input_info.height != panorama->second))
-      return absl::InvalidArgumentError("Stitched archive dimensions must match the uncropped panorama");
+      return absl::InvalidArgumentError("A stitched output's picture must have the uncropped panorama's dimensions");
     const auto carried = hm::packed_frame_color(buffer);
     if (!carried || (caps_color && !gst_video_colorimetry_is_equal(&*caps_color, &*carried)))
       return absl::InvalidArgumentError("Missing packed frame color or disagreement with explicit branch caps");
-    auto acquired = sink->Acquire();
+    // A Stitched or source preview does not wait for its window: with every
+    // surface still in use it leaves this picture out, which the null says.
+    auto acquired = idle_hidden ? sink->TryAcquire() : sink->Acquire();
     if (!acquired.ok())
       return acquired.status();
     Buffer dest(*acquired, gst_buffer_unref);
+    if (!dest)
+      return dest;
     {
       auto converted = playcropper::ConvertToVaSinkSurface(
           *source,
@@ -124,7 +212,8 @@ struct VaProgramBridge::Impl {
           stream->value,
           watermark ? &*watermark : nullptr,
           rink_frame ? &*rink_map : nullptr,
-          rink_frame);
+          rink_frame,
+          under);
       if (!converted.ok())
         return converted.status();
       const auto complete = (*converted)->Complete();
@@ -162,6 +251,27 @@ struct VaProgramBridge::Impl {
     }
     if (pts < first)
       return absl::InvalidArgumentError("Program frame predates this timeline");
+    // A pair taken in its place in the timeline, its picture not converted.
+    const auto take_unread = [&]() -> absl::Status {
+      item.reset();
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (generation != taken || cancelled)
+          return absl::AbortedError("Stale Program frame");
+      }
+      ++frames;
+      if (completed)
+        completed(frames - 1, pts, duration);
+      return absl::OkStatus();
+    };
+    // Nobody sees this picture: the preview is hidden, was selected after the
+    // picture was on its way, or has failed.
+    if (idle_hidden && (Failed() || !visible || pts - first < visible_from))
+      return take_unread();
+    // A Stitched or source preview that cannot convert or hand over a picture
+    // has failed, and still takes the pair. A submission a seek interrupted
+    // is no failure.
+    const auto kept = [&](const absl::Status& status) { return !absl::IsAborted(status) && KeepFailure(status); };
 
     // The rink map is drawn in the panorama's coordinates: the cropper's
     // input where this picture went through it, else the frame's own size.
@@ -174,22 +284,27 @@ struct VaProgramBridge::Impl {
       }
       rink_frame = draw_display::ReadRinkMapFrame(meta, width, height);
     }
-    auto dest = Convert(buffer, rink_frame ? &*rink_frame : nullptr);
+    auto dest = Convert(
+        buffer, rink_frame ? &*rink_frame : nullptr, players_layer || play_layer || rink_layer ? meta : nullptr);
     if (!dest.ok())
-      return dest.status();
+      return kept(dest.status()) ? take_unread() : dest.status();
+    // The window has not given a surface back: the picture is left out.
+    if (!*dest)
+      return take_unread();
     // The stream has completed. Return the upstream HIP pool slot before
     // submitting video and waiting on the output's audio queues.
     item.reset();
+    absl::Status pushed;
     {
       // Admission and generation check are one operation. Push only queues
       // to appsrc; all capacity waits, including audio below, stay unlocked.
       std::lock_guard<std::mutex> lock(mutex);
       if (generation != taken || cancelled)
         return absl::AbortedError("Stale Program frame");
-      const auto pushed = sink->Push(dest->release(), pts - first, duration);
-      if (!pushed.ok())
-        return pushed;
+      pushed = sink->Push(dest->release(), pts - first, duration);
     }
+    if (!pushed.ok() && !kept(pushed))
+      return pushed;
     ++frames;
     while (audio) {
       auto pcm = audio->ReadUntil(pts + duration + offset);
@@ -282,7 +397,30 @@ struct VaProgramBridge::Impl {
                 break;
               draining = true;
             }
-            return sink->Finish();
+            // A Stitched or source preview that has failed, or fails here,
+            // ends as the stream does: its failure is not the run's.
+            auto finished = Failed() ? absl::OkStatus() : sink->Finish();
+            if (KeepFailure(finished))
+              finished = absl::OkStatus();
+            // Every picture the preview was given has been drawn now. A
+            // selection still waiting for its first one is answered from this.
+            if (finished.ok() && config.kind == VaProgramSinkKind::kPreview) {
+              auto ready = Failed() ? absl::StatusOr<bool>(false) : sink->PreviewReady();
+              // A failure this last look finds is the preview's own where it
+              // is a Stitched or source preview's, and the run's otherwise.
+              if (!ready.ok()) {
+                if (KeepFailure(ready.status()))
+                  ready = false;
+                else
+                  finished = ready.status();
+              }
+              const auto draws = sink->PreviewDrawn();
+              std::lock_guard<std::mutex> lock(mutex);
+              final_ready = ready.ok() && *ready;
+              if (draws.ok())
+                final_draws = *draws;
+            }
+            return finished;
           }
           default:
             break;
@@ -334,11 +472,14 @@ struct VaProgramBridge::Impl {
       if (panorama)
         watermark.emplace();
       if (rink_config)
-        rink_map.emplace(rink_config->map, rink_config->options);
+        rink_map.emplace(
+            rink_config->map, rink_config->options, rink_config->preview_run, rink_config->preview_channel);
       result = Run();
       // The completed VA import fenced the renders on this device/thread.
       watermark.reset();
       rink_map.reset();
+      layers.reset();
+      rink_tint.reset();
     }
     EndProgramHandoff(
         handoff,
@@ -431,6 +572,58 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitched
   return Open(handoff, sink, *filter, std::move(audio), panorama, std::move(completed), std::move(rink_map));
 }
 
+absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitchedPreview(
+    GstElement* handoff,
+    const VaProgramSinkConfig& sink,
+    gpu::RgbResizeFilter filter,
+    std::pair<int, int> panorama,
+    FrameCompleted completed,
+    std::optional<VaBridgeRinkMap> rink_map) {
+  if (panorama.first < sink.video.width || panorama.second < sink.video.height)
+    return absl::InvalidArgumentError("The Stitched preview cannot enlarge the panorama");
+  return OpenHiddenPreview(handoff, sink, filter, panorama, std::move(completed), std::move(rink_map));
+}
+
+absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateCameraPreview(
+    GstElement* handoff,
+    const VaProgramSinkConfig& sink,
+    gpu::RgbResizeFilter filter,
+    FrameCompleted completed) {
+  auto bridge = OpenHiddenPreview(handoff, sink, filter, std::nullopt, std::move(completed), std::nullopt);
+  if (bridge.ok()) {
+    const auto sized = (*bridge)->impl_->Control([impl = (*bridge)->impl_.get()] {
+      impl->own_size = true;
+      return absl::OkStatus();
+    });
+    if (!sized.ok())
+      return sized;
+  }
+  return bridge;
+}
+
+absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::OpenHiddenPreview(
+    GstElement* handoff,
+    const VaProgramSinkConfig& sink,
+    gpu::RgbResizeFilter filter,
+    std::optional<std::pair<int, int>> panorama,
+    FrameCompleted completed,
+    std::optional<VaBridgeRinkMap> rink_map) {
+  if (sink.kind != VaProgramSinkKind::kPreview || sink.audio || sink.realtime)
+    return absl::InvalidArgumentError("A Stitched or source preview is an unpaced preview without audio");
+  auto bridge = Open(handoff, sink, filter, std::nullopt, panorama, std::move(completed), std::move(rink_map));
+  if (bridge.ok()) {
+    // The worker has opened and waits for its first picture or command.
+    const auto hidden = (*bridge)->impl_->Control([impl = (*bridge)->impl_.get()] {
+      impl->idle_hidden = true;
+      impl->visible = false;
+      return impl->sink->SetPreviewVisible(false, 0);
+    });
+    if (!hidden.ok())
+      return hidden;
+  }
+  return bridge;
+}
+
 absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Open(
     GstElement* handoff,
     const VaProgramSinkConfig& sink,
@@ -442,10 +635,13 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::Open(
   if (!handoff || g_strcmp0(G_OBJECT_TYPE_NAME(handoff), "ProgramHandoffSink") ||
       sink.audio.has_value() != audio.has_value())
     return absl::InvalidArgumentError("Program bridge needs its handoff sink and matching audio configuration");
-  // The map goes into what is encoded. A preview and a discarded picture stay clean.
+  // An archive draws its map, and a preview the one the desktop asked for
+  // with its run number. A discarded picture stays clean.
   if (rink_map &&
-      (!rink_map->map || sink.kind == VaProgramSinkKind::kDiscard || sink.kind == VaProgramSinkKind::kPreview))
-    return absl::InvalidArgumentError("A rink map needs its prepared map and an encoded output");
+      (!rink_map->map || sink.kind == VaProgramSinkKind::kDiscard ||
+       (sink.kind == VaProgramSinkKind::kPreview) != rink_map->preview_run.has_value()))
+    return absl::InvalidArgumentError(
+        "A rink map needs its prepared map, and a run number on a preview and nowhere else");
   if (filter != gpu::RgbResizeFilter::kNearest && filter != gpu::RgbResizeFilter::kBilinear &&
       filter != gpu::RgbResizeFilter::kArea && filter != gpu::RgbResizeFilter::kCubic &&
       filter != gpu::RgbResizeFilter::kLanczos)
@@ -507,58 +703,143 @@ absl::Status VaProgramBridge::Wait() {
   return impl_->completion;
 }
 absl::Status VaProgramBridge::SetPaused(bool paused) {
-  return impl_->Control([&] {
-    auto status = impl_->sink->SetPaused(paused);
-    if (status.ok())
-      impl_->paused = paused;
-    return status;
+  return impl_->Control([&]() -> absl::Status {
+    // A preview that has failed has nothing to pause. Its worker waits for
+    // the resume all the same, as the run does.
+    const auto status = impl_->Failed() ? absl::OkStatus() : impl_->sink->SetPaused(paused);
+    if (!status.ok() && !impl_->KeepFailure(status))
+      return status;
+    impl_->paused = paused;
+    return absl::OkStatus();
   });
 }
 absl::Status VaProgramBridge::Poll() {
-  return impl_->Control([&] { return impl_->sink->Poll(); });
+  return impl_->Control([&]() -> absl::Status {
+    if (impl_->Failed())
+      return absl::OkStatus();
+    const auto status = impl_->sink->Poll();
+    return impl_->KeepFailure(status) ? absl::OkStatus() : status;
+  });
 }
 absl::Status VaProgramBridge::SetAudioMuted(bool muted) {
   return impl_->Control([&] { return impl_->sink->SetAudioMuted(muted); });
 }
 absl::Status VaProgramBridge::SetWindow(uintptr_t window) {
-  return impl_->Control([&] { return impl_->sink->SetWindow(window); });
+  return impl_->Control(
+      [&] { return impl_->Failed() ? impl_->FailedAnswer() : impl_->Soft(impl_->sink->SetWindow(window)); });
 }
 absl::Status VaProgramBridge::SetPreviewVisible(bool visible, GstClockTime minimum_time) {
-  return impl_->Control([&] { return impl_->sink->SetPreviewVisible(visible, minimum_time); });
+  return impl_->Control([&]() -> absl::Status {
+    if (impl_->Failed())
+      return impl_->FailedAnswer();
+    // A Stitched or source preview that was hidden draws no picture older
+    // than this selection, the one its sink holds included. Asked for again
+    // while it is shown, it keeps the fence of the selection that showed it.
+    // Program's sink draws whatever it holds.
+    const auto from = !impl_->idle_hidden || !visible ? 0 : impl_->visible ? impl_->drawn_from : minimum_time;
+    const auto status = impl_->Soft(impl_->sink->SetPreviewVisible(visible, minimum_time, from));
+    if (status.ok()) {
+      impl_->visible = visible;
+      impl_->visible_from = minimum_time;
+      impl_->drawn_from = from;
+    }
+    return status;
+  });
+}
+absl::Status VaProgramBridge::PreviewFailure() {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  return impl_->side_failure;
+}
+absl::Status VaProgramBridge::SetPreviewLayers(
+    bool players,
+    bool play,
+    std::shared_ptr<const gpu_preview::RinkMaskImage> rink,
+    std::string rink_record) {
+  return impl_->Control([&] {
+    if (impl_->config.kind != VaProgramSinkKind::kPreview)
+      return absl::FailedPreconditionError("The diagnostic layers are drawn on a preview");
+    if ((players || play) && !impl_->layers)
+      impl_->layers.emplace();
+    impl_->players_layer = players;
+    impl_->play_layer = play;
+    // The drawer holds its mask on the device. It is kept while the mask is
+    // the same one, also while the layer is off, and retired here, on its own
+    // thread, when another mask comes. No picture is in work during a
+    // command, so the stream holds none of it.
+    if (rink && rink != impl_->rink_image) {
+      impl_->rink_tint.reset();
+      impl_->rink_image = rink;
+      impl_->rink_tint.emplace(impl_->rink_image, rink_record);
+    }
+    impl_->rink_layer = rink != nullptr;
+    return absl::OkStatus();
+  });
 }
 absl::StatusOr<bool> VaProgramBridge::PreviewReady() {
+  {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (impl_->ended && impl_->final_ready)
+      return *impl_->final_ready;
+  }
   bool ready = false;
-  auto status = impl_->Control([&] {
+  auto status = impl_->Control([&]() -> absl::Status {
+    if (impl_->Failed())
+      return absl::OkStatus();
     auto result = impl_->sink->PreviewReady();
     if (result.ok())
       ready = *result;
-    return result.status();
+    return impl_->KeepFailure(result.status()) ? absl::OkStatus() : result.status();
   });
   if (!status.ok())
     return status;
   return ready;
 }
+absl::StatusOr<VaProgramSink::PreviewDraws> VaProgramBridge::PreviewDrawn() {
+  {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (impl_->ended && impl_->final_draws)
+      return *impl_->final_draws;
+  }
+  VaProgramSink::PreviewDraws draws{};
+  const auto status = impl_->Control([&] {
+    const auto result = impl_->sink->PreviewDrawn();
+    if (result.ok())
+      draws = *result;
+    return result.status();
+  });
+  if (!status.ok())
+    return status;
+  return draws;
+}
 absl::Status VaProgramBridge::BeginSeek(guint32 flush_sequence) {
   if (flush_sequence == GST_SEQNUM_INVALID)
     return absl::InvalidArgumentError("Program seek needs the graph flush sequence number");
   return impl_->Control(
-      [&] {
-        if (impl_->paused) {
-          const auto resumed = impl_->sink->SetPaused(false);
-          if (!resumed.ok())
-            return resumed;
-        }
-        auto status = impl_->sink->ResetTimeline();
-        if (!status.ok())
-          return status;
-        if (impl_->paused) {
-          status = impl_->sink->SetPaused(true);
-          if (!status.ok())
+      [&]() -> absl::Status {
+        const auto restart = [&]() -> absl::Status {
+          if (impl_->paused) {
+            const auto resumed = impl_->sink->SetPaused(false);
+            if (!resumed.ok())
+              return resumed;
+          }
+          const auto status = impl_->sink->ResetTimeline();
+          if (!status.ok() || !impl_->paused)
+            return status;
+          return impl_->sink->SetPaused(true);
+        };
+        // A Stitched or source preview that cannot start its timeline again
+        // has failed, and the seek goes on without it.
+        if (!impl_->Failed()) {
+          const auto status = restart();
+          if (!status.ok() && !impl_->KeepFailure(status))
             return status;
         }
         impl_->pending_flush = flush_sequence;
         impl_->first = GST_CLOCK_TIME_NONE;
         impl_->frames = 0;
+        // The timeline starts again, and a selection shows it from its start.
+        impl_->visible_from = 0;
+        impl_->drawn_from = 0;
         if (impl_->rink_map)
           impl_->rink_map->Reset();
         return absl::OkStatus();

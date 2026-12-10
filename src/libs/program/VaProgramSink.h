@@ -50,6 +50,9 @@ class VaProgramSink {
   VaProgramSink& operator=(const VaProgramSink&) = delete;
 
   absl::StatusOr<GstBuffer*> Acquire();
+  // The same without the wait: null when every surface is in use. For an
+  // output that may leave a picture out and must not hold its producer.
+  absl::StatusOr<GstBuffer*> TryAcquire();
   absl::Status Push(GstBuffer* buffer, GstClockTime time, GstClockTime duration);
   // Interleaved float audio on a zero-based sample clock. Frames must be
   // contiguous; the caller trims/fills the recording timeline before pushing.
@@ -60,11 +63,28 @@ class VaProgramSink {
   absl::Status SetWindow(uintptr_t window);
   // Changes visibility at a complete frame boundary. Disabling fences earlier
   // GL draws; subsequent exposes draw black. Enabling starts a new readiness
-  // epoch, admitting only frames at/after minimum_time on this output timeline.
-  absl::Status SetPreviewVisible(bool visible, GstClockTime minimum_time);
+  // epoch: only a frame at/after minimum_time on this output timeline makes
+  // the preview ready. A frame older than drawn_from, which is at most
+  // minimum_time, is not drawn: the next draw of one clears the window
+  // instead, the frame the sink holds included. Zero draws any frame. This
+  // asks for no draw: what the window shows changes at its next one. A window
+  // change keeps drawn_from, and a timeline reset makes it zero.
+  absl::Status SetPreviewVisible(bool visible, GstClockTime minimum_time, GstClockTime drawn_from = 0);
+  // Hides the preview without looking at the output's state or waiting for
+  // the GL thread, for an owner that has given a failed output up. The next
+  // draw clears the window.
+  void HidePreview() noexcept;
   // True only after an admitted GL draw and a GL-thread completion barrier.
   // Buffer submission/base-sink statistics do not imply window presentation.
   absl::StatusOr<bool> PreviewReady();
+  // What the preview's GL draws have done since the sink was made: how many
+  // let a picture be drawn, and how many cleared the window instead, because
+  // the preview was hidden or fenced against the picture. A draw can repeat
+  // a picture. For qualification; it may be read from any thread.
+  struct PreviewDraws {
+    uint64_t pictures, cleared;
+  };
+  absl::StatusOr<PreviewDraws> PreviewDrawn();
   // Call between submissions. PAUSED freezes the shared audio/video clock;
   // preroll may remain pending until resume supplies the next input. No waits
   // or application operation deadlines remain active after this returns.

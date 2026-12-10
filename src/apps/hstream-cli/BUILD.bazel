@@ -223,7 +223,8 @@ HSTREAM_AMD_CLI_DEPS = [
     "//src/libs/program:detector_settings", "//src/libs/program:output_config",
     "//src/libs/program:scoreboard_config", "//src/libs/program:runtime_control",
     "//src/libs/program:audio_config", "//src/libs/media:audio_playlist",
-    "//src/libs/program:va_program_sink", "//src/libs/gpu:amd_runtime", "//src/libs/gpu/vaapi:va_stereo_video",
+    "//src/libs/program:va_program_sink", "//src/libs/program:va_offscreen_display",
+    "//src/libs/gpu:amd_runtime", "//src/libs/gpu/vaapi:va_stereo_video",
     "//src/libs/common:baseline_config", "//src/libs/common:config_path", "//src/libs/common:game_storage", "//src/libs/common:game_operation_owner",
     "//src/libs/common:runtime_console", "//src/libs/common:process_diagnostics", "//src/libs/common:output_label", "//src/libs/common:utils_base",
     "//src/libs/stitching:stitching_algorithms",
@@ -889,7 +890,7 @@ py_test(
     env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
         "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
     tags = ["manual", "local", "gpu", "amd-only"],
-    # Twenty-one cases on real hardware: about twelve minutes on an RX 9060 XT, and more on a smaller GPU.
+    # The whole list on real hardware: about twenty-five minutes on an RX 9060 XT, and more on a smaller GPU.
     timeout = "eternal",
     target_compatible_with = AMD_ONLY,
 )
