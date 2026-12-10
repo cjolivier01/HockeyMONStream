@@ -84,7 +84,12 @@ Direct NONA camera-space leveling, including an omitted or null mapping backend,
 suppresses fixed-edge correction across every frame and event. Missing rotation provenance fails preparation for those frames.
 
 The defaults come from `camera_experiments.recording_version: latest` and
-`camera_experiments.trajectory_mode: current` in the shared baseline.
+`camera_experiments.trajectory_mode: current` in the shared baseline. The
+trajectory default carries further than the two interfaces: a request that
+names no mode resolves it, which is how a browser older than this feature is
+served, so setting it to `recorded` would give every such request a one-view
+catalog that an older browser refuses outright. Change it only together with
+the browsers that read it.
 
 Source confirmation is bound to the exact database, native run, source geometry,
 panorama and recording kind. Changing any established member clears it. The first
