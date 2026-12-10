@@ -132,6 +132,19 @@ class PlexLinksTest(unittest.TestCase):
         self.assertEqual(collision.read_text(), 'keep')
         self.assertTrue(chosen.is_file() and labeled.is_file())
 
+    def test_dry_run_and_publication_detect_colliding_game_and_label_names(self):
+        labeled = self.video('game/program_8k_output--trial-2.mp4')
+        unlabeled = self.video('game--trial/program_8k_output-3.mp4')
+        dry = self.run_cli('--dry-run', '--symlink-plex', check=False)
+        self.assertEqual(dry.returncode, 2)
+        self.assertIn('cannot sweep games that were not published: game--trial', dry.stderr)
+        self.assertEqual(list(self.plex.iterdir()), [])
+        live = self.run_cli('--clean', '--force', '--symlink-plex', check=False)
+        self.assertEqual(live.returncode, 2)
+        self.assertIn('cannot sweep games that were not published: game--trial', live.stderr)
+        self.assertEqual({p.name: p.resolve() for p in self.plex.iterdir()}, {'game--trial.mp4': labeled})
+        self.assertTrue(labeled.is_file() and unlabeled.is_file())
+
     def test_labeled_dry_run_and_cleanup_spare_every_published_group(self):
         old = self.video('game/program_8k_output--trial-1.mp4')
         trial = self.video('game/program_8k_output--trial-2.mp4')

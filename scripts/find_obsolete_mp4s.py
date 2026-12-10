@@ -310,6 +310,7 @@ def symlink_plex_programs(
     the real sweep would spare instead of over-reporting.
     """
     published: set[Path] = set()
+    planned_links: set[Path] = set()
     if not destination.is_dir():
         print(f"Skipping Plex links: not an existing directory: {destination}", file=sys.stderr)
         return published
@@ -346,7 +347,8 @@ def symlink_plex_programs(
                 belongs_to_game = target.is_relative_to(game_root)
             if belongs_to_game:
                 old_links.append(entry)
-        collisions = [link for link in links if os.path.lexists(link) and link not in old_links]
+        collisions = [link for link in links
+                      if link in planned_links or (os.path.lexists(link) and link not in old_links)]
         if collisions:
             for link in collisions:
                 print(f"Skipping Plex link: destination belongs to another file or game: {link}", file=sys.stderr)
@@ -354,6 +356,9 @@ def symlink_plex_programs(
                 unpublished.append(game.name)
             continue
         published.update(links.values())
+        # A label on one game may spell another game's unlabeled link name.
+        # Reserve it during dry runs too, before processing that next game.
+        planned_links.update(links)
         if not publish:
             continue
         # Publish every label before retiring old links for this game.
