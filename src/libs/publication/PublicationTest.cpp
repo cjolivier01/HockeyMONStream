@@ -103,6 +103,7 @@ int main(int argc, char** argv) {
       const auto root = base / "labeled/work";
       fs::create_directories(game);
       std::ofstream(game / "game-program_8k_output-with-audio--earlier-7.mp4") << "history";
+      std::ofstream(game / "game-program_8k_output-with-audio--123.mp4") << "unversioned working output";
       auto labeled = command;
       labeled.push_back("--label");
       require(pub::RunJob(game, root, "labeled-first", labeled) == 0, "publish labeled run");

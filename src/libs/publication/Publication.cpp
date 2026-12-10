@@ -321,7 +321,8 @@ std::string basename(const std::string& game, const std::string& kind, uint64_t 
 }
 uint64_t next_generation(const fs::path& game) {
   uint64_t result = 1;
-  const std::regex version(".*-([0-9]+)\\.(mp4|db)(\\.hstream-pin)?");
+  // An unversioned working filename ending in --123 has a label, not index 123.
+  const std::regex version("(?:.*[^-])?-([0-9]+)\\.(mp4|db)(\\.hstream-pin)?");
   for (const auto& entry : fs::directory_iterator(game)) {
     std::smatch match;
     const std::string name = entry.path().filename().string();

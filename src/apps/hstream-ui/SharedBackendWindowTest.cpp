@@ -75,6 +75,16 @@ struct HStreamWindowTestAccess {
       QTest::qWait(200);
       require(window.grab().save(screenshot), "Save output-label UI screenshot");
     }
+    for (const auto& literal : {"123", "0", "true", "off", "null"}) {
+      label->setText(literal);
+      require(window.savePreset(), "Save a label that resembles a YAML scalar");
+      const auto typed = YAML::LoadFile(QDir(game).filePath("_hockeymon/config.yaml").toStdString())["output"]["label"];
+      require(
+          typed.as<std::string>() == literal && typed.Tag() == "tag:yaml.org,2002:str",
+          "Serialized labels remain strings for Python YAML readers");
+      window.loadSavedControlConfig();
+      require(label->text() == literal, "Reload a string label that resembles a YAML scalar");
+    }
     label->clear();
     require(window.savePreset(), "Clear inherited output label");
     window.loadSavedControlConfig();
