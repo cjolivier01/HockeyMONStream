@@ -962,7 +962,12 @@ struct CameraExperimentDialog::Impl {
     show_status("Preparing historical state and verifying the original camera trajectory…");
     const qint64 playback_ms = std::llround(playback_start->value() * 1000);
     const auto revision = tuning_revision;
-    const auto snapshot = tuning_state();
+    auto snapshot = tuning_state();
+    // Preparation recomputes native framing. A retained rink guide is only
+    // applied by run_trial once the prepared source has a verified map.
+    snapshot["rink"] = 0;
+    for (const char* option : {"anticipate", "goals", "zoom"})
+      snapshot.erase(option);
     work =
         std::async(std::launch::async, [options, token, media, raw, playback_ms, initial_tuning, revision, snapshot]() mutable {
           WorkResult result;
