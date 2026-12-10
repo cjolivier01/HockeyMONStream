@@ -76,6 +76,13 @@ class PlexLinksTest(unittest.TestCase):
         self.assertEqual(set(find_obsolete_mp4s(self.root)), {legacy, older})
         self.assertTrue(current.is_file())
 
+    def test_role_names_in_labels_do_not_change_cleanup_or_plex_routing(self):
+        old = self.video('game/game-program_8k_output-with-audio--foo_tracking_output-1.mp4')
+        current = self.video('game/game-program_8k_output-with-audio--foo_stitched_output-2.mp4')
+        self.assertEqual(find_obsolete_mp4s(self.root), [old])
+        symlink_plex_programs(self.root, self.plex)
+        self.assertEqual((self.plex / 'game.mp4').resolve(), current)
+
     def test_latest_generation_then_4k_and_shallow_scan(self):
         self.video('sharks/tracking_output-2.mp4')
         chosen = self.video('sharks/program_4k_output-2.mp4')

@@ -62,6 +62,13 @@ struct HStreamWindowTestAccess {
     label->clear();
     window.loadSavedControlConfig();
     require(label->text() == "camera_trial_2", "Reload saved output label");
+    for (const auto& invalid : {QString("--"), QString(65, 'a')}) {
+      label->setText(invalid);
+      require(!window.savePreset(), "Invalid output labels reject Save without throwing");
+      const auto unchanged = YAML::LoadFile(QDir(game).filePath("_hockeymon/config.yaml").toStdString());
+      require(unchanged["output"]["label"].as<std::string>() == "camera_trial_2", "Invalid labels preserve the preset");
+    }
+    window.loadSavedControlConfig();
     if (const auto screenshot = qEnvironmentVariable("HSTREAM_OUTPUT_LABEL_SCREENSHOT"); !screenshot.isEmpty()) {
       window.resize(1600, 1000);
       window.show();
@@ -72,6 +79,15 @@ struct HStreamWindowTestAccess {
     require(window.savePreset(), "Clear inherited output label");
     window.loadSavedControlConfig();
     require(label->text().isEmpty(), "Cleared label remains empty on reload");
+    window.selectDefaults();
+    label->setText("default trial-2");
+    require(window.savePreset(), "Save the reusable output label default");
+    window.loadSavedControlConfig();
+    require(label->text() == "default_trial_2", "Reload the reusable output label default");
+    window.resetDefaultsToBaseline();
+    require(label->text().isEmpty(), "Reset the output label default to the baseline");
+    require(window.savePreset(), "Persist the cleared output label default");
+    window.openGame(QFileInfo(game).fileName(), false);
   }
 
   static void checkOwnedGameReopen(const QString& directory) {
@@ -742,9 +758,15 @@ struct HStreamWindowTestAccess {
         {"game_id", "game"},
         {"cwd", game_directory},
         {"arguments", initial.value("arguments")},
+        {"output_label", "initial trial"},
         {"sources", QJsonObject{{"source", QJsonArray{source_path}}}}};
     initial.insert("source_ownership", ownership);
     writeFile(initial_path, QJsonDocument(initial).toJson());
+    window.openGame("game", false);
+    require(window.output_label_edit_->text() == "initial_trial", "Initial CLI label hydrates before playback");
+    require(window.pipelineArguments(false).contains("--output-label=initial_trial"), "Initial CLI label survives launch");
+    window.output_label_edit_->clear();
+    require(window.pipelineArguments(false).contains("--output-label="), "Initial CLI label can be explicitly cleared");
     require(window.resolveInitialProgramSources(), "Resolved initial source ownership is admitted");
     bool initial_calibration_required = true;
     require(

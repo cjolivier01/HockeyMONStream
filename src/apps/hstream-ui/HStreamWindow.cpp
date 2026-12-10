@@ -5029,6 +5029,19 @@ void HStreamWindow::openGame(const QString& game_id, bool play, bool calibration
   initial_launch_game_ = game_id_edit_ ? game_id_edit_->text().trimmed() : QString();
   if (!backend_.initial_launch.isEmpty() && initial_launch_game_.isEmpty())
     throw std::runtime_error("--backend-launch requires a selected game");
+  if (backend_.isHockeyMon() && !backend_.initial_launch.isEmpty()) {
+    QFile file(backend_.initial_launch);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024)
+      throw std::runtime_error("Initial HockeyMON launch document is unavailable or oversized");
+    const auto launch = QJsonDocument::fromJson(file.readAll()).object();
+    const auto resolved_label = launch.value("source_ownership").toObject().value("output_label");
+    const auto label = resolved_label.isUndefined() ? launch.value("output_label") : resolved_label;
+    if (!label.isUndefined()) {
+      if (!label.isString())
+        throw std::runtime_error("Initial HockeyMON output label must be text");
+      output_label_edit_->setText(QString::fromStdString(hm::output_label::Normalize(label.toString().toStdString())));
+    }
+  }
   if (calibration_only)
     set_combo_to_data(run_mode_selector_, "stitch-calibration");
   if (play)
@@ -22384,6 +22397,14 @@ bool HStreamWindow::applySavedControlConfig(
   if (published_playtracker_sidecar) {
     published_playtracker_sidecar->clear();
   }
+  std::string output_label;
+  try {
+    output_label = hm::output_label::Normalize(output_label_edit_->text().toStdString());
+  } catch (const std::invalid_argument& error) {
+    appendLog("Could not save preset: " + QString::fromUtf8(error.what()));
+    output_label_edit_->setFocus();
+    return false;
+  }
   if (!parse_calibration_reference(stitchFrameTime())) {
     appendLog(
         "Could not save preset: Reference frame must be [-]HH:MM:SS[.mmm], within 24 hours. Negative zero has no frame.");
@@ -22399,7 +22420,7 @@ bool HStreamWindow::applySavedControlConfig(
   remove_yaml_path(config, {"runtime", "gpu-memory-profile"});
   remove_yaml_path(config, {"runtime", "gpu_memory_profile"});
   if (saved_output_label_ != output_label_edit_->text())
-    config["output"]["label"] = hm::output_label::Normalize(output_label_edit_->text().toStdString());
+    config["output"]["label"] = output_label;
   if (output_rink_map_check_ && saved_output_rink_map_ != outputRinkMapState()) {
     const auto before = saved_output_rink_map_.split('|');
     const auto after = outputRinkMapState().split('|');
