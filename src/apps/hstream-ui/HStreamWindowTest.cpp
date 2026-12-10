@@ -16536,11 +16536,19 @@ bool test_preset_reload_with_missing_tracker() {
       std::cerr << window.logText().toStdString() << '\n';
       return false;
     }
+    const auto launch_arguments = HStreamWindowTestAccess::pipelineArguments(&window);
+    const auto launch_scale = [&launch_arguments](const QString& axis) {
+      const QString prefix = "--options=rink.camera.follower_box_scale_" + axis + "=";
+      for (const auto& argument : launch_arguments) {
+        if (argument.startsWith(prefix))
+          return argument.mid(prefix.size()).toDouble();
+      }
+      return -1.0;
+    };
     if (!expect(
             window.cameraControlValue("Ignore_Largest_Count") == 3 &&
                 window.cameraControlValue("Follower_Box_Scale_x100") == 146 &&
-                HStreamWindowTestAccess::pipelineArguments(&window).contains(
-                    "--options=rink.camera.follower_box_scale_height=1.2") &&
+                launch_scale("width") == 1.456 && launch_scale("height") == 1.678 &&
                 window.cameraControlValue("Breakaway_Group_Share_x100") == 63 &&
                 window.cameraControlValue("Breakaway_Skater_Speed_x10") == 45 &&
                 window.cameraControlValue("Breakaway_Catch_Up_Gain_x100") == 45 &&
