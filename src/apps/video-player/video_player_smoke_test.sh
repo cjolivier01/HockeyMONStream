@@ -23,6 +23,20 @@ check_log() {
   fi
 }
 
+wait_for_log_pattern() {
+  local pid=$1 log=$2 pattern=$3 attempts=${4:-60}
+  for ((attempt = 0; attempt < attempts; ++attempt)); do
+    if grep -q "$pattern" "$log"; then
+      return 0
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      return 1
+    fi
+    sleep 0.5
+  done
+  return 1
+}
+
 run_playback() {
   local label=$1 input=$2 mode=$3
   local log="$scratch/video-player-$label.log"
@@ -144,7 +158,7 @@ paused_pid=$!
 trap 'kill "$paused_pid" 2>/dev/null || true' EXIT
 window=
 for attempt in {1..60}; do
-  for candidate in $(xdotool search --class '^video-player$' 2>/dev/null || true); do
+  for candidate in $(xdotool search --pid "$paused_pid" --class '^video-player$' 2>/dev/null || true); do
     width=$(xwininfo -id "$candidate" 2>/dev/null | awk '/Width:/ {print $2}')
     if [[ ${width:-0} -gt 100 ]]; then
       window=$candidate
@@ -159,10 +173,14 @@ done
   echo "Could not find the paused-recording window" >&2
   exit 1
 }
+wait_for_log_pattern "$paused_pid" "$paused_log" 'Playback started:' || {
+  tail -100 "$paused_log" >&2
+  echo "The recording did not reach PLAYING before pause" >&2
+  exit 1
+}
 xdotool windowfocus "$window"
 xdotool key --clearmodifiers space
-sleep 1
-grep -q 'Playback paused:' "$paused_log" || {
+wait_for_log_pattern "$paused_pid" "$paused_log" 'Playback paused:' 20 || {
   tail -100 "$paused_log" >&2
   echo "The recording did not pause before close" >&2
   exit 1
@@ -188,12 +206,12 @@ paused_timer_recording="$scratch/paused-timer-recording.mp4"
 paused_timer_log="$scratch/video-player-paused-timer-recording.log"
 rm -f "$paused_timer_recording"
 timeout --signal=TERM --kill-after=5s 35s "$player" \
-  --input "$video_only" --record-out "$paused_timer_recording" --time-limit 4 >"$paused_timer_log" 2>&1 &
+  --input "$video_only" --record-out "$paused_timer_recording" --time-limit 8 >"$paused_timer_log" 2>&1 &
 paused_timer_pid=$!
 trap 'kill "$paused_timer_pid" 2>/dev/null || true' EXIT
 window=
 for attempt in {1..60}; do
-  for candidate in $(xdotool search --class '^video-player$' 2>/dev/null || true); do
+  for candidate in $(xdotool search --pid "$paused_timer_pid" --class '^video-player$' 2>/dev/null || true); do
     width=$(xwininfo -id "$candidate" 2>/dev/null | awk '/Width:/ {print $2}')
     if [[ ${width:-0} -gt 100 ]]; then
       window=$candidate
@@ -208,10 +226,14 @@ done
   echo "Could not find the paused-timer recording window" >&2
   exit 1
 }
+wait_for_log_pattern "$paused_timer_pid" "$paused_timer_log" 'Playback started:' || {
+  tail -100 "$paused_timer_log" >&2
+  echo "The timed recording did not reach PLAYING before pause" >&2
+  exit 1
+}
 xdotool windowfocus "$window"
 xdotool key --clearmodifiers space
-sleep 1
-grep -q 'Playback paused:' "$paused_timer_log" || {
+wait_for_log_pattern "$paused_timer_pid" "$paused_timer_log" 'Playback paused:' 20 || {
   tail -100 "$paused_timer_log" >&2
   echo "The recording did not pause before its timer expired" >&2
   exit 1
