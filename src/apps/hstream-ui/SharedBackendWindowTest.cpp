@@ -84,6 +84,21 @@ struct HStreamWindowTestAccess {
           "Serialized labels remain strings for Python YAML readers");
       window.loadSavedControlConfig();
       require(label->text() == literal, "Reload a string label that resembles a YAML scalar");
+      const auto config_path = QDir(game).filePath("_hockeymon/config.yaml");
+      QFile input(config_path);
+      require(input.open(QIODevice::ReadOnly), "Read the labeled preset");
+      auto quoted = input.readAll();
+      input.close();
+      const auto tagged = QByteArray::fromStdString(YAML::Dump(typed));
+      require(quoted.contains(tagged), "Find the serialized label scalar");
+      quoted.replace(tagged, QByteArray("\"") + literal + "\"");
+      writeFile(config_path, quoted);
+      window.loadSavedControlConfig();
+      require(window.saved_output_label_ == literal, "External quoted label loads without a control edit");
+      require(window.savePreset(), "Resave without editing the externally quoted label");
+      require(
+          YAML::LoadFile(config_path.toStdString())["output"]["label"].Tag() == "tag:yaml.org,2002:str",
+          "An unchanged quoted label retains its string type after saving");
     }
     label->clear();
     require(window.savePreset(), "Clear inherited output label");

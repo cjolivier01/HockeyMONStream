@@ -22419,11 +22419,12 @@ bool HStreamWindow::applySavedControlConfig(
   }
   remove_yaml_path(config, {"runtime", "gpu-memory-profile"});
   remove_yaml_path(config, {"runtime", "gpu_memory_profile"});
-  if (saved_output_label_ != output_label_edit_->text()) {
+  if (saved_output_label_ != output_label_edit_->text())
     config["output"]["label"] = output_label;
+  if (auto configured_label = hm::get_node(config, "output.label")) {
     // Python's YAML reader otherwise turns labels like 123, off or null into
     // non-string values. Preserve this field's type across the shared preset.
-    config["output"]["label"].SetTag("tag:yaml.org,2002:str");
+    configured_label->SetTag("tag:yaml.org,2002:str");
   }
   if (output_rink_map_check_ && saved_output_rink_map_ != outputRinkMapState()) {
     const auto before = saved_output_rink_map_.split('|');
