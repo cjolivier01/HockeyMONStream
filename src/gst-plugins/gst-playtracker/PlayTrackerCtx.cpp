@@ -35,6 +35,10 @@ absl::Status validate_runtime_tuning_target(
     const DsPlayTrackerCtx::PlayTracker& tracker_context,
     const DsPlayTrackerRuntimeTuning& tuning) {
   const size_t box_count = tracker_context.play_tracker_config.living_boxes.size();
+  for (const auto scale : {tuning.scale_dest_width, tuning.scale_dest_height}) {
+    if (scale && (!std::isfinite(*scale) || *scale < 1 || *scale > 4))
+      return absl::InvalidArgumentError("Destination scale must be from 1 through 4");
+  }
   if (tuning.zoom_in_aggressiveness.has_value() &&
       (*tuning.zoom_in_aggressiveness < kMinimumZoomInAggressiveness ||
        *tuning.zoom_in_aggressiveness > kMaximumZoomInAggressiveness)) {
@@ -172,8 +176,11 @@ absl::Status apply_runtime_tuning_to_tracker(
   const size_t box_count = tracker_context->play_tracker_config.living_boxes.size();
   for (size_t index = 0; index < box_count; ++index) {
     const bool follower_zoom_selected = index + 1 == box_count && tuning.zoom_in_aggressiveness.has_value();
-    const bool selected = (index == 0 && tuning.apply_to_fast_box) ||
-        (index + 1 == box_count && tuning.apply_to_follower_box) || follower_zoom_selected;
+    const bool follower_scale_selected =
+        index + 1 == box_count && (tuning.scale_dest_width.has_value() || tuning.scale_dest_height.has_value());
+    const bool motion_selected =
+        (index == 0 && tuning.apply_to_fast_box) || (index + 1 == box_count && tuning.apply_to_follower_box);
+    const bool selected = motion_selected || follower_zoom_selected || follower_scale_selected;
     if (!selected) {
       continue;
     }
@@ -186,7 +193,16 @@ absl::Status apply_runtime_tuning_to_tracker(
       applied.size_ratio_thresh_shrink_dh = base.size_ratio_thresh_shrink_dh * multiplier;
       box->set_resizing_shrink_thresholds(applied.size_ratio_thresh_shrink_dw, applied.size_ratio_thresh_shrink_dh);
     }
-    if (tuning.update_motion_tuning) {
+    if (follower_scale_selected) {
+      // The engine takes the pair together, so an update that names one keeps
+      // the applied value of the other.
+      const auto width = tuning.scale_dest_width.value_or(applied.scale_dest_width);
+      const auto height = tuning.scale_dest_height.value_or(applied.scale_dest_height);
+      box->set_destination_scale(width, height);
+      applied.scale_dest_width = width;
+      applied.scale_dest_height = height;
+    }
+    if (tuning.update_motion_tuning && motion_selected) {
       if (tuning.stop_on_dir_change_delay.has_value() || tuning.cancel_on_opposite.has_value() ||
           tuning.cancel_hysteresis_frames.has_value() || tuning.stop_delay_cooldown_frames.has_value() ||
           tuning.post_nonstop_stop_delay_count.has_value() || tuning.time_to_dest_speed_limit_frames.has_value()) {
@@ -292,7 +308,11 @@ void merge_box_runtime_tuning(
   merge_optional(&state->max_speed_y, update.max_speed_y);
   merge_optional(&state->max_accel_x, update.max_accel_x);
   merge_optional(&state->max_accel_y, update.max_accel_y);
-  merge_optional(&state->zoom_in_aggressiveness, update.zoom_in_aggressiveness);
+  if (!fast_box) {
+    merge_optional(&state->zoom_in_aggressiveness, update.zoom_in_aggressiveness);
+    merge_optional(&state->scale_dest_width, update.scale_dest_width);
+    merge_optional(&state->scale_dest_height, update.scale_dest_height);
+  }
   if (update.arena_angle_from_vertical.has_value()) {
     state->arena_angle_from_vertical = update.arena_angle_from_vertical;
   }
@@ -322,11 +342,17 @@ void accumulate_runtime_tuning(DsPlayTrackerCtx* ctx, const DsPlayTrackerRuntime
     }
     merge_box_runtime_tuning(&*ctx->follower_box_runtime_tuning, tuning, false);
   }
-  if (tuning.zoom_in_aggressiveness.has_value() && !tuning.apply_to_follower_box) {
+  if ((tuning.zoom_in_aggressiveness.has_value() || tuning.scale_dest_width || tuning.scale_dest_height) &&
+      !tuning.apply_to_follower_box) {
     if (!ctx->follower_box_runtime_tuning.has_value()) {
       ctx->follower_box_runtime_tuning.emplace();
     }
-    merge_box_runtime_tuning(&*ctx->follower_box_runtime_tuning, tuning, false);
+    DsPlayTrackerRuntimeTuning follower_only;
+    follower_only.update_motion_tuning = false;
+    follower_only.zoom_in_aggressiveness = tuning.zoom_in_aggressiveness;
+    follower_only.scale_dest_width = tuning.scale_dest_width;
+    follower_only.scale_dest_height = tuning.scale_dest_height;
+    merge_box_runtime_tuning(&*ctx->follower_box_runtime_tuning, follower_only, false);
   }
 }
 

@@ -139,8 +139,8 @@ std::string TelemetryDatabaseFilename(const std::string& game_id, uint64_t gener
   return TelemetryDatabaseStem(game_id) + "-" + std::to_string(generation) + ".db";
 }
 std::optional<uint64_t> TelemetryDatabaseGeneration(const std::string& filename) {
-  static const std::regex numbered(R"(^.+_telemetry-([0-9]+)\.(?:db|sqlite)$)");
-  static const std::regex legacy(R"(^(?:hstream|hm)_telemetry(?:-([0-9]+))?\.(?:db|sqlite)$)");
+  static const std::regex numbered(R"(^.+_telemetry(?:--[A-Za-z0-9_]+)?-([0-9]+)\.(?:db|sqlite)$)");
+  static const std::regex legacy(R"(^(?:hstream|hm)_telemetry(?:--[A-Za-z0-9_]+)?(?:-([0-9]+))?\.(?:db|sqlite)$)");
   std::smatch match;
   if (!std::regex_match(filename, match, numbered) && !std::regex_match(filename, match, legacy))
     return std::nullopt;

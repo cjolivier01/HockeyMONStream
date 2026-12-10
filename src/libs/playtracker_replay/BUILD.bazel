@@ -8,6 +8,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":rink_camera_guide",
+        "//src/libs/program:tracker_edge_angles",
         "//src/libs/recording",
         "//src/libs/stitching:playback_rink_map",
         "//src/libs/common:preview_overlay_meta",

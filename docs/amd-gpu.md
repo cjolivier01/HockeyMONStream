@@ -2310,7 +2310,9 @@ breakaway detection fields of the tracker's runtime tuning are in the shared
 play tracker and build for ROCm; their tests pass on `rocky`. No AMD
 application shows the Play layer, and neither sends tracker runtime tuning, so
 on AMD the breakaway settings are read at startup like the other tracker
-settings. Both are in the table under "Application work still required"
+settings. The follower scale setter, parser, accumulation and checkpoint
+support are shared too; the existing AMD live-command and Camera Experiments
+preview gaps still apply to this control. Both are in the table under "Application work still required"
 above: the Play diagnostics in its crop and preview row, and the live controls
 in its desktop row.
 
@@ -2600,6 +2602,25 @@ them. The archive differs from the NVIDIA application's:
   runner's. The samples count their time from the run's first pair, which lies
   up to one frame after `launch.start-time-ns`.
 
+Camera Experiments refuses this archive where it would drive stitching.
+`CameraExperimentSource` reads an `input-layers.defaults` map as its mark and
+stops, because the precision and tone this runner resolves before
+materialization do not mean what the NVIDIA replay path reads them to mean.
+That is the refusal a database from this runner meets, and it is on the
+original-camera path only. The limit follows the database and not the host, so
+an NVIDIA desktop refuses an AMD run's database too and a game recorded here
+has no original-camera replay on either backend. `ReplaySession` carries the
+same check, but only on the recorded-only path it takes for a frame with no
+`replay_frames` row. A database this runner wrote has those rows, because the
+shared `vpplaytracker` writes one per sample, so that second copy guards a
+hand-made file rather than anything this runner produces. Panorama and
+metadata-only replay of such a database are not refused today. Lifting the
+original-camera limit means mapping this archive's pre-materialization
+semantics onto that reader, not widening the check.
+`docs/camera-experiments.md` states it from the dialog's side, and the Camera
+Experiments buttons being disabled in the ROCm desktop build, above, is the
+separate half of this gap.
+
 The database is closed as complete only at the end of a complete run. Every
 output must have ended, and the application must have checked each archive's
 video track: its frame count, codec and size. The runner then stops its bus
@@ -2762,7 +2783,7 @@ pairs, which arrive in the order the outputs finish them. The rates start
 when the run is ready for its first pair. A resume starts them again, and so
 does `@reset-progress-rate` with a newer generation.
 
-A run that writes nothing seeks, as the default runner's does:
+A run that writes no archive and records no telemetry seeks, as the default runner's does:
 `@seek POSITION_NS GENERATION` to a place in the run, and
 `@seek-relative DELTA_NS GENERATION` from where it is. The control parser the
 two runners share answers `playback-paused` while the run is paused, and

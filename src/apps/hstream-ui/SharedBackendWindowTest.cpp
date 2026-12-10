@@ -17,7 +17,9 @@
 #include <QtCore/QTimer>
 #include <QtTest/QTest>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QComboBox>
 #include <QtWidgets/QDialog>
+#include <QtWidgets/QLineEdit>
 
 #include <algorithm>
 #include <functional>
@@ -45,6 +47,86 @@ bool waitFor(const std::function<bool()>& condition, int timeout_ms = 10000) {
 } // namespace
 
 struct HStreamWindowTestAccess {
+  static void checkOutputLabel(HStreamWindow& window, const QString& game) {
+    auto* label = window.findChild<QLineEdit*>("outputLabelEdit");
+    require(label && label->text().isEmpty(), "Output label defaults empty");
+    label->setText("camera trial-2");
+    require(
+        window.pipelineArguments(true).contains("--output-label=camera trial-2"),
+        "Desktop launch carries the output label");
+    require(
+        window.pipelineArguments(true, true).contains("--output-label=camera trial-2"),
+        "Exported job carries the output label");
+    require(window.savePreset(), "Save output label preset");
+    const auto saved = YAML::LoadFile(QDir(game).filePath("_hockeymon/config.yaml").toStdString());
+    require(saved["output"]["label"].as<std::string>() == "camera_trial_2", "Save canonical label");
+    label->clear();
+    window.loadSavedControlConfig();
+    require(label->text() == "camera_trial_2", "Reload saved output label");
+    for (const auto& invalid : {QString("--"), QString(65, 'a')}) {
+      label->setText(invalid);
+      require(!window.savePreset(), "Invalid output labels reject Save without throwing");
+      const auto unchanged = YAML::LoadFile(QDir(game).filePath("_hockeymon/config.yaml").toStdString());
+      require(unchanged["output"]["label"].as<std::string>() == "camera_trial_2", "Invalid labels preserve the preset");
+    }
+    window.loadSavedControlConfig();
+    if (const auto screenshot = qEnvironmentVariable("HSTREAM_OUTPUT_LABEL_SCREENSHOT"); !screenshot.isEmpty()) {
+      window.resize(1600, 1000);
+      window.show();
+      QTest::qWait(200);
+      require(window.grab().save(screenshot), "Save output-label UI screenshot");
+    }
+    for (const auto& literal : {"123", "0", "true", "off", "null"}) {
+      label->setText(literal);
+      require(window.savePreset(), "Save a label that resembles a YAML scalar");
+      const auto typed = YAML::LoadFile(QDir(game).filePath("_hockeymon/config.yaml").toStdString())["output"]["label"];
+      require(
+          typed.as<std::string>() == literal && typed.Tag() == "tag:yaml.org,2002:str",
+          "Serialized labels remain strings for Python YAML readers");
+      window.loadSavedControlConfig();
+      require(label->text() == literal, "Reload a string label that resembles a YAML scalar");
+      const auto config_path = QDir(game).filePath("_hockeymon/config.yaml");
+      QFile input(config_path);
+      require(input.open(QIODevice::ReadOnly), "Read the labeled preset");
+      auto quoted = input.readAll();
+      input.close();
+      const auto tagged = QByteArray::fromStdString(YAML::Dump(typed));
+      require(quoted.contains(tagged), "Find the serialized label scalar");
+      quoted.replace(tagged, QByteArray("\"") + literal + "\"");
+      writeFile(config_path, quoted);
+      window.loadSavedControlConfig();
+      require(window.saved_output_label_ == literal, "External quoted label loads without a control edit");
+      window.updateScoreboardControls();
+      auto* position = window.scoreboard_position_combo_;
+      require(position->isEnabled(), "Idle scoreboard placement supports immediate saves");
+      position->setCurrentIndex((position->currentIndex() + 1) % position->count());
+      const auto immediate = YAML::LoadFile(config_path.toStdString());
+      require(
+          immediate["rink"]["scoreboard"]["position"].as<std::string>() ==
+                  position->currentData().toString().toStdString() &&
+              immediate["output"]["label"].as<std::string>() == literal &&
+              immediate["output"]["label"].Tag() == "!",
+          "Immediate scoreboard saves preserve externally quoted labels through the shared YAML writer");
+      require(window.savePreset(), "Resave without editing the externally quoted label");
+      require(
+          YAML::LoadFile(config_path.toStdString())["output"]["label"].Tag() == "tag:yaml.org,2002:str",
+          "An unchanged quoted label retains its string type after saving");
+    }
+    label->clear();
+    require(window.savePreset(), "Clear inherited output label");
+    window.loadSavedControlConfig();
+    require(label->text().isEmpty(), "Cleared label remains empty on reload");
+    window.selectDefaults();
+    label->setText("default trial-2");
+    require(window.savePreset(), "Save the reusable output label default");
+    window.loadSavedControlConfig();
+    require(label->text() == "default_trial_2", "Reload the reusable output label default");
+    window.resetDefaultsToBaseline();
+    require(label->text().isEmpty(), "Reset the output label default to the baseline");
+    require(window.savePreset(), "Persist the cleared output label default");
+    window.openGame(QFileInfo(game).fileName(), false);
+  }
+
   static void checkOwnedGameReopen(const QString& directory) {
     const auto game = std::filesystem::path(directory.toStdString()).parent_path() / "owned-reopen";
     const auto config_path = QString::fromStdString((game / "_hockeymon/config.yaml").string());
@@ -713,9 +795,15 @@ struct HStreamWindowTestAccess {
         {"game_id", "game"},
         {"cwd", game_directory},
         {"arguments", initial.value("arguments")},
+        {"output_label", "initial trial"},
         {"sources", QJsonObject{{"source", QJsonArray{source_path}}}}};
     initial.insert("source_ownership", ownership);
     writeFile(initial_path, QJsonDocument(initial).toJson());
+    window.openGame("game", false);
+    require(window.output_label_edit_->text() == "initial_trial", "Initial CLI label hydrates before playback");
+    require(window.pipelineArguments(false).contains("--output-label=initial_trial"), "Initial CLI label survives launch");
+    window.output_label_edit_->clear();
+    require(window.pipelineArguments(false).contains("--output-label="), "Initial CLI label can be explicitly cleared");
     require(window.resolveInitialProgramSources(), "Resolved initial source ownership is admitted");
     bool initial_calibration_required = true;
     require(
@@ -845,6 +933,9 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     HStreamWindow window(nullptr, {"hockeymon", "/bin/true"});
     window.openGame("game", false);
+    HStreamWindowTestAccess::checkOutputLabel(window, game);
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_OUTPUT_LABEL_ONLY"))
+      return 0;
     HStreamWindowTestAccess::checkBusyGameNavigation(game);
     if (qEnvironmentVariableIsSet("HSTREAM_UI_GAME_NAVIGATION_ONLY"))
       return 0;

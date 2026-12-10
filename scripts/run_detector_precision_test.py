@@ -44,6 +44,8 @@ class DetectorWrapperTest(unittest.TestCase):
                             "bash",
                             str(root / "run.sh"),
                             f"--models-{precision}",
+                            # Keep this wrapper check independent of the shipped detector default.
+                            "--models-detector=config_infer_yolov8_hockey",
                             "--enable-sinks=FAKE",
                         ]
                         if override:

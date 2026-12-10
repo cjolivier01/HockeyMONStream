@@ -16,11 +16,23 @@ are required. See [telemetry databases](telemetry-database.md) for the shared fo
 Keep the **original camera chapters, game `config.yaml`, and stitching maps used
 for the recording**. Experiment preview can decode and stitch those sources on
 the GPU for just the selected passage, without saving a stitched movie or rerunning
-inference. The configured camera order, chapter order and synchronization offsets
-are reused. Existing maps must produce the recorded canvas; preparation does not
-recalibrate them. Preserve historical maps if you later change the stitching.
+inference. Native SQLite recordings use their archived launch configuration for
+camera order, chapter order, source starts, synchronization, blend, rotation,
+precision, and tone. The selected maps must also reproduce the recorded
+Hugin/rotation/canvas generation. Their own revision is a digest of what was
+loaded, carried to the stitcher so the maps cannot change between preparation
+and playback; it is not compared against the recording. Preparation reports
+a mismatch instead of substituting a newer calibration. A selected segment whose
+geometry has no stitched-output identity, including a maskless segment, requires
+its uncropped stitched archive rather than launch-time rotation. Preparation does
+not recalibrate. AMD launch envelopes are rejected because their pre-materialization
+precision and tone semantics differ from this NVIDIA replay path; that refusal
+reads the archived envelope rather than the host, so an NVIDIA desktop refuses an
+AMD run's database too. [AMD GPU support](amd-gpu.md) records the gap from the
+recording side.
 
-Original-camera preview uses the effective seam blend and feather width from the
+For legacy and manually configured sources without an archived launch document,
+original-camera preview uses the effective seam blend and feather width from the
 baseline, user settings, and selected game's configuration. Native stitcher aliases
 take precedence within each layer. Preparation freezes the resolved settings, and
 saved trials record them alongside the other stitching settings. Unsupported blend
@@ -35,11 +47,80 @@ in the recorded canvas and the cropper scales them to the archive's resolution.
 A Program archive contains only the old camera view and cannot reveal pixels
 outside that crop.
 
+## Choose a recording and trajectory
+
+**Recording version** defaults to **Latest**, meaning the highest positive numeric
+publication generation with completed telemetry for the game. Each explicit
+version binds its exact database and native run UUID. Preparation freezes that
+selection. A unique stitched archive with the same generation is paired as its
+panorama candidate when a canonical game database has one completed selected-game
+run and an unambiguous stitched candidate. Merged databases, foreign-prefix
+databases and duplicate archives stay unbound and require explicit media
+selection. The two interfaces part company on how far that goes: the browser
+refuses such a version outright, while Qt lists it as an ordinary row and
+picks the highest generation as Latest, so a foreign-prefix file with a
+completed run for this game can be the Latest one there. Manual database and legacy selections remain available as **Custom
+recording**. Versions without a stitched archive can still use compatible original
+cameras or metadata-only inspection.
+
+**Camera trajectory** defaults to **Current code + current config**. Preparation
+restores the selected recording's checkpoint and exact ordered player inputs.
+After source confirmation, it creates a trial with the current Camera controls
+copied from the main window. The recorded original and historical-config
+recomputed baseline remain available for comparison. Later trials retain their
+independent overrides.
+
+**Recorded telemetry** instead reads the archived fast/Program camera rectangles
+without deserializing checkpoints, stepping the current native policy, or
+requiring current-code trajectory parity. It supports video, frame inspection,
+recorded player boxes, and the archived rink mask. Replay trials, Save trial,
+rink-aware trials, and the computed Play-tracking diagnostic overlay are
+unavailable in this mode. This keeps old recordings viewable after native policy
+or checkpoint implementation changes. When native replay rows are absent,
+recorded-only mode uses the archived camera and track rows directly, with a
+full-canvas arena and the launch configuration's fixed-edge rotation. Archived
+property and camera-policy events update those angles at their sample boundaries.
+Direct NONA camera-space leveling, including an omitted or null mapping backend,
+suppresses fixed-edge correction across every frame and event. Missing rotation provenance fails preparation for those frames.
+
+The defaults come from `camera_experiments.recording_version: latest` and
+`camera_experiments.trajectory_mode: current` in the shared baseline. The
+trajectory default carries further than the two interfaces: a request that
+names no mode resolves it, which is how a browser older than this feature is
+served, so setting it to `recorded` would give every such request a one-view
+catalog that an older browser refuses outright. Change it only together with
+the browsers that read it.
+
+Source confirmation is bound to the exact database, native run, source geometry,
+panorama and recording kind. Changing any established member clears it. The first
+native-run discovery may fill an unknown run for the same confirmed database and
+media. A newly published Latest or a changed established run requires fresh
+confirmation before a current-config trial can start.
+
+Native launch envelopes require the selected segment's Hugin, rotation and canvas
+identity. Direct HockeyMON resolved launch maps do not carry that native identity;
+when it is absent, original-camera replay retains the selected or staged game's
+calibration fallback. Choose the matching stitched archive when replay must not
+depend on that calibration. Native launch entries keep raw paths for empty-authority file URIs when those files
+exist, with URI decoding as an encoded-file or `localhost` fallback, and are re-encoded
+without allowing a semicolon to split the playlist. An unescaped hash/question
+delimiter cannot fall back to a truncated filename; percent-encoded delimiters
+decode normally. Direct HockeyMON replay uses
+the actual `source_video_paths`; two inputs map to Left/Right, while longer lists
+require an exact saved chapter partition. Direct normalized launches preserve
+conflicting top-level offsets over nested values; native-envelope fallback keeps
+nested precedence. Original-camera replay uses the selected direct geometry's
+archived post-stitch rotation when present instead of its launch-time rotation.
+Staged playlist aliases do not replace archived synchronization offsets. An
+existing launch event over 16 MiB fails preparation instead of falling back to
+current configuration.
+
 ## Try a camera change
 
 1. Click **Camera experiments** in the HStream window.
-2. Select the completed **DriveGPT recording** database. For a merged database,
-   select the game/run in **Recording**. Choose **Original cameras ·
+2. Keep **Latest** or select a **Recording version**. For a merged database,
+   select the native run in **Recording**. Keep **Current code + current config**
+   or select **Recorded telemetry**. Choose **Original cameras ·
    stitch during replay** and the original game directory, or **Saved uncropped
    panorama** and an existing archive.
 3. Check **Playback start**, inherited from the main window and editable only in
@@ -56,20 +137,26 @@ outside that crop.
    checkbox after checking identity and alignment; matching dimensions alone
    cannot establish that sources contain the same footage.
 5. Click **Prepare historical start**, or click **Play preview** to perform the same
-   preparation and then start the recomputed baseline automatically. Preparation
-   queries the nearest preceding checkpoint and advances through the original
+   preparation and then start the recomputed baseline automatically. Play-before-
+   Prepare waits for the first actual native camera state and does not also arm a
+   current-config trial. Preparation queries the nearest preceding checkpoint and advances through the original
    inputs to the selected boundary. It verifies the recorded camera trajectory
    before making the session available. The **Visual timeline** redraws from the
    prepared trajectories before automatic playback opens.
 6. The experiment starts with a snapshot of the main window's current camera
    settings, including player filtering and the selected fast/Program boxes.
    These parameters are enabled for the trial; uncheck any parameter to retain
-   its historical value instead. Edit the settings, give the trial a name, and
-   click **Apply & replay**. If **Video source confirmation** is unchecked, replay
-   points to that checkbox before calculating a trial or advancing its number.
-   Tracking controls and **Apply & replay** remain available during looping
-   playback; the next replay uses the edited values. Source, Save, and
+   its historical value instead. Edits remain pending until **Apply** is clicked; its button lights up while
+   changes are pending. Apply calculates one trial from that snapshot. Confirm the video source before edits
+   can create a trial. The preview refreshes its current sample through a new
+   presentation generation before accepting the new crop. This seeks the saved
+   panorama and rebuilds an original-camera graph at that sample; playback may
+   briefly refresh but does not restart the range. A paused preview stays on the same frame and
+   remains paused. Further edits stay pending for the next Apply, even while
+   the previous snapshot is calculating. Source, Save, and
    playback-rate controls retain their pause requirements.
+   In the browser, Pause and Stop requested during calculation hide the pending
+   preview immediately and run after that calculation finishes.
 7. Use **View** to compare the recorded original, recomputed baseline, and named
    trials. **Repeat range**, the timeline, and the frame buttons revisit the same
    passage. A frame step completes when the GPU renderer presents its matching
@@ -143,7 +230,7 @@ goal, and widening during rushes or tightening during settled play. It defaults
 off. Partial, missing or stale maps leave this option unavailable with a reason;
 ordinary camera experiments remain available.
 
-Apply creates two named views, **native** and **rink-aware**, with identical
+An edit creates two named views, **native** and **rink-aware**, with identical
 camera overrides. They differ only in the rink adjustment and replay exactly
 the same native player observations and starting state. Switching views while
 paused keeps the inspected sample for direct A/B comparison. The

@@ -409,11 +409,27 @@ cc_library(
 )
 
 cc_library(
-    name = "launch_config",
-    srcs = ["ProgramLaunchConfig.cpp", "ProgramTrackerEdgeAngles.cpp"],
-    hdrs = ["ProgramLaunchConfig.h", "ProgramTrackerEdgeAngles.h"],
+    name = "tracker_edge_angles",
+    srcs = ["ProgramTrackerEdgeAngles.cpp"],
+    hdrs = ["ProgramTrackerEdgeAngles.h"],
     include_prefix = "hstream/src/libs/program",
     deps = [
+        "//src/libs/common:config_layers",
+        "//src/libs/common:config_path",
+        "//src/libs/stitching:game_config",
+        "//src/libs/stitching:stitching_algorithms",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+cc_library(
+    name = "launch_config",
+    srcs = ["ProgramLaunchConfig.cpp"],
+    hdrs = ["ProgramLaunchConfig.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        ":tracker_edge_angles",
         "//src/libs/detection:tile_inference_config",
     "//src/libs/common:game_storage",
         ":amd_program_settings", ":blend_settings", ":runtime_settings_overlay", "//src/libs/common:config_layers",

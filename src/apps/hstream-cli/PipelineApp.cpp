@@ -1,7 +1,7 @@
-#include "hstream/src/libs/scoreboard/CameraClock.h"
 #include "OutputRinkMap.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
+#include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/common/PacedPlayback.h"
 #include "hstream/src/libs/common/PacedPlaybackConfig.h"
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
@@ -9,6 +9,7 @@
 #include "hstream/src/libs/program/ToneControlCommand.h"
 #include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/publication/Publication.h"
+#include "hstream/src/libs/scoreboard/CameraClock.h"
 #include "hstream/src/libs/stitching/CalibrationReferenceFrames.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
@@ -3614,6 +3615,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
   }
   absl::Status status = absl::OkStatus();
   GError* error = nullptr;
+  char* output_label{nullptr};
   char* start_time{nullptr};
   char* clip_end_time{nullptr};
   char* stitch_frame_time{nullptr};
@@ -3623,7 +3625,10 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
 
   CleanupStack global_cleanup_stack;
   char** pipline_options{nullptr};
+  global_cleanup_stack.push([&output_label] { g_free(output_label); });
   GOptionEntry entries[] = {
+      {"output-label", 0, 0, G_OPTION_ARG_STRING, &output_label, "Optional output artifact label", "LABEL"},
+      {"label", 0, 0, G_OPTION_ARG_STRING, &output_label, "Alias for --output-label", "LABEL"},
       {"version", 'v', 0, G_OPTION_ARG_NONE, &print_version_, "Print DeepStreamSDK version", nullptr},
       {"show", 0, 0, G_OPTION_ARG_NONE, &show_, "Enable render sink output", nullptr},
       {"encode-job",
@@ -4292,6 +4297,13 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
         }
         pipeline_options_[i].emplace(kv.at(0), kv.at(1));
       }
+    }
+  }
+  if (output_label) {
+    try {
+      pipeline_options_.push_back({{"output.label", hm::output_label::Normalize(output_label)}});
+    } catch (const std::exception& error) {
+      return absl::InvalidArgumentError(error.what());
     }
   }
   std::map<std::string, std::string> show_options;

@@ -70,6 +70,7 @@ int main() {
   hm::recording::Database db(path.toStdString(), true);
   db.Exec(hm::recording::Schema());
   db.Exec("INSERT INTO runs VALUES('run','game','2026-10-08','native','{}','{}',1,'success',3)");
+  db.Exec("INSERT INTO runs VALUES('interrupted','game','2026-10-09','native','{}','{}',0,'incomplete',0)");
   db.Exec("INSERT INTO geometries VALUES('run',1,1000,500,'stitched','revision',NULL,NULL,NULL,'{}')");
   for (int i = 1; i <= 3; ++i) {
     const int time = i == 2 ? 1033 : 1000, seek = i == 3 ? 1 : 0;

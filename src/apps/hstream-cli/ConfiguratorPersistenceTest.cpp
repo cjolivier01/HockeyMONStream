@@ -80,6 +80,8 @@ struct ConfiguratorTestAccess {
 
   static void set_config(Configurator* configurator, const YAML::Node& config) {
     configurator->config_ = YAML::Clone(config);
+    if (!configurator->config_["output"])
+      configurator->config_["output"] = YAML::Clone(hm::baseline_config::load()->values["output"]);
     configurator->explicit_value_ranks_.clear();
   }
 

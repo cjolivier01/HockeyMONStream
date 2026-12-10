@@ -37,6 +37,8 @@ void RetireOutput(const fs::path& path, bool require_empty_telemetry = false);
 // Record an exact owned file/tree, including scratch outside the private run.
 void RegisterScratch(const fs::path& path, const fs::path& manifest = {}, int expected_fd = -1);
 void RequireTelemetry(bool required);
+// Freeze the resolved label before registering outputs; retries retain it in the manifest.
+void SetOutputLabel(const std::string& label);
 void CompletePipeline(bool success, int64_t start_time_ms);
 
 // Retrying a published run verifies its destinations and resumes cleanup. A

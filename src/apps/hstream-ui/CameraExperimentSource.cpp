@@ -25,9 +25,8 @@
 #include <mutex>
 #include <sstream>
 
-// Telemetry PTS usually begins at zero even when the original cameras started
-// later. Use the archived launch origin to bind the selected source moment.
-std::optional<qint64> CameraExperimentRecordingSourceOrigin(const hm::playtracker_replay::PrepareOptions& options) {
+std::optional<std::string> CameraExperimentRecordingRunConfiguration(
+    const hm::playtracker_replay::PrepareOptions& options) {
   if (!QString::fromStdString(options.manifest_path).endsWith(".db") &&
       !QString::fromStdString(options.manifest_path).endsWith(".sqlite"))
     return std::nullopt;
@@ -35,12 +34,25 @@ std::optional<qint64> CameraExperimentRecordingSourceOrigin(const hm::playtracke
   db.Validate();
   hm::recording::Statement config(
       db.get(),
-      "SELECT artifact_contents FROM config_events WHERE run_id=? AND kind='run-configuration' "
-      "AND length(artifact_contents)<=16777216 ORDER BY event_id LIMIT 1");
+      "SELECT artifact_contents,octet_length(artifact_contents) FROM config_events "
+      "WHERE run_id=? AND kind='run-configuration' ORDER BY event_id LIMIT 1");
   config.Bind(1, options.run_id);
   if (!config.Next())
     return std::nullopt;
-  const YAML::Node recorded = YAML::Load(config.Text(0));
+  if (config.IsNull(0) || config.IsNull(1))
+    throw std::invalid_argument("The selected recording's launch configuration is missing");
+  if (config.Int(1) > int64_t(hm::playtracker_replay::kMaxRecordingArtifactBytes))
+    throw std::invalid_argument("The selected recording's launch configuration exceeds 16 MiB");
+  return config.Text(0);
+}
+
+// Telemetry PTS usually begins at zero even when the original cameras started
+// later. Use the archived launch origin to bind the selected source moment.
+std::optional<qint64> CameraExperimentRecordingSourceOrigin(const hm::playtracker_replay::PrepareOptions& options) {
+  const auto archived = CameraExperimentRecordingRunConfiguration(options);
+  if (!archived)
+    return std::nullopt;
+  const YAML::Node recorded = YAML::Load(*archived);
   const YAML::Node launch = recorded["launch"];
   if (launch && launch.IsMap() && launch["start-time-ns"])
     return launch["start-time-ns"].as<uint64_t>() / 1000000;
@@ -106,7 +118,9 @@ absl::Status ResolveExperimentStitchingSettings(
     bool automatic_high_bit_depth,
     hm::playtracker_replay::StitchingMedia* media,
     const YAML::Node& baseline,
-    const YAML::Node& user) {
+    const YAML::Node& user,
+    bool resolved_native_launch,
+    std::optional<double> recorded_rotation) {
   try {
     const auto blend = hm::stitching::ResolveBlendSettings(baseline, user, config);
     if (!blend.ok())
@@ -127,6 +141,8 @@ absl::Status ResolveExperimentStitchingSettings(
         break;
       }
     }
+    if (recorded_rotation)
+      media->rotation = *recorded_rotation;
     media->high_bit_depth = automatic_high_bit_depth;
     for (const char* path :
          {"pipeline.hmstitcher.properties.high-bit-depth", "hstream_ui.camera_controls.Use_10_Bit_Grading"}) {
@@ -150,13 +166,17 @@ absl::Status ResolveExperimentStitchingSettings(
           (std::string(ui_name) == "Bring_Up_Shadows"              ? "shadow_lift_percent"
                : std::string(ui_name) == "Lift_Shadow_Black_Point" ? "lift_shadow_black_point"
                                                                    : "exposure");
-      const std::vector<std::string> paths = {
-          tone_key,
-          std::string("hstream_ui.camera_controls.") + ui_name,
-          "pipeline." + active + ".properties." + native_name,
-          "pipeline." + other + ".properties." + native_name};
-      for (size_t i = 0; i < paths.size(); ++i) {
-        const auto value = hm::get_node(config, paths[i]);
+      const std::string ui_path = std::string("hstream_ui.camera_controls.") + ui_name;
+      const std::string active_path = "pipeline." + active + ".properties." + native_name;
+      const std::string other_path = "pipeline." + other + ".properties." + native_name;
+      // Native launch envelopes archive the values the configurator already
+      // selected and wrote into both elements. Those active values are final;
+      // their lower-precedence canonical inputs must not win a second time.
+      const std::vector<std::string> paths = resolved_native_launch
+          ? std::vector<std::string>{active_path, other_path, tone_key, ui_path}
+          : std::vector<std::string>{tone_key, ui_path, active_path, other_path};
+      for (const auto& path : paths) {
+        const auto value = hm::get_node(config, path);
         if (!value || value->IsNull())
           continue;
         if (boolean) {
@@ -166,9 +186,9 @@ absl::Status ResolveExperimentStitchingSettings(
             return 1.0;
           if (raw == "false" || raw == "0")
             return 0.0;
-          throw std::invalid_argument(paths[i] + " must be true, false, 1, or 0");
+          throw std::invalid_argument(path + " must be true, false, 1, or 0");
         }
-        return value->as<double>() / (i == 1 && hundredths ? 100.0 : 1.0);
+        return value->as<double>() / (path == ui_path && hundredths ? 100.0 : 1.0);
       }
       return 0.0;
     };
@@ -185,33 +205,278 @@ absl::Status ResolveExperimentStitchingSettings(
   }
 }
 
+YAML::Node ExperimentLaunchConfiguration(const std::string& contents, bool* native_launch) {
+  const YAML::Node document = YAML::Load(contents);
+  const std::string schema = document["schema"].as<std::string>("");
+  if (native_launch)
+    *native_launch = !schema.empty();
+  if (!schema.empty()) {
+    const YAML::Node resolved = document["resolved"];
+    if (schema != "hstream-run-configuration-v1" || !resolved || !resolved.IsMap())
+      throw std::invalid_argument("The selected recording has an unsupported launch configuration");
+    const YAML::Node layers = document["input-layers"];
+    const YAML::Node defaults = layers ? layers["defaults"] : YAML::Node();
+    if (defaults && defaults.IsMap())
+      throw std::invalid_argument("AMD launch recordings are not supported by Camera Experiments replay");
+    return resolved;
+  }
+  const YAML::Node game = document["game"];
+  if (!document.IsMap() || !game || !game.IsMap())
+    throw std::invalid_argument("The selected recording has an unsupported launch configuration");
+  return document;
+}
+
+std::vector<std::string> ExperimentLaunchCameraFiles(
+    const YAML::Node& resolved,
+    const YAML::Node& game,
+    unsigned camera,
+    bool staged_media) {
+  if (camera >= 2)
+    throw std::invalid_argument("Camera index must be left or right");
+  if (!staged_media) {
+    const YAML::Node launch = [&]() -> YAML::Node {
+      const auto pipeline = resolved["pipeline"];
+      if (!pipeline || !pipeline.IsMap())
+        return {};
+      const auto source = pipeline[camera == 0 ? "source0" : "source1"];
+      if (!source || !source.IsMap())
+        return {};
+      return source["uri-list"];
+    }();
+    if (launch && launch.IsSequence() && launch.size() != 0) {
+      std::vector<std::string> files;
+      for (const auto& entry : launch) {
+        const std::string uri = entry.as<std::string>();
+        const QUrl url(QString::fromStdString(uri));
+        if (uri.rfind("file://", 0) != 0 || url.scheme() != "file" ||
+            (!url.host().isEmpty() && url.host().compare("localhost", Qt::CaseInsensitive) != 0))
+          throw std::invalid_argument("Recorded camera URI is not a local file");
+        // Native launch events store file:// followed by the raw path. Prefer
+        // that exact file, and decode only a genuinely encoded URI fallback.
+        const std::string raw = uri.substr(7);
+        if (url.host().isEmpty() && std::filesystem::is_regular_file(raw)) {
+          files.push_back(raw);
+          continue;
+        }
+        // An unescaped fragment/query delimiter can truncate GLib's decoded
+        // path to an unrelated existing file. Only an exact raw file may use
+        // that spelling; percent-encoded delimiters still decode normally.
+        const bool literal_delimiter = raw.find_first_of("#?") != std::string::npos;
+        if (literal_delimiter && !url.host().isEmpty())
+          throw std::invalid_argument("Recorded camera URI has an unescaped fragment or query delimiter");
+        GError* error = nullptr;
+        gchar* decoded = g_filename_from_uri(uri.c_str(), nullptr, &error);
+        if (error)
+          g_error_free(error);
+        if (decoded && !literal_delimiter && (!url.host().isEmpty() || std::filesystem::is_regular_file(decoded))) {
+          // Keep a decoded localhost target even when it is missing. A raw
+          // localhost/... fallback would name an unrelated game-relative file.
+          files.emplace_back(decoded);
+        } else if (url.host().isEmpty()) {
+          files.push_back(raw);
+        } else {
+          throw std::invalid_argument("Recorded localhost camera URI could not be decoded");
+        }
+        g_free(decoded);
+      }
+      return files;
+    }
+  }
+  const YAML::Node saved = game["videos"][camera == 0 ? "left" : "right"];
+  if (!saved.IsSequence() || saved.size() == 0)
+    throw std::invalid_argument("The recording has no launch camera playlist");
+  std::vector<std::string> files;
+  for (const auto& entry : saved)
+    files.push_back(entry.as<std::string>());
+  return files;
+}
+
+std::vector<std::string> ExperimentDirectHockeyMonCameraFiles(
+    const YAML::Node& resolved,
+    const YAML::Node& game,
+    unsigned camera,
+    const std::string& directory) {
+  if (camera >= 2)
+    throw std::invalid_argument("Camera index must be left or right");
+  const auto archived = resolved["source_video_paths"];
+  if (archived && archived.IsSequence() && archived.size() != 0) {
+    std::vector<std::string> actual;
+    for (const auto& entry : archived) {
+      const std::string path = entry.as<std::string>();
+      if (path.empty())
+        throw std::invalid_argument("Recorded launch camera path is empty");
+      actual.push_back(path);
+    }
+    if (actual.size() == 2)
+      return {actual[camera]};
+    if (actual.size() < 2)
+      throw std::invalid_argument("Direct recording does not have two launch cameras");
+    const auto saved_left = game["videos"]["left"].as<std::vector<std::string>>();
+    const auto saved_right = game["videos"]["right"].as<std::vector<std::string>>();
+    auto normalized = [&](const std::string& value) {
+      std::filesystem::path path(value);
+      if (path.is_relative())
+        path = std::filesystem::path(directory) / path;
+      return path.lexically_normal().string();
+    };
+    std::vector<std::string> saved = saved_left;
+    saved.insert(saved.end(), saved_right.begin(), saved_right.end());
+    if (saved.size() == actual.size()) {
+      const bool matches = std::equal(
+          saved.begin(), saved.end(), actual.begin(), [&](const std::string& left, const std::string& right) {
+            return normalized(left) == normalized(right);
+          });
+      if (matches)
+        return camera == 0 ? saved_left : saved_right;
+    }
+    throw std::invalid_argument(
+        "Direct recording's launch chapters cannot be partitioned between cameras; select its uncropped stitched archive");
+  }
+  const auto saved = game["videos"][camera == 0 ? "left" : "right"];
+  if (!saved || !saved.IsSequence() || saved.size() == 0)
+    throw std::invalid_argument("The recording has no launch camera playlist");
+  return saved.as<std::vector<std::string>>();
+}
+
+bool ExperimentStitchingGenerationRequired(
+    bool native_launch,
+    bool sqlite_recording,
+    bool archived,
+    const std::string& output_generation) {
+  return (native_launch && archived) || (sqlite_recording && !archived) || !output_generation.empty();
+}
+
+std::string ExperimentCameraUri(const std::string& path) {
+  return QUrl::fromLocalFile(QString::fromStdString(path))
+      .toString(QUrl::FullyEncoded)
+      .replace(';', "%3B")
+      .toUtf8()
+      .toStdString();
+}
+
+absl::Status ValidateExperimentStitchingGeneration(
+    const std::string& recorded_generation,
+    const std::string& artifact_generation,
+    double rotation,
+    unsigned width,
+    unsigned height) {
+  if (recorded_generation.empty())
+    return absl::FailedPreconditionError(
+        "The recording has no stitched-output identity; select its uncropped stitched archive");
+  auto generation = hm::stitching::stitched_output_generation_id(artifact_generation, rotation, width, height);
+  auto generation_without_dimensions = hm::stitching::stitched_output_generation_id(artifact_generation, rotation);
+  if (!generation.ok())
+    return generation.status();
+  if (!generation_without_dimensions.ok())
+    return generation_without_dimensions.status();
+  if (recorded_generation != *generation && recorded_generation != *generation_without_dimensions)
+    return absl::FailedPreconditionError(
+        "The selected stitching maps or rotation differ from this recording; select its uncropped stitched archive");
+  return absl::OkStatus();
+}
+
+double ExperimentCameraOffsetNs(
+    const YAML::Node& config,
+    unsigned camera,
+    double fps,
+    bool archived,
+    bool direct_hockeymon) {
+  if (camera >= 2)
+    throw std::invalid_argument("Camera index must be left or right");
+  const char* side = camera == 0 ? "left" : "right";
+  const auto saved_offset = [&](const YAML::Node& root) -> YAML::Node {
+    if (!root || !root.IsMap())
+      return {};
+    const auto stitching = root["stitching"];
+    if (!stitching || !stitching.IsMap())
+      return {};
+    const auto offsets = stitching["frame_offsets"];
+    if (!offsets || !offsets.IsMap())
+      return {};
+    return offsets[side];
+  };
+  const YAML::Node game = config["game"];
+  const YAML::Node nested_offset = game && game.IsMap() ? saved_offset(game) : YAML::Node();
+  const YAML::Node top_level_offset = saved_offset(config);
+  // Direct HockeyMON normalization preserves an existing top-level value when
+  // it migrates nested stitching settings. Native fallback retains its mapping.
+  const YAML::Node& offset = direct_hockeymon
+      ? (top_level_offset && !top_level_offset.IsNull() ? top_level_offset : nested_offset)
+      : (nested_offset && !nested_offset.IsNull() ? nested_offset : top_level_offset);
+  const YAML::Node archived_offset = [&]() -> YAML::Node {
+    const auto pipeline = config["pipeline"];
+    if (!pipeline || !pipeline.IsMap())
+      return {};
+    const auto stitcher = pipeline["hmstitcher"];
+    if (!stitcher || !stitcher.IsMap())
+      return {};
+    return stitcher[camera == 0 ? "left-frame-offset-ns" : "right-frame-offset-ns"];
+  }();
+  double ns = 0;
+  if (!std::isfinite(fps) || fps <= 0)
+    throw std::invalid_argument("Camera frame rate or synchronization offset is invalid");
+  if (archived && archived_offset && archived_offset.IsScalar()) {
+    ns = static_cast<double>(archived_offset.as<uint64_t>());
+  } else {
+    if (!offset || !offset.IsScalar())
+      throw std::invalid_argument("The game needs its recorded synchronization offsets");
+    // Match Configurator::apply_frame_offsets_and_sizes: offsets in YAML are
+    // decimal frames, not seconds, and conversion truncates to ns.
+    ns = offset.as<double>() / fps * GST_SECOND;
+  }
+  if (!std::isfinite(ns) || ns < 0 || ns > G_MAXINT64)
+    throw std::invalid_argument("Camera frame rate or synchronization offset is invalid");
+  return ns;
+}
+
 absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     const std::string& directory,
     unsigned width,
-    unsigned height) {
+    unsigned height,
+    const hm::playtracker_replay::PrepareOptions& recording,
+    bool staged_media,
+    const std::string& output_generation,
+    std::optional<double> post_stitch_rotation) {
   namespace fs = std::filesystem;
   try {
     hm::playtracker_replay::StitchingMedia media;
     media.directory = fs::absolute(directory).string();
+    const QString manifest = QString::fromStdString(recording.manifest_path);
+    const bool sqlite_recording = manifest.endsWith(".db") || manifest.endsWith(".sqlite");
     QFile file(QString::fromStdString((fs::path(media.directory) / "_hockeymon/config.yaml").string()));
     if (!file.open(QIODevice::ReadOnly) || file.size() > 16 * 1024 * 1024)
       return absl::InvalidArgumentError("Select the game directory containing the recorded camera configuration");
     media.config_contents = file.readAll().toStdString();
-    const YAML::Node config = YAML::Load(media.config_contents);
-    const auto game = config["game"];
+    YAML::Node config = YAML::Load(media.config_contents);
+    const YAML::Node staged_config = YAML::Clone(config);
+    std::optional<YAML::Node> archived;
+    bool native_launch = false;
+    if (const auto contents = CameraExperimentRecordingRunConfiguration(recording)) {
+      archived.emplace(ExperimentLaunchConfiguration(*contents, &native_launch));
+      config = *archived;
+      media.config_contents = *contents;
+    }
+    // Web workers rebase admitted source-run media into the job root. Keep
+    // archived timing/render settings, but open only those staged playlists.
+    const auto game = staged_media && archived ? staged_config["game"] : config["game"];
     for (unsigned i = 0; i < 2; ++i) {
       const char* side = i == 0 ? "left" : "right";
-      const auto files = game["videos"][side];
-      const auto offset = game["stitching"]["frame_offsets"][side];
-      if (!files.IsSequence() || files.size() == 0 || !offset.IsScalar())
+      std::vector<std::string> files;
+      if (!archived)
+        files = game["videos"][side].as<std::vector<std::string>>();
+      else if (native_launch || staged_media)
+        files = ExperimentLaunchCameraFiles(config, game, i, staged_media);
+      else
+        files = ExperimentDirectHockeyMonCameraFiles(config, game, i, media.directory);
+      if (files.empty())
         return absl::InvalidArgumentError(
             "The game needs its recorded left/right playlists and synchronization offsets");
       auto& camera = media.cameras[i];
       for (const auto& entry : files) {
-        fs::path path(entry.as<std::string>());
+        fs::path path(entry);
         if (path.is_relative())
           path = fs::path(media.directory) / path;
-        if (!fs::is_regular_file(path))
+        if (!std::filesystem::is_regular_file(path))
           return absl::NotFoundError("Original camera chapter is missing: " + path.string());
         camera.files.push_back(path.string());
       }
@@ -238,18 +503,14 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
       const auto video = streams.first().toObject();
       const auto rate = video["avg_frame_rate"].toString().split('/');
       const double fps = rate.size() == 2 ? rate[0].toDouble() / rate[1].toDouble() : 0;
-      const double frames = offset.as<double>();
-      const double ns = frames / fps * GST_SECOND;
-      if (!std::isfinite(fps) || fps <= 0 || !std::isfinite(ns) || ns < 0 || ns > G_MAXINT64)
-        return absl::InvalidArgumentError("Camera frame rate or synchronization offset is invalid");
+      const double ns =
+          ExperimentCameraOffsetNs(config, i, fps, static_cast<bool>(archived), archived && !native_launch);
       const int camera_width = video["width"].toInt();
       const int camera_height = video["height"].toInt();
       if (camera_width <= 0 || camera_height <= 0)
         return absl::InvalidArgumentError("Camera video dimensions are invalid");
       camera.width = camera_width;
       camera.height = camera_height;
-      // Match Configurator::apply_frame_offsets_and_sizes: offsets in YAML
-      // are decimal frames, not seconds, and conversion truncates to ns.
       camera.offset_ns = static_cast<std::uint64_t>(ns);
     }
     bool automatic_high_bit_depth = true;
@@ -265,10 +526,21 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
     const auto user = hm::user_config::load_or_create();
     if (!user.ok())
       return user.status();
-    const auto settings =
-        ResolveExperimentStitchingSettings(config, automatic_high_bit_depth, &media, baseline->values, *user);
+    const auto settings = ResolveExperimentStitchingSettings(
+        config,
+        automatic_high_bit_depth,
+        &media,
+        archived ? YAML::Node() : baseline->values,
+        archived ? YAML::Node() : *user,
+        native_launch,
+        archived && !native_launch ? post_stitch_rotation : std::optional<double>{});
     if (!settings.ok())
       return settings;
+    if (archived) {
+      const auto cap = config["pipeline"]["hmstitcher"]["properties"]["max-output-width"];
+      if (cap && !cap.IsNull())
+        media.max_output_width = cap.as<size_t>();
+    }
     {
       // Replay the published maps at their original cap, even when current
       // next-run settings ask for a different one. The subsequent locked load
@@ -281,7 +553,7 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
       auto provenance = hm::stitching::HuginProject::ReadCanvasProvenanceLocked(media.directory);
       if (!provenance.ok())
         return provenance.status();
-      if (provenance->has_value())
+      if (provenance->has_value() && !media.max_output_width)
         media.max_output_width = (**provenance).max_output_width;
     }
     auto artifacts = hm::stitching::lock_validated_stitching_artifacts(media.directory, media.max_output_width);
@@ -295,6 +567,20 @@ absl::StatusOr<hm::playtracker_replay::StitchingMedia> PrepareExperimentSources(
           "These stitching maps produce " + std::to_string(artifacts->canvas_size.width) + "x" +
           std::to_string(artifacts->canvas_size.height) + "; the recording uses " + std::to_string(width) + "x" +
           std::to_string(height) + ". Select the maps used for this recording.");
+    if (ExperimentStitchingGenerationRequired(
+            native_launch, sqlite_recording, static_cast<bool>(archived), output_generation)) {
+      if (output_generation.empty())
+        return absl::FailedPreconditionError(
+            "The selected recording segment has no stitched-output identity; select its uncropped stitched archive");
+      auto rotation = hm::stitching::stitched_output_generation_rotation(output_generation, artifacts->generation_id);
+      if (!rotation.ok())
+        return rotation.status();
+      media.rotation = *rotation;
+      auto generation = ValidateExperimentStitchingGeneration(
+          output_generation, artifacts->generation_id, media.rotation, width, height);
+      if (!generation.ok())
+        return generation;
+    }
     gchar* digest = g_compute_checksum_for_string(
         G_CHECKSUM_SHA256, artifacts->artifact_revision.data(), artifacts->artifact_revision.size());
     media.artifact_revision = digest;
@@ -355,7 +641,7 @@ bool CameraExperimentSource::Build(
     config.num_extra_surfaces = 1;
     QStringList uris;
     for (const auto& path : media.cameras[i].files)
-      uris.push_back(QUrl::fromLocalFile(QString::fromStdString(path)).toString(QUrl::FullyEncoded));
+      uris.push_back(QString::fromStdString(ExperimentCameraUri(path)));
     if (uris.empty())
       return fail(error, "The original camera playlist is empty");
     config.uri = g_strdup(uris.front().toUtf8().constData());

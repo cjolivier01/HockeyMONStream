@@ -1,0 +1,51 @@
+#pragma once
+
+#include <filesystem>
+#include <regex>
+#include <stdexcept>
+#include <string>
+
+namespace hm::output_label {
+
+// Keep the label alphabet disjoint from the dash introducing a generation.
+// The same normalization is used by HockeyMON and the browser service.
+inline std::string Normalize(const std::string& value) {
+  std::string result;
+  bool separator = false;
+  for (const unsigned char c : value) {
+    if (c == ' ' || c == '-' || c == '_') {
+      separator = !result.empty();
+      continue;
+    }
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
+      throw std::invalid_argument("Output label accepts only ASCII letters, numbers, spaces, hyphens and underscores");
+    if (separator)
+      result += '_';
+    separator = false;
+    result += static_cast<char>(c);
+  }
+  if (result.size() > 64)
+    throw std::invalid_argument("Output label must fit 64 filename characters");
+  if (result.empty() && value.find_first_not_of(' ') != std::string::npos)
+    throw std::invalid_argument("Output label must contain a letter or number");
+  return result;
+}
+
+inline std::string Suffix(const std::string& value) {
+  const auto label = Normalize(value);
+  return label.empty() ? std::string() : "--" + label;
+}
+
+inline std::filesystem::path WorkingPath(const std::filesystem::path& path, const std::string& value) {
+  const auto suffix = Suffix(value);
+  if (suffix.empty())
+    return path;
+  const auto stem =
+      std::regex_replace(path.stem().string(), std::regex(R"(--[A-Za-z0-9_]+(?=-with-audio|-[0-9]+$|$))"), "");
+  std::smatch version;
+  const bool numbered = std::regex_search(stem, version, std::regex(R"(-[0-9]+$)"));
+  const auto index = numbered ? static_cast<size_t>(version.position()) : stem.size();
+  return path.parent_path() / (stem.substr(0, index) + suffix + stem.substr(index) + path.extension().string());
+}
+
+} // namespace hm::output_label

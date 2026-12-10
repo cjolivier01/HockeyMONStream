@@ -34,6 +34,11 @@ struct DsPlayTrackerRuntimeTuning {
   std::optional<float> max_accel_x;
   std::optional<float> max_accel_y;
   std::optional<int> zoom_in_aggressiveness;
+  // How much larger than the box it follows a box aims to be. The tracker
+  // takes width and height together, so an update that sets one keeps the
+  // applied value of the other.
+  std::optional<float> scale_dest_width;
+  std::optional<float> scale_dest_height;
   std::optional<int> ignore_largest_bbox_count;
   std::optional<bool> ignore_oversized_bboxes;
   std::optional<bool> ignore_referees, ignore_goalies;

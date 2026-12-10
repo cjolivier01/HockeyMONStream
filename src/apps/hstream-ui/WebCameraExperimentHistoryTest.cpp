@@ -117,6 +117,20 @@ int main() {
     }
     if (total * 2 <= kMaximumResultBytes || published != 2 || revision != 1 || frame_count != 18000 || points != 990000)
       throw std::runtime_error("Dense admitted trajectories were bounded, lost or duplicated");
+    paged = catalog.parent_path() / "recorded-only";
+    std::filesystem::create_directory(paged);
+    std::vector<hm::playtracker_replay::Frame> recorded_only_frames(1);
+    views.assign(1, {"Recorded", &recorded_only_frames});
+    published = 0;
+    revision = 0;
+    PublishCameraExperimentCatalog(paged, "run", {}, views, published, revision);
+    const auto recorded_catalog = ReadObject(paged / "camera-experiment-catalog.json");
+    const auto recorded_history =
+        ReadObject(paged / recorded_catalog.value("history").toObject().value("path").toString().toStdString());
+    if (published != 1 || revision != 1 || recorded_catalog.value("view_count").toInt() != 1 ||
+        recorded_history.value("start").toInt() != 0 || recorded_history.value("end").toInt() != 1 ||
+        !std::filesystem::is_regular_file(paged / "camera-view-0.json"))
+      throw std::runtime_error("Recorded-only catalog publication rejected its single view");
     paged = catalog.parent_path() / "history";
     std::filesystem::create_directory(paged);
     std::vector<hm::playtracker_replay::Frame> small(1);

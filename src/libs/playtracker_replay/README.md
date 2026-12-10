@@ -32,6 +32,14 @@ restored from the same immutable pre-frame checkpoint; recorded configuration
 events after the fork cannot overwrite its overrides. Repeated trial calls can
 run concurrently. A cancelled or failed call cannot mutate the session.
 
+With `PrepareOptions::recompute=false`, SQLite preparation returns only the
+recorded trajectory. It starts at the selected sample instead of a checkpoint,
+does not deserialize native state or step/verify the current policy, and retains
+player-only overlays plus the archived rink mask. Its baseline is empty and
+`RunTrial`/`SaveTrial` reject use. This path is independent of current native
+checkpoint and trajectory compatibility; ordinary seeks and replay trials keep
+the default verified path.
+
 An optional `RinkCameraSetup` adds experimental framing after each native step.
 Its map must match the selected database geometry's archived stitched-output
 identity and dimensions. Legacy recordings without this identity cannot enable

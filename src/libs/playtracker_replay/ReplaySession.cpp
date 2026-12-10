@@ -15,7 +15,10 @@
 
 #include "hockeymon/csrc/play_tracker/PlayTrackerSnapshot.h"
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerCtx.h"
+#include "hstream/src/libs/program/ProgramTrackerEdgeAngles.h"
 #include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 #include "yaml-cpp/yaml.h"
 
 namespace hm::playtracker_replay {
@@ -24,7 +27,7 @@ namespace fs = std::filesystem;
 using Tracker = DsPlayTrackerCtx::PlayTracker;
 using Snapshot = hm::play_tracker::PlayTrackerSnapshot;
 constexpr size_t kMaxLine = 32 * 1024 * 1024;
-constexpr size_t kMaxArtifact = 16 * 1024 * 1024;
+constexpr size_t kMaxArtifact = kMaxRecordingArtifactBytes;
 constexpr size_t kMaxRows = 10000000;
 constexpr size_t kMaxRangeSamples = 18000;
 constexpr size_t kMaxRangeTracks = 1000000;
@@ -248,7 +251,7 @@ class OverlayBuilder {
     require(bool(batch_), "Could not allocate replay drawing metadata");
   }
   std::shared_ptr<const hm::preview_overlay::OverlaySnapshot> Build(
-      const Tracker& tracker,
+      const Tracker* tracker,
       const Sample& sample,
       const hm::play_tracker::PlayTrackerResults& output) {
     auto* frame = nvds_acquire_frame_meta_from_pool(batch_.get());
@@ -279,16 +282,18 @@ class OverlayBuilder {
       nvds_add_obj_meta_to_frame(frame, object, nullptr);
     }
     require(colors_.Apply(frame), "Could not color recorded players");
-    // Only dimensions are used by shared drawing; this is not a video surface.
-    NvBufSurfaceParams dimensions{};
-    dimensions.width = sample.width;
-    dimensions.height = sample.height;
-    GstDsPlayTrackerFrame drawing;
-    drawing.frame_meta = frame;
-    drawing.input_surf_params = &dimensions;
-    drawing.play_tracker_results = output;
-    const auto status = DsPlayTrackerDrawCpuToDisplayMeta(tracker, sample.arena, drawing);
-    require(status.ok(), status.ToString());
+    if (tracker) {
+      // Only dimensions are used by shared drawing; this is not a video surface.
+      NvBufSurfaceParams dimensions{};
+      dimensions.width = sample.width;
+      dimensions.height = sample.height;
+      GstDsPlayTrackerFrame drawing;
+      drawing.frame_meta = frame;
+      drawing.input_surf_params = &dimensions;
+      drawing.play_tracker_results = output;
+      const auto status = DsPlayTrackerDrawCpuToDisplayMeta(*tracker, sample.arena, drawing);
+      require(status.ok(), status.ToString());
+    }
     require(hm::preview_overlay::add_overlay_snapshot_meta(frame), "Could not capture replay drawing");
     auto result =
         std::make_shared<hm::preview_overlay::OverlaySnapshot>(*hm::preview_overlay::find_overlay_snapshot_meta(frame));
@@ -378,7 +383,7 @@ Frame step(
       crop = sample.original.follower;
     if (crop && !output.tracking_boxes.empty())
       output.tracking_boxes.back() = *crop;
-    result.overlays = drawing->Build(*tracker, sample, output);
+    result.overlays = drawing->Build(tracker, sample, output);
   }
   return result;
 }
@@ -423,6 +428,8 @@ YAML::Node tuning_node(const DsPlayTrackerRuntimeTuning& tuning) {
   TUNING_FIELD(max_accel_x, "max-accel-x");
   TUNING_FIELD(max_accel_y, "max-accel-y");
   TUNING_FIELD(zoom_in_aggressiveness, "zoom-in-aggressiveness");
+  TUNING_FIELD(scale_dest_width, "scale-dest-width");
+  TUNING_FIELD(scale_dest_height, "scale-dest-height");
   TUNING_FIELD(ignore_largest_bbox_count, "ignore-largest-bbox-count");
   TUNING_FIELD(ignore_oversized_bboxes, "ignore-oversized-bboxes");
   TUNING_FIELD(oversized_bbox_percent, "oversized-bbox-percent");
@@ -498,6 +505,91 @@ std::vector<Event> events(const std::string& path, const std::atomic<bool>* canc
   }
   return result;
 }
+
+std::pair<float, float> angle_values(const YAML::Node& value) {
+  require(value && !value.IsNull(), "Archived fixed-edge camera rotation is missing");
+  auto degrees = [](const YAML::Node& angle) {
+    require(angle.IsScalar(), "Archived fixed-edge camera rotation must be numeric or [left, right]");
+    const float result = angle.as<float>();
+    require(std::isfinite(result), "Archived fixed-edge camera rotation must be finite");
+    return result;
+  };
+  if (value.IsScalar()) {
+    const float angle = degrees(value);
+    return {angle, angle};
+  }
+  require(
+      value.IsSequence() && value.size() == 2, "Archived fixed-edge camera rotation must be numeric or [left, right]");
+  return {degrees(value[0]), degrees(value[1])};
+}
+
+struct ArchivedEdgeAngles {
+  std::pair<float, float> values;
+  bool suppress_rotation{false};
+};
+
+ArchivedEdgeAngles archived_edge_angles(
+    hm::recording::Database& db,
+    const std::string& run,
+    const std::string& effective_config) {
+  std::string contents = effective_config;
+  hm::recording::Statement config(
+      db.get(),
+      "SELECT artifact_contents,octet_length(artifact_contents) FROM config_events "
+      "WHERE run_id=? AND kind='run-configuration' ORDER BY event_id LIMIT 1");
+  config.Bind(1, run);
+  if (config.Next()) {
+    require(!config.IsNull(0) && !config.IsNull(1), "Recorded-only replay requires an archived launch configuration");
+    require(config.Int(1) <= int64_t(kMaxArtifact), "Archived launch configuration exceeds 16 MiB");
+    contents = config.Text(0);
+  }
+  require(!contents.empty(), "Recorded-only replay requires archived fixed-edge camera rotation");
+  const YAML::Node document = YAML::Load(contents);
+  const std::string schema = document["schema"].as<std::string>("");
+  const YAML::Node resolved = document["resolved"];
+  if (!schema.empty()) {
+    require(
+        schema == "hstream-run-configuration-v1" && resolved && resolved.IsMap(),
+        "The selected recording has an unsupported launch configuration");
+    const YAML::Node layers = document["input-layers"];
+    const YAML::Node defaults = layers ? layers["defaults"] : YAML::Node();
+    require(!defaults || !defaults.IsMap(), "AMD launch recordings are not supported by Camera Experiments replay");
+    hm::config::ProgramConfiguration launch;
+    launch.values = resolved;
+    YAML::Node baseline = YAML::Clone(resolved);
+    if (layers && layers.IsMap()) {
+      if (layers["baseline"] && layers["baseline"].IsMap())
+        baseline = layers["baseline"];
+    }
+    // The envelope already contains the final typed/private native values. No
+    // input-layer ranks are needed to read that materialized configuration.
+    // Null canonical angles inherit from the archived baseline, not from a
+    // second interpretation of the resolved null.
+    auto angles = hm::program::ResolveProgramTrackerEdgeAngles(launch, baseline);
+    require(angles.ok(), "Invalid archived fixed-edge camera rotation: " + angles.status().ToString());
+    return {*angles, false};
+  }
+  require(
+      document.IsMap() && document["game"] && document["game"].IsMap(),
+      "The selected recording has an unsupported launch configuration");
+  const YAML::Node stitching_config = document["stitching"];
+  const YAML::Node mapping = stitching_config ? stitching_config["mapping_backend"] : YAML::Node();
+  require(!mapping || mapping.IsNull() || mapping.IsScalar(), "Direct mapping backend must be a string or null");
+  auto backend = stitching::MappingBackend::kNona;
+  if (mapping && !mapping.IsNull()) {
+    const auto parsed = stitching::ParseMappingBackend(mapping.as<std::string>());
+    require(parsed.ok(), parsed.status().ToString());
+    backend = *parsed;
+  }
+  if (backend == stitching::MappingBackend::kNona) {
+    const auto framing = stitching::read_stitch_projection_framing(document);
+    require(framing.ok(), framing.status().ToString());
+    if (framing->has_leveling_rotation())
+      return {{0.0F, 0.0F}, true};
+  }
+  const YAML::Node value = document["rink"]["camera"]["fixed_edge_rotation_angle"];
+  return {angle_values(value), false};
+}
 } // namespace
 
 absl::Status ValidatePanoramaGeometry(uint32_t width, uint32_t height, uint32_t canvas_width, uint32_t canvas_height) {
@@ -550,13 +642,14 @@ struct ReplaySession::Impl {
   std::string rink_mask_png;
   std::string rink_mask_unavailable_reason{"This recording has no archived rink mask."};
   std::string output_generation;
+  std::optional<double> post_stitch_rotation;
   uint32_t width{0}, height{0};
   uint64_t end_pts_ns{0};
 };
 ReplaySession::ReplaySession(std::shared_ptr<const Impl> impl) : impl_(std::move(impl)) {}
 
 std::string ReplaySession::starting_checkpoint() const {
-  return hm::play_tracker::serialize_snapshot(impl_->start.snapshot);
+  return impl_->options.recompute ? hm::play_tracker::serialize_snapshot(impl_->start.snapshot) : std::string();
 }
 
 absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
@@ -584,10 +677,16 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         const_cast<std::atomic<bool>*>(cancelled));
     Statement runs(
         db.get(),
-        "SELECT run_id,game_id,source_config,effective_config FROM runs WHERE completed=1 AND (?='' OR run_id=?) ORDER BY run_id");
+        "SELECT run_id,game_id,source_config,effective_config,octet_length(effective_config) FROM runs WHERE "
+        "completed=1 AND (?='' OR run_id=?) ORDER BY run_id");
     runs.Bind(1, options.run_id);
     runs.Bind(2, options.run_id);
     require(runs.Next(), "No completed recording matches the selected GUID");
+    // archived_edge_angles parses this as the fallback launch document, so it
+    // takes the same ceiling as the config event that usually supplies one.
+    require(
+        runs.IsNull(4) || runs.Int(4) <= int64_t(kMaxArtifact),
+        "Recorded run configuration exceeds 16 MiB");
     const std::string run = runs.Text(0), game = runs.Text(1), source = runs.Text(2), effective = runs.Text(3);
     require(!runs.Next(), "This database contains multiple recordings; select a recording GUID");
     auto impl = std::make_shared<Impl>();
@@ -601,7 +700,9 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
     identity["source_config"] = source;
     identity["effective_config"] = effective;
     impl->manifest_contents = YAML::Dump(identity);
-    impl->provenance = "SQLite recording " + run + "; restored indexed native checkpoint and exact ordered inputs";
+    impl->provenance = "SQLite recording " + run +
+        (options.recompute ? "; restored indexed native checkpoint and exact ordered inputs"
+                           : "; recorded camera trajectory without native policy replay");
     Statement first(db.get(), "SELECT pts_ns FROM frames WHERE run_id=? ORDER BY sample_id LIMIT 1");
     first.Bind(1, run);
     require(first.Next() && !first.IsNull(0) && first.Int(0) >= 0, "Recording has no initial timestamp");
@@ -631,18 +732,30 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
       const auto suffix = revision.find("\n:");
       if (suffix != std::string::npos)
         impl->output_generation = revision.substr(0, suffix + 1);
+      const auto json = revision.find_first_not_of(" \t\r\n");
+      if (impl->output_generation.empty() && json != std::string::npos && revision[json] == '{') {
+        const YAML::Node document = YAML::Load(revision);
+        const YAML::Node rotation = document["stitching"]["post_stitch_rotate_degrees"];
+        if (rotation && !rotation.IsNull()) {
+          impl->post_stitch_rotation = rotation.as<double>();
+          require(std::isfinite(*impl->post_stitch_rotation), "Archived stitching rotation is invalid");
+        }
+      }
     }
-    Statement checkpoint(
-        db.get(),
-        "SELECT c.sample_id FROM checkpoints c JOIN frames f USING(run_id,sample_id) WHERE c.run_id=? AND c.sample_id<=? AND f.source_id=? AND f.seek_epoch=? AND f.reset_epoch=? AND f.geometry_id=? ORDER BY c.sample_id DESC LIMIT 1");
-    checkpoint.Bind(1, run);
-    checkpoint.Bind(2, start);
-    checkpoint.Bind(3, source_id);
-    checkpoint.Bind(4, seek);
-    checkpoint.Bind(5, reset);
-    checkpoint.Bind(6, geometry);
-    require(checkpoint.Next(), "A native checkpoint is required before the selected sample in this segment");
-    const uint64_t warmup = checkpoint.Int(0);
+    uint64_t warmup = start;
+    if (options.recompute) {
+      Statement checkpoint(
+          db.get(),
+          "SELECT c.sample_id FROM checkpoints c JOIN frames f USING(run_id,sample_id) WHERE c.run_id=? AND c.sample_id<=? AND f.source_id=? AND f.seek_epoch=? AND f.reset_epoch=? AND f.geometry_id=? ORDER BY c.sample_id DESC LIMIT 1");
+      checkpoint.Bind(1, run);
+      checkpoint.Bind(2, start);
+      checkpoint.Bind(3, source_id);
+      checkpoint.Bind(4, seek);
+      checkpoint.Bind(5, reset);
+      checkpoint.Bind(6, geometry);
+      require(checkpoint.Next(), "A native checkpoint is required before the selected sample in this segment");
+      warmup = checkpoint.Int(0);
+    }
     if (options.prepare_overlays) {
       Statement mask(
           db.get(),
@@ -698,31 +811,77 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
     std::unique_ptr<OverlayBuilder> original_drawing, baseline_drawing;
     if (options.prepare_overlays) {
       original_drawing = std::make_unique<OverlayBuilder>();
-      baseline_drawing = std::make_unique<OverlayBuilder>();
+      if (options.recompute)
+        baseline_drawing = std::make_unique<OverlayBuilder>();
     }
-    Statement previous(
-        db.get(),
-        "SELECT sample_id,pts_ns FROM frames WHERE run_id=? AND sample_id<? AND source_id=? AND seek_epoch=? AND reset_epoch=? AND geometry_id=? ORDER BY sample_id DESC LIMIT 1");
-    previous.Bind(1, run);
-    previous.Bind(2, warmup);
-    previous.Bind(3, source_id);
-    previous.Bind(4, seek);
-    previous.Bind(5, reset);
-    previous.Bind(6, geometry);
-    if (previous.Next()) {
-      previous_reference.sample_id = previous.Int(0);
-      previous_reference.pts_ns = previous.Int(1);
-      camera(previous.Int(0), previous_reference);
-      if (previous_reference.native_follower)
-        previous_reference.follower = previous_reference.native_follower;
+    if (options.recompute) {
+      Statement previous(
+          db.get(),
+          "SELECT sample_id,pts_ns FROM frames WHERE run_id=? AND sample_id<? AND source_id=? AND seek_epoch=? AND reset_epoch=? AND geometry_id=? ORDER BY sample_id DESC LIMIT 1");
+      previous.Bind(1, run);
+      previous.Bind(2, warmup);
+      previous.Bind(3, source_id);
+      previous.Bind(4, seek);
+      previous.Bind(5, reset);
+      previous.Bind(6, geometry);
+      if (previous.Next()) {
+        previous_reference.sample_id = previous.Int(0);
+        previous_reference.pts_ns = previous.Int(1);
+        camera(previous.Int(0), previous_reference);
+        if (previous_reference.native_follower)
+          previous_reference.follower = previous_reference.native_follower;
+      }
     }
     Statement rows(
         db.get(),
         "SELECT f.sample_id,f.pts_ns,f.source_id,f.seek_epoch,f.reset_epoch,f.geometry_id,g.width,g.height,r.arena_left,r.arena_top,r.arena_right,r.arena_bottom,r.stepped,r.has_received_tracks,r.edge_rotation_left,r.edge_rotation_right,c.state,c.base_state,c.schema_version FROM frames f JOIN geometries g USING(run_id,geometry_id) LEFT JOIN replay_frames r USING(run_id,sample_id) LEFT JOIN checkpoints c USING(run_id,sample_id) WHERE f.run_id=? AND f.sample_id>=? ORDER BY f.sample_id");
     rows.Bind(1, run);
     rows.Bind(2, warmup);
+    Statement angle_events(
+        db.get(),
+        "SELECT sample_boundary,kind,key,value FROM config_events WHERE run_id=? AND "
+        "(kind='camera-policy' OR (kind='property' AND key IN "
+        "('fixed-edge-rotation-angle','fixed-edge-rotation-angle-left','fixed-edge-rotation-angle-right'))) "
+        // By boundary first. A recorder writes these in order, so event_id
+        // alone agrees for anything it produced, but a merged or hand-made
+        // file can carry an earlier boundary later and would then apply it
+        // after the samples it belongs to instead of to them.
+        "ORDER BY sample_boundary,event_id");
+    angle_events.Bind(1, run);
+    struct AngleEvent {
+      uint64_t boundary;
+      std::string kind, key, value;
+    };
+    std::optional<AngleEvent> pending_angle_event;
     std::optional<Tracker> reference, baseline;
     std::optional<Sample> previous_sample;
+    std::optional<ArchivedEdgeAngles> recorded_angles;
+    auto apply_recorded_angle_events = [&](uint64_t sample_id) {
+      for (;;) {
+        if (!pending_angle_event && angle_events.Next()) {
+          const auto boundary = angle_events.Int(0);
+          require(boundary >= 0, "Negative fixed-edge event boundary");
+          pending_angle_event =
+              AngleEvent{uint64_t(boundary), angle_events.Text(1), angle_events.Text(2), angle_events.Text(3)};
+        }
+        if (!pending_angle_event || pending_angle_event->boundary > sample_id)
+          return;
+        if (pending_angle_event->kind == "property") {
+          const float angle = finite_float(pending_angle_event->value);
+          if (pending_angle_event->key != "fixed-edge-rotation-angle-right")
+            recorded_angles->values.first = angle;
+          if (pending_angle_event->key != "fixed-edge-rotation-angle-left")
+            recorded_angles->values.second = angle;
+        } else {
+          const YAML::Node policy = YAML::Load(pending_angle_event->value);
+          const YAML::Node camera = policy["camera"];
+          const YAML::Node value = camera ? camera["fixed_edge_rotation_angle"] : YAML::Node();
+          if (value && !value.IsNull())
+            recorded_angles->values = angle_values(value);
+        }
+        pending_angle_event.reset();
+      }
+    };
     size_t retained_tracks = 0;
     bool reached_out = false;
     while (rows.Next()) {
@@ -741,17 +900,36 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
           "Selected range crosses a source, seek, reset or geometry boundary");
       if (previous_sample)
         require(sample.original.pts_ns > previous_sample->original.pts_ns, "Nonmonotonic recording timeline");
-      if (baseline && sample.original.pts_ns >= out) {
+      if (!impl->original.empty() && sample.original.pts_ns >= out) {
         impl->end_pts_ns = sample.original.pts_ns;
         reached_out = true;
         break;
       }
-      require(!rows.IsNull(8), "Missing exact native replay inputs");
+      const bool native_replay = !rows.IsNull(8);
+      require(native_replay || !options.recompute, "Missing exact native replay inputs");
       sample.width = rows.Int(6);
       sample.height = rows.Int(7);
       require(
           sample.width && sample.height && sample.width <= 32768 && sample.height <= 32768, "Invalid recording canvas");
-      sample.arena = hm::BBox(rows.Real(8), rows.Real(9), rows.Real(10), rows.Real(11));
+      if (native_replay) {
+        sample.arena = hm::BBox(rows.Real(8), rows.Real(9), rows.Real(10), rows.Real(11));
+        sample.stepped = rows.Int(12);
+        sample.has_received_tracks = rows.Int(13);
+        sample.original.edge_rotation_left = rows.Real(14);
+        sample.original.edge_rotation_right = rows.Real(15);
+      } else {
+        // Ordinary HockeyMON archives camera/track observations without native
+        // checkpoints. Recorded-only replay uses those rows directly.
+        sample.arena = hm::BBox(0, 0, sample.width, sample.height);
+        sample.stepped = false;
+        sample.has_received_tracks = false;
+        if (!recorded_angles)
+          recorded_angles = archived_edge_angles(db, run, effective);
+        apply_recorded_angle_events(sample.original.sample_id);
+        sample.original.edge_rotation_left = recorded_angles->suppress_rotation ? 0.0F : recorded_angles->values.first;
+        sample.original.edge_rotation_right =
+            recorded_angles->suppress_rotation ? 0.0F : recorded_angles->values.second;
+      }
       validate_box(sample.arena);
       require(
           sample.arena.left >= 0 && sample.arena.top >= 0 && sample.arena.right <= sample.width &&
@@ -759,27 +937,28 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
           "Historical arena lies outside canvas");
       if (previous_sample)
         require(same_box(sample.arena, previous_sample->arena), "Selected range crosses an arena boundary");
-      sample.stepped = rows.Int(12);
-      sample.has_received_tracks = rows.Int(13);
-      sample.original.edge_rotation_left = rows.Real(14);
-      sample.original.edge_rotation_right = rows.Real(15);
       require(
           std::isfinite(sample.original.edge_rotation_left) && std::isfinite(sample.original.edge_rotation_right),
           "Invalid camera rotation");
       camera(sample.original.sample_id, sample.original);
       Statement tracks(
           db.get(),
-          "SELECT tracking_id,left,top,right,bottom FROM replay_tracks WHERE run_id=? AND sample_id=? ORDER BY ordinal");
+          native_replay
+              ? "SELECT tracking_id,left,top,right,bottom FROM replay_tracks WHERE run_id=? AND sample_id=? ORDER BY ordinal"
+              : "SELECT tracking_id,left,top,width,height FROM tracks WHERE run_id=? AND sample_id=? ORDER BY ordinal");
       tracks.Bind(1, run);
       tracks.Bind(2, sample.original.sample_id);
       while (tracks.Next()) {
         require(sample.ids.size() < 4096, "Excessive tracks in recording frame");
         sample.ids.push_back(u64(tracks.Text(0)));
-        hm::BBox box(tracks.Real(1), tracks.Real(2), tracks.Real(3), tracks.Real(4));
+        hm::BBox box = native_replay
+            ? hm::BBox(tracks.Real(1), tracks.Real(2), tracks.Real(3), tracks.Real(4))
+            : hm::BBox(
+                  tracks.Real(1), tracks.Real(2), tracks.Real(1) + tracks.Real(3), tracks.Real(2) + tracks.Real(4));
         validate_box(box);
         sample.boxes.push_back(box);
       }
-      if (!rows.IsNull(16)) {
+      if (options.recompute && !rows.IsNull(16)) {
         require(rows.Int(18) == 1, "Unsupported native checkpoint schema");
         StartingState state;
         state.snapshot = hm::play_tracker::deserialize_snapshot(rows.Text(16));
@@ -796,35 +975,43 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         }
         restore_at_checkpoint(&reference, state);
       }
-      require(reference.has_value(), "Missing initialization checkpoint");
-      require(
-          reference->has_received_tracks == sample.has_received_tracks,
-          "Native wrapper state differs from recorded history");
-      if (!baseline && sample.original.sample_id >= start) {
-        impl->start = capture(*reference, previous_reference);
-        baseline = restore(impl->start);
-        previous_baseline = previous_reference;
-        impl->width = sample.width;
-        impl->height = sample.height;
-      }
-      previous_reference =
-          step(&*reference, sample, previous_reference, baseline ? original_drawing.get() : nullptr, nullptr, true);
-      sample.original.overlays = previous_reference.overlays;
-      sample.original.tracking = previous_reference.tracking;
-      parity(sample.original, previous_reference, 0.02);
-      if (baseline) {
-        retained_tracks += sample.ids.size();
+      if (options.recompute) {
+        require(reference.has_value(), "Missing initialization checkpoint");
         require(
-            impl->samples.size() < kMaxRangeSamples && retained_tracks <= kMaxRangeTracks,
-            "Selected range exceeds replay storage limit");
+            reference->has_received_tracks == sample.has_received_tracks,
+            "Native wrapper state differs from recorded history");
+        if (!baseline && sample.original.sample_id >= start) {
+          impl->start = capture(*reference, previous_reference);
+          baseline = restore(impl->start);
+          previous_baseline = previous_reference;
+        }
+        previous_reference =
+            step(&*reference, sample, previous_reference, baseline ? original_drawing.get() : nullptr, nullptr, true);
+        sample.original.overlays = previous_reference.overlays;
+        sample.original.tracking = previous_reference.tracking;
+        parity(sample.original, previous_reference, 0.02);
+      } else if (original_drawing) {
+        const hm::play_tracker::PlayTrackerResults output;
+        sample.original.overlays = original_drawing->Build(nullptr, sample, output);
+      }
+      if (baseline) {
         previous_baseline = step(&*baseline, sample, previous_baseline, baseline_drawing.get());
         previous_baseline.edge_rotation_left =
             impl->original.empty() ? sample.original.edge_rotation_left : impl->original.front().edge_rotation_left;
         previous_baseline.edge_rotation_right =
             impl->original.empty() ? sample.original.edge_rotation_right : impl->original.front().edge_rotation_right;
+      }
+      if (!options.recompute || baseline) {
+        impl->width = sample.width;
+        impl->height = sample.height;
+        retained_tracks += sample.ids.size();
+        require(
+            impl->samples.size() < kMaxRangeSamples && retained_tracks <= kMaxRangeTracks,
+            "Selected range exceeds replay storage limit");
         impl->samples.push_back(sample);
         impl->original.push_back(sample.original);
-        impl->baseline.push_back(previous_baseline);
+        if (baseline)
+          impl->baseline.push_back(previous_baseline);
       }
       previous_sample = std::move(sample);
     }
@@ -1181,6 +1368,7 @@ absl::StatusOr<TrialResult> ReplaySession::RunTrial(
     const RinkCameraSetup* rink_camera) const {
   try {
     check_cancel(cancelled);
+    require(impl_->options.recompute, "This session contains only the recorded camera trajectory");
     validate_tuning(tuning);
     Tracker tracker = restore(impl_->start);
     const auto status = DsPlayTrackerApplyCpuRuntimeTuning(&tracker, tuning);
@@ -1246,6 +1434,12 @@ const std::string& ReplaySession::rink_mask_png() const {
 const std::string& ReplaySession::rink_mask_unavailable_reason() const {
   return impl_->rink_mask_unavailable_reason;
 }
+const std::string& ReplaySession::output_generation() const {
+  return impl_->output_generation;
+}
+const std::optional<double>& ReplaySession::post_stitch_rotation() const {
+  return impl_->post_stitch_rotation;
+}
 const std::string& ReplaySession::manifest_path() const {
   return impl_->options.manifest_path;
 }
@@ -1257,6 +1451,7 @@ absl::Status ReplaySession::SaveTrial(
     const std::atomic<bool>* cancelled) const {
   try {
     check_cancel(cancelled);
+    require(impl_->options.recompute, "Recorded-only sessions cannot save native replay trials");
     require(
         trial.frames.size() == impl_->samples.size() && !trial.frames.empty(), "Trial does not belong to this range");
     const bool has_media = !media.path.empty();

@@ -1297,6 +1297,8 @@ model:
 
 # Output overlays are independent of local desktop preview preferences.
 output:
+  # Optional note on published artifacts; the final -N remains the run index.
+  label: ""
   rink-map:
     enable: false
     size: compact
@@ -1306,6 +1308,8 @@ output:
 # Independent Camera Experiments dialog preferences, shared by Qt and browser.
 camera_experiments:
   client_timeout_ms: 120000
+  recording_version: latest
+  trajectory_mode: current
   media_kind: original-cameras
   start_seconds: 0
   duration_seconds: 10

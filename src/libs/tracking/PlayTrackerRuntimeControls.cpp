@@ -83,7 +83,10 @@ absl::StatusOr<CameraControlValues> ReadPlaytrackerControlValues(
           std::tuple{
               "Breakaway_Catch_Up_Gain_x100", "rink.camera.breakaway_detection.group_velocity_speed_ratio", 100.0},
           std::tuple{
-              "Breakaway_Speed_Limit_Scale_x10", "rink.camera.breakaway_detection.scale_speed_constraints", 10.0}}) {
+              "Breakaway_Speed_Limit_Scale_x10", "rink.camera.breakaway_detection.scale_speed_constraints", 10.0},
+          // One control for both axes, as the browser's frame_scale already
+          // is. The height follows the width wherever this is written.
+          std::tuple{"Follower_Box_Scale_x100", "rink.camera.follower_box_scale_width", 100.0}}) {
       const double number = required(path).as<double>() * scale;
       if (!std::isfinite(number) || number < 0 || (scale != 1.0 && number > std::numeric_limits<int>::max()))
         throw std::invalid_argument(std::string("Invalid camera control ") + path);

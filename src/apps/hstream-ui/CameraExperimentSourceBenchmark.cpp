@@ -149,7 +149,8 @@ int main(int argc, char** argv) {
       return 2;
     head = caps;
   } else {
-    auto media = PrepareExperimentSources(argv[1], width, height);
+    const hm::playtracker_replay::PrepareOptions recording;
+    auto media = PrepareExperimentSources(argv[1], width, height, recording);
     if (!media.ok()) {
       std::cerr << media.status() << '\n';
       return 2;
