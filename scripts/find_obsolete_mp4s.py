@@ -18,7 +18,7 @@ from pathlib import Path
 
 VIDEO_RE = re.compile(
     r"^(?P<base>.*?(?:tracking|stitched|program_4k|program-4k|program_mobile|program-mobile|program_8k)_output(?:-with-audio)?)"
-    r"(?:--[A-Za-z0-9_]+)?(?:-(?P<version>\d+))?\.(?P<ext>mp4|mkv)$",
+    r"(?:--(?P<label>[A-Za-z0-9_]+))?(?:-(?P<version>\d+))?\.(?P<ext>mp4|mkv)$",
     re.IGNORECASE,
 )
 TELEMETRY_RE = re.compile(
@@ -301,7 +301,7 @@ def symlink_target(source: Path, link_dir: Path) -> Path:
 
 def symlink_plex_programs(
         root: Path, destination: Path, unpublished: list[str] | None = None, publish: bool = True) -> set[Path]:
-    """Publish immediate games and return targets to preserve from cleanup.
+    """Publish each immediate game's labels and return targets to spare from cleanup.
 
     Names each game it could not publish into unpublished, because a caller
     about to delete things cannot tell a game with nothing to publish from one
@@ -310,6 +310,7 @@ def symlink_plex_programs(
     the real sweep would spare instead of over-reporting.
     """
     published: set[Path] = set()
+    planned_links: set[Path] = set()
     if not destination.is_dir():
         print(f"Skipping Plex links: not an existing directory: {destination}", file=sys.stderr)
         return published
@@ -318,7 +319,7 @@ def symlink_plex_programs(
         # Do not traverse directory aliases or archived seasons' game directories.
         if game.is_symlink() or not game.is_dir() or game.resolve() == destination:
             continue
-        candidates = []
+        candidates = defaultdict(list)
         for path in game.iterdir():
             match = VIDEO_RE.fullmatch(path.name)
             if not match or match.group("ext").lower() != "mp4" or not path.is_file():
@@ -326,11 +327,13 @@ def symlink_plex_programs(
             rank = plex_rank(match.group("base"))
             if not rank[0]:
                 continue
-            candidates.append((int(match.group("version") or 0), rank, path))
+            candidates[match.group("label") or ""].append((int(match.group("version") or 0), rank, path))
         if not candidates:
             continue
-        source = max(candidates)[-1].absolute()
-        link = destination / f"{game.name}.mp4"
+        links = {
+            destination / f"{game.name}{'--' + label if label else ''}.mp4": max(versions)[-1].absolute()
+            for label, versions in sorted(candidates.items())
+        }
         old_links = []
         game_root = game.resolve()
         for entry in destination.iterdir():
@@ -344,27 +347,34 @@ def symlink_plex_programs(
                 belongs_to_game = target.is_relative_to(game_root)
             if belongs_to_game:
                 old_links.append(entry)
-        if os.path.lexists(link) and link not in old_links:
-            print(f"Skipping Plex link: destination belongs to another file or game: {link}", file=sys.stderr)
+        collisions = [link for link in links
+                      if link in planned_links or (os.path.lexists(link) and link not in old_links)]
+        if collisions:
+            for link in collisions:
+                print(f"Skipping Plex link: destination belongs to another file or game: {link}", file=sys.stderr)
             if unpublished is not None:
                 unpublished.append(game.name)
             continue
-        published.add(source)
+        published.update(links.values())
+        # A label on one game may spell another game's unlabeled link name.
+        # Reserve it during dry runs too, before processing that next game.
+        planned_links.update(links)
         if not publish:
             continue
-        # Media servers need to read the target, not just follow its link.
-        mode = stat.S_IMODE(source.stat().st_mode)
-        readable = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
-        if mode & readable != readable:
-            source.chmod(mode | readable)
-        # Publish first so a failed link creation leaves the old library intact.
+        # Publish every label before retiring old links for this game.
         with tempfile.TemporaryDirectory(prefix=".plex-link-", dir=destination) as staging:
-            temporary = Path(staging) / link.name
-            # A relative target is read from the link's final home, not the staging one.
-            temporary.symlink_to(symlink_target(source, destination))
-            temporary.replace(link)
+            for link, source in links.items():
+                # Media servers need to read the target, not just follow its link.
+                mode = stat.S_IMODE(source.stat().st_mode)
+                readable = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
+                if mode & readable != readable:
+                    source.chmod(mode | readable)
+                temporary = Path(staging) / link.name
+                # A relative target is read from the link's final home, not the staging one.
+                temporary.symlink_to(symlink_target(source, destination))
+                temporary.replace(link)
         for old in old_links:
-            if old != link:
+            if old not in links:
                 old.unlink()
     return published
 
@@ -631,8 +641,9 @@ def main() -> None:
     parser.add_argument(
         "--symlink-plex",
         action="store_true",
-        help=("Link each immediate child game's newest Program MP4 into Plex as GAME-ID.mp4; "
-              "prefer 4K within the newest generation and replace all links into that game. "
+        help=("Link each immediate child game's newest Program MP4 per label into Plex as GAME-ID--LABEL.mp4 "
+              "(GAME-ID.mp4 for unlabeled outputs); prefer 4K within each label's newest generation "
+              "and replace old links into that game. "
               "Make linked files world-readable. Stitched exports and deeper directories are excluded."),
     )
     parser.add_argument(
