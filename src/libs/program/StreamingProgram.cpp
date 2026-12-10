@@ -907,7 +907,6 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // launched without the desktop's channels, has no route and is always
   // shown.
   const bool desktop = r.preview && !r.preview->channels.empty();
-  preview::RouteOwner routes;
   GstClockTime next_preview_time = 0;
   bool preview_waiting = false;
   uint64_t preview_armed = 0;
@@ -917,6 +916,9 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // active after it, and the desktop is told once for each channel.
   absl::Status route_failure;
   std::set<std::string> failed_channels;
+  // The owner's callbacks borrow everything above, so it is declared after
+  // them and goes first.
+  preview::RouteOwner routes;
   for (const auto& [name, channel] : channels) {
     if (!desktop)
       break;
@@ -1093,7 +1095,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     // The previews' timelines start again, and so does the wait for the
     // selected one's picture.
     next_preview_time = 0;
-    preview_waiting = !routes.selected_channel().empty();
+    // A channel that has already failed is not waited on again: its bridge
+    // answers not ready for good, and each pair would ask it over a command
+    // of its own.
+    preview_waiting = !routes.selected_channel().empty() && !failed_channels.count(routes.selected_channel());
     // Rates measured before the jump do not hold after it.
     r.reset_rates();
     g_print(

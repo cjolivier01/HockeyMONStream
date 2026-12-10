@@ -451,9 +451,9 @@ static int Exercise() {
       for (const bool fenced : {false, true}) {
         preview_sink = Take(hm::program::VaProgramSink::Create(preview));
         const auto draws = [&] { return Take(preview_sink->PreviewDrawn()); };
-        // The sink draws a buffer for its preroll as well as for its render, so the count of draws runs
-        // behind the count of pictures pushed and a wait for one more draw can be met by the picture
-        // before. Every reading below is taken once the GL thread has stopped moving the counts instead.
+        // The sink draws a buffer for its preroll as well as for its render, so its count of draws carries
+        // one more than the count of pictures pushed, and a wait for one more draw can be met by the
+        // picture before. Every reading below is taken once the GL thread has stopped moving the counts.
         const auto quiesced = [&] {
           const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
           auto last = draws();
@@ -485,12 +485,15 @@ static int Exercise() {
             fenced ? !old.pictures && old.cleared : old.pictures && !old.cleared,
             fenced ? "A fenced preview drew a picture older than its selection"
                    : "A preview that is not fenced cleared a picture older than its selection");
-        // The shown preview asked for again keeps its fence where it was.
+        // A new selection with the fence of the first one, which is what the
+        // bridge gives this sink when a shown channel is asked for again.
         // Three pictures tell the two thresholds apart, since a picture can
-        // only come after the last one: one under the kept fence, which a
-        // fenced preview still clears and a sink that dropped the fence would
-        // draw; one at the fence and under the new selection, which is drawn
-        // without making it ready; and one at the new selection.
+        // only come after the last one: one under the fence, which a fenced
+        // preview clears and a sink that dropped the fence would draw; one at
+        // the fence and under the new selection, which is drawn without
+        // making it ready; and one at the new selection. Which fence the
+        // bridge chooses is not tested here: its own interface reports
+        // readiness against the selection, not the fence.
         Status(preview_sink->SetPreviewVisible(true, 20 * 40 * GST_MSECOND, fenced ? selected : 0));
         const auto rearmed = old;
         submit(5);
@@ -499,8 +502,8 @@ static int Exercise() {
         Check(
             fenced ? after_low.cleared > rearmed.cleared && after_low.pictures == rearmed.pictures
                    : after_low.pictures > rearmed.pictures,
-            "A preview asked for again did not keep the draw fence of its first selection");
-        Check(!Take(preview_sink->PreviewReady()), "A picture under the kept fence made the preview ready");
+            "A preview given a fence under its selection did not honour it");
+        Check(!Take(preview_sink->PreviewReady()), "A picture under the fence made the preview ready");
         const auto again = after_low;
         submit(10);
         settle(again.pictures + again.cleared + 1);
