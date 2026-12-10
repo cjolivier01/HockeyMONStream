@@ -6726,7 +6726,6 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   action_bar->addWidget(submit_program_button_);
   action_bar->addWidget(pause_button_);
   action_bar->addWidget(restart_stage_button_);
-  action_bar->addWidget(apply_camera_button_);
   action_bar->addWidget(save_preset_button_);
   action_bar->addWidget(reset);
   action_bar->addWidget(reset_defaults_button_);
@@ -7901,7 +7900,8 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
   auto* control_tabs = new QTabWidget();
   control_tabs->setObjectName(program_stage ? "programControlTabs" : "stitchedControlTabs");
   control_tabs->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-  control_tabs->setMinimumHeight(220);
+  // Program pages scroll within the space left above the fixed Apply footer.
+  control_tabs->setMinimumHeight(program_stage ? 0 : 220);
   if (program_stage)
     program_control_tabs_ = control_tabs;
   else
@@ -8474,6 +8474,8 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
     synchronizeStitchedColorControls();
   }
   layout->addWidget(control_tabs);
+  if (program_stage)
+    layout->addWidget(apply_camera_button_, 0, Qt::AlignRight);
   parent->addWidget(group);
 }
 
