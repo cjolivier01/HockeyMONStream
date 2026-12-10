@@ -184,6 +184,54 @@ ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,heigh
 }
 grep -q 'codec_name=h264' "$scratch/paused-recording-probe.txt"
 
+paused_timer_recording="$scratch/paused-timer-recording.mp4"
+paused_timer_log="$scratch/video-player-paused-timer-recording.log"
+rm -f "$paused_timer_recording"
+timeout --signal=TERM --kill-after=5s 35s "$player" \
+  --input "$video_only" --record-out "$paused_timer_recording" --time-limit 4 >"$paused_timer_log" 2>&1 &
+paused_timer_pid=$!
+trap 'kill "$paused_timer_pid" 2>/dev/null || true' EXIT
+window=
+for attempt in {1..60}; do
+  for candidate in $(xdotool search --class '^video-player$' 2>/dev/null || true); do
+    width=$(xwininfo -id "$candidate" 2>/dev/null | awk '/Width:/ {print $2}')
+    if [[ ${width:-0} -gt 100 ]]; then
+      window=$candidate
+    fi
+  done
+  [[ -n $window ]] && break
+  kill -0 "$paused_timer_pid" 2>/dev/null || break
+  sleep 0.5
+done
+[[ -n $window ]] || {
+  tail -100 "$paused_timer_log" >&2
+  echo "Could not find the paused-timer recording window" >&2
+  exit 1
+}
+xdotool windowfocus "$window"
+xdotool key --clearmodifiers space
+sleep 1
+grep -q 'Playback paused:' "$paused_timer_log" || {
+  tail -100 "$paused_timer_log" >&2
+  echo "The recording did not pause before its timer expired" >&2
+  exit 1
+}
+wait "$paused_timer_pid" || {
+  rc=$?
+  tail -100 "$paused_timer_log" >&2
+  echo "Paused-timer recording failed with exit code $rc" >&2
+  exit "$rc"
+}
+trap - EXIT
+ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height \
+  -show_entries format=duration -of default=noprint_wrappers=1 "$paused_timer_recording" \
+  >"$scratch/paused-timer-recording-probe.txt" || {
+  tail -100 "$paused_timer_log" >&2
+  echo "Paused-timer recording did not produce a readable MP4" >&2
+  exit 1
+}
+grep -q 'codec_name=h264' "$scratch/paused-timer-recording-probe.txt"
+
 recording="$scratch/gui-recording.mp4"
 recording_log="$scratch/video-player-gui-recording.log"
 rm -f "$recording"

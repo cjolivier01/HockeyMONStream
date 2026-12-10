@@ -101,6 +101,6 @@ display. It exercises headless and embedded GUI playback against the exact kind
 of 4K Program file that exposed the original segmentation fault, video-only
 media and its natural EOS across a two-item playlist, a relative input path,
 a no-time-limit silent recording, a natural GUI recording with an exact frame
-count check, a paused-close recording, and a timed GUI recording. Recorded
-files are read back with `ffprobe`. The paused-close check uses `xdotool` and
-`xwininfo` to drive the real window.
+count check, paused-close and paused-timer recordings, and a timed GUI
+recording. Recorded files are read back with `ffprobe`. The paused-close checks
+use `xdotool` and `xwininfo` to drive the real window.

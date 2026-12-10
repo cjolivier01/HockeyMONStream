@@ -1956,12 +1956,10 @@ static void build_ui(AppState* app) {
   pack_toolbar_button(
       toolbar, make_action_button(app, nullptr, "media-skip-forward", "Next (N)", G_CALLBACK(on_next_clicked)));
   pack_toolbar_button(
-      toolbar,
-      make_action_button(app, nullptr, "media-seek-backward", "Back 10 seconds (Left)", G_CALLBACK(on_back_clicked)));
+      toolbar, make_action_button(app, nullptr, "media-seek-backward", "Back 10 seconds", G_CALLBACK(on_back_clicked)));
   pack_toolbar_button(
       toolbar,
-      make_action_button(
-          app, nullptr, "media-seek-forward", "Forward 10 seconds (Right)", G_CALLBACK(on_forward_clicked)));
+      make_action_button(app, nullptr, "media-seek-forward", "Forward 10 seconds", G_CALLBACK(on_forward_clicked)));
   app->ui.playlist_btn = make_action_button(
       app, "Playlist", "view-list", "Show or hide the playlist", G_CALLBACK(on_playlist_toggled), true);
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->ui.playlist_btn), TRUE);
