@@ -105,19 +105,31 @@ absl::Status ValidateAmdProgramAdmission(
     if (!drawing.ok())
       return drawing.status();
     if (draws_diagnostics) {
-      // The NVIDIA application lets this typed string replace the cropper's
-      // whole private map, the drawing switches with it. A runner that draws
-      // builds the cropper's settings itself and reads none of the string.
-      const auto typed = get_node(config.values, "pipeline.hmplaycropper.properties");
-      if (typed && typed->IsMap())
-        for (const auto& entry : *typed) {
+      for (const auto* group : {"properties", "private-properties"}) {
+        const std::string place = std::string("pipeline.hmplaycropper.") + group;
+        const auto map = get_node(config.values, place);
+        if (!map || !map->IsMap())
+          continue;
+        for (const auto& entry : *map) {
           auto key = entry.first.as<std::string>();
           std::replace(key.begin(), key.end(), '_', '-');
-          if (key == "plugin-private-config" && !entry.second.IsNull())
+          // The NVIDIA application lets this typed string replace the
+          // cropper's whole private map, the drawing switches with it, and it
+          // does so whatever the entry holds. A runner that draws builds the
+          // cropper's settings itself and reads none of the string.
+          if (key == "plugin-private-config" && group == std::string("properties"))
             return absl::UnimplementedError(
-                "Streaming Program does not read pipeline.hmplaycropper.properties." + entry.first.as<std::string>() +
+                "Streaming Program does not read " + place + "." + entry.first.as<std::string>() +
                 "; set cropper settings under private-properties");
+          // The cropper takes the first in place of its players' switch and adds the second to it. The
+          // runner hands it the switch alone, so a mask at launch would be
+          // lost, and with it the choice the launch made.
+          if (key == "player-drawing-layers" || key == "player-overlay-layers")
+            return absl::UnimplementedError(
+                "Streaming Program does not take " + place + "." + entry.first.as<std::string>() +
+                " at launch; set pipeline.hmplaycropper.plot-player-tracking");
         }
+      }
     } else {
       for (const auto& [enabled, native] :
            {std::pair<bool, const char*>{drawing->play_tracking, "pipeline.hmplaycropper.plot-play-tracking"},

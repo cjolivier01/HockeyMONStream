@@ -139,7 +139,7 @@ int main(int argc, char** argv) {
          {"pipeline.hmplaycropper.properties.plot-player-tracking=0",
           "pipeline.ds-playtracker.properties.draw=1",
           "pipeline.hmplaycropper.plot_play_tracking=0",
-          "pipeline.hmplaycropper.private-properties.plot-player-tracking=true"})
+          "pipeline.hmplaycropper.private-properties.plot-player-tracking=2"})
       for (const bool draws : {false, true})
         Check(
             absl::IsInvalidArgument(admit(misplaced, draws)),
@@ -184,6 +184,34 @@ int main(int argc, char** argv) {
         Check(
             admit("pipeline.hmaudio.enable=0", false, user).ok(),
             std::string("A runner that does not draw refused the cropper's typed private string: ") + spelled);
+      }
+    {
+      // A key that is there without a value is one too: the NVIDIA application applies it all the same.
+      YAML::Node user;
+      user["pipeline"]["hmplaycropper"]["properties"]["plugin-private-config"] = YAML::Node();
+      const auto status = admit("pipeline.hmaudio.enable=0", true, user);
+      Check(
+          absl::IsUnimplemented(status) &&
+              status.message().find("pipeline.hmplaycropper.properties.plugin-private-config") != std::string::npos,
+          "A runner that draws accepted the cropper's typed private string without a value: " + status.ToString());
+    }
+    // The cropper takes a mask of layers in place of its players' switch. A runner that draws hands the
+    // cropper the switch alone, so it refuses the mask at launch by name, in either group of the cropper's
+    // properties and in either spelling. A runner that does not draw leaves it alone.
+    for (const auto* group : {"properties", "private-properties"})
+      for (const auto* spelled : {"player-drawing-layers", "player_drawing_layers", "player-overlay-layers"}) {
+        YAML::Node user;
+        user["pipeline"]["hmplaycropper"][group][spelled] = 0;
+        const auto status = admit("plot.plot_individual_player_tracking=true", true, user);
+        Check(
+            absl::IsUnimplemented(status) &&
+                status.message().find(std::string("pipeline.hmplaycropper.") + group + "." + spelled) !=
+                    std::string::npos,
+            std::string("A runner that draws took a mask of layers at launch, or refused it without its name: ") +
+                group + "." + spelled + ": " + status.ToString());
+        Check(
+            admit("pipeline.hmaudio.enable=0", false, user).ok(),
+            std::string("A runner that does not draw refused a mask of layers: ") + group + "." + spelled);
       }
     Check(
         absl::IsInvalidArgument(check({video, "pipeline.player-analytics.pose.enable=maybe"})),

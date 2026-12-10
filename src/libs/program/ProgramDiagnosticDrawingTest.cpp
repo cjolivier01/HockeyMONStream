@@ -55,13 +55,18 @@ int main(int argc, char** argv) {
 
     // The canonical switches. The players' switch draws the boxes. The moving
     // boxes switch turns on the play tracker's drawing and the cropper's play
-    // tracking. The debug switch turns on all three. A switch is a boolean,
-    // or 0 or 1.
+    // tracking. The debug switch turns on all three. A switch is one of YAML's
+    // words for a boolean, as the NVIDIA mapping reads it: a number is none.
     Check(word("", "", {"plot.plot_individual_player_tracking=true"}) == "P--", "The players' switch");
     Check(word("", "", {"plot.plot_moving_boxes=true"}) == "-DT", "The moving boxes switch");
     Check(word("", "", {"plot.debug_play_tracker=true"}) == "PDT", "The debug switch");
-    Check(word("", "", {"plot.plot_moving_boxes=1"}) == "-DT", "A canonical switch written 1");
-    Check(word("", "", {"plot.debug_play_tracker=0,plot.plot_individual_player_tracking=1"}) == "P--", "0 and 1");
+    Check(word("", "", {"plot.plot_moving_boxes=yes"}) == "-DT", "A canonical switch written yes");
+    Check(word("", "", {"plot.debug_play_tracker=off,plot.plot_individual_player_tracking=on"}) == "P--", "off and on");
+    for (const auto* number : {"1", "0", "2"})
+      refused(
+          "",
+          {std::string("plot.plot_moving_boxes=") + number},
+          "plot.plot_moving_boxes must be a boolean, true or false");
     refused("", {"plot.plot_moving_boxes=maybe"}, "plot.plot_moving_boxes must be a boolean");
     refused("plot: {debug_play_tracker: null}", {}, "plot.debug_play_tracker must be a boolean");
     {
@@ -74,11 +79,24 @@ int main(int argc, char** argv) {
           "A configuration without a canonical switch was resolved");
     }
 
-    // The element's own key, in each of its two written forms.
+    // The element's own key. It is a number, which the NVIDIA application
+    // hands the element as written. This reader takes 0, 1 and YAML's words
+    // for a boolean, and refuses the rest by name: the element would read
+    // `2` as on, and text that is no number as off.
     Check(word("", "", {cropper + "plot-player-tracking=1"}) == "P--", "The cropper's own players key");
-    Check(word("", "", {tracker + "draw=true"}) == "-D-", "The play tracker's own key");
+    Check(word("", "", {tracker + "draw=1"}) == "-D-", "The play tracker's own key");
     Check(word("", "", {cropper + "plot-play-tracking=1"}) == "--T", "The cropper's own play tracking key");
-    refused("", {cropper + "plot-play-tracking=maybe"}, "pipeline.hmplaycropper.plot-play-tracking must be a boolean");
+    // The desktop's Program player boxes checkbox saves this key as one of YAML's words for a boolean,
+    // beside the canonical switch, so the words are read here as they are written. Everything else is
+    // refused by name, the numbers the element would read among them.
+    Check(word("", "", {cropper + "plot-player-tracking=true"}) == "P--", "The cropper's own key as a word");
+    Check(word("", "", {cropper + "plot-player-tracking=false"}) == "---", "The cropper's own key off as a word");
+    Check(word("", "", {tracker + "draw=true"}) == "-D-", "The play tracker's own key as a word");
+    for (const auto* value : {"2", "01", "maybe", "", "1.0"})
+      refused(
+          "",
+          {cropper + "plot-play-tracking=" + value},
+          "pipeline.hmplaycropper.plot-play-tracking must be 0 or 1, or true or false");
 
     // The own key wins from the canonical switch's layer or a higher one, and loses from a lower one.
     const std::string canonical_on = "plot: {plot_individual_player_tracking: true}";
@@ -117,7 +135,33 @@ int main(int argc, char** argv) {
       // A canonical switch above it wins.
       const auto above = resolve(canonical_off, "", {}, baseline, native);
       Check(above.ok() && Word(*above) == "---", "A structural own key won over the user's canonical switch");
+      // A structural key without a value does not stand: the mapped value takes its place.
+      native["hmplaycropper"]["plot-player-tracking"] = YAML::Node();
+      const auto empty = resolve("", "", {}, baseline, native);
+      Check(empty.ok() && Word(*empty) == "---", "A structural own key without a value was read");
+      const auto mapped = resolve(canonical_on, "", {}, baseline, native);
+      Check(mapped.ok() && Word(*mapped) == "P--", "A structural own key without a value hid the mapped value");
     }
+    // Where the own key stands against the higher of the two canonical layers,
+    // neither canonical switch is read: one that is no boolean is no error
+    // then, as it is none to the NVIDIA mapping.
+    Check(
+        word("plot: {plot_individual_player_tracking: null}", own_on, {}) == "P--",
+        "A canonical switch below a standing own key was read");
+    Check(
+        word("plot: {plot_individual_player_tracking: 1}", "", {cropper + "plot-player-tracking=0"}) == "---",
+        "A canonical number below a standing own key was read");
+    // In the own key's layer too: the key stands from the canonical switch's layer on.
+    Check(
+        word(own_on + "\nplot: {plot_individual_player_tracking: null}", "", {}) == "P--",
+        "A canonical switch in a standing own key's layer was read");
+    // It is read where the own key does not stand against that layer.
+    refused(own_on, {"plot.plot_individual_player_tracking=maybe"}, "must be a boolean");
+    // An own key that a layer wrote without a value stands, and is refused.
+    refused(
+        "pipeline: {hmplaycropper: {plot-player-tracking: null}}",
+        {},
+        "plot-player-tracking must be 0 or 1, or true or false");
 
     // A private property is read after the own key, whichever layer wrote it.
     const std::string private_on = "pipeline: {hmplaycropper: {private-properties: {plot-player-tracking: 1}}}";
@@ -143,12 +187,16 @@ int main(int argc, char** argv) {
         "pipeline: {hmplaycropper: {private-properties: {plot_play_tracking: 1, plot-play-tracking: 0}}}",
         {},
         "under two spellings");
-    // It is 0 or 1 there. The element reads a number, and would read any other text as 0.
-    for (const char* value : {"true", "false", "2", "01", "on", "''", "null", "[1]"})
+    // It takes the same values there as the element's own key: 0, 1 and YAML's words. The element reads a
+    // number: it would read 2 and 01 as on, and text that is no number as off.
+    Check(
+        word("pipeline: {hmplaycropper: {private-properties: {plot-player-tracking: true}}}", "", {}) == "P--",
+        "A private property as a word");
+    for (const char* value : {"2", "01", "''", "null", "[1]"})
       refused(
           std::string("pipeline: {hmplaycropper: {private-properties: {plot-player-tracking: ") + value + "}}}",
           {},
-          "pipeline.hmplaycropper.private-properties.plot-player-tracking must be 0 or 1");
+          "pipeline.hmplaycropper.private-properties.plot-player-tracking must be 0 or 1, or true or false");
 
     // The name is no property of either element.
     for (const auto* option :
@@ -162,6 +210,16 @@ int main(int argc, char** argv) {
     // The own key spelled with underscores is one this reader would not have seen.
     refused("", {cropper + "plot_player_tracking=1"}, "must be spelled with dashes: plot-player-tracking");
     refused("", {cropper + "plot_play_tracking=0"}, "must be spelled with dashes: plot-play-tracking");
+    // A group of properties that is written and is no map, where a switch would go unseen.
+    refused(
+        "pipeline: {hmplaycropper: {private-properties: 'plot-player-tracking=1'}}",
+        {},
+        "pipeline.hmplaycropper.private-properties must be a map");
+    refused("pipeline: {ds-playtracker: {properties: 5}}", {}, "pipeline.ds-playtracker.properties must be a map");
+    refused(
+        "pipeline: {hmplaycropper: {private-properties: null}}",
+        {},
+        "pipeline.hmplaycropper.private-properties must be a map");
 
     // What a run appends to the two elements' private properties.
     using hm::program::DrawingProperties;

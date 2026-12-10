@@ -27,20 +27,38 @@ struct ProgramDiagnosticDrawing {
 // configurator's mapping: `plot.debug_play_tracker` or
 // `plot.plot_individual_player_tracking` onto the first, and
 // `plot.debug_play_tracker` or `plot.plot_moving_boxes` onto the other two.
-// The mapped value is on when either canonical switch is on. It has the layer
-// of the highest canonical switch that is on, or of the highest one when
-// neither is. The element's own key wins from that layer or a higher one.
-// A canonical switch is required, and is a boolean; 0 and 1 are taken too.
+// Both canonical switches are required. The mapped value is on when either
+// is on. It has the layer of the highest canonical switch that is on, or of
+// the highest one when neither is; the baseline's count as the lowest layer.
+// The element's own key stands in place of the mapped value where the
+// user's, the game's or the launch's layer wrote it, at the mapped value's
+// layer or a higher one. A key that only the structural file wrote stands
+// where it has a value and both canonical switches are the baseline's. Where
+// the key stands against the higher of the two canonical layers, the mapping
+// reads neither switch, as the NVIDIA mapping does not.
+//
+// A canonical switch is one of YAML's words for a boolean, as the NVIDIA
+// mapping reads it: `1` is not one. The element's own key is a number, which
+// the NVIDIA application hands the element as it is written. This reader
+// takes `0`, `1` and YAML's words for a boolean there, and refuses the rest
+// by name, where the element would read another number as on and other text
+// as off. The words are there because the desktop writes them: its Program
+// player boxes checkbox saves `plot-player-tracking: true` into the game
+// beside the canonical switch. The NVIDIA application reads neither word,
+// its field being a `gboolean` whose conversion throws, so the two backends
+// differ here on purpose; see docs/amd-gpu.md.
 //
 // The element reads its private properties after its own key, so the same
 // name under the element's `private-properties` wins, whichever layer wrote
-// it. It is 0 or 1 there, the two values this reader and the element read
-// alike, and anything else is refused. So is the name written there under
-// both of its spellings, with dashes and with underscores.
+// it. It takes the same values there, by the same rule. The name written
+// there under both of its spellings, with dashes and with underscores, is
+// refused.
 //
-// Two places are refused by name. The name under the element's typed
+// Three more places are refused by name. The name under the element's typed
 // `properties` is no property of the element. The element's own key spelled
-// with underscores is one this reader would not have seen.
+// with underscores is one this reader would not have seen. A `properties` or
+// `private-properties` that is written and is no map is refused, as the
+// NVIDIA application refuses it.
 absl::StatusOr<ProgramDiagnosticDrawing> ResolveProgramDiagnosticDrawing(const config::ProgramConfiguration& config);
 
 // What a run appends to the two elements' private properties for a drawing,
