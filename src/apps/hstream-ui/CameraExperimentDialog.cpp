@@ -602,6 +602,7 @@ struct CameraExperimentDialog::Impl {
   std::uint64_t applied_tuning_revision{0};
   std::optional<std::map<std::string, double>> applied_tuning_state;
   bool tuning_edited{false};
+  bool needs_initial_trial{false};
   bool live_update{false};
   QPushButton* cancel{nullptr};
   QPushButton* play{nullptr};
@@ -769,7 +770,8 @@ struct CameraExperimentDialog::Impl {
     play->setIcon(action_icon(playing ? ActionIcon::Pause : ActionIcon::Play));
     stop_preview->setEnabled((preview_open || preview_focused) && !closing_result);
     const bool pending_edits = tuning_pending();
-    apply->setEnabled(!active && prepared && can_trial && pending_edits && uncropped->isChecked());
+    apply->setEnabled(
+        !active && prepared && can_trial && (pending_edits || needs_initial_trial) && uncropped->isChecked());
     save->setEnabled(
         editable && prepared && !pending_edits && uncropped->isChecked() && comparison->currentIndex() >= 2);
     capture->setEnabled(!active && prepared && !pending_edits && frame_ready);
@@ -1313,13 +1315,9 @@ struct CameraExperimentDialog::Impl {
       } else if (!result.error.empty()) {
         show_status(QString::fromStdString(result.error), true);
       } else if (result.session) {
-        if (result.initial_trial || result.session->baseline().empty() || start_playback) {
-          applied_tuning_revision = result.tuning_revision;
-          applied_tuning_state = result.tuning_state;
-        } else {
-          applied_tuning_state.reset();
-          tuning_edited = true;
-        }
+        applied_tuning_revision = result.tuning_revision;
+        applied_tuning_state = result.tuning_state;
+        needs_initial_trial = !result.initial_trial && !result.session->baseline().empty() && !start_playback;
         close_preview();
         session = std::move(result.session);
         rink_mask = std::move(result.rink_mask);
@@ -1383,6 +1381,7 @@ struct CameraExperimentDialog::Impl {
                                   : trials.empty()        ? "Confirm the video source for current code + current config"
                                                           : "Current code + current config"));
       } else if (result.trial) {
+        needs_initial_trial = false;
         applied_tuning_revision = result.tuning_revision;
         applied_tuning_state = result.tuning_state;
         changing_selection = true;
