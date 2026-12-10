@@ -15350,6 +15350,10 @@ bool test_camera_controls(HStreamWindow* window) {
                 "camera control Max_Speed_X_x10=490 apply=failed reason=acknowledgement-timeout");
       },
       2000);
+  max_speed_x->setValue(491);
+  max_speed_x->setValue(490);
+  if (!expect(apply_camera->isEnabled(), "Rejected camera value stays pending after editing away and back"))
+    return false;
   const fs::path runtime_dir = fs::path(window->gameDirectoryText().toStdString()) / "_hockeymon/hstream-ui";
   auto runtime_snapshot_count = [&]() {
     return static_cast<int>(std::count_if(
@@ -21430,6 +21434,9 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
       follower->setChecked(true);
       activate(require_child<QPushButton>(window, "applyCameraButton"));
       speed->setValue(124); // A later draft must not leak into the paused Apply snapshot.
+      if (!expect(!require_child<QPushButton>(window, "applyCameraButton")->isEnabled(),
+                  "A paused Apply must finish before a second snapshot can be submitted"))
+        return false;
       require_child<QCheckBox>(window, "playerDrawPose")->setChecked(false);
       // Exceed the normal runtime acknowledgment budget: paused drafts must
       // not start that budget or enter the frozen process's stdin pipe.
@@ -24703,6 +24710,10 @@ int main(int argc, char** argv) {
              test_control_point_filtering(window.gameDirectoryText()))
         ? 0
         : 1;
+  }
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_CAMERA_CONTROLS_ONLY")) {
+    HStreamWindow window;
+    return test_camera_controls(&window) ? 0 : 1;
   }
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PRESET_RELOAD_ONLY")) {
     HStreamWindow window;

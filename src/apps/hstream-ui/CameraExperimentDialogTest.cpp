@@ -96,7 +96,6 @@ bool edit_trial(CameraExperimentDialog& dialog) {
   const int count = comparison->count();
   const bool original = enabled->isChecked();
   enabled->setChecked(!original);
-  enabled->setChecked(original);
   widget<QPushButton>(dialog, "experimentApply")->click();
   return wait_until(
       [&] { return comparison->count() > count && widget<QPushButton>(dialog, "experimentPrepare")->isEnabled(); });
@@ -150,6 +149,10 @@ bool live_tuning_preview(const QStringList& args) {
     return false;
   const int held = timeline->value(), paused_views = views->count();
   const QString prior_frame = widget<QLabel>(dialog, "experimentFrameStatus")->text();
+  scale->setValue(1.05);
+  scale->setValue(1.9);
+  if (apply->isEnabled() || !screenshot->isEnabled())
+    return false;
   scale->setValue(1.05);
   if (widget<QPushButton>(dialog, "experimentSave")->isEnabled() || screenshot->isEnabled()) {
     std::cerr << "Pending edits left Save or Screenshot enabled\n";
@@ -1015,6 +1018,8 @@ bool confirmation(const QString& manifest) {
       !require_confirmation(dialog))
     return false;
   if (manifest.endsWith(".db") || manifest.endsWith(".sqlite")) {
+    widget<QLineEdit>(dialog, "experimentTrialName")->setText("Current code + current config");
+    widget<QPushButton>(dialog, "experimentApply")->click();
     if (!wait_until([&]() {
           return prepare->isEnabled() && widget<QComboBox>(dialog, "experimentComparison")->count() == 3;
         }) ||

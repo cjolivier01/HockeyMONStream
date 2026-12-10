@@ -6461,7 +6461,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   save_preset_button_->setObjectName("savePresetButton");
   apply_camera_button_ = new QPushButton(action_icon(ActionIcon::Apply), "Apply");
   apply_camera_button_->setObjectName("applyCameraButton");
-  apply_camera_button_->setToolTip("Apply pending camera and framing edits without restarting playback.");
+  apply_camera_button_->setToolTip("Apply pending camera and framing edits without restarting playback. Play also uses the visible controls.");
   apply_camera_button_->setStyleSheet("QPushButton:enabled { background: #167d8d; color: white; }");
   apply_camera_button_->setEnabled(false);
   connect(apply_camera_button_, &QPushButton::clicked, this, &HStreamWindow::applyCameraControls);
@@ -13178,6 +13178,8 @@ void HStreamWindow::handlePipelineFinished(int exit_code, QProcess::ExitStatus e
   ++scheduled_playtracker_control_generation_;
   scheduled_playtracker_controls_.clear();
   scheduled_playtracker_controls_ready_ = false;
+  camera_apply_in_flight_ = false;
+  updateCameraApplyState();
   ++scheduled_playcropper_control_generation_;
   scheduled_playcropper_controls_.clear();
   scheduled_playcropper_controls_ready_ = false;
@@ -13539,6 +13541,8 @@ void HStreamWindow::handlePipelineError(QProcess::ProcessError error) {
   ++scheduled_playtracker_control_generation_;
   scheduled_playtracker_controls_.clear();
   scheduled_playtracker_controls_ready_ = false;
+  camera_apply_in_flight_ = false;
+  updateCameraApplyState();
   ++scheduled_playcropper_control_generation_;
   scheduled_playcropper_controls_.clear();
   scheduled_playcropper_controls_ready_ = false;
@@ -24910,6 +24914,8 @@ void HStreamWindow::finishRuntimeControlBatch(quint64 batch_id, bool failed, con
     return;
   if (failed)
     restoreFailedCameraApply(batch->second.controls);
+  else
+    finishCameraApply(batch->second.controls, false);
   const QString suffix = failed && !reason.isEmpty() ? " reason=" + reason : QString();
   for (const auto& [control_id, control_value] : batch->second.controls) {
     appendLog(QString("camera control %1=%2 apply=%3%4")
@@ -25140,7 +25146,12 @@ void HStreamWindow::scheduleRotationRuntimeControl(const QString& id, int value)
   });
 }
 
-void HStreamWindow::captureAppliedCameraControls() {
+void HStreamWindow::captureAppliedCameraControls(bool accept_launch) {
+  if (accept_launch) {
+    failed_camera_controls_.clear();
+    camera_apply_in_flight_ = false;
+    camera_apply_force_all_targets_ = false;
+  }
   applied_camera_controls_.clear();
   hm::tracking::CameraControlValues defaults;
   for (const auto& [id, value] : camera_defaults_)
@@ -25158,7 +25169,29 @@ void HStreamWindow::captureAppliedCameraControls() {
 
 void HStreamWindow::updateCameraApplyState() {
   if (apply_camera_button_)
-    apply_camera_button_->setEnabled(!staged_playtracker_controls_.empty() || staged_playtracker_force_all_targets_);
+    apply_camera_button_->setEnabled(!camera_apply_in_flight_ &&
+        (!staged_playtracker_controls_.empty() || staged_playtracker_force_all_targets_));
+}
+
+void HStreamWindow::finishCameraApply(const std::map<QString, double>& controls, bool failed) {
+  bool camera_batch = false;
+  for (const auto& [id, value] : controls) {
+    if (!applied_camera_controls_.count(id))
+      continue;
+    camera_batch = true;
+    if (!failed) {
+      failed_camera_controls_.erase(id);
+      if (cameraControlValue(id) == applied_camera_controls_.at(id))
+        staged_playtracker_controls_.erase(id);
+    }
+  }
+  if (!camera_batch)
+    return;
+  camera_apply_in_flight_ = false;
+  if (failed)
+    staged_playtracker_force_all_targets_ |= camera_apply_force_all_targets_;
+  camera_apply_force_all_targets_ = false;
+  updateCameraApplyState();
 }
 
 void HStreamWindow::restoreFailedCameraApply(const std::map<QString, double>& controls) {
@@ -25168,12 +25201,13 @@ void HStreamWindow::restoreFailedCameraApply(const std::map<QString, double>& co
     // Keep the current draft available for an explicit retry, never auto-replay
     // a command whose native outcome is uncertain.
     staged_playtracker_controls_[id] = cameraControlValue(id);
+    failed_camera_controls_.insert(id);
   }
-  updateCameraApplyState();
+  finishCameraApply(controls, true);
 }
 
 void HStreamWindow::schedulePlaytrackerRuntimeControl(const QString& id, double value) {
-  if (applied_camera_controls_.count(id) && applied_camera_controls_.at(id) == value)
+  if (!failed_camera_controls_.count(id) && applied_camera_controls_.count(id) && applied_camera_controls_.at(id) == value)
     staged_playtracker_controls_.erase(id);
   else
     staged_playtracker_controls_[id] = value;
@@ -25182,7 +25216,7 @@ void HStreamWindow::schedulePlaytrackerRuntimeControl(const QString& id, double 
 }
 
 void HStreamWindow::applyCameraControls() {
-  if (staged_playtracker_controls_.empty() && !staged_playtracker_force_all_targets_)
+  if (camera_apply_in_flight_ || (staged_playtracker_controls_.empty() && !staged_playtracker_force_all_targets_))
     return;
   const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
   if (running && !active_run_is_calibration_) {
@@ -25195,10 +25229,12 @@ void HStreamWindow::applyCameraControls() {
     for (const auto& [id, value] : camera_defaults_)
       approved_camera_controls_[id] = cameraControlValue(id);
     scheduled_playtracker_force_all_targets_ |= staged_playtracker_force_all_targets_;
+    camera_apply_in_flight_ = !scheduled_playtracker_controls_.empty();
+    camera_apply_force_all_targets_ = staged_playtracker_force_all_targets_;
     ++scheduled_playtracker_control_generation_;
     scheduled_playtracker_controls_ready_ = true;
   }
-  captureAppliedCameraControls();
+  captureAppliedCameraControls(false);
   if (running)
     flushScheduledRuntimeControls();
 }

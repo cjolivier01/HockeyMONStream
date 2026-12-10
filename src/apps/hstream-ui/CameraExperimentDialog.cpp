@@ -546,6 +546,7 @@ struct CameraExperimentDialog::Impl {
   struct WorkResult {
     bool live_update{false};
     std::uint64_t tuning_revision{0};
+    std::map<std::string, double> tuning_state;
     QString saved_message;
     std::shared_ptr<replay::ReplaySession> session;
     std::optional<replay::TrialResult> trial;
@@ -599,6 +600,7 @@ struct CameraExperimentDialog::Impl {
   QPushButton* apply{nullptr};
   std::uint64_t tuning_revision{0};
   std::uint64_t applied_tuning_revision{0};
+  std::optional<std::map<std::string, double>> applied_tuning_state;
   bool tuning_edited{false};
   bool live_update{false};
   QPushButton* cancel{nullptr};
@@ -766,11 +768,11 @@ struct CameraExperimentDialog::Impl {
     play->setText(playing ? "Pause" : preview_open ? "Resume preview" : "Play preview");
     play->setIcon(action_icon(playing ? ActionIcon::Pause : ActionIcon::Play));
     stop_preview->setEnabled((preview_open || preview_focused) && !closing_result);
-    const bool tuning_pending = tuning_revision != applied_tuning_revision;
-    apply->setEnabled(!active && prepared && can_trial && tuning_pending && uncropped->isChecked());
+    const bool pending_edits = tuning_pending();
+    apply->setEnabled(!active && prepared && can_trial && pending_edits && uncropped->isChecked());
     save->setEnabled(
-        editable && prepared && !tuning_pending && uncropped->isChecked() && comparison->currentIndex() >= 2);
-    capture->setEnabled(!active && prepared && !tuning_pending && frame_ready);
+        editable && prepared && !pending_edits && uncropped->isChecked() && comparison->currentIndex() >= 2);
+    capture->setEnabled(!active && prepared && !pending_edits && frame_ready);
     loop->setEnabled(!calculating && !closing_result);
     progress->setRange(0, active ? 0 : 1);
     progress->setVisible(!preview_focused);
@@ -859,6 +861,26 @@ struct CameraExperimentDialog::Impl {
     QObject::connect(value, &QDoubleSpinBox::valueChanged, dialog, [this]() { schedule_tuning(); });
   }
 
+  std::map<std::string, double> tuning_state() const {
+    std::map<std::string, double> state;
+    for (const auto& control : controls)
+      if (control.enabled->isChecked())
+        state[control.spec.id] = control.value->value();
+    state["fast"] = fast && fast->isChecked();
+    state["follower"] = follower && follower->isChecked();
+    state["rink"] = rink_aware && rink_aware->isChecked();
+    if (state["rink"]) {
+      state["anticipate"] = rink_anticipate->isChecked();
+      state["goals"] = rink_goals->isChecked();
+      state["zoom"] = rink_zoom->isChecked();
+    }
+    return state;
+  }
+
+  bool tuning_pending() const {
+    return applied_tuning_state ? tuning_state() != *applied_tuning_state : tuning_edited;
+  }
+
   void schedule_tuning() {
     ++tuning_revision;
     if (save) {
@@ -940,10 +962,12 @@ struct CameraExperimentDialog::Impl {
     show_status("Preparing historical state and verifying the original camera trajectory…");
     const qint64 playback_ms = std::llround(playback_start->value() * 1000);
     const auto revision = tuning_revision;
+    const auto snapshot = tuning_state();
     work =
-        std::async(std::launch::async, [options, token, media, raw, playback_ms, initial_tuning, revision]() mutable {
+        std::async(std::launch::async, [options, token, media, raw, playback_ms, initial_tuning, revision, snapshot]() mutable {
           WorkResult result;
           result.tuning_revision = revision;
+      result.tuning_state = snapshot;
           try {
             const qint64 recorded_origin = CameraExperimentRecordingSourceOrigin(options).value_or(playback_ms);
             options.start_seconds += (playback_ms - recorded_origin) / 1000.0;
@@ -1055,10 +1079,12 @@ struct CameraExperimentDialog::Impl {
     show_status(
         update_live ? "Updating camera framing…" : "Restoring the same starting state and calculating this trial…");
     const auto revision = tuning_revision;
-    work = std::async(std::launch::async, [prepared, parameters, token, name, rink_setup, update_live, revision]() {
+    const auto snapshot = tuning_state();
+    work = std::async(std::launch::async, [prepared, parameters, token, name, rink_setup, update_live, revision, snapshot]() {
       WorkResult result;
       result.live_update = update_live;
       result.tuning_revision = revision;
+      result.tuning_state = snapshot;
       if (rink_setup) {
         auto native = prepared->RunTrial(name + " · native", parameters, token.get());
         if (!native.ok()) {
@@ -1280,8 +1306,13 @@ struct CameraExperimentDialog::Impl {
       } else if (!result.error.empty()) {
         show_status(QString::fromStdString(result.error), true);
       } else if (result.session) {
-        if (result.initial_trial || result.session->baseline().empty() || !tuning_edited)
+        if (result.initial_trial || result.session->baseline().empty() || start_playback) {
           applied_tuning_revision = result.tuning_revision;
+          applied_tuning_state = result.tuning_state;
+        } else {
+          applied_tuning_state.reset();
+          tuning_edited = true;
+        }
         close_preview();
         session = std::move(result.session);
         rink_mask = std::move(result.rink_mask);
@@ -1346,6 +1377,7 @@ struct CameraExperimentDialog::Impl {
                                                           : "Current code + current config"));
       } else if (result.trial) {
         applied_tuning_revision = result.tuning_revision;
+        applied_tuning_state = result.tuning_state;
         changing_selection = true;
         if (result.native_trial) {
           trials.push_back(std::move(*result.native_trial));
@@ -1758,7 +1790,7 @@ CameraExperimentDialog::CameraExperimentDialog(
           camera_controls.empty()
               ? "Enable only the parameters to change. Unchecked controls preserve their recorded values."
               : "Trials start with the main window’s current camera controls. Uncheck a parameter to use its recorded value.") +
-      " Edit controls, then choose Apply. The preview keeps its current position.");
+      " Edit controls, then choose Apply. The preview keeps its current position. Prepare also snapshots the visible controls.");
   help->setWordWrap(true);
   right_layout->addWidget(help);
   auto* targets = new QHBoxLayout();
@@ -2051,14 +2083,14 @@ CameraExperimentDialog::CameraExperimentDialog(
     auto& state = *impl_;
     const int index = state.comparison->currentIndex() - 2;
     if (!state.session || state.source_dirty || state.work.valid() ||
-        state.tuning_revision != state.applied_tuning_revision || !state.uncropped->isChecked() || index < 0 ||
+        state.tuning_pending() || !state.uncropped->isChecked() || index < 0 ||
         static_cast<std::size_t>(index) >= state.trials.size())
       return;
     const QString path =
         QFileDialog::getSaveFileName(this, "Save camera experiment", "camera-trial.yaml", "YAML (*.yaml)");
     if (path.isEmpty())
       return;
-    if (state.work.valid() || state.tuning_revision != state.applied_tuning_revision ||
+    if (state.work.valid() || state.tuning_pending() ||
         index != state.comparison->currentIndex() - 2)
       return;
     const auto media = state.media_binding();
@@ -2100,6 +2132,7 @@ CameraExperimentDialog::CameraExperimentDialog(
   auto* poll = new QTimer(this);
   connect(poll, &QTimer::timeout, this, [this]() { impl_->poll(); });
   poll->start(30);
+  s.applied_tuning_state = s.tuning_state();
   s.update_controls();
 }
 
@@ -2152,7 +2185,7 @@ void CameraExperimentDialog::keyPressEvent(QKeyEvent* event) {
 }
 
 bool CameraExperimentDialog::captureScreenshot(const QString& path, QString* error) {
-  if (impl_->tuning_revision != impl_->applied_tuning_revision || impl_->live_update || impl_->preview_loading) {
+  if (impl_->tuning_pending() || impl_->live_update || impl_->preview_loading) {
     if (error)
       *error = "Wait for the latest camera edits to be presented.";
     return false;

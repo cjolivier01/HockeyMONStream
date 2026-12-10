@@ -492,8 +492,9 @@ class HStreamWindow : public QMainWindow {
   QString writePlaytrackerRuntimeConfig();
   void schedulePlaytrackerRuntimeControl(const QString& id, double value);
   void applyCameraControls();
-  void captureAppliedCameraControls();
+  void captureAppliedCameraControls(bool accept_launch = true);
   void updateCameraApplyState();
+  void finishCameraApply(const std::map<QString, double>& controls, bool failed);
   void restoreFailedCameraApply(const std::map<QString, double>& controls);
   void schedulePlaycropperRuntimeControl(const QString& id, int value);
   void schedulePlayerDrawingRuntimeControl();
@@ -1227,6 +1228,9 @@ class HStreamWindow : public QMainWindow {
   std::map<QString, double> applied_camera_controls_;
   std::map<QString, double> approved_camera_controls_;
   bool staged_playtracker_force_all_targets_{false};
+  bool camera_apply_in_flight_{false};
+  bool camera_apply_force_all_targets_{false};
+  std::set<QString> failed_camera_controls_;
   std::map<QString, int> scheduled_playcropper_controls_;
   // Player-analytics drawing selection waiting to reach a running pipeline,
   // and the one it is already showing. Drawing is the only live part of the
