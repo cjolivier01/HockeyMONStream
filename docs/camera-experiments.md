@@ -146,14 +146,14 @@ current configuration.
 6. The experiment starts with a snapshot of the main window's current camera
    settings, including player filtering and the selected fast/Program boxes.
    These parameters are enabled for the trial; uncheck any parameter to retain
-   its historical value instead. Edits automatically calculate a new trial after
-   the shared runtime-control debounce. Confirm the video source before edits
+   its historical value instead. Edits remain pending until **Apply** is clicked; its button lights up while
+   changes are pending. Apply calculates one trial from that snapshot. Confirm the video source before edits
    can create a trial. The preview refreshes its current sample through a new
    presentation generation before accepting the new crop. This seeks the saved
    panorama and rebuilds an original-camera graph at that sample; playback may
    briefly refresh but does not restart the range. A paused preview stays on the same frame and
-   remains paused. Rapid edits coalesce, and a superseded Qt calculation is
-   discarded before its result reaches the preview. Source, Save, and
+   remains paused. Further edits stay pending for the next Apply, even while
+   the previous snapshot is calculating. Source, Save, and
    playback-rate controls retain their pause requirements.
    In the browser, Pause and Stop requested during calculation hide the pending
    preview immediately and run after that calculation finishes.

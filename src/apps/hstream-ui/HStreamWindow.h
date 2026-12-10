@@ -491,6 +491,10 @@ class HStreamWindow : public QMainWindow {
   QString stitchingCalibrationFailureAnalysis(const QString& message) const;
   QString writePlaytrackerRuntimeConfig();
   void schedulePlaytrackerRuntimeControl(const QString& id, double value);
+  void applyCameraControls();
+  void captureAppliedCameraControls();
+  void updateCameraApplyState();
+  void restoreFailedCameraApply(const std::map<QString, double>& controls);
   void schedulePlaycropperRuntimeControl(const QString& id, int value);
   void schedulePlayerDrawingRuntimeControl();
   QString pipelineRunnerPath() const;
@@ -878,6 +882,7 @@ class HStreamWindow : public QMainWindow {
   QPushButton* restart_stage_button_{nullptr};
   QPushButton* pause_button_{nullptr};
   QPushButton* save_preset_button_{nullptr};
+  QPushButton* apply_camera_button_{nullptr};
   QPushButton* stitching_experiments_button_{nullptr};
   QPushButton* highlights_button_{nullptr};
   QPushButton* clean_stitching_button_{nullptr};
@@ -1218,6 +1223,10 @@ class HStreamWindow : public QMainWindow {
   std::map<quint64, RuntimeControlBatch> runtime_control_batches_;
   std::map<QString, int> scheduled_rotation_controls_;
   std::map<QString, double> scheduled_playtracker_controls_;
+  std::map<QString, double> staged_playtracker_controls_;
+  std::map<QString, double> applied_camera_controls_;
+  std::map<QString, double> approved_camera_controls_;
+  bool staged_playtracker_force_all_targets_{false};
   std::map<QString, int> scheduled_playcropper_controls_;
   // Player-analytics drawing selection waiting to reach a running pipeline,
   // and the one it is already showing. Drawing is the only live part of the

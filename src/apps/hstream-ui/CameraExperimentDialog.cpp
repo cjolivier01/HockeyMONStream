@@ -596,7 +596,7 @@ struct CameraExperimentDialog::Impl {
   QLineEdit* trial_name{nullptr};
   QComboBox* comparison{nullptr};
   QPushButton* prepare{nullptr};
-  QTimer* tuning_timer{nullptr};
+  QPushButton* apply{nullptr};
   std::uint64_t tuning_revision{0};
   std::uint64_t applied_tuning_revision{0};
   bool tuning_edited{false};
@@ -767,6 +767,7 @@ struct CameraExperimentDialog::Impl {
     play->setIcon(action_icon(playing ? ActionIcon::Pause : ActionIcon::Play));
     stop_preview->setEnabled((preview_open || preview_focused) && !closing_result);
     const bool tuning_pending = tuning_revision != applied_tuning_revision;
+    apply->setEnabled(!active && prepared && can_trial && tuning_pending && uncropped->isChecked());
     save->setEnabled(
         editable && prepared && !tuning_pending && uncropped->isChecked() && comparison->currentIndex() >= 2);
     capture->setEnabled(!active && prepared && !tuning_pending && frame_ready);
@@ -780,7 +781,7 @@ struct CameraExperimentDialog::Impl {
             : live_update ? "Updating camera framing…"
             : calculating ? "Preparing experiment…"
             : loading     ? "Loading or stopping preview…"
-            : playing     ? "Playing preview · camera edits apply automatically"
+            : playing     ? "Playing preview · edit controls, then choose Apply"
                           : "");
   }
 
@@ -807,7 +808,6 @@ struct CameraExperimentDialog::Impl {
     // update_controls(), which re-derives it with no source_dirty term, so
     // disabling it would be undone three lines later; Play before Prepare is
     // a supported start.
-    tuning_timer->stop();
     ++tuning_revision;
     capture->setEnabled(false);
     save->setEnabled(false);
@@ -861,8 +861,6 @@ struct CameraExperimentDialog::Impl {
 
   void schedule_tuning() {
     ++tuning_revision;
-    if (session && !source_dirty && !session->baseline().empty() && uncropped->isChecked() && !closing_result)
-      tuning_timer->start();
     if (save) {
       tuning_edited = true;
       update_controls();
@@ -1272,12 +1270,9 @@ struct CameraExperimentDialog::Impl {
       const bool prepared_session = bool(result.session);
       play_after_prepare = false;
       const bool cancelled = cancellation && cancellation->load();
-      const bool superseded = result.live_update && result.tuning_revision != tuning_revision;
       if (!result.saved_message.isEmpty()) {
         // A cancellation after atomic publication cannot undo a completed Save.
         show_status(result.saved_message);
-      } else if (superseded) {
-        tuning_timer->start();
       } else if (cancelled) {
         show_status(
             saving ? "Saving cancelled. The previous prepared trial remains available."
@@ -1347,9 +1342,8 @@ struct CameraExperimentDialog::Impl {
                           .arg(
                               ready,
                               session->baseline().empty() ? "Recorded telemetry"
-                                  : trials.empty()
-                                  ? "Confirm the video source for current code + current config"
-                                  : "Current code + current config"));
+                                  : trials.empty()        ? "Confirm the video source for current code + current config"
+                                                          : "Current code + current config"));
       } else if (result.trial) {
         applied_tuning_revision = result.tuning_revision;
         changing_selection = true;
@@ -1382,8 +1376,6 @@ struct CameraExperimentDialog::Impl {
       saving = false;
       live_update = false;
       busy(false);
-      if (prepared_session && tuning_revision != applied_tuning_revision && uncropped->isChecked())
-        tuning_timer->start();
       if (start_playback && prepared_session && !cancelled && session && !source_dirty)
         open_preview(true, current);
     }
@@ -1434,18 +1426,6 @@ CameraExperimentDialog::CameraExperimentDialog(
   if (!control_defaults.ok())
     throw std::runtime_error(control_defaults.status().ToString());
   s.resolved_defaults = *control_defaults;
-  s.tuning_timer = new QTimer(this);
-  s.tuning_timer->setSingleShot(true);
-  s.tuning_timer->setInterval(baseline->values["hstream_ui"]["runtime_controls"]["debounce_ms"].as<int>());
-  connect(s.tuning_timer, &QTimer::timeout, this, [this]() {
-    auto& state = *impl_;
-    if (state.work.valid()) {
-      state.tuning_timer->start();
-      return;
-    }
-    if (!state.closing_result && !state.source_dirty && state.uncropped->isChecked())
-      state.run_trial(true);
-  });
   setWindowTitle("HStream · Camera experiments");
   setObjectName("cameraExperimentDialog");
   configure_preview_dialog_window(this);
@@ -1778,7 +1758,7 @@ CameraExperimentDialog::CameraExperimentDialog(
           camera_controls.empty()
               ? "Enable only the parameters to change. Unchecked controls preserve their recorded values."
               : "Trials start with the main window’s current camera controls. Uncheck a parameter to use its recorded value.") +
-      " Camera edits apply automatically while the preview keeps its current position.");
+      " Edit controls, then choose Apply. The preview keeps its current position.");
   help->setWordWrap(true);
   right_layout->addWidget(help);
   auto* targets = new QHBoxLayout();
@@ -1886,6 +1866,15 @@ CameraExperimentDialog::CameraExperimentDialog(
   s.trial_name->setObjectName("experimentTrialName");
   s.trial_name->setMaxLength(100);
   right_layout->addWidget(s.trial_name);
+  s.apply = new QPushButton(action_icon(ActionIcon::Apply), "Apply");
+  s.apply->setObjectName("experimentApply");
+  s.apply->setEnabled(false);
+  s.apply->setStyleSheet("QPushButton:enabled{background:#117866;color:white;font-weight:600;padding:8px;}");
+  right_layout->addWidget(s.apply);
+  connect(s.apply, &QPushButton::clicked, this, [this] {
+    if (impl_->apply->isEnabled())
+      impl_->run_trial(true);
+  });
   auto* outputs = new QHBoxLayout();
   s.save = new QPushButton(action_icon(ActionIcon::Save), "Save trial…");
   s.save->setObjectName("experimentSave");
@@ -2005,22 +1994,9 @@ CameraExperimentDialog::CameraExperimentDialog(
     if (!checked)
       impl_->close_preview();
     impl_->update_controls();
-    if (checked && impl_->session && !impl_->source_dirty && impl_->tuning_revision != impl_->applied_tuning_revision) {
-      impl_->tuning_timer->start();
-    } else if (
-        checked && impl_->session && !impl_->source_dirty && !impl_->legacy_source() &&
-        impl_->trajectory_mode->currentIndex() == 0 && impl_->trials.empty() && impl_->comparison->count() == 2) {
-      impl_->trial_name->setText("Current code + current config");
-      impl_->run_trial();
-    }
   });
-  connect(s.comparison, &QComboBox::currentIndexChanged, this, [this](int) {
-    if (!impl_->changing_selection) {
-      impl_->tuning_timer->stop();
-      impl_->applied_tuning_revision = impl_->tuning_revision;
-    }
-    impl_->select_comparison();
-  });
+  connect(s.comparison, &QComboBox::currentIndexChanged, this, [this](int) { impl_->select_comparison(); });
+
   connect(s.timeline, &QSlider::sliderReleased, this, [this]() { impl_->seek(impl_->timeline->value()); });
   connect(previous, &QPushButton::clicked, this, [this]() {
     if (impl_->current > 0)

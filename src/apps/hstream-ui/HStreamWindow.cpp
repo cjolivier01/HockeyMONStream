@@ -6459,6 +6459,12 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   restart_stage_button_->setObjectName("restartStageButton");
   save_preset_button_ = new QPushButton(style()->standardIcon(QStyle::SP_DialogSaveButton), "Save Preset");
   save_preset_button_->setObjectName("savePresetButton");
+  apply_camera_button_ = new QPushButton(action_icon(ActionIcon::Apply), "Apply");
+  apply_camera_button_->setObjectName("applyCameraButton");
+  apply_camera_button_->setToolTip("Apply pending camera and framing edits without restarting playback.");
+  apply_camera_button_->setStyleSheet("QPushButton:enabled { background: #167d8d; color: white; }");
+  apply_camera_button_->setEnabled(false);
+  connect(apply_camera_button_, &QPushButton::clicked, this, &HStreamWindow::applyCameraControls);
   auto* reset = new QPushButton(action_icon(ActionIcon::Reset), "Reset Controls");
   reset->setObjectName("resetCameraButton");
   reset_defaults_button_ = new QPushButton(action_icon(ActionIcon::Reset), "Reset to Baseline");
@@ -6705,6 +6711,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   action_bar->addWidget(submit_program_button_);
   action_bar->addWidget(pause_button_);
   action_bar->addWidget(restart_stage_button_);
+  action_bar->addWidget(apply_camera_button_);
   action_bar->addWidget(save_preset_button_);
   action_bar->addWidget(reset);
   action_bar->addWidget(reset_defaults_button_);
@@ -12137,6 +12144,10 @@ void HStreamWindow::requestPlay() {
 }
 
 void HStreamWindow::startPipeline() {
+  const auto accept_launch_controls = qScopeGuard([this] {
+    if (pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning)
+      captureAppliedCameraControls();
+  });
   if (program_current_)
     return;
   stopSourceCamera();
@@ -19791,6 +19802,8 @@ void HStreamWindow::updateRunControls() {
     updatePlaybackProgressPresentation();
   }
   updatePresetDirtyState();
+  if (apply_camera_button_ && (external_operation || remote))
+    apply_camera_button_->setEnabled(false);
   if (save_preset_button_ && (external_operation || remote))
     save_preset_button_->setEnabled(false);
   if (auto* prepare = findChild<QPushButton*>("prepareRecordedInt8Button"))
@@ -20945,7 +20958,10 @@ void HStreamWindow::resetCameraControls() {
     for (const QString& id : playtracker_reset_controls) {
       schedulePlaytrackerRuntimeControl(id, cameraControlValue(id));
     }
-    scheduled_playtracker_force_all_targets_ = true;
+    staged_playtracker_force_all_targets_ = true;
+    for (const QString& id : playtracker_reset_controls)
+      staged_playtracker_controls_[id] = cameraControlValue(id);
+    updateCameraApplyState();
   }
   appendLog("camera controls reset to defaults");
   updateStitchFrameTimeAvailability();
@@ -21168,6 +21184,7 @@ bool HStreamWindow::autoInputLensFrozen() const {
 }
 
 void HStreamWindow::updatePresetDirtyState() {
+  updateCameraApplyState();
   updateStitchingStillPreview();
   // Refresh after both interactive edits and signal-blocked preset loads.
   updateCameraControlDependencies();
@@ -21388,6 +21405,7 @@ void HStreamWindow::applyScoreboardPromptEnvironment(QProcessEnvironment& enviro
 }
 
 void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
+  const auto reset_apply = qScopeGuard([this] { captureAppliedCameraControls(); });
   if (stitching_still_preview_)
     stitching_still_preview_->setSource({});
   saved_control_config_load_error_ = "Game settings are still loading";
@@ -24743,7 +24761,10 @@ QString HStreamWindow::writePlaytrackerRuntimeConfig() {
     hm::tracking::CameraControlValues defaults, values;
     for (const auto& [id, value] : camera_defaults_) {
       defaults.emplace(id.toStdString(), value);
-      values.emplace(id.toStdString(), cameraControlValue(id));
+      values.emplace(
+          id.toStdString(),
+          live_update && approved_camera_controls_.count(id) ? approved_camera_controls_.at(id)
+                                                             : cameraControlValue(id));
     }
     const auto& publishing_controls = publishing_playtracker_controls_.has_value() ? *publishing_playtracker_controls_
                                                                                    : scheduled_playtracker_controls_;
@@ -24874,6 +24895,7 @@ void HStreamWindow::failPendingRuntimeControls(const QString& reason) {
   }
   for (const auto& [batch_id, batch] : runtime_control_batches_) {
     (void)batch_id;
+    restoreFailedCameraApply(batch.controls);
     for (const auto& [control_id, control_value] : batch.controls) {
       appendLog(QString("camera control %1=%2 apply=failed reason=%3").arg(control_id).arg(control_value).arg(reason));
     }
@@ -24886,6 +24908,8 @@ void HStreamWindow::finishRuntimeControlBatch(quint64 batch_id, bool failed, con
   const auto batch = runtime_control_batches_.find(batch_id);
   if (batch == runtime_control_batches_.end())
     return;
+  if (failed)
+    restoreFailedCameraApply(batch->second.controls);
   const QString suffix = failed && !reason.isEmpty() ? " reason=" + reason : QString();
   for (const auto& [control_id, control_value] : batch->second.controls) {
     appendLog(QString("camera control %1=%2 apply=%3%4")
@@ -25038,26 +25062,6 @@ bool HStreamWindow::publishRuntimeControlBatch(
 }
 
 bool HStreamWindow::sendLiveCameraControl(const QString& id, double value) {
-  if (!pipeline_process_ || pipeline_process_->state() == QProcess::NotRunning) {
-    return false;
-  }
-  const bool tone_control = hm::program::FindToneControl(id.toStdString()) != nullptr;
-  if (active_run_is_calibration_ && id != "Stitch_Rotate_Degrees" && !(tone_control && active_run_high_bit_depth_)) {
-    return false;
-  }
-  if (id == "Stitch_Rotate_Degrees") {
-    scheduleRotationRuntimeControl(id, value);
-    return false;
-  }
-  const QSet<QString> fixed_edge_rotation_controls = {
-      "Link_Fixed_Edge_Rotation_Left_Right",
-      "Left_Fixed_Edge_Rotation_Angle_x10",
-      "Right_Fixed_Edge_Rotation_Angle_x10",
-  };
-  if (fixed_edge_rotation_controls.contains(id)) {
-    scheduleRotationRuntimeControl(id, cropRotationSuppressed() ? cameraControlValue(id) : value);
-    return false;
-  }
   const QSet<QString> playtracker_live_controls = {
       "Stop_Direction_Change_Delay_Frames",
       "Follower_Box_Scale_x100",
@@ -25090,6 +25094,26 @@ bool HStreamWindow::sendLiveCameraControl(const QString& id, double value) {
     schedulePlaytrackerRuntimeControl(id, value);
     return false;
   }
+  if (!pipeline_process_ || pipeline_process_->state() == QProcess::NotRunning) {
+    return false;
+  }
+  const bool tone_control = hm::program::FindToneControl(id.toStdString()) != nullptr;
+  if (active_run_is_calibration_ && id != "Stitch_Rotate_Degrees" && !(tone_control && active_run_high_bit_depth_)) {
+    return false;
+  }
+  if (id == "Stitch_Rotate_Degrees") {
+    scheduleRotationRuntimeControl(id, value);
+    return false;
+  }
+  const QSet<QString> fixed_edge_rotation_controls = {
+      "Link_Fixed_Edge_Rotation_Left_Right",
+      "Left_Fixed_Edge_Rotation_Angle_x10",
+      "Right_Fixed_Edge_Rotation_Angle_x10",
+  };
+  if (fixed_edge_rotation_controls.contains(id)) {
+    scheduleRotationRuntimeControl(id, cropRotationSuppressed() ? cameraControlValue(id) : value);
+    return false;
+  }
   if (tone_control) {
     schedulePlaycropperRuntimeControl(id, value);
     return false;
@@ -25116,24 +25140,67 @@ void HStreamWindow::scheduleRotationRuntimeControl(const QString& id, int value)
   });
 }
 
-void HStreamWindow::schedulePlaytrackerRuntimeControl(const QString& id, double value) {
-  // The HockeyMON runner has no live setting for breakaway detection, and its
-  // bridge refuses a tuning field it does not know. There these five stay
-  // next-run choices, as player drawing does.
-  if (active_hockeymon_program_ && id.startsWith(QLatin1String("Breakaway_")))
-    return;
-  appendLog(QString("camera control %1=%2 apply=scheduled").arg(id).arg(value));
-  scheduled_playtracker_controls_[id] = value;
-  scheduled_playtracker_controls_ready_ = false;
-  const quint64 generation = ++scheduled_playtracker_control_generation_;
-  QTimer::singleShot(runtime_control_debounce_ms_, this, [this, generation]() {
-    if (generation != scheduled_playtracker_control_generation_ || !pipeline_process_ ||
-        pipeline_process_->state() == QProcess::NotRunning) {
-      return;
+void HStreamWindow::captureAppliedCameraControls() {
+  applied_camera_controls_.clear();
+  hm::tracking::CameraControlValues defaults;
+  for (const auto& [id, value] : camera_defaults_)
+    defaults.emplace(id.toStdString(), value);
+  const auto specs = hm::tracking::PlaytrackerControlSpecs(defaults);
+  if (specs.ok())
+    for (const auto& spec : *specs) {
+      const auto id = QString::fromStdString(spec.id);
+      applied_camera_controls_[id] = cameraControlValue(id);
     }
+  staged_playtracker_controls_.clear();
+  staged_playtracker_force_all_targets_ = false;
+  updateCameraApplyState();
+}
+
+void HStreamWindow::updateCameraApplyState() {
+  if (apply_camera_button_)
+    apply_camera_button_->setEnabled(!staged_playtracker_controls_.empty() || staged_playtracker_force_all_targets_);
+}
+
+void HStreamWindow::restoreFailedCameraApply(const std::map<QString, double>& controls) {
+  for (const auto& [id, value] : controls) {
+    if (!applied_camera_controls_.count(id) || scheduled_playtracker_controls_.count(id))
+      continue;
+    // Keep the current draft available for an explicit retry, never auto-replay
+    // a command whose native outcome is uncertain.
+    staged_playtracker_controls_[id] = cameraControlValue(id);
+  }
+  updateCameraApplyState();
+}
+
+void HStreamWindow::schedulePlaytrackerRuntimeControl(const QString& id, double value) {
+  if (applied_camera_controls_.count(id) && applied_camera_controls_.at(id) == value)
+    staged_playtracker_controls_.erase(id);
+  else
+    staged_playtracker_controls_[id] = value;
+  appendLog(QString("camera control %1=%2 apply=staged").arg(id).arg(value));
+  updateCameraApplyState();
+}
+
+void HStreamWindow::applyCameraControls() {
+  if (staged_playtracker_controls_.empty() && !staged_playtracker_force_all_targets_)
+    return;
+  const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
+  if (running && !active_run_is_calibration_) {
+    for (const auto& [id, value] : staged_playtracker_controls_) {
+      // The HockeyMON bridge has no live breakaway command.
+      if (!active_hockeymon_program_ || !id.startsWith(QLatin1String("Breakaway_")))
+        scheduled_playtracker_controls_[id] = value;
+    }
+    approved_camera_controls_.clear();
+    for (const auto& [id, value] : camera_defaults_)
+      approved_camera_controls_[id] = cameraControlValue(id);
+    scheduled_playtracker_force_all_targets_ |= staged_playtracker_force_all_targets_;
+    ++scheduled_playtracker_control_generation_;
     scheduled_playtracker_controls_ready_ = true;
+  }
+  captureAppliedCameraControls();
+  if (running)
     flushScheduledRuntimeControls();
-  });
 }
 
 void HStreamWindow::schedulePlayerDrawingRuntimeControl() {
@@ -25545,6 +25612,7 @@ void HStreamWindow::flushScheduledRuntimeControls() {
     scheduled_playtracker_force_all_targets_ = false;
     const QString runtime_config_path = writePlaytrackerRuntimeConfig();
     if (runtime_config_path.isEmpty()) {
+      restoreFailedCameraApply(*publishing_playtracker_controls_);
       for (const auto& [control_id, control_value] : *publishing_playtracker_controls_) {
         appendLog(QString("camera control %1=%2 apply=failed reason=runtime config publication")
                       .arg(control_id)
@@ -25557,6 +25625,7 @@ void HStreamWindow::flushScheduledRuntimeControls() {
     const bool published = publishRuntimeControlBatch(
         *publishing_playtracker_controls_, {{"dsplaytracker0", "runtime-tuning-config-file", runtime_config_path}});
     if (!published) {
+      restoreFailedCameraApply(*publishing_playtracker_controls_);
       QFile::remove(runtime_config_path);
       publishing_playtracker_controls_.reset();
       publishing_playtracker_force_all_targets_ = false;

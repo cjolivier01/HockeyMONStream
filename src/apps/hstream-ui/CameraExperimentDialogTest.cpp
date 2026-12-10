@@ -97,6 +97,7 @@ bool edit_trial(CameraExperimentDialog& dialog) {
   const bool original = enabled->isChecked();
   enabled->setChecked(!original);
   enabled->setChecked(original);
+  widget<QPushButton>(dialog, "experimentApply")->click();
   return wait_until(
       [&] { return comparison->count() > count && widget<QPushButton>(dialog, "experimentPrepare")->isEnabled(); });
 }
@@ -128,6 +129,12 @@ bool live_tuning_preview(const QStringList& args) {
   enabled->setChecked(true);
   scale->setValue(1.1);
   scale->setValue(1.9);
+  auto* apply = widget<QPushButton>(dialog, "experimentApply");
+  if (!apply->isEnabled() || wait_until([&] { return views->count() != previous_views; }, 400)) {
+    std::cerr << "Camera edits applied before Apply was clicked\n";
+    return false;
+  }
+  apply->click();
   bool moved_back = false;
   if (!wait_until([&] {
         moved_back |= timeline->value() < before;
@@ -148,6 +155,7 @@ bool live_tuning_preview(const QStringList& args) {
     std::cerr << "Pending edits left Save or Screenshot enabled\n";
     return false;
   }
+  apply->click();
   if (!wait_until([&] { return views->count() > paused_views && screenshot->isEnabled(); }) ||
       timeline->value() != held || play->text() == "Pause" ||
       widget<QLabel>(dialog, "experimentFrameStatus")->text() == prior_frame) {
@@ -177,12 +185,14 @@ bool live_tuning_preview(const QStringList& args) {
   if (wait_until([&] { return views->count() != stopped_views; }, 300))
     return false;
   confirmed->setChecked(true);
+  if (!apply->isEnabled() || wait_until([&] { return views->count() != stopped_views; }, 300))
+    return false;
+  apply->click();
   if (!wait_until([&] { return views->count() > stopped_views; }) || play->text() != "Play preview") {
     std::cerr << "Reconfirmation lost pending camera edits or reopened the preview\n";
     return false;
   }
-  std::cout
-      << "PASS: automatic scale edits coalesce, preserve playing position, refresh paused framing, and respect Stop\n";
+  std::cout << "PASS: Apply batches scale edits, preserve playing position, refresh paused framing, and respect Stop\n";
   return true;
 }
 
@@ -391,8 +401,9 @@ bool recorded_only_preparation() {
         "VALUES('run-recorded',1,1,'run-configuration','startup','','run-config.yaml',?)");
     event.Bind(
         1,
-        std::string("game: {videos: {left: [left.mp4], right: [right.mp4]}}\n"
-                    "rink: {camera: {fixed_edge_rotation_angle: [4, 6]}}\n"));
+        std::string(
+            "game: {videos: {left: [left.mp4], right: [right.mp4]}}\n"
+            "rink: {camera: {fixed_edge_rotation_angle: [4, 6]}}\n"));
     event.Execute();
     hm::recording::Statement geometry(
         db.get(),
@@ -790,7 +801,7 @@ bool smoke() {
     return false; // Restoring visibility is itself a different presented layout.
   auto* first_override = widget<QCheckBox>(first, "experimentOverride_Max_Speed_X_x10");
   auto* first_value = widget<QDoubleSpinBox>(first, "experimentValue_Max_Speed_X_x10");
-  if (first_value->isEnabled() || first.findChild<QPushButton*>("experimentApply"))
+  if (first_value->isEnabled() || !first.findChild<QPushButton*>("experimentApply"))
     return false;
   first_override->setChecked(true);
   first_value->setValue(3.5);
