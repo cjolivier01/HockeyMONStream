@@ -15288,6 +15288,9 @@ bool test_camera_controls(HStreamWindow* window) {
   max_speed_x->setValue(460);
   max_speed_y->setValue(480);
   max_speed_y->setValue(0);
+  if (!expect(QTest::qWaitFor([&] { return apply_camera->isEnabled(); }, 2000),
+              "The next camera draft becomes applicable after Reset is acknowledged"))
+    return false;
   activate(apply_camera);
   for (int i = 0; i < 50; ++i) {
     QApplication::processEvents();

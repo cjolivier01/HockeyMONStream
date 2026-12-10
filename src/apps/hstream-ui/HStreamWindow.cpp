@@ -7859,8 +7859,8 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
   auto* layout = new QVBoxLayout(group);
   auto* association = new QLabel(
       program_stage
-          ? "These controls affect Program frames after stitching. Detection precision applies on the next run; "
-            "other controls apply live. Save Preset keeps the settings."
+          ? "These controls affect Program frames after stitching. Camera edits wait for Apply. "
+            "Detection precision applies on the next run. Save Preset keeps the settings."
           : "Stitch rotation affects the stitched canvas before play tracking. It applies live while the pipeline "
             "is running; Save Preset keeps it for the next run.");
   association->setObjectName(program_stage ? "programControlAssociation" : "stitchedControlAssociation");

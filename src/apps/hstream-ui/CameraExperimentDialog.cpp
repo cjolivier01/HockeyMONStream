@@ -878,6 +878,8 @@ struct CameraExperimentDialog::Impl {
   }
 
   bool tuning_pending() const {
+    if (session && session->baseline().empty())
+      return false;
     return applied_tuning_state ? tuning_state() != *applied_tuning_state : tuning_edited;
   }
 
