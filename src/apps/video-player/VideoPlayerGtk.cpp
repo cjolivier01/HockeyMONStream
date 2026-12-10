@@ -17,4 +17,12 @@ void install_value_control_wheel_guard(GtkWidget* widget) {
   g_signal_connect(widget, "scroll-event", G_CALLBACK(consume_value_control_scroll), nullptr);
 }
 
+void select_playlist_row(GtkTreeView* view, GtkTreeSelection* selection, GtkTreePath* path) {
+  if (!view || !selection || !path) {
+    return;
+  }
+  gtk_tree_selection_select_path(selection, path);
+  gtk_tree_view_set_cursor(view, path, nullptr, FALSE);
+}
+
 } // namespace hm::video_player

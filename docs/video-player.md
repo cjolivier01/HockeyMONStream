@@ -47,7 +47,7 @@ codec/filter options remain outside this target.
 | S | Stop and return to the start |
 | Left / Right | Seek backward / forward five seconds |
 | Shift+Left / Shift+Right | Seek backward / forward thirty seconds |
-| Up / Down | Raise / lower volume |
+| Up / Down | Raise / lower volume outside the playlist; navigate rows when the playlist has focus |
 | N / P | Next / previous playlist item |
 | Delete | Remove the selected playlist item |
 | Ctrl+Delete | Clear the playlist |

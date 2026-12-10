@@ -527,7 +527,6 @@ static void destroy_pipeline(AppState* app) {
   if (!app) {
     return;
   }
-  app->pipeline_generation.fetch_add(1, std::memory_order_acq_rel);
   if (app->advance_source_id != 0) {
     g_source_remove(app->advance_source_id);
     app->advance_source_id = 0;
@@ -540,6 +539,9 @@ static void destroy_pipeline(AppState* app) {
     gst_element_set_state(app->gst.pipeline, GST_STATE_NULL);
     gst_object_unref(app->gst.pipeline);
   }
+  // Old probes can only capture the preceding generation while teardown runs.
+  // Advance it after NULL and the final unref have retired those probes.
+  app->pipeline_generation.fetch_add(1, std::memory_order_acq_rel);
   app->gst.reset();
   app->duration_ns = GST_CLOCK_TIME_NONE;
   app->decoded_position_ns.store(-1, std::memory_order_release);
@@ -771,7 +773,7 @@ static void update_playlist_view(AppState* app) {
   }
   if (app->ui.playlist_selection && app->current_index >= 0) {
     GtkTreePath* path = gtk_tree_path_new_from_indices(app->current_index, -1);
-    gtk_tree_selection_select_path(app->ui.playlist_selection, path);
+    hm::video_player::select_playlist_row(GTK_TREE_VIEW(app->ui.playlist_view), app->ui.playlist_selection, path);
     gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(app->ui.playlist_view), path, nullptr, FALSE, 0.0, 0.0);
     gtk_tree_path_free(path);
   }
@@ -1081,7 +1083,12 @@ static RecordingEosResult inject_recording_eos(AppState* app) {
   if (event_sent) {
     return RecordingEosResult::kSent;
   }
-  return branch_flow == GST_FLOW_EOS ? RecordingEosResult::kAlreadyComplete : RecordingEosResult::kError;
+  if (app->gst.encode_eos_received.load(std::memory_order_acquire)) {
+    return RecordingEosResult::kAlreadyComplete;
+  }
+  // Tee EOS only proves the event entered the encode queue. Wait for the
+  // downstream filesink barrier when qtmux is still finishing the trailer.
+  return branch_flow == GST_FLOW_EOS ? RecordingEosResult::kSent : RecordingEosResult::kError;
 }
 
 static gboolean headless_force_quit_cb(gpointer user_data) {
