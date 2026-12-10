@@ -1136,6 +1136,7 @@ class HStreamWindow : public QMainWindow {
   std::map<QString, QLabel*> stitched_color_value_labels_;
   QLabel* stitched_color_precision_status_{nullptr};
   std::map<QString, double> camera_defaults_;
+  std::optional<std::pair<double, double>> loaded_follower_scale_;
   bool editing_defaults_{false};
   bool building_defaults_template_{false};
   bool defaults_reset_pending_{false};

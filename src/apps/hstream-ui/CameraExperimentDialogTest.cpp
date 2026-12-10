@@ -144,6 +144,10 @@ bool live_tuning_preview(const QStringList& args) {
   const int held = timeline->value(), paused_views = views->count();
   const QString prior_frame = widget<QLabel>(dialog, "experimentFrameStatus")->text();
   scale->setValue(1.05);
+  if (widget<QPushButton>(dialog, "experimentSave")->isEnabled() || screenshot->isEnabled()) {
+    std::cerr << "Pending edits left Save or Screenshot enabled\n";
+    return false;
+  }
   if (!wait_until([&] { return views->count() > paused_views && screenshot->isEnabled(); }) ||
       timeline->value() != held || play->text() == "Pause" ||
       widget<QLabel>(dialog, "experimentFrameStatus")->text() == prior_frame) {
@@ -166,6 +170,17 @@ bool live_tuning_preview(const QStringList& args) {
     return false;
   if (wait_until([&] { return play->text() == "Pause" || screenshot->isEnabled(); }, 500))
     return false;
+  auto* confirmed = widget<QCheckBox>(dialog, "experimentUncropped");
+  confirmed->setChecked(false);
+  const int stopped_views = views->count();
+  scale->setValue(1.3);
+  if (wait_until([&] { return views->count() != stopped_views; }, 300))
+    return false;
+  confirmed->setChecked(true);
+  if (!wait_until([&] { return views->count() > stopped_views; }) || play->text() != "Play preview") {
+    std::cerr << "Reconfirmation lost pending camera edits or reopened the preview\n";
+    return false;
+  }
   std::cout
       << "PASS: automatic scale edits coalesce, preserve playing position, refresh paused framing, and respect Stop\n";
   return true;

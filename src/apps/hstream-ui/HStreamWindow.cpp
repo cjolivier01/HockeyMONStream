@@ -5282,6 +5282,9 @@ void HStreamWindow::loadBaselineDefaults() {
   camera_defaults_["Oversized_Player_Percent"] = nonnegative_percentage(require("rink.tracking.cam_oversized_percent"));
   camera_defaults_["Follower_Box_Scale_x100"] =
       std::llround(require("rink.camera.follower_box_scale_width").as<double>() * 100.0);
+  loaded_follower_scale_ = std::make_pair(
+      require("rink.camera.follower_box_scale_width").as<double>(),
+      require("rink.camera.follower_box_scale_height").as<double>());
   checked("Zoom_In_Aggressiveness", integer("rink.camera.zoom_in_aggressiveness"), 0, 100);
   checked("Overshoot_Stop_Delay_Frames", integer("rink.camera.breakaway_detection.overshoot_stop_delay_count"), 0, 60);
   checked(
@@ -7879,7 +7882,9 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
     auto* content = new QWidget();
     content->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     auto* content_layout = new QVBoxLayout(content);
-    if (!specs.empty() && std::string_view(specs.front().id) == "Zoom_In_Aggressiveness") {
+    if (std::any_of(specs.begin(), specs.end(), [](const auto& spec) {
+          return std::string_view(spec.id) == "Zoom_In_Aggressiveness";
+        })) {
       addCameraSpinBox(
           content_layout,
           "Ignore_Largest_Count",
@@ -11699,8 +11704,11 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
                         'g',
                         std::numeric_limits<double>::max_digits10));
     const double follower_scale = cameraControlValue("Follower_Box_Scale_x100") / 100.0;
+    const bool unchanged_scale = loaded_follower_scale_ &&
+        cameraControlValue("Follower_Box_Scale_x100") == std::llround(loaded_follower_scale_->first * 100.0);
     args << QString("--options=rink.camera.follower_box_scale_width=%1").arg(follower_scale)
-         << QString("--options=rink.camera.follower_box_scale_height=%1").arg(follower_scale);
+         << QString("--options=rink.camera.follower_box_scale_height=%1")
+                .arg(unchanged_scale ? loaded_follower_scale_->second : follower_scale);
     args
         << QString("--options=rink.camera.zoom_in_aggressiveness=%1").arg(cameraControlValue("Zoom_In_Aggressiveness"));
     if (capture_telemetry) {
@@ -20782,6 +20790,7 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
 }
 
 void HStreamWindow::resetCameraControls() {
+  loaded_follower_scale_.reset();
   const bool pipeline_running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
   if (!pipeline_running) {
     control_point_selection_ = default_control_point_selection_;
@@ -21579,6 +21588,9 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
     const QString staged_selection = controlPointSelectionFromGameConfig(config);
     const QString staged_resolution = controlPointResolutionFromGameConfig(config);
     const auto effective_preferences = merge_yaml_maps(baseline_config_, config);
+    loaded_follower_scale_ = std::make_pair(
+        hm::get_node(effective_preferences, "rink.camera.follower_box_scale_width")->as<double>(),
+        hm::get_node(effective_preferences, "rink.camera.follower_box_scale_height")->as<double>());
     const bool staged_realtime = hm::get_node(effective_preferences, "playback.realtime")->as<bool>();
     const bool staged_telemetry = hm::get_node(effective_preferences, "telemetry.enabled")->as<bool>();
     const auto staged_filtering = controlPointFilteringFromGameConfig(config);
@@ -21690,6 +21702,7 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
       if (lookup_yaml_path(config, path, &value))
         stage_control(id, rounded_control(path, value.as<double>() * scale));
     };
+    stage_scaled_path("rink.camera.follower_box_scale_width", "Follower_Box_Scale_x100", 100.0);
     stage_scaled_path(
         "rink.camera.breakaway_detection.min_considered_group_velocity", "Breakaway_Skater_Speed_x10", 10.0);
     stage_scaled_path("rink.camera.breakaway_detection.group_ratio_threshold", "Breakaway_Group_Share_x100", 100.0);
@@ -22529,8 +22542,6 @@ bool HStreamWindow::applySavedControlConfig(
            "rink.camera.stop_cancel_hysteresis_frames",
            "rink.camera.stop_delay_cooldown_frames",
            "rink.camera.time_to_dest_speed_limit_frames",
-           "rink.camera.follower_box_scale_width",
-           "rink.camera.follower_box_scale_height",
            "rink.camera.zoom_in_aggressiveness",
            "rink.tracking.cam_ignore_referees",
            "rink.tracking.cam_ignore_goalies",
@@ -22908,12 +22919,19 @@ bool HStreamWindow::applySavedControlConfig(
     config["rink"]["camera"]["time_to_dest_speed_limit_frames"] = slider_value("Time_To_Dest_Speed_Limit_Frames");
     mark_runtime_key("rink.camera.time_to_dest_speed_limit_frames");
   }
+  if (!loaded_follower_scale_ && config["rink"] && config["rink"]["camera"]) {
+    config["rink"]["camera"].remove("follower_box_scale_width");
+    config["rink"]["camera"].remove("follower_box_scale_height");
+  }
   if (has_control(controls, "Follower_Box_Scale_x100")) {
     // One control for both axes: the follower holds a fixed aspect, so a
     // separate height ratio has nothing to express.
     const double scale = slider_value("Follower_Box_Scale_x100") / 100.0;
     config["rink"]["camera"]["follower_box_scale_width"] = scale;
-    config["rink"]["camera"]["follower_box_scale_height"] = scale;
+    config["rink"]["camera"]["follower_box_scale_height"] = loaded_follower_scale_ &&
+            slider_value("Follower_Box_Scale_x100") == std::llround(loaded_follower_scale_->first * 100.0)
+        ? loaded_follower_scale_->second
+        : scale;
     mark_runtime_key("rink.camera.follower_box_scale_width");
     mark_runtime_key("rink.camera.follower_box_scale_height");
   }
@@ -25590,6 +25608,8 @@ QSlider* HStreamWindow::addSlider(
   camera_value_labels_[id] = value_label;
   camera_defaults_[id] = value;
   connect(slider, &QSlider::valueChanged, this, [this, id, value_label](int new_value) {
+    if (id == "Follower_Box_Scale_x100")
+      loaded_follower_scale_.reset();
     value_label->setText(QString::number(new_value));
     synchronizeFixedEdgeRotationControls(id, new_value);
     const bool sent_live = sendLiveCameraControl(id, new_value);

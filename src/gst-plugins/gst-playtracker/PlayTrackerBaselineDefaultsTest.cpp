@@ -888,6 +888,21 @@ play-tracker:
       draw_context.follower_box_runtime_tuning && draw_context.follower_box_runtime_tuning->scale_dest_width == 1.8f &&
           draw_context.follower_box_runtime_tuning->scale_dest_height == 1.8f,
       "A recreated tracker must retain the live follower scale");
+  const auto fast_scale = draw_tracker.play_tracker_config.living_boxes.front().scale_dest_width;
+  for (bool both_targets : {false, true}) {
+    auto scale = *width_only;
+    scale.apply_to_fast_box = true;
+    scale.apply_to_follower_box = both_targets;
+    scale.scale_dest_width = scale.scale_dest_height = both_targets ? 1.45f : 1.9f;
+    scale.zoom_in_aggressiveness = 25;
+    ok &= expect(
+        DsPlayTrackerCtxApplyRuntimeTuning(&draw_context, scale).ok() &&
+            near(draw_tracker.play_tracker_config.living_boxes.front().scale_dest_width, fast_scale) &&
+            near(draw_tracker.play_tracker_config.living_boxes.back().scale_dest_width, *scale.scale_dest_width) &&
+            draw_context.follower_box_runtime_tuning->scale_dest_width == scale.scale_dest_width &&
+            !draw_context.fast_box_runtime_tuning->scale_dest_width,
+        "Follower framing and reset must ignore the motion target selectors and leave fast scale unchanged");
+  }
   const auto size_tuning = DsPlayTrackerLoadRuntimeTuningContents(R"(
 play-tracker:
   hstream-apply-to-fast-box: false

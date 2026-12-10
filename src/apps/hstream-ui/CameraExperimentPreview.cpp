@@ -562,9 +562,9 @@ bool CameraExperimentPreview::UpdateTrajectory(std::shared_ptr<const std::vector
     current = s.presented.value_or(s.target);
     playing = s.playing;
   }
-  // The pad probe reads the replacement on the next frame. Seeking here
-  // during playback would flush the decoder and reset its clock.
-  return playing || Seek(current, false, error);
+  // Re-present the current sample through the existing generation fence. Old
+  // queued crops must not acknowledge the new trajectory, even at range end.
+  return Seek(current, playing, error);
 }
 
 bool CameraExperimentPreview::Seek(std::size_t index, bool play, std::string* error) {
