@@ -16501,8 +16501,8 @@ bool test_preset_reload_with_missing_tracker() {
       "  stitching_calibration: {frame_count: 4, control_points: 1700}\n"
       "  playback_start_time: '00:12:30.250'\n");
   config["pipeline"]["ds-playtracker"]["config-file"] = missing_tracker;
-  config["rink"]["camera"]["follower_box_scale_width"] = 1.8;
-  config["rink"]["camera"]["follower_box_scale_height"] = 1.2;
+  config["rink"]["camera"]["follower_box_scale_width"] = 1.456;
+  config["rink"]["camera"]["follower_box_scale_height"] = 1.678;
   config["hstream_ui"]["generated_runtime_keys"] = YAML::Load("[pipeline.ds-playtracker.config-file]");
   config["hstream_ui"]["generated_runtime_values"]["pipeline.ds-playtracker.config-file"] =
       "_hockeymon/hstream-ui/previous-tracker.yaml";
@@ -16538,7 +16538,7 @@ bool test_preset_reload_with_missing_tracker() {
     }
     if (!expect(
             window.cameraControlValue("Ignore_Largest_Count") == 3 &&
-                window.cameraControlValue("Follower_Box_Scale_x100") == 180 &&
+                window.cameraControlValue("Follower_Box_Scale_x100") == 146 &&
                 HStreamWindowTestAccess::pipelineArguments(&window).contains(
                     "--options=rink.camera.follower_box_scale_height=1.2") &&
                 window.cameraControlValue("Breakaway_Group_Share_x100") == 63 &&
@@ -16577,8 +16577,8 @@ bool test_preset_reload_with_missing_tracker() {
       // rounded to its slider step and the default-valued speed is not dropped.
       YAML::Node kept_share, kept_speed;
       bool kept_others = true;
-      kept_others &= saved["rink"]["camera"]["follower_box_scale_width"].as<double>() == 1.8 &&
-          saved["rink"]["camera"]["follower_box_scale_height"].as<double>() == 1.2;
+      kept_others &= saved["rink"]["camera"]["follower_box_scale_width"].as<double>() == 1.456 &&
+          saved["rink"]["camera"]["follower_box_scale_height"].as<double>() == 1.678;
       for (const auto& [key, value] :
            {std::pair{"group_velocity_speed_ratio", 0.45},
             std::pair{"scale_speed_constraints", 2.5},

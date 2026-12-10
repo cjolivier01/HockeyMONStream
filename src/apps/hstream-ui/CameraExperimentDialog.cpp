@@ -599,6 +599,7 @@ struct CameraExperimentDialog::Impl {
   QTimer* tuning_timer{nullptr};
   std::uint64_t tuning_revision{0};
   std::uint64_t applied_tuning_revision{0};
+  bool tuning_edited{false};
   bool live_update{false};
   QPushButton* cancel{nullptr};
   QPushButton* play{nullptr};
@@ -862,8 +863,10 @@ struct CameraExperimentDialog::Impl {
     ++tuning_revision;
     if (session && !source_dirty && !session->baseline().empty() && uncropped->isChecked() && !closing_result)
       tuning_timer->start();
-    if (save)
+    if (save) {
+      tuning_edited = true;
       update_controls();
+    }
   }
 
   absl::StatusOr<DsPlayTrackerRuntimeTuning> tuning() const {
@@ -1282,7 +1285,8 @@ struct CameraExperimentDialog::Impl {
       } else if (!result.error.empty()) {
         show_status(QString::fromStdString(result.error), true);
       } else if (result.session) {
-        applied_tuning_revision = result.tuning_revision;
+        if (result.initial_trial || result.session->baseline().empty() || !tuning_edited)
+          applied_tuning_revision = result.tuning_revision;
         close_preview();
         session = std::move(result.session);
         rink_mask = std::move(result.rink_mask);
@@ -1376,6 +1380,8 @@ struct CameraExperimentDialog::Impl {
       saving = false;
       live_update = false;
       busy(false);
+      if (prepared_session && tuning_revision != applied_tuning_revision && uncropped->isChecked())
+        tuning_timer->start();
       if (start_playback && prepared_session && !cancelled && session && !source_dirty)
         open_preview(true, current);
     }

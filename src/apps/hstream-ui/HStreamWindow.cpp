@@ -11706,9 +11706,18 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
     const double follower_scale = cameraControlValue("Follower_Box_Scale_x100") / 100.0;
     const bool unchanged_scale = loaded_follower_scale_ &&
         cameraControlValue("Follower_Box_Scale_x100") == std::llround(loaded_follower_scale_->first * 100.0);
-    args << QString("--options=rink.camera.follower_box_scale_width=%1").arg(follower_scale)
+    args << QString("--options=rink.camera.follower_box_scale_width=%1")
+                .arg(
+                    unchanged_scale ? loaded_follower_scale_->first : follower_scale,
+                    0,
+                    'g',
+                    std::numeric_limits<double>::max_digits10)
          << QString("--options=rink.camera.follower_box_scale_height=%1")
-                .arg(unchanged_scale ? loaded_follower_scale_->second : follower_scale);
+                .arg(
+                    unchanged_scale ? loaded_follower_scale_->second : follower_scale,
+                    0,
+                    'g',
+                    std::numeric_limits<double>::max_digits10);
     args
         << QString("--options=rink.camera.zoom_in_aggressiveness=%1").arg(cameraControlValue("Zoom_In_Aggressiveness"));
     if (capture_telemetry) {
@@ -22927,7 +22936,10 @@ bool HStreamWindow::applySavedControlConfig(
     // One control for both axes: the follower holds a fixed aspect, so a
     // separate height ratio has nothing to express.
     const double scale = slider_value("Follower_Box_Scale_x100") / 100.0;
-    config["rink"]["camera"]["follower_box_scale_width"] = scale;
+    config["rink"]["camera"]["follower_box_scale_width"] = loaded_follower_scale_ &&
+            slider_value("Follower_Box_Scale_x100") == std::llround(loaded_follower_scale_->first * 100.0)
+        ? loaded_follower_scale_->first
+        : scale;
     config["rink"]["camera"]["follower_box_scale_height"] = loaded_follower_scale_ &&
             slider_value("Follower_Box_Scale_x100") == std::llround(loaded_follower_scale_->first * 100.0)
         ? loaded_follower_scale_->second

@@ -964,6 +964,21 @@ bool play_before_prepare_uses_baseline(const QString& manifest) {
 }
 
 bool confirmation(const QString& manifest) {
+  {
+    CameraExperimentDialog edited;
+    edited.show();
+    widget<QLineEdit>(edited, "experimentManifest")->setText(manifest);
+    widget<QDoubleSpinBox>(edited, "experimentDuration")->setValue(1);
+    widget<QCheckBox>(edited, "experimentOverride_Follower_Box_Scale_x100")->setChecked(true);
+    widget<QDoubleSpinBox>(edited, "experimentValue_Follower_Box_Scale_x100")->setValue(1.8);
+    widget<QCheckBox>(edited, "experimentUncropped")->setChecked(true);
+    widget<QPushButton>(edited, "experimentPrepare")->click();
+    if (!wait_until([&] { return widget<QComboBox>(edited, "experimentComparison")->count() == 3; })) {
+      std::cerr << "Preparation dropped explicit camera edits: "
+                << widget<QLabel>(edited, "experimentStatus")->text().toStdString() << '\n';
+      return false;
+    }
+  }
   if ((manifest.endsWith(".db") || manifest.endsWith(".sqlite")) && !play_before_prepare_uses_baseline(manifest))
     return false;
   CameraExperimentDialog dialog;

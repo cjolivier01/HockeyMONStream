@@ -148,11 +148,15 @@ current configuration.
    These parameters are enabled for the trial; uncheck any parameter to retain
    its historical value instead. Edits automatically calculate a new trial after
    the shared runtime-control debounce. Confirm the video source before edits
-   can create a trial. A playing preview adopts the new framing without seeking
-   or rebuilding its decoder; a paused preview refreshes the same frame and
+   can create a trial. The preview refreshes its current sample through a new
+   presentation generation before accepting the new crop. This seeks the saved
+   panorama and rebuilds an original-camera graph at that sample; playback may
+   briefly refresh but does not restart the range. A paused preview stays on the same frame and
    remains paused. Rapid edits coalesce, and a superseded Qt calculation is
    discarded before its result reaches the preview. Source, Save, and
    playback-rate controls retain their pause requirements.
+   In the browser, Pause and Stop requested during calculation hide the pending
+   preview immediately and run after that calculation finishes.
 7. Use **View** to compare the recorded original, recomputed baseline, and named
    trials. **Repeat range**, the timeline, and the frame buttons revisit the same
    passage. A frame step completes when the GPU renderer presents its matching
