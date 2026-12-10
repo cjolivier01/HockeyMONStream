@@ -19,7 +19,9 @@ the GPU for just the selected passage, without saving a stitched movie or rerunn
 inference. Native SQLite recordings use their archived launch configuration for
 camera order, chapter order, source starts, synchronization, blend, rotation,
 precision, and tone. The selected maps must also reproduce the recorded
-Hugin/rotation/canvas generation and exact artifact revision. Preparation reports
+Hugin/rotation/canvas generation. Their own revision is a digest of what was
+loaded, carried to the stitcher so the maps cannot change between preparation
+and playback; it is not compared against the recording. Preparation reports
 a mismatch instead of substituting a newer calibration. A selected segment whose
 geometry has no stitched-output identity, including a maskless segment, requires
 its uncropped stitched archive rather than launch-time rotation. Preparation does
@@ -54,7 +56,10 @@ selection. A unique stitched archive with the same generation is paired as its
 panorama candidate when a canonical game database has one completed selected-game
 run and an unambiguous stitched candidate. Merged databases, foreign-prefix
 databases and duplicate archives stay unbound and require explicit media
-selection. Manual database and legacy selections remain available as **Custom
+selection. The two interfaces part company on how far that goes: the browser
+refuses such a version outright, while Qt lists it as an ordinary row and
+picks the highest generation as Latest, so a foreign-prefix file with a
+completed run for this game can be the Latest one there. Manual database and legacy selections remain available as **Custom
 recording**. Versions without a stitched archive can still use compatible original
 cameras or metadata-only inspection.
 

@@ -45,6 +45,16 @@ bool boolean(const QJsonObject& value, const char* key) {
   require(value.value(key).isBool(), std::string("Expected boolean camera field ") + key);
   return value.value(key).toBool();
 }
+// The one place the shipped trajectory default is read on this side. Qt reads
+// the same key, so the two cannot drift, and neither carries a literal.
+QString BaselineTrajectoryMode() {
+  const auto baseline = take(hm::baseline_config::load());
+  const auto preferences = baseline.values["camera_experiments"];
+  require(preferences && preferences.IsMap(), "Missing required camera_experiments baseline preferences");
+  const auto mode = preferences["trajectory_mode"];
+  require(mode && mode.IsScalar(), "Missing required camera_experiments.trajectory_mode baseline preference");
+  return QString::fromStdString(mode.as<std::string>());
+}
 double number(const QJsonObject& value, const char* key, double minimum, double maximum) {
   require(value.contains(key), std::string("Missing camera field ") + key);
   return Number(value, key, minimum, maximum, minimum);
@@ -434,11 +444,13 @@ QJsonObject RunCameraExperiment(
     const std::function<bool()>& interrupted) {
   require(preview_port >= 1024 && preview_port <= 65535, "Camera experiments require a supervised signaling port");
   replay::PrepareOptions options;
-  // Required, like every other field of this payload. The shipped default
-  // lives in camera_experiments.trajectory_mode and the caller resolves it
-  // from there; accepting a missing key here would be a second default, and
-  // one that cannot follow the baseline if it changes.
-  const QString trajectory_mode = RequiredString(request.payload, "trajectory_mode", 32);
+  // A web that predates this field still submits camera experiments, and
+  // native merges first, so a missing key cannot be refused. It is resolved
+  // from camera_experiments.trajectory_mode in the shipped baseline, which
+  // is where Qt reads the same default, rather than from a literal here.
+  const QString trajectory_mode = request.payload.contains("trajectory_mode")
+      ? RequiredString(request.payload, "trajectory_mode", 32)
+      : BaselineTrajectoryMode();
   require(trajectory_mode == "current" || trajectory_mode == "recorded", "Unsupported camera trajectory mode");
   options.manifest_path = Contained(request.root, RequiredString(request.payload, "database")).string();
   const auto extension = std::filesystem::path(options.manifest_path).extension();

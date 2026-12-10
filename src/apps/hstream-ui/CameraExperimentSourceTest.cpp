@@ -411,6 +411,13 @@ int main() {
         direct_frame.follower->bottom != 70 || !direct_frame.overlays ||
         direct_frame.overlays->player_rects.size() != 1)
       throw std::runtime_error("Recorded-only replay did not use archived camera and track rows");
+    // The tracks table stores left/top/width/height; the overlay carries
+    // left/top/right/bottom. A row of 1,2,30,40 is the only thing holding
+    // that conversion, and getting it wrong misplaces and resizes every
+    // recorded player box without failing anything else.
+    const auto& player = direct_frame.overlays->player_rects.front().rect;
+    if (player.left != 1.0F || player.top != 2.0F || player.width != 30.0F || player.height != 40.0F)
+      throw std::runtime_error("Recorded-only replay mis-converted an archived track rectangle");
     if (direct_frame.edge_rotation_left != 12.5F || direct_frame.edge_rotation_right != 35.0F)
       throw std::runtime_error("Recorded-only replay lost its archived fixed-edge camera rotation");
     const std::string native_fallback_launch =

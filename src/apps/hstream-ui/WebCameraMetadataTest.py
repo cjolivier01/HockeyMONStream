@@ -48,7 +48,9 @@ def check(binary, replay, root, *, selected_media, dense=False):
         "payload": {
             "database": str(manifest.relative_to(root)),
             "run_id": "legacy",
-            "trajectory_mode": "current",
+            # Deliberately absent. A web that predates the trajectory field
+            # still submits this shape, and native merges first, so the
+            # adapter has to resolve the shipped default rather than refuse.
             "media_kind": "panorama",
             "archive_path": "",
             "start_seconds": 0,
@@ -459,11 +461,14 @@ def recorded_only(binary, replay, root):
             "duration_seconds": 2,
             "playback_start_seconds": 0,
             "video_origin_seconds": 0,
-            "source_confirmed": False,
+            # Confirmed, so the trial below is refused for being recorded
+            # rather than for an unconfirmed source.
+            "source_confirmed": True,
             "loop": False,
             "realtime": True,
             "players": False,
-            "play": False,
+            # Asked for, and masked at launch below.
+            "play": True,
             "rink": False,
         },
     }
@@ -528,6 +533,10 @@ def recorded_only(binary, replay, root):
 
         try:
             wait(lambda event: event["kind"] == "catalog")
+            # Play was requested but a recorded-only session has no native
+            # policy to draw, so the reported state must come back false.
+            state = wait(lambda event: event["kind"] == "state")
+            assert state["play"] is False, state
             catalog = json.loads((root / "camera-experiment-catalog.json").read_text())
             assert catalog["view_count"] == 1, catalog
             assert catalog["replay_enabled"] is False, catalog
@@ -547,6 +556,9 @@ def recorded_only(binary, replay, root):
                 frame_goals=False,
                 adaptive_zoom=False,
             )
+            # A recorded-only session has no native policy to draw, so the
+            # Play overlay is refused rather than quietly dropped.
+            command("overlays", "rejected", play=True, players=False, rink=False)
             command("close")
             assert process.wait(timeout=10) == 0, "".join(lines)
             thread.join(timeout=2)
