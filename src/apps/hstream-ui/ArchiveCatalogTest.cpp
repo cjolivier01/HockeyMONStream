@@ -80,6 +80,17 @@ int main() {
         "an archive with no sidecar must report an unknown start time");
   }
 
+  {
+    QTemporaryDir labeled;
+    for (const auto& name : {"game-program_8k_output-with-audio--first-8.mp4",
+                             "game-program_8k_output-with-audio--trial_2-10.mp4",
+                             "game-program_8k_output-with-audio-9.mp4"})
+      ok &= expect(write_file(QDir(labeled.path()).filePath(name), "video"), "Write labeled archive");
+    const auto found = DiscoverArchives(labeled.path(), "game");
+    ok &= expect(found.size() == 3 && found[0].generation == 10 && found[1].generation == 9 &&
+                 found[2].generation == 8, "Labeled archives sort by numeric generation");
+  }
+
   // A game id is free text, so it can hold the characters a shell glob would
   // read as wildcards.
   ok &= expect(

@@ -62,6 +62,8 @@ int main(int argc, char** argv) {
   try {
     if (argc >= 3 && std::string(argv[1]) == "--produce") {
       const std::string mode = argc > 3 ? argv[3] : "";
+      if (mode == "--label")
+        pub::SetOutputLabel("camera trial-2");
       if (mode == "--empty" || mode == "--video-only" || mode == "--disable-telemetry") {
         if (mode == "--disable-telemetry")
           pub::RequireTelemetry(false);
@@ -96,6 +98,28 @@ int main(int argc, char** argv) {
         fixture.string() + "'";
     require(std::system(make_fixture.c_str()) == 0, "create real encoded test fixture");
     const std::vector<std::string> command = {fs::canonical(argv[0]).string(), "--produce", fixture.string()};
+    {
+      const auto game = base / "labeled/game";
+      const auto root = base / "labeled/work";
+      fs::create_directories(game);
+      std::ofstream(game / "game-program_8k_output-with-audio--earlier-7.mp4") << "history";
+      std::ofstream(game / "game-program_8k_output-with-audio--123.mp4") << "unversioned working output";
+      auto labeled = command;
+      labeled.push_back("--label");
+      require(pub::RunJob(game, root, "labeled-first", labeled) == 0, "publish labeled run");
+      for (const auto& name :
+           {"game-program_8k_output-with-audio--camera_trial_2-8.mp4",
+            "game-program_4k_output-with-audio--camera_trial_2-8.mp4",
+            "game-stitched_output-with-audio--camera_trial_2-8.mp4",
+            "game_telemetry--camera_trial_2-8.db"})
+        require(fs::is_regular_file(game / name), std::string("labeled artifact: ") + name);
+      require(
+          hm::recording::TelemetryDatabaseGeneration("game_telemetry--camera_trial_2-8.db") == 8,
+          "telemetry label does not change generation");
+      require(pub::RunJob(game, root, "labeled-first", {"/bin/false"}) == 0, "labeled retry retains names");
+      require(pub::RunJob(game, root, "labeled-next", command) == 0, "unlabeled run follows labeled run");
+      require(fs::exists(game / "game-program_8k_output-with-audio-9.mp4"), "labels share numeric sequence");
+    }
     {
       const auto game = base / "contained-work";
       fs::create_directories(game);

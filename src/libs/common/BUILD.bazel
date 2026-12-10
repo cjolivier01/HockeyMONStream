@@ -852,3 +852,16 @@ cc_test(
     size = "small",
     deps = [":packed_frame_color"],
 )
+
+cc_library(
+    name = "output_label",
+    hdrs = ["OutputLabel.h"],
+    include_prefix = "hstream/src/libs/common",
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "output_label_test",
+    srcs = ["OutputLabelTest.cpp"],
+    deps = [":output_label"],
+)

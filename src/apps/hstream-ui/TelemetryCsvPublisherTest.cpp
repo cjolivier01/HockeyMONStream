@@ -107,6 +107,8 @@ bool archive_generation_test(const QString& root) {
       "mask collisions must prevent publication");
   ok &= write_file(QDir(game).filePath("game-stitched_output-with-audio-1001.mp4"), "old video");
   ok &= expect(next_archive_generation(game) == 1002, "generation count must not stop at 999");
+  write_file(QDir(game).filePath("game-program_8k_output-with-audio--camera_trial-1100.mp4"), "archive");
+  ok &= expect(next_archive_generation(game) == 1101, "labels must share the archive generation sequence");
   return ok;
 }
 

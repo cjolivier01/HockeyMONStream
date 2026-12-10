@@ -1076,8 +1076,9 @@ QString finalized_archive_csv_suffix(const QString& archive_path, const QString&
     return {};
   QString safe_game_id = game_id.trimmed();
   safe_game_id.replace(QRegularExpression(R"([\\/]+)"), "_");
-  const QRegularExpression pattern(QString("^%1-(?:tracking|program_8k|stitched)_output-with-audio(?:-(\\d+))?$")
-                                       .arg(QRegularExpression::escape(safe_game_id)));
+  const QRegularExpression pattern(
+      QString("^%1-(?:tracking|program_8k|stitched)_output-with-audio(?:--[A-Za-z0-9_]+)?(?:-(\\d+))?$")
+          .arg(QRegularExpression::escape(safe_game_id)));
   const QRegularExpressionMatch match = pattern.match(archive.completeBaseName());
   if (!match.hasMatch())
     return {};
@@ -1092,13 +1093,13 @@ qint64 next_archive_generation(const QString& game_directory) {
     return -1;
   const std::array<QRegularExpression, 4> patterns = {{
       QRegularExpression(
-          R"(^(?:.*-)?(?:tracking|stitched|program_4k|program_mobile|program_8k)_output(?:-with-audio)?(?:-(\d+))?\.(?:mp4|mkv|mov|m4v|avi)(?:\.hstream-pin)?$)",
+          R"(^(?:.*-)?(?:tracking|stitched|program_4k|program_mobile|program_8k)_output(?:-with-audio)?(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.(?:mp4|mkv|mov|m4v|avi)(?:\.hstream-pin)?$)",
           QRegularExpression::CaseInsensitiveOption),
       QRegularExpression(
-          R"(^(?:tracking|detections|camera|camera_fast|hstream_frame_index|hstream_config_events)(?:-(\d+))?\.csv$)"),
+          R"(^(?:tracking|detections|camera|camera_fast|hstream_frame_index|hstream_config_events)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.csv$)"),
       QRegularExpression(
-          R"(^(?:rink_mask_\d+|hstream_telemetry|hstream_replay)(?:-(\d+))?\.(?:png|json|jsonl|db|sqlite)$)"),
-      QRegularExpression(R"(^.+_telemetry-(\d+)\.(?:db|sqlite)$)"),
+          R"(^(?:rink_mask_\d+|hstream_telemetry|hstream_replay)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.(?:png|json|jsonl|db|sqlite)$)"),
+      QRegularExpression(R"(^.+_telemetry(?:--[A-Za-z0-9_]+)?-(\d+)\.(?:db|sqlite)$)"),
   }};
   qint64 next = 1;
   for (const auto& entry : entries) {

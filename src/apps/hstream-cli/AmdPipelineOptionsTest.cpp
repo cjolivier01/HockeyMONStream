@@ -16,6 +16,13 @@ int main() {
       args.insert(args.end(), extra.begin(), extra.end());
       return hm::program::ParseAmdPipelineOptions(std::move(args));
     };
+    for (const auto& spelling : {"--output-label", "--label"}) {
+      auto labeled = parse({spelling, "camera trial-2"});
+      Check(labeled.ok() && labeled->options.back() == "output.label=camera_trial_2", "Label normalization");
+      Check(!parse({spelling, "../escape"}).ok(), "Unsafe label rejected before opening a game");
+      auto cleared = parse({spelling, ""});
+      Check(cleared.ok() && cleared->options.back() == "output.label=", "Empty label clears inherited setting");
+    }
     for (const auto& extra : std::vector<std::vector<std::string>>{{"-t", "2"}, {"-t=2"}, {"--time-limit=00:02"}}) {
       auto result = parse(extra);
       Check(result.ok() && result->limit == 2000000000 && !result->start, "Duration forms differ");
