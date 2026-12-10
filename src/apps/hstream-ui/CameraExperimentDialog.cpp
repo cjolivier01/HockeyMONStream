@@ -1305,8 +1305,10 @@ struct CameraExperimentDialog::Impl {
             rink_map
                 ? "Reviewed map matches this recording. Edits create native and rink-aware views with identical camera overrides."
                 : QString::fromStdString(result.rink_map_reason));
-        if (!rink_map)
+        if (!rink_map) {
+          const QSignalBlocker blocker(rink_aware);
           rink_aware->setChecked(false);
+        }
         if (session->baseline().empty())
           draw_play->setChecked(false);
         changing_selection = true;

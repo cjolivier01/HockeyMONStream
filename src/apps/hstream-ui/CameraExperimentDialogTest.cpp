@@ -444,6 +444,7 @@ bool recorded_only_preparation() {
     std::cerr << "A recording without native replay inputs produced current-config views\n";
     return false;
   }
+  widget<QCheckBox>(dialog, "experimentRinkAware")->setChecked(true);
   trajectory->setCurrentIndex(1);
   prepare->click();
   if (!wait_until([&] { return prepare->isEnabled() && comparison->count() == 1; })) {
@@ -452,6 +453,12 @@ bool recorded_only_preparation() {
   }
   if (comparison->currentText() != "Recorded original") {
     std::cerr << "Recorded telemetry exposed a view other than the archived one\n";
+    return false;
+  }
+  QString capture_error;
+  if (!dialog.captureScreenshot(temporary.filePath("recorded-only.png"), &capture_error)) {
+    std::cerr << "Internal rink availability changes left recorded-only edits pending: " << capture_error.toStdString()
+              << '\n';
     return false;
   }
   if (trial_controls->isEnabled() || save->isEnabled() ||
