@@ -149,6 +149,7 @@ echo "Natural GUI recording preserved $actual_frames frames"
 
 command -v xdotool >/dev/null
 command -v xwininfo >/dev/null
+command -v pgrep >/dev/null
 paused_recording="$scratch/paused-gui-recording.mp4"
 paused_log="$scratch/video-player-paused-gui-recording.log"
 rm -f "$paused_recording"
@@ -156,9 +157,19 @@ timeout --signal=TERM --kill-after=5s 40s "$player" \
   --input "$video_only" --record-out "$paused_recording" --time-limit 30 >"$paused_log" 2>&1 &
 paused_pid=$!
 trap 'kill "$paused_pid" 2>/dev/null || true' EXIT
+paused_player_pid=
+for attempt in {1..20}; do
+  paused_player_pid=$(pgrep -P "$paused_pid" -x video-player 2>/dev/null || true)
+  [[ -n $paused_player_pid ]] && break
+  sleep 0.1
+done
+[[ -n $paused_player_pid ]] || {
+  echo "Could not resolve the paused player child process" >&2
+  exit 1
+}
 window=
 for attempt in {1..60}; do
-  for candidate in $(xdotool search --pid "$paused_pid" --class '^video-player$' 2>/dev/null || true); do
+  for candidate in $(xdotool search --all --pid "$paused_player_pid" --class '^video-player$' 2>/dev/null || true); do
     width=$(xwininfo -id "$candidate" 2>/dev/null | awk '/Width:/ {print $2}')
     if [[ ${width:-0} -gt 100 ]]; then
       window=$candidate
@@ -209,9 +220,19 @@ timeout --signal=TERM --kill-after=5s 35s "$player" \
   --input "$video_only" --record-out "$paused_timer_recording" --time-limit 8 >"$paused_timer_log" 2>&1 &
 paused_timer_pid=$!
 trap 'kill "$paused_timer_pid" 2>/dev/null || true' EXIT
+paused_timer_player_pid=
+for attempt in {1..20}; do
+  paused_timer_player_pid=$(pgrep -P "$paused_timer_pid" -x video-player 2>/dev/null || true)
+  [[ -n $paused_timer_player_pid ]] && break
+  sleep 0.1
+done
+[[ -n $paused_timer_player_pid ]] || {
+  echo "Could not resolve the paused-timer player child process" >&2
+  exit 1
+}
 window=
 for attempt in {1..60}; do
-  for candidate in $(xdotool search --pid "$paused_timer_pid" --class '^video-player$' 2>/dev/null || true); do
+  for candidate in $(xdotool search --all --pid "$paused_timer_player_pid" --class '^video-player$' 2>/dev/null || true); do
     width=$(xwininfo -id "$candidate" 2>/dev/null | awk '/Width:/ {print $2}')
     if [[ ${width:-0} -gt 100 ]]; then
       window=$candidate
