@@ -191,6 +191,11 @@ def check(binary, replay, root, *, selected_media, dense=False):
 
         try:
             wait(lambda event: event["kind"] == "catalog")
+            # This request names no trajectory mode, so it is an older
+            # producer: it fences its deferred Play on the first reported
+            # view being 0, as every release before this one reported.
+            first = wait(lambda event: event["kind"] == "state")
+            assert first["view"] == 0, first
             catalog = json.loads((root / "camera-experiment-catalog.json").read_text())
             assert catalog["frame_count"] > 1 and catalog["view_count"] == 2
             if dense:

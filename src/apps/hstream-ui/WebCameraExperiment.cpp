@@ -573,7 +573,13 @@ QJsonObject RunCameraExperiment(
   CameraExperimentPreviewWorker preview;
   std::vector<replay::TrialResult> trials;
   std::map<std::size_t, QJsonObject> saved_trials;
-  std::size_t view = options.recompute ? 1 : 0, published_views = 0;
+  // A producer that names the trajectory mode is new enough to adopt
+  // whatever first view this reports, and expects a current session to open
+  // on the recomputed baseline as the Qt dialog does. One that does not fences
+  // its deferred Play on the first view being 0, which is what master always
+  // reported, so reporting 1 there would cancel its Play with nothing shown.
+  const bool versioned_producer = request.payload.contains("trajectory_mode");
+  std::size_t view = options.recompute && versioned_producer ? 1 : 0, published_views = 0;
   bool preview_open = false, finished = false;
   std::uint64_t last_request = 0, catalog_revision = 0;
   const auto selected_frames = [&]() -> std::shared_ptr<const std::vector<replay::Frame>> {
