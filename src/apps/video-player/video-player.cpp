@@ -603,7 +603,10 @@ static bool build_pipeline(AppState* app, const std::string& uri, bool with_ui_v
 
   g_object_set(G_OBJECT(app->gst.video_sink), "sync", with_ui_video_sink ? TRUE : FALSE, "async", FALSE, nullptr);
   if (with_ui_video_sink) {
-    g_object_set(G_OBJECT(app->gst.video_sink), "qos", TRUE, "max-lateness", gint64{50 * GST_MSECOND}, nullptr);
+    // Display underflow must never drop frames from the recording tee.
+    const gboolean display_qos = app->record_out.empty() ? TRUE : FALSE;
+    const gint64 max_lateness = app->record_out.empty() ? gint64{50 * GST_MSECOND} : gint64{-1};
+    g_object_set(G_OBJECT(app->gst.video_sink), "qos", display_qos, "max-lateness", max_lateness, nullptr);
   }
   if (use_xvideo) {
     g_object_set(G_OBJECT(app->gst.video_sink), "force-aspect-ratio", TRUE, "handle-events", FALSE, nullptr);
@@ -1024,6 +1027,10 @@ static gboolean on_bus_message(GstBus* /*bus*/, GstMessage* msg, gpointer user_d
         } else if (new_state == GST_STATE_PAUSED) {
           update_play_pause_ui(app, false);
           set_status(app, "Paused");
+          if (app->gst.playback_announced) {
+            g_print("Playback paused: %s\n", app->current_uri.c_str());
+            std::fflush(stdout);
+          }
         }
       }
       break;
@@ -1181,6 +1188,10 @@ static void request_window_close(AppState* app) {
   set_status(app, "Finishing recording");
   app->stop_after_current.store(true, std::memory_order_release);
   app->gui_close_pending.store(true, std::memory_order_release);
+  if (!app->gst.encode_eos_received.load(std::memory_order_acquire)) {
+    // A paused queue retains EOS instead of draining it through the muxer.
+    gst_element_set_state(app->gst.pipeline, GST_STATE_PLAYING);
+  }
   const RecordingEosResult result = inject_recording_eos(app);
   if (result == RecordingEosResult::kSent) {
     app->gui_close_deadline_id = g_timeout_add_seconds(5, gui_close_deadline_cb, app);
@@ -1336,6 +1347,10 @@ static void toggle_mute(AppState* app) {
 static void on_play_pause_clicked(GtkButton* /*button*/, gpointer user_data) {
   AppState* app = static_cast<AppState*>(user_data);
   if (!app) {
+    return;
+  }
+  if (app->gui_close_pending.load(std::memory_order_acquire)) {
+    set_status(app, "Finishing recording");
     return;
   }
   if (!app->gst.pipeline) {

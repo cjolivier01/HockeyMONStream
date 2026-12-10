@@ -80,6 +80,9 @@ MP4 branch at 8 Mbit/s. Seeking and playback-rate changes are disabled
 while recording; Close finalizes the file, and Stop does not seek a finalized
 muxer back to zero. Headless and GUI recording stops inject EOS into the encode
 branch and wait for `qtmux` to write the trailer, with a bounded failure path.
+Display QoS and lateness drops are disabled while recording so they cannot
+reach the shared decoder. Closing a paused recording resumes the pipeline to
+drain EOS, and another pause is rejected while finalization is pending.
 Ordinary timed playback closes without waiting for EOS.
 
 ## Tests
@@ -97,5 +100,7 @@ The manual smoke target requires an NVIDIA GPU, DeepStream, and a real X11
 display. It exercises headless and embedded GUI playback against the exact kind
 of 4K Program file that exposed the original segmentation fault, video-only
 media and its natural EOS across a two-item playlist, a relative input path,
-a no-time-limit silent recording, and a timed GUI recording whose H.264 MP4
-files are read back with `ffprobe`.
+a no-time-limit silent recording, a natural GUI recording with an exact frame
+count check, a paused-close recording, and a timed GUI recording. Recorded
+files are read back with `ffprobe`. The paused-close check uses `xdotool` and
+`xwininfo` to drive the real window.

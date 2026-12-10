@@ -111,6 +111,79 @@ grep -q 'codec_name=h264' "$scratch/natural-silent-recording-probe.txt"
 grep -q 'width=3840' "$scratch/natural-silent-recording-probe.txt"
 grep -q 'height=2160' "$scratch/natural-silent-recording-probe.txt"
 
+natural_gui_recording="$scratch/natural-gui-recording.mp4"
+natural_gui_log="$scratch/video-player-natural-gui-recording.log"
+rm -f "$natural_gui_recording"
+timeout --signal=TERM --kill-after=5s 35s "$player" \
+  --input "$video_only" --record-out "$natural_gui_recording" --time-limit 10 \
+  >"$natural_gui_log" 2>&1 || {
+  rc=$?
+  tail -100 "$natural_gui_log" >&2
+  echo "Natural GUI recording failed with exit code $rc" >&2
+  exit "$rc"
+}
+check_log "Natural GUI recording" "$natural_gui_log"
+expected_frames=$(ffprobe -v error -count_frames -select_streams v:0 \
+  -show_entries stream=nb_read_frames -of default=noprint_wrappers=1 "$video_only")
+actual_frames=$(ffprobe -v error -count_frames -select_streams v:0 \
+  -show_entries stream=nb_read_frames -of default=noprint_wrappers=1 "$natural_gui_recording")
+[[ $actual_frames == "$expected_frames" ]] || {
+  echo "GUI recording frame count mismatch: source=$expected_frames output=$actual_frames" >&2
+  exit 1
+}
+echo "Natural GUI recording preserved $actual_frames frames"
+
+command -v xdotool >/dev/null
+command -v xwininfo >/dev/null
+paused_recording="$scratch/paused-gui-recording.mp4"
+paused_log="$scratch/video-player-paused-gui-recording.log"
+rm -f "$paused_recording"
+timeout --signal=TERM --kill-after=5s 40s "$player" \
+  --input "$video_only" --record-out "$paused_recording" --time-limit 30 >"$paused_log" 2>&1 &
+paused_pid=$!
+trap 'kill "$paused_pid" 2>/dev/null || true' EXIT
+window=
+for attempt in {1..60}; do
+  for candidate in $(xdotool search --class '^video-player$' 2>/dev/null || true); do
+    width=$(xwininfo -id "$candidate" 2>/dev/null | awk '/Width:/ {print $2}')
+    if [[ ${width:-0} -gt 100 ]]; then
+      window=$candidate
+    fi
+  done
+  [[ -n $window ]] && break
+  kill -0 "$paused_pid" 2>/dev/null || break
+  sleep 0.5
+done
+[[ -n $window ]] || {
+  tail -100 "$paused_log" >&2
+  echo "Could not find the paused-recording window" >&2
+  exit 1
+}
+xdotool windowfocus "$window"
+xdotool key --clearmodifiers space
+sleep 1
+grep -q 'Playback paused:' "$paused_log" || {
+  tail -100 "$paused_log" >&2
+  echo "The recording did not pause before close" >&2
+  exit 1
+}
+xdotool key --clearmodifiers ctrl+q
+wait "$paused_pid" || {
+  rc=$?
+  tail -100 "$paused_log" >&2
+  echo "Paused GUI recording failed with exit code $rc" >&2
+  exit "$rc"
+}
+trap - EXIT
+ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height \
+  -show_entries format=duration -of default=noprint_wrappers=1 "$paused_recording" \
+  >"$scratch/paused-recording-probe.txt" || {
+  tail -100 "$paused_log" >&2
+  echo "Paused GUI recording did not produce a readable MP4" >&2
+  exit 1
+}
+grep -q 'codec_name=h264' "$scratch/paused-recording-probe.txt"
+
 recording="$scratch/gui-recording.mp4"
 recording_log="$scratch/video-player-gui-recording.log"
 rm -f "$recording"
@@ -133,4 +206,4 @@ grep -q 'width=3840' "$scratch/gui-recording-probe.txt"
 grep -q 'height=2160' "$scratch/gui-recording-probe.txt"
 cat "$scratch/gui-recording-probe.txt"
 
-echo "4K, video-only, natural-EOS, relative-path, and timed-GUI-recording checks passed"
+echo "4K, silent EOS, complete-frame, paused-close, relative-path, and timed-GUI-recording checks passed"
