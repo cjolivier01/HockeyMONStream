@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -16,6 +17,11 @@
 #include "hstream/src/libs/playtracker_replay/RinkCameraGuide.h"
 
 namespace hm::playtracker_replay {
+
+// The byte ceiling for one archived recording artifact, including a run's
+// launch configuration. Readers outside this library apply the same one, so
+// a document this library would refuse cannot be accepted before it arrives.
+constexpr std::size_t kMaxRecordingArtifactBytes = 16 * 1024 * 1024;
 
 // Camera policy state behind one frame, summarized for inspection. The drawing
 // snapshot carries the same information as unlabelled display primitives; these

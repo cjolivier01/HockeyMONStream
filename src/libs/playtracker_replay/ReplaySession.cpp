@@ -27,7 +27,7 @@ namespace fs = std::filesystem;
 using Tracker = DsPlayTrackerCtx::PlayTracker;
 using Snapshot = hm::play_tracker::PlayTrackerSnapshot;
 constexpr size_t kMaxLine = 32 * 1024 * 1024;
-constexpr size_t kMaxArtifact = 16 * 1024 * 1024;
+constexpr size_t kMaxArtifact = kMaxRecordingArtifactBytes;
 constexpr size_t kMaxRows = 10000000;
 constexpr size_t kMaxRangeSamples = 18000;
 constexpr size_t kMaxRangeTracks = 1000000;
@@ -675,10 +675,16 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         const_cast<std::atomic<bool>*>(cancelled));
     Statement runs(
         db.get(),
-        "SELECT run_id,game_id,source_config,effective_config FROM runs WHERE completed=1 AND (?='' OR run_id=?) ORDER BY run_id");
+        "SELECT run_id,game_id,source_config,effective_config,octet_length(effective_config) FROM runs WHERE "
+        "completed=1 AND (?='' OR run_id=?) ORDER BY run_id");
     runs.Bind(1, options.run_id);
     runs.Bind(2, options.run_id);
     require(runs.Next(), "No completed recording matches the selected GUID");
+    // archived_edge_angles parses this as the fallback launch document, so it
+    // takes the same ceiling as the config event that usually supplies one.
+    require(
+        runs.IsNull(4) || runs.Int(4) <= int64_t(kMaxArtifact),
+        "Recorded run configuration exceeds 16 MiB");
     const std::string run = runs.Text(0), game = runs.Text(1), source = runs.Text(2), effective = runs.Text(3);
     require(!runs.Next(), "This database contains multiple recordings; select a recording GUID");
     auto impl = std::make_shared<Impl>();
@@ -834,7 +840,11 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         "SELECT sample_boundary,kind,key,value FROM config_events WHERE run_id=? AND "
         "(kind='camera-policy' OR (kind='property' AND key IN "
         "('fixed-edge-rotation-angle','fixed-edge-rotation-angle-left','fixed-edge-rotation-angle-right'))) "
-        "ORDER BY event_id");
+        // By boundary first. A recorder writes these in order, so event_id
+        // alone agrees for anything it produced, but a merged or hand-made
+        // file can carry an earlier boundary later and would then apply it
+        // after the samples it belongs to instead of to them.
+        "ORDER BY sample_boundary,event_id");
     angle_events.Bind(1, run);
     struct AngleEvent {
       uint64_t boundary;

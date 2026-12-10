@@ -41,7 +41,7 @@ std::optional<std::string> CameraExperimentRecordingRunConfiguration(
     return std::nullopt;
   if (config.IsNull(0) || config.IsNull(1))
     throw std::invalid_argument("The selected recording's launch configuration is missing");
-  if (config.Int(1) > 16777216)
+  if (config.Int(1) > int64_t(hm::playtracker_replay::kMaxRecordingArtifactBytes))
     throw std::invalid_argument("The selected recording's launch configuration exceeds 16 MiB");
   return config.Text(0);
 }

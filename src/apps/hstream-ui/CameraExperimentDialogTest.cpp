@@ -266,6 +266,96 @@ bool screenshot_export_inventory() {
   return true;
 }
 
+// Prepare a real session from a recording with camera and track rows but no
+// native replay inputs, which is what an ordinary HockeyMON archive looks
+// like. Everything here is plain SQL, so it runs in //... rather than only
+// under the manual --confirmation fixture.
+bool recorded_only_preparation() {
+  QTemporaryDir temporary;
+  if (!temporary.isValid())
+    return false;
+  const QString path = temporary.filePath("game_telemetry-1.db");
+  {
+    QFile empty(path);
+    if (!empty.open(QIODevice::WriteOnly))
+      return false;
+  }
+  {
+    hm::recording::Database db(path.toStdString(), true);
+    db.Exec(hm::recording::Schema());
+    hm::recording::Statement run(
+        db.get(),
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "VALUES('run-recorded','game','2026-12-08T00:00:00Z','hm','{}',?,1)");
+    run.Bind(1, std::string("rink: {camera: {fixed_edge_rotation_angle: [4, 6]}}\n"));
+    run.Execute();
+    hm::recording::Statement event(
+        db.get(),
+        "INSERT INTO config_events(run_id,event_id,sample_boundary,kind,key,value,artifact_name,artifact_contents) "
+        "VALUES('run-recorded',1,1,'run-configuration','startup','','run-config.yaml',?)");
+    event.Bind(
+        1,
+        std::string("game: {videos: {left: [left.mp4], right: [right.mp4]}}\n"
+                    "rink: {camera: {fixed_edge_rotation_angle: [4, 6]}}\n"));
+    event.Execute();
+    hm::recording::Statement geometry(
+        db.get(),
+        "INSERT INTO geometries(run_id,geometry_id,width,height,coordinate_space,revision,mask_to_tracking) "
+        "VALUES('run-recorded',1,1280,720,'original_stitched_pixels',?,'[[1,0,0],[0,1,0]]')");
+    geometry.Bind(1, std::string(64, 'b'));
+    geometry.Execute();
+    std::string frames =
+        "INSERT INTO frames(run_id,sample_id,source_id,source_frame,decoded_source_id,decoded_sequence,pts_ns,ntp_ns,"
+        "seek_epoch,reset_epoch,geometry_id,detection_count,track_count) VALUES ";
+    std::string cameras = "INSERT INTO cameras(run_id,sample_id,role,left,top,width,height) VALUES ";
+    for (int sample = 1; sample <= 12; ++sample) {
+      const long long pts = 100000000LL * sample;
+      frames += (sample > 1 ? "," : "") + std::string("('run-recorded',") + std::to_string(sample) + ",0," +
+          std::to_string(sample - 1) + ",NULL,NULL," + std::to_string(pts) + ",NULL,0,0,1,0,0)";
+      cameras += (sample > 1 ? "," : "") + std::string("('run-recorded',") + std::to_string(sample) +
+          ",'program',10,20,600,300),('run-recorded'," + std::to_string(sample) + ",'fast',20,30,200,100)";
+    }
+    hm::recording::Statement(db.get(), frames).Execute();
+    hm::recording::Statement(db.get(), cameras).Execute();
+  }
+  CameraExperimentDialog dialog;
+  dialog.show();
+  widget<QLineEdit>(dialog, "experimentManifest")->setText(path);
+  widget<QDoubleSpinBox>(dialog, "experimentDuration")->setValue(1);
+  auto* trajectory = widget<QComboBox>(dialog, "experimentTrajectoryMode");
+  auto* prepare = widget<QPushButton>(dialog, "experimentPrepare");
+  auto* comparison = widget<QComboBox>(dialog, "experimentComparison");
+  auto* apply = widget<QPushButton>(dialog, "experimentApply");
+  auto* save = widget<QPushButton>(dialog, "experimentSave");
+  // Current code + current config needs native replay inputs this recording
+  // does not have, so it must say so rather than prepare something else.
+  trajectory->setCurrentIndex(0);
+  prepare->click();
+  if (!wait_until([&] { return prepare->isEnabled(); }))
+    return false;
+  if (comparison->count() != 0) {
+    std::cerr << "A recording without native replay inputs produced current-config views\n";
+    return false;
+  }
+  trajectory->setCurrentIndex(1);
+  prepare->click();
+  if (!wait_until([&] { return prepare->isEnabled() && comparison->count() == 1; })) {
+    std::cerr << "Recorded telemetry did not prepare a session from archived camera rows\n";
+    return false;
+  }
+  if (comparison->currentText() != "Recorded original") {
+    std::cerr << "Recorded telemetry exposed a view other than the archived one\n";
+    return false;
+  }
+  if (apply->isEnabled() || save->isEnabled() ||
+      widget<QCheckBox>(dialog, "experimentDrawPlayTracking")->isEnabled()) {
+    std::cerr << "Recorded telemetry left trial controls enabled\n";
+    return false;
+  }
+  std::cout << "PASS: recorded telemetry prepares without native replay inputs and disables trials\n";
+  return true;
+}
+
 bool recording_version_controls() {
   QTemporaryDir temporary;
   if (!temporary.isValid())
@@ -2114,8 +2204,8 @@ int main(int argc, char** argv) {
       return e2e(app.arguments()) ? 0 : 1;
     if (app.arguments().size() == 3 && app.arguments()[1] == "--confirmation")
       return confirmation(app.arguments()[2]) ? 0 : 1;
-    return camera_capture_test::tests() && recording_version_controls() && legacy_source_controls() && smoke() &&
-            screenshot_export_inventory() && responsive_worker()
+    return camera_capture_test::tests() && recording_version_controls() && recorded_only_preparation() &&
+            legacy_source_controls() && smoke() && screenshot_export_inventory() && responsive_worker()
         ? 0
         : 1;
   } catch (const std::exception& error) {

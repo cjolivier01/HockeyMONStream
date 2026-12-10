@@ -552,6 +552,10 @@ struct CameraExperimentDialog::Impl {
     std::shared_ptr<const hm::gpu_preview::RinkMaskImage> rink_mask;
     std::string rink_mask_reason;
     std::string error;
+    // A failed automatic trial is not a failed preparation. The session is
+    // good; only the copied camera settings are not, so it is reported
+    // separately and the session is still adopted.
+    std::string initial_trial_error;
     std::pair<unsigned, unsigned> media_size;
     QString media_path;
     std::optional<replay::StitchingMedia> stitching;
@@ -791,8 +795,11 @@ struct CameraExperimentDialog::Impl {
     if (!session)
       return;
     source_dirty = true;
+    // Play is deliberately not disabled here. close_preview() below calls
+    // update_controls(), which re-derives it with no source_dirty term, so
+    // disabling it would be undone three lines later; Play before Prepare is
+    // a supported start.
     apply->setEnabled(false);
-    play->setEnabled(false);
     capture->setEnabled(false);
     save->setEnabled(false);
     close_preview();
@@ -987,7 +994,7 @@ struct CameraExperimentDialog::Impl {
         if (trial.ok())
           result.initial_trial = std::move(*trial);
         else
-          result.error = trial.status().ToString();
+          result.initial_trial_error = trial.status().ToString();
       }
       return result;
     });
@@ -1286,14 +1293,26 @@ struct CameraExperimentDialog::Impl {
         provenance->setText(QString::fromStdString(session->provenance()));
         select_comparison();
         play->setEnabled(true);
-        show_status(QString("Historical start ready · %1 samples · %2×%3 canvas · %4.")
-                        .arg(session->original().size())
-                        .arg(session->width())
-                        .arg(session->height())
-                        .arg(
-                            session->baseline().empty() ? "Recorded telemetry"
-                                : trials.empty()        ? "Confirm the video source for current code + current config"
-                                                        : "Current code + current config"));
+        const QString ready = QString("Historical start ready · %1 samples · %2×%3 canvas")
+                                  .arg(session->original().size())
+                                  .arg(session->width())
+                                  .arg(session->height());
+        // The restored tracker topology can reject the copied camera
+        // settings. That loses the automatic trial, not the preparation:
+        // the Recorded and Recomputed views and the preview are all usable.
+        if (!result.initial_trial_error.empty())
+          show_status(
+              QString("%1. Current code + current config could not run: %2")
+                  .arg(ready, QString::fromStdString(result.initial_trial_error)),
+              true);
+        else
+          show_status(QString("%1 · %2.")
+                          .arg(
+                              ready,
+                              session->baseline().empty() ? "Recorded telemetry"
+                                  : trials.empty()
+                                  ? "Confirm the video source for current code + current config"
+                                  : "Current code + current config"));
       } else if (result.trial) {
         changing_selection = true;
         if (result.native_trial) {

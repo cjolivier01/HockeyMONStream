@@ -2586,17 +2586,24 @@ them. The archive differs from the NVIDIA application's:
   runner's. The samples count their time from the run's first pair, which lies
   up to one frame after `launch.start-time-ns`.
 
-Camera Experiments refuses this archive. `ReplaySession` and
-`CameraExperimentSource` read an `input-layers.defaults` map as its mark and
-stop, because the precision and tone this runner resolves before
-materialization do not mean what the NVIDIA replay path those two implement
-reads them to mean. The limit follows the database and not the host: an NVIDIA
-desktop refuses an AMD run's database too, so a game this runner recorded has
-no original-camera replay on either backend. Lifting it means mapping this
-archive's pre-materialization semantics onto that reader, not widening the
-check. `docs/camera-experiments.md` states the same limit from the dialog's
-side. The Camera Experiments buttons being disabled in the ROCm desktop build,
-above, is the separate half of this gap.
+Camera Experiments refuses this archive where it would drive stitching.
+`CameraExperimentSource` reads an `input-layers.defaults` map as its mark and
+stops, because the precision and tone this runner resolves before
+materialization do not mean what the NVIDIA replay path reads them to mean.
+That is the refusal a database from this runner meets, and it is on the
+original-camera path only. The limit follows the database and not the host, so
+an NVIDIA desktop refuses an AMD run's database too and a game recorded here
+has no original-camera replay on either backend. `ReplaySession` carries the
+same check, but only on the recorded-only path it takes for a frame with no
+`replay_frames` row. A database this runner wrote has those rows, because the
+shared `vpplaytracker` writes one per sample, so that second copy guards a
+hand-made file rather than anything this runner produces. Panorama and
+metadata-only replay of such a database are not refused today. Lifting the
+original-camera limit means mapping this archive's pre-materialization
+semantics onto that reader, not widening the check.
+`docs/camera-experiments.md` states it from the dialog's side, and the Camera
+Experiments buttons being disabled in the ROCm desktop build, above, is the
+separate half of this gap.
 
 The database is closed as complete only at the end of a complete run. Every
 output must have ended, and the application must have checked each archive's

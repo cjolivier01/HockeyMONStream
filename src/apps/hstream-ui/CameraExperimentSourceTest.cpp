@@ -446,12 +446,19 @@ int main() {
     const auto& inherited_frame = (*inherited_session)->original().front();
     if (inherited_frame.edge_rotation_left != 8.0F || inherited_frame.edge_rotation_right != 12.0F)
       throw std::runtime_error("Recorded-only replay lost baseline inherited fixed-edge angles");
-    inherited_launch["launch"]["start-time-ns"] = 0;
-    inherited_launch["input-layers"]["defaults"] = inherited_launch["input-layers"]["baseline"];
-    inherited_launch["input-layers"].remove("baseline");
+    // Shaped like the archive program/ProgramRunConfiguration writes: the
+    // same schema, layers named defaults/user/game/launch, and angles that
+    // resolve on their own. Built from the inherited envelope instead, whose
+    // only angle is a null the renamed baseline no longer supplies, both
+    // checks below would hold because nothing resolved rather than because
+    // the envelope was recognised as AMD.
+    YAML::Node amd_launch = YAML::Load(native_fallback_launch);
+    amd_launch["resolved"]["rink"]["camera"]["fixed_edge_rotation_angle"] = 10;
+    amd_launch["input-layers"]["defaults"] = amd_launch["input-layers"]["baseline"];
+    amd_launch["input-layers"].remove("baseline");
     bool rejected_amd = false;
     try {
-      ExperimentLaunchConfiguration(YAML::Dump(inherited_launch));
+      ExperimentLaunchConfiguration(YAML::Dump(amd_launch));
     } catch (const std::invalid_argument&) {
       rejected_amd = true;
     }
@@ -460,7 +467,7 @@ int main() {
     hm::recording::Statement amd_event(
         db.get(),
         "UPDATE config_events SET artifact_contents=? WHERE run_id='run-direct' AND kind='run-configuration'");
-    amd_event.Bind(1, YAML::Dump(inherited_launch));
+    amd_event.Bind(1, YAML::Dump(amd_launch));
     amd_event.Execute();
     if (hm::playtracker_replay::ReplaySession::Prepare(recording).ok())
       throw std::runtime_error("Recorded-only replay accepted an AMD launch envelope");
