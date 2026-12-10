@@ -434,7 +434,11 @@ QJsonObject RunCameraExperiment(
     const std::function<bool()>& interrupted) {
   require(preview_port >= 1024 && preview_port <= 65535, "Camera experiments require a supervised signaling port");
   replay::PrepareOptions options;
-  const QString trajectory_mode = request.payload.value("trajectory_mode").toString("current");
+  // Required, like every other field of this payload. The shipped default
+  // lives in camera_experiments.trajectory_mode and the caller resolves it
+  // from there; accepting a missing key here would be a second default, and
+  // one that cannot follow the baseline if it changes.
+  const QString trajectory_mode = RequiredString(request.payload, "trajectory_mode", 32);
   require(trajectory_mode == "current" || trajectory_mode == "recorded", "Unsupported camera trajectory mode");
   options.manifest_path = Contained(request.root, RequiredString(request.payload, "database")).string();
   const auto extension = std::filesystem::path(options.manifest_path).extension();

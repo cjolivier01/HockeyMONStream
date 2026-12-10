@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,7 @@ def check(binary, replay, root, *, selected_media, dense=False):
         "payload": {
             "database": str(manifest.relative_to(root)),
             "run_id": "legacy",
+            "trajectory_mode": "current",
             "media_kind": "panorama",
             "archive_path": "",
             "start_seconds": 0,
@@ -412,6 +414,151 @@ def check(binary, replay, root, *, selected_media, dense=False):
     )
 
 
+def recorded_only(binary, replay, root):
+    """Recorded telemetry through the real web adapter.
+
+    The scenario above drives a legacy manifest, where recompute is forced on
+    whatever the request asks for, so nothing there reaches the browser-side
+    Recorded mode: its catalog shape, its single view, or its refusal of a
+    trial. This one uses a SQLite recording and asks for it by name.
+    """
+    environment = dict(
+        os.environ,
+        CUDA_VISIBLE_DEVICES="",
+        HIP_VISIBLE_DEVICES="",
+        ROCR_VISIBLE_DEVICES="",
+    )
+    database = Path(
+        subprocess.check_output(
+            [str(replay), "--make-db-fixture", str(root / "recording")],
+            env=environment,
+            text=True,
+        ).strip()
+    )
+    # The adapter requires the exact native run, as the browser supplies it
+    # from its own inspection rather than letting native choose.
+    with sqlite3.connect(database) as inspect:
+        native_run = inspect.execute(
+            "SELECT run_id FROM runs WHERE completed=1"
+        ).fetchone()[0]
+    (root / "game").mkdir()
+    run = "camera-recorded-cpu"
+    request = {
+        "schema": 1,
+        "run_id": run,
+        "operation": "camera-experiment",
+        "root": str(root),
+        "game_dir": "game",
+        "payload": {
+            "database": str(database.relative_to(root)),
+            "run_id": native_run,
+            "trajectory_mode": "recorded",
+            "media_kind": "panorama",
+            "archive_path": "",
+            "start_seconds": 0,
+            "duration_seconds": 2,
+            "playback_start_seconds": 0,
+            "video_origin_seconds": 0,
+            "source_confirmed": False,
+            "loop": False,
+            "realtime": True,
+            "players": False,
+            "play": False,
+            "rink": False,
+        },
+    }
+    path = root / "operation-request.json"
+    path.write_text(json.dumps(request))
+    lines, events = [], queue.Queue()
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        process = subprocess.Popen(
+            [
+                str(binary),
+                "--request",
+                str(path),
+                f"--preview-port={held.getsockname()[1]}",
+            ],
+            env=environment,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+
+        def reader():
+            for line in process.stdout:
+                lines.append(line)
+                if line.startswith("HSTREAM_CAMERA_EXPERIMENT "):
+                    events.put(json.loads(line.partition(" ")[2]))
+            events.put(None)
+
+        thread = threading.Thread(target=reader, daemon=True)
+        thread.start()
+
+        def wait(predicate):
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                event = events.get(timeout=max(0.01, deadline - time.monotonic()))
+                assert event is not None, "".join(lines)
+                if predicate(event):
+                    return event
+            raise AssertionError("Native Camera command deadline")
+
+        sequence = 0
+
+        def command(action, status="ok", **fields):
+            nonlocal sequence
+            sequence += 1
+            sent = {
+                "run": run,
+                "generation": 1,
+                "request": sequence,
+                "action": action,
+                **fields,
+            }
+            process.stdin.write(json.dumps(sent) + "\n")
+            process.stdin.flush()
+            event = wait(
+                lambda item: item["kind"] == "ack" and item["request"] == sequence
+            )
+            assert event["status"] == status, event
+            return event
+
+        try:
+            wait(lambda event: event["kind"] == "catalog")
+            catalog = json.loads((root / "camera-experiment-catalog.json").read_text())
+            assert catalog["view_count"] == 1, catalog
+            assert catalog["replay_enabled"] is False, catalog
+            assert catalog["frame_count"] > 1, catalog
+            # The archived view is the only one, and it cannot be compared
+            # against a recomputed trajectory this recording has no state for.
+            command("view", "rejected", view=1)
+            command(
+                "trial",
+                "rejected",
+                name="Recorded comparison",
+                tuning={},
+                apply_to_fast_box=True,
+                apply_to_follower_box=True,
+                rink_aware=False,
+                anticipate=False,
+                frame_goals=False,
+                adaptive_zoom=False,
+            )
+            command("close")
+            assert process.wait(timeout=10) == 0, "".join(lines)
+            thread.join(timeout=2)
+            result = json.loads((root / "operation-result.json").read_text())
+            assert result["state"] == "complete" and result["runner_succeeded"]
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=10)
+    print("Camera recorded-telemetry catalog and refused trial passed")
+
+
 if __name__ == "__main__":
     for selected_media, dense in ((False, False), (True, False), (False, True)):
         with tempfile.TemporaryDirectory(prefix="camera-metadata-cpu-") as directory:
@@ -422,3 +569,9 @@ if __name__ == "__main__":
                 selected_media=selected_media,
                 dense=dense,
             )
+    with tempfile.TemporaryDirectory(prefix="camera-recorded-cpu-") as directory:
+        recorded_only(
+            Path(sys.argv[1]).resolve(),
+            Path(sys.argv[2]).resolve(),
+            Path(directory),
+        )

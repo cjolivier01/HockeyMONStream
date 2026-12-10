@@ -308,15 +308,23 @@ bool recorded_only_preparation() {
         "INSERT INTO frames(run_id,sample_id,source_id,source_frame,decoded_source_id,decoded_sequence,pts_ns,ntp_ns,"
         "seek_epoch,reset_epoch,geometry_id,detection_count,track_count) VALUES ";
     std::string cameras = "INSERT INTO cameras(run_id,sample_id,role,left,top,width,height) VALUES ";
+    std::string tracks =
+        "INSERT INTO tracks(run_id,sample_id,ordinal,tracking_id,left,top,width,height,score,class_id,"
+        "attributes_json) VALUES ";
     for (int sample = 1; sample <= 12; ++sample) {
       const long long pts = 100000000LL * sample;
       frames += (sample > 1 ? "," : "") + std::string("('run-recorded',") + std::to_string(sample) + ",0," +
           std::to_string(sample - 1) + ",NULL,NULL," + std::to_string(pts) + ",NULL,0,0,1,0,0)";
       cameras += (sample > 1 ? "," : "") + std::string("('run-recorded',") + std::to_string(sample) +
           ",'program',10,20,600,300),('run-recorded'," + std::to_string(sample) + ",'fast',20,30,200,100)";
+      // Recorded-only replay draws players from these rows rather than from
+      // a recomputed snapshot, so the fixture carries one per sample.
+      tracks += (sample > 1 ? "," : "") + std::string("('run-recorded',") + std::to_string(sample) + ",0,'17'," +
+          std::to_string(40 + sample) + ",60,30,40,0.9,0,'{}')";
     }
     hm::recording::Statement(db.get(), frames).Execute();
     hm::recording::Statement(db.get(), cameras).Execute();
+    hm::recording::Statement(db.get(), tracks).Execute();
   }
   CameraExperimentDialog dialog;
   dialog.show();
@@ -333,7 +341,10 @@ bool recorded_only_preparation() {
   prepare->click();
   if (!wait_until([&] { return prepare->isEnabled(); }))
     return false;
-  if (comparison->count() != 0) {
+  // Assert the refusal, not just the absence of views: comparison starts
+  // empty, so a count of zero would also hold if the click did nothing.
+  if (!widget<QLabel>(dialog, "experimentStatus")->text().contains("native checkpoint is required") ||
+      comparison->count() != 0) {
     std::cerr << "A recording without native replay inputs produced current-config views\n";
     return false;
   }
