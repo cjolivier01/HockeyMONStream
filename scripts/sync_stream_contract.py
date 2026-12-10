@@ -34,6 +34,105 @@ CAMERA_KEYS = {
     "Breakaway_Nonstop_Frames": "rink.camera.breakaway_detection.nonstop_delay_count",
 }
 
+# Camera Experiments shows the player filters and the absolute motion limits
+# too, so its controls resolve from these as well as from CAMERA_KEYS.
+EXPERIMENT_CAMERA_KEYS = {
+    **CAMERA_KEYS,
+    "Max_Speed_X_x10": "rink.camera.motion_overrides.max_speed_x",
+    "Max_Speed_Y_x10": "rink.camera.motion_overrides.max_speed_y",
+    "Max_Accel_X_x10": "rink.camera.motion_overrides.max_accel_x",
+    "Max_Accel_Y_x10": "rink.camera.motion_overrides.max_accel_y",
+    "Ignore_Largest_Count": "rink.tracking.cam_ignore_largest_count",
+    "Ignore_Oversized_Players": "rink.tracking.cam_ignore_oversized",
+    "Oversized_Player_Percent": "rink.tracking.cam_oversized_percent",
+}
+
+
+# The scaled controls ReadPlaytrackerControlValues ends in std::llround. The
+# four motion overrides are not among them: they come from
+# RuntimeControlPresentationValue, which scales without rounding.
+ROUNDED_EXPERIMENT_CONTROLS = frozenset(
+    {
+        "Overshoot_Speed_Ratio_x100",
+        "Breakaway_Skater_Speed_x10",
+        "Breakaway_Group_Share_x100",
+        "Breakaway_Catch_Up_Gain_x100",
+        "Breakaway_Speed_Limit_Scale_x10",
+    }
+)
+
+
+def experiment_control_ids(specs):
+    """The controls Camera Experiments shows, mirroring ExperimentControlIds().
+
+    Every spec with a runtime key except Qt's two role filters, which belong
+    to Program.
+    """
+    return {
+        identifier
+        for identifier, spec in specs.items()
+        if spec["runtime_key"]
+        and identifier not in {"Ignore_Referees", "Ignore_Goalies"}
+    }
+
+
+def valid_experiment_control(spec, value):
+    """Mirror of the native ValidPlaytrackerControlValue."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if not math.isfinite(value) or value < spec["minimum"]:
+        return False
+    # The desktop percentage field is a QDoubleSpinBox over the full finite
+    # double range, unlike the integer sliders beside it.
+    if spec["id"] == "Oversized_Player_Percent":
+        return True
+    return value <= spec["maximum"] and math.floor(value) == value
+
+
+def camera_experiment_defaults(specs, value):
+    """Resolve the value each experiment parameter override starts at.
+
+    Every control resolves from the canonical key it maps to, scaled into the
+    units its slider shows, which is what the Qt dialog's
+    ReadCameraExperimentControlDefaults does. Camera Experiments has no
+    defaults of its own; an out-of-range canonical value raises, as the
+    native reader rejects it, so a baseline that would stop the Qt dialog
+    opening cannot generate a contract the browser accepts.
+    """
+    shown = experiment_control_ids(specs)
+    resolved = {}
+    # Specification order, which is the order the dialog lays the controls out.
+    for identifier in (key for key in specs if key in shown):
+        canonical = value(EXPERIMENT_CAMERA_KEYS[identifier])
+        if identifier == "Ignore_Largest_Count" and not value(
+            "rink.tracking.cam_ignore_largest"
+        ):
+            canonical = 0
+        if isinstance(canonical, bool):
+            canonical = int(canonical)
+        divisor = specs[identifier]["divisor"]
+        if divisor == 1:
+            resolved[identifier] = canonical
+        elif identifier in ROUNDED_EXPERIMENT_CONTROLS:
+            # Half up, which is std::llround's half-away-from-zero for every
+            # value that reaches here: no slider's minimum is negative, and
+            # the native reader rejects a negative scaled value before it
+            # rounds one.
+            resolved[identifier] = math.floor(canonical * divisor + 0.5)
+        else:
+            # The motion overrides take RuntimeControlPresentationValue's
+            # un-rounded value * divisor, and ValidPlaytrackerControlValue
+            # then requires it to be whole. Rounding here would accept a
+            # max_speed_x of 1.25, which stops the Qt dialog opening.
+            resolved[identifier] = canonical * divisor
+    for identifier, resolved_value in resolved.items():
+        if not valid_experiment_control(specs[identifier], resolved_value):
+            raise ValueError(
+                f"Invalid camera experiment control default {identifier}: "
+                f"{resolved_value!r}"
+            )
+    return resolved
+
 
 def camera_specs(root):
     source = (root / "src/libs/tracking/CameraControlSpecs.h").read_text()
@@ -610,6 +709,8 @@ def generate(root, *, native_revision=None, include_revision=True):
         for part in key.split("."):
             node = node[part]
         return node
+
+    experiment_controls = camera_experiment_defaults(specs, value)
 
     def boolean_value(key):
         try:
@@ -1327,7 +1428,10 @@ def generate(root, *, native_revision=None, include_revision=True):
             **baseline["stitching"]["camera_automation"],
             "implicit_automatic_configuration": implicit_policies[0],
         },
-        "camera_experiments": baseline["camera_experiments"],
+        "camera_experiments": {
+            **baseline["camera_experiments"],
+            "controls": experiment_controls,
+        },
         "camera_experiment_controls": [
             {
                 **item,
@@ -1342,7 +1446,7 @@ def generate(root, *, native_revision=None, include_revision=True):
                         else "Tracking"
                     )
                 ),
-                "default": baseline["camera_experiments"]["controls"][item["id"]],
+                "default": experiment_controls[item["id"]],
                 "maximum": (
                     float.fromhex("0x1.fffffffffffffp+1023")
                     if item["id"] == "Oversized_Player_Percent"
@@ -1350,9 +1454,7 @@ def generate(root, *, native_revision=None, include_revision=True):
                 ),
             }
             for item in specs.values()
-            if item["runtime_key"]
-            # Qt's role filters belong to Program, not Camera Experiments.
-            and item["id"] not in {"Ignore_Referees", "Ignore_Goalies"}
+            if item["id"] in experiment_control_ids(specs)
         ],
         "runtime_controls": baseline["hstream_ui"]["runtime_controls"],
         "preview_overlays": baseline["preview_overlays"],

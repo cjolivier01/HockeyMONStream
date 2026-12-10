@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <string>
 #include <utility>
 
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerRuntimeConfig.h"
@@ -151,6 +152,71 @@ void CheckBreakawayDetection(
       !hm::tracking::ReadPlaytrackerControlValues(configured).ok(),
       "A missing breakaway detection default was silently supplied");
 }
+
+// Camera Experiments has no parameter defaults of its own. Every control
+// opens at the canonical value Program reads, so the baseline states each one
+// once, under its own rink.camera / rink.tracking key, and nothing restates it
+// for the dialog.
+void CheckCameraExperimentDefaults(const YAML::Node& baseline, const hm::tracking::CameraControlValues& canonical) {
+  const auto resolved = hm::tracking::ReadCameraExperimentControlDefaults(baseline);
+  Check(resolved.ok(), "Baseline camera experiment control defaults were rejected");
+  Check(
+      !baseline["camera_experiments"]["controls"].IsDefined(),
+      "camera_experiments.controls is back; the dialog resolves from the canonical keys instead");
+  for (const auto& [id, value] : *resolved)
+    Check(
+        value == canonical.at(id),
+        ("A camera experiment default did not follow its canonical value: " + id).c_str());
+
+  // Resolution is live, not a copy made once: a canonical change moves the
+  // dialog's starting value with it, through the scale its slider shows.
+  auto configured = YAML::Clone(baseline);
+  configured["rink"]["camera"]["zoom_in_aggressiveness"] = 61;
+  configured["rink"]["camera"]["breakaway_detection"]["min_considered_group_velocity"] = 4.5;
+  configured["rink"]["tracking"]["cam_oversized_percent"] = 140;
+  configured["rink"]["camera"]["stop_on_dir_change_delay"] = 11;
+  const auto followed = hm::tracking::ReadCameraExperimentControlDefaults(configured);
+  Check(
+      followed.ok() && followed->at("Zoom_In_Aggressiveness") == 61 &&
+          followed->at("Breakaway_Skater_Speed_x10") == 45 && followed->at("Oversized_Player_Percent") == 140 &&
+          followed->at("Stop_Direction_Change_Delay_Frames") == 11,
+      "Camera experiment defaults did not follow the canonical values they resolve from");
+
+  // The dialog shows Program's controls, not its role filters.
+  const auto shown = resolved->size();
+  Check(
+      shown == 21 && !resolved->count("Ignore_Referees") && !resolved->count("Ignore_Goalies"),
+      "The set of controls Camera Experiments resolves changed");
+
+  // A canonical value its slider cannot show stops the dialog rather than
+  // being clamped into range. ReadPlaytrackerControlValues rejects these
+  // before the subset is taken; what matters here is that Camera Experiments
+  // inherits that and cannot resolve a value Program would refuse.
+  auto out_of_range = YAML::Clone(baseline);
+  out_of_range["rink"]["camera"]["breakaway_detection"]["group_ratio_threshold"] = 0.49;
+  Check(
+      !hm::tracking::ReadCameraExperimentControlDefaults(out_of_range).ok(),
+      "A camera experiment default below its slider range was accepted");
+  // The four motion overrides scale without rounding, so a canonical value
+  // that is not whole once scaled has no slider position. The contract
+  // generator has to refuse the same ones; see ROUNDED_EXPERIMENT_CONTROLS.
+  auto fractional = YAML::Clone(baseline);
+  fractional["rink"]["camera"]["motion_overrides"]["max_speed_x"] = 1.25;
+  Check(
+      !hm::tracking::ReadCameraExperimentControlDefaults(fractional).ok(),
+      "A motion override that does not land on a slider step was accepted");
+  auto whole = YAML::Clone(baseline);
+  whole["rink"]["camera"]["motion_overrides"]["max_speed_x"] = 1.5;
+  const auto scaled = hm::tracking::ReadCameraExperimentControlDefaults(whole);
+  Check(
+      scaled.ok() && scaled->at("Max_Speed_X_x10") == 15,
+      "A whole motion override did not reach its slider units");
+  auto missing = YAML::Clone(baseline);
+  missing["rink"]["camera"].remove("zoom_in_aggressiveness");
+  Check(
+      !hm::tracking::ReadCameraExperimentControlDefaults(missing).ok(),
+      "A missing canonical camera value was silently supplied");
+}
 } // namespace
 
 int main() {
@@ -261,5 +327,6 @@ play-tracker:
         "Incomplete native role state silently fell back to canonical values");
   }
   CheckBreakawayDetection(baseline, source, defaults);
+  CheckCameraExperimentDefaults(baseline, defaults);
   return 0;
 }
