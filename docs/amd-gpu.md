@@ -2691,7 +2691,7 @@ pairs, which arrive in the order the outputs finish them. The rates start
 when the run is ready for its first pair. A resume starts them again, and so
 does `@reset-progress-rate` with a newer generation.
 
-A run that writes nothing seeks, as the default runner's does:
+A run that writes no archive and records no telemetry seeks, as the default runner's does:
 `@seek POSITION_NS GENERATION` to a place in the run, and
 `@seek-relative DELTA_NS GENERATION` from where it is. The control parser the
 two runners share answers `playback-paused` while the run is paused, and
