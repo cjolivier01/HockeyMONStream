@@ -88,6 +88,25 @@ absl::StatusOr<DsPlayTrackerRuntimeTuning> parse_runtime_tuning(const YAML::Node
          *zoom_in_aggressiveness > kMaximumZoomInAggressiveness)) {
       return absl::InvalidArgumentError("zoom-in-aggressiveness must be from 0 through 100");
     }
+    std::optional<float> scale_dest_width = read_float(runtime, "scale-dest-width");
+    std::optional<float> scale_dest_height = read_float(runtime, "scale-dest-height");
+    // The UIs expose one ratio, because the follower holds a fixed aspect and
+    // a separate height ratio has nothing to express. Naming one axis moves
+    // both; the startup configuration keeps its two independent keys.
+    if (scale_dest_width.has_value() != scale_dest_height.has_value()) {
+      if (scale_dest_width.has_value())
+        scale_dest_height = scale_dest_width;
+      else
+        scale_dest_width = scale_dest_height;
+    }
+    for (const auto& [name, scale] :
+         {std::pair{"scale-dest-width", scale_dest_width}, std::pair{"scale-dest-height", scale_dest_height}}) {
+      // A follower smaller than the box it follows cannot contain the play,
+      // and the engine multiplies every destination by this.
+      if (scale.has_value() && (!std::isfinite(*scale) || *scale < 1.0f || *scale > 4.0f)) {
+        return absl::InvalidArgumentError(std::string(name) + " must be from 1 through 4");
+      }
+    }
     const std::optional<float> min_considered_group_velocity = read_float(runtime, "min-considered-group-velocity");
     const std::optional<float> group_ratio_threshold = read_float(runtime, "group-ratio-threshold");
     const std::optional<float> group_velocity_speed_ratio = read_float(runtime, "group-velocity-speed-ratio");
@@ -134,6 +153,8 @@ absl::StatusOr<DsPlayTrackerRuntimeTuning> parse_runtime_tuning(const YAML::Node
         .max_accel_x = read_float(runtime, "max-accel-x"),
         .max_accel_y = read_float(runtime, "max-accel-y"),
         .zoom_in_aggressiveness = zoom_in_aggressiveness,
+        .scale_dest_width = scale_dest_width,
+        .scale_dest_height = scale_dest_height,
         .ignore_largest_bbox_count = ignore_largest_count,
         .ignore_oversized_bboxes = runtime["ignore-oversized-bboxes"]
             ? std::optional<bool>(read_bool(runtime, "ignore-oversized-bboxes", false))

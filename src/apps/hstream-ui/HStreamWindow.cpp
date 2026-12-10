@@ -5280,6 +5280,8 @@ void HStreamWindow::loadBaselineDefaults() {
   checked("Ignore_Goalies", boolean("rink.tracking.cam_ignore_goalies"), 0, 1);
   checked("Ignore_Oversized_Players", boolean("rink.tracking.cam_ignore_oversized"), 0, 1);
   camera_defaults_["Oversized_Player_Percent"] = nonnegative_percentage(require("rink.tracking.cam_oversized_percent"));
+  camera_defaults_["Follower_Box_Scale_x100"] =
+      std::llround(require("rink.camera.follower_box_scale_width").as<double>() * 100.0);
   checked("Zoom_In_Aggressiveness", integer("rink.camera.zoom_in_aggressiveness"), 0, 100);
   checked("Overshoot_Stop_Delay_Frames", integer("rink.camera.breakaway_detection.overshoot_stop_delay_count"), 0, 60);
   checked(
@@ -11696,6 +11698,9 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
                         cameraControlValue("Oversized_Player_Percent"),
                         'g',
                         std::numeric_limits<double>::max_digits10));
+    const double follower_scale = cameraControlValue("Follower_Box_Scale_x100") / 100.0;
+    args << QString("--options=rink.camera.follower_box_scale_width=%1").arg(follower_scale)
+         << QString("--options=rink.camera.follower_box_scale_height=%1").arg(follower_scale);
     args
         << QString("--options=rink.camera.zoom_in_aggressiveness=%1").arg(cameraControlValue("Zoom_In_Aggressiveness"));
     if (capture_telemetry) {
@@ -20894,6 +20899,7 @@ void HStreamWindow::resetCameraControls() {
     // Reset every runtime-tunable field on both boxes, including a box that
     // was tuned before its target selector was returned to the default.
     const QStringList playtracker_reset_controls = {
+        "Follower_Box_Scale_x100",
         "Zoom_In_Aggressiveness",
         "Ignore_Largest_Count",
         "Ignore_Referees",
@@ -22523,6 +22529,8 @@ bool HStreamWindow::applySavedControlConfig(
            "rink.camera.stop_cancel_hysteresis_frames",
            "rink.camera.stop_delay_cooldown_frames",
            "rink.camera.time_to_dest_speed_limit_frames",
+           "rink.camera.follower_box_scale_width",
+           "rink.camera.follower_box_scale_height",
            "rink.camera.zoom_in_aggressiveness",
            "rink.tracking.cam_ignore_referees",
            "rink.tracking.cam_ignore_goalies",
@@ -22899,6 +22907,15 @@ bool HStreamWindow::applySavedControlConfig(
   if (has_control(controls, "Time_To_Dest_Speed_Limit_Frames")) {
     config["rink"]["camera"]["time_to_dest_speed_limit_frames"] = slider_value("Time_To_Dest_Speed_Limit_Frames");
     mark_runtime_key("rink.camera.time_to_dest_speed_limit_frames");
+  }
+  if (has_control(controls, "Follower_Box_Scale_x100")) {
+    // One control for both axes: the follower holds a fixed aspect, so a
+    // separate height ratio has nothing to express.
+    const double scale = slider_value("Follower_Box_Scale_x100") / 100.0;
+    config["rink"]["camera"]["follower_box_scale_width"] = scale;
+    config["rink"]["camera"]["follower_box_scale_height"] = scale;
+    mark_runtime_key("rink.camera.follower_box_scale_width");
+    mark_runtime_key("rink.camera.follower_box_scale_height");
   }
   if (has_control(controls, "Zoom_In_Aggressiveness")) {
     config["rink"]["camera"]["zoom_in_aggressiveness"] = slider_value("Zoom_In_Aggressiveness");
@@ -25013,6 +25030,7 @@ bool HStreamWindow::sendLiveCameraControl(const QString& id, double value) {
   }
   const QSet<QString> playtracker_live_controls = {
       "Stop_Direction_Change_Delay_Frames",
+      "Follower_Box_Scale_x100",
       "Zoom_In_Aggressiveness",
       "Ignore_Largest_Count",
       "Ignore_Referees",

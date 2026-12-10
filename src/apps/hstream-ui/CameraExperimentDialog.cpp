@@ -544,6 +544,8 @@ struct CameraExperimentDialog::Impl {
     QDoubleSpinBox* value;
   };
   struct WorkResult {
+    bool live_update{false};
+    std::uint64_t tuning_revision{0};
     QString saved_message;
     std::shared_ptr<replay::ReplaySession> session;
     std::optional<replay::TrialResult> trial;
@@ -594,7 +596,9 @@ struct CameraExperimentDialog::Impl {
   QLineEdit* trial_name{nullptr};
   QComboBox* comparison{nullptr};
   QPushButton* prepare{nullptr};
-  QPushButton* apply{nullptr};
+  QTimer* tuning_timer{nullptr};
+  std::uint64_t tuning_revision{0};
+  bool live_update{false};
   QPushButton* cancel{nullptr};
   QPushButton* play{nullptr};
   QPushButton* stop_preview{nullptr};
@@ -729,11 +733,10 @@ struct CameraExperimentDialog::Impl {
     const bool loading = state.busy || state.seeking;
     const bool active = calculating || loading || closing_result.has_value();
     const bool editable = !active && !playing;
-    const bool trial_editable = !active;
+    const bool trial_editable = (!active || live_update) && !closing_result;
     const bool prepared = session && !source_dirty;
     const bool can_trial = !session || !session->baseline().empty();
     prepare->setEnabled(editable);
-    apply->setEnabled(trial_editable && prepared && can_trial);
     cancel->setEnabled(active && !closing_result);
     cancel->setText(saving ? "Cancel saving" : "Cancel preparation");
     // A stopped preview owns a snapshot of its inputs. Source edits remain safe
@@ -757,7 +760,7 @@ struct CameraExperimentDialog::Impl {
     draw_players->setEnabled(!active);
     draw_play->setEnabled(!active && can_trial);
     draw_rink->setEnabled(!active && prepared && bool(rink_mask));
-    play->setEnabled(!calculating && !closing_result && (!loading || playing));
+    play->setEnabled((!calculating || live_update) && !closing_result && (!loading || playing));
     play->setText(playing ? "Pause" : preview_open ? "Resume preview" : "Play preview");
     play->setIcon(action_icon(playing ? ActionIcon::Pause : ActionIcon::Play));
     stop_preview->setEnabled((preview_open || preview_focused) && !closing_result);
@@ -770,9 +773,10 @@ struct CameraExperimentDialog::Impl {
     activity->setText(
         closing_result    ? "Finishing background work before closing…"
             : saving      ? "Saving trial…"
+            : live_update ? "Updating camera framing…"
             : calculating ? "Preparing experiment…"
             : loading     ? "Loading or stopping preview…"
-            : playing     ? "Playing preview · edits apply on the next Apply & replay"
+            : playing     ? "Playing preview · camera edits apply automatically"
                           : "");
   }
 
@@ -799,7 +803,8 @@ struct CameraExperimentDialog::Impl {
     // update_controls(), which re-derives it with no source_dirty term, so
     // disabling it would be undone three lines later; Play before Prepare is
     // a supported start.
-    apply->setEnabled(false);
+    tuning_timer->stop();
+    ++tuning_revision;
     capture->setEnabled(false);
     save->setEnabled(false);
     close_preview();
@@ -846,6 +851,14 @@ struct CameraExperimentDialog::Impl {
     }
     layout->addRow(enabled, value);
     controls.push_back({spec, enabled, value});
+    QObject::connect(enabled, &QCheckBox::toggled, dialog, [this]() { schedule_tuning(); });
+    QObject::connect(value, &QDoubleSpinBox::valueChanged, dialog, [this]() { schedule_tuning(); });
+  }
+
+  void schedule_tuning() {
+    ++tuning_revision;
+    if (session && !source_dirty && !session->baseline().empty() && uncropped->isChecked() && !closing_result)
+      tuning_timer->start();
   }
 
   absl::StatusOr<DsPlayTrackerRuntimeTuning> tuning() const {
@@ -1000,7 +1013,7 @@ struct CameraExperimentDialog::Impl {
     });
   }
 
-  void run_trial() {
+  void run_trial(bool update_live = false) {
     if (!session || session->baseline().empty() || work.valid())
       return;
     if (!confirm_preview_source())
@@ -1026,11 +1039,17 @@ struct CameraExperimentDialog::Impl {
         : trial_name->text().trimmed().toStdString();
     cancellation = std::make_shared<std::atomic<bool>>(false);
     auto token = cancellation;
-    close_preview();
+    live_update = update_live;
+    if (!update_live)
+      close_preview();
     busy(true);
-    show_status("Restoring the same starting state and calculating this trial…");
-    work = std::async(std::launch::async, [prepared, parameters, token, name, rink_setup]() {
+    show_status(
+        update_live ? "Updating camera framing…" : "Restoring the same starting state and calculating this trial…");
+    const auto revision = tuning_revision;
+    work = std::async(std::launch::async, [prepared, parameters, token, name, rink_setup, update_live, revision]() {
       WorkResult result;
+      result.live_update = update_live;
+      result.tuning_revision = revision;
       if (rink_setup) {
         auto native = prepared->RunTrial(name + " · native", parameters, token.get());
         if (!native.ok()) {
@@ -1242,9 +1261,12 @@ struct CameraExperimentDialog::Impl {
       const bool prepared_session = bool(result.session);
       play_after_prepare = false;
       const bool cancelled = cancellation && cancellation->load();
+      const bool superseded = result.live_update && result.tuning_revision != tuning_revision;
       if (!result.saved_message.isEmpty()) {
         // A cancellation after atomic publication cannot undo a completed Save.
         show_status(result.saved_message);
+      } else if (superseded) {
+        tuning_timer->start();
       } else if (cancelled) {
         show_status(
             saving ? "Saving cancelled. The previous prepared trial remains available."
@@ -1268,7 +1290,7 @@ struct CameraExperimentDialog::Impl {
         rink_map = std::move(result.rink_map);
         rink_status->setText(
             rink_map
-                ? "Reviewed map matches this recording. Apply creates native and rink-aware views with identical camera overrides."
+                ? "Reviewed map matches this recording. Edits create native and rink-aware views with identical camera overrides."
                 : QString::fromStdString(result.rink_map_reason));
         if (!rink_map)
           rink_aware->setChecked(false);
@@ -1323,10 +1345,26 @@ struct CameraExperimentDialog::Impl {
         comparison->addItem(QString::fromStdString(trials.back().name));
         comparison->setCurrentIndex(comparison->count() - 1);
         changing_selection = false;
-        select_comparison(true);
+        if (result.live_update) {
+          selected = std::make_shared<const std::vector<replay::Frame>>(trials.back().frames);
+          plot->trial = selected;
+          const auto latest = preview.Poll();
+          current = std::min(latest.frame.value_or(current), selected->size() - 1);
+          if (preview_open) {
+            const auto frames = selected;
+            frame_ready = false;
+            preview_loading = true;
+            preview.Submit([frames](auto& engine, auto* error) { return engine.UpdateTrajectory(frames, error); });
+          }
+          update_frame();
+          show_status("Camera edits applied.");
+        } else {
+          select_comparison(true);
+        }
         trial_name->setText(trial_prefix + QString(" %1").arg(trials.size() + 1));
       }
       saving = false;
+      live_update = false;
       busy(false);
       if (start_playback && prepared_session && !cancelled && session && !source_dirty)
         open_preview(true, current);
@@ -1378,6 +1416,18 @@ CameraExperimentDialog::CameraExperimentDialog(
   if (!control_defaults.ok())
     throw std::runtime_error(control_defaults.status().ToString());
   s.resolved_defaults = *control_defaults;
+  s.tuning_timer = new QTimer(this);
+  s.tuning_timer->setSingleShot(true);
+  s.tuning_timer->setInterval(baseline->values["hstream_ui"]["runtime_controls"]["debounce_ms"].as<int>());
+  connect(s.tuning_timer, &QTimer::timeout, this, [this]() {
+    auto& state = *impl_;
+    if (state.work.valid()) {
+      state.tuning_timer->start();
+      return;
+    }
+    if (!state.closing_result && !state.source_dirty && state.uncropped->isChecked())
+      state.run_trial(true);
+  });
   setWindowTitle("HStream · Camera experiments");
   setObjectName("cameraExperimentDialog");
   configure_preview_dialog_window(this);
@@ -1710,7 +1760,7 @@ CameraExperimentDialog::CameraExperimentDialog(
           camera_controls.empty()
               ? "Enable only the parameters to change. Unchecked controls preserve their recorded values."
               : "Trials start with the main window’s current camera controls. Uncheck a parameter to use its recorded value.") +
-      " Controls remain editable during playback and apply on the next Apply & replay.");
+      " Camera edits apply automatically while the preview keeps its current position.");
   help->setWordWrap(true);
   right_layout->addWidget(help);
   auto* targets = new QHBoxLayout();
@@ -1818,12 +1868,6 @@ CameraExperimentDialog::CameraExperimentDialog(
   s.trial_name->setObjectName("experimentTrialName");
   s.trial_name->setMaxLength(100);
   right_layout->addWidget(s.trial_name);
-  s.apply = new QPushButton(action_icon(ActionIcon::Refresh), "Apply && replay");
-  s.apply->setObjectName("experimentApply");
-  s.apply->setEnabled(false);
-  s.apply->setStyleSheet(
-      "QPushButton{background:#117866;color:white;padding:10px;font-weight:600;} QPushButton:disabled{background:#a5bdb7;}");
-  right_layout->addWidget(s.apply);
   auto* outputs = new QHBoxLayout();
   s.save = new QPushButton(action_icon(ActionIcon::Save), "Save trial…");
   s.save->setObjectName("experimentSave");
@@ -1875,7 +1919,8 @@ CameraExperimentDialog::CameraExperimentDialog(
 
   connect(close, &QPushButton::clicked, this, &QDialog::reject);
   connect(s.prepare, &QPushButton::clicked, this, [this]() { impl_->prepare_session(); });
-  connect(s.apply, &QPushButton::clicked, this, [this]() { impl_->run_trial(); });
+  for (auto* control : {s.fast, s.follower, s.rink_aware, s.rink_anticipate, s.rink_goals, s.rink_zoom})
+    connect(control, &QCheckBox::toggled, this, [this]() { impl_->schedule_tuning(); });
   connect(s.cancel, &QPushButton::clicked, this, [this]() {
     if (impl_->cancellation)
       impl_->cancellation->store(true);

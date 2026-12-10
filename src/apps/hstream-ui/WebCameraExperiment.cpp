@@ -93,7 +93,7 @@ void command_fields(const QJsonObject& command, const QString& action) {
     add({"players", "play", "rink"});
   else if (action == "play")
     add({"expected_request"});
-  else if (action == "trial")
+  else if (action == "trial" || action == "tune")
     add(
         {"name",
          "tuning",
@@ -894,7 +894,7 @@ QJsonObject RunCameraExperiment(
                 target.SetRealtime(realtime);
                 return true;
               });
-          } else if (action == "trial") {
+          } else if (action == "trial" || action == "tune") {
             require(options.recompute, "Recorded-only sessions cannot create replay trials");
             require(confirmed, "Confirm the video source before applying a trial");
             require(
@@ -932,7 +932,17 @@ QJsonObject RunCameraExperiment(
                 cancelled = true;
             CommitCameraExperimentTrials(trials, take(trial.get()), publish_catalog);
             view = trials.size() + 1;
-            seek(0, !media.path.empty(), true);
+            if (action == "tune") {
+              const auto latest = preview.Poll();
+              inspected_frame = latest.frame.value_or(inspected_frame);
+              if (preview_open) {
+                const auto frames = selected_frames();
+                preview.Submit(
+                    [frames](auto& target, auto* failure) { return target.UpdateTrajectory(frames, failure); });
+              }
+            } else {
+              seek(0, !media.path.empty(), true);
+            }
           } else
             throw std::runtime_error("Unsupported camera experiment command");
         }

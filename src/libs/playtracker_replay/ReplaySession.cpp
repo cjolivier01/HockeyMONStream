@@ -428,6 +428,8 @@ YAML::Node tuning_node(const DsPlayTrackerRuntimeTuning& tuning) {
   TUNING_FIELD(max_accel_x, "max-accel-x");
   TUNING_FIELD(max_accel_y, "max-accel-y");
   TUNING_FIELD(zoom_in_aggressiveness, "zoom-in-aggressiveness");
+  TUNING_FIELD(scale_dest_width, "scale-dest-width");
+  TUNING_FIELD(scale_dest_height, "scale-dest-height");
   TUNING_FIELD(ignore_largest_bbox_count, "ignore-largest-bbox-count");
   TUNING_FIELD(ignore_oversized_bboxes, "ignore-oversized-bboxes");
   TUNING_FIELD(oversized_bbox_percent, "oversized-bbox-percent");

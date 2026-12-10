@@ -2300,7 +2300,9 @@ breakaway detection fields of the tracker's runtime tuning are in the shared
 play tracker and build for ROCm; their tests pass on `rocky`. No AMD
 application shows the Play layer, and neither sends tracker runtime tuning, so
 on AMD the breakaway settings are read at startup like the other tracker
-settings. Both are in the table under "Application work still required"
+settings. The follower scale setter, parser, accumulation and checkpoint
+support are shared too; the existing AMD live-command and Camera Experiments
+preview gaps still apply to this control. Both are in the table under "Application work still required"
 above: the Play diagnostics in its crop and preview row, and the live controls
 in its desktop row.
 

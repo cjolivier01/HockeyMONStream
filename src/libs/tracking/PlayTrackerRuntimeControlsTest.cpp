@@ -175,17 +175,19 @@ void CheckCameraExperimentDefaults(const YAML::Node& baseline, const hm::trackin
   configured["rink"]["camera"]["breakaway_detection"]["min_considered_group_velocity"] = 4.5;
   configured["rink"]["tracking"]["cam_oversized_percent"] = 140;
   configured["rink"]["camera"]["stop_on_dir_change_delay"] = 11;
+  configured["rink"]["camera"]["follower_box_scale_width"] = 1.8;
   const auto followed = hm::tracking::ReadCameraExperimentControlDefaults(configured);
   Check(
       followed.ok() && followed->at("Zoom_In_Aggressiveness") == 61 &&
           followed->at("Breakaway_Skater_Speed_x10") == 45 && followed->at("Oversized_Player_Percent") == 140 &&
-          followed->at("Stop_Direction_Change_Delay_Frames") == 11,
+          followed->at("Stop_Direction_Change_Delay_Frames") == 11 && followed->at("Follower_Box_Scale_x100") == 180,
       "Camera experiment defaults did not follow the canonical values they resolve from");
 
   // The dialog shows Program's controls, not its role filters.
   const auto shown = resolved->size();
   Check(
-      shown == 21 && !resolved->count("Ignore_Referees") && !resolved->count("Ignore_Goalies"),
+      shown == 22 && resolved->count("Follower_Box_Scale_x100") && !resolved->count("Ignore_Referees") &&
+          !resolved->count("Ignore_Goalies"),
       "The set of controls Camera Experiments resolves changed");
 
   // A canonical value its slider cannot show stops the dialog rather than

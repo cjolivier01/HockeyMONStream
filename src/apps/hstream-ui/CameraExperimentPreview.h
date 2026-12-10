@@ -49,6 +49,9 @@ class CameraExperimentPreview {
       bool play = false,
       std::size_t index = 0);
   bool Seek(std::size_t index, bool play, std::string* error);
+  // Replace framing for the same samples without restarting a playing graph.
+  // A paused preview refreshes the currently inspected frame and stays paused.
+  bool UpdateTrajectory(std::shared_ptr<const std::vector<Frame>> frames, std::string* error);
   void Pause();
   // Resume the retained graph and presentation operation without seeking.
   bool Resume(std::string* error);

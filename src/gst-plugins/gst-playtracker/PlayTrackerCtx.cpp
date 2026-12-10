@@ -35,6 +35,10 @@ absl::Status validate_runtime_tuning_target(
     const DsPlayTrackerCtx::PlayTracker& tracker_context,
     const DsPlayTrackerRuntimeTuning& tuning) {
   const size_t box_count = tracker_context.play_tracker_config.living_boxes.size();
+  for (const auto scale : {tuning.scale_dest_width, tuning.scale_dest_height}) {
+    if (scale && (!std::isfinite(*scale) || *scale < 1 || *scale > 4))
+      return absl::InvalidArgumentError("Destination scale must be from 1 through 4");
+  }
   if (tuning.zoom_in_aggressiveness.has_value() &&
       (*tuning.zoom_in_aggressiveness < kMinimumZoomInAggressiveness ||
        *tuning.zoom_in_aggressiveness > kMaximumZoomInAggressiveness)) {
@@ -186,6 +190,15 @@ absl::Status apply_runtime_tuning_to_tracker(
       applied.size_ratio_thresh_shrink_dh = base.size_ratio_thresh_shrink_dh * multiplier;
       box->set_resizing_shrink_thresholds(applied.size_ratio_thresh_shrink_dw, applied.size_ratio_thresh_shrink_dh);
     }
+    if (tuning.scale_dest_width.has_value() || tuning.scale_dest_height.has_value()) {
+      // The engine takes the pair together, so an update that names one keeps
+      // the applied value of the other.
+      const auto width = tuning.scale_dest_width.value_or(applied.scale_dest_width);
+      const auto height = tuning.scale_dest_height.value_or(applied.scale_dest_height);
+      box->set_destination_scale(width, height);
+      applied.scale_dest_width = width;
+      applied.scale_dest_height = height;
+    }
     if (tuning.update_motion_tuning) {
       if (tuning.stop_on_dir_change_delay.has_value() || tuning.cancel_on_opposite.has_value() ||
           tuning.cancel_hysteresis_frames.has_value() || tuning.stop_delay_cooldown_frames.has_value() ||
@@ -293,6 +306,8 @@ void merge_box_runtime_tuning(
   merge_optional(&state->max_accel_x, update.max_accel_x);
   merge_optional(&state->max_accel_y, update.max_accel_y);
   merge_optional(&state->zoom_in_aggressiveness, update.zoom_in_aggressiveness);
+  merge_optional(&state->scale_dest_width, update.scale_dest_width);
+  merge_optional(&state->scale_dest_height, update.scale_dest_height);
   if (update.arena_angle_from_vertical.has_value()) {
     state->arena_angle_from_vertical = update.arena_angle_from_vertical;
   }

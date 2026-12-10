@@ -154,6 +154,8 @@ std::string runtime_tuning_group(const DsPlayTrackerRuntimeTuning& tuning) {
   append_field("max-accel-x", tuning.max_accel_x.has_value());
   append_field("max-accel-y", tuning.max_accel_y.has_value());
   append_field("zoom-in-aggressiveness", tuning.zoom_in_aggressiveness.has_value());
+  append_field("scale-dest-width", tuning.scale_dest_width.has_value());
+  append_field("scale-dest-height", tuning.scale_dest_height.has_value());
   append_field("arena-angle-from-vertical", tuning.arena_angle_from_vertical.has_value());
   append_field("dynamic-acceleration-scaling", tuning.dynamic_acceleration_scaling.has_value());
   return group.str();

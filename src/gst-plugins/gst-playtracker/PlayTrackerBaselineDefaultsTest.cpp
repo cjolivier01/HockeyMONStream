@@ -837,6 +837,57 @@ live-boxes:
           near(draw_tracker.play_tracker_config.living_boxes.back().size_ratio_thresh_shrink_dh, 0.010f) &&
           near(draw_tracker.play_tracker_config.living_boxes.front().size_ratio_thresh_shrink_dw, 0.08f),
       "Live zoom tuning must update only the follower shrink decision without recreating the tracker");
+  // The UIs expose one frame-size ratio, so naming one axis moves both. The
+  // startup configuration keeps its two independent keys.
+  const auto width_only = DsPlayTrackerLoadRuntimeTuningContents(R"(
+play-tracker:
+  hstream-apply-to-fast-box: false
+  hstream-apply-to-follower-box: true
+  live-boxes:
+    - {}
+    - {}
+  hstream-runtime-tuning:
+    scale-dest-width: 1.8
+)");
+  ok &= expect(
+      width_only.ok() && width_only->scale_dest_width.has_value() && near(*width_only->scale_dest_width, 1.8f) &&
+          width_only->scale_dest_height.has_value() && near(*width_only->scale_dest_height, 1.8f),
+      "One frame-size axis must move both");
+  const auto both_axes = DsPlayTrackerLoadRuntimeTuningContents(R"(
+play-tracker:
+  hstream-apply-to-fast-box: false
+  hstream-apply-to-follower-box: true
+  live-boxes:
+    - {}
+    - {}
+  hstream-runtime-tuning:
+    scale-dest-width: 1.8
+    scale-dest-height: 1.2
+)");
+  ok &= expect(
+      both_axes.ok() && near(*both_axes->scale_dest_width, 1.8f) && near(*both_axes->scale_dest_height, 1.2f),
+      "Naming both axes must keep both");
+  ok &= expect(
+      !DsPlayTrackerLoadRuntimeTuningContents(R"(
+play-tracker:
+  hstream-apply-to-follower-box: true
+  live-boxes:
+    - {}
+    - {}
+  hstream-runtime-tuning:
+    scale-dest-width: 0.9
+)")
+           .ok(),
+      "A frame smaller than the play it follows must be refused");
+  ok &= expect(
+      width_only.ok() && DsPlayTrackerCtxApplyRuntimeTuning(&draw_context, *width_only).ok() &&
+          near(draw_tracker.play_tracker_config.living_boxes.back().scale_dest_width, 1.8f) &&
+          near(draw_tracker.play_tracker_config.living_boxes.back().scale_dest_height, 1.8f),
+      "Live frame-size tuning must reach the follower box");
+  ok &= expect(
+      draw_context.follower_box_runtime_tuning && draw_context.follower_box_runtime_tuning->scale_dest_width == 1.8f &&
+          draw_context.follower_box_runtime_tuning->scale_dest_height == 1.8f,
+      "A recreated tracker must retain the live follower scale");
   const auto size_tuning = DsPlayTrackerLoadRuntimeTuningContents(R"(
 play-tracker:
   hstream-apply-to-fast-box: false

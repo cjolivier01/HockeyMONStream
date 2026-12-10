@@ -150,7 +150,13 @@ the follower. It does not affect how readily the camera zooms out. The four
 `configs/baseline.yaml` and no configuration can reach them.
 
 How tight the frame gets is `follower_box_scale_width`/`_height`, not the
-aggressiveness slider. `follower_box_min_height_ratio` sets the tightest zoom,
+aggressiveness slider. The **Frame size vs play** control edits both axes
+together in Program and Camera Experiments. Program applies it to the running
+tracker; experiments recalculate the prepared trajectory and replace its
+framing without restarting a playing preview. A paused experiment refreshes
+the same inspected frame. Larger ratios widen the requested view; arena and
+minimum-size constraints still apply. Live ratios survive native checkpoints.
+`follower_box_min_height_ratio` sets the tightest zoom,
 and through 16:9 also the narrowest box, and through the box-width term also
 the smallest possible pan hold.
 

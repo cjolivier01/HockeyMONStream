@@ -146,11 +146,12 @@ current configuration.
 6. The experiment starts with a snapshot of the main window's current camera
    settings, including player filtering and the selected fast/Program boxes.
    These parameters are enabled for the trial; uncheck any parameter to retain
-   its historical value instead. Edit the settings, give the trial a name, and
-   click **Apply & replay**. If **Video source confirmation** is unchecked, replay
-   points to that checkbox before calculating a trial or advancing its number.
-   Tracking controls and **Apply & replay** remain available during looping
-   playback; the next replay uses the edited values. Source, Save, and
+   its historical value instead. Edits automatically calculate a new trial after
+   the shared runtime-control debounce. Confirm the video source before edits
+   can create a trial. A playing preview adopts the new framing without seeking
+   or rebuilding its decoder; a paused preview refreshes the same frame and
+   remains paused. Rapid edits coalesce, and a superseded Qt calculation is
+   discarded before its result reaches the preview. Source, Save, and
    playback-rate controls retain their pause requirements.
 7. Use **View** to compare the recorded original, recomputed baseline, and named
    trials. **Repeat range**, the timeline, and the frame buttons revisit the same
@@ -225,7 +226,7 @@ goal, and widening during rushes or tightening during settled play. It defaults
 off. Partial, missing or stale maps leave this option unavailable with a reason;
 ordinary camera experiments remain available.
 
-Apply creates two named views, **native** and **rink-aware**, with identical
+An edit creates two named views, **native** and **rink-aware**, with identical
 camera overrides. They differ only in the rink adjustment and replay exactly
 the same native player observations and starting state. Switching views while
 paused keeps the inspected sample for direct A/B comparison. The
