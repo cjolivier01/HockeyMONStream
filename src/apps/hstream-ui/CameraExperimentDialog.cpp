@@ -547,10 +547,15 @@ struct CameraExperimentDialog::Impl {
     QString saved_message;
     std::shared_ptr<replay::ReplaySession> session;
     std::optional<replay::TrialResult> trial;
+    std::optional<replay::TrialResult> initial_trial;
     std::optional<replay::TrialResult> native_trial;
     std::shared_ptr<const hm::gpu_preview::RinkMaskImage> rink_mask;
     std::string rink_mask_reason;
     std::string error;
+    // A failed automatic trial is not a failed preparation. The session is
+    // good; only the copied camera settings are not, so it is reported
+    // separately and the session is still adopted.
+    std::string initial_trial_error;
     std::pair<unsigned, unsigned> media_size;
     QString media_path;
     std::optional<replay::StitchingMedia> stitching;
@@ -559,6 +564,8 @@ struct CameraExperimentDialog::Impl {
   };
   CameraExperimentDialog* dialog;
   QLineEdit* manifest{nullptr};
+  QComboBox* recording_version{nullptr};
+  QComboBox* trajectory_mode{nullptr};
   QComboBox* run_id{nullptr};
   QLineEdit* media_path{nullptr};
   QLineEdit* game_path{nullptr};
@@ -635,6 +642,7 @@ struct CameraExperimentDialog::Impl {
   bool playing{false};
   bool changing_selection{false};
   bool source_dirty{false};
+  bool selecting_recording_version{false};
   bool play_after_prepare{false};
   std::size_t current{0};
   std::pair<unsigned, unsigned> media_size;
@@ -723,22 +731,23 @@ struct CameraExperimentDialog::Impl {
     const bool editable = !active && !playing;
     const bool trial_editable = !active;
     const bool prepared = session && !source_dirty;
+    const bool can_trial = !session || !session->baseline().empty();
     prepare->setEnabled(editable);
-    apply->setEnabled(trial_editable && prepared);
+    apply->setEnabled(trial_editable && prepared && can_trial);
     cancel->setEnabled(active && !closing_result);
     cancel->setText(saving ? "Cancel saving" : "Cancel preparation");
     // A stopped preview owns a snapshot of its inputs. Source edits remain safe
     // while that graph is being released, without stealing focus on each key.
     settings->setEnabled(!calculating && !closing_result && !playing && (!loading || !preview_open));
-    parameter_tabs->setEnabled(trial_editable);
+    parameter_tabs->setEnabled(trial_editable && can_trial);
     legacy_arena->setEnabled(editable && legacy_source());
     legacy_config->setEnabled(editable && legacy_source());
-    rink_aware->setEnabled(trial_editable && prepared && bool(rink_map));
+    rink_aware->setEnabled(trial_editable && prepared && can_trial && bool(rink_map));
     for (auto* option : {rink_anticipate, rink_goals, rink_zoom})
-      option->setEnabled(trial_editable && prepared && bool(rink_map) && rink_aware->isChecked());
-    fast->setEnabled(trial_editable);
-    follower->setEnabled(trial_editable);
-    trial_name->setEnabled(trial_editable);
+      option->setEnabled(trial_editable && prepared && can_trial && bool(rink_map) && rink_aware->isChecked());
+    fast->setEnabled(trial_editable && can_trial);
+    follower->setEnabled(trial_editable && can_trial);
+    trial_name->setEnabled(trial_editable && can_trial);
     comparison->setEnabled(!active && prepared);
     plot->setEnabled(!calculating && !closing_result && prepared);
     timeline->setEnabled(!active && prepared && !playing);
@@ -746,7 +755,7 @@ struct CameraExperimentDialog::Impl {
     next->setEnabled(!active && prepared && !playing);
     realtime->setEnabled(editable);
     draw_players->setEnabled(!active);
-    draw_play->setEnabled(!active);
+    draw_play->setEnabled(!active && can_trial);
     draw_rink->setEnabled(!active && prepared && bool(rink_mask));
     play->setEnabled(!calculating && !closing_result && (!loading || playing));
     play->setText(playing ? "Pause" : preview_open ? "Resume preview" : "Play preview");
@@ -786,6 +795,10 @@ struct CameraExperimentDialog::Impl {
     if (!session)
       return;
     source_dirty = true;
+    // Play is deliberately not disabled here. close_preview() below calls
+    // update_controls(), which re-derives it with no source_dirty term, so
+    // disabling it would be undone three lines later; Play before Prepare is
+    // a supported start.
     apply->setEnabled(false);
     capture->setEnabled(false);
     save->setEnabled(false);
@@ -867,6 +880,7 @@ struct CameraExperimentDialog::Impl {
     play_after_prepare = false;
     replay::PrepareOptions options;
     options.prepare_overlays = true;
+    options.recompute = trajectory_mode->currentIndex() == 0 || legacy_source();
     options.manifest_path = manifest->text().trimmed().toStdString();
     options.run_id = run_id->currentData().toString().toStdString();
     options.start_seconds = in->value();
@@ -890,6 +904,15 @@ struct CameraExperimentDialog::Impl {
     }
     const QString media = source_path();
     const bool raw = original_cameras();
+    std::optional<DsPlayTrackerRuntimeTuning> initial_tuning;
+    if (!play_when_ready && options.recompute && !legacy_source() && uncropped->isChecked()) {
+      auto values = tuning();
+      if (!values.ok()) {
+        show_status(QString::fromStdString(values.status().ToString()), true);
+        return;
+      }
+      initial_tuning = *values;
+    }
     play_after_prepare = play_when_ready;
     cancellation = std::make_shared<std::atomic<bool>>(false);
     auto token = cancellation;
@@ -897,7 +920,7 @@ struct CameraExperimentDialog::Impl {
     busy(true);
     show_status("Preparing historical state and verifying the original camera trajectory…");
     const qint64 playback_ms = std::llround(playback_start->value() * 1000);
-    work = std::async(std::launch::async, [options, token, media, raw, playback_ms]() mutable {
+    work = std::async(std::launch::async, [options, token, media, raw, playback_ms, initial_tuning]() mutable {
       WorkResult result;
       try {
         const qint64 recorded_origin = CameraExperimentRecordingSourceOrigin(options).value_or(playback_ms);
@@ -936,7 +959,14 @@ struct CameraExperimentDialog::Impl {
       }
       result.media_path = media;
       if (raw) {
-        auto sources = PrepareExperimentSources(media.toStdString(), result.session->width(), result.session->height());
+        auto sources = PrepareExperimentSources(
+            media.toStdString(),
+            result.session->width(),
+            result.session->height(),
+            options,
+            false,
+            result.session->output_generation(),
+            result.session->post_stitch_rotation());
         if (!sources.ok())
           result.error = sources.status().ToString();
         else {
@@ -959,12 +989,19 @@ struct CameraExperimentDialog::Impl {
         result.media_size = probe_media(media, &result.error);
         result.rink_map_reason = "Select Original cameras to bind a reviewed rink map to this recording.";
       }
+      if (initial_tuning && result.error.empty()) {
+        auto trial = result.session->RunTrial("Current code + current config", *initial_tuning, token.get());
+        if (trial.ok())
+          result.initial_trial = std::move(*trial);
+        else
+          result.initial_trial_error = trial.status().ToString();
+      }
       return result;
     });
   }
 
   void run_trial() {
-    if (!session || work.valid())
+    if (!session || session->baseline().empty() || work.valid())
       return;
     if (!confirm_preview_source())
       return;
@@ -1235,21 +1272,47 @@ struct CameraExperimentDialog::Impl {
                 : QString::fromStdString(result.rink_map_reason));
         if (!rink_map)
           rink_aware->setChecked(false);
+        if (session->baseline().empty())
+          draw_play->setChecked(false);
         changing_selection = true;
         comparison->clear();
-        comparison->addItems({"Recorded original", "Recomputed baseline"});
-        comparison->setCurrentIndex(1);
+        comparison->addItem("Recorded original");
+        if (!session->baseline().empty())
+          comparison->addItem("Recomputed baseline");
+        int initial_view = session->baseline().empty() ? 0 : 1;
+        if (result.initial_trial) {
+          trials.push_back(std::move(*result.initial_trial));
+          comparison->addItem(QString::fromStdString(trials.back().name));
+          initial_view = comparison->count() - 1;
+          trial_name->setText(trial_prefix + QString(" %1").arg(trials.size() + 1));
+        }
+        comparison->setCurrentIndex(initial_view);
         changing_selection = false;
         plot->original = std::make_shared<const std::vector<replay::Frame>>(session->original());
         plot->canvas_width = session->width();
         provenance->setText(QString::fromStdString(session->provenance()));
         select_comparison();
         play->setEnabled(true);
-        show_status(
-            QString("Historical start ready · %1 samples · %2×%3 canvas. Select overrides, then Apply && replay.")
-                .arg(session->baseline().size())
-                .arg(session->width())
-                .arg(session->height()));
+        const QString ready = QString("Historical start ready · %1 samples · %2×%3 canvas")
+                                  .arg(session->original().size())
+                                  .arg(session->width())
+                                  .arg(session->height());
+        // The restored tracker topology can reject the copied camera
+        // settings. That loses the automatic trial, not the preparation:
+        // the Recorded and Recomputed views and the preview are all usable.
+        if (!result.initial_trial_error.empty())
+          show_status(
+              QString("%1. Current code + current config could not run: %2")
+                  .arg(ready, QString::fromStdString(result.initial_trial_error)),
+              true);
+        else
+          show_status(QString("%1 · %2.")
+                          .arg(
+                              ready,
+                              session->baseline().empty() ? "Recorded telemetry"
+                                  : trials.empty()
+                                  ? "Confirm the video source for current code + current config"
+                                  : "Current code + current config"));
       } else if (result.trial) {
         changing_selection = true;
         if (result.native_trial) {
@@ -1359,6 +1422,22 @@ CameraExperimentDialog::CameraExperimentDialog(
       "DriveGPT recording",
       "Telemetry database (*.db *.sqlite);;Legacy recording (hstream_telemetry*.json)",
       &s.manifest);
+  s.recording_version = new QComboBox();
+  s.recording_version->setObjectName("experimentRecordingVersion");
+  source_layout->addRow("Recording version", s.recording_version);
+  s.trajectory_mode = new QComboBox();
+  s.trajectory_mode->setObjectName("experimentTrajectoryMode");
+  s.trajectory_mode->addItems({"Current code + current config", "Recorded telemetry"});
+  s.trajectory_mode->setToolTip(
+      "Current mode restores the same historical state and applies the current camera controls and native code. "
+      "Recorded mode uses the archived camera trajectory without native policy replay.");
+  const auto trajectory_mode = preferences["trajectory_mode"].as<std::string>();
+  if (trajectory_mode != "current" && trajectory_mode != "recorded")
+    throw std::runtime_error("Invalid camera experiment trajectory preference");
+  if (preferences["recording_version"].as<std::string>() != "latest")
+    throw std::runtime_error("Invalid camera experiment recording-version preference");
+  s.trajectory_mode->setCurrentIndex(trajectory_mode == "current" ? 0 : 1);
+  source_layout->addRow("Camera trajectory", s.trajectory_mode);
   s.source_mode = new QComboBox();
   s.source_mode->setObjectName("experimentSourceMode");
   s.source_mode->addItems({"Original cameras · stitch during replay", "Saved uncropped panorama"});
@@ -1403,16 +1482,75 @@ CameraExperimentDialog::CameraExperimentDialog(
   };
   connect(s.manifest, &QLineEdit::textChanged, this, update_recordings);
   s.media_path->setPlaceholderText("Optional uncropped archive; proportional downsizing is supported");
-  QString selected_manifest = completed_manifest(game_directory);
-  if (selected_manifest.isEmpty()) {
-    const QString output_root = qEnvironmentVariable("HM_OUTPUT_WORK_DIR", QDir::home().filePath("hstream_output"));
-    selected_manifest = completed_manifest(QDir(output_root).filePath(QFileInfo(game_directory).fileName()));
+  const auto recordings = hm::ui::DiscoverCameraRecordings(game_directory, QFileInfo(game_directory).fileName());
+  constexpr int kDatabaseRole = Qt::UserRole;
+  constexpr int kRunRole = Qt::UserRole + 1;
+  constexpr int kPanoramaRole = Qt::UserRole + 2;
+  const auto add_recording = [&s, kDatabaseRole, kRunRole, kPanoramaRole](
+                                 const QString& label, const hm::ui::CameraRecordingEntry& recording) {
+    s.recording_version->addItem(label);
+    const int index = s.recording_version->count() - 1;
+    s.recording_version->setItemData(index, recording.database_path, kDatabaseRole);
+    s.recording_version->setItemData(index, recording.run_id, kRunRole);
+    s.recording_version->setItemData(index, recording.panorama_path, kPanoramaRole);
+  };
+  if (!recordings.isEmpty()) {
+    add_recording(QString("Latest (%1)").arg(recordings.front().generation), recordings.front());
+    for (const auto& recording : recordings)
+      add_recording(QString("Version %1 · %2").arg(recording.generation).arg(recording.started_utc), recording);
   }
-  s.manifest->setText(selected_manifest);
-  update_recordings();
-  const QStringList panoramas = QDir(game_directory).entryList({"*-stitched_output*.mp4"}, QDir::Files, QDir::Time);
-  if (!panoramas.empty())
-    s.media_path->setText(QDir(game_directory).filePath(panoramas.front()));
+  s.recording_version->addItem("Custom recording");
+  s.recording_version->setEnabled(!recordings.isEmpty());
+  const auto select_version = [this, update_recordings, kDatabaseRole, kRunRole, kPanoramaRole]() {
+    auto& state = *impl_;
+    const int index = state.recording_version->currentIndex();
+    const QString database = state.recording_version->itemData(index, kDatabaseRole).toString();
+    if (database.isEmpty())
+      return;
+    state.selecting_recording_version = true;
+    state.manifest->setText(database);
+    update_recordings();
+    const QString run = state.recording_version->itemData(index, kRunRole).toString();
+    const int run_index = state.run_id->findData(run);
+    if (run_index >= 0)
+      state.run_id->setCurrentIndex(run_index);
+    state.media_path->setText(state.recording_version->itemData(index, kPanoramaRole).toString());
+    if (state.uncropped)
+      state.uncropped->setChecked(false);
+    state.selecting_recording_version = false;
+    state.invalidate_source();
+  };
+  connect(s.recording_version, &QComboBox::currentIndexChanged, this, select_version);
+  connect(s.manifest, &QLineEdit::textChanged, this, [this]() {
+    auto& state = *impl_;
+    if (state.selecting_recording_version)
+      return;
+    const QString path = state.manifest->text().trimmed();
+    for (int index = 1; index < state.recording_version->count() - 1; ++index) {
+      if (state.recording_version->itemData(index, Qt::UserRole).toString() == path) {
+        const QSignalBlocker blocker(state.recording_version);
+        state.recording_version->setCurrentIndex(index);
+        return;
+      }
+    }
+    const QSignalBlocker blocker(state.recording_version);
+    state.recording_version->setCurrentIndex(state.recording_version->count() - 1);
+  });
+  if (!recordings.isEmpty()) {
+    s.recording_version->setCurrentIndex(0);
+    select_version();
+  } else {
+    QString selected_manifest = completed_manifest(game_directory);
+    if (selected_manifest.isEmpty()) {
+      const QString output_root = qEnvironmentVariable("HM_OUTPUT_WORK_DIR", QDir::home().filePath("hstream_output"));
+      selected_manifest = completed_manifest(QDir(output_root).filePath(QFileInfo(game_directory).fileName()));
+    }
+    s.manifest->setText(selected_manifest);
+    update_recordings();
+    const QStringList panoramas = QDir(game_directory).entryList({"*-stitched_output*.mp4"}, QDir::Files, QDir::Time);
+    if (!panoramas.empty())
+      s.media_path->setText(QDir(game_directory).filePath(panoramas.front()));
+  }
   auto* range = new QHBoxLayout();
   auto time_control = [&](const char* name, const QString& label, double initial, double maximum) {
     range->addWidget(new QLabel(label));
@@ -1718,8 +1856,7 @@ CameraExperimentDialog::CameraExperimentDialog(
   s.activity->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
   s.activity->hide();
   root->addWidget(s.activity);
-  s.status = new QLabel(
-      "Select a completed DriveGPT recording and a short range, then prepare its historical start or press Play preview.");
+  s.status = new QLabel("Select a completed DriveGPT recording and a short range, then prepare its historical start.");
   s.status->setObjectName("experimentStatus");
   s.status->setWordWrap(true);
   root->addWidget(s.status);
@@ -1760,20 +1897,38 @@ CameraExperimentDialog::CameraExperimentDialog(
   // A configured game defaults to direct replay; empty standalone dialogs
   // retain the metadata-only / optional panorama workflow.
   s.source_mode->setCurrentIndex(QFileInfo(QDir(game_directory).filePath("_hockeymon/config.yaml")).isFile() ? 0 : 1);
+  if (s.legacy_source()) {
+    s.trajectory_mode->setCurrentIndex(0);
+    s.trajectory_mode->setEnabled(false);
+  }
   update_source_mode();
   connect(s.in, &QDoubleSpinBox::valueChanged, s.video_origin, &QDoubleSpinBox::setValue);
   connect(s.manifest, &QLineEdit::textChanged, this, [this]() {
+    if (impl_->legacy_source())
+      impl_->trajectory_mode->setCurrentIndex(0);
+    impl_->trajectory_mode->setEnabled(!impl_->legacy_source());
+    impl_->uncropped->setChecked(false);
+    impl_->invalidate_source();
+    impl_->update_controls();
+  });
+  connect(s.trajectory_mode, &QComboBox::currentIndexChanged, this, [this]() {
     impl_->invalidate_source();
     impl_->update_controls();
   });
   for (QLineEdit* source : {s.media_path, s.game_path})
-    connect(source, &QLineEdit::textChanged, this, [this]() { impl_->invalidate_source(); });
+    connect(source, &QLineEdit::textChanged, this, [this]() {
+      impl_->uncropped->setChecked(false);
+      impl_->invalidate_source();
+    });
   for (QLineEdit* source : {s.legacy_arena, s.legacy_config})
     connect(source, &QLineEdit::textChanged, this, [this]() {
       if (impl_->legacy_source())
         impl_->invalidate_source();
     });
-  connect(s.run_id, &QComboBox::currentIndexChanged, this, [this]() { impl_->invalidate_source(); });
+  connect(s.run_id, &QComboBox::currentIndexChanged, this, [this]() {
+    impl_->uncropped->setChecked(false);
+    impl_->invalidate_source();
+  });
   for (QDoubleSpinBox* source : {s.in, s.duration, s.playback_start})
     connect(source, &QDoubleSpinBox::valueChanged, this, [this]() { impl_->invalidate_source(); });
   connect(s.video_origin, &QDoubleSpinBox::valueChanged, this, [this]() {
@@ -1787,6 +1942,11 @@ CameraExperimentDialog::CameraExperimentDialog(
     if (!checked)
       impl_->close_preview();
     impl_->update_controls();
+    if (checked && impl_->session && !impl_->source_dirty && !impl_->legacy_source() &&
+        impl_->trajectory_mode->currentIndex() == 0 && impl_->trials.empty() && impl_->comparison->count() == 2) {
+      impl_->trial_name->setText("Current code + current config");
+      impl_->run_trial();
+    }
   });
   connect(s.comparison, &QComboBox::currentIndexChanged, this, [this](int) { impl_->select_comparison(); });
   connect(s.timeline, &QSlider::sliderReleased, this, [this]() { impl_->seek(impl_->timeline->value()); });

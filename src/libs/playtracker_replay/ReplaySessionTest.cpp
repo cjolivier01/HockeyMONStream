@@ -548,6 +548,28 @@ int main(int argc, char** argv) {
     check(
         ReplaySession::Prepare(database_options).ok(),
         "database range lookup does not parse checkpoints before warmup");
+    {
+      hm::recording::Database db(database_options.manifest_path, true);
+      db.Exec("UPDATE checkpoints SET state='incompatible historical checkpoint'");
+    }
+    check(
+        !ReplaySession::Prepare(database_options).ok(),
+        "current-code replay rejects an incompatible selected checkpoint");
+    auto recorded_options = database_options;
+    recorded_options.recompute = false;
+    recorded_options.prepare_overlays = true;
+    auto recorded = ReplaySession::Prepare(recorded_options);
+    check(recorded.ok(), recorded.status().ToString());
+    check(
+        same_frames((*recorded)->original(), (*database_session)->original()) && (*recorded)->baseline().empty() &&
+            (*recorded)->starting_checkpoint().empty(),
+        "recorded-only replay retains the exact archived trajectory without native state");
+    check(
+        !(*recorded)->original().front().overlays->player_rects.empty() &&
+            (*recorded)->original().front().overlays->play_rects.empty(),
+        "recorded-only drawings retain players without recomputing policy diagnostics");
+    DsPlayTrackerRuntimeTuning recorded_tuning;
+    check(!(*recorded)->RunTrial("unavailable", recorded_tuning).ok(), "recorded-only sessions cannot create trials");
     database_options.start_seconds = 24;
     database_options.duration_seconds = 2;
     check(!ReplaySession::Prepare(database_options).ok(), "database rejects reset-crossing ranges");

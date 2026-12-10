@@ -1,4 +1,5 @@
 #include "src/apps/hstream-ui/CameraExperimentDialog.h"
+#include "hstream/src/libs/recording/Database.h"
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
 #include "src/apps/hstream-ui/CameraExperimentCaptureTest.h"
 #include "src/apps/hstream-ui/CameraExperimentPreviewWorker.h"
@@ -265,6 +266,176 @@ bool screenshot_export_inventory() {
   return true;
 }
 
+// Prepare a real session from a recording with camera and track rows but no
+// native replay inputs, which is what an ordinary HockeyMON archive looks
+// like. Everything here is plain SQL, so it runs in //... rather than only
+// under the manual --confirmation fixture.
+bool recorded_only_preparation() {
+  QTemporaryDir temporary;
+  if (!temporary.isValid())
+    return false;
+  const QString path = temporary.filePath("game_telemetry-1.db");
+  {
+    QFile empty(path);
+    if (!empty.open(QIODevice::WriteOnly))
+      return false;
+  }
+  {
+    hm::recording::Database db(path.toStdString(), true);
+    db.Exec(hm::recording::Schema());
+    hm::recording::Statement run(
+        db.get(),
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "VALUES('run-recorded','game','2026-12-08T00:00:00Z','hm','{}',?,1)");
+    run.Bind(1, std::string("rink: {camera: {fixed_edge_rotation_angle: [4, 6]}}\n"));
+    run.Execute();
+    hm::recording::Statement event(
+        db.get(),
+        "INSERT INTO config_events(run_id,event_id,sample_boundary,kind,key,value,artifact_name,artifact_contents) "
+        "VALUES('run-recorded',1,1,'run-configuration','startup','','run-config.yaml',?)");
+    event.Bind(
+        1,
+        std::string("game: {videos: {left: [left.mp4], right: [right.mp4]}}\n"
+                    "rink: {camera: {fixed_edge_rotation_angle: [4, 6]}}\n"));
+    event.Execute();
+    hm::recording::Statement geometry(
+        db.get(),
+        "INSERT INTO geometries(run_id,geometry_id,width,height,coordinate_space,revision,mask_to_tracking) "
+        "VALUES('run-recorded',1,1280,720,'original_stitched_pixels',?,'[[1,0,0],[0,1,0]]')");
+    geometry.Bind(1, std::string(64, 'b'));
+    geometry.Execute();
+    std::string frames =
+        "INSERT INTO frames(run_id,sample_id,source_id,source_frame,decoded_source_id,decoded_sequence,pts_ns,ntp_ns,"
+        "seek_epoch,reset_epoch,geometry_id,detection_count,track_count) VALUES ";
+    std::string cameras = "INSERT INTO cameras(run_id,sample_id,role,left,top,width,height) VALUES ";
+    std::string tracks =
+        "INSERT INTO tracks(run_id,sample_id,ordinal,tracking_id,left,top,width,height,score,class_id,"
+        "attributes_json) VALUES ";
+    for (int sample = 1; sample <= 12; ++sample) {
+      const long long pts = 100000000LL * sample;
+      frames += (sample > 1 ? "," : "") + std::string("('run-recorded',") + std::to_string(sample) + ",0," +
+          std::to_string(sample - 1) + ",NULL,NULL," + std::to_string(pts) + ",NULL,0,0,1,0,0)";
+      cameras += (sample > 1 ? "," : "") + std::string("('run-recorded',") + std::to_string(sample) +
+          ",'program',10,20,600,300),('run-recorded'," + std::to_string(sample) + ",'fast',20,30,200,100)";
+      // Recorded-only replay draws players from these rows rather than from
+      // a recomputed snapshot, so the fixture carries one per sample.
+      tracks += (sample > 1 ? "," : "") + std::string("('run-recorded',") + std::to_string(sample) + ",0,'17'," +
+          std::to_string(40 + sample) + ",60,30,40,0.9,0,'{}')";
+    }
+    hm::recording::Statement(db.get(), frames).Execute();
+    hm::recording::Statement(db.get(), cameras).Execute();
+    hm::recording::Statement(db.get(), tracks).Execute();
+  }
+  CameraExperimentDialog dialog;
+  dialog.show();
+  widget<QLineEdit>(dialog, "experimentManifest")->setText(path);
+  widget<QDoubleSpinBox>(dialog, "experimentDuration")->setValue(1);
+  auto* trajectory = widget<QComboBox>(dialog, "experimentTrajectoryMode");
+  auto* prepare = widget<QPushButton>(dialog, "experimentPrepare");
+  auto* comparison = widget<QComboBox>(dialog, "experimentComparison");
+  auto* apply = widget<QPushButton>(dialog, "experimentApply");
+  auto* save = widget<QPushButton>(dialog, "experimentSave");
+  // Current code + current config needs native replay inputs this recording
+  // does not have, so it must say so rather than prepare something else.
+  trajectory->setCurrentIndex(0);
+  prepare->click();
+  if (!wait_until([&] { return prepare->isEnabled(); }))
+    return false;
+  // Assert the refusal, not just the absence of views: comparison starts
+  // empty, so a count of zero would also hold if the click did nothing.
+  if (!widget<QLabel>(dialog, "experimentStatus")->text().contains("native checkpoint is required") ||
+      comparison->count() != 0) {
+    std::cerr << "A recording without native replay inputs produced current-config views\n";
+    return false;
+  }
+  trajectory->setCurrentIndex(1);
+  prepare->click();
+  if (!wait_until([&] { return prepare->isEnabled() && comparison->count() == 1; })) {
+    std::cerr << "Recorded telemetry did not prepare a session from archived camera rows\n";
+    return false;
+  }
+  if (comparison->currentText() != "Recorded original") {
+    std::cerr << "Recorded telemetry exposed a view other than the archived one\n";
+    return false;
+  }
+  if (apply->isEnabled() || save->isEnabled() ||
+      widget<QCheckBox>(dialog, "experimentDrawPlayTracking")->isEnabled()) {
+    std::cerr << "Recorded telemetry left trial controls enabled\n";
+    return false;
+  }
+  std::cout << "PASS: recorded telemetry prepares without native replay inputs and disables trials\n";
+  return true;
+}
+
+bool recording_version_controls() {
+  QTemporaryDir temporary;
+  if (!temporary.isValid())
+    return false;
+  const QString game = temporary.filePath("game");
+  if (!QDir().mkpath(game))
+    return false;
+  const auto publish = [&](int generation, const QString& run) {
+    const QString database = QDir(game).filePath(QString("game_telemetry-%1.db").arg(generation));
+    QFile empty(database);
+    if (!empty.open(QIODevice::WriteOnly))
+      throw std::runtime_error("Cannot create dialog recording fixture");
+    empty.close();
+    hm::recording::Database db(database.toStdString(), true);
+    db.Exec(hm::recording::Schema());
+    hm::recording::Statement insert(
+        db.get(),
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "VALUES(?,?,?,?,?,?,1)");
+    insert.Bind(1, run.toStdString());
+    insert.Bind(2, "game");
+    insert.Bind(3, "2026-12-08T00:00:00Z");
+    insert.Bind(4, "hstream");
+    insert.Bind(5, "{}");
+    insert.Bind(6, "{}");
+    insert.Execute();
+    QFile video(QDir(game).filePath(QString("game-stitched_output-with-audio-%1.mp4").arg(generation)));
+    if (!video.open(QIODevice::WriteOnly) || video.write("video") != 5)
+      throw std::runtime_error("Cannot create dialog archive fixture");
+  };
+  publish(2, "run-two");
+  publish(10, "run-ten");
+  publish(11, "run-incomplete");
+  {
+    const QString path = QDir(game).filePath("game_telemetry-11.db");
+    hm::recording::Database db(path.toStdString(), true);
+    db.Exec("UPDATE runs SET completed=0");
+  }
+  CameraExperimentDialog dialog(game);
+  auto* version = widget<QComboBox>(dialog, "experimentRecordingVersion");
+  auto* mode = widget<QComboBox>(dialog, "experimentTrajectoryMode");
+  auto* manifest = widget<QLineEdit>(dialog, "experimentManifest");
+  auto* panorama = widget<QLineEdit>(dialog, "experimentMedia");
+  auto* run = widget<QComboBox>(dialog, "experimentRunId");
+  auto* confirmed = widget<QCheckBox>(dialog, "experimentUncropped");
+  if (!version->isEnabled() || version->currentText() != "Latest (10)" || version->count() != 4 ||
+      !manifest->text().endsWith("game_telemetry-10.db") || !panorama->text().endsWith("-10.mp4") ||
+      run->currentData().toString() != "run-ten" || mode->currentText() != "Current code + current config") {
+    std::cerr << "Camera recording Latest did not bind the exact newest completed generation\n";
+    return false;
+  }
+  confirmed->setChecked(true);
+  version->setCurrentIndex(2);
+  if (version->currentText().startsWith("Latest") || !manifest->text().endsWith("game_telemetry-2.db") ||
+      !panorama->text().endsWith("-2.mp4") || run->currentData().toString() != "run-two" || confirmed->isChecked()) {
+    std::cerr << "Selecting an old recording did not replace its complete media binding\n";
+    return false;
+  }
+  mode->setCurrentIndex(1);
+  if (mode->currentText() != "Recorded telemetry")
+    return false;
+  manifest->setText(temporary.filePath("custom.db"));
+  if (version->currentText() != "Custom recording") {
+    std::cerr << "A manual recording did not leave published-version selection\n";
+    return false;
+  }
+  return true;
+}
+
 bool legacy_source_controls() {
   QTemporaryDir directory;
   if (!directory.isValid())
@@ -275,19 +446,21 @@ bool legacy_source_controls() {
   auto* config = widget<QLineEdit>(dialog, "experimentLegacyConfig");
   auto* prepare = widget<QPushButton>(dialog, "experimentPrepare");
   auto* status = widget<QLabel>(dialog, "experimentStatus");
+  auto* trajectory = widget<QComboBox>(dialog, "experimentTrajectoryMode");
+  trajectory->setCurrentIndex(1);
   manifest->clear();
   if (arena->isEnabled() || config->isEnabled())
     return false;
   const QString legacy = directory.filePath("hstream_telemetry.json");
   manifest->setText(legacy);
-  if (!arena->isEnabled() || !config->isEnabled())
+  if (!arena->isEnabled() || !config->isEnabled() || trajectory->isEnabled() || trajectory->currentIndex() != 0)
     return false;
   arena->setText("unfinished arena draft");
   config->setText(directory.filePath("historical.yaml"));
   for (const QString& extension : {QString("db"), QString("sqlite")}) {
     manifest->setText(directory.filePath("recording." + extension));
-    if (arena->isEnabled() || config->isEnabled()) {
-      std::cerr << "SQLite recording exposes unused Legacy controls\n";
+    if (arena->isEnabled() || config->isEnabled() || !trajectory->isEnabled()) {
+      std::cerr << "SQLite recording exposes unused Legacy controls or disables trajectory selection\n";
       return false;
     }
     prepare->click();
@@ -689,7 +862,28 @@ bool require_confirmation(CameraExperimentDialog& dialog) {
   return true;
 }
 
+bool play_before_prepare_uses_baseline(const QString& manifest) {
+  CameraExperimentDialog dialog;
+  dialog.show();
+  widget<QLineEdit>(dialog, "experimentManifest")->setText(manifest);
+  widget<QDoubleSpinBox>(dialog, "experimentDuration")->setValue(1);
+  widget<QCheckBox>(dialog, "experimentUncropped")->setChecked(true);
+  auto* prepare = widget<QPushButton>(dialog, "experimentPrepare");
+  auto* comparison = widget<QComboBox>(dialog, "experimentComparison");
+  widget<QPushButton>(dialog, "experimentPlay")->click();
+  if (!wait_until([&] { return prepare->isEnabled(); }) || comparison->count() != 2 ||
+      comparison->itemText(0) != "Recorded original" || comparison->itemText(1) != "Recomputed baseline" ||
+      comparison->currentText() != "Recomputed baseline" ||
+      !widget<QLabel>(dialog, "experimentStatus")->text().contains("Video preview requires an X11 display")) {
+    std::cerr << "Play before Prepare did not play the recomputed baseline without a current-config trial\n";
+    return false;
+  }
+  return true;
+}
+
 bool confirmation(const QString& manifest) {
+  if ((manifest.endsWith(".db") || manifest.endsWith(".sqlite")) && !play_before_prepare_uses_baseline(manifest))
+    return false;
   CameraExperimentDialog dialog;
   dialog.show();
   widget<QLineEdit>(dialog, "experimentManifest")->setText(manifest);
@@ -705,6 +899,13 @@ bool confirmation(const QString& manifest) {
   if (!wait_until([&]() { return prepare->isEnabled(); }) || !apply->isEnabled() || !require_confirmation(dialog))
     return false;
   if (manifest.endsWith(".db") || manifest.endsWith(".sqlite")) {
+    if (!wait_until([&]() {
+          return prepare->isEnabled() && widget<QComboBox>(dialog, "experimentComparison")->count() == 3;
+        }) ||
+        widget<QComboBox>(dialog, "experimentComparison")->currentText() != "Current code + current config") {
+      std::cerr << "Source confirmation did not create the default current-config trial\n";
+      return false;
+    }
     widget<QLineEdit>(dialog, "experimentLegacyArena")->clear();
     widget<QLineEdit>(dialog, "experimentLegacyConfig")->clear();
     if (!apply->isEnabled()) {
@@ -714,9 +915,11 @@ bool confirmation(const QString& manifest) {
   }
   apply->click();
   if (!wait_until([&]() { return prepare->isEnabled(); }) ||
-      widget<QComboBox>(dialog, "experimentComparison")->count() != 3 ||
-      widget<QLineEdit>(dialog, "experimentTrialName")->text() != "Trial 2") {
-    std::cerr << "Confirming the source did not allow the trial to be calculated\n";
+      widget<QComboBox>(dialog, "experimentComparison")->count() !=
+          ((manifest.endsWith(".db") || manifest.endsWith(".sqlite")) ? 4 : 3) ||
+      widget<QLineEdit>(dialog, "experimentTrialName")->text() !=
+          ((manifest.endsWith(".db") || manifest.endsWith(".sqlite")) ? "Trial 3" : "Trial 2")) {
+    std::cerr << "Confirming the source did not allow the next trial to be calculated\n";
     return false;
   }
   auto* save = widget<QPushButton>(dialog, "experimentSave");
@@ -735,6 +938,16 @@ bool confirmation(const QString& manifest) {
   if (!wait_until([&] { return save->isEnabled(); })) {
     std::cerr << "Restoring source confirmation did not enable the existing trial\n";
     return false;
+  }
+  if (manifest.endsWith(".db") || manifest.endsWith(".sqlite")) {
+    widget<QComboBox>(dialog, "experimentTrajectoryMode")->setCurrentIndex(1);
+    prepare->click();
+    if (!wait_until([&] { return prepare->isEnabled(); }) || comparison->count() != 1 ||
+        comparison->currentText() != "Recorded original" || apply->isEnabled() || save->isEnabled() ||
+        widget<QCheckBox>(dialog, "experimentDrawPlayTracking")->isEnabled()) {
+      std::cerr << "Recorded telemetry exposed native replay controls or comparisons\n";
+      return false;
+    }
   }
   std::cout << "PASS: confirmation gates trial creation and saving, including revocation and reselection\n";
   return true;
@@ -2002,8 +2215,8 @@ int main(int argc, char** argv) {
       return e2e(app.arguments()) ? 0 : 1;
     if (app.arguments().size() == 3 && app.arguments()[1] == "--confirmation")
       return confirmation(app.arguments()[2]) ? 0 : 1;
-    return camera_capture_test::tests() && legacy_source_controls() && smoke() && screenshot_export_inventory() &&
-            responsive_worker()
+    return camera_capture_test::tests() && recording_version_controls() && recorded_only_preparation() &&
+            legacy_source_controls() && smoke() && screenshot_export_inventory() && responsive_worker()
         ? 0
         : 1;
   } catch (const std::exception& error) {

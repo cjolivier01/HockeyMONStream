@@ -904,9 +904,12 @@ def main():
             database.executescript("""
                 PRAGMA application_id=1213027156;
                 PRAGMA user_version=1;
-                CREATE TABLE runs(run_id TEXT, game_id TEXT, started_utc TEXT);
-                INSERT INTO runs VALUES('run-one', 'game-one', '2026-01-01');
-                INSERT INTO runs VALUES('run-two', 'game-two', '2026-01-02');
+                CREATE TABLE runs(run_id TEXT, game_id TEXT, started_utc TEXT, completed INTEGER);
+                INSERT INTO runs VALUES('run-one', 'game-one', '2026-01-01', 1);
+                INSERT INTO runs VALUES('run-two', 'game-two', '2026-01-02', 1);
+                -- A database is complete only after finalization, so an
+                -- interrupted run must not be offered for replay.
+                INSERT INTO runs VALUES('run-three', 'game-one', '2026-01-03', 0);
             """)
         path = request(tracks, "track-runs", {"database": "telemetry.db"})
         run(args.binary, path)

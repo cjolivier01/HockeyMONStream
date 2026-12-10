@@ -45,6 +45,16 @@ bool boolean(const QJsonObject& value, const char* key) {
   require(value.value(key).isBool(), std::string("Expected boolean camera field ") + key);
   return value.value(key).toBool();
 }
+// The one place the shipped trajectory default is read on this side. Qt reads
+// the same key, so the two cannot drift, and neither carries a literal.
+QString BaselineTrajectoryMode() {
+  const auto baseline = take(hm::baseline_config::load());
+  const auto preferences = baseline.values["camera_experiments"];
+  require(preferences && preferences.IsMap(), "Missing required camera_experiments baseline preferences");
+  const auto mode = preferences["trajectory_mode"];
+  require(mode && mode.IsScalar(), "Missing required camera_experiments.trajectory_mode baseline preference");
+  return QString::fromStdString(mode.as<std::string>());
+}
 double number(const QJsonObject& value, const char* key, double minimum, double maximum) {
   require(value.contains(key), std::string("Missing camera field ") + key);
   return Number(value, key, minimum, maximum, minimum);
@@ -331,7 +341,7 @@ void PublishCameraExperimentCatalog(
     std::size_t& published_views,
     std::uint64_t& revision,
     const QJsonObject& workflow) {
-  require(views.size() >= 2 && views.size() <= std::numeric_limits<int>::max(), "Invalid camera view count");
+  require(!views.empty() && views.size() <= std::numeric_limits<int>::max(), "Invalid camera view count");
   require(published_views <= views.size(), "Camera history cannot remove published views");
   const auto frame_count = views.front().frames ? views.front().frames->size() : 0;
   require(frame_count > 0 && frame_count <= 50000, "Invalid camera trajectory size");
@@ -434,8 +444,17 @@ QJsonObject RunCameraExperiment(
     const std::function<bool()>& interrupted) {
   require(preview_port >= 1024 && preview_port <= 65535, "Camera experiments require a supervised signaling port");
   replay::PrepareOptions options;
+  // A web that predates this field still submits camera experiments, and
+  // native merges first, so a missing key cannot be refused. It is resolved
+  // from camera_experiments.trajectory_mode in the shipped baseline, which
+  // is where Qt reads the same default, rather than from a literal here.
+  const QString trajectory_mode = request.payload.contains("trajectory_mode")
+      ? RequiredString(request.payload, "trajectory_mode", 32)
+      : BaselineTrajectoryMode();
+  require(trajectory_mode == "current" || trajectory_mode == "recorded", "Unsupported camera trajectory mode");
   options.manifest_path = Contained(request.root, RequiredString(request.payload, "database")).string();
   const auto extension = std::filesystem::path(options.manifest_path).extension();
+  options.recompute = trajectory_mode == "current" || (extension != ".db" && extension != ".sqlite");
   if (extension != ".db" && extension != ".sqlite")
     ValidateLegacyCameraFiles(options.manifest_path);
   options.run_id = RequiredString(request.payload, "run_id", 128).toStdString();
@@ -472,7 +491,14 @@ QJsonObject RunCameraExperiment(
   replay::MediaBinding media;
   const auto source = RequiredString(request.payload, "media_kind", 32);
   if (source == "original-cameras") {
-    media.stitching = take(PrepareExperimentSources(request.game.string(), session->width(), session->height()));
+    media.stitching = take(PrepareExperimentSources(
+        request.game.string(),
+        session->width(),
+        session->height(),
+        options,
+        true,
+        session->output_generation(),
+        session->post_stitch_rotation()));
     media.path = (request.game / "_hockeymon/config.yaml").string();
     media.width = session->width();
     media.height = session->height();
@@ -505,6 +531,7 @@ QJsonObject RunCameraExperiment(
   bool loop = boolean(request.payload, "loop"), realtime = boolean(request.payload, "realtime");
   bool players = boolean(request.payload, "players"), play_overlay = boolean(request.payload, "play"),
        rink = boolean(request.payload, "rink");
+  play_overlay = play_overlay && options.recompute;
   std::shared_ptr<const hm::gpu_preview::RinkMaskImage> mask;
   std::shared_ptr<const hm::stitching::PlaybackRinkMap> rink_map;
   std::string rink_reason = "Select Original cameras to bind a reviewed rink map to this recording.";
@@ -546,19 +573,29 @@ QJsonObject RunCameraExperiment(
   CameraExperimentPreviewWorker preview;
   std::vector<replay::TrialResult> trials;
   std::map<std::size_t, QJsonObject> saved_trials;
-  std::size_t view = 0, published_views = 0;
+  // A producer that names the trajectory mode is new enough to adopt
+  // whatever first view this reports, and expects a current session to open
+  // on the recomputed baseline as the Qt dialog does. One that does not fences
+  // its deferred Play on the first view being 0, which is what master always
+  // reported, so reporting 1 there would cancel its Play with nothing shown.
+  const bool versioned_producer = request.payload.contains("trajectory_mode");
+  std::size_t view = options.recompute && versioned_producer ? 1 : 0, published_views = 0;
   bool preview_open = false, finished = false;
   std::uint64_t last_request = 0, catalog_revision = 0;
   const auto selected_frames = [&]() -> std::shared_ptr<const std::vector<replay::Frame>> {
     if (view == 0)
       return {session, &session->original()};
-    if (view == 1)
+    if (view == 1) {
+      require(options.recompute, "This recorded-only session has no recomputed baseline");
       return {session, &session->baseline()};
+    }
+    require(options.recompute, "Recorded-only sessions have no replay trials");
     return std::make_shared<const std::vector<replay::Frame>>(trials.at(view - 2).frames);
   };
   const auto publish_catalog = [&] {
-    std::vector<CameraExperimentCatalogView> views{
-        {"Recorded", &session->original()}, {"Baseline replay", &session->baseline()}};
+    std::vector<CameraExperimentCatalogView> views{{"Recorded", &session->original()}};
+    if (options.recompute)
+      views.push_back({"Baseline replay", &session->baseline()});
     for (const auto& trial : trials)
       views.push_back({trial.name, &trial.frames});
     PublishCameraExperimentCatalog(
@@ -569,6 +606,9 @@ QJsonObject RunCameraExperiment(
          {"mask_available", bool(mask)},
          {"source_confirmed", confirmed},
          {"media_available", !media.path.empty()},
+         {"replay_enabled", options.recompute},
+         {"trajectory_mode", trajectory_mode},
+         {"recording_version", request.payload.value("recording_version")},
          {"video_origin_pts_ns", QString::number(media.video_origin_pts_ns)},
          {"rink_available", bool(rink_map)},
          {"rink_reason", QString::fromStdString(rink_reason)}},
@@ -813,9 +853,12 @@ QJsonObject RunCameraExperiment(
             seek(index(command, "frame", selected_frames()->size() - 1), false, false);
           } else if (action == "view") {
             const auto frame = preview_open && !state.playing ? state.frame.value_or(inspected_frame) : 0;
-            view = index(command, "view", trials.size() + 1);
+            view = index(command, "view", trials.size() + (options.recompute ? 1 : 0));
             seek(std::min(frame, selected_frames()->size() - 1), false, true);
           } else if (action == "overlays") {
+            require(
+                options.recompute || !boolean(command, "play"),
+                "Recorded-only sessions have no recomputed Play-tracking overlay");
             require(
                 !boolean(command, "rink") || bool(mask),
                 "The selected recording has no compatible historical rink mask");
@@ -852,6 +895,7 @@ QJsonObject RunCameraExperiment(
                 return true;
               });
           } else if (action == "trial") {
+            require(options.recompute, "Recorded-only sessions cannot create replay trials");
             require(confirmed, "Confirm the video source before applying a trial");
             require(
                 trials.size() + (boolean(command, "rink_aware") ? 2 : 1) <= std::numeric_limits<int>::max() - 2,

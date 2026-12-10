@@ -1,6 +1,7 @@
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include "hstream/src/libs/recording/Database.h"
 
 #include <iostream>
 
@@ -162,5 +163,88 @@ int main() {
       ArchiveKindDisplayName("program") == "Program" && ArchiveKindDisplayName("program_4k") == "4K Program" &&
           ArchiveKindDisplayName("stitched") == "Stitched" && ArchiveKindDisplayName("other") == "other",
       "kind display names must stay readable and pass unknown kinds through");
+
+  QTemporaryDir published;
+  ok &= expect(published.isValid(), "published recording test directory must be available");
+  const auto recording_database = [&](int generation,
+                                      const QString& run,
+                                      const QString& game,
+                                      bool completed,
+                                      const QString& started = "2026-12-08T00:00:00Z",
+                                      const QString& prefix = "game") {
+    const QString path = published.filePath(QString("%1_telemetry-%2.db").arg(prefix).arg(generation));
+    if (!write_file(path, ""))
+      throw std::runtime_error("Cannot create recording database fixture");
+    hm::recording::Database db(path.toStdString(), true);
+    db.Exec(hm::recording::Schema());
+    hm::recording::Statement insert(
+        db.get(),
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "VALUES(?,?,?,?,?,?,?)");
+    insert.Bind(1, run.toStdString());
+    insert.Bind(2, game.toStdString());
+    insert.Bind(3, started.toStdString());
+    insert.Bind(4, "hstream");
+    insert.Bind(5, "{}");
+    insert.Bind(6, "{}");
+    insert.Bind(7, completed ? 1 : 0);
+    insert.Execute();
+  };
+  recording_database(2, "run-two", "game", true);
+  recording_database(10, "run-ten", "game", true, "2025-01-01T00:00:00Z");
+  recording_database(11, "run-incomplete", "game", false);
+  recording_database(12, "run-other", "other", true);
+  recording_database(1, "run-one", "game", true);
+  ok &= expect(
+      write_file(published.filePath("game-stitched_output-with-audio-1.mp4"), "one") &&
+          write_file(published.filePath("game-stitched_output-with-audio-2.mp4"), "two") &&
+          write_file(published.filePath("game-stitched_output-with-audio-10.mp4"), "ten") &&
+          write_file(published.filePath("game-stitched_output-1.mp4"), "ambiguous"),
+      "recording archive fixtures must be writable");
+  const auto recordings = hm::ui::DiscoverCameraRecordings(published.path(), "game");
+  ok &= expect(recordings.size() == 3, "discovery includes only completed recordings for the selected game");
+  if (recordings.size() == 3) {
+    ok &= expect(
+        recordings[0].generation == 10 && recordings[0].run_id == "run-ten" &&
+            recordings[0].panorama_path.endsWith("-10.mp4"),
+        "Latest uses the highest numeric generation rather than timestamps");
+    ok &= expect(
+        recordings[1].generation == 2 && recordings[1].database_path.endsWith("_telemetry-2.db") &&
+            recordings[1].panorama_path.endsWith("-2.mp4"),
+        "a recording binds its exact database and stitched generation");
+    ok &= expect(
+        recordings[2].generation == 1 && recordings[2].run_id == "run-one" && recordings[2].panorama_path.isEmpty(),
+        "older generations remain selectable and ambiguous archives stay unbound");
+  }
+  recording_database(20, "run-merged-a", "game", true);
+  {
+    const QString path = published.filePath("game_telemetry-20.db");
+    hm::recording::Database db(path.toStdString(), true);
+    db.Exec(
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "SELECT 'run-merged-b',game_id,started_utc,producer,source_config,effective_config,completed FROM runs");
+  }
+  recording_database(21, "run-foreign", "game", true, "2026-12-08T00:00:00Z", "foreign");
+  ok &= expect(
+      write_file(published.filePath("game-stitched_output-with-audio-20.mp4"), "merged") &&
+          write_file(published.filePath("game-stitched_output-with-audio-21.mp4"), "foreign"),
+      "merged and foreign archive fixtures must be writable");
+  const auto ambiguous_identities = hm::ui::DiscoverCameraRecordings(published.path(), "game");
+  ok &= expect(ambiguous_identities.size() == 6, "merged and foreign completed runs remain discoverable");
+  int merged = 0, foreign = 0;
+  for (const auto& entry : ambiguous_identities) {
+    if (entry.generation == 20) {
+      ++merged;
+      ok &= expect(entry.panorama_path.isEmpty(), "a merged database cannot bind one archive to multiple runs");
+    }
+    if (entry.generation == 21) {
+      ++foreign;
+      ok &= expect(entry.panorama_path.isEmpty(), "a foreign database prefix cannot borrow the game's archive");
+    }
+  }
+  ok &= expect(merged == 2 && foreign == 1, "merged and foreign fixtures remain visible for explicit media selection");
+  ok &= expect(
+      hm::ui::DiscoverCameraRecordings(published.path(), "missing").isEmpty(),
+      "recording discovery does not borrow another game's telemetry");
   return ok ? 0 : 1;
 }

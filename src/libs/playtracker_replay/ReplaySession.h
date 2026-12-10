@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -16,6 +17,11 @@
 #include "hstream/src/libs/playtracker_replay/RinkCameraGuide.h"
 
 namespace hm::playtracker_replay {
+
+// The byte ceiling for one archived recording artifact, including a run's
+// launch configuration. Readers outside this library apply the same one, so
+// a document this library would refuse cannot be accepted before it arrives.
+constexpr std::size_t kMaxRecordingArtifactBytes = 16 * 1024 * 1024;
 
 // Camera policy state behind one frame, summarized for inspection. The drawing
 // snapshot carries the same information as unlabelled display primitives; these
@@ -58,6 +64,10 @@ struct PrepareOptions {
   double legacy_tolerance_pixels{0.5};
   // Experiments opt in; fast-forwarded playback seeks keep the lightweight path.
   bool prepare_overlays{false};
+  // Recorded-only sessions read the archived trajectory without restoring or
+  // stepping the native policy. Recomputed sessions retain the full checkpoint
+  // and trajectory-verification path.
+  bool recompute{true};
 };
 
 struct CameraMedia {
@@ -134,6 +144,10 @@ class ReplaySession {
   // Historical PNG from the selected database geometry, never the current game's mask.
   const std::string& rink_mask_png() const;
   const std::string& rink_mask_unavailable_reason() const;
+  // Exact stitched-output generation for the selected source/geometry segment.
+  const std::string& output_generation() const;
+  // Direct HockeyMON rotation archived with that selected geometry, when present.
+  const std::optional<double>& post_stitch_rotation() const;
   // Native state immediately before the first selected sample, after replay
   // from the nearest indexed checkpoint. No video decoding is involved.
   std::string starting_checkpoint() const;

@@ -1512,6 +1512,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Exported jobs, `hstream-job`, `hstream-web-job`, distributed GPU stages, Stitched-only jobs | Missing or fenced | 11 |
 | Cluster setup and node qualification, which require the NVIDIA runtime | NVIDIA only | 11 |
 | Highlights, Camera Experiments † | Disabled | 11 |
+| Original-camera replay, in Camera Experiments, of a database the streaming runner recorded | Refused | 11. The refusal is on the archived launch envelope, so an NVIDIA desktop refuses it too. Panorama and metadata-only replay of the same database are not refused; `docs/amd-gpu.md` says what differs |
 | RTMP, RTSP and YouTube outputs; USB and RTSP live inputs | Missing | 11, with the mux's deadline mode, which the lossless patch turns off |
 | `RENDER_DRM` | Jetson only | Not applicable |
 | TensorRT helpers for the HockeyMON Python backend | NVIDIA only | Not applicable |
