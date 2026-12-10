@@ -17,6 +17,16 @@ struct CameraSliderSpec {
 template <typename Defaults>
 std::vector<CameraSliderSpec> tracking_control_specs(Defaults default_value) {
   return {
+      // How much larger the Program frame is than the box the camera is
+      // chasing. Larger is a wider shot. Bounded below at 1.00, where the
+      // frame would be the play box itself.
+      {"Follower_Box_Scale_x100",
+       "Frame size vs play x100",
+       100,
+       400,
+       default_value("Follower_Box_Scale_x100"),
+       "scale-dest-width",
+       100},
       {"Zoom_In_Aggressiveness",
        "Zoom-in aggressiveness",
        0,

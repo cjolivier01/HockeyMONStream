@@ -546,6 +546,27 @@ bool CameraExperimentPreview::SetTrajectory(
   return Seek(index, play, error);
 }
 
+bool CameraExperimentPreview::UpdateTrajectory(std::shared_ptr<const std::vector<Frame>> frames, std::string* error) {
+  auto& s = *impl_;
+  std::size_t current = 0;
+  bool playing = false;
+  {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!frames || !s.frames || frames->empty() || frames->size() != s.frames->size())
+      return fail(error, "Live camera edits require the same prepared recording range.");
+    for (std::size_t i = 0; i < frames->size(); ++i) {
+      if (frames->at(i).sample_id != s.frames->at(i).sample_id || frames->at(i).pts_ns != s.frames->at(i).pts_ns)
+        return fail(error, "Live camera edits cannot change the source timeline.");
+    }
+    s.frames = std::move(frames);
+    current = s.presented.value_or(s.target);
+    playing = s.playing;
+  }
+  // Re-present the current sample through the existing generation fence. Old
+  // queued crops must not acknowledge the new trajectory, even at range end.
+  return Seek(current, playing, error);
+}
+
 bool CameraExperimentPreview::Seek(std::size_t index, bool play, std::string* error) {
   auto& s = *impl_;
   if ((!s.media.stitching && !s.graph) || !s.frames || index >= s.frames->size())

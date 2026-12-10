@@ -54,7 +54,6 @@
 #include <QtTest/QTest>
 #include <QtWidgets/QAbstractButton>
 #include <QtWidgets/QApplication>
-#include <QtWidgets/QToolTip>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QDialog>
@@ -84,6 +83,7 @@
 #include <QtWidgets/QTextEdit>
 #include <QtWidgets/QTimeEdit>
 #include <QtWidgets/QToolButton>
+#include <QtWidgets/QToolTip>
 
 #include <yaml-cpp/yaml.h>
 
@@ -14945,7 +14945,16 @@ bool test_camera_controls(HStreamWindow* window) {
     return false;
   }
 
+  auto* apply_camera = require_child<QPushButton>(window, "applyCameraButton");
   max_speed_x->setValue(460);
+  const auto before_apply = window->logText().count("runtime-tuning-config-file=");
+  QTest::qWait(400);
+  if (!expect(
+          apply_camera && apply_camera->isEnabled() &&
+              window->logText().count("runtime-tuning-config-file=") == before_apply,
+          "Camera edits remain drafts until Apply is clicked"))
+    return false;
+  activate(apply_camera);
   for (int i = 0; i < 50 && !window->logText().contains("camera control Max_Speed_X_x10=460 apply=live"); ++i) {
     QApplication::processEvents();
     QTest::qWait(10);
@@ -15009,6 +15018,7 @@ bool test_camera_controls(HStreamWindow* window) {
   ignore_largest_count->setValue(3);
   ignore_oversized->setChecked(true);
   oversized_percent->setValue(125.5);
+  activate(apply_camera);
   for (int i = 0; i < 100 && !window->logText().contains("camera control Oversized_Player_Percent=125.5 apply=live");
        ++i) {
     QApplication::processEvents();
@@ -15034,6 +15044,7 @@ bool test_camera_controls(HStreamWindow* window) {
     return false;
   }
   zoom_in_aggressiveness->setValue(75);
+  activate(apply_camera);
   for (int i = 0; i < 50 && !window->logText().contains("camera control Zoom_In_Aggressiveness=75 apply=live"); ++i) {
     QApplication::processEvents();
     QTest::qWait(10);
@@ -15068,6 +15079,7 @@ bool test_camera_controls(HStreamWindow* window) {
         return false;
       slider->setValue(values[i]);
     }
+    activate(apply_camera);
     const auto published = [&] {
       for (size_t i = 0; i < ids.size(); ++i) {
         if (!window->logText().contains(
@@ -15112,6 +15124,7 @@ bool test_camera_controls(HStreamWindow* window) {
     const int ratio_before = ratio->value();
     share->setValue(71);
     ratio->setValue(ratio_before + 3);
+    activate(apply_camera);
     const QString ratio_live = QString("camera control Overshoot_Speed_Ratio_x100=%1 apply=live").arg(ratio_before + 3);
     for (int i = 0; i < 100 && !window->logText().contains(ratio_live); ++i) {
       QApplication::processEvents();
@@ -15126,6 +15139,7 @@ bool test_camera_controls(HStreamWindow* window) {
         published->overshoot_scale_speed_ratio.has_value();
     share->setValue(50);
     ratio->setValue(ratio_before);
+    activate(apply_camera);
     const QString ratio_restored = QString("camera control Overshoot_Speed_Ratio_x100=%1 apply=live").arg(ratio_before);
     const int restored_before = window->logText().count(ratio_restored);
     for (int i = 0; i < 100 && window->logText().count(ratio_restored) == restored_before; ++i) {
@@ -15142,6 +15156,7 @@ bool test_camera_controls(HStreamWindow* window) {
     }
   }
   max_speed_y->setValue(480);
+  activate(apply_camera);
   for (int i = 0; i < 50; ++i) {
     QApplication::processEvents();
     QTest::qWait(10);
@@ -15176,6 +15191,7 @@ bool test_camera_controls(HStreamWindow* window) {
   apply_to_fast->setChecked(true);
   max_speed_x->setValue(510);
   max_accel_x->setValue(35);
+  activate(apply_camera);
   for (int i = 0; i < 50; ++i) {
     QApplication::processEvents();
     QTest::qWait(10);
@@ -15214,6 +15230,7 @@ bool test_camera_controls(HStreamWindow* window) {
   }
 
   activate(reset);
+  activate(apply_camera);
   for (int i = 0; i < 50; ++i) {
     QApplication::processEvents();
     QTest::qWait(10);
@@ -15271,6 +15288,10 @@ bool test_camera_controls(HStreamWindow* window) {
   max_speed_x->setValue(460);
   max_speed_y->setValue(480);
   max_speed_y->setValue(0);
+  if (!expect(QTest::qWaitFor([&] { return apply_camera->isEnabled(); }, 2000),
+              "The next camera draft becomes applicable after Reset is acknowledged"))
+    return false;
+  activate(apply_camera);
   for (int i = 0; i < 50; ++i) {
     QApplication::processEvents();
     QTest::qWait(10);
@@ -15317,12 +15338,13 @@ bool test_camera_controls(HStreamWindow* window) {
     return false;
   }
   max_speed_x->setValue(470);
+  activate(apply_camera);
   QTest::qWait(220);
   for (int value = 471; value <= 490; ++value) {
     max_speed_x->setValue(value);
   }
-  // The 200 ms debounce precedes the 40 ms acknowledgment timeout. A fixed
-  // 220 ms sleep can expire before the latest coalesced request times out.
+  activate(apply_camera);
+  // Each explicitly applied snapshot gets its own acknowledgment timeout.
   const bool both_controls_timed_out = QTest::qWaitFor(
       [&] {
         return window->logText().contains(
@@ -15331,6 +15353,10 @@ bool test_camera_controls(HStreamWindow* window) {
                 "camera control Max_Speed_X_x10=490 apply=failed reason=acknowledgement-timeout");
       },
       2000);
+  max_speed_x->setValue(491);
+  max_speed_x->setValue(490);
+  if (!expect(apply_camera->isEnabled(), "Rejected camera value stays pending after editing away and back"))
+    return false;
   const fs::path runtime_dir = fs::path(window->gameDirectoryText().toStdString()) / "_hockeymon/hstream-ui";
   auto runtime_snapshot_count = [&]() {
     return static_cast<int>(std::count_if(
@@ -16501,6 +16527,8 @@ bool test_preset_reload_with_missing_tracker() {
       "  stitching_calibration: {frame_count: 4, control_points: 1700}\n"
       "  playback_start_time: '00:12:30.250'\n");
   config["pipeline"]["ds-playtracker"]["config-file"] = missing_tracker;
+  config["rink"]["camera"]["follower_box_scale_width"] = 1.456;
+  config["rink"]["camera"]["follower_box_scale_height"] = 1.678;
   config["hstream_ui"]["generated_runtime_keys"] = YAML::Load("[pipeline.ds-playtracker.config-file]");
   config["hstream_ui"]["generated_runtime_values"]["pipeline.ds-playtracker.config-file"] =
       "_hockeymon/hstream-ui/previous-tracker.yaml";
@@ -16534,8 +16562,19 @@ bool test_preset_reload_with_missing_tracker() {
       std::cerr << window.logText().toStdString() << '\n';
       return false;
     }
+    const auto launch_arguments = HStreamWindowTestAccess::pipelineArguments(&window);
+    const auto launch_scale = [&launch_arguments](const QString& axis) {
+      const QString prefix = "--options=rink.camera.follower_box_scale_" + axis + "=";
+      for (const auto& argument : launch_arguments) {
+        if (argument.startsWith(prefix))
+          return argument.mid(prefix.size()).toDouble();
+      }
+      return -1.0;
+    };
     if (!expect(
             window.cameraControlValue("Ignore_Largest_Count") == 3 &&
+                window.cameraControlValue("Follower_Box_Scale_x100") == 146 &&
+                launch_scale("width") == 1.456 && launch_scale("height") == 1.678 &&
                 window.cameraControlValue("Breakaway_Group_Share_x100") == 63 &&
                 window.cameraControlValue("Breakaway_Skater_Speed_x10") == 45 &&
                 window.cameraControlValue("Breakaway_Catch_Up_Gain_x100") == 45 &&
@@ -16572,6 +16611,8 @@ bool test_preset_reload_with_missing_tracker() {
       // rounded to its slider step and the default-valued speed is not dropped.
       YAML::Node kept_share, kept_speed;
       bool kept_others = true;
+      kept_others &= saved["rink"]["camera"]["follower_box_scale_width"].as<double>() == 1.456 &&
+          saved["rink"]["camera"]["follower_box_scale_height"].as<double>() == 1.678;
       for (const auto& [key, value] :
            {std::pair{"group_velocity_speed_ratio", 0.45},
             std::pair{"scale_speed_constraints", 2.5},
@@ -21394,6 +21435,11 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
       percentage->setValue(125.25);
       fast->setChecked(true);
       follower->setChecked(true);
+      activate(require_child<QPushButton>(window, "applyCameraButton"));
+      speed->setValue(124); // A later draft must not leak into the paused Apply snapshot.
+      if (!expect(!require_child<QPushButton>(window, "applyCameraButton")->isEnabled(),
+                  "A paused Apply must finish before a second snapshot can be submitted"))
+        return false;
       require_child<QCheckBox>(window, "playerDrawPose")->setChecked(false);
       // Exceed the normal runtime acknowledgment budget: paused drafts must
       // not start that budget or enter the frozen process's stdin pipe.
@@ -21422,6 +21468,7 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
         return false;
       const auto before_reset = window->completeLogText().size();
       activate(reset);
+      activate(require_child<QPushButton>(window, "applyCameraButton"));
       // Reset has already moved the sliders; the defaults are whatever this fixture resolved.
       if (!expect(share->value() != 71 && nonstop->value() != 9, "Qt live Reset moves the edited breakaway controls"))
         return false;
@@ -24666,6 +24713,10 @@ int main(int argc, char** argv) {
              test_control_point_filtering(window.gameDirectoryText()))
         ? 0
         : 1;
+  }
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_CAMERA_CONTROLS_ONLY")) {
+    HStreamWindow window;
+    return test_camera_controls(&window) ? 0 : 1;
   }
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PRESET_RELOAD_ONLY")) {
     HStreamWindow window;

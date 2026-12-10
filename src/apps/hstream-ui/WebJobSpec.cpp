@@ -164,6 +164,7 @@ QJsonObject Capabilities() {
            "camera-portable-receipts-v1",
            "camera-optional-panorama-v1",
            "camera-save-cancel-v1",
+           "camera-live-tuning-v1",
            "camera-recording-versions-v1",
            "saved-calibration-view-v1",
            "saved-calibration-still-v1",

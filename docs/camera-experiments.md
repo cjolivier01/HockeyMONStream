@@ -146,12 +146,17 @@ current configuration.
 6. The experiment starts with a snapshot of the main window's current camera
    settings, including player filtering and the selected fast/Program boxes.
    These parameters are enabled for the trial; uncheck any parameter to retain
-   its historical value instead. Edit the settings, give the trial a name, and
-   click **Apply & replay**. If **Video source confirmation** is unchecked, replay
-   points to that checkbox before calculating a trial or advancing its number.
-   Tracking controls and **Apply & replay** remain available during looping
-   playback; the next replay uses the edited values. Source, Save, and
+   its historical value instead. Edits remain pending until **Apply** is clicked; its button lights up while
+   changes are pending. Apply calculates one trial from that snapshot. Confirm the video source before edits
+   can create a trial. The preview refreshes its current sample through a new
+   presentation generation before accepting the new crop. This seeks the saved
+   panorama and rebuilds an original-camera graph at that sample; playback may
+   briefly refresh but does not restart the range. A paused preview stays on the same frame and
+   remains paused. Further edits stay pending for the next Apply, even while
+   the previous snapshot is calculating. Source, Save, and
    playback-rate controls retain their pause requirements.
+   In the browser, Pause and Stop requested during calculation hide the pending
+   preview immediately and run after that calculation finishes.
 7. Use **View** to compare the recorded original, recomputed baseline, and named
    trials. **Repeat range**, the timeline, and the frame buttons revisit the same
    passage. A frame step completes when the GPU renderer presents its matching
@@ -225,7 +230,7 @@ goal, and widening during rushes or tightening during settled play. It defaults
 off. Partial, missing or stale maps leave this option unavailable with a reason;
 ordinary camera experiments remain available.
 
-Apply creates two named views, **native** and **rink-aware**, with identical
+An edit creates two named views, **native** and **rink-aware**, with identical
 camera overrides. They differ only in the rink adjustment and replay exactly
 the same native player observations and starting state. Switching views while
 paused keeps the inspected sample for direct A/B comparison. The

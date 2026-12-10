@@ -544,6 +544,9 @@ struct CameraExperimentDialog::Impl {
     QDoubleSpinBox* value;
   };
   struct WorkResult {
+    bool live_update{false};
+    std::uint64_t tuning_revision{0};
+    std::map<std::string, double> tuning_state;
     QString saved_message;
     std::shared_ptr<replay::ReplaySession> session;
     std::optional<replay::TrialResult> trial;
@@ -595,6 +598,12 @@ struct CameraExperimentDialog::Impl {
   QComboBox* comparison{nullptr};
   QPushButton* prepare{nullptr};
   QPushButton* apply{nullptr};
+  std::uint64_t tuning_revision{0};
+  std::uint64_t applied_tuning_revision{0};
+  std::optional<std::map<std::string, double>> applied_tuning_state;
+  bool tuning_edited{false};
+  bool needs_initial_trial{false};
+  bool live_update{false};
   QPushButton* cancel{nullptr};
   QPushButton* play{nullptr};
   QPushButton* stop_preview{nullptr};
@@ -729,11 +738,10 @@ struct CameraExperimentDialog::Impl {
     const bool loading = state.busy || state.seeking;
     const bool active = calculating || loading || closing_result.has_value();
     const bool editable = !active && !playing;
-    const bool trial_editable = !active;
+    const bool trial_editable = (!active || live_update) && !closing_result;
     const bool prepared = session && !source_dirty;
     const bool can_trial = !session || !session->baseline().empty();
     prepare->setEnabled(editable);
-    apply->setEnabled(trial_editable && prepared && can_trial);
     cancel->setEnabled(active && !closing_result);
     cancel->setText(saving ? "Cancel saving" : "Cancel preparation");
     // A stopped preview owns a snapshot of its inputs. Source edits remain safe
@@ -757,12 +765,16 @@ struct CameraExperimentDialog::Impl {
     draw_players->setEnabled(!active);
     draw_play->setEnabled(!active && can_trial);
     draw_rink->setEnabled(!active && prepared && bool(rink_mask));
-    play->setEnabled(!calculating && !closing_result && (!loading || playing));
+    play->setEnabled((!calculating || live_update) && !closing_result && (!loading || playing));
     play->setText(playing ? "Pause" : preview_open ? "Resume preview" : "Play preview");
     play->setIcon(action_icon(playing ? ActionIcon::Pause : ActionIcon::Play));
     stop_preview->setEnabled((preview_open || preview_focused) && !closing_result);
-    save->setEnabled(editable && prepared && uncropped->isChecked() && comparison->currentIndex() >= 2);
-    capture->setEnabled(!active && prepared && frame_ready);
+    const bool pending_edits = tuning_pending();
+    apply->setEnabled(
+        !active && prepared && can_trial && (pending_edits || needs_initial_trial) && uncropped->isChecked());
+    save->setEnabled(
+        editable && prepared && !pending_edits && uncropped->isChecked() && comparison->currentIndex() >= 2);
+    capture->setEnabled(!active && prepared && !pending_edits && frame_ready);
     loop->setEnabled(!calculating && !closing_result);
     progress->setRange(0, active ? 0 : 1);
     progress->setVisible(!preview_focused);
@@ -770,9 +782,10 @@ struct CameraExperimentDialog::Impl {
     activity->setText(
         closing_result    ? "Finishing background work before closing…"
             : saving      ? "Saving trial…"
+            : live_update ? "Updating camera framing…"
             : calculating ? "Preparing experiment…"
             : loading     ? "Loading or stopping preview…"
-            : playing     ? "Playing preview · edits apply on the next Apply & replay"
+            : playing     ? "Playing preview · edit controls, then choose Apply"
                           : "");
   }
 
@@ -799,7 +812,7 @@ struct CameraExperimentDialog::Impl {
     // update_controls(), which re-derives it with no source_dirty term, so
     // disabling it would be undone three lines later; Play before Prepare is
     // a supported start.
-    apply->setEnabled(false);
+    ++tuning_revision;
     capture->setEnabled(false);
     save->setEnabled(false);
     close_preview();
@@ -846,6 +859,38 @@ struct CameraExperimentDialog::Impl {
     }
     layout->addRow(enabled, value);
     controls.push_back({spec, enabled, value});
+    QObject::connect(enabled, &QCheckBox::toggled, dialog, [this]() { schedule_tuning(); });
+    QObject::connect(value, &QDoubleSpinBox::valueChanged, dialog, [this]() { schedule_tuning(); });
+  }
+
+  std::map<std::string, double> tuning_state() const {
+    std::map<std::string, double> state;
+    for (const auto& control : controls)
+      if (control.enabled->isChecked())
+        state[control.spec.id] = control.value->value();
+    state["fast"] = fast && fast->isChecked();
+    state["follower"] = follower && follower->isChecked();
+    state["rink"] = rink_aware && rink_aware->isChecked();
+    if (state["rink"]) {
+      state["anticipate"] = rink_anticipate->isChecked();
+      state["goals"] = rink_goals->isChecked();
+      state["zoom"] = rink_zoom->isChecked();
+    }
+    return state;
+  }
+
+  bool tuning_pending() const {
+    if (session && session->baseline().empty())
+      return false;
+    return applied_tuning_state ? tuning_state() != *applied_tuning_state : tuning_edited;
+  }
+
+  void schedule_tuning() {
+    ++tuning_revision;
+    if (save) {
+      tuning_edited = true;
+      update_controls();
+    }
   }
 
   absl::StatusOr<DsPlayTrackerRuntimeTuning> tuning() const {
@@ -920,87 +965,97 @@ struct CameraExperimentDialog::Impl {
     busy(true);
     show_status("Preparing historical state and verifying the original camera trajectory…");
     const qint64 playback_ms = std::llround(playback_start->value() * 1000);
-    work = std::async(std::launch::async, [options, token, media, raw, playback_ms, initial_tuning]() mutable {
-      WorkResult result;
-      try {
-        const qint64 recorded_origin = CameraExperimentRecordingSourceOrigin(options).value_or(playback_ms);
-        options.start_seconds += (playback_ms - recorded_origin) / 1000.0;
-        if (options.start_seconds < 0) {
-          result.error = "Playback start plus Start offset precedes the selected recording";
-          return result;
-        }
-      } catch (const std::exception& error) {
-        result.error = error.what();
-        return result;
-      }
-      auto prepared = replay::ReplaySession::Prepare(options, token.get());
-      if (!prepared.ok()) {
-        result.error = prepared.status().ToString();
-        return result;
-      }
-      result.session = *prepared;
-      result.rink_mask_reason = result.session->rink_mask_unavailable_reason();
-      const auto& png = result.session->rink_mask_png();
-      if (!png.empty()) {
-        hm::gpu_preview::RinkMaskLoadOptions mask_options;
-        mask_options.downsample_to_texture_budget = true;
-        mask_options.maximum_source_dimension = std::max(result.session->width(), result.session->height());
-        mask_options.maximum_source_pixels = hm::gpu_preview::kMaximumPreviewRinkMaskSourcePixels;
-        mask_options.maximum_resource_bytes = hm::gpu_preview::kMaximumPreviewRinkMaskResourceBytes;
-        auto decoded = hm::gpu_preview::decode_rink_mask_png({png.begin(), png.end()}, {}, mask_options);
-        if (decoded &&
-            hm::gpu_preview::rink_mask_dimensions_match(
-                decoded.image, result.session->width(), result.session->height())) {
-          result.rink_mask = std::make_shared<const hm::gpu_preview::RinkMaskImage>(std::move(decoded.image));
-        } else {
-          result.rink_mask_reason =
-              decoded ? "Archived rink mask does not match the recorded canvas." : decoded.message;
-        }
-      }
-      result.media_path = media;
-      if (raw) {
-        auto sources = PrepareExperimentSources(
-            media.toStdString(),
-            result.session->width(),
-            result.session->height(),
-            options,
-            false,
-            result.session->output_generation(),
-            result.session->post_stitch_rotation());
-        if (!sources.ok())
-          result.error = sources.status().ToString();
-        else {
-          result.stitching = std::move(*sources);
-          result.media_size = {result.session->width(), result.session->height()};
-          auto map = hm::stitching::LoadPlaybackRinkMap(media.toStdString(), [token] { return token->load(); });
-          if (map.ok()) {
-            const auto rotation = result.session->RinkCameraRotation(**map);
-            if (rotation.ok() && std::abs(*rotation - result.stitching->rotation) < 1e-8)
-              result.rink_map = *map;
-            else
-              result.rink_map_reason = rotation.ok()
-                  ? "The selected cameras use a different rotation from this recording."
-                  : std::string(rotation.status().message());
-          } else {
-            result.rink_map_reason = std::string(map.status().message());
+    const auto revision = tuning_revision;
+    auto snapshot = tuning_state();
+    // Preparation recomputes native framing. A retained rink guide is only
+    // applied by run_trial once the prepared source has a verified map.
+    snapshot["rink"] = 0;
+    for (const char* option : {"anticipate", "goals", "zoom"})
+      snapshot.erase(option);
+    work =
+        std::async(std::launch::async, [options, token, media, raw, playback_ms, initial_tuning, revision, snapshot]() mutable {
+          WorkResult result;
+          result.tuning_revision = revision;
+      result.tuning_state = snapshot;
+          try {
+            const qint64 recorded_origin = CameraExperimentRecordingSourceOrigin(options).value_or(playback_ms);
+            options.start_seconds += (playback_ms - recorded_origin) / 1000.0;
+            if (options.start_seconds < 0) {
+              result.error = "Playback start plus Start offset precedes the selected recording";
+              return result;
+            }
+          } catch (const std::exception& error) {
+            result.error = error.what();
+            return result;
           }
-        }
-      } else if (!media.isEmpty()) {
-        result.media_size = probe_media(media, &result.error);
-        result.rink_map_reason = "Select Original cameras to bind a reviewed rink map to this recording.";
-      }
-      if (initial_tuning && result.error.empty()) {
-        auto trial = result.session->RunTrial("Current code + current config", *initial_tuning, token.get());
-        if (trial.ok())
-          result.initial_trial = std::move(*trial);
-        else
-          result.initial_trial_error = trial.status().ToString();
-      }
-      return result;
-    });
+          auto prepared = replay::ReplaySession::Prepare(options, token.get());
+          if (!prepared.ok()) {
+            result.error = prepared.status().ToString();
+            return result;
+          }
+          result.session = *prepared;
+          result.rink_mask_reason = result.session->rink_mask_unavailable_reason();
+          const auto& png = result.session->rink_mask_png();
+          if (!png.empty()) {
+            hm::gpu_preview::RinkMaskLoadOptions mask_options;
+            mask_options.downsample_to_texture_budget = true;
+            mask_options.maximum_source_dimension = std::max(result.session->width(), result.session->height());
+            mask_options.maximum_source_pixels = hm::gpu_preview::kMaximumPreviewRinkMaskSourcePixels;
+            mask_options.maximum_resource_bytes = hm::gpu_preview::kMaximumPreviewRinkMaskResourceBytes;
+            auto decoded = hm::gpu_preview::decode_rink_mask_png({png.begin(), png.end()}, {}, mask_options);
+            if (decoded &&
+                hm::gpu_preview::rink_mask_dimensions_match(
+                    decoded.image, result.session->width(), result.session->height())) {
+              result.rink_mask = std::make_shared<const hm::gpu_preview::RinkMaskImage>(std::move(decoded.image));
+            } else {
+              result.rink_mask_reason =
+                  decoded ? "Archived rink mask does not match the recorded canvas." : decoded.message;
+            }
+          }
+          result.media_path = media;
+          if (raw) {
+            auto sources = PrepareExperimentSources(
+                media.toStdString(),
+                result.session->width(),
+                result.session->height(),
+                options,
+                false,
+                result.session->output_generation(),
+                result.session->post_stitch_rotation());
+            if (!sources.ok())
+              result.error = sources.status().ToString();
+            else {
+              result.stitching = std::move(*sources);
+              result.media_size = {result.session->width(), result.session->height()};
+              auto map = hm::stitching::LoadPlaybackRinkMap(media.toStdString(), [token] { return token->load(); });
+              if (map.ok()) {
+                const auto rotation = result.session->RinkCameraRotation(**map);
+                if (rotation.ok() && std::abs(*rotation - result.stitching->rotation) < 1e-8)
+                  result.rink_map = *map;
+                else
+                  result.rink_map_reason = rotation.ok()
+                      ? "The selected cameras use a different rotation from this recording."
+                      : std::string(rotation.status().message());
+              } else {
+                result.rink_map_reason = std::string(map.status().message());
+              }
+            }
+          } else if (!media.isEmpty()) {
+            result.media_size = probe_media(media, &result.error);
+            result.rink_map_reason = "Select Original cameras to bind a reviewed rink map to this recording.";
+          }
+          if (initial_tuning && result.error.empty()) {
+            auto trial = result.session->RunTrial("Current code + current config", *initial_tuning, token.get());
+            if (trial.ok())
+              result.initial_trial = std::move(*trial);
+            else
+              result.initial_trial_error = trial.status().ToString();
+          }
+          return result;
+        });
   }
 
-  void run_trial() {
+  void run_trial(bool update_live = false) {
     if (!session || session->baseline().empty() || work.valid())
       return;
     if (!confirm_preview_source())
@@ -1026,11 +1081,19 @@ struct CameraExperimentDialog::Impl {
         : trial_name->text().trimmed().toStdString();
     cancellation = std::make_shared<std::atomic<bool>>(false);
     auto token = cancellation;
-    close_preview();
+    live_update = update_live;
+    if (!update_live)
+      close_preview();
     busy(true);
-    show_status("Restoring the same starting state and calculating this trial…");
-    work = std::async(std::launch::async, [prepared, parameters, token, name, rink_setup]() {
+    show_status(
+        update_live ? "Updating camera framing…" : "Restoring the same starting state and calculating this trial…");
+    const auto revision = tuning_revision;
+    const auto snapshot = tuning_state();
+    work = std::async(std::launch::async, [prepared, parameters, token, name, rink_setup, update_live, revision, snapshot]() {
       WorkResult result;
+      result.live_update = update_live;
+      result.tuning_revision = revision;
+      result.tuning_state = snapshot;
       if (rink_setup) {
         auto native = prepared->RunTrial(name + " · native", parameters, token.get());
         if (!native.ok()) {
@@ -1252,6 +1315,9 @@ struct CameraExperimentDialog::Impl {
       } else if (!result.error.empty()) {
         show_status(QString::fromStdString(result.error), true);
       } else if (result.session) {
+        applied_tuning_revision = result.tuning_revision;
+        applied_tuning_state = result.tuning_state;
+        needs_initial_trial = !result.initial_trial && !result.session->baseline().empty() && !start_playback;
         close_preview();
         session = std::move(result.session);
         rink_mask = std::move(result.rink_mask);
@@ -1268,10 +1334,12 @@ struct CameraExperimentDialog::Impl {
         rink_map = std::move(result.rink_map);
         rink_status->setText(
             rink_map
-                ? "Reviewed map matches this recording. Apply creates native and rink-aware views with identical camera overrides."
+                ? "Reviewed map matches this recording. Edits create native and rink-aware views with identical camera overrides."
                 : QString::fromStdString(result.rink_map_reason));
-        if (!rink_map)
+        if (!rink_map) {
+          const QSignalBlocker blocker(rink_aware);
           rink_aware->setChecked(false);
+        }
         if (session->baseline().empty())
           draw_play->setChecked(false);
         changing_selection = true;
@@ -1310,10 +1378,12 @@ struct CameraExperimentDialog::Impl {
                           .arg(
                               ready,
                               session->baseline().empty() ? "Recorded telemetry"
-                                  : trials.empty()
-                                  ? "Confirm the video source for current code + current config"
-                                  : "Current code + current config"));
+                                  : trials.empty()        ? "Confirm the video source for current code + current config"
+                                                          : "Current code + current config"));
       } else if (result.trial) {
+        needs_initial_trial = false;
+        applied_tuning_revision = result.tuning_revision;
+        applied_tuning_state = result.tuning_state;
         changing_selection = true;
         if (result.native_trial) {
           trials.push_back(std::move(*result.native_trial));
@@ -1323,10 +1393,26 @@ struct CameraExperimentDialog::Impl {
         comparison->addItem(QString::fromStdString(trials.back().name));
         comparison->setCurrentIndex(comparison->count() - 1);
         changing_selection = false;
-        select_comparison(true);
+        if (result.live_update) {
+          selected = std::make_shared<const std::vector<replay::Frame>>(trials.back().frames);
+          plot->trial = selected;
+          const auto latest = preview.Poll();
+          current = std::min(latest.frame.value_or(current), selected->size() - 1);
+          if (preview_open) {
+            const auto frames = selected;
+            frame_ready = false;
+            preview_loading = true;
+            preview.Submit([frames](auto& engine, auto* error) { return engine.UpdateTrajectory(frames, error); });
+          }
+          update_frame();
+          show_status("Camera edits applied.");
+        } else {
+          select_comparison(true);
+        }
         trial_name->setText(trial_prefix + QString(" %1").arg(trials.size() + 1));
       }
       saving = false;
+      live_update = false;
       busy(false);
       if (start_playback && prepared_session && !cancelled && session && !source_dirty)
         open_preview(true, current);
@@ -1710,7 +1796,7 @@ CameraExperimentDialog::CameraExperimentDialog(
           camera_controls.empty()
               ? "Enable only the parameters to change. Unchecked controls preserve their recorded values."
               : "Trials start with the main window’s current camera controls. Uncheck a parameter to use its recorded value.") +
-      " Controls remain editable during playback and apply on the next Apply & replay.");
+      " Edit controls, then choose Apply. The preview keeps its current position. Prepare also snapshots the visible controls.");
   help->setWordWrap(true);
   right_layout->addWidget(help);
   auto* targets = new QHBoxLayout();
@@ -1818,12 +1904,15 @@ CameraExperimentDialog::CameraExperimentDialog(
   s.trial_name->setObjectName("experimentTrialName");
   s.trial_name->setMaxLength(100);
   right_layout->addWidget(s.trial_name);
-  s.apply = new QPushButton(action_icon(ActionIcon::Refresh), "Apply && replay");
+  s.apply = new QPushButton(action_icon(ActionIcon::Apply), "Apply");
   s.apply->setObjectName("experimentApply");
   s.apply->setEnabled(false);
-  s.apply->setStyleSheet(
-      "QPushButton{background:#117866;color:white;padding:10px;font-weight:600;} QPushButton:disabled{background:#a5bdb7;}");
+  s.apply->setStyleSheet("QPushButton:enabled{background:#117866;color:white;font-weight:600;padding:8px;}");
   right_layout->addWidget(s.apply);
+  connect(s.apply, &QPushButton::clicked, this, [this] {
+    if (impl_->apply->isEnabled())
+      impl_->run_trial(true);
+  });
   auto* outputs = new QHBoxLayout();
   s.save = new QPushButton(action_icon(ActionIcon::Save), "Save trial…");
   s.save->setObjectName("experimentSave");
@@ -1875,7 +1964,8 @@ CameraExperimentDialog::CameraExperimentDialog(
 
   connect(close, &QPushButton::clicked, this, &QDialog::reject);
   connect(s.prepare, &QPushButton::clicked, this, [this]() { impl_->prepare_session(); });
-  connect(s.apply, &QPushButton::clicked, this, [this]() { impl_->run_trial(); });
+  for (auto* control : {s.fast, s.follower, s.rink_aware, s.rink_anticipate, s.rink_goals, s.rink_zoom})
+    connect(control, &QCheckBox::toggled, this, [this]() { impl_->schedule_tuning(); });
   connect(s.cancel, &QPushButton::clicked, this, [this]() {
     if (impl_->cancellation)
       impl_->cancellation->store(true);
@@ -1942,13 +2032,9 @@ CameraExperimentDialog::CameraExperimentDialog(
     if (!checked)
       impl_->close_preview();
     impl_->update_controls();
-    if (checked && impl_->session && !impl_->source_dirty && !impl_->legacy_source() &&
-        impl_->trajectory_mode->currentIndex() == 0 && impl_->trials.empty() && impl_->comparison->count() == 2) {
-      impl_->trial_name->setText("Current code + current config");
-      impl_->run_trial();
-    }
   });
   connect(s.comparison, &QComboBox::currentIndexChanged, this, [this](int) { impl_->select_comparison(); });
+
   connect(s.timeline, &QSlider::sliderReleased, this, [this]() { impl_->seek(impl_->timeline->value()); });
   connect(previous, &QPushButton::clicked, this, [this]() {
     if (impl_->current > 0)
@@ -2002,12 +2088,16 @@ CameraExperimentDialog::CameraExperimentDialog(
   connect(s.save, &QPushButton::clicked, this, [this]() {
     auto& state = *impl_;
     const int index = state.comparison->currentIndex() - 2;
-    if (!state.session || state.source_dirty || state.work.valid() || !state.uncropped->isChecked() || index < 0 ||
+    if (!state.session || state.source_dirty || state.work.valid() ||
+        state.tuning_pending() || !state.uncropped->isChecked() || index < 0 ||
         static_cast<std::size_t>(index) >= state.trials.size())
       return;
     const QString path =
         QFileDialog::getSaveFileName(this, "Save camera experiment", "camera-trial.yaml", "YAML (*.yaml)");
     if (path.isEmpty())
+      return;
+    if (state.work.valid() || state.tuning_pending() ||
+        index != state.comparison->currentIndex() - 2)
       return;
     const auto media = state.media_binding();
     if (media.video_origin_pts_ns > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
@@ -2048,6 +2138,7 @@ CameraExperimentDialog::CameraExperimentDialog(
   auto* poll = new QTimer(this);
   connect(poll, &QTimer::timeout, this, [this]() { impl_->poll(); });
   poll->start(30);
+  s.applied_tuning_state = s.tuning_state();
   s.update_controls();
 }
 
@@ -2100,6 +2191,11 @@ void CameraExperimentDialog::keyPressEvent(QKeyEvent* event) {
 }
 
 bool CameraExperimentDialog::captureScreenshot(const QString& path, QString* error) {
+  if (impl_->tuning_pending() || impl_->live_update || impl_->preview_loading) {
+    if (error)
+      *error = "Wait for the latest camera edits to be presented.";
+    return false;
+  }
   QPixmap screenshot = grab();
   if (impl_->preview_open) {
     QTemporaryDir temporary;

@@ -32,6 +32,9 @@ CAMERA_KEYS = {
     "Breakaway_Catch_Up_Gain_x100": "rink.camera.breakaway_detection.group_velocity_speed_ratio",
     "Breakaway_Speed_Limit_Scale_x10": "rink.camera.breakaway_detection.scale_speed_constraints",
     "Breakaway_Nonstop_Frames": "rink.camera.breakaway_detection.nonstop_delay_count",
+    # One control for both axes; the height follows the width wherever this
+    # is written, as the Qt save and the browser's frame_scale both do.
+    "Follower_Box_Scale_x100": "rink.camera.follower_box_scale_width",
 }
 
 # Camera Experiments shows the player filters and the absolute motion limits
@@ -58,6 +61,7 @@ ROUNDED_EXPERIMENT_CONTROLS = frozenset(
         "Breakaway_Group_Share_x100",
         "Breakaway_Catch_Up_Gain_x100",
         "Breakaway_Speed_Limit_Scale_x10",
+        "Follower_Box_Scale_x100",
     }
 )
 
