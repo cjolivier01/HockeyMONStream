@@ -486,8 +486,24 @@ cc_library(
     srcs = ["AmdProgramAdmission.cpp"],
     hdrs = ["AmdProgramAdmission.h"],
     include_prefix = "hstream/src/libs/program",
-    deps = ["//src/libs/common:config_layers", "//src/libs/common:config_path"],
+    deps = [":diagnostic_drawing", "//src/libs/common:config_layers", "//src/libs/common:config_path"],
 )
+cc_library(
+    name = "diagnostic_drawing",
+    srcs = ["ProgramDiagnosticDrawing.cpp"],
+    hdrs = ["ProgramDiagnosticDrawing.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["//src/libs/common:config_layers", "//src/libs/common:config_path", "@yaml-cpp", "@com_google_absl//absl/status:statusor"],
+)
+
+cc_test(
+    name = "diagnostic_drawing_test",
+    srcs = ["ProgramDiagnosticDrawingTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)", "$(location //configs:amd_streaming_archive.yaml)"],
+    data = ["//configs:baseline.yaml", "//configs:amd_streaming_archive.yaml"],
+    deps = [":diagnostic_drawing"],
+)
+
 cc_test(
     name = "amd_program_admission_test",
     srcs = ["AmdProgramAdmissionTest.cpp"],
@@ -798,7 +814,8 @@ cc_library(
     target_compatible_with = AMD_ONLY,
     deps = [
         ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",
-        ":program_handoff_sink", ":rink_framing", ":rotation_controls", ":runtime_control", ":scoreboard_cropper_properties",
+        ":diagnostic_drawing", ":program_handoff_sink", ":rink_framing", ":rotation_controls", ":runtime_control",
+        ":scoreboard_cropper_properties",
         ":va_program_bridge",
         ":va_program_sink", ":va_sink_conversion", ":va_stereo_graph_source", ":va_stitched_archive_branch",
         "//src/apps/apps-common:encoder_dimension_fit", "//src/apps/apps-common:hstream_batch_demux",

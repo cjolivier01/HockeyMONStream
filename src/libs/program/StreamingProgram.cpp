@@ -283,7 +283,8 @@ ProgramElements AddProgramElements(
   // map from the game's directory, which it is given here.
   const auto camera_properties =
       CameraAngles(launch.tracker_edge_angles.first, launch.tracker_edge_angles.second).substr(1) +
-      (r.rink_framing ? Take(RinkFramingProperties(*r.rink_framing, launch.game.string())) : std::string());
+      (r.rink_framing ? Take(RinkFramingProperties(*r.rink_framing, launch.game.string())) : std::string()) +
+      DrawingProperties(r.drawing).play_tracker;
   g_object_set(
       camera,
       "plugin-type",
@@ -314,7 +315,7 @@ ProgramElements AddProgramElements(
   crop_properties << "transform-object-meta=1;no-crop=" << out.render.no_crop
                   << ";shadow-lift=0;shadow-lift-black-point=0;exposure=0"
                   << CameraAngles(out.render.fixed_edge_rotation_angle_left, out.render.fixed_edge_rotation_angle_right)
-                  << scoreboard.text;
+                  << scoreboard.text << DrawingProperties(r.drawing).cropper;
   g_object_set(
       crop,
       "plugin-type",

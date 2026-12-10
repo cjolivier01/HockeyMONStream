@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/program/ProgramDiagnosticDrawing.h"
 
 namespace hm::program {
 namespace {
@@ -36,7 +37,8 @@ YAML::Node Choice(
 absl::Status ValidateAmdProgramAdmission(
     const config::ProgramConfiguration& config,
     bool records_telemetry,
-    bool frames_by_rink_map) {
+    bool frames_by_rink_map,
+    bool draws_diagnostics) {
   try {
     const auto stitching = Choice(config, {"stitching.enabled", "pipeline.hmstitcher.enable"});
     if (stitching.IsNull() || !Flag(stitching))
@@ -99,42 +101,43 @@ absl::Status ValidateAmdProgramAdmission(
       reject(
           {std::string("plot.") + names.first, std::string("pipeline.player-analytics.") + names.second},
           "player overlays");
-    const auto reject_drawing = [&](const std::vector<std::string>& canonical, const std::string& native) {
-      // Native map_bool_or gives the OR of enabled canonical switches the rank
-      // of its highest enabled contributor. Explicit native choices win ties.
-      bool enabled = false;
-      int selected_rank = -1, disabled_rank = -1;
-      for (const auto& path : canonical) {
-        const auto value = get_node(config.values, path);
-        if (!value || value->IsNull())
+    const auto drawing = ResolveProgramDiagnosticDrawing(config);
+    if (!drawing.ok())
+      return drawing.status();
+    if (draws_diagnostics) {
+      for (const auto* group : {"properties", "private-properties"}) {
+        const std::string place = std::string("pipeline.hmplaycropper.") + group;
+        const auto map = get_node(config.values, place);
+        if (!map || !map->IsMap())
           continue;
-        const bool flag = Flag(*value);
-        if (flag) {
-          enabled = true;
-          selected_rank = std::max(selected_rank, Rank(config, path));
-        } else {
-          disabled_rank = std::max(disabled_rank, Rank(config, path));
+        for (const auto& entry : *map) {
+          auto key = entry.first.as<std::string>();
+          std::replace(key.begin(), key.end(), '_', '-');
+          // The NVIDIA application lets this typed string replace the
+          // cropper's whole private map, the drawing switches with it, and it
+          // does so whatever the entry holds. A runner that draws builds the
+          // cropper's settings itself and reads none of the string.
+          if (key == "plugin-private-config" && group == std::string("properties"))
+            return absl::UnimplementedError(
+                "Streaming Program does not read " + place + "." + entry.first.as<std::string>() +
+                "; set cropper settings under private-properties");
+          // The cropper takes the first in place of its players' switch and adds the second to it. The
+          // runner hands it the switch alone, so a mask at launch would be
+          // lost, and with it the choice the launch made.
+          if (key == "player-drawing-layers" || key == "player-overlay-layers")
+            return absl::UnimplementedError(
+                "Streaming Program does not take " + place + "." + entry.first.as<std::string>() +
+                " at launch; set pipeline.hmplaycropper.plot-player-tracking");
         }
       }
-      if (!enabled)
-        selected_rank = disabled_rank;
-      const auto dot = native.rfind('.');
-      for (const auto* bag : {"", "properties.", "private-properties."}) {
-        const auto path = native.substr(0, dot + 1) + bag + native.substr(dot + 1);
-        const auto value = get_node(config.values, path);
-        if (value && !value->IsNull() && Rank(config, path) >= selected_rank) {
-          enabled = Flag(*value);
-          selected_rank = Rank(config, path);
-        }
-      }
-      if (enabled)
-        throw std::runtime_error("AMD Program does not yet support diagnostic drawing: " + native);
-    };
-    reject_drawing({"plot.debug_play_tracker", "plot.plot_moving_boxes"}, "pipeline.hmplaycropper.plot-play-tracking");
-    reject_drawing({"plot.debug_play_tracker", "plot.plot_moving_boxes"}, "pipeline.ds-playtracker.draw");
-    reject_drawing(
-        {"plot.debug_play_tracker", "plot.plot_individual_player_tracking"},
-        "pipeline.hmplaycropper.plot-player-tracking");
+    } else {
+      for (const auto& [enabled, native] :
+           {std::pair<bool, const char*>{drawing->play_tracking, "pipeline.hmplaycropper.plot-play-tracking"},
+            {drawing->tracker_draw, "pipeline.ds-playtracker.draw"},
+            {drawing->player_tracking, "pipeline.hmplaycropper.plot-player-tracking"}})
+        if (enabled)
+          throw std::runtime_error(std::string("AMD Program does not yet support diagnostic drawing: ") + native);
+    }
     for (const auto* flag :
          {"plot_boundaries", "plot_all_detections", "plot_trajectories", "plot_speed", "plot_ice_mask"})
       reject({std::string("plot.") + flag}, "diagnostic overlays");

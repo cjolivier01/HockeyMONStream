@@ -63,12 +63,13 @@
 
 namespace {
 // The streaming runner's play tracker is the shared element: it records the
-// telemetry and can frame by the reviewed rink map. The default runner has
-// no such element.
+// telemetry and can frame by the reviewed rink map. Its cropper is the shared
+// one too, and the two take the diagnostic drawing switches. The default
+// runner has no such element.
 #ifdef HSTREAM_STREAMING_PROGRAM
-constexpr bool kRecordsTelemetry = true, kFramesByRinkMap = true;
+constexpr bool kRecordsTelemetry = true, kFramesByRinkMap = true, kDrawsDiagnostics = true;
 #else
-constexpr bool kRecordsTelemetry = false, kFramesByRinkMap = false;
+constexpr bool kRecordsTelemetry = false, kFramesByRinkMap = false, kDrawsDiagnostics = false;
 #endif
 static_assert(std::atomic<int>::is_always_lock_free, "Signal cancellation requires lock-free atomics");
 std::atomic<int> interrupted{0};
@@ -333,8 +334,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
 #endif
   const hm::program::ProgramCalibrationRequest calibration{args.saved_stitch_time, args.expected_invalidation};
   Status(hm::program::ValidateProgramCalibrationSelection(launch.saved_game, calibration));
-  Status(hm::program::ValidateAmdProgramAdmission(launch.configuration, kRecordsTelemetry, kFramesByRinkMap));
+  Status(
+      hm::program::ValidateAmdProgramAdmission(
+          launch.configuration, kRecordsTelemetry, kFramesByRinkMap, kDrawsDiagnostics));
 #ifdef HSTREAM_STREAMING_PROGRAM
+  const auto drawing = Take(hm::program::ResolveProgramDiagnosticDrawing(launch.configuration));
   // Rink-aware framing needs the game's reviewed map, checked here as the
   // NVIDIA configurator checks it: after the game is claimed, and before an
   // archive or a recording is opened.
@@ -771,7 +775,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            report_progress,
            reset_rates,
            preview ? &*preview : nullptr,
-           &overlay_state}));
+           &overlay_state,
+           drawing}));
   // A stop before the first pair ends the run as cancelled. A run that a seek
   // put at the recording's end completes with no pair, as the default runner's does.
   if (!completed.frames && std::string_view(completed.reason) == "interrupted")
