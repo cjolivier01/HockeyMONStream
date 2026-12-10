@@ -18,6 +18,7 @@
 #include <QtTest/QTest>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QDialog>
+#include <QtWidgets/QLineEdit>
 
 #include <algorithm>
 #include <functional>
@@ -45,6 +46,34 @@ bool waitFor(const std::function<bool()>& condition, int timeout_ms = 10000) {
 } // namespace
 
 struct HStreamWindowTestAccess {
+  static void checkOutputLabel(HStreamWindow& window, const QString& game) {
+    auto* label = window.findChild<QLineEdit*>("outputLabelEdit");
+    require(label && label->text().isEmpty(), "Output label defaults empty");
+    label->setText("camera trial-2");
+    require(
+        window.pipelineArguments(true).contains("--output-label=camera trial-2"),
+        "Desktop launch carries the output label");
+    require(
+        window.pipelineArguments(true, true).contains("--output-label=camera trial-2"),
+        "Exported job carries the output label");
+    require(window.savePreset(), "Save output label preset");
+    const auto saved = YAML::LoadFile(QDir(game).filePath("_hockeymon/config.yaml").toStdString());
+    require(saved["output"]["label"].as<std::string>() == "camera_trial_2", "Save canonical label");
+    label->clear();
+    window.loadSavedControlConfig();
+    require(label->text() == "camera_trial_2", "Reload saved output label");
+    if (const auto screenshot = qEnvironmentVariable("HSTREAM_OUTPUT_LABEL_SCREENSHOT"); !screenshot.isEmpty()) {
+      window.resize(1600, 1000);
+      window.show();
+      QTest::qWait(200);
+      require(window.grab().save(screenshot), "Save output-label UI screenshot");
+    }
+    label->clear();
+    require(window.savePreset(), "Clear inherited output label");
+    window.loadSavedControlConfig();
+    require(label->text().isEmpty(), "Cleared label remains empty on reload");
+  }
+
   static void checkOwnedGameReopen(const QString& directory) {
     const auto game = std::filesystem::path(directory.toStdString()).parent_path() / "owned-reopen";
     const auto config_path = QString::fromStdString((game / "_hockeymon/config.yaml").string());
@@ -845,6 +874,9 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     HStreamWindow window(nullptr, {"hockeymon", "/bin/true"});
     window.openGame("game", false);
+    HStreamWindowTestAccess::checkOutputLabel(window, game);
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_OUTPUT_LABEL_ONLY"))
+      return 0;
     HStreamWindowTestAccess::checkBusyGameNavigation(game);
     if (qEnvironmentVariableIsSet("HSTREAM_UI_GAME_NAVIGATION_ONLY"))
       return 0;

@@ -1,4 +1,5 @@
 #include "hstream/src/libs/publication/Publication.h"
+#include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/publication/Cleanup.h"
 #include "hstream/src/libs/publication/RunBrowseLink.h"
 
@@ -308,8 +309,8 @@ void fault(const char* point) {
   if (requested && std::string(requested) == point)
     fail(std::string("Injected interruption: ") + point);
 }
-std::string basename(const std::string& game, const std::string& kind, uint64_t generation) {
-  const std::string suffix = "-" + std::to_string(generation);
+std::string basename(const std::string& game, const std::string& kind, uint64_t generation, const std::string& label) {
+  const std::string suffix = hm::output_label::Suffix(label) + "-" + std::to_string(generation);
   if (kind == "telemetry")
     return hm::recording::TelemetryDatabaseStem(game) + suffix + ".db";
   const std::string route = kind == "program" ? "program_8k"
@@ -464,6 +465,22 @@ bool PipelineCompleted(const fs::path& manifest) {
 fs::path EnvironmentWorkingDirectory() {
   const auto path = EnvironmentManifest();
   return path.empty() ? fs::path() : path.parent_path();
+}
+void SetOutputLabel(const std::string& label) {
+  const auto normalized = hm::output_label::Normalize(label);
+  const auto manifest = EnvironmentManifest();
+  if (manifest.empty())
+    return;
+  ManifestLock lock(manifest);
+  auto run = load(manifest);
+  if (run["state"].as<std::string>() != "running")
+    fail("Output label requires a running manifest");
+  if (run["output_label"] && run["output_label"].as<std::string>() != normalized)
+    fail("Output label changed after admission");
+  if (!run["output_label"]) {
+    run["output_label"] = normalized;
+    save_run(run);
+  }
 }
 void ValidatePipelineStart(bool supports_telemetry) {
   const auto manifest = EnvironmentManifest();
@@ -867,8 +884,13 @@ std::vector<PublishedOutput> Finalize(const fs::path& manifest_or_receipt, const
       artifact["source_identity"] = output["identity"];
       artifact["kind"] = kind;
       artifact["hevc"] = output["hevc"];
-      artifact["destination"] =
-          (game / basename(run["game_id"].as<std::string>(), kind, run["generation"].as<uint64_t>())).string();
+      artifact["destination"] = (game /
+                                 basename(
+                                     run["game_id"].as<std::string>(),
+                                     kind,
+                                     run["generation"].as<uint64_t>(),
+                                     run["output_label"].as<std::string>("")))
+                                    .string();
       run["artifacts"].push_back(artifact);
       if (kind != "telemetry") {
         YAML::Node sidecar;

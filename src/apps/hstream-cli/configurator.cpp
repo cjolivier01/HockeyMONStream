@@ -2,6 +2,7 @@
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/common/PinnedFile.h"
 #include "hstream/src/libs/detection/TileInferenceConfig.h"
 #include "hstream/src/libs/media/StereoFramePlan.h"
@@ -7898,6 +7899,8 @@ absl::Status Configurator::configure_encode_file_outputs(
     if (output_was_rebased && has_audio_for_sink(sink_id)) {
       output_path = add_audio_suffix_to_output_path(output_path.string());
     }
+    if (hm::publication::EnvironmentManifest().empty())
+      output_path = hm::output_label::WorkingPath(output_path, config_["output"]["label"].as<std::string>());
     if (output_path.is_relative()) {
       output_path = fs::absolute(output_path);
     }
@@ -9714,6 +9717,11 @@ absl::Status Configurator::complete_configuration(
     return absl::InvalidArgumentError("No game id specified for cleaning");
 
   if (!clean_requested) {
+    try {
+      hm::publication::SetOutputLabel(config_["output"]["label"].as<std::string>());
+    } catch (const std::exception& error) {
+      return absl::InvalidArgumentError(error.what());
+    }
     apply_gpu_override(pipeline);
     HM_RETURN_IF_ERROR(apply_supported_baseline_mappings());
     if (encode_job_) {

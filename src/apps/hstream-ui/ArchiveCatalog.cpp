@@ -139,7 +139,7 @@ QVector<ArchiveEntry> DiscoverArchives(const QString& game_dir, const QString& g
     return entries;
   const QRegularExpression pattern(
       QString(
-          R"(^%1-(tracking|stitched|program_4k|program_mobile|program_8k)_output(?:-with-audio)?(?:-(\d+))?(?i:\.mp4)$)")
+          R"(^%1-(tracking|stitched|program_4k|program_mobile|program_8k)_output(?:-with-audio)?(?:--[A-Za-z0-9_]+)?(?:-(\d+))?(?i:\.mp4)$)")
           .arg(QRegularExpression::escape(safe)));
   QDir directory(game_dir);
   // No name filter: a game id is free text and QDir globs would read any
@@ -219,9 +219,11 @@ QVector<CameraRecordingEntry> DiscoverCameraRecordings(const QString& game_dir, 
     auto& entry = result[index];
     const bool unique_generation = (index == 0 || result[index - 1].generation != entry.generation) &&
         (index + 1 == result.size() || result[index + 1].generation != entry.generation);
-    const QString prefix = canonical_stem + "-" + QString::number(entry.generation) + ".";
     const QString filename = QFileInfo(entry.database_path).fileName();
-    const bool canonical_identity = filename == prefix + "db" || filename == prefix + "sqlite";
+    const QRegularExpression canonical_pattern(
+        "^" + QRegularExpression::escape(canonical_stem) + "(?:--[A-Za-z0-9_]+)?-" + QString::number(entry.generation) +
+        "\\.(?:db|sqlite)$");
+    const bool canonical_identity = canonical_pattern.match(filename).hasMatch();
     if (!unique_generation || !canonical_identity)
       continue;
     const ArchiveEntry* panorama = nullptr;

@@ -1,3 +1,4 @@
+#include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/scoreboard/CameraClock.h"
 #include <X11/Xlib.h>
 #undef Status
@@ -274,6 +275,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
               ". Open Rink map and goals to review and save the map, or turn off rink-aware framing."));
   }
 #endif
+  const auto output_label = launch.configuration.values["output"]["label"].as<std::string>();
+  hm::publication::SetOutputLabel(output_label);
   const auto managed_work = hm::publication::EnvironmentWorkingDirectory();
 #ifdef HSTREAM_STREAMING_PROGRAM
   // Whether the play tracker records its database, and where. A managed run
@@ -390,6 +393,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           source_bitrate,
           source_frame_rate,
           stitched));
+  if (managed_work.empty())
+    for (auto& [name, archive] : archives)
+      archive.path = hm::output_label::WorkingPath(archive.path, output_label);
   if (!managed_work.empty()) {
     std::set<std::filesystem::path> paths;
     for (auto& [name, archive] : archives) {

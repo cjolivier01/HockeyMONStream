@@ -50,6 +50,25 @@ class PlexLinksTest(unittest.TestCase):
         return [[cell.strip() for cell in line.split('│')[1:4]]
                 for line in output.splitlines() if line.count('│') >= 4]
 
+    def test_labels_share_generation_cleanup_and_plex_selection(self):
+        old = self.video('game/game-program_8k_output-with-audio--first_trial-8.mp4')
+        sidecar = self.video(str(old.relative_to(self.root)) + '.hstream-archive.json')
+        current = self.video('game/game-program_8k_output-with-audio--camera_2-10.mp4')
+        older_db = self.video('game/game_telemetry--first_trial-8.db')
+        self.video('game/game_telemetry--camera_2-10.db')
+        old_csv = self.video('game/tracking--first_trial-8.csv')
+        new_csv = self.video('game/tracking--camera_2-10.csv')
+        source = self.video('game/GX010001.MP4')
+        successors = {}
+        self.assertEqual(set(find_obsolete_mp4s(self.root, successors)), {old, older_db, old_csv})
+        self.assertEqual(successors[old], current)
+        self.assertEqual(successors[old_csv], new_csv)
+        symlink_plex_programs(self.root, self.plex)
+        self.assertEqual((self.plex / 'game.mp4').resolve(), current)
+        result = self.run_cli('--dry-run')
+        self.assertIn(str(sidecar.relative_to(self.root)), result.stderr)
+        self.assertTrue(all(path.exists() for path in (old, sidecar, current, source)))
+
     def test_game_named_database_generations_and_legacy_recordings(self):
         legacy = self.video('game/hstream_telemetry-2.db')
         older = self.video('game/game_telemetry-3.db')

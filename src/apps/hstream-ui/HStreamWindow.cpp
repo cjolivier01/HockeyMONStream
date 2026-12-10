@@ -1,5 +1,7 @@
 #include "src/apps/hstream-ui/HStreamWindow.h"
 #include <QtGui/QImageReader>
+#include <QtGui/QRegularExpressionValidator>
+#include "hstream/src/libs/common/OutputLabel.h"
 
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
@@ -7559,6 +7561,21 @@ void HStreamWindow::buildOutputControls(QVBoxLayout* parent) {
   auto* layout = new QVBoxLayout(group);
   layout->setSpacing(group->style()->pixelMetric(QStyle::PM_LayoutVerticalSpacing));
   output_list_ = layout;
+  auto* label_row = new QHBoxLayout();
+  auto* output_label_caption = new QLabel("Output label", group);
+  output_label_edit_ =
+      new QLineEdit(QString::fromStdString(baseline_config_["output"]["label"].as<std::string>()), group);
+  output_label_edit_->setObjectName("outputLabelEdit");
+  output_label_edit_->setPlaceholderText("Optional note or job name");
+  output_label_edit_->setToolTip(
+      "Letters, numbers, spaces, hyphens and underscores. Spaces and hyphens become underscores; the run index stays last. Maximum 64 filename characters.");
+  output_label_edit_->setValidator(
+      new QRegularExpressionValidator(QRegularExpression("[A-Za-z0-9 _-]*"), output_label_edit_));
+  output_label_caption->setBuddy(output_label_edit_);
+  label_row->addWidget(output_label_caption);
+  label_row->addWidget(output_label_edit_, 1);
+  layout->addLayout(label_row);
+  connect(output_label_edit_, &QLineEdit::textChanged, this, [this] { updatePresetDirtyState(); });
 
   const std::vector<std::pair<QString, QString>> outputs = {
       {"youtube-primary", "YouTube Primary"},
@@ -11557,6 +11574,7 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
       (hockeyMonProgram() || hm::ui_internal::supports_x11_embedding(QGuiApplication::platformName()) ||
        test_embedded_preview);
   QStringList args;
+  args << "--output-label=" + output_label_edit_->text();
   args << "-g" << game_id << "--enable-sources=URI-MULTIPLE";
   if (!standalone && render_video && realtime_playback_toggle_ && realtime_playback_toggle_->isChecked())
     args << "--render-realtime";
@@ -19760,6 +19778,8 @@ void HStreamWindow::updateRunControls() {
   const bool local_finalizing = isArchiveFinalizing() || waiting_for_start || pipeline_completion_proof_pending_ ||
       archive_completion_proof_pending_ || (!operation_token_.empty() && !running && source_camera_index_ < 0);
   const bool finalizing = local_finalizing || external_operation || remote;
+  if (output_label_edit_)
+    output_label_edit_->setEnabled(!running && !finalizing);
   // The controller releases the game before publishing terminal status. Keep
   // the attached log visible for that last read, while Stop follows ownership.
   if (running || (external_operation && !remote && program_owner.isEmpty()) || (!operation_token_.empty() && !remote))
@@ -21125,6 +21145,7 @@ void HStreamWindow::updateStitchFrameTimeAvailability() {
 }
 
 void HStreamWindow::captureSavedControlState() {
+  saved_output_label_ = output_label_edit_->text();
   saved_output_rink_map_ = outputRinkMapState();
   saved_scoreboard_scale_ = scoreboard_scale_spin_->value();
   for (auto& flip : scoreboard_flips_)
@@ -21202,7 +21223,7 @@ void HStreamWindow::updatePresetDirtyState() {
       std::any_of(std::begin(scoreboard_flips_), std::end(scoreboard_flips_), [](const auto& flip) {
         return flip.check && flip.check->isChecked() != flip.saved;
       });
-  bool dirty = scoreboard_flip_dirty ||
+  bool dirty = saved_output_label_ != output_label_edit_->text() || scoreboard_flip_dirty ||
       (scoreboard_scale_spin_ && scoreboard_scale_spin_->value() != saved_scoreboard_scale_) ||
       defaults_reset_pending_ || defaults_save_retry_ || retry_required ||
       saved_auto_input_lens_frozen_ != autoInputLensFrozen() || detectorSelectionChanged() ||
@@ -21536,6 +21557,7 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
   if (stitch_frame_time_edit_) {
     const bool blocked = stitch_frame_time_edit_->blockSignals(true);
     setStitchFrameTime(default_stitch_frame_time_);
+    output_label_edit_->setText(QString::fromStdString(baseline_config_["output"]["label"].as<std::string>()));
     stitch_frame_time_edit_->blockSignals(blocked);
   }
   for (const auto& [id, value] : camera_defaults_) {
@@ -21624,6 +21646,8 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
         hm::get_node(effective_preferences, "rink.camera.follower_box_scale_height")->as<double>());
     const bool staged_realtime = hm::get_node(effective_preferences, "playback.realtime")->as<bool>();
     const bool staged_telemetry = hm::get_node(effective_preferences, "telemetry.enabled")->as<bool>();
+    const auto staged_output_label =
+        hm::output_label::Normalize(effective_preferences["output"]["label"].as<std::string>());
     const auto staged_filtering = controlPointFilteringFromGameConfig(config);
     QString staged_high_bit_depth_mode = highBitDepthMode();
     bool native_high_bit_depth_mode_present = false;
@@ -22297,6 +22321,10 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
         label_it->second->setText(QString::number(slider_it->second->value()));
       }
     }
+    {
+      const QSignalBlocker blocker(output_label_edit_);
+      output_label_edit_->setText(QString::fromStdString(staged_output_label));
+    }
     suppressed_crop_rotation_controls_.clear();
     updateCropRotationControls();
     synchronizeStitchedColorControls();
@@ -22370,6 +22398,8 @@ bool HStreamWindow::applySavedControlConfig(
   }
   remove_yaml_path(config, {"runtime", "gpu-memory-profile"});
   remove_yaml_path(config, {"runtime", "gpu_memory_profile"});
+  if (saved_output_label_ != output_label_edit_->text())
+    config["output"]["label"] = hm::output_label::Normalize(output_label_edit_->text().toStdString());
   if (output_rink_map_check_ && saved_output_rink_map_ != outputRinkMapState()) {
     const auto before = saved_output_rink_map_.split('|');
     const auto after = outputRinkMapState().split('|');

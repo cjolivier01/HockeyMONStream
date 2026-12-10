@@ -1,4 +1,5 @@
 #include "AmdPipelineOptions.h"
+#include "hstream/src/libs/common/OutputLabel.h"
 
 #include <glib.h>
 
@@ -12,13 +13,14 @@ namespace hm::program {
 namespace {
 struct RawOptions {
   gchar *game{}, *sources{}, *sinks{}, *start{}, *limit{}, *clip_end{}, *preview_windows{}, *preview_active{};
-  gchar *stitch_time{}, *invalidation{}, *settings_overlay{};
+  gchar *output_label{}, *stitch_time{}, *invalidation{}, *settings_overlay{};
   gchar **applications{}, **options{};
   gboolean realtime{false}, show{false};
   gint64 window{};
   ~RawOptions() {
     for (auto* value :
-         {game,
+         {output_label,
+          game,
           sources,
           sinks,
           start,
@@ -58,6 +60,8 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     int argc = arguments.size();
     RawOptions raw;
     GOptionEntry entries[] = {
+        {"output-label", 0, 0, G_OPTION_ARG_STRING, &raw.output_label, "Optional output artifact label", "LABEL"},
+        {"label", 0, 0, G_OPTION_ARG_STRING, &raw.output_label, "Alias for --output-label", "LABEL"},
         {"game-id", 'g', 0, G_OPTION_ARG_STRING, &raw.game, "Saved calibrated game", "ID"},
         {"cfg-file", 'c', 0, G_OPTION_ARG_FILENAME_ARRAY, &raw.applications, "One application YAML", "FILE"},
         {"enable-sources", 0, 0, G_OPTION_ARG_STRING, &raw.sources, "Saved camera chapters", "URI-MULTIPLE"},
@@ -139,6 +143,8 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     if (raw.options)
       for (auto** option = raw.options; *option; ++option)
         result.options.emplace_back(*option);
+    if (raw.output_label)
+      result.options.emplace_back("output.label=" + hm::output_label::Normalize(raw.output_label));
     std::istringstream names(raw.sinks);
     Require(std::string(raw.sinks).back() != ',', "Empty Program sink");
     for (std::string name; std::getline(names, name, ',');) {

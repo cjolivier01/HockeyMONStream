@@ -688,6 +688,8 @@ class HStreamWindow : public QMainWindow {
   QLabel* stitched_external_notice_{nullptr};
   QLabel* game_path_label_{nullptr};
   QLabel* video_sets_path_label_{nullptr};
+  QLineEdit* output_label_edit_{nullptr};
+  QString saved_output_label_;
   QLabel* archive_output_path_label_{nullptr};
   QLabel* stitched_archive_output_path_label_{nullptr};
   QLabel* program_4k_output_path_label_{nullptr};

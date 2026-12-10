@@ -18,23 +18,23 @@ from pathlib import Path
 
 VIDEO_RE = re.compile(
     r"^(?P<base>.*(?:tracking|stitched|program_4k|program-4k|program_mobile|program-mobile|program_8k)_output(?:-with-audio)?)"
-    r"(?:-(?P<version>\d+))?\.(?P<ext>mp4|mkv)$",
+    r"(?:--[A-Za-z0-9_]+)?(?:-(?P<version>\d+))?\.(?P<ext>mp4|mkv)$",
     re.IGNORECASE,
 )
 TELEMETRY_RE = re.compile(
     r"^(?:tracking|detections|camera|camera_fast|hstream_frame_index|hstream_config_events)"
-    r"(?:-(?P<version>\d+))?\.csv$"
-    r"|^(?:hm|hstream)_telemetry(?:-(?P<database_version>\d+))?\.(?:db|sqlite|json)$"
-    r"|^.+_telemetry-(?P<game_database_version>\d+)\.(?:db|sqlite)$"
-    r"|^hstream_replay(?:-(?P<replay_version>\d+))?\.jsonl$",
+    r"(?:--[A-Za-z0-9_]+)?(?:-(?P<version>\d+))?\.csv$"
+    r"|^(?:hm|hstream)_telemetry(?:--[A-Za-z0-9_]+)?(?:-(?P<database_version>\d+))?\.(?:db|sqlite|json)$"
+    r"|^.+_telemetry(?:--[A-Za-z0-9_]+)?-(?P<game_database_version>\d+)\.(?:db|sqlite)$"
+    r"|^hstream_replay(?:--[A-Za-z0-9_]+)?(?:-(?P<replay_version>\d+))?\.jsonl$",
     re.IGNORECASE,
 )
-CONFIG_BASE_RE = re.compile(r"^play_tracker_(?:source|effective)(?:-(\d+))?\.yaml$", re.IGNORECASE)
+CONFIG_BASE_RE = re.compile(r"^play_tracker_(?:source|effective)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.yaml$", re.IGNORECASE)
 CONFIG_EVENT_RE = re.compile(
-    r"^play_tracker_(?:source|effective|runtime_tuning|event)(?:-(\d+))?-[1-9]\d*\.yaml$",
+    r"^play_tracker_(?:source|effective|runtime_tuning|event)(?:--[A-Za-z0-9_]+)?(?:-(\d+))?-[1-9]\d*\.yaml$",
     re.IGNORECASE,
 )
-MASK_RE = re.compile(r"^rink_mask_0-(\d+)\.png$", re.IGNORECASE)
+MASK_RE = re.compile(r"^rink_mask_0(?:--[A-Za-z0-9_]+)?-(\d+)\.png$", re.IGNORECASE)
 # The canonical mask carries no generation and is never retired. It is
 # discovered anyway, because it is what replaces the versioned ones.
 BASE_MASK_RE = re.compile(r"^rink_mask_0\.png$", re.IGNORECASE)
@@ -95,7 +95,7 @@ def generation_stem(match: re.Match[str]) -> str:
         start, end = match.span(index)
         # The dash introducing the generation goes out with it.
         stem = match.string[:start - 1] + match.string[end:]
-    stem = stem.lower()
+    stem = re.sub(r"--[A-Za-z0-9_]+(?=-|\.)", "", stem).lower()
     if stem.endswith(".sqlite"):
         # A database that changed suffix is the same kind of thing it was.
         stem = stem.removesuffix(".sqlite") + ".db"
@@ -107,8 +107,8 @@ def config_owners(paths: list[Path]) -> dict[str, set[int]]:
     owners: dict[str, set[int]] = defaultdict(set)
     for path in paths:
         name = path.name
-        manifest = re.fullmatch(r"hstream_telemetry(?:-(\d+))?\.json", name, re.IGNORECASE)
-        events = re.fullmatch(r"hstream_config_events(?:-(\d+))?\.csv", name, re.IGNORECASE)
+        manifest = re.fullmatch(r"hstream_telemetry(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.json", name, re.IGNORECASE)
+        events = re.fullmatch(r"hstream_config_events(?:--[A-Za-z0-9_]+)?(?:-(\d+))?\.csv", name, re.IGNORECASE)
         if manifest:
             try:
                 document = json.loads(path.read_text(encoding="utf-8"))
