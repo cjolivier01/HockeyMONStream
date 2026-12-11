@@ -199,7 +199,8 @@ absl::Status ValidateAmdProgramAdmission(
         const auto budget = kept->as<int64_t>();
         if (skipped >= budget)
           return absl::InvalidArgumentError(
-              "pipeline.primary-gie.interval=" + std::to_string(skipped) + " waits " + std::to_string(skipped + 1) +
+              "pipeline.primary-gie.interval=" + std::to_string(skipped) + " waits " +
+              std::to_string(static_cast<int64_t>(skipped) + 1) +
               " frames for the next detection, which runtime.amd.tracker.keep_lost_frames=" + std::to_string(budget) +
               " does not let a track that missed one live");
         // Two crops of one frame in one batch leave no room to pass frames
