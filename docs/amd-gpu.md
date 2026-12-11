@@ -12,8 +12,10 @@ The saved-game graph fixture connects mixed-camera decode and stitching,
 saved rink filtering, tracking, camera policy and crop. It checks flushing
 seeks and a fitted, watermarked archive, including HEVC Main 10. The opt-in
 primary detector reproduced NVIDIA's inputs on all 32 pinned frames.
-Native MIGraphX FP16 missed the 99% box gate on both AMD GPUs. With explicit
-FP32 and TF32 disabled on the NVIDIA reference, both AMD GPUs passed.
+Native MIGraphX FP16 missed the 99% box gate on both AMD GPUs; the corpus ran
+`config_infer_yolov8_hockey_fp16.yaml`, not the hockey-roles detector the
+baseline has shipped since December 6. With explicit FP32 and TF32 disabled on
+the NVIDIA reference, both AMD GPUs passed.
 Three recorded 4K graph runs on the RX 9060 XT measured a median 21.133 fps.
 Their 3,596 camera rectangles per run matched the direct AMD policy using
 the production fixed-edge setting. The default CLI uses its own Program loop.
@@ -1062,10 +1064,11 @@ that a loaded module and the host enforce the same admission rules.
 ## Application work still required
 
 Both columns describe the default ROCm CLI. Where the opt-in
-`hstream-cli-streaming` already has what a row names as remaining, the row
-says so; the feature table in
-[the parity design](gpu-backend-parity-design.md#feature-ownership)
-separates the two runners row by row.
+`hstream-cli-streaming` has a row's remaining item whole, the row says so.
+It has part of some of the others -- the stitched archive sink, the stitcher's
+three tone properties -- and the feature table in
+[the parity design](gpu-backend-parity-design.md#feature-ownership) is what
+separates the two runners item by item.
 
 | Boundary | Current implementation | Remaining AMD work |
 | --- | --- | --- |
@@ -1074,8 +1077,8 @@ separates the two runners row by row.
 | Stitching | Saved calibration with HIP `hm-cupano` and shared conversion | Automatic calibration, rotated generations and live controls |
 | Model execution | Native MIGraphX inference in the ROCm CLI | Broader numerical qualification and optional analytics |
 | Tracking | Native geometric association, shared rink filter and camera policy | Appearance reassociation; telemetry-backed seek history, which the streaming CLI has |
-| Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels and Play/Rink diagnostics, which the streaming CLI shows |
-| Desktop, jobs and publication | Saved Program playback and managed Program/4K archives | Additional live controls, which the streaming CLI takes; exported job launch and highlight export |
+| Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels, the Play and Rink diagnostics and the preview mini-map, which the streaming CLI shows |
+| Desktop, jobs and publication | Saved Program playback and managed Program, 4K and mobile archives | Additional live controls, which the streaming CLI takes; exported job launch and highlight export |
 
 `make perf-rocm` builds the optimized AMD `hstream-cli`, `hstream-ui`, and
 `hstream-experiment-task` after preparing the private patched GStreamer VA
@@ -1879,8 +1882,10 @@ playback running; EOF while paused cancels because no resume can arrive.
 Controls become active after preparation and before the first processed pair.
 Queued quit and end-of-recording seeks consume no frames. Model preparation is
 not acknowledged as a paused playback graph. Preview-channel routing uses the
-generation protocol described below; additional runtime mutations remain pending.
-This includes live referee/goalie filters and camera-control resets. AMD startup
+generation protocol described below; in the default CLI additional runtime
+mutations remain pending, and the streaming CLI takes the property commands,
+the players' drawing and the Pipeline tab's requests described below. Neither
+has live referee/goalie filters or camera-control resets. AMD startup
 already reads both role filters; the shared runtime catalog and serialization
 tests do not establish live AMD mutation support.
 
@@ -1892,8 +1897,10 @@ rejected before graph mutation. The stereo owner selects the exact first pair
 at or after the target. Audio seeks to that pair and restarts its sample origin.
 Output graphs go through READY to flush queued audio/video and restart at zero,
 retaining the VA pool, native window and volume choice. Inference/stitch resources
-survive; tracking and camera histories reset. A failed partial seek retires
-playback. Seeking exactly the synchronized recording end completes the local run.
+survive; tracking history resets, and so does the camera's in the default
+CLI. The streaming CLI keeps the camera through the flush and seeds it from a
+recording, described below. A failed partial seek retires playback. Seeking
+exactly the synchronized recording end completes the local run.
 
 Completed frames emit the desktop `HSTREAM_PROGRESS` fields with position and duration
 relative to the configured start, remaining time, rate, FPS and generation.
@@ -2199,8 +2206,9 @@ The application supplies resolved configuration through `CreateElement`; a
 factory without configuration refuses READY → PAUSED. The plugin is embedded
 in the CLI, not installed as a separately discoverable gst-launch module.
 `GST_DEBUG_DUMP_DOT_DIR` captures both actual graphs with element names and caps.
-The desktop Pipeline tab is not yet connected to these graphs; it reads the
-streaming runner's shared graph through `program/PipelineInspector`.
+The desktop Pipeline tab is not yet connected to these graphs. The opt-in
+streaming CLI answers its requests over the shared graph through
+`program/PipelineInspector`, and no desktop launches that runner.
 
 Internal `application/x-hstream-amd-frame` envelopes carry typed `GstMeta` with
 retained input samples, an owned immutable GPU panorama and compact observations.
@@ -2320,10 +2328,11 @@ breakaway settings are read at startup like the other tracker settings. The
 opt-in streaming CLI draws the Play layer on its Program and Stitched
 previews, and takes `dsplaytracker0 runtime-tuning-config-file` with the rest
 of the allowlist. The follower scale setter, parser, accumulation and checkpoint
-support are shared too; on the default CLI the live-command and Camera
-Experiments preview gaps still apply to this control. Both are in the table
-under "Application work still required" above: the Play diagnostics in its
-crop and preview row, and the live controls in its desktop row.
+support are shared too; the live-command gap applies to this control on the
+default CLI, and the Camera Experiments preview gap on both, since the ROCm
+desktop build has no such dialog. Both are in the table under "Application
+work still required" above: the Play diagnostics in its crop and preview row,
+and the live controls in its desktop row.
 
 Signed end-relative calibration references are accepted when validating saved Program calibration identities. Fresh automatic calibration, including circular frame extraction, retains the existing AMD calibration limitation; this does not add a new AMD calibration graph.
 The shared CPU extraction, signed-reference planning, Defaults and experiment-store regressions pass on `ripper`.
@@ -2754,7 +2763,9 @@ Nothing bounds how long a track is carried: a track the tracker publishes
 counts as current on every frame, passed by or not, so
 `runtime.amd.tracker.keep_lost_frames` never retires one across a gap. What
 ends the carry is the box collapsing, which happens the sooner the faster the
-track was shrinking when it was last measured.
+track was shrinking when it was last measured. The prediction and that drop
+are in the shared `tracking/NativeTracker`, so the default CLI has them too,
+where the only track predicted is one the detector missed.
 
 That key bounds a different thing, and it is why the interval is bounded by
 it. A track the detector does not find keeps the last frame it was current
