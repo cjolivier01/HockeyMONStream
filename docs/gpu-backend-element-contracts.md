@@ -7,10 +7,12 @@ BGR10A2 converted to HEVC Main 10. The recorded Program reference ran the
 real detector through 4K HEVC/AAC publication and telemetry on the 8 GiB GPU.
 All 3,596 Program rectangles matched the direct AMD camera on the same tracks. On the isolated
 32-frame detector corpus, strict FP32 met the numerical gate on both AMD
-devices. The shipping FP16 mode missed it. Sections 1–10 describe the
-required behaviour. The suite and milestone notes identify which cases
-have run.
-[Milestone status](gpu-backend-parity-design.md#status-on-december-7-2026)
+devices and FP16 missed it. Those two runs used
+`config_infer_yolov8_hockey.yaml` and `config_infer_yolov8_hockey_fp16.yaml`,
+not the hockey-roles detector the baseline has shipped since December 6.
+Sections 1–10 describe the required behaviour. The suite and milestone notes
+identify which cases have run.
+[Milestone status](gpu-backend-parity-design.md#status-on-december-11-2026)
 
 Each contract is stated from what first-party code relies on today, not from
 the SDK's full behaviour. On NVIDIA the SDK provides it and does not change.
@@ -385,11 +387,21 @@ Sharing and retention:
   the upstream pool's sole allocation. With an in-place output, the same
   acquisition waits for the downstream reference. These cases
   passed on both AMD cards, desktop CUDA and Jetson.
-- A tap never holds a producer's only buffer. A tap holds up to two: one in
-  its leaky queue and one in the element behind it. The graph builder sizes a
-  tapped pool for its consumer plus two per tap, and where the profile fixes a
-  pool at one buffer, the tap's first element copies into the preview's own
-  surface.
+- A tap must never hold a producer's only buffer. A tap holds up to two: one
+  in its leaky queue and one in the element behind it. The graph builder
+  sizes a tapped pool for its consumer plus two per tap, and where the
+  profile fixes a pool at one buffer, the tap's first element copies into the
+  preview's own surface. The streaming runner's preview taps meet none of
+  that. Each is behind a queue of one that is not leaky, except a Program
+  preview that is the only Program output, which has no queue; none copies
+  into a surface of its own; and the Stitched tap holds a pool of one, the
+  stitcher's where the run writes no stitched archive and the Program path's
+  own converter where it does. What keeps that from stopping the run is the
+  bridge: a Stitched or source preview takes the pair and releases it rather
+  than wait for a surface, so of the previews only Program's can hold the run
+  up, though a side preview that is converting still paces the run by how
+  long that takes. An archive's bridge waits as Program's does.
+  `docs/amd-gpu.md` describes what they do.
 
 Acquisition:
 
@@ -706,8 +718,11 @@ backpressured publisher and reaches the predicate of an active stereo read.
 The graph owner still has to join that thread, flush and replace the source
 chain, and reset downstream state before acknowledging the seek.
 
-Source taps for the Source preview channels sit on the VA side, before the
-converter, as NVIDIA's sit on decoder surfaces. They never pin a HIP pool.
+Source taps for the Source preview channels were to sit on the VA side,
+before the converter, as NVIDIA's sit on decoder surfaces, pinning no HIP
+pool. The streaming runner's tee sits after the converter and the mux
+instead, so each branch holds a batch buffer whose memories are the
+converter's.
 
 Cases beyond the ordering ones: a nonzero and a backward seek with the
 scoreboard camera enabled; rotated and flipped chapters across a chapter
