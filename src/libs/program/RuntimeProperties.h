@@ -41,7 +41,8 @@ absl::StatusOr<std::vector<PropertyAssignment>> ParsePropertyAssignments(std::st
 // Then each is set, in order, and an element that has a boolean
 // `last-property-set-ok` is asked how the set went. When an assignment fails,
 // it and the ones set before it are put back, last first, to the values they
-// had.
+// had, where those can be read back: a command of one holding a property that
+// cannot be is left as it was set.
 //
 // A failure's message opens with the element and the property.
 absl::Status ApplyRuntimeProperties(

@@ -34,7 +34,8 @@ stitching boundary.
 
 - `common/RuntimeConsole` frames native `HSTREAM_` stdout records against
   fragmented SDK stderr diagnostics, and `WriteRuntimeRecord` frames a record
-  of any other name for a reader that anchors one at the start of a line. Both NVIDIA and AMD CLI GLib stdout
+  of any other name for a reader that anchors one at the start of a
+  line. Both NVIDIA and AMD CLI GLib stdout
   handlers use it; preserve complete protocol lines for Qt and web readers.
 
 ## Project Structure & Modules

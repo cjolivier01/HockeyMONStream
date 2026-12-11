@@ -174,11 +174,9 @@ int main(int argc, char** argv) {
     auto* a = reinterpret_cast<Probe*>(first);
     auto* b = reinterpret_cast<Probe*>(second);
     const auto any = [](std::string_view, std::string_view) { return true; };
-    // The status is held before it is read: the compiler warns about the braced list's lifetime where
-    // the call is used directly inside a condition, and these read better for the name.
+    // A command that is expected to be applied, by the one list that allows everything.
     const auto applied = [&](const std::vector<PropertyAssignment>& assignments) {
-      const auto result = ApplyRuntimeProperties(graph, assignments, any);
-      return result.ok();
+      return ApplyRuntimeProperties(graph, assignments, any).ok();
     };
 
     // All of a batch is set, in order.
@@ -330,29 +328,29 @@ int main(int argc, char** argv) {
     {
       const std::vector<PropertyAssignment> named = {
           {"playcropper0", "shadow-lift", "5"}, {"hmstitcher0", "shadow-lift-black-point", "1"}};
-      const std::vector<PropertyAssignment> applied = {
+      const std::vector<PropertyAssignment> routed = {
           {"hmstitcher0", "shadow-lift", "5"}, {"hmstitcher0", "shadow-lift-black-point", "1"}};
       // One property's name is the start of another's, so only a whole opening is rewritten.
       Check(
-          FailureAsAddressed("hmstitcher0 shadow-lift-black-point: 2 is no value", applied, named) ==
+          FailureAsAddressed("hmstitcher0 shadow-lift-black-point: 2 is no value", routed, named) ==
               "hmstitcher0 shadow-lift-black-point: 2 is no value",
           "a longer property's failure was renamed to the shorter one's");
       Check(
-          FailureAsAddressed("hmstitcher0 shadow-lift: out of range", applied, named) ==
+          FailureAsAddressed("hmstitcher0 shadow-lift: out of range", routed, named) ==
               "playcropper0 shadow-lift: out of range",
           "a redirected assignment's failure kept the element it was applied to");
       Check(
-          FailureAsAddressed("hmstitcher0 shadow-lift cannot be changed", applied, named) ==
+          FailureAsAddressed("hmstitcher0 shadow-lift cannot be changed", routed, named) ==
               "playcropper0 shadow-lift cannot be changed",
           "the other message shape was not renamed");
       // An assignment applied where it was addressed, a message naming no assignment, and lists of
       // different lengths are all returned as they came.
       Check(
-          FailureAsAddressed("hmstitcher0 shadow-lift-black-point: no", applied, applied) ==
+          FailureAsAddressed("hmstitcher0 shadow-lift-black-point: no", routed, routed) ==
                   "hmstitcher0 shadow-lift-black-point: no" &&
-              FailureAsAddressed("an assignment is an element, a property", applied, named) ==
+              FailureAsAddressed("an assignment is an element, a property", routed, named) ==
                   "an assignment is an element, a property" &&
-              FailureAsAddressed("hmstitcher0 shadow-lift: no", applied, {named[0]}) == "hmstitcher0 shadow-lift: no",
+              FailureAsAddressed("hmstitcher0 shadow-lift: no", routed, {named[0]}) == "hmstitcher0 shadow-lift: no",
           "a message that names nothing of the command was changed");
     }
 

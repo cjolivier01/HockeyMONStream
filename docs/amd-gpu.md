@@ -2855,9 +2855,11 @@ takes every one, shown or not.
 The runner takes the desktop's preview launch arguments, its preview launch
 variables and its preview commands. It also takes the desktop's property
 commands, its players' drawing and its Pipeline tab, which the section on
-runtime commands below describes; `@set-tone-controls` is the one command of
-the desktop's that it still answers as unsupported, as the default runner
-answers all of them. The desktop itself cannot yet start this runner for
+runtime commands below describes: it answers every command the desktop
+sends, where the default runner answers most of them as commands it does not
+have. The NVIDIA CLI's typed `set-tone-controls` and `query-tone-controls`
+transaction, which the desktop does not use — its tone sliders are property
+commands — is still not implemented here. The desktop itself cannot yet start this runner for
 playback: it names an application YAML, which this entry point refuses. The cases that
 qualify the previews launch the runner with the desktop's arguments and
 without that file.
