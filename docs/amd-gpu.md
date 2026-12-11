@@ -2741,20 +2741,30 @@ image to measure and extrapolates. A track carried far enough drifts, and one
 that was shrinking when it was last measured eventually has no box left; that
 track is dropped and the run carries on.
 
-How far a track may be carried is `runtime.amd.tracker.keep_lost_frames`, the
-frames a track may live without a measurement, which the shared baseline
-keeps at 30. An interval past it is refused at admission, since it would ask
-for tracks that die between one detection and the next. Tiled inference and a
-nonzero interval are refused together, at admission as well as by the
-detector. The default AMD runner reads every frame and refuses another
+Nothing bounds how long a track is carried: a track the tracker publishes
+counts as current on every frame, passed by or not, so
+`runtime.amd.tracker.keep_lost_frames` never retires one across a gap. What
+ends the carry is the box collapsing, which happens the sooner the faster the
+track was shrinking when it was last measured.
+
+That key bounds a different thing, and it is why the interval is bounded by
+it. A track the detector does not find keeps the frame it was last measured
+on, so the next detection is `interval + 1` frames away, and the key is how
+many frames it may wait. Past that bound a track the detector missed once is
+erased before the detector looks again. An interval past it is therefore
+refused at admission, as is tiled inference together with a nonzero interval,
+which the detector refuses as well. The structural file carries `interval: 0`
+so the key is always present and the value admission checks is the one the
+detector uses. The default AMD runner reads every frame and refuses another
 interval.
 
 A recording made with an interval writes samples whose `detection_count` is
 zero, with no `detections` rows, while `track_count` and the `tracks` rows
-carry the predictions. Nothing in the database says the detector was passed
-by on that sample; a reader recovers the interval from the run's stored
-configuration, or from the archived detector file where the interval came
-from there.
+carry the predictions. That pair identifies a passed-by sample: on a frame the
+detector read, the tracker publishes only tracks it matched to a detection of
+that frame, so zero detections there means zero tracks as well. The interval
+itself is in the run's `run-configuration` event, or in the archived detector
+file where the interval came from there.
 
 Five other canonical switches ask for drawing that no native code makes:
 `plot.plot_boundaries`, `plot.plot_all_detections`, `plot.plot_trajectories`,

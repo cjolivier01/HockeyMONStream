@@ -1468,7 +1468,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Saved calibration with post-stitch rotation | Refused | 5 |
 | Detector FP32 and FP16, tiled inference, hockey roles, the `[1,N,6]` output contract | Have | 6 |
 | Other detector output contracts | Refused | 6 |
-| Detector interval other than every frame | Refused by the default CLI. The opt-in streaming CLI's detector passes by the frames `pipeline.primary-gie.interval` names, and its tracker predicts each track over them rather than measuring it from the image as NVIDIA's NvDCF does; an interval past `runtime.amd.tracker.keep_lost_frames` is refused | 6 |
+| Detector interval other than every frame | Refused by the default CLI. The opt-in streaming CLI's detector passes by the frames `pipeline.primary-gie.interval` names, and its tracker predicts each track over them rather than measuring it from the image as NVIDIA's NvDCF does, and drops one whose box collapses; an interval past `runtime.amd.tracker.keep_lost_frames`, which is how long a track the detector missed may wait for the next detection, is refused | 6 |
 | Detector BF16 and INT8, INT8 preparation | Refused | 9, if MIGraphX can |
 | Field mask | Have | 6 |
 | Geometric tracking | Have | 6 |
@@ -1478,7 +1478,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Telemetry-backed seek history | Missing in the default CLI. At a seek the opt-in streaming CLI gives the play tracker the camera a fitting recording of the game holds for the new place | 8, after seek |
 | Program crop, tone, scoreboard camera | Have | 6 |
 | Saved scoreboard overlay with bilinear filtering | Have | 6 |
-| Scoreboard overlay with other filtering or sharpening | Refused. No native code has another filter or a sharpening: the shared cropper refuses them for the scoreboard camera on both backends, and the NVIDIA application does not read `rink.scoreboard.resize_filter` or `sharpen_amount` for the saved overlay | Not applicable until an element has them |
+| Scoreboard overlay with other filtering or sharpening | Refused. No native code has another filter or a sharpening: the shared cropper refuses them for the scoreboard camera on both backends, and the NVIDIA application does not read `rink.scoreboard.resize_filter` or `sharpen_amount` for the saved overlay. The two keys and the comments describing them stay in `configs/baseline.yaml`, which is byte-synchronized with HockeyMON's copy and is read by its producers too | Not applicable until an element has them |
 | Watermark on Program and on the stitched archive | The opt-in archive CLI draws the Program watermark in the shared cropper, and the VA bridge of its stitched archive draws that archive's at encoder resolution. Both routes remain outside the default CLI | 6 and 7 |
 | Watermark on the stitched preview | Missing in the default CLI, which has no Stitched preview. The opt-in streaming CLI's Stitched preview draws it in its bridge | 8, with the preview sink that draws it |
 | Program and 4K Main10 HEVC; mobile 8-bit H.264 in MP4; managed publication | Have | 7 |
