@@ -391,10 +391,15 @@ Sharing and retention:
   its leaky queue and one in the element behind it. The graph builder sizes a
   tapped pool for its consumer plus two per tap, and where the profile fixes a
   pool at one buffer, the tap's first element copies into the preview's own
-  surface. The streaming runner's preview taps do not do this: each sits
-  behind a plain queue of one on a pool the structural file fixes at one
-  buffer, and none copies into a surface of its own, so a preview that stops
-  converting holds the run up. `docs/amd-gpu.md` describes what they do.
+  surface. The streaming runner's preview taps do not do this. Each is behind
+  a queue of one that is not leaky, except a Program preview that is the only
+  output, which has no queue; none copies into a surface of its own; and the
+  Stitched tap holds the stitcher's pool, which the structural file fixes at
+  one buffer. What keeps that from stopping the run is the bridge: a Stitched
+  or source preview takes the pair and releases it rather than wait for a
+  surface, so only the Program preview can hold the run up, though any of
+  them paces it by how long its conversion takes. `docs/amd-gpu.md` describes
+  what they do.
 
 Acquisition:
 

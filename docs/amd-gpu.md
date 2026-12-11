@@ -1603,7 +1603,10 @@ detector sees the toned panorama.
 
 The command supports saved Program playback with detection, tracking, scoreboard
 and source audio. `AmdProgramAdmission` rejects enabled analytics, diagnostic
-overlays, telemetry and other known unconnected stages before preparing the GPU.
+overlays, telemetry and other known unconnected stages before preparing the
+GPU. It takes what the build connects, so the streaming CLI passes the
+telemetry, the drawing switches, the rink framing and a detector interval it
+has.
 It also rejects disabling a mandatory Program stage. The example disables
 scoreboard so games without a saved polygon can run:
 
@@ -1643,8 +1646,10 @@ reports that the completed working file is already named.
 
 The CLI accepts one application YAML and rejects two-stage calibration, unknown
 arguments, unsupported sinks and malformed time/preview arguments. Time limits
-advance from completed Program frames. Additional desktop preview channels, interactive scoreboard selection, analytics overlays,
-telemetry, managed jobs and automatic calibration are still integration work.
+advance from completed Program frames. In the default CLI, additional desktop
+preview channels, interactive scoreboard selection, analytics overlays,
+telemetry, managed jobs and automatic calibration are still integration work;
+the streaming CLI has the preview channels and the telemetry.
 Tracker association uses the explicit AMD geometric settings; it does not run
 NvDCF's appearance model. Compiled-model reuse follows `runtime.amd.model_cache`.
 
@@ -1677,8 +1682,8 @@ polygon and its `rink.stitched_output_generation`; preparation compares that
 identity with the processor's loaded generation before producing frames. Missing
 or stale geometry fails startup. Interactive selection and the reselect
 command stay refused on both runners; the streaming CLI takes live placement
-through `playcropper0 scoreboard-position`. Current AMD sampling requires bilinear
-filtering and zero sharpening; other requests fail explicitly.
+through `playcropper0 scoreboard-position`. Current AMD sampling requires
+bilinear filtering and zero sharpening; other requests fail explicitly.
 
 `scoreboard/ScoreboardPlan` preserves the native least-relative-change aspect
 adjustment and left/center/right placement. It validates a convex polygon inside
@@ -1890,11 +1895,12 @@ not acknowledged as a paused playback graph. Preview-channel routing uses the
 generation protocol described below; in the default CLI additional runtime
 mutations remain pending, among them the live referee and goalie filters and
 camera-control resets. The streaming CLI takes the property commands, the
-players' drawing and the Pipeline tab's requests described below. The filters
-and the reset reach it through `dsplaytracker0 runtime-tuning-config-file`
-rather than a control of their own, and no case has qualified them there. AMD startup
-already reads both role filters; the shared runtime catalog and serialization
-tests do not establish live AMD mutation support.
+players' drawing and the Pipeline tab's requests described below, and the
+filters and the reset reach it through `dsplaytracker0
+runtime-tuning-config-file` rather than a control of their own. AMD startup
+already reads both role filters. No case has sent that property to either
+runner, and the shared runtime catalog and serialization tests do not
+establish live AMD mutation support.
 
 `@seek POSITION_NS GENERATION` seeks local preview/discard runs relative to the
 configured playback start. `@seek-relative DELTA_NS GENERATION` jumps from the
