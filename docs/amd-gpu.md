@@ -22,8 +22,8 @@ the production fixed-edge setting. The default CLI uses its own Program loop.
 The separate `hstream-cli-streaming` executable publishes a saved game's
 Program, 4K and mobile archives through the shared graph, together or alone,
 and answers the desktop's preview channels, property commands and Pipeline
-tab. Its single HEVC archive has passed managed publication and cancellation
-on the RX 9060 XT.
+tab, though no desktop can start it for playback yet. Its single HEVC archive
+has passed managed publication and cancellation on the RX 9060 XT.
 [Streaming archive command and limitations](#opt-in-streaming-program-archive-cli)
 [Milestone status](gpu-backend-parity-design.md#status-on-december-11-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
@@ -1067,7 +1067,8 @@ that a loaded module and the host enforce the same admission rules.
 Both columns describe the default ROCm CLI. Where the opt-in
 `hstream-cli-streaming` has a row's remaining item whole, the row says so.
 It has part of some of the others — the stitched archive sink, the stitcher's
-three tone properties — and the feature table in
+three tone properties, and the live controls less the three it refuses — and
+the feature table in
 [the parity design](gpu-backend-parity-design.md#feature-ownership) is what
 separates the two runners item by item.
 
@@ -1892,11 +1893,11 @@ playback running; EOF while paused cancels because no resume can arrive.
 Controls become active after preparation and before the first processed pair.
 Queued quit and end-of-recording seeks consume no frames. Model preparation is
 not acknowledged as a paused playback graph. Preview-channel routing uses the
-generation protocol described below; in the default CLI additional runtime
-mutations remain pending, among them the live referee and goalie filters and
-camera-control resets. The streaming CLI takes the property commands, the
-players' drawing and the Pipeline tab's requests described below, and the
-filters and the reset reach it through `dsplaytracker0
+generation protocol given later in this section; in the default CLI
+additional runtime mutations remain pending, among them the live referee and
+goalie filters and camera-control resets. The streaming CLI takes the
+property commands, the players' drawing and the Pipeline tab's requests
+described below. The filters and the reset reach it through `dsplaytracker0
 runtime-tuning-config-file` rather than a control of their own. AMD startup
 already reads both role filters. No case has sent that property to either
 runner, and the shared runtime catalog and serialization tests do not
