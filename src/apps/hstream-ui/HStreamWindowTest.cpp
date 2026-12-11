@@ -6366,12 +6366,15 @@ bool test_pipeline_buttons(HStreamWindow* window) {
           "The runtime log must take its background from the application palette, not a forced dark one")) {
     return false;
   }
+  // Both expand into whatever their pane gives them, but only Stitched holds a
+  // floor. Program sits above a fixed Apply footer, so a floor there pushes the
+  // footer off the bottom of a short window; its pages scroll instead.
   if (!expect(
-          program_control_tabs->minimumHeight() == 220 &&
+          program_control_tabs->minimumHeight() == 0 &&
               program_control_tabs->sizePolicy().verticalPolicy() == QSizePolicy::Expanding &&
               stitched_control_tabs->minimumHeight() == 220 &&
               stitched_control_tabs->sizePolicy().verticalPolicy() == QSizePolicy::Expanding,
-          "Program and Stitched configuration areas should expand inside their side control panes")) {
+          "Program should shrink above its Apply footer while Stitched keeps its floor")) {
     return false;
   }
   const QRect stopped_target_rect(preview_target->mapTo(window, QPoint(0, 0)), preview_target->size());
