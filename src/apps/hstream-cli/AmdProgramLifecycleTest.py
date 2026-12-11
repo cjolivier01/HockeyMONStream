@@ -1382,7 +1382,9 @@ def seek_camera_case(cli, game, start, directory, case):
     # The name is a recording's, one version past the game's newest, so the seed tries it first. It is not
     # given an arbitrarily high version: `publication::next_generation` numbers every later artifact of
     # this game from the highest it finds here, so one left behind by a case that was killed would
-    # renumber the game's archives for ever. One version costs one version. A leftover is replaced.
+    # renumber the game's archives for ever. One version costs one version. A leftover from a killed run
+    # is not replaced: the next invocation counts it and takes the version above it, and because it is a
+    # complete one-second recording of this game it would be the first candidate a later seek tries.
     newest = 0
     for existing in (game_root / game).glob(game + "_telemetry-*.db"):
         version = existing.stem.rsplit("-", 1)[-1]
