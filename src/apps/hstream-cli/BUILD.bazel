@@ -11,7 +11,7 @@ HSTREAM_CLI_SRCS = glob(
         "*.cpp",
         "*.h",
     ],
-    exclude = ["*Test.cpp", "PlayerModelCache.cpp", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
+    exclude = ["*Test.cpp", "PlayerModelCache.cpp", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
 )
 
 HSTREAM_CLI_COPTS = [
@@ -215,7 +215,7 @@ filegroup(
 )
 
 HSTREAM_AMD_CLI_DEPS = [
-    "@com_google_absl//absl/cleanup", ":amd_pipeline_options", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
+    "@com_google_absl//absl/cleanup", ":amd_pipeline_options", ":amd_progress_screen", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
     "//src/libs/program:hip_detector_config",
     "//src/libs/program:calibration", "//src/libs/program:preview_overlay_config",
     "//src/libs/program:archive_config", "//src/libs/publication", "//src/libs/common:user_config",
@@ -872,6 +872,21 @@ cc_test(
     name = "amd_pipeline_options_test",
     srcs = ["AmdPipelineOptionsTest.cpp"],
     deps = [":amd_pipeline_options"],
+)
+
+# The terminal progress screen as the AMD application feeds it. The screen's
+# own sources are also in the NVIDIA application's list.
+cc_library(
+    name = "amd_progress_screen",
+    srcs = ["AmdProgressScreen.cpp", "TerminalProgressUi.cpp"],
+    hdrs = ["AmdProgressScreen.h", "TerminalProgressUi.h"],
+    deps = ["//src/libs/pipeline_controller:gst_property_service"],
+)
+
+cc_test(
+    name = "amd_progress_screen_test",
+    srcs = ["AmdProgressScreenTest.cpp"],
+    deps = [":amd_progress_screen", "@gstreamer"],
 )
 
 py_test(

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
+#include "hstream/src/libs/pipeline_controller/GstPropertyService.h"
 #include "hstream/src/libs/program/ArchiveInterpolation.h"
 #include "hstream/src/libs/program/PreviewOverlayRuntime.h"
 #include "hstream/src/libs/program/ProgramAudioConfig.h"
@@ -171,6 +172,10 @@ struct StreamingProgramRequest {
   // says whether the play tracker took it. It reports what it found. Without
   // it, or where it finds nothing, the camera stays where the run left it.
   std::function<void(uint64_t, const std::function<bool(const std::string&)>&)> seed_camera;
+  // Given the graph's elements and links once the graph plays, and again
+  // after a seek has replaced the cameras' elements. For a terminal screen
+  // that shows the graph.
+  std::function<void(const pipeline::GstPipelineGraphInfo&)> topology;
 };
 
 struct StreamingProgramResult {

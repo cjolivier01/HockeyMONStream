@@ -52,10 +52,27 @@ class AmdPlaybackRecord {
              << " fps=" << speed.speed_x * fps_n / fps_d << " fps_avg=" << (seconds > 0 ? frames_ / seconds : 0)
              << " fraction=" << static_cast<double>(position) / horizon
              << " stage=0 instance=aggregate instances=1 generation=" << generation;
+    shown_ = {
+        position,
+        horizon,
+        speed.eta_ns,
+        speed.speed_x,
+        speed.speed_x * fps_n / fps_d,
+        seconds > 0 ? frames_ / seconds : 0};
     return progress.str();
+  }
+  // The numbers of the last record, for a screen that shows them too. The
+  // time left is kUnknownPlaybackTime where the record says `unknown`.
+  struct Shown {
+    uint64_t position_ns = 0, horizon_ns = 0, eta_ns = kUnknownPlaybackTime;
+    double speed = 0, fps = 0, average_fps = 0;
+  };
+  const Shown& shown() const {
+    return shown_;
   }
 
  private:
+  Shown shown_;
   PlaybackRateEstimator rate_;
   Clock::time_point start_;
   uint64_t frames_ = 0;

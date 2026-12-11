@@ -20,6 +20,10 @@ struct AmdPipelineOptions {
   std::map<std::string, uintptr_t> preview_windows;
   std::string preview_active;
   std::optional<std::string> saved_stitch_time, expected_invalidation;
+  // The terminal progress screen, `--progress-ui`, and what a launch said of
+  // it. A number that was not given is the screen's own.
+  bool progress_ui = false, progress_graph = true, progress_capture = true;
+  std::optional<int> progress_lines, progress_refresh_ms, progress_start_threshold;
 };
 // Includes argv[0]. Parse and reject unsupported modes before opening a game,
 // loading GPU libraries or modifying output files. --help uses GLib's help.

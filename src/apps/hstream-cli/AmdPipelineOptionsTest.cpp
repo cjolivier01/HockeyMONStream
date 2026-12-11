@@ -117,6 +117,60 @@ int main() {
              {"--unknown"},
              {"positional"}})
       Check(!parse(extra).ok(), "Unsupported or malformed launch accepted");
+    // The terminal progress screen. Without the option there is none, and a number that was not given is
+    // left to the screen.
+    result = parse({});
+    Check(
+        result.ok() && !result->progress_ui && result->progress_graph && result->progress_capture &&
+            !result->progress_lines && !result->progress_refresh_ms && !result->progress_start_threshold,
+        "A launch without the progress screen has one, or a number for it");
+    result = parse({"--progress-ui"});
+    Check(
+        result.ok() && result->progress_ui && result->progress_graph && result->progress_capture &&
+            !result->progress_lines && !result->progress_refresh_ms && !result->progress_start_threshold,
+        "The progress screen's own values were replaced");
+    result = parse(
+        {"--progress-ui",
+         "--progress-bar-lines=7",
+         "--progress-ui-refresh-ms=250",
+         "--progress-ui-start-threshold=0",
+         "--progress-ui-no-graph",
+         "--progress-ui-no-capture"});
+    Check(
+        result.ok() && result->progress_ui && !result->progress_graph && !result->progress_capture &&
+            result->progress_lines == 7 && result->progress_refresh_ms == 250 && result->progress_start_threshold == 0,
+        "The progress screen's options were lost");
+    result = parse({"--progress-ui", "--progress-ui-lines=3", "--progress-ui-graph"});
+    Check(result.ok() && result->progress_lines == 3 && result->progress_graph, "The other name for the lines");
+    for (const auto& extra : std::vector<std::vector<std::string>>{
+             // The screen's options without the screen.
+             {"--progress-bar-lines=7"},
+             {"--progress-ui-lines=7"},
+             {"--progress-ui-refresh-ms=250"},
+             {"--progress-ui-start-threshold=1"},
+             {"--progress-ui-graph"},
+             {"--progress-ui-no-graph"},
+             {"--progress-ui-no-capture"},
+             // Numbers the screen cannot take, the lines given twice, and two options that disagree.
+             {"--progress-ui", "--progress-bar-lines=0"},
+             {"--progress-ui", "--progress-bar-lines=-1"},
+             {"--progress-ui", "--progress-ui-refresh-ms=-1"},
+             {"--progress-ui", "--progress-ui-start-threshold=-1"},
+             {"--progress-ui", "--progress-bar-lines=many"},
+             {"--progress-ui", "--progress-ui-refresh-ms=0"},
+             // The most negative whole number was once the mark for an option that was not given, and
+             // escaped every one of these refusals by being it.
+             {"--progress-bar-lines=-2147483648"},
+             {"--progress-ui", "--progress-bar-lines=-2147483648"},
+             {"--progress-ui", "--progress-ui-refresh-ms=-2147483648"},
+             {"--progress-ui", "--progress-ui-start-threshold=-2147483648"},
+             {"--progress-ui", "--progress-bar-lines=7", "--progress-ui-lines=-2147483648"},
+             // A number too large for the screen, and one with something after it.
+             {"--progress-ui", "--progress-bar-lines=2147483648"},
+             {"--progress-ui", "--progress-ui-refresh-ms=12ms"},
+             {"--progress-ui", "--progress-bar-lines=7", "--progress-ui-lines=7"},
+             {"--progress-ui", "--progress-ui-graph", "--progress-ui-no-graph"}})
+      Check(!parse(extra).ok(), "A malformed progress screen launch was accepted");
     Check(!hm::program::ParseAmdPipelineOptions({"hstream-cli", "--enable-sinks=FAKE"}).ok(), "Missing game accepted");
     return 0;
   } catch (const std::exception& error) {

@@ -25,6 +25,7 @@
 
 #include "AmdPipelineOptions.h"
 #include "AmdPlaybackRecord.h"
+#include "AmdProgressScreen.h"
 #include "PlaybackProgress.h"
 #ifdef HSTREAM_STREAMING_PROGRAM
 #include "RuntimePropertyAllowlist.h"
@@ -89,6 +90,21 @@ void Stop(int signal) {
     int running = 0;
     interrupted.compare_exchange_strong(running, signal, std::memory_order_relaxed);
   }
+}
+// The screen a signal must put back. A run installs its own handlers once it
+// is ready to stop gracefully; until then the terminal is in the alternate
+// screen with no cursor, and a signal that kills the process would leave it
+// there for the shell. These handlers restore it and then let the signal do
+// what it would have done.
+std::atomic<hm::TerminalProgressUi*> drawing_screen{nullptr};
+static_assert(
+    std::atomic<hm::TerminalProgressUi*>::is_always_lock_free,
+    "A signal handler reads this pointer, so it must be lock-free");
+void RestoreAndRaise(int signal) {
+  if (auto* screen = drawing_screen.exchange(nullptr, std::memory_order_relaxed))
+    screen->restoreTerminalForInterrupt();
+  std::signal(signal, SIG_DFL);
+  std::raise(signal);
 }
 // HSTREAM_AMD_PREVIEW_OFFSCREEN=1 draws the Program preview into no window, on
 // the GPU's own render node. It is for a host without an accelerated X11
@@ -200,10 +216,82 @@ hm::gpu::VaVideoReaderConfig Reader(
 #endif
   return reader;
 }
+// Prints one frame's playback record. Where the launch asked for the terminal
+// screen, the record's numbers are shown there too.
+void ReportProgress(
+    hm::AmdPlaybackRecord& record,
+    hm::TerminalProgressUi* screen,
+    const hm::program::ProgressScreenRun& run,
+    uint64_t place,
+    uint64_t horizon,
+    uint64_t duration,
+    int fps_n,
+    int fps_d,
+    uint64_t generation) {
+  const auto line = record.Line(place, horizon, duration, fps_n, fps_d, generation, std::chrono::steady_clock::now());
+  g_print("%s\n", line.c_str());
+  if (!screen)
+    return;
+  const auto& shown = record.shown();
+  hm::program::ProgressScreenState state;
+  state.position_ns = shown.position_ns;
+  state.horizon_ns = shown.horizon_ns;
+  if (shown.eta_ns != hm::kUnknownPlaybackTime)
+    state.eta_ns = shown.eta_ns;
+  state.speed = shown.speed;
+  state.fps = shown.fps;
+  state.average_fps = shown.average_fps;
+  screen->update(hm::program::ProgressSnapshot(run, state));
+}
 void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& owned_game, std::string& owned_token) {
   hm::publication::ValidatePipelineStart(kRecordsTelemetry);
+  // The terminal screen `--progress-ui` asks for, the NVIDIA application's
+  // own: a status table, a progress bar, the run's output and its graph. It
+  // needs stderr to be a terminal. It starts before the run prepares, and is
+  // taken down, with the terminal put back, when this function is left.
+  std::unique_ptr<hm::TerminalProgressUi> screen;
+  // Declared before the screen is started and destroyed before the screen is,
+  // so no path out of this function — including a throw from the first draw
+  // below — can free it while the handler installed with it still holds its
+  // address.
+  const absl::Cleanup forget_screen = [] { drawing_screen.store(nullptr, std::memory_order_relaxed); };
+  if (args.progress_ui) {
+    hm::TerminalProgressOptions screen_options;
+    if (args.progress_lines)
+      screen_options.log_lines = *args.progress_lines;
+    if (args.progress_refresh_ms)
+      screen_options.refresh_ms = *args.progress_refresh_ms;
+    if (args.progress_start_threshold)
+      screen_options.start_threshold = *args.progress_start_threshold;
+    screen_options.show_graph = args.progress_graph;
+    screen_options.capture_output = args.progress_capture;
+    screen = std::make_unique<hm::TerminalProgressUi>(screen_options);
+    // Before it is started, not after: starting it puts the terminal in the
+    // alternate screen and hides the cursor before it returns, so a signal
+    // between those writes and this would leave the shell there. The screen
+    // writes nothing from this handler until it has a terminal to write to,
+    // so installing it early is safe. The run's own handlers replace these
+    // below.
+    drawing_screen.store(screen.get(), std::memory_order_relaxed);
+    std::signal(SIGINT, RestoreAndRaise);
+    std::signal(SIGTERM, RestoreAndRaise);
+    if (screen->start()) {
+      screen->update(hm::program::StartingProgressSnapshot({args.game, static_cast<int>(args.sinks.size()), false}));
+    } else {
+      drawing_screen.store(nullptr, std::memory_order_relaxed);
+      std::signal(SIGINT, SIG_DFL);
+      std::signal(SIGTERM, SIG_DFL);
+      screen.reset();
+      g_printerr(
+          "--progress-ui could not take the terminal, which it needs stderr to be: the run prints as it does "
+          "without it\n");
+    }
+  }
 #ifdef HSTREAM_STREAMING_PROGRAM
   Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
+  // The run owns the two signals from here: its own handlers stop gracefully,
+  // and leaving this function destroys the screen, which puts the terminal
+  // back, after the guard above has forgotten it.
   std::signal(SIGTERM, Stop);
   std::signal(SIGINT, Stop);
 #else
@@ -771,17 +859,19 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   // for a reset from its own.
   std::mutex record_mutex;
   hm::AmdPlaybackRecord record(std::chrono::steady_clock::now());
+  const hm::program::ProgressScreenRun screen_run{args.game, static_cast<int>(args.sinks.size()), bool(audio_config)};
   const auto report_progress = [&](const hm::program::StreamingProgress& at) {
     std::lock_guard<std::mutex> lock(record_mutex);
-    const auto line = record.Line(
+    ReportProgress(
+        record,
+        screen.get(),
+        screen_run,
         at.position_ns,
         at.horizon_ns,
         at.duration,
         at.fps_n,
         at.fps_d,
-        at.generation,
-        std::chrono::steady_clock::now());
-    g_print("%s\n", line.c_str());
+        at.generation);
   };
   const auto reset_rates = [&] {
     std::lock_guard<std::mutex> lock(record_mutex);
@@ -827,7 +917,15 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                  property != "stitched-output-epoch" && property != "scoreboard-perspective-polygon" &&
                  property != "scoreboard-reselect";
            },
-           seed_camera}));
+           seed_camera,
+           // The screen's graph panel shows the runner's graph, read when it
+           // plays and again after a seek has replaced the cameras' elements.
+           screen && args.progress_graph
+               ? std::function<void(const hm::pipeline::GstPipelineGraphInfo&)>(
+                     [&screen](const hm::pipeline::GstPipelineGraphInfo& graph) {
+                       screen->setGraphSnapshot(hm::program::ProgressGraphSnapshot(graph));
+                     })
+               : nullptr}));
   // A stop before the first pair ends the run as cancelled. A run that a seek
   // put at the recording's end completes with no pair, as the default runner's does.
   if (!completed.frames && std::string_view(completed.reason) == "interrupted")
@@ -954,6 +1052,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (name == "RENDER")
       preview_output = outputs.back().get();
   }
+  // The run owns the two signals from here: its own handlers stop gracefully,
+  // and leaving this function destroys the screen, which puts the terminal
+  // back, after the guard above has forgotten it.
   std::signal(SIGTERM, Stop);
   std::signal(SIGINT, Stop);
   Cancellation cancellation(*source, audio.get(), outputs, launch.amd.cancellation_poll_ns);
@@ -1038,6 +1139,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     }
   };
   hm::AmdPlaybackRecord record(std::chrono::steady_clock::now());
+  const hm::program::ProgressScreenRun screen_run{args.game, static_cast<int>(args.sinks.size()), bool(audio)};
   const auto reset_rates = [&] { record.Reset(std::chrono::steady_clock::now()); };
   auto control = Take(hm::program::ProgramRuntimeControl::Create(
       STDIN_FILENO,
@@ -1254,15 +1356,16 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         completed.observation.tracks.size());
     const auto position = std::min(horizon, pair->time + pair->duration - start);
     playback_position = position;
-    const auto line = record.Line(
+    ReportProgress(
+        record,
+        screen.get(),
+        screen_run,
         position,
         horizon,
         pair->duration,
         output_info.fps_n,
         output_info.fps_d,
-        progress_generation,
-        std::chrono::steady_clock::now());
-    g_print("%s\n", line.c_str());
+        progress_generation);
     if (args.clip_end && pair->time >= *args.clip_end) {
       clip_reason = "end-boundary";
       break;

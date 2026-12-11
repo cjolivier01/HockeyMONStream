@@ -32,6 +32,15 @@ int main() {
       "HSTREAM_PROGRESS processed_ns=2000000000 total_ns=8000000000 remaining_ns=6000000000 eta_ns=3000000000"
       " speed_x=2.000000 fps=3.000000 fps_avg=2.000000 fraction=0.250000 stage=0 instance=aggregate instances=1"
       " generation=3");
+  // The record keeps the numbers it printed, for the terminal screen.
+  {
+    const auto& shown = record.shown();
+    if (shown.position_ns != 2 * second || shown.horizon_ns != horizon || shown.eta_ns != 3 * second ||
+        shown.speed != 2 || shown.fps != 3 || shown.average_fps != 2) {
+      std::cerr << "the record's kept numbers differ from its text\n";
+      ok = false;
+    }
+  }
   // After a reset the rates and the average count from the reset. The next
   // frame comes half a second after the last one, as the frames before it
   // did: a record that had kept its last frame would give it a rate, and one
@@ -42,6 +51,10 @@ int main() {
       "HSTREAM_PROGRESS processed_ns=3000000000 total_ns=8000000000 remaining_ns=5000000000 eta_ns=unknown"
       " speed_x=0.000000 fps=0.000000 fps_avg=4.000000 fraction=0.375000 stage=0 instance=aggregate instances=1"
       " generation=4");
+  if (record.shown().eta_ns != hm::kUnknownPlaybackTime || record.shown().speed != 0) {
+    std::cerr << "a record without a rate kept one\n";
+    ok = false;
+  }
   expect(
       record.Line(4 * second, horizon, second, 3, 2, 4, start + milliseconds(2000)),
       "HSTREAM_PROGRESS processed_ns=4000000000 total_ns=8000000000 remaining_ns=4000000000 eta_ns=2000000000"

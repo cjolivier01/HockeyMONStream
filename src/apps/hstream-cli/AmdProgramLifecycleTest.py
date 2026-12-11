@@ -11,19 +11,23 @@ verifier.
 from decimal import Decimal
 from fractions import Fraction
 import base64
+import fcntl
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
+import pty
 import queue
 import select
 import shutil
 import signal
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 
@@ -70,6 +74,12 @@ def verify_clip(path, frames, audio=True):
 # in the luma or in a chroma plane, which two encodings of one picture do not. A square is drawn on when more
 # than this share of its pixels is changed, where 255 is all 64 of them: four or more.
 PLAYER_DRAWING_TILE, PLAYER_DRAWING_OVER, PLAYER_DRAWING_LEVEL = 8, 48, 15
+
+
+# What the terminal progress screen must have drawn of a run: rows of its table, and elements of its graph.
+PROGRESS_SCREEN_SHOWS = ("Output FPS", "Dataset length", "Processed", "Remaining", "Speed", "Stitching")
+# The graph panel, which only the runner that has a graph to show draws.
+PROGRESS_SCREEN_GRAPH = ("hmstitcher0", "dsplaytracker0", "playcropper0")
 
 
 class PictureMismatch(AssertionError):
@@ -1479,6 +1489,109 @@ def detector_interval_case(cli, game, start, directory, case):
                           tracks=[min(kept), max(kept)])), flush=True)
 
 
+def progress_screen_case(cli, game, start, directory, case, streaming):
+    """`--progress-ui` draws the terminal screen where stderr is a terminal, and says so where it is not.
+
+    The run writes nothing and is half a second long. It is launched twice: on pipes, and on a pseudo-terminal
+    of 140 columns and 50 rows, whose output is everything the screen drew. Both runners draw the rows; the
+    graph panel is the streaming runner's, which is the one with a graph to show.
+    """
+    args = [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start,
+            "-t=0.5", "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
+            "--progress-ui", "--progress-ui-refresh-ms=100"]
+    game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+    # On pipes there is no screen. The run says why and prints its records as it does without the option.
+    code, log, _ = run_until(args, lambda line: False)
+    assert code == 0, (case, code, "".join(log)[-2000:])
+    assert any(line.startswith("--progress-ui could not take the terminal") for line in log), (case, "no notice")
+    plain = sum(1 for line in log if line.startswith("HSTREAM_PROGRESS processed_ns="))
+    assert plain > 0 and any(line.startswith("HSTREAM_AMD_COMPLETE ") for line in log), (case, plain)
+    # On a terminal the screen is drawn.
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 140, 0, 0))
+    environment = clean_environment()
+    environment["TERM"] = "xterm"
+    process = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave, env=environment, close_fds=True)
+    os.close(slave)
+    drawn, began = b"", time.monotonic()
+    try:
+        while time.monotonic() - began < 240:
+            ready, _, _ = select.select([master], [], [], 0.2)
+            if ready:
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError:
+                    # The terminal's other side is closed: the run has ended.
+                    break
+                if not chunk:
+                    break
+                drawn += chunk
+            elif process.poll() is not None:
+                break
+        code = process.wait(timeout=30)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        os.close(master)
+    text = drawn.decode(errors="replace")
+    assert code == 0, (case, code, text[-2000:])
+    assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+    # The screen's title is the game. Its rows are the NVIDIA application's, and its graph panel names the
+    # elements of this runner's graph.
+    for shown in PROGRESS_SCREEN_SHOWS + (game,):
+        assert shown in text, (case, "the screen never drew", shown, text[-1500:])
+    for shown in PROGRESS_SCREEN_GRAPH:
+        assert (shown in text) == streaming, (case, "the graph panel", shown, streaming, text[-1500:])
+    # No notice this time: the screen started.
+    assert "--progress-ui could not take the terminal" not in text, (case, "the screen did not start")
+
+    # A run interrupted while the screen holds the terminal puts it back. The interrupt is sent once the
+    # screen has drawn, which on this runner is before the first pair: at that point the run's own
+    # handlers may not be installed yet, and only the screen's own put the terminal back.
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 140, 0, 0))
+    process = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave, env=environment, close_fds=True)
+    os.close(slave)
+    interrupted, sent, began = b"", False, time.monotonic()
+    try:
+        while time.monotonic() - began < 240:
+            ready, _, _ = select.select([master], [], [], 0.2)
+            if ready:
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                interrupted += chunk
+            elif process.poll() is not None:
+                break
+            # The alternate screen is entered, so the terminal is the screen's to put back.
+            if not sent and b"\x1b[?1049h" in interrupted:
+                sent = True
+                process.send_signal(signal.SIGINT)
+        process.wait(timeout=60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        os.close(master)
+    assert sent, (case, "the screen never took the terminal", interrupted[-800:])
+    assert b"\x1b[?1049l" in interrupted, (case, "the alternate screen was not left", interrupted[-800:])
+    assert b"\x1b[?25h" in interrupted, (case, "the cursor was not put back", interrupted[-800:])
+    # On the default runner the interrupt can land between the game being claimed and the run installing
+    # its own handlers, where the signal ends the process before it can release; the claim is cleared
+    # rather than failed on there. The streaming runner installs its handlers before it claims, so a
+    # claim it leaves is a real one.
+    claim = game_root / game / "_hockeymon" / "game-operation.yaml"
+    left = claim.exists()
+    claim.unlink(missing_ok=True)
+    assert not (left and streaming), (case, "the interrupted run left its claim")
+    print(json.dumps(dict(case=case, exit=code, records=plain, drawn=len(drawn),
+                          interrupted=len(interrupted), claim_left=left)), flush=True)
+
+
 def rink_map_panel(width, height, length, across):
     """Where the compact rink map is drawn at the upper right of a picture, as `RinkMiniMap` places it.
 
@@ -2484,7 +2597,8 @@ if __name__ == "__main__":
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
                          "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort",
                          "stitched", "stitched_only", "stitched_abort", "rink_map", "rink_framing",
-                         "player_drawing", "runtime_controls", "seek_camera", "detector_interval"]
+                         "player_drawing", "runtime_controls", "seek_camera", "detector_interval",
+                         "progress_screen"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
@@ -2507,6 +2621,8 @@ if __name__ == "__main__":
                 seek_camera_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "detector_interval":
                 detector_interval_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case == "progress_screen":
+                progress_screen_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             elif case == "seek_discard":
                 seek_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("preview_"):
