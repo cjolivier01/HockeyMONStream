@@ -22,7 +22,7 @@ Program, 4K and mobile archives through the shared graph, together or alone.
 Its single HEVC archive has passed managed publication and cancellation on
 the RX 9060 XT.
 [Streaming archive command and limitations](#opt-in-streaming-program-archive-cli)
-[Milestone status](gpu-backend-parity-design.md#status-on-december-7-2026) ·
+[Milestone status](gpu-backend-parity-design.md#status-on-december-11-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)
 
@@ -2307,10 +2307,12 @@ EGL/HIP interoperability qualification is implied.
 
 `PlayTrackerOverlay`, which builds the Play tracking marks, and the five live
 breakaway detection fields of the tracker's runtime tuning are in the shared
-play tracker and build for ROCm; their tests pass on `rocky`. No AMD
-application shows the Play layer, and neither sends tracker runtime tuning, so
-on AMD the breakaway settings are read at startup like the other tracker
-settings. The follower scale setter, parser, accumulation and checkpoint
+play tracker and build for ROCm; their tests pass on `rocky`. The default AMD
+CLI shows no Play layer and sends no tracker runtime tuning, so there the
+breakaway settings are read at startup like the other tracker settings. The
+opt-in streaming CLI draws the Play layer on its Program and Stitched
+previews, and takes `dsplaytracker0 runtime-tuning-config-file` with the rest
+of the allowlist. The follower scale setter, parser, accumulation and checkpoint
 support are shared too; the existing AMD live-command and Camera Experiments
 preview gaps still apply to this control. Both are in the table under "Application work still required"
 above: the Play diagnostics in its crop and preview row, and the live controls

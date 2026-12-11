@@ -28,7 +28,7 @@ NVIDIA application sources stay outside the AMD build.
 | 1, 1b, 2 — runtime and batch layer | GPU inference and GLES shader draws in both runtime startup orders on both AMD devices, build isolation, audited sources, the pinned metadata and batching libraries, HIP surfaces and pools. The ten admitted sample-derived files ship with their MIT notice. | Remaining conformance cases are tracked under the [element contracts](gpu-backend-element-contracts.md#carried-into-the-milestones). |
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
-| 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | The shipped FP16 model misses the 99% detector gate in both inference modes. |
+| 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | `config_infer_yolov8_hockey_fp16.yaml`, the model the gate measured, misses 99% in both inference modes, and `config_infer_yolov8m_hockey_roles.yaml`, which the baseline has shipped since December 6, has not been compared across backends at all. |
 | 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. The shared play tracker records its telemetry database, and a managed run publishes it with the archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. A running graph takes the desktop's property commands, its tone sliders, its players' drawing command and its Pipeline tab. At a seek the play tracker's camera is seeded from a recording of the game that fits. The detector takes an interval and passes frames by. `--progress-ui` draws the terminal screen for either AMD runner. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The desktop cases against the streaming CLI, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. In a ROCm build an ONNX session asked for on the GPU runs on the CPU, so the rink model that calibration uses loads on an AMD host. | Automatic calibration, of which [the application's half](#stitching-calibration-on-amd) is missing. Streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
@@ -172,19 +172,19 @@ controls with the Pipeline tab, the play tracker's camera at a seek, a detector
 interval, and the terminal progress screen. Each unit's own lifecycle cases
 passed on the RX 9060 XT. At `interval=1` the detector read 8 of 16 pairs, no
 pair it passed by carried a detection, and the tracker held 17 to 21 tracks
-once it had them. A tone command to `hmstitcher0` raised the first
-frame's mean luma by a factor of 1.113 over the same pairs run without one and
+once it had them. A tone command to `hmstitcher0` raised the first frame's
+mean luma by a factor of 1.113 over the same pairs run without one and
 landed where the same exposure at launch does, and the Pipeline tab listed 15
 nodes. A 60-sample recording supplied the camera at a seek into it; at a place
-before it began and at one past its end the run kept its last position and said
-why it passed that recording over, the second time with `Selected range
-contains no recorded frames`. Both AMD runners drew the screen and put the
-terminal back on an interrupt.
-The controls unit lifts a function out of `common/RuntimeConsole.cpp` and
+before it began and at one past its end the camera kept its last position and
+the run said why it passed that recording over, the second time with `Selected
+range contains no recorded frames`. Both AMD runners drew the screen and put
+the terminal back on an interrupt. The controls unit lifts one function out of
+`common/RuntimeConsole.cpp` and another out of
 `pipeline_controller/GstPropertyService.cpp`, which NVIDIA builds compile, so
 11 of 3,654 x86-64 outputs and 9 of 3,922 Jetson outputs differ from the base:
-those two objects, their generated headers, and the deliverables that link
-them. The rest are identical.
+those three objects, their two generated headers, and the deliverables that
+link them. The rest are identical.
 [https://github.com/cjolivier01/HockeyMONStream/pull/600](https://github.com/cjolivier01/HockeyMONStream/pull/600) ·
 [https://github.com/cjolivier01/HockeyMONStream/pull/601](https://github.com/cjolivier01/HockeyMONStream/pull/601) ·
 [https://github.com/cjolivier01/HockeyMONStream/pull/602](https://github.com/cjolivier01/HockeyMONStream/pull/602) ·
@@ -491,7 +491,7 @@ Sharing the NVIDIA application would require a separate decision.
 
 ## Where we are
 
-The counts below describe the original design baseline. The [December status](#status-on-december-7-2026) records subsequent merges.
+The counts below describe the original design baseline. The [December status](#status-on-december-11-2026) records subsequent merges.
 
 Measured on master at `cd0633469` against DeepStream 9.2. Lines are `wc -l`
 over C, C++ and CUDA sources and headers, tests excluded.
@@ -1567,7 +1567,7 @@ Configuration that asks for one on AMD is refused by name.
 ## Milestones
 
 The following entries define the scope and acceptance criteria of each milestone.
-The [December status](#status-on-december-7-2026) records delivered subsets.
+The [December status](#status-on-december-11-2026) records delivered subsets.
 The legacy AMD CLI stays tested through cutover.
 
 1. **Runtime discovery.** The CLI and the desktop select the private VA

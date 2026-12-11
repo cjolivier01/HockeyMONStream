@@ -10,7 +10,7 @@ All 3,596 Program rectangles matched the direct AMD camera on the same tracks. O
 devices. The shipping FP16 mode missed it. Sections 1–10 describe the
 required behaviour. The suite and milestone notes identify which cases
 have run.
-[Milestone status](gpu-backend-parity-design.md#status-on-december-7-2026)
+[Milestone status](gpu-backend-parity-design.md#status-on-december-11-2026)
 
 Each contract is stated from what first-party code relies on today, not from
 the SDK's full behaviour. On NVIDIA the SDK provides it and does not change.
