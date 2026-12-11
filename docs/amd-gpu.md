@@ -13,16 +13,17 @@ saved rink filtering, tracking, camera policy and crop. It checks flushing
 seeks and a fitted, watermarked archive, including HEVC Main 10. The opt-in
 primary detector reproduced NVIDIA's inputs on all 32 pinned frames.
 Native MIGraphX FP16 missed the 99% box gate on both AMD GPUs; the corpus ran
-`config_infer_yolov8_hockey*.yaml`, not the hockey-roles detector the baseline
-has shipped since December 6. With explicit FP32 and TF32 disabled on
-the NVIDIA reference, both AMD GPUs passed.
+`config_infer_yolov8_hockey.yaml` and `config_infer_yolov8_hockey_fp16.yaml`,
+not the hockey-roles detector the baseline has shipped since December 6. With
+explicit FP32 and TF32 disabled on the NVIDIA reference, both AMD GPUs passed.
 Three recorded 4K graph runs on the RX 9060 XT measured a median 21.133 fps.
 Their 3,596 camera rectangles per run matched the direct AMD policy using
 the production fixed-edge setting. The default CLI uses its own Program loop.
 The separate `hstream-cli-streaming` executable publishes a saved game's
-Program, 4K and mobile archives through the shared graph, together or alone.
-Its single HEVC archive has passed managed publication and cancellation on
-the RX 9060 XT.
+Program, 4K and mobile archives through the shared graph, together or alone,
+and answers the desktop's preview channels, property commands and Pipeline
+tab. Its single HEVC archive has passed managed publication and cancellation
+on the RX 9060 XT.
 [Streaming archive command and limitations](#opt-in-streaming-program-archive-cli)
 [Milestone status](gpu-backend-parity-design.md#status-on-december-11-2026) ·
 [Detector results](panorama-detector-qualification.md) ·
@@ -1594,9 +1595,11 @@ process diagnostics.
 clocking, crop, edge rotation and tone. AMD-specific defaults live exclusively
 under `runtime.amd` in the shared baseline. Canonical output settings and native
 property aliases respect layer precedence; a single canonical dimension preserves
-the baseline aspect unless the counterpart was explicitly configured. Tone is
-applied to the Program output after detection. This does not yet reproduce
-pre-inference tone changes from the native high-bit stitching path.
+the baseline aspect unless the counterpart was explicitly configured. The
+default CLI applies tone to the Program output after detection, and does not
+reproduce the pre-inference tone changes of the native high-bit stitching
+path. The streaming CLI sets the tone on `hmstitcher0` instead, so its
+detector sees the toned panorama.
 
 The command supports saved Program playback with detection, tracking, scoreboard
 and source audio. `AmdProgramAdmission` rejects enabled analytics, diagnostic
@@ -1887,9 +1890,9 @@ not acknowledged as a paused playback graph. Preview-channel routing uses the
 generation protocol described below; in the default CLI additional runtime
 mutations remain pending, among them the live referee and goalie filters and
 camera-control resets. The streaming CLI takes the property commands, the
-players' drawing and the Pipeline tab's requests described below, and those
-two reach it through `dsplaytracker0 runtime-tuning-config-file` rather than a
-control of their own, where no case has qualified them. AMD startup
+players' drawing and the Pipeline tab's requests described below. The filters
+and the reset reach it through `dsplaytracker0 runtime-tuning-config-file`
+rather than a control of their own, and no case has qualified them there. AMD startup
 already reads both role filters; the shared runtime catalog and serialization
 tests do not establish live AMD mutation support.
 
@@ -2212,8 +2215,9 @@ in the CLI, not installed as a separately discoverable gst-launch module.
 `GST_DEBUG_DUMP_DOT_DIR` captures both actual graphs with element names and caps.
 The desktop Pipeline tab is not yet connected to these graphs. The opt-in
 streaming CLI answers its requests over the shared graph through
-`program/PipelineInspector`, which a desktop reaches only by being pointed at
-that runner with `--backend-runner`.
+`program/PipelineInspector`, and no desktop starts that runner for playback:
+`--backend-runner` can name it, but it refuses the application YAML the
+desktop always passes.
 
 Internal `application/x-hstream-amd-frame` envelopes carry typed `GstMeta` with
 retained input samples, an owned immutable GPU panorama and compact observations.
@@ -2236,8 +2240,8 @@ outputs sequentially. Source pairing, audio, runtime commands and publication
 remain application-owned. The new boundaries permit further scheduling work;
 this change does not yet enable multiple frames in flight or promise a speedup.
 Seeks pass the default runner's two graphs through READY, clearing queued
-envelopes and resetting
-tracker/camera histories while retaining compiled inference and stitching state.
+envelopes and resetting tracker/camera histories while retaining compiled
+inference and stitching state.
 Failures retire the graph; cancellation tears it down before borrowed work can
 outlive its owners. Driver calls retain their existing interruption limitations.
 

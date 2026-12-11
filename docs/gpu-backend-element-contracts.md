@@ -7,7 +7,8 @@ BGR10A2 converted to HEVC Main 10. The recorded Program reference ran the
 real detector through 4K HEVC/AAC publication and telemetry on the 8 GiB GPU.
 All 3,596 Program rectangles matched the direct AMD camera on the same tracks. On the isolated
 32-frame detector corpus, strict FP32 met the numerical gate on both AMD
-devices and FP16 missed it. Both ran `config_infer_yolov8_hockey*.yaml`,
+devices and FP16 missed it. Those two runs used
+`config_infer_yolov8_hockey.yaml` and `config_infer_yolov8_hockey_fp16.yaml`,
 not the hockey-roles detector the baseline has shipped since December 6.
 Sections 1–10 describe the required behaviour. The suite and milestone notes
 identify which cases have run.
@@ -390,7 +391,10 @@ Sharing and retention:
   its leaky queue and one in the element behind it. The graph builder sizes a
   tapped pool for its consumer plus two per tap, and where the profile fixes a
   pool at one buffer, the tap's first element copies into the preview's own
-  surface.
+  surface. The streaming runner's preview taps do not do this: each sits
+  behind a plain queue of one on a pool the structural file fixes at one
+  buffer, and none copies into a surface of its own, so a preview that stops
+  converting holds the run up. `docs/amd-gpu.md` describes what they do.
 
 Acquisition:
 
@@ -707,8 +711,11 @@ backpressured publisher and reaches the predicate of an active stereo read.
 The graph owner still has to join that thread, flush and replace the source
 chain, and reset downstream state before acknowledging the seek.
 
-Source taps for the Source preview channels sit on the VA side, before the
-converter, as NVIDIA's sit on decoder surfaces. They never pin a HIP pool.
+Source taps for the Source preview channels were to sit on the VA side,
+before the converter, as NVIDIA's sit on decoder surfaces, pinning no HIP
+pool. The streaming runner's tee sits after the converter and the mux
+instead, so each branch holds a batch buffer whose memories are the
+converter's.
 
 Cases beyond the ordering ones: a nonzero and a backward seek with the
 scoreboard camera enabled; rotated and flipped chapters across a chapter
