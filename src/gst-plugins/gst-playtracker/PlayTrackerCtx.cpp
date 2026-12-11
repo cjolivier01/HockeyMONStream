@@ -502,6 +502,7 @@ absl::Status DsPlayTrackerValidateConfigFile(const std::string& config_file) {
     for (const char* key : {
              "min-considered-group-velocity",
              "group-ratio-threshold",
+             "breakaway-edge-bias",
              "group-velocity-speed-ratio",
              "scale-speed-constraints",
              "overshoot-scale-speed-ratio",
