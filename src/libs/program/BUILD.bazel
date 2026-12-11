@@ -93,6 +93,7 @@ cc_test(
     srcs = ["RecordedSeekCameraTest.cpp"],
     # One case needs a recording the telemetry exporter wrote, which the replay session's own test
     # produces with `--make-db-fixture`.
+    args = ["$(location //src/libs/playtracker_replay:playtracker_replay_test)"],
     data = ["//src/libs/playtracker_replay:playtracker_replay_test"],
     linkopts = ["-lsqlite3"],
     deps = select({

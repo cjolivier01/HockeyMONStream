@@ -13,6 +13,11 @@
 
 namespace {
 namespace fs = std::filesystem;
+// The replay fixture binary, as the test's own arguments name it.
+std::string& FixtureTool() {
+  static std::string tool;
+  return tool;
+}
 void Check(bool ok, const std::string& message) {
   if (!ok)
     throw std::runtime_error(message);
@@ -75,8 +80,9 @@ std::string Stored(
 // Returns the file it wrote. Running the real writer is the point: a hand-built database would not hold a
 // state the play tracker takes.
 fs::path MakeRecording(const fs::path& directory) {
-  const std::string tool = "src/libs/playtracker_replay/playtracker_replay_test";
-  Check(fs::exists(tool), "the replay fixture binary is not beside this test: " + tool);
+  Check(!FixtureTool().empty(), "this test was given no replay fixture binary");
+  const std::string tool = FixtureTool();
+  Check(fs::exists(tool), "the replay fixture binary is not where this test was told: " + tool);
   const std::string command = "./" + tool + " --make-db-fixture " + directory.string();
   FILE* reading = popen(command.c_str(), "r");
   Check(reading, "cannot run the replay fixture");
@@ -86,6 +92,11 @@ fs::path MakeRecording(const fs::path& directory) {
   Check(pclose(reading) == 0, "the replay fixture failed: " + said);
   while (!said.empty() && (said.back() == '\n' || said.back() == '\r'))
     said.pop_back();
+  // The fixture prints the file it wrote on its last line; anything a library printed before it is
+  // not the path.
+  const auto last = said.find_last_of('\n');
+  if (last != std::string::npos)
+    said = said.substr(last + 1);
   Check(!said.empty() && fs::exists(said), "the replay fixture wrote no recording: " + said);
   return said;
 }
@@ -122,8 +133,10 @@ void Adopt(const fs::path& file, const std::string& game_id, const std::string& 
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
   try {
+    Check(argc == 2, "Expected the replay fixture binary's path");
+    FixtureTool() = argv[1];
     const fs::path game = fs::temp_directory_path() / ("recorded-seek-camera-" + std::to_string(getpid()));
     fs::remove_all(game);
     fs::create_directories(game);
@@ -136,8 +149,11 @@ int main() {
     run.camera_start_ns[1] = 16683333;
     const uint64_t position = 61'000'000'000;
     int applied = 0;
-    const auto apply = [&](const std::string&) {
+    const auto apply = [&](const std::string& checkpoint) {
       ++applied;
+      // The play tracker refuses an empty state, so a seed that reaches it must carry one: this is
+      // what makes the accepting case below a test of the replay and not of the search alone.
+      Check(!checkpoint.empty(), "the state handed over was empty");
       return true;
     };
     const auto seek = [&](uint64_t at = 61'000'000'000) {
@@ -231,8 +247,10 @@ int main() {
     const fs::path real = game / "a-game_telemetry-7.db";
     fs::copy_file(written, real);
     fs::remove_all(made);
-    // The recording's frames begin at its own origin; `launch.start-time-ns` is where the game's clock
-    // was then, so a seek one second later selects a sample a second into it.
+    // `launch.start-time-ns` is the start the run asked for. The recording's first frame lies up to
+    // one frame after it, which is what `launch.first-sample-time-ns` records and what the seed's
+    // replay offsets from; the fixture's two are the same, so a seek one second past the start
+    // selects a sample a second into the recording.
     Adopt(
         real,
         "a-game",
