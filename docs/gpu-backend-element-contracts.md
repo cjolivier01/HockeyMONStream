@@ -7,10 +7,10 @@ BGR10A2 converted to HEVC Main 10. The recorded Program reference ran the
 real detector through 4K HEVC/AAC publication and telemetry on the 8 GiB GPU.
 All 3,596 Program rectangles matched the direct AMD camera on the same tracks. On the isolated
 32-frame detector corpus, strict FP32 met the numerical gate on both AMD
-devices and FP16 missed it. Both ran `config_infer_yolov8_hockey*.yaml`, not
-the hockey-roles detector the baseline has shipped since December 6. Sections 1–10 describe the
-required behaviour. The suite and milestone notes identify which cases
-have run.
+devices and FP16 missed it. Both ran `config_infer_yolov8_hockey*.yaml`,
+not the hockey-roles detector the baseline has shipped since December 6.
+Sections 1–10 describe the required behaviour. The suite and milestone notes
+identify which cases have run.
 [Milestone status](gpu-backend-parity-design.md#status-on-december-11-2026)
 
 Each contract is stated from what first-party code relies on today, not from

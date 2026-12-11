@@ -13,8 +13,8 @@ saved rink filtering, tracking, camera policy and crop. It checks flushing
 seeks and a fitted, watermarked archive, including HEVC Main 10. The opt-in
 primary detector reproduced NVIDIA's inputs on all 32 pinned frames.
 Native MIGraphX FP16 missed the 99% box gate on both AMD GPUs; the corpus ran
-`config_infer_yolov8_hockey_fp16.yaml`, not the hockey-roles detector the
-baseline has shipped since December 6. With explicit FP32 and TF32 disabled on
+`config_infer_yolov8_hockey*.yaml`, not the hockey-roles detector the baseline
+has shipped since December 6. With explicit FP32 and TF32 disabled on
 the NVIDIA reference, both AMD GPUs passed.
 Three recorded 4K graph runs on the RX 9060 XT measured a median 21.133 fps.
 Their 3,596 camera rectangles per run matched the direct AMD policy using
@@ -1065,8 +1065,8 @@ that a loaded module and the host enforce the same admission rules.
 
 Both columns describe the default ROCm CLI. Where the opt-in
 `hstream-cli-streaming` has a row's remaining item whole, the row says so.
-It has part of some of the others -- the stitched archive sink, the stitcher's
-three tone properties -- and the feature table in
+It has part of some of the others — the stitched archive sink, the stitcher's
+three tone properties — and the feature table in
 [the parity design](gpu-backend-parity-design.md#feature-ownership) is what
 separates the two runners item by item.
 
@@ -1672,8 +1672,9 @@ shared baseline now explicitly supplies `rink.scoreboard.position: upper-left`.
 Disabled/all-zero polygons allocate nothing. Enabled overlays require a saved
 polygon and its `rink.stitched_output_generation`; preparation compares that
 identity with the processor's loaded generation before producing frames. Missing
-or stale geometry fails startup. Interactive selection and live placement/reselect
-commands still need desktop integration. Current AMD sampling requires bilinear
+or stale geometry fails startup. Interactive selection and the reselect
+command stay refused on both runners; the streaming CLI takes live placement
+through `playcropper0 scoreboard-position`. Current AMD sampling requires bilinear
 filtering and zero sharpening; other requests fail explicitly.
 
 `scoreboard/ScoreboardPlan` preserves the native least-relative-change aspect
@@ -1699,7 +1700,8 @@ polygons, sizing and all placement modes. Scale regressions cover shrinking and
 enlarging the destination rectangle on the shared CUDA/HIP renderer and native
 NVIDIA warp. Qt and browser Scale controls edit the existing baseline-backed
 `rink.scoreboard.scoreboard_scale` for the next playback; both disable editing
-during playback. Interactive AMD selection and live controls remain pending.
+during playback. Interactive AMD selection remains pending; of the live
+controls the streaming CLI takes `playcropper0 scoreboard-position`.
 
 The real AMD CLI export with scoreboard enabled completed 120 frames and 2,719
 track observations. Its atomic MP4 is 3840×2160 HEVC Main10, 2.002 seconds; a
@@ -1883,9 +1885,11 @@ Controls become active after preparation and before the first processed pair.
 Queued quit and end-of-recording seeks consume no frames. Model preparation is
 not acknowledged as a paused playback graph. Preview-channel routing uses the
 generation protocol described below; in the default CLI additional runtime
-mutations remain pending, and the streaming CLI takes the property commands,
-the players' drawing and the Pipeline tab's requests described below. Neither
-has live referee/goalie filters or camera-control resets. AMD startup
+mutations remain pending, among them the live referee and goalie filters and
+camera-control resets. The streaming CLI takes the property commands, the
+players' drawing and the Pipeline tab's requests described below, and those
+two reach it through `dsplaytracker0 runtime-tuning-config-file` rather than a
+control of their own, where no case has qualified them. AMD startup
 already reads both role filters; the shared runtime catalog and serialization
 tests do not establish live AMD mutation support.
 
@@ -2208,7 +2212,8 @@ in the CLI, not installed as a separately discoverable gst-launch module.
 `GST_DEBUG_DUMP_DOT_DIR` captures both actual graphs with element names and caps.
 The desktop Pipeline tab is not yet connected to these graphs. The opt-in
 streaming CLI answers its requests over the shared graph through
-`program/PipelineInspector`, and no desktop launches that runner.
+`program/PipelineInspector`, which a desktop reaches only by being pointed at
+that runner with `--backend-runner`.
 
 Internal `application/x-hstream-amd-frame` envelopes carry typed `GstMeta` with
 retained input samples, an owned immutable GPU panorama and compact observations.
@@ -2230,7 +2235,8 @@ The integration still admits one complete stereo pair at a time and renders
 outputs sequentially. Source pairing, audio, runtime commands and publication
 remain application-owned. The new boundaries permit further scheduling work;
 this change does not yet enable multiple frames in flight or promise a speedup.
-Seeks pass both graphs through READY, clearing queued envelopes and resetting
+Seeks pass the default runner's two graphs through READY, clearing queued
+envelopes and resetting
 tracker/camera histories while retaining compiled inference and stitching state.
 Failures retire the graph; cancellation tears it down before borrowed work can
 outlive its owners. Driver calls retain their existing interruption limitations.
@@ -2329,10 +2335,10 @@ opt-in streaming CLI draws the Play layer on its Program and Stitched
 previews, and takes `dsplaytracker0 runtime-tuning-config-file` with the rest
 of the allowlist. The follower scale setter, parser, accumulation and checkpoint
 support are shared too; the live-command gap applies to this control on the
-default CLI, and the Camera Experiments preview gap on both, since the ROCm
-desktop build has no such dialog. Both are in the table under "Application
-work still required" above: the Play diagnostics in its crop and preview row,
-and the live controls in its desktop row.
+default CLI, which the table under "Application work still required" above
+has in its desktop row. The Camera Experiments gap is not a runner's: that
+dialog's targets are `nvidia-only`, so the ROCm desktop build has no such
+dialog whichever CLI it launches.
 
 Signed end-relative calibration references are accepted when validating saved Program calibration identities. Fresh automatic calibration, including circular frame extraction, retains the existing AMD calibration limitation; this does not add a new AMD calibration graph.
 The shared CPU extraction, signed-reference planning, Defaults and experiment-store regressions pass on `ripper`.
@@ -2765,7 +2771,7 @@ counts as current on every frame, passed by or not, so
 ends the carry is the box collapsing, which happens the sooner the faster the
 track was shrinking when it was last measured. The prediction and that drop
 are in the shared `tracking/NativeTracker`, so the default CLI has them too,
-where the only track predicted is one the detector missed.
+where the only track carried on prediction alone is one the detector missed.
 
 That key bounds a different thing, and it is why the interval is bounded by
 it. A track the detector does not find keeps the last frame it was current
