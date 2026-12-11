@@ -2829,8 +2829,29 @@ recorded track tells each bridge that takes it where the track stands at the
 new first pair, which is that pair's time plus the audio camera's
 synchronisation offset (`SetAudioOrigin`). A new place with no pair has
 neither to tell. The play tracker keeps its camera through the flush, as
-it does on NVIDIA; it is not seeded from a recording, which the NVIDIA
-application does when it finds a compatible one.
+it does on NVIDIA. It is then given the camera a recording of the game holds
+for the new first pair's time, where a recording fits.
+`program/RecordedSeekCamera` looks through the telemetry databases in the
+game's directory, newest version first. In each it takes the latest completed
+run that carries the game's name. The run fits when its stored configuration
+has this run's stitched output, camera files and camera starts, says where on
+the game's clock it began, and began no later than the place. The play
+tracker's state there is replayed from the recording's checkpoints, without
+decoding video, and sent to the play tracker as the seed event the NVIDIA
+application sends. `HSTREAM_SEEK_TRACKER source=recording database=FILE
+origin=recorded elapsed_ms=N` names the recording that was taken.
+`HSTREAM_SEEK_TRACKER skipped=FILE reason=...` names one that was passed
+over. `HSTREAM_SEEK_TRACKER source=last-position` says none was taken, and
+the camera stays where the run left it. A recording that does not say where
+it began is passed over, and so is a game directory that cannot be read, with
+its own reason. The four comparisons are the first of two gates: the play
+tracker applies its own, rejecting a state whose box count, arena, box names
+or motion units differ from the ones it is running with, and the reason for
+that one goes to the run's diagnostics rather than into the record. The NVIDIA application also takes an older desktop
+recording's archived start when the recording's two copies of it agree, and
+this runner does not. A seek whose new place has no pair seeds nothing and
+prints none of these three records: there is no frame for a camera to be in
+front of.
 
 The answer gives the place of the first pair found, which lies up to one
 frame after the place asked for. A new place with no pair is the recording's

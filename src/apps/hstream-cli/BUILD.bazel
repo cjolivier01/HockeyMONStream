@@ -279,8 +279,8 @@ cc_binary(
     tags = ["manual", "amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = HSTREAM_AMD_CLI_DEPS + [
-        "//src/libs/program:run_configuration", "//src/libs/program:streaming_program",
-        "//src/libs/program:telemetry_config",
+        "//src/libs/program:recorded_seek_camera", "//src/libs/program:run_configuration",
+        "//src/libs/program:streaming_program", "//src/libs/program:telemetry_config",
     ],
 )
 

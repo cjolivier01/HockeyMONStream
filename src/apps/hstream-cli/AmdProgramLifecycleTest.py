@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import queue
 import select
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -1356,6 +1357,80 @@ def runtime_controls_case(cli, game, start, directory, case):
                           nodes=found["nodes"], boxes=boxes["boxes"], drawn=boxes["drawn"])), flush=True)
 
 
+def seek_camera_case(cli, game, start, directory, case):
+    """At a seek the camera comes from a recording of the game that fits, and the run says which.
+
+    A first run records one second of telemetry under the game's own name. Its database is put into the game's
+    directory under a recording's name, with a version above any the game has, for the length of this case. A
+    second run, which writes nothing, starts one second earlier and is sent three seeks: into the recording,
+    before its beginning, and past its end. The case reads what the run says of each. It does not read the
+    camera after a seek: a run that seeks records nothing.
+    """
+    detector = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"
+    game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+    recordings = directory / (case + "-recordings")
+    settings = "pipeline.ds-playtracker.private-properties."
+    code, log, _ = run_until(
+        [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start, "-t=1",
+         detector, "--options=" + settings + "telemetry-db-dir=" + str(recordings),
+         "--options=" + settings + "telemetry-game-id=" + game],
+        lambda line: False)
+    recorded = recordings / (game + "_telemetry-1.db")
+    assert code == 0 and recorded.is_file(), (case, code, "".join(log)[-2000:])
+    (_, complete, outcome, samples), _, _, _, _ = telemetry_run(recorded)
+    assert (complete, outcome) == (1, "end-of-stream") and samples > 30, (case, complete, outcome, samples)
+    # The name is a recording's, one version past the game's newest, so the seed tries it first. It is not
+    # given an arbitrarily high version: `publication::next_generation` numbers every later artifact of
+    # this game from the highest it finds here, so one left behind by a case that was killed would
+    # renumber the game's archives for ever. One version costs one version. A leftover from a killed run
+    # is not replaced: the next invocation counts it and takes the version above it, and because it is a
+    # complete one-second recording of this game it would be the first candidate a later seek tries.
+    newest = 0
+    for existing in (game_root / game).glob(game + "_telemetry-*.db"):
+        version = existing.stem.rsplit("-", 1)[-1]
+        if version.isdigit():
+            newest = max(newest, int(version))
+    published = game_root / game / (game + "_telemetry-%d.db" % (newest + 1))
+    earlier = Decimal(start) - 1
+    assert earlier >= 0, "The case needs a start of at least one second"
+    took = "HSTREAM_SEEK_TRACKER source=recording database=%s origin=recorded elapsed_ms=" % published
+    passed = "HSTREAM_SEEK_TRACKER skipped=%s reason=" % published
+    kept = "HSTREAM_SEEK_TRACKER source=last-position"
+    steps = [
+        ("HSTREAM_AMD_FRAME sequence=3 ", "@seek 1500000000 1"),
+        # A place half a second into the recording: the recording's camera is taken.
+        (took, None),
+        ("HSTREAM_SEEK status=ok generation=1 position_ns=", "@seek 0 2"),
+        # The run's own start is a second before the recording's beginning: no recording has that place.
+        (passed + "it began after the position", None),
+        (kept, None),
+        ("HSTREAM_SEEK status=ok generation=2 position_ns=", "@seek 8000000000 3"),
+        # A place six seconds past the recording's end, which is one second long from the first run's start: the recording has no sample there.
+        (passed, None),
+        (kept, None),
+        ("HSTREAM_SEEK status=ok generation=3 position_ns=", "@quit"),
+    ]
+    try:
+        shutil.copyfile(recorded, published)
+        code, log, taken = dialogue(
+            [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+             "--start-time=" + str(earlier), "-t=20", detector], clean_environment(), steps)
+    finally:
+        published.unlink(missing_ok=True)
+    assert taken == len(steps), (case, "the run stopped answering at step", taken, "".join(log)[-3000:])
+    assert code == 0, (case, code)
+    assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+    said = [line.rstrip("\n") for line in log if line.startswith("HSTREAM_SEEK_TRACKER ")]
+    # Each seek is answered once: three records that say where the camera came from, the first of them the
+    # recording. No other recording of the game was taken.
+    sources = [line for line in said if " source=" in line]
+    assert len(sources) == 3 and sources[0].startswith(took) and sources[1:] == [kept, kept], (case, said)
+    reasons = [line[len(passed):] for line in said if line.startswith(passed)]
+    assert len(reasons) == 2 and reasons[0] == "it began after the position" and reasons[1], (case, said)
+    print(json.dumps(dict(case=case, exit=code, samples=samples, steps=taken, past=reasons[1],
+                          others=len([line for line in said if " skipped=" in line]) - 2)), flush=True)
+
+
 def rink_map_panel(width, height, length, across):
     """Where the compact rink map is drawn at the upper right of a picture, as `RinkMiniMap` places it.
 
@@ -2361,7 +2436,7 @@ if __name__ == "__main__":
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
                          "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort",
                          "stitched", "stitched_only", "stitched_abort", "rink_map", "rink_framing",
-                         "player_drawing", "runtime_controls"]
+                         "player_drawing", "runtime_controls", "seek_camera"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
@@ -2380,6 +2455,8 @@ if __name__ == "__main__":
                 player_drawing_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "runtime_controls":
                 runtime_controls_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case == "seek_camera":
+                seek_camera_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "seek_discard":
                 seek_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("preview_"):

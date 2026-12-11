@@ -10,9 +10,11 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <chrono>
 #include <condition_variable>
 #include <csignal>
 #include <cstring>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <mutex>
@@ -29,6 +31,7 @@
 #include "TelemetryConfiguration.h"
 #include "hstream/src/libs/program/ProgramRunConfiguration.h"
 #include "hstream/src/libs/program/ProgramTelemetryConfig.h"
+#include "hstream/src/libs/program/RecordedSeekCamera.h"
 #include "hstream/src/libs/program/StreamingProgram.h"
 #include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 #endif
@@ -705,6 +708,39 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                                           return YAML::Dump(stored) + "\n";
                                         }};
   }
+#ifdef HSTREAM_STREAMING_PROGRAM
+  // A seek takes the camera from the newest of the game's published
+  // recordings that fits this run, as the NVIDIA application does, and says
+  // which it took and why it passed over the others.
+  hm::program::SeekingRun seeking;
+  seeking.game = launch.game;
+  seeking.game_id = args.game;
+  seeking.output_generation =
+      launch.configuration.values["rink"]["stitched_output_generation"].as<std::string>(std::string());
+  seeking.videos = YAML::Clone(launch.configuration.values["game"]["videos"]);
+  for (size_t camera = 0; camera < 2; ++camera) {
+    const auto& info = source->video_info(camera);
+    seeking.camera_start_ns[camera] =
+        Take(hm::program::CameraStartNs(launch.frame_offsets[camera], info.fps_n, info.fps_d));
+  }
+  const auto seed_camera = [&seeking](uint64_t position, const std::function<bool(const std::string&)>& apply) {
+    const auto began = std::chrono::steady_clock::now();
+    std::vector<hm::program::PassedRecording> passed;
+    const auto found = hm::program::SeedFromRecording(seeking, position, apply, &passed);
+    for (const auto& recording : passed)
+      g_print("HSTREAM_SEEK_TRACKER skipped=%s reason=%s\n", recording.database.c_str(), recording.reason.c_str());
+    if (!found) {
+      g_print("HSTREAM_SEEK_TRACKER source=last-position\n");
+      return;
+    }
+    const auto elapsed =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+    g_print(
+        "HSTREAM_SEEK_TRACKER source=recording database=%s origin=recorded elapsed_ms=%lld\n",
+        found->database.c_str(),
+        static_cast<long long>(elapsed));
+  };
+#endif
   const char* clip_reason = "interrupted";
   auto report_clip = absl::MakeCleanup([&] {
     if (args.clip_end)
@@ -788,7 +824,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
              return hm::pipeline::is_allowlisted_runtime_property(element, property) &&
                  property != "stitched-output-epoch" && property != "scoreboard-perspective-polygon" &&
                  property != "scoreboard-reselect";
-           }}));
+           },
+           seed_camera}));
   // A stop before the first pair ends the run as cancelled. A run that a seek
   // put at the recording's end completes with no pair, as the default runner's does.
   if (!completed.frames && std::string_view(completed.reason) == "interrupted")

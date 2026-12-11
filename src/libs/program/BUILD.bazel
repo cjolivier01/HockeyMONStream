@@ -1,3 +1,4 @@
+load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("//bazel:gpu_library.bzl", "gpu_library")
 load("//bazel:backend.bzl", "AMD_ONLY")
 
@@ -75,6 +76,34 @@ cc_test(
     name = "pipeline_inspector_test",
     srcs = ["PipelineInspectorTest.cpp"],
     deps = [":pipeline_inspector", "@gstreamer", "@json_glib"],
+)
+
+cc_library(
+    name = "recorded_seek_camera",
+    srcs = ["RecordedSeekCamera.cpp"],
+    hdrs = ["RecordedSeekCamera.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["//src/libs/playtracker_replay", "//src/libs/recording", "@yaml-cpp"],
+)
+
+RECORDED_SEEK_CAMERA_TEST_DEPS = [":recorded_seek_camera", "//src/libs/recording", "@yaml-cpp"]
+
+cc_test(
+    name = "recorded_seek_camera_test",
+    srcs = ["RecordedSeekCameraTest.cpp"],
+    # One case needs a recording the telemetry exporter wrote, which the replay session's own test
+    # produces with `--make-db-fixture`.
+    args = ["$(location //src/libs/playtracker_replay:playtracker_replay_test)"],
+    data = ["//src/libs/playtracker_replay:playtracker_replay_test"],
+    linkopts = ["-lsqlite3"],
+    deps = select({
+        "//:use_hip": RECORDED_SEEK_CAMERA_TEST_DEPS,
+        "//conditions:default": cuda_dependencies(
+            "recorded_seek_camera_test",
+            RECORDED_SEEK_CAMERA_TEST_DEPS,
+            testonly = True,
+        ),
+    }),
 )
 
 cc_library(

@@ -1039,6 +1039,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       });
   // What a seek resets. A lambda of C++17 cannot capture a structured binding.
   GstElement* const seek_tracker = tracker;
+  GstElement* const seek_camera = camera;
   GstElement* const seek_cropper = scoreboard_camera ? crop : nullptr;
   // Returns whether the run was moved: a refusal is answered, moves nothing,
   // and leaves the command parser its turn.
@@ -1147,6 +1148,19 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         if (!status.ok())
           return status;
       }
+    // The play tracker kept its camera through the flush. A recording of the
+    // game that fits gives it the camera recorded for the new first pair's
+    // time, as the NVIDIA application seeds it: the event reaches the play
+    // tracker before any pair of the new place does.
+    if (r.seed_camera && *next)
+      r.seed_camera((*next)->time, [&](const std::string& checkpoint) {
+        return bool(gst_element_send_event(
+            seek_camera,
+            gst_event_new_custom(
+                GST_EVENT_CUSTOM_DOWNSTREAM,
+                gst_structure_new(
+                    "hstream-playtracker-seed", "checkpoint", G_TYPE_STRING, checkpoint.c_str(), nullptr))));
+      });
     // The previews' timelines start again, and so does the wait for the
     // selected one's picture.
     next_preview_time = 0;
