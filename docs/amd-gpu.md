@@ -2843,9 +2843,12 @@ origin=recorded elapsed_ms=N` names the recording that was taken.
 `HSTREAM_SEEK_TRACKER skipped=FILE reason=...` names one that was passed
 over. `HSTREAM_SEEK_TRACKER source=last-position` says none was taken, and
 the camera stays where the run left it. A recording that does not say where
-it began is passed over. The NVIDIA application also takes an older desktop
+it began is passed over, and so is a game directory that cannot be read, with
+its own reason. The NVIDIA application also takes an older desktop
 recording's archived start when the recording's two copies of it agree, and
-this runner does not.
+this runner does not. A seek whose new place has no pair seeds nothing and
+prints none of these three records: there is no frame for a camera to be in
+front of.
 
 The answer gives the place of the first pair found, which lies up to one
 frame after the place asked for. A new place with no pair is the recording's

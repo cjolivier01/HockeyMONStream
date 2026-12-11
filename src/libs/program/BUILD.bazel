@@ -91,6 +91,9 @@ RECORDED_SEEK_CAMERA_TEST_DEPS = [":recorded_seek_camera", "//src/libs/recording
 cc_test(
     name = "recorded_seek_camera_test",
     srcs = ["RecordedSeekCameraTest.cpp"],
+    # One case needs a recording the telemetry exporter wrote, which the replay session's own test
+    # produces with `--make-db-fixture`.
+    data = ["//src/libs/playtracker_replay:playtracker_replay_test"],
     linkopts = ["-lsqlite3"],
     deps = select({
         "//:use_hip": RECORDED_SEEK_CAMERA_TEST_DEPS,

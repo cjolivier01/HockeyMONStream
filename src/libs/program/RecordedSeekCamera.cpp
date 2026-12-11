@@ -65,8 +65,13 @@ std::optional<RecordedCamera> SeedFromRecording(
     std::vector<PassedRecording>* passed) {
   std::vector<std::pair<uint64_t, std::filesystem::path>> recordings;
   std::error_code error;
-  for (std::filesystem::directory_iterator entry(run.game, error), end; !error && entry != end;
-       entry.increment(error)) {
+  std::filesystem::directory_iterator entry(run.game, error), end;
+  // A game whose directory cannot be read has no recordings, and says so: the
+  // run is otherwise left to report only that it kept its last position, with
+  // nothing to say why it found nothing.
+  if (error && passed)
+    passed->push_back({run.game, "its directory cannot be read: " + error.message()});
+  for (; !error && entry != end; entry.increment(error)) {
     if (!entry->is_regular_file(error))
       continue;
     try {

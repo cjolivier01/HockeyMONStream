@@ -2,6 +2,7 @@
 #include <sqlite3.h>
 #include <unistd.h>
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -69,6 +70,55 @@ std::string Stored(
   return "resolved:\n  rink: {stitched_output_generation: '" + generation + "'}\n  game: {videos: " + videos +
       "}\n  pipeline: {hmstitcher: {left-frame-offset-ns: 0, right-frame-offset-ns: " + right_start +
       "}}\nlaunch: " + launch + "\n";
+}
+// A recording the telemetry exporter wrote, through the fixture the replay session's own test exposes.
+// Returns the file it wrote. Running the real writer is the point: a hand-built database would not hold a
+// state the play tracker takes.
+fs::path MakeRecording(const fs::path& directory) {
+  const std::string tool = "src/libs/playtracker_replay/playtracker_replay_test";
+  Check(fs::exists(tool), "the replay fixture binary is not beside this test: " + tool);
+  const std::string command = "./" + tool + " --make-db-fixture " + directory.string();
+  FILE* reading = popen(command.c_str(), "r");
+  Check(reading, "cannot run the replay fixture");
+  std::string said;
+  for (char buffer[512]; std::fgets(buffer, sizeof(buffer), reading);)
+    said += buffer;
+  Check(pclose(reading) == 0, "the replay fixture failed: " + said);
+  while (!said.empty() && (said.back() == '\n' || said.back() == '\r'))
+    said.pop_back();
+  Check(!said.empty() && fs::exists(said), "the replay fixture wrote no recording: " + said);
+  return said;
+}
+
+// Make a written recording this game's: its run takes the game's name, and the stored configuration the
+// seed reads is the one given here. The exporter writes no such event of its own.
+void Adopt(const fs::path& file, const std::string& game_id, const std::string& configuration) {
+  sqlite3* db = nullptr;
+  Check(sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK, "open the recording");
+  const auto run = [&](const std::string& sql) {
+    char* error = nullptr;
+    const bool ok = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &error) == SQLITE_OK;
+    const std::string said = error ? error : "";
+    sqlite3_free(error);
+    Check(ok, said + " in " + sql.substr(0, 60));
+  };
+  run("UPDATE runs SET game_id='" + game_id + "'");
+  run("DELETE FROM config_events WHERE kind='run-configuration'");
+  sqlite3_stmt* insert = nullptr;
+  Check(
+      sqlite3_prepare_v2(
+          db,
+          "INSERT INTO config_events (run_id, event_id, sample_boundary, kind, key, value, artifact_name,"
+          " artifact_contents) SELECT run_id, (SELECT max(event_id) + 1 FROM config_events), 0,"
+          " 'run-configuration', '', '', '', ? FROM runs LIMIT 1",
+          -1,
+          &insert,
+          nullptr) == SQLITE_OK,
+      "prepare the adopted configuration");
+  sqlite3_bind_text(insert, 1, configuration.c_str(), -1, SQLITE_TRANSIENT);
+  Check(sqlite3_step(insert) == SQLITE_DONE, "store the adopted configuration");
+  sqlite3_finalize(insert);
+  sqlite3_close(db);
 }
 } // namespace
 
@@ -169,7 +219,55 @@ int main() {
     }
     // No fabricated recording held a state to hand over.
     Check(applied == 0, "a state was handed over from a fabricated recording");
-    (void)position;
+
+    // A real recording, written by the telemetry exporter through the replay test's own fixture, so that
+    // the state handed over is one a play tracker could take. Its run is renamed to this game and given a
+    // stored configuration that fits: everything else about it is what the exporter writes.
+    for (const auto& entry : fs::directory_iterator(game))
+      fs::remove_all(entry.path());
+    const fs::path made = game / "made";
+    fs::create_directories(made);
+    const fs::path written = MakeRecording(made);
+    const fs::path real = game / "a-game_telemetry-7.db";
+    fs::copy_file(written, real);
+    fs::remove_all(made);
+    // The recording's frames begin at its own origin; `launch.start-time-ns` is where the game's clock
+    // was then, so a seek one second later selects a sample a second into it.
+    Adopt(
+        real,
+        "a-game",
+        Stored(
+            "output-1",
+            "{left: [a.mp4], right: [b.mp4]}",
+            "16683333",
+            "{start-time-ns: " + std::to_string(position - 1'000'000'000) + "}"));
+    {
+      applied = 0;
+      std::vector<hm::program::PassedRecording> passed;
+      const auto found = hm::program::SeedFromRecording(run, position, apply, &passed);
+      Check(
+          found && found->database == real && applied == 1 && passed.empty(),
+          "a recording that fits did not give its camera: applied " + std::to_string(applied) + ", passed " +
+              std::to_string(passed.size()));
+    }
+    {
+      // The play tracker refusing the state passes the recording over, with its own reason, and the
+      // search goes on to the older ones. An older recording of another stitched output is next.
+      Record(game / "a-game_telemetry-2.db", "a-game", true, Stored("output-2"));
+      int refusals = 0;
+      const auto refuse = [&](const std::string&) {
+        ++refusals;
+        return false;
+      };
+      std::vector<hm::program::PassedRecording> passed;
+      const auto found = hm::program::SeedFromRecording(run, position, refuse, &passed);
+      Check(!found && refusals == 1, "a refused state still gave a camera");
+      Check(
+          passed.size() == 2 && passed[0].database == real &&
+              passed[0].reason.find("did not take its state") != std::string::npos &&
+              passed[1].reason.find("another stitched output") != std::string::npos,
+          "a refused recording was not passed over, or the search stopped at it");
+    }
     fs::remove_all(game);
     return 0;
   } catch (const std::exception& error) {

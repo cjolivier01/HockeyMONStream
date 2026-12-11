@@ -58,7 +58,7 @@ REPLAY_TEST_DEPS = [
 
 cc_test(
     name = "playtracker_replay_test",
-    visibility = ["//src/apps/hstream-ui:__pkg__"],
+    visibility = ["//src/apps/hstream-ui:__pkg__", "//src/libs/program:__pkg__"],
     srcs = ["ReplaySessionTest.cpp"],
     deps = select({
         "//:use_hip": REPLAY_TEST_DEPS,
