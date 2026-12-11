@@ -96,9 +96,12 @@ void Stop(int signal) {
 // screen with no cursor, and a signal that kills the process would leave it
 // there for the shell. These handlers restore it and then let the signal do
 // what it would have done.
-std::atomic<hm::TerminalProgressUi*> drawing{nullptr};
+std::atomic<hm::TerminalProgressUi*> drawing_screen{nullptr};
+static_assert(
+    std::atomic<hm::TerminalProgressUi*>::is_always_lock_free,
+    "A signal handler reads this pointer, so it must be lock-free");
 void RestoreAndRaise(int signal) {
-  if (auto* screen = drawing.exchange(nullptr, std::memory_order_relaxed))
+  if (auto* screen = drawing_screen.exchange(nullptr, std::memory_order_relaxed))
     screen->restoreTerminalForInterrupt();
   std::signal(signal, SIG_DFL);
   std::raise(signal);
@@ -262,21 +265,27 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       // Until the run installs its own handlers, a signal would kill the
       // process with the terminal still in the alternate screen. These put it
       // back first; the run's own handlers replace them below.
-      drawing.store(screen.get(), std::memory_order_relaxed);
+      drawing_screen.store(screen.get(), std::memory_order_relaxed);
       std::signal(SIGINT, RestoreAndRaise);
       std::signal(SIGTERM, RestoreAndRaise);
       screen->update(hm::program::StartingProgressSnapshot({args.game, static_cast<int>(args.sinks.size()), false}));
     } else {
       screen.reset();
-      g_printerr("--progress-ui needs stderr to be a terminal, and it is not: the run prints as it does without it\n");
+      g_printerr(
+          "--progress-ui could not take the terminal, which it needs stderr to be: the run prints as it does "
+          "without it\n");
     }
   }
+  // Whichever way this function is left, including a throw out of the startup
+  // below, the screen is forgotten before it is destroyed: the handler above
+  // may still be installed, and it must not reach an object that is gone.
+  const absl::Cleanup forget_screen = [] { drawing_screen.store(nullptr, std::memory_order_relaxed); };
 #ifdef HSTREAM_STREAMING_PROGRAM
   Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
-  // The run owns the two signals from here, and takes the screen's restore
-  // with it: its own handlers stop gracefully, and leaving this function
-  // destroys the screen, which puts the terminal back.
-  drawing.store(nullptr, std::memory_order_relaxed);
+  // The run owns the two signals from here: its own handlers stop gracefully,
+  // and leaving this function destroys the screen, which puts the terminal
+  // back. The guard below forgets the screen first, whichever way this
+  // function is left.
   std::signal(SIGTERM, Stop);
   std::signal(SIGINT, Stop);
 #else
@@ -1037,10 +1046,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (name == "RENDER")
       preview_output = outputs.back().get();
   }
-  // The run owns the two signals from here, and takes the screen's restore
-  // with it: its own handlers stop gracefully, and leaving this function
-  // destroys the screen, which puts the terminal back.
-  drawing.store(nullptr, std::memory_order_relaxed);
+  // The run owns the two signals from here: its own handlers stop gracefully,
+  // and leaving this function destroys the screen, which puts the terminal
+  // back. The guard below forgets the screen first, whichever way this
+  // function is left.
   std::signal(SIGTERM, Stop);
   std::signal(SIGINT, Stop);
   Cancellation cancellation(*source, audio.get(), outputs, launch.amd.cancellation_poll_ns);

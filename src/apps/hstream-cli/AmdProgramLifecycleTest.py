@@ -1503,7 +1503,7 @@ def progress_screen_case(cli, game, start, directory, case, streaming):
     # On pipes there is no screen. The run says why and prints its records as it does without the option.
     code, log, _ = run_until(args, lambda line: False)
     assert code == 0, (case, code, "".join(log)[-2000:])
-    assert any(line.startswith("--progress-ui needs stderr to be a terminal") for line in log), (case, "no notice")
+    assert any(line.startswith("--progress-ui could not take the terminal") for line in log), (case, "no notice")
     plain = sum(1 for line in log if line.startswith("HSTREAM_PROGRESS processed_ns="))
     assert plain > 0 and any(line.startswith("HSTREAM_AMD_COMPLETE ") for line in log), (case, plain)
     # On a terminal the screen is drawn.
@@ -1544,8 +1544,45 @@ def progress_screen_case(cli, game, start, directory, case, streaming):
     for shown in PROGRESS_SCREEN_GRAPH:
         assert (shown in text) == streaming, (case, "the graph panel", shown, streaming, text[-1500:])
     # No notice this time: the screen started.
-    assert "--progress-ui needs stderr to be a terminal" not in text, (case, "the screen did not start")
-    print(json.dumps(dict(case=case, exit=code, records=plain, drawn=len(drawn))), flush=True)
+    assert "--progress-ui could not take the terminal" not in text, (case, "the screen did not start")
+
+    # A run interrupted while the screen holds the terminal puts it back. The interrupt is sent once the
+    # screen has drawn, which on this runner is before the first pair: at that point the run's own
+    # handlers may not be installed yet, and only the screen's own put the terminal back.
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 140, 0, 0))
+    process = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave, env=environment, close_fds=True)
+    os.close(slave)
+    interrupted, sent, began = b"", False, time.monotonic()
+    try:
+        while time.monotonic() - began < 240:
+            ready, _, _ = select.select([master], [], [], 0.2)
+            if ready:
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                interrupted += chunk
+            elif process.poll() is not None:
+                break
+            # The alternate screen is entered, so the terminal is the screen's to put back.
+            if not sent and b"\x1b[?1049h" in interrupted:
+                sent = True
+                process.send_signal(signal.SIGINT)
+        process.wait(timeout=60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        os.close(master)
+    assert sent, (case, "the screen never took the terminal", interrupted[-800:])
+    assert b"\x1b[?1049l" in interrupted, (case, "the alternate screen was not left", interrupted[-800:])
+    assert b"\x1b[?25h" in interrupted, (case, "the cursor was not put back", interrupted[-800:])
+    assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+    print(json.dumps(dict(case=case, exit=code, records=plain, drawn=len(drawn),
+                          interrupted=len(interrupted))), flush=True)
 
 
 def rink_map_panel(width, height, length, across):
