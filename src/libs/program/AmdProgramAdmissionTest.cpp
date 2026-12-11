@@ -130,6 +130,45 @@ int main(int argc, char** argv) {
       for (const bool detects : {false, true})
         Check(absl::IsInvalidArgument(interval("-1", detects)), "A negative interval was admitted");
       Check(absl::IsInvalidArgument(interval("often", true)), "An interval that is no number was admitted");
+      // Every frame passed by is one the tracker carries on its prediction alone, so an interval past
+      // the frames a track may live without a measurement is refused. The shared baseline keeps 30.
+      Check(interval("30", true).ok(), "The tracker's own budget was refused as an interval");
+      for (const auto* past : {"31", "100", "2000"})
+        Check(
+            absl::IsInvalidArgument(interval(past, true)),
+            std::string("An interval past the tracker's budget was admitted: ") + past);
+      const auto with_budget = [&](const char* value, const char* frames) {
+        auto user = YAML::Node(YAML::NodeType::Map);
+        user["runtime"]["amd"]["tracker"]["keep_lost_frames"] = frames;
+        auto config = hm::config::ResolveProgramConfiguration(
+            baseline,
+            user,
+            YAML::Node(YAML::NodeType::Map),
+            native,
+            {video, std::string("pipeline.primary-gie.interval=") + value});
+        Check(config.ok(), config.status().ToString());
+        return hm::program::ValidateAmdProgramAdmission(*config, true, true, true, true);
+      };
+      Check(with_budget("100", "120").ok(), "A game that keeps a track longer refused an interval it allows");
+      Check(
+          absl::IsInvalidArgument(with_budget("10", "5")),
+          "A game that keeps a track briefly admitted a long interval");
+      // Two crops of one frame in one batch leave no room to pass frames by. The detector refuses the
+      // pair when it is built; admission refuses it before the GPU is touched.
+      const auto tiled = [&](const char* value) {
+        auto config = hm::config::ResolveProgramConfiguration(
+            baseline,
+            YAML::Node(YAML::NodeType::Map),
+            YAML::Node(YAML::NodeType::Map),
+            native,
+            {video,
+             std::string("pipeline.primary-gie.interval=") + value,
+             "pipeline.primary-gie.tiled-inference.enable=1"});
+        Check(config.ok(), config.status().ToString());
+        return hm::program::ValidateAmdProgramAdmission(*config, true, true, true, true);
+      };
+      Check(tiled("0").ok(), "Tiled inference on every frame was refused");
+      Check(absl::IsInvalidArgument(tiled("2")), "Tiled inference with an interval was admitted");
     }
     // The drawing switches are admitted by the runner whose cropper and play tracker take them, and by that
     // alone: recording telemetry and framing by the rink map do not admit them.

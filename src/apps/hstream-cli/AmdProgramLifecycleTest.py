@@ -1461,11 +1461,15 @@ def detector_interval_case(cli, game, start, directory, case):
     finally:
         connection.close()
     assert [sample for sample, _, _ in counted] == list(range(1, frames + 1)), (case, counted)
-    # The first pair is read, the second passed by, and so on in turn. A pair the detector read has detections,
-    # and one it passed by has none.
-    read = [detections for sample, detections, _ in counted if sample % 2 == 1]
-    passed_by = [detections for sample, detections, _ in counted if sample % 2 == 0]
-    assert min(read) > 0 and max(passed_by) == 0, (case, counted)
+    # Every other pair is passed by. Which of the two the first sample is comes from the graph, not from
+    # this setting, so the phase is read from the first sample that carries detections rather than
+    # assumed: a pair the detector read may find nobody, but a pair it passed by can have no detection
+    # at all, and the two kinds alternate.
+    phase = next((sample % 2 for sample, detections, _ in counted if detections), None)
+    assert phase is not None, (case, "no sample of this interval carries a detection", counted)
+    read = [detections for sample, detections, _ in counted if sample % 2 == phase]
+    passed_by = [detections for sample, detections, _ in counted if sample % 2 != phase]
+    assert max(passed_by) == 0 and max(read) > 0, (case, counted)
     # The tracker has its tracks from the second pair it was given detections for, and keeps them over each
     # pair after that, read or passed by.
     kept = [tracks for sample, _, tracks in counted if sample >= 4]

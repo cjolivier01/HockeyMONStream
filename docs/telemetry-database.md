@@ -21,7 +21,7 @@ Direct runs enable recording with:
 
 - `runs`: UUID, source game ID, producer/start time, original/effective configurations, completion/outcome and sample count.
 - `frames`: unique sample sequence, original/source timestamps and frame IDs, seek/reset identities, dimensions through a geometry reference, and detection/track counts.
-- `detections`, `tracks`, `cameras`: original stitched-coordinate observations and fast/Program camera outputs. Detection/track ordinals preserve original input ordering. Track IDs use decimal strings to retain unsigned 64-bit values.
+- `detections`, `tracks`, `cameras`: original stitched-coordinate observations and fast/Program camera outputs. Detection/track ordinals preserve original input ordering. Track IDs use decimal strings to retain unsigned 64-bit values. A run with a nonzero `pipeline.primary-gie.interval` writes samples whose `frames.detection_count` is zero and that have no `detections` rows, while `track_count` and the `tracks` rows carry what the tracker predicted. Nothing in a sample says the detector was passed by on it: recover the interval from the run's stored configuration, or from its archived detector file where the interval came from there.
 
 When rink framing is active, `cameras.role=program` remains the actual Program
 crop and the additional `program-native` role retains its unadjusted follower.

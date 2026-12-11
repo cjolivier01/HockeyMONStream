@@ -2733,9 +2733,28 @@ The detector of this runner can pass frames by. `pipeline.primary-gie.interval`
 is the number of frames it passes by after each one it reads. Where a
 configuration has the key, it replaces the inference file's own `interval`,
 as the NVIDIA application's replaces it. On a frame the detector passed by,
-the tracker carries its tracks on from the frame before, and the play tracker
-and the cropper go on as on any frame. Tiled inference requires an interval of
-zero. The default AMD runner reads every frame and refuses another interval.
+the tracker predicts each confirmed track forward from where it was last
+measured and publishes that, and the play tracker and the cropper go on as on
+any frame. That is not what NVIDIA does on the same key: its NvDCF tracker
+measures each track from the image on every frame, while this one has no
+image to measure and extrapolates. A track carried far enough drifts, and one
+that was shrinking when it was last measured eventually has no box left; that
+track is dropped and the run carries on.
+
+How far a track may be carried is `runtime.amd.tracker.keep_lost_frames`, the
+frames a track may live without a measurement, which the shared baseline
+keeps at 30. An interval past it is refused at admission, since it would ask
+for tracks that die between one detection and the next. Tiled inference and a
+nonzero interval are refused together, at admission as well as by the
+detector. The default AMD runner reads every frame and refuses another
+interval.
+
+A recording made with an interval writes samples whose `detection_count` is
+zero, with no `detections` rows, while `track_count` and the `tracks` rows
+carry the predictions. Nothing in the database says the detector was passed
+by on that sample; a reader recovers the interval from the run's stored
+configuration, or from the archived detector file where the interval came
+from there.
 
 Five other canonical switches ask for drawing that no native code makes:
 `plot.plot_boundaries`, `plot.plot_all_detections`, `plot.plot_trajectories`,

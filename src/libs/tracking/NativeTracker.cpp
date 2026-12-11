@@ -219,13 +219,25 @@ absl::StatusOr<std::vector<Observation>> NativeTracker::Advance(
         impl.tracks.end());
     if (!inferred) {
       std::vector<Observation> predicted;
-      for (auto& track : impl.tracks) {
-        impl.Predict(track, sequence);
-        if (track.last_sequence + 1 == sequence) {
-          track.last_sequence = sequence;
-          if (track.confirmed)
-            predicted.push_back({track.id, track.box});
+      // A frame the detector passed by measures nothing, so every track is
+      // carried on its prediction alone. Run enough of those together and a
+      // shrinking track extrapolates until its box has no area left. That
+      // track is lost, not a failure of the run: it is dropped here and the
+      // others carry on. Where every frame is inferred this cannot happen,
+      // because a measurement follows each prediction.
+      for (auto track = impl.tracks.begin(); track != impl.tracks.end();) {
+        try {
+          impl.Predict(*track, sequence);
+        } catch (const std::exception&) {
+          track = impl.tracks.erase(track);
+          continue;
         }
+        if (track->last_sequence + 1 == sequence) {
+          track->last_sequence = sequence;
+          if (track->confirmed)
+            predicted.push_back({track->id, track->box});
+        }
+        ++track;
       }
       impl.last_sequence = sequence;
       return predicted;

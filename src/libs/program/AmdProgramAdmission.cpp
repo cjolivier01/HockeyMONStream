@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/detection/TileInferenceConfig.h"
 #include "hstream/src/libs/program/ProgramDiagnosticDrawing.h"
 
 namespace hm::program {
@@ -181,6 +182,33 @@ absl::Status ValidateAmdProgramAdmission(
         return absl::InvalidArgumentError("pipeline.primary-gie.interval must not be negative");
       if (skipped != 0 && !detects_at_intervals)
         return absl::UnimplementedError("AMD Program currently requires pipeline.primary-gie.interval=0");
+      // Every frame the detector passes by is one the tracker carries on its
+      // prediction alone, and `runtime.amd.tracker.keep_lost_frames` is how
+      // many frames without a measurement a track may live. An interval past
+      // it asks for tracks that die between one detection and the next, so it
+      // is refused here rather than giving a picture whose players come and
+      // go. A configuration that does not say takes no interval at all: there
+      // is no bound to check it against.
+      const auto kept = get_node(config.values, "runtime.amd.tracker.keep_lost_frames");
+      const int budget = kept ? kept->as<int>() : 0;
+      if (skipped > budget)
+        return absl::InvalidArgumentError(
+            "pipeline.primary-gie.interval=" + std::to_string(skipped) +
+            " passes by more frames than runtime.amd.tracker.keep_lost_frames=" + std::to_string(budget) +
+            " lets a track live without a measurement");
+      // Two crops of one frame in one batch leave no room to pass frames by.
+      // The detector refuses the pair when it is built; refusing it here
+      // keeps a launch that cannot run from reaching the GPU at all. The
+      // reading is the one the detector itself uses, so the two cannot
+      // disagree about what the setting says.
+      if (skipped != 0) {
+        const auto tiled = get_node(config.values, "pipeline.primary-gie.tiled-inference");
+        const auto tiling = detection::ReadTileInferenceSettings(tiled ? *tiled : YAML::Node());
+        if (tiling.ok() && *tiling)
+          return absl::InvalidArgumentError(
+              "pipeline.primary-gie.tiled-inference and a nonzero pipeline.primary-gie.interval cannot both "
+              "be set");
+      }
     }
     return absl::OkStatus();
   } catch (const YAML::Exception& error) {

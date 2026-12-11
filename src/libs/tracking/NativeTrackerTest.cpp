@@ -81,6 +81,27 @@ void SkippedInference() {
   tracker->Reset();
   Check(skip(0).empty(), "reset drops predictions");
 }
+void CollapsedPrediction() {
+  auto tracker = Tracker(Config());
+  // A track measured while it shrinks goes on shrinking when the detector passes frames by, because
+  // nothing measures it again. Carried far enough its box has no area left. That track is dropped and
+  // the run carries on: a detector interval must not be able to end a recording this way.
+  float left = 100, size = 120;
+  std::vector<Observation> seen;
+  for (uint64_t sequence = 0; sequence < 6; ++sequence, left += 4, size -= 16)
+    seen = Step(*tracker, sequence, {{left, 20, left + size, 20 + size, .9f, 0, 0}});
+  Check(seen.size() == 1, "a shrinking track was not confirmed");
+  bool dropped = false;
+  uint64_t sequence = 6;
+  for (; sequence < 2000 && !dropped; ++sequence) {
+    auto result = tracker->PredictSkipped(sequence);
+    Check(result.ok(), "a collapsed prediction ended the run instead of dropping its track");
+    dropped = result->empty();
+  }
+  Check(dropped, "a shrinking track was carried for ever");
+  // The tracker still works: a measurement after the drop starts a new track.
+  Check(Step(*tracker, sequence, {Box(10, .9f)}).empty(), "a track after the drop was not tentative");
+}
 void Association() {
   auto config = Config();
   config.confirmation_frames = 1;
@@ -144,6 +165,7 @@ int main() {
   try {
     Lifecycle();
     SkippedInference();
+    CollapsedPrediction();
     Association();
     GlobalAssignment();
     InvalidAndBounded();

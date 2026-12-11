@@ -1468,7 +1468,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Saved calibration with post-stitch rotation | Refused | 5 |
 | Detector FP32 and FP16, tiled inference, hockey roles, the `[1,N,6]` output contract | Have | 6 |
 | Other detector output contracts | Refused | 6 |
-| Detector interval other than every frame | Refused by the default CLI. The opt-in streaming CLI's detector passes by the frames `pipeline.primary-gie.interval` names, and its tracker carries its tracks over them | 6 |
+| Detector interval other than every frame | Refused by the default CLI. The opt-in streaming CLI's detector passes by the frames `pipeline.primary-gie.interval` names, and its tracker predicts each track over them rather than measuring it from the image as NVIDIA's NvDCF does; an interval past `runtime.amd.tracker.keep_lost_frames` is refused | 6 |
 | Detector BF16 and INT8, INT8 preparation | Refused | 9, if MIGraphX can |
 | Field mask | Have | 6 |
 | Geometric tracking | Have | 6 |
