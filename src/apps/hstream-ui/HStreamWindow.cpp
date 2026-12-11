@@ -5319,6 +5319,7 @@ void HStreamWindow::loadBaselineDefaults() {
       1000);
   checked(
       "Breakaway_Group_Share_x100", scaled("rink.camera.breakaway_detection.group_ratio_threshold", 100.0), 50, 100);
+  checked("Breakaway_Edge_Bias_x100", scaled("rink.camera.breakaway_detection.edge_bias", 100.0), 0, 100);
   checked(
       "Breakaway_Catch_Up_Gain_x100",
       scaled("rink.camera.breakaway_detection.group_velocity_speed_ratio", 100.0),
@@ -7823,6 +7824,10 @@ void HStreamWindow::configureControlHelp() {
       {"Breakaway_Group_Share_x100",
        "Share of the tracked skaters that must move the same way before a breakaway is declared. At 100 a breakaway "
        "is never declared."},
+      {"Breakaway_Edge_Bias_x100",
+       "Where the breakaway target sits between the middle of the tracked group and the skater leading it, in "
+       "hundredths. At 0 it stays on the group, at 100 it sits on that skater. It does not help when the play is "
+       "spread wider than the frame can show."},
       {"Breakaway_Catch_Up_Gain_x100",
        "How much of the group's speed is added to the play region's speed on each frame it trails a breakaway. The "
        "native runner takes it for a frame at the reference frame rate."},
@@ -20986,6 +20991,7 @@ void HStreamWindow::resetCameraControls() {
         "Overshoot_Speed_Ratio_x100",
         "Breakaway_Skater_Speed_x10",
         "Breakaway_Group_Share_x100",
+        "Breakaway_Edge_Bias_x100",
         "Breakaway_Catch_Up_Gain_x100",
         "Breakaway_Speed_Limit_Scale_x10",
         "Breakaway_Nonstop_Frames",
@@ -21776,6 +21782,7 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
     stage_scaled_path(
         "rink.camera.breakaway_detection.min_considered_group_velocity", "Breakaway_Skater_Speed_x10", 10.0);
     stage_scaled_path("rink.camera.breakaway_detection.group_ratio_threshold", "Breakaway_Group_Share_x100", 100.0);
+    stage_scaled_path("rink.camera.breakaway_detection.edge_bias", "Breakaway_Edge_Bias_x100", 100.0);
     stage_scaled_path(
         "rink.camera.breakaway_detection.group_velocity_speed_ratio", "Breakaway_Catch_Up_Gain_x100", 100.0);
     stage_scaled_path(
@@ -22990,6 +22997,10 @@ bool HStreamWindow::applySavedControlConfig(
         slider_value("Breakaway_Group_Share_x100") / 100.0;
     mark_runtime_key("rink.camera.breakaway_detection.group_ratio_threshold");
   }
+  if (has_control(controls, "Breakaway_Edge_Bias_x100")) {
+    config["rink"]["camera"]["breakaway_detection"]["edge_bias"] = slider_value("Breakaway_Edge_Bias_x100") / 100.0;
+    mark_runtime_key("rink.camera.breakaway_detection.edge_bias");
+  }
   if (has_control(controls, "Breakaway_Catch_Up_Gain_x100")) {
     config["rink"]["camera"]["breakaway_detection"]["group_velocity_speed_ratio"] =
         slider_value("Breakaway_Catch_Up_Gain_x100") / 100.0;
@@ -23062,7 +23073,8 @@ bool HStreamWindow::applySavedControlConfig(
       has_control(controls, "Time_To_Dest_Speed_Limit_Frames") ||
       has_control(controls, "Overshoot_Stop_Delay_Frames") || has_control(controls, "Post_Nonstop_Stop_Delay_Frames") ||
       has_control(controls, "Overshoot_Speed_Ratio_x100") || has_control(controls, "Breakaway_Skater_Speed_x10") ||
-      has_control(controls, "Breakaway_Group_Share_x100") || has_control(controls, "Breakaway_Catch_Up_Gain_x100") ||
+      has_control(controls, "Breakaway_Group_Share_x100") || has_control(controls, "Breakaway_Edge_Bias_x100") ||
+      has_control(controls, "Breakaway_Catch_Up_Gain_x100") ||
       has_control(controls, "Breakaway_Speed_Limit_Scale_x10") || has_control(controls, "Breakaway_Nonstop_Frames");
   const QStringList tracker_control_ids = {
       "Ignore_Largest_Count",
@@ -23081,6 +23093,7 @@ bool HStreamWindow::applySavedControlConfig(
       "Overshoot_Speed_Ratio_x100",
       "Breakaway_Skater_Speed_x10",
       "Breakaway_Group_Share_x100",
+      "Breakaway_Edge_Bias_x100",
       "Breakaway_Catch_Up_Gain_x100",
       "Breakaway_Speed_Limit_Scale_x10",
       "Breakaway_Nonstop_Frames",
@@ -23168,6 +23181,9 @@ bool HStreamWindow::applySavedControlConfig(
         }
         if (has_control(controls, "Breakaway_Group_Share_x100")) {
           play_tracker["group-ratio-threshold"] = slider_value("Breakaway_Group_Share_x100") / 100.0;
+        }
+        if (has_control(controls, "Breakaway_Edge_Bias_x100")) {
+          play_tracker["breakaway-edge-bias"] = slider_value("Breakaway_Edge_Bias_x100") / 100.0;
         }
         if (has_control(controls, "Breakaway_Catch_Up_Gain_x100")) {
           play_tracker["group-velocity-speed-ratio"] = slider_value("Breakaway_Catch_Up_Gain_x100") / 100.0;
@@ -25144,6 +25160,7 @@ bool HStreamWindow::sendLiveCameraControl(const QString& id, double value) {
       "Overshoot_Speed_Ratio_x100",
       "Breakaway_Skater_Speed_x10",
       "Breakaway_Group_Share_x100",
+      "Breakaway_Edge_Bias_x100",
       "Breakaway_Catch_Up_Gain_x100",
       "Breakaway_Speed_Limit_Scale_x10",
       "Breakaway_Nonstop_Frames",

@@ -1321,7 +1321,7 @@ void vote_shows_the_count_against_the_required_share() {
       "the play region is pink while its catch-up window runs");
 
   // Require more of the group than is moving: the notch moves out and the vote loses.
-  camera.tracker.set_breakaway_detection(3.0F, 0.8F, 0.3F, 2.0F, 2);
+  camera.tracker.set_breakaway_detection(3.0F, 0.8F, 0.3F, 2.0F, 2, 0.5F);
   skate(camera, frame++, 4, 5.0F);
   drawing = camera.draw();
   middle = extent(drawing).first;
@@ -1339,7 +1339,7 @@ void vote_shows_the_count_against_the_required_share() {
   expect(calm.color.r != motions[0].color.r, "the play region is white again after its catch-up window");
 
   // Raise the speed a skater needs to count above what they skate at.
-  camera.tracker.set_breakaway_detection(8.0F, 0.5F, 0.3F, 2.0F, 2);
+  camera.tracker.set_breakaway_detection(8.0F, 0.5F, 0.3F, 2.0F, 2, 0.5F);
   skate(camera, frame++, 4, 5.0F);
   drawing = camera.draw();
   expect(of(drawing.rects, Part::kVote).empty(), "nobody counts, so the bar is empty");

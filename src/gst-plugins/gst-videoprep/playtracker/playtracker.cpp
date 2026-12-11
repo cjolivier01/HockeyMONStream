@@ -146,6 +146,7 @@ std::string runtime_tuning_group(const DsPlayTrackerRuntimeTuning& tuning) {
   append_field("overshoot-scale-speed-ratio", tuning.overshoot_scale_speed_ratio.has_value());
   append_field("min-considered-group-velocity", tuning.min_considered_group_velocity.has_value());
   append_field("group-ratio-threshold", tuning.group_ratio_threshold.has_value());
+  append_field("breakaway-edge-bias", tuning.breakaway_edge_bias.has_value());
   append_field("group-velocity-speed-ratio", tuning.group_velocity_speed_ratio.has_value());
   append_field("scale-speed-constraints", tuning.scale_speed_constraints.has_value());
   append_field("nonstop-delay-count", tuning.nonstop_delay_count.has_value());

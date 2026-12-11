@@ -45,7 +45,7 @@ absl::Status validate_runtime_tuning_target(
     return absl::InvalidArgumentError("zoom-in-aggressiveness must be from 0 through 100");
   }
   if (DsPlayTrackerTunesBreakawayDetection(tuning)) {
-    // The tracker takes all five together, so the applied values this update
+    // The tracker takes all six together, so the applied values this update
     // keeps are checked with the ones it sets.
     const auto& applied = tracker_context.play_tracker_config.play_detector;
     absl::Status status = DsPlayTrackerValidateBreakawayDetection(
@@ -54,7 +54,8 @@ absl::Status validate_runtime_tuning_target(
         tuning.group_velocity_speed_ratio.value_or(applied.group_velocity_speed_ratio),
         tuning.scale_speed_constraints.value_or(applied.scale_speed_constraints),
         tuning.nonstop_delay_count.has_value() ? static_cast<double>(*tuning.nonstop_delay_count)
-                                               : static_cast<double>(applied.nonstop_delay_count));
+                                               : static_cast<double>(applied.nonstop_delay_count),
+        tuning.breakaway_edge_bias.value_or(applied.breakaway_edge_bias));
     if (!status.ok()) {
       return status;
     }
@@ -161,12 +162,15 @@ absl::Status apply_runtime_tuning_to_tracker(
     const size_t nonstop_delay_count = tuning.nonstop_delay_count.has_value()
         ? static_cast<size_t>(*tuning.nonstop_delay_count)
         : applied.nonstop_delay_count;
+    const float breakaway_edge_bias = tuning.breakaway_edge_bias.value_or(applied.breakaway_edge_bias);
     tracker->set_breakaway_detection(
         min_considered_group_velocity,
         group_ratio_threshold,
         group_velocity_speed_ratio,
         scale_speed_constraints,
-        nonstop_delay_count);
+        nonstop_delay_count,
+        breakaway_edge_bias);
+    applied.breakaway_edge_bias = breakaway_edge_bias;
     applied.min_considered_group_velocity = min_considered_group_velocity;
     applied.group_ratio_threshold = group_ratio_threshold;
     applied.group_velocity_speed_ratio = group_velocity_speed_ratio;

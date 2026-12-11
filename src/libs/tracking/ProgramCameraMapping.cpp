@@ -109,6 +109,8 @@ absl::StatusOr<YAML::Node> ResolveProgramCameraConfig(
       "play-tracker.min-considered-group-velocity"));
   HM_RETURN_IF_ERROR(copy_global(
       "group-ratio-threshold", "rink.camera.breakaway_detection.group_ratio_threshold", ScalarType::kDouble));
+  HM_RETURN_IF_ERROR(
+      copy_global("breakaway-edge-bias", "rink.camera.breakaway_detection.edge_bias", ScalarType::kDouble));
   HM_RETURN_IF_ERROR(copy_required(
       play_tracker,
       "group-velocity-speed-ratio",

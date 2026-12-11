@@ -24,7 +24,8 @@ absl::Status DsPlayTrackerValidateBreakawayDetection(
     std::optional<double> group_ratio_threshold,
     std::optional<double> group_velocity_speed_ratio,
     std::optional<double> scale_speed_constraints,
-    std::optional<double> nonstop_delay_count) {
+    std::optional<double> nonstop_delay_count,
+    std::optional<double> breakaway_edge_bias) {
   // Each test is written so that a NaN fails it.
   if (min_considered_group_velocity &&
       !(std::isfinite(*min_considered_group_velocity) && *min_considered_group_velocity > 0))
@@ -41,6 +42,8 @@ absl::Status DsPlayTrackerValidateBreakawayDetection(
   // first double at or above its maximum.
   if (nonstop_delay_count && !(*nonstop_delay_count < 0x1p63))
     return absl::InvalidArgumentError("nonstop-delay-count is too large for the tracker");
+  if (breakaway_edge_bias && !(*breakaway_edge_bias >= 0.0 && *breakaway_edge_bias <= 1.0))
+    return absl::InvalidArgumentError("breakaway-edge-bias must be from 0 through 1");
   return absl::OkStatus();
 }
 
@@ -112,12 +115,14 @@ absl::StatusOr<DsPlayTrackerRuntimeTuning> parse_runtime_tuning(const YAML::Node
     const std::optional<float> group_velocity_speed_ratio = read_float(runtime, "group-velocity-speed-ratio");
     const std::optional<float> scale_speed_constraints = read_float(runtime, "scale-speed-constraints");
     const std::optional<int> nonstop_delay_count = read_int(runtime, "nonstop-delay-count");
+    const std::optional<float> breakaway_edge_bias = read_float(runtime, "breakaway-edge-bias");
     const absl::Status breakaway_detection = DsPlayTrackerValidateBreakawayDetection(
         min_considered_group_velocity,
         group_ratio_threshold,
         group_velocity_speed_ratio,
         scale_speed_constraints,
-        nonstop_delay_count);
+        nonstop_delay_count,
+        breakaway_edge_bias);
     if (!breakaway_detection.ok())
       return breakaway_detection;
     const auto ignore_largest_count = read_int(runtime, "ignore-largest-bbox-count");
@@ -148,6 +153,7 @@ absl::StatusOr<DsPlayTrackerRuntimeTuning> parse_runtime_tuning(const YAML::Node
         .group_velocity_speed_ratio = group_velocity_speed_ratio,
         .scale_speed_constraints = scale_speed_constraints,
         .nonstop_delay_count = nonstop_delay_count,
+        .breakaway_edge_bias = breakaway_edge_bias,
         .max_speed_x = read_float(runtime, "max-speed-x"),
         .max_speed_y = read_float(runtime, "max-speed-y"),
         .max_accel_x = read_float(runtime, "max-accel-x"),

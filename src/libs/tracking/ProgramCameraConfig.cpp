@@ -38,6 +38,7 @@ bool validate_numeric_yaml_fields(const YAML::Node& node, std::string* error) {
       "max-velocity-positions",
       "max-width",
       "max-height",
+      "breakaway-edge-bias",
       "min-considered-group-velocity",
       "min-width",
       "min-height",
@@ -122,6 +123,7 @@ PlayDetectorConfig create_play_detector_config(
   SET_LOCATOR(locator, config, fps_speed_scale);
   SET_LOCATOR(locator, config, min_considered_group_velocity);
   SET_LOCATOR(locator, config, group_ratio_threshold);
+  SET_LOCATOR(locator, config, breakaway_edge_bias);
   SET_LOCATOR(locator, config, group_velocity_speed_ratio);
   SET_LOCATOR(locator, config, scale_speed_constraints);
   SET_LOCATOR(locator, config, nonstop_delay_count);

@@ -29,6 +29,7 @@ CAMERA_KEYS = {
     "Overshoot_Speed_Ratio_x100": "rink.camera.breakaway_detection.overshoot_scale_speed_ratio",
     "Breakaway_Skater_Speed_x10": "rink.camera.breakaway_detection.min_considered_group_velocity",
     "Breakaway_Group_Share_x100": "rink.camera.breakaway_detection.group_ratio_threshold",
+    "Breakaway_Edge_Bias_x100": "rink.camera.breakaway_detection.edge_bias",
     "Breakaway_Catch_Up_Gain_x100": "rink.camera.breakaway_detection.group_velocity_speed_ratio",
     "Breakaway_Speed_Limit_Scale_x10": "rink.camera.breakaway_detection.scale_speed_constraints",
     "Breakaway_Nonstop_Frames": "rink.camera.breakaway_detection.nonstop_delay_count",
@@ -59,6 +60,7 @@ ROUNDED_EXPERIMENT_CONTROLS = frozenset(
         "Overshoot_Speed_Ratio_x100",
         "Breakaway_Skater_Speed_x10",
         "Breakaway_Group_Share_x100",
+        "Breakaway_Edge_Bias_x100",
         "Breakaway_Catch_Up_Gain_x100",
         "Breakaway_Speed_Limit_Scale_x10",
         "Follower_Box_Scale_x100",
@@ -1388,6 +1390,7 @@ def generate(root, *, native_revision=None, include_revision=True):
         },
         "fields": fields,
         "basic_defaults": {
+            "output_label": value("output.label"),
             "network_routes": value("hstream_ui.network_routes"),
             "archive_routes": value("hstream_ui.archive_routes"),
             "export_archive_routes": value("hstream_ui.export_archive_routes"),

@@ -15066,12 +15066,13 @@ bool test_camera_controls(HStreamWindow* window) {
     activate(stop);
     return false;
   }
-  // Each call sets the five breakaway detection sliders together, so they
+  // Each call sets the six breakaway detection sliders together, so they
   // coalesce into one update that the native loader must read back.
-  const auto publish_breakaway = [&](const std::array<int, 5>& values) {
-    static constexpr std::array<const char*, 5> ids{
+  const auto publish_breakaway = [&](const std::array<int, 6>& values) {
+    static constexpr std::array<const char*, 6> ids{
         "Breakaway_Skater_Speed_x10",
         "Breakaway_Group_Share_x100",
+        "Breakaway_Edge_Bias_x100",
         "Breakaway_Catch_Up_Gain_x100",
         "Breakaway_Speed_Limit_Scale_x10",
         "Breakaway_Nonstop_Frames"};
@@ -15092,8 +15093,9 @@ bool test_camera_controls(HStreamWindow* window) {
       const auto runtime = DsPlayTrackerLoadRuntimeTuning(newest_live_playtracker_config().string());
       return runtime.ok() && runtime->min_considered_group_velocity == values[0] / 10.0f &&
           runtime->group_ratio_threshold == values[1] / 100.0f &&
-          runtime->group_velocity_speed_ratio == values[2] / 100.0f &&
-          runtime->scale_speed_constraints == values[3] / 10.0f && runtime->nonstop_delay_count == values[4];
+          runtime->breakaway_edge_bias == values[2] / 100.0f &&
+          runtime->group_velocity_speed_ratio == values[3] / 100.0f &&
+          runtime->scale_speed_constraints == values[4] / 10.0f && runtime->nonstop_delay_count == values[5];
     };
     for (int i = 0; i < 100 && !published(); ++i) {
       QApplication::processEvents();
@@ -15104,10 +15106,10 @@ bool test_camera_controls(HStreamWindow* window) {
   // The second update returns the sliders to their defaults. Reset Controls
   // below then finds them unchanged, so only its own list can publish them.
   if (!expect(
-          publish_breakaway({55, 62, 0, 25, 7}),
+          publish_breakaway({55, 62, 85, 0, 25, 7}),
           "Breakaway detection sliders should publish one acknowledged live update in the tracker's units") ||
       !expect(
-          publish_breakaway({45, 50, 30, 30, 2}),
+          publish_breakaway({45, 50, 70, 30, 30, 2}),
           "Returning breakaway detection to its defaults while playing should publish the defaults")) {
     std::cerr << YAML::LoadFile(newest_live_playtracker_config().string()) << '\n';
     activate(stop);
@@ -15115,7 +15117,7 @@ bool test_camera_controls(HStreamWindow* window) {
   }
   {
     // The HockeyMON runner refuses tuning fields it does not know, and it has
-    // none for breakaway detection. There the five are next-run choices, and
+    // none for breakaway detection. There the six are next-run choices, and
     // the controls it does know stay live.
     HStreamWindowTestAccess::setActiveHockeyMonProgram(window, true);
     auto* share = require_child<QSlider>(window, "cameraSlider_Breakaway_Group_Share_x100");
