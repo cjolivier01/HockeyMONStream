@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
 
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/detection/TileInferenceConfig.h"
 #include "hstream/src/libs/program/ProgramDiagnosticDrawing.h"
 
 namespace hm::program {
@@ -38,7 +40,8 @@ absl::Status ValidateAmdProgramAdmission(
     const config::ProgramConfiguration& config,
     bool records_telemetry,
     bool frames_by_rink_map,
-    bool draws_diagnostics) {
+    bool draws_diagnostics,
+    bool detects_at_intervals) {
   try {
     const auto stitching = Choice(config, {"stitching.enabled", "pipeline.hmstitcher.enable"});
     if (stitching.IsNull() || !Flag(stitching))
@@ -174,9 +177,48 @@ absl::Status ValidateAmdProgramAdmission(
               path);
       }
     }
-    const auto interval = get_node(config.values, "pipeline.primary-gie.interval");
-    if (interval && interval->as<int>() != 0)
-      return absl::UnimplementedError("AMD Program currently requires pipeline.primary-gie.interval=0");
+    if (const auto interval = get_node(config.values, "pipeline.primary-gie.interval")) {
+      const int skipped = interval->as<int>();
+      if (skipped < 0)
+        return absl::InvalidArgumentError("pipeline.primary-gie.interval must not be negative");
+      if (skipped != 0 && !detects_at_intervals)
+        return absl::UnimplementedError("AMD Program currently requires pipeline.primary-gie.interval=0");
+      if (skipped != 0) {
+        // A track the detector misses keeps the last frame it was current on,
+        // so the next detection is `interval + 1` frames away, and
+        // `runtime.amd.tracker.keep_lost_frames` is how many frames it may
+        // wait: the tracker erases it once that wait is longer. An interval
+        // of the budget or more therefore loses every track the detector
+        // misses once, so it is refused here rather than giving a picture
+        // whose players come and go. The key has no compiled-in default, as
+        // the tracker's own resolver has none.
+        const auto kept = get_node(config.values, "runtime.amd.tracker.keep_lost_frames");
+        if (!kept || !kept->IsScalar())
+          return absl::InvalidArgumentError(
+              "Missing scalar runtime.amd.tracker.keep_lost_frames, which bounds pipeline.primary-gie.interval");
+        const auto budget = kept->as<int64_t>();
+        if (skipped >= budget)
+          return absl::InvalidArgumentError(
+              "pipeline.primary-gie.interval=" + std::to_string(skipped) + " waits " +
+              std::to_string(static_cast<int64_t>(skipped) + 1) +
+              " frames for the next detection, which runtime.amd.tracker.keep_lost_frames=" + std::to_string(budget) +
+              " does not let a track that missed one live");
+        // Two crops of one frame in one batch leave no room to pass frames
+        // by. The detector refuses the pair when it is built; refusing it
+        // here keeps a launch that cannot run from reaching the GPU at all.
+        // The reading is the one the detector itself uses, so the two cannot
+        // disagree about what the setting says, and a setting neither can
+        // read is refused here too.
+        const auto tiled = get_node(config.values, "pipeline.primary-gie.tiled-inference");
+        auto tiling = detection::ReadTileInferenceSettings(tiled ? *tiled : YAML::Node());
+        if (!tiling.ok())
+          return tiling.status();
+        if (*tiling)
+          return absl::InvalidArgumentError(
+              "pipeline.primary-gie.tiled-inference.enable and a nonzero pipeline.primary-gie.interval cannot "
+              "both be set");
+      }
+    }
     return absl::OkStatus();
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError(std::string("Invalid AMD feature selection: ") + error.what());

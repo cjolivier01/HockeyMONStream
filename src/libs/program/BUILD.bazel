@@ -548,7 +548,10 @@ cc_library(
     srcs = ["AmdProgramAdmission.cpp"],
     hdrs = ["AmdProgramAdmission.h"],
     include_prefix = "hstream/src/libs/program",
-    deps = [":diagnostic_drawing", "//src/libs/common:config_layers", "//src/libs/common:config_path"],
+    deps = [
+        ":diagnostic_drawing", "//src/libs/common:config_layers", "//src/libs/common:config_path",
+        "//src/libs/detection:tile_inference_config",
+    ],
 )
 cc_library(
     name = "diagnostic_drawing",

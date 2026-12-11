@@ -69,12 +69,14 @@
 namespace {
 // The streaming runner's play tracker is the shared element: it records the
 // telemetry and can frame by the reviewed rink map. Its cropper is the shared
-// one too, and the two take the diagnostic drawing switches. The default
-// runner has no such element.
+// one too, and the two take the diagnostic drawing switches. Its detector can
+// pass frames by. The default runner has no such element.
 #ifdef HSTREAM_STREAMING_PROGRAM
 constexpr bool kRecordsTelemetry = true, kFramesByRinkMap = true, kDrawsDiagnostics = true;
+constexpr bool kDetectsAtIntervals = true;
 #else
 constexpr bool kRecordsTelemetry = false, kFramesByRinkMap = false, kDrawsDiagnostics = false;
+constexpr bool kDetectsAtIntervals = false;
 #endif
 static_assert(std::atomic<int>::is_always_lock_free, "Signal cancellation requires lock-free atomics");
 std::atomic<int> interrupted{0};
@@ -341,7 +343,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   Status(hm::program::ValidateProgramCalibrationSelection(launch.saved_game, calibration));
   Status(
       hm::program::ValidateAmdProgramAdmission(
-          launch.configuration, kRecordsTelemetry, kFramesByRinkMap, kDrawsDiagnostics));
+          launch.configuration, kRecordsTelemetry, kFramesByRinkMap, kDrawsDiagnostics, kDetectsAtIntervals));
 #ifdef HSTREAM_STREAMING_PROGRAM
   const auto drawing = Take(hm::program::ResolveProgramDiagnosticDrawing(launch.configuration));
   // Rink-aware framing needs the game's reviewed map, checked here as the

@@ -217,10 +217,26 @@ absl::StatusOr<std::vector<Observation>> NativeTracker::Advance(
               return sequence - t.last_sequence - 1 > config.keep_lost_frames;
             }),
         impl.tracks.end());
+    // Every track is predicted before anything else happens on this frame,
+    // measured or not. A track carried on predictions alone, which is every
+    // track on a frame the detector passed by and a lost one on any frame,
+    // can extrapolate until its box has no area left. That track is lost, not
+    // a failure of the run: it is dropped and the others carry on. A read
+    // frame predicts before it measures, and the frames before it may have
+    // been passed by, so the collapse lands there about one time in
+    // `interval + 1` and must be treated the same way.
+    for (auto track = impl.tracks.begin(); track != impl.tracks.end();) {
+      try {
+        impl.Predict(*track, sequence);
+      } catch (const std::exception&) {
+        track = impl.tracks.erase(track);
+        continue;
+      }
+      ++track;
+    }
     if (!inferred) {
       std::vector<Observation> predicted;
       for (auto& track : impl.tracks) {
-        impl.Predict(track, sequence);
         if (track.last_sequence + 1 == sequence) {
           track.last_sequence = sequence;
           if (track.confirmed)
@@ -231,10 +247,8 @@ absl::StatusOr<std::vector<Observation>> NativeTracker::Advance(
       return predicted;
     }
     std::vector<size_t> confirmed, tentative, high, low;
-    for (size_t t = 0; t < impl.tracks.size(); ++t) {
-      impl.Predict(impl.tracks[t], sequence);
+    for (size_t t = 0; t < impl.tracks.size(); ++t)
       (impl.tracks[t].confirmed ? confirmed : tentative).push_back(t);
-    }
     for (size_t d = 0; d < detections.size(); ++d) {
       if (detections[d].confidence >= config.high_score)
         high.push_back(d);

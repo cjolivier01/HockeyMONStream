@@ -3,6 +3,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace {
 using namespace hm::tracking;
@@ -81,6 +82,45 @@ void SkippedInference() {
   tracker->Reset();
   Check(skip(0).empty(), "reset drops predictions");
 }
+void CollapsedPrediction() {
+  auto tracker = Tracker(Config());
+  // A track measured while it shrinks goes on shrinking when the detector passes frames by, because
+  // nothing measures it again. Carried far enough its box has no area left. That track is dropped and
+  // the run carries on: a detector interval must not be able to end a recording this way.
+  float left = 100, size = 120;
+  std::vector<Observation> seen;
+  for (uint64_t sequence = 0; sequence < 6; ++sequence, left += 4, size -= 16)
+    seen = Step(*tracker, sequence, {{left, 20, left + size, 20 + size, .9f, 0, 0}});
+  Check(seen.size() == 1, "a shrinking track was not confirmed");
+  bool dropped = false;
+  uint64_t sequence = 6;
+  for (; sequence < 2000 && !dropped; ++sequence) {
+    auto result = tracker->PredictSkipped(sequence);
+    Check(result.ok(), "a collapsed prediction ended the run instead of dropping its track");
+    dropped = result->empty();
+  }
+  Check(dropped, "a shrinking track was carried for ever");
+  // The tracker still works: a measurement after the drop starts a new track.
+  Check(Step(*tracker, sequence, {Box(10, .9f)}).empty(), "a track after the drop was not tentative");
+
+  // The cadence a detector interval really produces: one frame read, then the interval's frames passed
+  // by, over and over. A read frame predicts before it measures, and the frames before it were not
+  // measured either, so the collapse lands on a read frame about one time in `interval + 1`. It must
+  // not end the run there either.
+  for (const uint64_t interval : {uint64_t(1), uint64_t(5), uint64_t(30)}) {
+    auto run = Tracker(Config());
+    float at = 100;
+    for (uint64_t frame = 0; frame < 600; ++frame, at += 2) {
+      const float side = std::max(15.f, 120 - 3.f * static_cast<float>(frame));
+      auto result = frame % (interval + 1) == 0 ? run->Update(frame, {{at, 20, at + side, 20 + 2 * side, .9f, 0, 0}})
+                                                : run->PredictSkipped(frame);
+      if (!result.ok())
+        throw std::runtime_error(
+            "a collapsed prediction ended a run at interval " + std::to_string(interval) + ", frame " +
+            std::to_string(frame) + ": " + result.status().ToString());
+    }
+  }
+}
 void Association() {
   auto config = Config();
   config.confirmation_frames = 1;
@@ -144,6 +184,7 @@ int main() {
   try {
     Lifecycle();
     SkippedInference();
+    CollapsedPrediction();
     Association();
     GlobalAssignment();
     InvalidAndBounded();

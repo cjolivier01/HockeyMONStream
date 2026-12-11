@@ -109,6 +109,94 @@ int main(int argc, char** argv) {
         Check(admitted.ok(), "A runner that frames by the rink map refused rink framing: " + admitted.ToString());
       }
     }
+    // The detector's interval is admitted by the runner whose detector can pass frames by, and by that alone.
+    // Zero is every frame, which either runner reads. A negative interval is refused by both.
+    {
+      const auto interval = [&](const char* value, bool detects) {
+        auto config = hm::config::ResolveProgramConfiguration(
+            baseline,
+            YAML::Node(YAML::NodeType::Map),
+            YAML::Node(YAML::NodeType::Map),
+            native,
+            {video, std::string("pipeline.primary-gie.interval=") + value});
+        Check(config.ok(), config.status().ToString());
+        return hm::program::ValidateAmdProgramAdmission(*config, true, true, true, detects);
+      };
+      Check(interval("0", false).ok() && interval("0", true).ok(), "An interval of zero was refused");
+      Check(interval("1", true).ok() && interval("3", true).ok(), "A runner that passes frames by refused an interval");
+      Check(
+          absl::IsUnimplemented(interval("1", false)),
+          "A runner that records, frames and draws, and reads every frame, admitted an interval");
+      for (const bool detects : {false, true})
+        Check(absl::IsInvalidArgument(interval("-1", detects)), "A negative interval was admitted");
+      Check(absl::IsInvalidArgument(interval("often", true)), "An interval that is no number was admitted");
+      // A track that missed a detection waits `interval + 1` frames for the next one, so an interval
+      // past the frames it may wait is refused. The bound comes from the configuration, not from a
+      // number written here, so the baseline can change it without turning this red.
+      const auto with_budget = [&](const char* value, const char* frames) {
+        auto user = YAML::Node(YAML::NodeType::Map);
+        user["runtime"]["amd"]["tracker"]["keep_lost_frames"] = frames;
+        auto config = hm::config::ResolveProgramConfiguration(
+            baseline,
+            user,
+            YAML::Node(YAML::NodeType::Map),
+            native,
+            {video, std::string("pipeline.primary-gie.interval=") + value});
+        Check(config.ok(), config.status().ToString());
+        return hm::program::ValidateAmdProgramAdmission(*config, true, true, true, true);
+      };
+      Check(with_budget("100", "120").ok(), "A game that keeps a track longer refused an interval it allows");
+      // A track the detector misses waits `interval + 1` frames, so the budget must be more than the
+      // interval, not equal to it: at equality the track is erased before the next detection.
+      Check(with_budget("29", "30").ok(), "An interval one inside the budget was refused");
+      Check(absl::IsInvalidArgument(with_budget("30", "30")), "An interval equal to the budget was admitted");
+      Check(absl::IsInvalidArgument(with_budget("31", "30")), "An interval past the budget was admitted");
+      Check(
+          absl::IsInvalidArgument(with_budget("10", "5")),
+          "A game that keeps a track briefly admitted a long interval");
+      // Zero is every frame, which no budget bounds: a negative or absent one must not refuse it.
+      Check(with_budget("0", "-1").ok(), "A negative budget refused reading every frame");
+      {
+        auto user = YAML::Node(YAML::NodeType::Map);
+        user["runtime"]["amd"]["tracker"]["keep_lost_frames"] = YAML::Node(YAML::NodeType::Null);
+        auto config = hm::config::ResolveProgramConfiguration(
+            baseline, user, YAML::Node(YAML::NodeType::Map), native, {video, "pipeline.primary-gie.interval=1"});
+        Check(config.ok(), config.status().ToString());
+        Check(
+            absl::IsInvalidArgument(hm::program::ValidateAmdProgramAdmission(*config, true, true, true, true)),
+            "An interval was admitted with no budget to check it against");
+      }
+      // Two crops of one frame in one batch leave no room to pass frames by. The detector refuses the
+      // pair when it is built; admission refuses it before the GPU is touched.
+      const auto tiled = [&](const char* value) {
+        auto config = hm::config::ResolveProgramConfiguration(
+            baseline,
+            YAML::Node(YAML::NodeType::Map),
+            YAML::Node(YAML::NodeType::Map),
+            native,
+            {video,
+             std::string("pipeline.primary-gie.interval=") + value,
+             "pipeline.primary-gie.tiled-inference.enable=1"});
+        Check(config.ok(), config.status().ToString());
+        return hm::program::ValidateAmdProgramAdmission(*config, true, true, true, true);
+      };
+      Check(tiled("0").ok(), "Tiled inference on every frame was refused");
+      Check(absl::IsInvalidArgument(tiled("2")), "Tiled inference with an interval was admitted");
+      // A tiled setting neither the detector nor this check can read is refused here, not dropped.
+      for (const auto* malformed :
+           {"pipeline.primary-gie.tiled-inference.enable=2", "pipeline.primary-gie.tiled-inference.overlap=9"}) {
+        auto config = hm::config::ResolveProgramConfiguration(
+            baseline,
+            YAML::Node(YAML::NodeType::Map),
+            YAML::Node(YAML::NodeType::Map),
+            native,
+            {video, "pipeline.primary-gie.interval=2", malformed});
+        Check(config.ok(), config.status().ToString());
+        Check(
+            !hm::program::ValidateAmdProgramAdmission(*config, true, true, true, true).ok(),
+            std::string("A tiled setting that cannot be read was admitted: ") + malformed);
+      }
+    }
     // The drawing switches are admitted by the runner whose cropper and play tracker take them, and by that
     // alone: recording telemetry and framing by the rink map do not admit them.
     const auto admit =

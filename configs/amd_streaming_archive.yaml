@@ -46,6 +46,12 @@ sink7:
 primary-gie:
   enable: 1
   config-file: config_infer_yolov8_hockey_fp16.yaml
+  # Frames the detector passes by after each one it reads. The NVIDIA
+  # application's structural file carries this key for the same reason: with
+  # it always present, the runner always replaces the inference file's own
+  # value, so the one admission checks is the one the detector uses. It is
+  # under every other layer, so a game, a user overlay or `--options` sets it.
+  interval: 0
 ds-fieldmask:
   enable: 1
 tracker:
