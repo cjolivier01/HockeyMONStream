@@ -290,6 +290,7 @@ void merge_detector_runtime_tuning(DsPlayTrackerRuntimeTuning* state, const DsPl
   merge_optional(&state->overshoot_scale_speed_ratio, update.overshoot_scale_speed_ratio);
   merge_optional(&state->min_considered_group_velocity, update.min_considered_group_velocity);
   merge_optional(&state->group_ratio_threshold, update.group_ratio_threshold);
+  merge_optional(&state->breakaway_edge_bias, update.breakaway_edge_bias);
   merge_optional(&state->group_velocity_speed_ratio, update.group_velocity_speed_ratio);
   merge_optional(&state->scale_speed_constraints, update.scale_speed_constraints);
   merge_optional(&state->nonstop_delay_count, update.nonstop_delay_count);

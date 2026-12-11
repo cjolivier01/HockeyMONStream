@@ -13150,6 +13150,15 @@ bool test_camera_controls(HStreamWindow* window) {
          "min-considered-group-velocity",
          6.2,
          "A skater counts toward a breakaway"},
+        {"Breakaway_Edge_Bias_x100",
+         0,
+         100,
+         70,
+         62,
+         "edge_bias",
+         "breakaway-edge-bias",
+         0.62,
+         "Where the breakaway target sits"},
         {"Breakaway_Group_Share_x100",
          50,
          100,
@@ -13528,6 +13537,7 @@ bool test_camera_controls(HStreamWindow* window) {
     direct_overrides["rink"]["camera"]["breakaway_detection"]["overshoot_scale_speed_ratio"] = 0.83;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["min_considered_group_velocity"] = 6.0;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["group_ratio_threshold"] = 0.62;
+    direct_overrides["rink"]["camera"]["breakaway_detection"]["edge_bias"] = 0.3;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["group_velocity_speed_ratio"] = 0.45;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["scale_speed_constraints"] = 2.5;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["nonstop_delay_count"] = 7;
@@ -13583,6 +13593,8 @@ bool test_camera_controls(HStreamWindow* window) {
                   nullptr) &&
               !lookup_yaml_path(
                   after_direct_reset, {"rink", "camera", "breakaway_detection", "group_ratio_threshold"}, nullptr) &&
+              !lookup_yaml_path(
+                  after_direct_reset, {"rink", "camera", "breakaway_detection", "edge_bias"}, nullptr) &&
               !lookup_yaml_path(
                   after_direct_reset,
                   {"rink", "camera", "breakaway_detection", "group_velocity_speed_ratio"},
@@ -16527,7 +16539,8 @@ bool test_preset_reload_with_missing_tracker() {
       // A share between two slider steps, a skater speed equal to the baseline, and the other three
       // away from it.
       "  camera: {breakaway_detection: {group_ratio_threshold: 0.625, min_considered_group_velocity: 4.5,\n"
-      "    group_velocity_speed_ratio: 0.45, scale_speed_constraints: 2.5, nonstop_delay_count: 7}}\n"
+      "    edge_bias: 0.625, group_velocity_speed_ratio: 0.45, scale_speed_constraints: 2.5,\n"
+      "    nonstop_delay_count: 7}}\n"
       "hstream_ui:\n"
       "  stitching_calibration: {frame_count: 4, control_points: 1700}\n"
       "  playback_start_time: '00:12:30.250'\n");
@@ -16614,7 +16627,7 @@ bool test_preset_reload_with_missing_tracker() {
       const auto saved = YAML::LoadFile(config_path);
       // Untouched breakaway detection is kept as written: the share is not
       // rounded to its slider step and the default-valued speed is not dropped.
-      YAML::Node kept_share, kept_speed;
+      YAML::Node kept_share, kept_speed, kept_bias;
       bool kept_others = true;
       kept_others &= saved["rink"]["camera"]["follower_box_scale_width"].as<double>() == 1.456 &&
           saved["rink"]["camera"]["follower_box_scale_height"].as<double>() == 1.678;
@@ -16630,6 +16643,8 @@ bool test_preset_reload_with_missing_tracker() {
               lookup_yaml_path(
                   saved, {"rink", "camera", "breakaway_detection", "group_ratio_threshold"}, &kept_share) &&
                   kept_share.as<double>() == 0.625 &&
+                  lookup_yaml_path(saved, {"rink", "camera", "breakaway_detection", "edge_bias"}, &kept_bias) &&
+                  kept_bias.as<double>() == 0.625 &&
                   lookup_yaml_path(
                       saved, {"rink", "camera", "breakaway_detection", "min_considered_group_velocity"}, &kept_speed) &&
                   kept_speed.as<double>() == 4.5 && kept_others &&
