@@ -2748,12 +2748,14 @@ ends the carry is the box collapsing, which happens the sooner the faster the
 track was shrinking when it was last measured.
 
 That key bounds a different thing, and it is why the interval is bounded by
-it. A track the detector does not find keeps the frame it was last measured
+it. A track the detector does not find keeps the last frame it was current
 on, so the next detection is `interval + 1` frames away, and the key is how
-many frames it may wait. Past that bound a track the detector missed once is
-erased before the detector looks again. An interval past it is therefore
+many frames it may wait before the tracker erases it. An interval of the
+budget or more therefore loses every track the detector misses once, and is
 refused at admission, as is tiled inference together with a nonzero interval,
-which the detector refuses as well. The structural file carries `interval: 0`
+which the detector refuses as well. A new track still needs its two
+confirming detections after that, which at an interval is two more read
+frames away. The structural file carries `interval: 0`
 so the key is always present and the value admission checks is the one the
 detector uses. The default AMD runner reads every frame and refuses another
 interval.

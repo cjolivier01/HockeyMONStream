@@ -146,8 +146,11 @@ int main(int argc, char** argv) {
         return hm::program::ValidateAmdProgramAdmission(*config, true, true, true, true);
       };
       Check(with_budget("100", "120").ok(), "A game that keeps a track longer refused an interval it allows");
-      Check(with_budget("30", "30").ok(), "An interval equal to the budget was refused");
-      Check(absl::IsInvalidArgument(with_budget("31", "30")), "An interval one past the budget was admitted");
+      // A track the detector misses waits `interval + 1` frames, so the budget must be more than the
+      // interval, not equal to it: at equality the track is erased before the next detection.
+      Check(with_budget("29", "30").ok(), "An interval one inside the budget was refused");
+      Check(absl::IsInvalidArgument(with_budget("30", "30")), "An interval equal to the budget was admitted");
+      Check(absl::IsInvalidArgument(with_budget("31", "30")), "An interval past the budget was admitted");
       Check(
           absl::IsInvalidArgument(with_budget("10", "5")),
           "A game that keeps a track briefly admitted a long interval");

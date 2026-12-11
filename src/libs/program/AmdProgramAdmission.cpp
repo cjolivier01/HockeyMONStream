@@ -184,24 +184,24 @@ absl::Status ValidateAmdProgramAdmission(
       if (skipped != 0 && !detects_at_intervals)
         return absl::UnimplementedError("AMD Program currently requires pipeline.primary-gie.interval=0");
       if (skipped != 0) {
-        // A track that misses a detection has its last measured frame frozen,
+        // A track the detector misses keeps the last frame it was current on,
         // so the next detection is `interval + 1` frames away, and
         // `runtime.amd.tracker.keep_lost_frames` is how many frames it may
-        // wait. Past that bound a track the detector did not find is erased
-        // before the detector looks again, and can never be recovered, so the
-        // interval is refused here rather than giving a picture whose players
-        // come and go. The key has no compiled-in default, as the tracker's
-        // own resolver has none.
+        // wait: the tracker erases it once that wait is longer. An interval
+        // of the budget or more therefore loses every track the detector
+        // misses once, so it is refused here rather than giving a picture
+        // whose players come and go. The key has no compiled-in default, as
+        // the tracker's own resolver has none.
         const auto kept = get_node(config.values, "runtime.amd.tracker.keep_lost_frames");
         if (!kept || !kept->IsScalar())
           return absl::InvalidArgumentError(
               "Missing scalar runtime.amd.tracker.keep_lost_frames, which bounds pipeline.primary-gie.interval");
         const auto budget = kept->as<int64_t>();
-        if (skipped > budget)
+        if (skipped >= budget)
           return absl::InvalidArgumentError(
-              "pipeline.primary-gie.interval=" + std::to_string(skipped) +
-              " waits longer for the next detection than runtime.amd.tracker.keep_lost_frames=" +
-              std::to_string(budget) + " lets a track that missed one live");
+              "pipeline.primary-gie.interval=" + std::to_string(skipped) + " waits " + std::to_string(skipped + 1) +
+              " frames for the next detection, which runtime.amd.tracker.keep_lost_frames=" + std::to_string(budget) +
+              " does not let a track that missed one live");
         // Two crops of one frame in one batch leave no room to pass frames
         // by. The detector refuses the pair when it is built; refusing it
         // here keeps a launch that cannot run from reaching the GPU at all.
