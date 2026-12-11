@@ -136,12 +136,18 @@ void CheckBreakawayDetection(
   configured_detection["group_velocity_speed_ratio"] = 1.25;
   configured_detection["scale_speed_constraints"] = 0;
   configured_detection["nonstop_delay_count"] = 9;
+  configured_detection["edge_bias"] = 0.85;
   const auto read = hm::tracking::ReadPlaytrackerControlValues(configured);
   Check(
       read.ok() && read->at("Breakaway_Skater_Speed_x10") == 45 && read->at("Breakaway_Group_Share_x100") == 75 &&
           read->at("Breakaway_Catch_Up_Gain_x100") == 125 && read->at("Breakaway_Speed_Limit_Scale_x10") == 0 &&
-          read->at("Breakaway_Nonstop_Frames") == 9,
+          read->at("Breakaway_Nonstop_Frames") == 9 && read->at("Breakaway_Edge_Bias_x100") == 85,
       "Configured breakaway detection was not read back in slider units");
+  configured_detection.remove("edge_bias");
+  Check(
+      !hm::tracking::ReadPlaytrackerControlValues(configured).ok(),
+      "A missing breakaway edge bias was silently supplied");
+  configured_detection["edge_bias"] = 0.85;
   // The tracker refuses a share below one half, so it cannot be a control value.
   configured_detection["group_ratio_threshold"] = 0.4;
   Check(
@@ -186,7 +192,8 @@ void CheckCameraExperimentDefaults(const YAML::Node& baseline, const hm::trackin
   // The dialog shows Program's controls, not its role filters.
   const auto shown = resolved->size();
   Check(
-      shown == 22 && resolved->count("Follower_Box_Scale_x100") && !resolved->count("Ignore_Referees") &&
+      shown == 23 && resolved->count("Follower_Box_Scale_x100") && resolved->count("Breakaway_Edge_Bias_x100") &&
+          !resolved->count("Ignore_Referees") &&
           !resolved->count("Ignore_Goalies"),
       "The set of controls Camera Experiments resolves changed");
 

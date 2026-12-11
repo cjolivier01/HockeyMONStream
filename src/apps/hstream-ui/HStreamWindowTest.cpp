@@ -6366,15 +6366,21 @@ bool test_pipeline_buttons(HStreamWindow* window) {
           "The runtime log must take its background from the application palette, not a forced dark one")) {
     return false;
   }
-  // Both expand into whatever their pane gives them, but only Stitched holds a
-  // floor. Program sits above a fixed Apply footer, so a floor there pushes the
-  // footer off the bottom of a short window; its pages scroll instead.
+  // Both expand into whatever their pane gives them; only Stitched pins a
+  // floor. Program's 0 is 50d6c81ff, which left its minimum to the tab
+  // widget's own minimumSizeHint. Note before changing either: qSmartMinSize
+  // *replaces* minimumSizeHint with an explicit minimum rather than taking
+  // the larger of the two, so a positive minimum always binds and 0 is not
+  // simply "smaller than 220" -- with 0 the floor becomes that hint, which
+  // may land either side of it. The window's real floor is guarded by "The
+  // normal UI minimum size must fit the supported 1440x900 viewport" below,
+  // not by these numbers.
   if (!expect(
           program_control_tabs->minimumHeight() == 0 &&
               program_control_tabs->sizePolicy().verticalPolicy() == QSizePolicy::Expanding &&
               stitched_control_tabs->minimumHeight() == 220 &&
               stitched_control_tabs->sizePolicy().verticalPolicy() == QSizePolicy::Expanding,
-          "Program should shrink above its Apply footer while Stitched keeps its floor")) {
+          "Program's control tabs must pin no minimum height while Stitched keeps its 220 floor; both expand")) {
     return false;
   }
   const QRect stopped_target_rect(preview_target->mapTo(window, QPoint(0, 0)), preview_target->size());
@@ -13150,6 +13156,15 @@ bool test_camera_controls(HStreamWindow* window) {
          "min-considered-group-velocity",
          6.2,
          "A skater counts toward a breakaway"},
+        {"Breakaway_Edge_Bias_x100",
+         0,
+         100,
+         70,
+         62,
+         "edge_bias",
+         "breakaway-edge-bias",
+         0.62,
+         "Where the breakaway target sits"},
         {"Breakaway_Group_Share_x100",
          50,
          100,
@@ -13528,6 +13543,7 @@ bool test_camera_controls(HStreamWindow* window) {
     direct_overrides["rink"]["camera"]["breakaway_detection"]["overshoot_scale_speed_ratio"] = 0.83;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["min_considered_group_velocity"] = 6.0;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["group_ratio_threshold"] = 0.62;
+    direct_overrides["rink"]["camera"]["breakaway_detection"]["edge_bias"] = 0.3;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["group_velocity_speed_ratio"] = 0.45;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["scale_speed_constraints"] = 2.5;
     direct_overrides["rink"]["camera"]["breakaway_detection"]["nonstop_delay_count"] = 7;
@@ -13583,6 +13599,8 @@ bool test_camera_controls(HStreamWindow* window) {
                   nullptr) &&
               !lookup_yaml_path(
                   after_direct_reset, {"rink", "camera", "breakaway_detection", "group_ratio_threshold"}, nullptr) &&
+              !lookup_yaml_path(
+                  after_direct_reset, {"rink", "camera", "breakaway_detection", "edge_bias"}, nullptr) &&
               !lookup_yaml_path(
                   after_direct_reset,
                   {"rink", "camera", "breakaway_detection", "group_velocity_speed_ratio"},
@@ -15066,12 +15084,13 @@ bool test_camera_controls(HStreamWindow* window) {
     activate(stop);
     return false;
   }
-  // Each call sets the five breakaway detection sliders together, so they
+  // Each call sets the six breakaway detection sliders together, so they
   // coalesce into one update that the native loader must read back.
-  const auto publish_breakaway = [&](const std::array<int, 5>& values) {
-    static constexpr std::array<const char*, 5> ids{
+  const auto publish_breakaway = [&](const std::array<int, 6>& values) {
+    static constexpr std::array<const char*, 6> ids{
         "Breakaway_Skater_Speed_x10",
         "Breakaway_Group_Share_x100",
+        "Breakaway_Edge_Bias_x100",
         "Breakaway_Catch_Up_Gain_x100",
         "Breakaway_Speed_Limit_Scale_x10",
         "Breakaway_Nonstop_Frames"};
@@ -15092,8 +15111,9 @@ bool test_camera_controls(HStreamWindow* window) {
       const auto runtime = DsPlayTrackerLoadRuntimeTuning(newest_live_playtracker_config().string());
       return runtime.ok() && runtime->min_considered_group_velocity == values[0] / 10.0f &&
           runtime->group_ratio_threshold == values[1] / 100.0f &&
-          runtime->group_velocity_speed_ratio == values[2] / 100.0f &&
-          runtime->scale_speed_constraints == values[3] / 10.0f && runtime->nonstop_delay_count == values[4];
+          runtime->breakaway_edge_bias == values[2] / 100.0f &&
+          runtime->group_velocity_speed_ratio == values[3] / 100.0f &&
+          runtime->scale_speed_constraints == values[4] / 10.0f && runtime->nonstop_delay_count == values[5];
     };
     for (int i = 0; i < 100 && !published(); ++i) {
       QApplication::processEvents();
@@ -15104,10 +15124,10 @@ bool test_camera_controls(HStreamWindow* window) {
   // The second update returns the sliders to their defaults. Reset Controls
   // below then finds them unchanged, so only its own list can publish them.
   if (!expect(
-          publish_breakaway({55, 62, 0, 25, 7}),
+          publish_breakaway({55, 62, 85, 0, 25, 7}),
           "Breakaway detection sliders should publish one acknowledged live update in the tracker's units") ||
       !expect(
-          publish_breakaway({45, 50, 30, 30, 2}),
+          publish_breakaway({45, 50, 70, 30, 30, 2}),
           "Returning breakaway detection to its defaults while playing should publish the defaults")) {
     std::cerr << YAML::LoadFile(newest_live_playtracker_config().string()) << '\n';
     activate(stop);
@@ -15115,7 +15135,7 @@ bool test_camera_controls(HStreamWindow* window) {
   }
   {
     // The HockeyMON runner refuses tuning fields it does not know, and it has
-    // none for breakaway detection. There the five are next-run choices, and
+    // none for breakaway detection. There the six are next-run choices, and
     // the controls it does know stay live.
     HStreamWindowTestAccess::setActiveHockeyMonProgram(window, true);
     auto* share = require_child<QSlider>(window, "cameraSlider_Breakaway_Group_Share_x100");
@@ -16525,7 +16545,8 @@ bool test_preset_reload_with_missing_tracker() {
       // A share between two slider steps, a skater speed equal to the baseline, and the other three
       // away from it.
       "  camera: {breakaway_detection: {group_ratio_threshold: 0.625, min_considered_group_velocity: 4.5,\n"
-      "    group_velocity_speed_ratio: 0.45, scale_speed_constraints: 2.5, nonstop_delay_count: 7}}\n"
+      "    edge_bias: 0.625, group_velocity_speed_ratio: 0.45, scale_speed_constraints: 2.5,\n"
+      "    nonstop_delay_count: 7}}\n"
       "hstream_ui:\n"
       "  stitching_calibration: {frame_count: 4, control_points: 1700}\n"
       "  playback_start_time: '00:12:30.250'\n");
@@ -16612,7 +16633,7 @@ bool test_preset_reload_with_missing_tracker() {
       const auto saved = YAML::LoadFile(config_path);
       // Untouched breakaway detection is kept as written: the share is not
       // rounded to its slider step and the default-valued speed is not dropped.
-      YAML::Node kept_share, kept_speed;
+      YAML::Node kept_share, kept_speed, kept_bias;
       bool kept_others = true;
       kept_others &= saved["rink"]["camera"]["follower_box_scale_width"].as<double>() == 1.456 &&
           saved["rink"]["camera"]["follower_box_scale_height"].as<double>() == 1.678;
@@ -16628,6 +16649,8 @@ bool test_preset_reload_with_missing_tracker() {
               lookup_yaml_path(
                   saved, {"rink", "camera", "breakaway_detection", "group_ratio_threshold"}, &kept_share) &&
                   kept_share.as<double>() == 0.625 &&
+                  lookup_yaml_path(saved, {"rink", "camera", "breakaway_detection", "edge_bias"}, &kept_bias) &&
+                  kept_bias.as<double>() == 0.625 &&
                   lookup_yaml_path(
                       saved, {"rink", "camera", "breakaway_detection", "min_considered_group_velocity"}, &kept_speed) &&
                   kept_speed.as<double>() == 4.5 && kept_others &&

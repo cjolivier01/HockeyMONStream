@@ -225,6 +225,7 @@ fs::path write_minimal_config(const fs::path& dir) {
   out << "  fps-speed-scale: 1.0\n";
   out << "  min-considered-group-velocity: 3.0\n";
   out << "  group-ratio-threshold: 0.5\n";
+  out << "  breakaway-edge-bias: 0.7\n";
   out << "  group-velocity-speed-ratio: 0.3\n";
   out << "  scale-speed-constraints: 3.0\n";
   out << "  nonstop-delay-count: 2\n";
