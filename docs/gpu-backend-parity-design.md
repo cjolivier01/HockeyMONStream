@@ -29,7 +29,7 @@ NVIDIA application sources stay outside the AMD build.
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | The shipped FP16 model misses the 99% detector gate in both inference modes. |
-| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. The shared play tracker records its telemetry database, and a managed run publishes it with the archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The runtime property and tone controls, the play tracker's camera at a seek, a detector interval and the terminal progress UI, all four [written on branches and not merged](#work-in-progress). The desktop cases against the streaming CLI, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
+| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. The shared play tracker records its telemetry database, and a managed run publishes it with the archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. A running graph takes the desktop's property commands, its tone sliders, its players' drawing command and its Pipeline tab. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The runtime property and tone controls, the play tracker's camera at a seek, a detector interval and the terminal progress UI, all four [in open pull requests](#work-in-progress). The desktop cases against the streaming CLI, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. In a ROCm build an ONNX session asked for on the GPU runs on the CPU, so the rink model that calibration uses loads on an AMD host. | Automatic calibration, of which [the application's half](#stitching-calibration-on-amd) is missing. Streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
@@ -169,19 +169,22 @@ and segmented a stitched frame. The smoke test loads it three times and took
 
 ### Work in progress
 
-Four further units of milestone 8 are written and not merged. Each is a
-branch on `origin` with no pull request, stacked in this order above the
-drawing unit of this change. A unit's pull request takes its row out of
-this table and its clause out of the milestone table's open column:
+The last four units of milestone 8 are in open pull requests, each stacked on
+the one before it and each targeting `master`. The milestone table's left
+column describes what they deliver; its open column names them until they
+merge, and a merge takes that unit out of both this list and that clause:
 
-| Branch | What it does | State |
-| --- | --- | --- |
-| `parity-streaming-controls` | Runtime property controls, live tone controls and the Pipeline tab's properties. | One commit. Seventeen points of one pre-review are open, among them: a batch that is not applied as a whole, rollback snapshots, value parsing that differs from NVIDIA's, and the default runner's refusal, which makes the desktop retry. |
-| `parity-streaming-seek-camera` | The play tracker's camera at a seek, seeded from a recording. | One commit, not reviewed. |
-| `parity-streaming-interval` | A detector interval other than every frame. | Two commits, not reviewed. |
-| `parity-streaming-progress-ui` | The terminal progress UI and its options. | One commit, not reviewed. |
+- Runtime property controls, live tone controls and the Pipeline tab's
+  properties.
+  [https://github.com/cjolivier01/HockeyMONStream/pull/600](https://github.com/cjolivier01/HockeyMONStream/pull/600)
+- The play tracker's camera at a seek, seeded from a recording.
+  [https://github.com/cjolivier01/HockeyMONStream/pull/601](https://github.com/cjolivier01/HockeyMONStream/pull/601)
+- A detector interval other than every frame.
+  [https://github.com/cjolivier01/HockeyMONStream/pull/602](https://github.com/cjolivier01/HockeyMONStream/pull/602)
+- The terminal progress UI and its options.
+  [https://github.com/cjolivier01/HockeyMONStream/pull/603](https://github.com/cjolivier01/HockeyMONStream/pull/603)
 
-The reviews named above, their prompts and the evidence scripts are on the
+The reviews of each, their prompts and the evidence scripts are on the
 development hosts' shared home under `~/.hstream-parity/`, not in the
 repository.
 
@@ -1498,7 +1501,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Preview mini-map † | Missing in the default CLI. The opt-in streaming CLI draws it on its Program preview and on its Stitched preview | 8 |
 | Diagnostic drawing: the three switches of the shared cropper and play tracker † | Refused by the default CLI. The opt-in streaming CLI gives them to those elements, and its cropper draws the tracked players' boxes on the Program picture | 8 |
 | Five canonical drawing switches no native code reads: boundaries, all detections, trajectories, speed, ice mask | Refused when on | Not applicable until an element draws them |
-| Runtime property controls, live tone controls, Pipeline tab | Missing | 8 |
+| Runtime property controls, live tone controls, Pipeline tab | Missing in the default CLI. The opt-in streaming CLI takes the desktop's property commands, with them its tone sliders, the players' drawing command, and the Pipeline tab's requests. Live rotation's epoch and the scoreboard selector's two properties stay refused | 8 |
 | Terminal progress UI and its options | Missing | 8 |
 | AMD package, installed runtime layout, installed `run.sh` | Missing | 8 |
 | Automatic calibration, stitching calibration mode, reframe, and their CLI options | Missing | 9a |

@@ -2853,10 +2853,14 @@ which channel is shown: Program's bridge converts every picture and its sink
 takes every one, shown or not.
 
 The runner takes the desktop's preview launch arguments, its preview launch
-variables and its preview commands. Other commands the desktop sends, such as
-`@set-property playcropper0 scoreboard-position=...`, this runtime's parser
-answers as unsupported, as the default one does. The desktop itself cannot yet start this runner for playback: it
-names an application YAML, which this entry point refuses. The cases that
+variables and its preview commands. It also takes the desktop's property
+commands, its players' drawing and its Pipeline tab, which the section on
+runtime commands below describes: it answers every command the desktop
+sends, where the default runner answers most of them as commands it does not
+have. The NVIDIA CLI's typed `set-tone-controls` and `query-tone-controls`
+transaction, which the desktop does not use — its tone sliders are property
+commands — is still not implemented here. The desktop itself cannot yet start this runner for
+playback: it names an application YAML, which this entry point refuses. The cases that
 qualify the previews launch the runner with the desktop's arguments and
 without that file.
 
@@ -3072,6 +3076,105 @@ handed to the sink; a picture whose drawing ran out of the compositor's budget
 is said to be without its map. The previews' map is their own: an archive
 beside them carries a map only when `output.rink-map` asks. The default
 runner's preview has no map.
+
+The runner also takes what the desktop tells a running graph by name. The
+stitcher is `hmstitcher0`, the play tracker `dsplaytracker0` and the cropper
+`playcropper0`, the names the desktop addresses.
+
+- `@set-property ELEMENT PROPERTY=VALUE`, and `@set-properties`, which holds
+  several assignments separated by `;`. `program/RuntimeProperties` applies
+  one command's assignments together or not at all. Each is checked first:
+  the list must admit it, the graph must hold the element, and the property
+  must be one the element lets change while it plays, and its value must
+  convert and be in range. Then each is set in order, and a failure puts back
+  what was set before it. An assignment that was applied is answered `runtime
+  property ELEMENT PROPERTY=VALUE`, with the value as it was sent. A command
+  that failed is answered once, with `runtime command failed:` and the
+  element, the property and the reason.
+- A command of several assignments is put back whole, so every property in
+  one must be able to go back to what it was. The NVIDIA application refuses
+  a batch holding a property it cannot read; this runner refuses the same,
+  and also one whose getter does not answer with what its setter wrote.
+  `runtime-tuning-config-file` is the first kind, and the tracker takes the
+  file as it is set. `fixed-edge-rotation-angle` is the second: it writes the
+  left and the right angle and reads one number, so putting back what it read
+  would lose a launch that gave the sides different values. So is the
+  cropper's `player-drawing-layers`, which reads zero until the first live
+  mask is set. Each is still set by a command of one, which has nothing
+  before it to put back.
+- The list is the NVIDIA application's, `RuntimePropertyAllowlist.h`, less
+  three properties this runner has no owner for yet. `stitched-output-epoch`
+  belongs to live rotation. `scoreboard-perspective-polygon` and
+  `scoreboard-reselect` belong to the interactive scoreboard selector.
+- The list admits `dsplaytracker0 draw`, and setting it is answered as a
+  failure: the element is a `vpplaytracker`, which reads `draw` from its
+  private configuration and has no property of that name for either runner
+  to set. The NVIDIA application admits and then refuses it the same way.
+  The desktop's live drawing does not go through this command; it sends
+  `@set-player-drawing`, which this runner answers.
+- Every `runtime property` and `runtime command failed:` line is framed on
+  its own lines, as the `HSTREAM_` records are, because the desktop anchors
+  both at the start of a line and an SDK diagnostic can otherwise leave a line
+  unfinished before one of them. The CLI's print handler does it, so the lines
+  reach the session's diagnostics log as the other records do.
+- The desktop's tone sliders use those commands. A run prints
+  `HSTREAM_HIGH_BIT_DEPTH mode=forced-on enabled=1 sources=0 unknown=0
+  minimum-source-bit-depth=0` when it starts: this runner always stitches in
+  high bit depth, and the record makes the desktop send the tone to
+  `hmstitcher0`. The launch gives the tone to the stitcher, and the edge
+  angles to the play tracker and the cropper, as those elements' own
+  properties, as the NVIDIA application does. A property then reads what its
+  element applies.
+- A tone edit the desktop addresses to `playcropper0` is applied to the
+  stitcher. The desktop picks the element from the precision record, and a
+  run it has not read one from yet sends the cropper, which has the same
+  videoprep properties: the edit would adjust the Program picture a second
+  time, after the panorama the stitched archive keeps. The answer names the
+  element the command named, failures too, since that is what the desktop
+  matches its own pending edit against.
+- `@set-player-drawing GENERATION LAYERS` has the cropper draw the layers on
+  the Program picture. It is answered `HSTREAM_PLAYER_DRAWING status=applied
+  generation=G layers=L`. A generation that is not newer than the last one
+  applied is answered `status=failed` with `reason=stale-generation`. While
+  the boxes are among the layers, the runner keeps the play tracker's players
+  bit set, which colours the tracked players. The other four layers draw
+  player analytics, which this runner does not compute.
+- The cropper's `player-drawing-layers` can also be set by name or by the
+  Pipeline tab, as it can on NVIDIA. All three go through one owner here: a
+  command that wrote it is followed by a read of what the element now holds,
+  and the play tracker's bit is computed from that, so boxes a property
+  command turned on are coloured like the ones `@set-player-drawing` turns
+  on. Before the first live mask the property reads zero whatever the launch
+  asked the cropper to draw, so that zero is not written back as a mask.
+- The Pipeline tab. `program/PipelineInspector` answers `@inspect-pipeline`,
+  `@inspect-properties` and `@inspect-set-property` with
+  `HSTREAM_PIPELINE_INSPECTOR` records, from what
+  `pipeline_controller/GstPropertyService` reads of the graph. A `session`
+  record opens the tab's first session once the graph plays. A seek replaces
+  the cameras' elements, and the record after it opens the next session. A
+  request of another session is answered as stale. The tab can set a property
+  that can be read, that its element declares changeable while playing, and
+  whose value is a switch, a number or a choice. A text value is never sent.
+  It can set only what the property commands above admit: the tab offers no
+  other property for editing and refuses one with `This run does not change
+  this property`, so one reader cannot write what the other is fenced from.
+- Reading a property calls its element's getter on the thread servicing the
+  command, and `gst_videoprep_fixate_caps` writes the stitcher's and the
+  cropper's output dimensions on the streaming thread while the first pair
+  negotiates. The NVIDIA application publishes its session at the same point,
+  once the graph plays and before data flows, and its Pipeline tab reads
+  through `GstPropertyService` the same way: the exposure is the element's,
+  shared by both runners, and is not narrowed here for one of them.
+
+The typed `set-tone-controls` transaction is still not implemented, and the
+session record does not offer it. The default runner refuses the property
+commands, the Pipeline tab's requests and `@set-player-drawing` alike, as
+commands it does not have. It does not answer the drawing command in that
+command's own form: the desktop clears what it published on a typed refusal
+and schedules its selection again, so a runner that can never draw would turn
+one operator click into a command every debounce for the rest of the run. The
+typed `reason=no-drawing-targets` belongs to a runner that draws and found no
+target on this graph, which is how the NVIDIA application uses it.
 
 Live input and alternate application YAMLs are outside this entry point. The
 default runner has the Program channel and the Players layer alone.

@@ -12,6 +12,7 @@
 #include <charconv>
 #include <condition_variable>
 #include <csignal>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <mutex>
@@ -24,6 +25,7 @@
 #include "AmdPlaybackRecord.h"
 #include "PlaybackProgress.h"
 #ifdef HSTREAM_STREAMING_PROGRAM
+#include "RuntimePropertyAllowlist.h"
 #include "TelemetryConfiguration.h"
 #include "hstream/src/libs/program/ProgramRunConfiguration.h"
 #include "hstream/src/libs/program/ProgramTelemetryConfig.h"
@@ -776,7 +778,17 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            reset_rates,
            preview ? &*preview : nullptr,
            &overlay_state,
-           drawing}));
+           drawing,
+           // What a running graph may be told by name: the list the NVIDIA
+           // application keeps, less three properties this runner has no
+           // owner for yet. The stitched output's epoch belongs to live
+           // rotation, and the scoreboard's corners and their selection to
+           // the interactive selector.
+           [](std::string_view element, std::string_view property) {
+             return hm::pipeline::is_allowlisted_runtime_property(element, property) &&
+                 property != "stitched-output-epoch" && property != "scoreboard-perspective-polygon" &&
+                 property != "scoreboard-reselect";
+           }}));
   // A stop before the first pair ends the run as cancelled. A run that a seek
   // put at the recording's end completes with no pair, as the default runner's does.
   if (!completed.frames && std::string_view(completed.reason) == "interrupted")
@@ -1272,7 +1284,16 @@ int main(int argc, char** argv) {
   hm::diagnostics::Initialize("hstream-cli", argc ? argv[0] : nullptr);
   g_set_print_handler(+[](const gchar* message) {
     hm::diagnostics::Log("stdout", message ? message : "");
-    hm::WriteRuntimeConsole(message);
+    // `WriteRuntimeConsole` frames what begins with `HSTREAM_`. The desktop
+    // also anchors these two at the start of a line, so they are framed the
+    // same way: an unfinished SDK diagnostic must not leave a command's
+    // answer looking like no answer at all.
+    if (message &&
+        (std::strncmp(message, "runtime property ", 17) == 0 ||
+         std::strncmp(message, "runtime command failed:", 23) == 0))
+      hm::WriteRuntimeRecord(message);
+    else
+      hm::WriteRuntimeConsole(message);
   });
   g_set_printerr_handler(+[](const gchar* message) {
     hm::diagnostics::Log("stderr", message ? message : "");

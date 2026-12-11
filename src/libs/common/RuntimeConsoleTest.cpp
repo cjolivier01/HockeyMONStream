@@ -25,11 +25,17 @@ int main() {
       ::_exit(2);
     ::close(output[1]);
     hm::WriteRuntimeConsole(nullptr);
+    hm::WriteRuntimeRecord(nullptr);
     hm::WriteRuntimeConsole("ordinary-");
     hm::WriteRuntimeConsole("fragment\n");
     std::fputs("unfinished SDK warning: ", stderr);
     hm::WriteRuntimeConsole("HSTREAM_PREVIEW_PRESENTATION {\"version\":1}\n");
     std::fputs("warning continuation\n", stderr);
+    // A record of another name is framed the same way, and so is one with no
+    // newline of its own.
+    std::fputs("another unfinished warning: ", stderr);
+    hm::WriteRuntimeRecord("runtime property hmstitcher0 exposure=0.3");
+    std::fputs("second continuation\n", stderr);
     std::atomic<bool> stop{false};
     std::thread warnings([&] {
       while (!stop.load()) {
@@ -61,7 +67,8 @@ int main() {
   if (::waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
     return 1;
   if (captured.find("ordinary-fragment\nunfinished SDK warning: \nHSTREAM_PREVIEW_PRESENTATION "
-                    "{\"version\":1}\nwarning continuation\n") != 0) {
+                    "{\"version\":1}\nwarning continuation\nanother unfinished warning: \n"
+                    "runtime property hmstitcher0 exposure=0.3\nsecond continuation\n") != 0) {
     std::cerr << "Protocol record was not separated from fragmented diagnostics\n";
     return 1;
   }

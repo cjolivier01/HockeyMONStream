@@ -345,7 +345,27 @@ void populate_range_metadata(GParamSpec* pspec, std::string* minimum_value, std:
 }
 
 absl::Status set_typed_value(GObject* object, GParamSpec* pspec, const std::string& raw_value) {
-  GValue value = G_VALUE_INIT;
+  auto converted = propertyValueFromString(pspec, raw_value);
+  if (!converted.ok())
+    return converted.status();
+  g_object_set_property(object, pspec->name, &converted->value);
+  GParamSpec* acceptance = g_object_class_find_property(G_OBJECT_GET_CLASS(object), "last-property-set-ok");
+  if (acceptance && (acceptance->flags & G_PARAM_READABLE) && G_PARAM_SPEC_VALUE_TYPE(acceptance) == G_TYPE_BOOLEAN) {
+    gboolean accepted = TRUE;
+    g_object_get(object, "last-property-set-ok", &accepted, nullptr);
+    if (!accepted)
+      return absl::FailedPreconditionError(absl::StrCat("Plugin rejected property '", pspec->name, "' value"));
+  }
+  return absl::OkStatus();
+}
+
+} // namespace
+
+absl::StatusOr<PropertyValue> propertyValueFromString(GParamSpec* pspec, const std::string& raw_value) {
+  if (!pspec)
+    return absl::InvalidArgumentError("Cannot convert a value without a property");
+  PropertyValue held;
+  GValue& value = held.value;
   g_value_init(&value, G_PARAM_SPEC_VALUE_TYPE(pspec));
 
   try {
@@ -399,11 +419,9 @@ absl::Status set_typed_value(GObject* object, GParamSpec* pspec, const std::stri
     } else if (G_TYPE_IS_FLAGS(value_type)) {
       g_value_set_flags(&value, parse_flags_value(value_type, raw_value));
     } else if (!gst_value_deserialize(&value, raw_value.c_str())) {
-      g_value_unset(&value);
       return absl::InvalidArgumentError(absl::StrCat("Unsupported property type for '", pspec->name, "'"));
     }
   } catch (const std::exception& ex) {
-    g_value_unset(&value);
     return absl::InvalidArgumentError(
         absl::StrCat(
             "Could not parse property '",
@@ -414,8 +432,7 @@ absl::Status set_typed_value(GObject* object, GParamSpec* pspec, const std::stri
             ex.what()));
   }
 
-  if (g_param_value_validate(pspec, &value)) {
-    g_value_unset(&value);
+  if (g_param_value_validate(pspec, &value))
     return absl::InvalidArgumentError(
         absl::StrCat(
             "Property '",
@@ -423,21 +440,10 @@ absl::Status set_typed_value(GObject* object, GParamSpec* pspec, const std::stri
             "' value '",
             redactSensitiveValueForDisplay(pspec->name, raw_value),
             "' is outside allowed constraints"));
-  }
-
-  g_object_set_property(object, pspec->name, &value);
-  g_value_unset(&value);
-
-  GParamSpec* acceptance = g_object_class_find_property(G_OBJECT_GET_CLASS(object), "last-property-set-ok");
-  if (acceptance && (acceptance->flags & G_PARAM_READABLE) && G_PARAM_SPEC_VALUE_TYPE(acceptance) == G_TYPE_BOOLEAN) {
-    gboolean accepted = TRUE;
-    g_object_get(object, "last-property-set-ok", &accepted, nullptr);
-    if (!accepted) {
-      return absl::FailedPreconditionError(absl::StrCat("Plugin rejected property '", pspec->name, "' value"));
-    }
-  }
-  return absl::OkStatus();
+  return held;
 }
+
+namespace {
 
 void collect_element_tree(GstElement* element, const std::string& parent_path, std::vector<GstElementInfo>* result) {
   if (!element || !result) {

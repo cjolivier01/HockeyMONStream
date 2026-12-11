@@ -8,6 +8,7 @@
 #include <gst/gst.h>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace hm::pipeline {
@@ -75,6 +76,29 @@ bool isSensitivePropertyName(const std::string& property_name);
 std::string redactSensitiveValueForDisplay(const std::string& property_name, const std::string& value);
 
 absl::StatusOr<std::vector<GstPropertyInfo>> listElementProperties(GstElement* element);
+
+// A value a property will take, converted from its text and checked against
+// the property's own range. It owns the `GValue` and unsets it.
+struct PropertyValue {
+  GValue value = G_VALUE_INIT;
+  PropertyValue() = default;
+  PropertyValue(const PropertyValue&) = delete;
+  PropertyValue& operator=(const PropertyValue&) = delete;
+  PropertyValue(PropertyValue&& other) noexcept { std::swap(value, other.value); }
+  PropertyValue& operator=(PropertyValue&& other) noexcept {
+    std::swap(value, other.value);
+    return *this;
+  }
+  ~PropertyValue() {
+    if (G_IS_VALUE(&value))
+      g_value_unset(&value);
+  }
+};
+
+// The text of a value as the property takes it, or why it cannot. Converts
+// and checks the range without touching any element, so a caller that holds
+// several assignments can refuse the lot before it changes one of them.
+absl::StatusOr<PropertyValue> propertyValueFromString(GParamSpec* pspec, const std::string& raw_value);
 
 absl::Status setElementPropertyFromString(
     GstElement* element,

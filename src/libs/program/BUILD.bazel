@@ -45,6 +45,39 @@ cc_test(
 )
 
 cc_library(
+    name = "runtime_properties",
+    srcs = ["RuntimeProperties.cpp"],
+    hdrs = ["RuntimeProperties.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        "//src/apps/hstream-cli:runtime_property_value_parser",
+        "//src/libs/pipeline_controller:gst_property_service",
+        "@com_google_absl//absl/status:statusor",
+        "@gstreamer",
+    ],
+)
+
+cc_test(
+    name = "runtime_properties_test",
+    srcs = ["RuntimePropertiesTest.cpp"],
+    deps = [":runtime_properties", "@gstreamer"],
+)
+
+cc_library(
+    name = "pipeline_inspector",
+    srcs = ["PipelineInspector.cpp"],
+    hdrs = ["PipelineInspector.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["//src/libs/pipeline_controller:gst_property_service", "@gstreamer", "@json_glib"],
+)
+
+cc_test(
+    name = "pipeline_inspector_test",
+    srcs = ["PipelineInspectorTest.cpp"],
+    deps = [":pipeline_inspector", "@gstreamer", "@json_glib"],
+)
+
+cc_library(
     name = "audio_config",
     srcs = ["ProgramAudioConfig.cpp"],
     hdrs = ["ProgramAudioConfig.h"],
@@ -814,9 +847,9 @@ cc_library(
     target_compatible_with = AMD_ONLY,
     deps = [
         ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",
-        ":diagnostic_drawing", ":program_handoff_sink", ":rink_framing", ":rotation_controls", ":runtime_control",
-        ":scoreboard_cropper_properties",
-        ":va_program_bridge",
+        ":diagnostic_drawing", ":pipeline_inspector", ":program_handoff_sink", ":rink_framing", ":rotation_controls",
+        ":runtime_control", ":runtime_properties", ":scoreboard_cropper_properties",
+        ":tone_controls", ":va_program_bridge",
         ":va_program_sink", ":va_sink_conversion", ":va_stereo_graph_source", ":va_stitched_archive_branch",
         "//src/apps/apps-common:encoder_dimension_fit", "//src/apps/apps-common:hstream_batch_demux",
         "//src/apps/apps-common:preview_route_owner", "//src/apps/apps-common:rink_mask_image",

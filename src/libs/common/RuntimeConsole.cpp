@@ -13,6 +13,12 @@ void WriteRuntimeConsole(const char* message) {
     std::fflush(stdout);
     return;
   }
+  WriteRuntimeRecord(message);
+}
+
+void WriteRuntimeRecord(const char* message) {
+  if (!message)
+    return;
   // GStreamer may print a warning in several stderr calls. Even a single
   // stdout write can then begin inside that warning's unfinished line.
   // Lock stderr before stdout, flush older fragments, and frame the entire

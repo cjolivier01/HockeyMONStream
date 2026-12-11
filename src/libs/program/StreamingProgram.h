@@ -1,7 +1,9 @@
 #pragma once
 
+#include <functional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
@@ -158,6 +160,11 @@ struct StreamingProgramRequest {
   // The players' boxes are drawn on the Program picture, which every Program
   // output then carries.
   ProgramDiagnosticDrawing drawing{};
+  // Which properties `@set-property` and `@set-properties` may change, by the
+  // element's name and the property's. The stitcher is `hmstitcher0`, the
+  // play tracker `dsplaytracker0` and the cropper `playcropper0`, the names
+  // the desktop addresses. Without this the two commands are refused.
+  std::function<bool(std::string_view, std::string_view)> runtime_property;
 };
 
 struct StreamingProgramResult {
