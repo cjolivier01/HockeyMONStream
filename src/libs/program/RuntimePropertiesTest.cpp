@@ -324,6 +324,38 @@ int main(int argc, char** argv) {
         ApplyRuntimeProperties(graph, {{"first", "player-drawing-layers", "1"}}, any).ok() && a->layers == 1u,
         "the layers were refused on their own");
 
+    // A failure names the element the command named, where the run applied the assignment elsewhere.
+    // The tone this runner holds on the stitcher is the case: the desktop addresses the cropper until
+    // it has read the precision record, and matches the answer against the element it sent.
+    {
+      const std::vector<PropertyAssignment> named = {
+          {"playcropper0", "shadow-lift", "5"}, {"hmstitcher0", "shadow-lift-black-point", "1"}};
+      const std::vector<PropertyAssignment> applied = {
+          {"hmstitcher0", "shadow-lift", "5"}, {"hmstitcher0", "shadow-lift-black-point", "1"}};
+      // One property's name is the start of another's, so only a whole opening is rewritten.
+      Check(
+          FailureAsAddressed("hmstitcher0 shadow-lift-black-point: 2 is no value", applied, named) ==
+              "hmstitcher0 shadow-lift-black-point: 2 is no value",
+          "a longer property's failure was renamed to the shorter one's");
+      Check(
+          FailureAsAddressed("hmstitcher0 shadow-lift: out of range", applied, named) ==
+              "playcropper0 shadow-lift: out of range",
+          "a redirected assignment's failure kept the element it was applied to");
+      Check(
+          FailureAsAddressed("hmstitcher0 shadow-lift cannot be changed", applied, named) ==
+              "playcropper0 shadow-lift cannot be changed",
+          "the other message shape was not renamed");
+      // An assignment applied where it was addressed, a message naming no assignment, and lists of
+      // different lengths are all returned as they came.
+      Check(
+          FailureAsAddressed("hmstitcher0 shadow-lift-black-point: no", applied, applied) ==
+                  "hmstitcher0 shadow-lift-black-point: no" &&
+              FailureAsAddressed("an assignment is an element, a property", applied, named) ==
+                  "an assignment is an element, a property" &&
+              FailureAsAddressed("hmstitcher0 shadow-lift: no", applied, {named[0]}) == "hmstitcher0 shadow-lift: no",
+          "a message that names nothing of the command was changed");
+    }
+
     // Nothing to apply, no graph and no list of what is allowed are errors, not successes.
     const std::vector<PropertyAssignment> none, mode = {{"second", "mode", "1"}};
     Check(!ApplyRuntimeProperties(graph, none, any).ok(), "an empty batch succeeded");

@@ -284,6 +284,13 @@ int main(int argc, char** argv) {
       Check(
           elsewhere && !json_object_get_boolean_member(elsewhere, "editable"),
           "an element the run does not name was offered");
+      // A path whose length is no number this machine can hold names no element, so the run's list is
+      // not asked at all and nothing of it is offered.
+      asked.clear();
+      const Reply unreadable(
+          fenced.Answer("inspect-properties 15 0 " + generation + " 0 " + Encoded("99999999999999999999:x")));
+      Check(asked.empty(), "the run's list was asked for a path that names no element");
+      Check(unreadable.Text("status") == "error", "a path whose length overflows was read");
     }
 
     // A secret property's value is never sent: one the service knows by its name, and any text.

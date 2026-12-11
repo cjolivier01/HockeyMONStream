@@ -1455,23 +1455,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
              // they are framed as the `HSTREAM_` records are. Their text is
              // what it reads, and is not changed.
              if (!status.ok()) {
-               std::string said(status.message());
-               // A reason opens with the element and property it was applied
-               // to. Say the ones the command named instead, so the desktop
-               // can tell which of its own edits failed. Only that opening is
-               // rewritten, and only where the whole of it matches: one
-               // property's name can be the start of another's.
-               for (size_t index = 0; index < routed.size(); ++index) {
-                 const auto& sent = (*assignments)[index];
-                 if (routed[index].element == sent.element)
-                   continue;
-                 const auto applied = routed[index].element + " " + routed[index].property;
-                 if (said.compare(0, applied.size(), applied) != 0 ||
-                     (said.size() > applied.size() && said[applied.size()] != ':' && said[applied.size()] != ' '))
-                   continue;
-                 said = sent.element + " " + sent.property + said.substr(applied.size());
-                 break;
-               }
+               // A reason names the element the assignment was applied to.
+               // Say the one the command named, so the desktop can tell which
+               // of its own edits failed.
+               const auto said = assignments.ok() ? FailureAsAddressed(status.message(), routed, *assignments)
+                                                  : std::string(status.message());
                g_print("runtime command failed: %s\n", said.c_str());
                return absl::OkStatus();
              }

@@ -186,4 +186,23 @@ absl::Status ApplyRuntimeProperties(
       g_object_set_property(G_OBJECT(entry->element.get()), entry->spec->name, &entry->before);
   return failure;
 }
+
+std::string FailureAsAddressed(
+    std::string_view message,
+    const std::vector<PropertyAssignment>& applied,
+    const std::vector<PropertyAssignment>& named) {
+  std::string said(message);
+  if (applied.size() != named.size())
+    return said;
+  for (size_t index = 0; index < applied.size(); ++index) {
+    if (applied[index].element == named[index].element && applied[index].property == named[index].property)
+      continue;
+    const auto opening = applied[index].element + " " + applied[index].property;
+    if (said.compare(0, opening.size(), opening) != 0 ||
+        (said.size() > opening.size() && said[opening.size()] != ':' && said[opening.size()] != ' '))
+      continue;
+    return named[index].element + " " + named[index].property + said.substr(opening.size());
+  }
+  return said;
+}
 } // namespace hm::program

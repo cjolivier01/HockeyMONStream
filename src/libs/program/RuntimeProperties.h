@@ -40,4 +40,19 @@ absl::Status ApplyRuntimeProperties(
     GstElement* graph,
     const std::vector<PropertyAssignment>& assignments,
     const std::function<bool(std::string_view element, std::string_view property)>& allowed);
+
+// A failure's message, with the element and property it names replaced by the
+// ones the command named, where a caller applied an assignment to another
+// element than it was addressed to. `applied` and `named` are that caller's
+// two lists, of the same length and in the same order.
+//
+// A message opens with the element, a space and the property, and then either
+// `:` or a space. Only that opening is rewritten, and only when the whole of
+// it matches, because one property's name can be the start of another's. The
+// first entry whose opening matches wins; a message naming no entry, or an
+// assignment applied where it was addressed, is returned unchanged.
+std::string FailureAsAddressed(
+    std::string_view message,
+    const std::vector<PropertyAssignment>& applied,
+    const std::vector<PropertyAssignment>& named);
 } // namespace hm::program

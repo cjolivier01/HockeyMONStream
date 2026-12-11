@@ -190,8 +190,8 @@ std::optional<std::string_view> ElementName(std::string_view path) {
       return std::nullopt;
     size_t length = 0;
     const auto digits = path.substr(0, colon);
-    if (digits.empty() ||
-        std::from_chars(digits.data(), digits.data() + digits.size(), length).ptr != digits.data() + digits.size())
+    const auto read = std::from_chars(digits.data(), digits.data() + digits.size(), length);
+    if (digits.empty() || read.ec != std::errc{} || read.ptr != digits.data() + digits.size())
       return std::nullopt;
     path.remove_prefix(colon + 1);
     if (length > path.size())
