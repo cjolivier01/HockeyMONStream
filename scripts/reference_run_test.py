@@ -92,6 +92,20 @@ def results(rates, memory=5000):
     return {"runs": [{"run": index + 1, "exit": 0, "fps": rate, "peak_memory_mib": amount, "memory_readings": 60} for index, (rate, amount) in enumerate(zip(rates, amounts))]}
 
 
+def end(pid):
+    """Kill a process this test left behind, tolerating one that already ended.
+
+    These are cleanup kills, not assertions. The writer below inherits the
+    measured command's stdout pipe and takes SIGPIPE as soon as the
+    measurement closes it, so whether it is still there when the test tidies
+    up is a race the test does not care about either way.
+    """
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def gone(pid, wait=True):
     """Whether process `pid` has ended, waiting a while for it unless told not to: a zombie has."""
     for _ in range(1000 if wait else 1):
@@ -460,7 +474,7 @@ def main():
             if killed:
                 expect(f"the process left {name}", gone(other_pid), True)
             else:
-                os.kill(other_pid, signal.SIGKILL)
+                end(other_pid)
 
         # One that left the group and goes on writing does not keep the measurement reading.
         # It starts writing once the command has printed its two lines and its records, so that what it writes
@@ -475,7 +489,7 @@ def main():
         # Beside the run's log, each memory reading that counted: seconds since the command started, and bytes.
         noted = (scratch / "writer-1.memory").read_text().splitlines()
         expect("the readings written beside the log", (len(noted), all(re.fullmatch(r"\d+\.\d{3} \d+", line) for line in noted)), (first.get("memory_readings"), True))
-        os.kill(other_pid, signal.SIGKILL)
+        end(other_pid)
 
         # A caller that ignores SIGCHLD would have the kernel collect the command, and its status with it.
         ignoring = measure("--runs", "1", *constant, "--", sys.executable, "-c", TWO_RECORDS + "sys.exit(3)", preexec_fn=lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN))
