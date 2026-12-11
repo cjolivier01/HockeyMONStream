@@ -250,6 +250,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   // needs stderr to be a terminal. It starts before the run prepares, and is
   // taken down, with the terminal put back, when this function is left.
   std::unique_ptr<hm::TerminalProgressUi> screen;
+  // Declared before the screen is started and destroyed before the screen is,
+  // so no path out of this function — including a throw from the first draw
+  // below — can free it while the handler installed with it still holds its
+  // address.
+  const absl::Cleanup forget_screen = [] { drawing_screen.store(nullptr, std::memory_order_relaxed); };
   if (args.progress_ui) {
     hm::TerminalProgressOptions screen_options;
     if (args.progress_lines)
@@ -276,16 +281,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           "without it\n");
     }
   }
-  // Whichever way this function is left, including a throw out of the startup
-  // below, the screen is forgotten before it is destroyed: the handler above
-  // may still be installed, and it must not reach an object that is gone.
-  const absl::Cleanup forget_screen = [] { drawing_screen.store(nullptr, std::memory_order_relaxed); };
 #ifdef HSTREAM_STREAMING_PROGRAM
   Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
   // The run owns the two signals from here: its own handlers stop gracefully,
   // and leaving this function destroys the screen, which puts the terminal
-  // back. The guard below forgets the screen first, whichever way this
-  // function is left.
+  // back, after the guard above has forgotten it.
   std::signal(SIGTERM, Stop);
   std::signal(SIGINT, Stop);
 #else
@@ -1048,8 +1048,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
   // The run owns the two signals from here: its own handlers stop gracefully,
   // and leaving this function destroys the screen, which puts the terminal
-  // back. The guard below forgets the screen first, whichever way this
-  // function is left.
+  // back, after the guard above has forgotten it.
   std::signal(SIGTERM, Stop);
   std::signal(SIGINT, Stop);
   Cancellation cancellation(*source, audio.get(), outputs, launch.amd.cancellation_poll_ns);
