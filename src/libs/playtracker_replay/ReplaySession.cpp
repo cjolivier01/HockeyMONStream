@@ -420,6 +420,7 @@ YAML::Node tuning_node(const DsPlayTrackerRuntimeTuning& tuning) {
   TUNING_FIELD(overshoot_scale_speed_ratio, "overshoot-scale-speed-ratio");
   TUNING_FIELD(min_considered_group_velocity, "min-considered-group-velocity");
   TUNING_FIELD(group_ratio_threshold, "group-ratio-threshold");
+  TUNING_FIELD(breakaway_edge_bias, "breakaway-edge-bias");
   TUNING_FIELD(group_velocity_speed_ratio, "group-velocity-speed-ratio");
   TUNING_FIELD(scale_speed_constraints, "scale-speed-constraints");
   TUNING_FIELD(nonstop_delay_count, "nonstop-delay-count");

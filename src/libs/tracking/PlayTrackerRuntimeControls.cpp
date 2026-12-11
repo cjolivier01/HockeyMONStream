@@ -80,6 +80,7 @@ absl::StatusOr<CameraControlValues> ReadPlaytrackerControlValues(
           std::tuple{
               "Breakaway_Skater_Speed_x10", "rink.camera.breakaway_detection.min_considered_group_velocity", 10.0},
           std::tuple{"Breakaway_Group_Share_x100", "rink.camera.breakaway_detection.group_ratio_threshold", 100.0},
+          std::tuple{"Breakaway_Edge_Bias_x100", "rink.camera.breakaway_detection.edge_bias", 100.0},
           std::tuple{
               "Breakaway_Catch_Up_Gain_x100", "rink.camera.breakaway_detection.group_velocity_speed_ratio", 100.0},
           std::tuple{

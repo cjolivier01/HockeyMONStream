@@ -262,10 +262,11 @@ bool same_detection(const hm::play_tracker::PlayDetectorConfig& a, const hm::pla
   return a.min_considered_group_velocity == b.min_considered_group_velocity &&
       a.group_ratio_threshold == b.group_ratio_threshold &&
       a.group_velocity_speed_ratio == b.group_velocity_speed_ratio &&
-      a.scale_speed_constraints == b.scale_speed_constraints && a.nonstop_delay_count == b.nonstop_delay_count;
+      a.scale_speed_constraints == b.scale_speed_constraints && a.nonstop_delay_count == b.nonstop_delay_count &&
+      a.breakaway_edge_bias == b.breakaway_edge_bias;
 }
 
-// The five breakaway detection settings, tuned on a running tracker.
+// The six breakaway detection settings, tuned on a running tracker.
 bool verify_breakaway_detection_tuning(const YAML::Node& yaml) {
   namespace engine = hm::play_tracker;
   const hm::BBox arena(0, 0, 2000, 1000);
@@ -449,12 +450,13 @@ bool verify_breakaway_detection_tuning(const YAML::Node& yaml) {
   ok &= expect(
       accumulated && accumulated->group_ratio_threshold == 0.8f && accumulated->nonstop_delay_count == 7 &&
           !accumulated->min_considered_group_velocity && !accumulated->group_velocity_speed_ratio &&
-          !accumulated->scale_speed_constraints,
+          !accumulated->scale_speed_constraints && !accumulated->breakaway_edge_bias,
       "Accepted sparse updates accumulate; a refused one does not");
-  // The other three accumulate the same way, one update each.
+  // The other four accumulate the same way, one update each.
   for (const std::string fields :
        {"    min-considered-group-velocity: 4.5\n",
         "    group-velocity-speed-ratio: 0.6\n",
+        "    breakaway-edge-bias: 0.85\n",
         "    scale-speed-constraints: 2.5\n"}) {
     const auto update = breakaway_tuning(fields);
     ok &= expect(
@@ -464,8 +466,8 @@ bool verify_breakaway_detection_tuning(const YAML::Node& yaml) {
   ok &= expect(
       accumulated && accumulated->min_considered_group_velocity == 4.5f && accumulated->group_ratio_threshold == 0.8f &&
           accumulated->group_velocity_speed_ratio == 0.6f && accumulated->scale_speed_constraints == 2.5f &&
-          accumulated->nonstop_delay_count == 7,
-      "Each of the five breakaway detection settings accumulates in its own field");
+          accumulated->nonstop_delay_count == 7 && accumulated->breakaway_edge_bias == 0.85f,
+      "Each of the six breakaway detection settings accumulates in its own field");
   auto late = DsPlayTrackerCreateCpuTracker(arena, yaml);
   ok &= expect(
       late.ok() && accumulated && DsPlayTrackerApplyCpuRuntimeTuning(&*late, *accumulated).ok() &&
@@ -473,8 +475,9 @@ bool verify_breakaway_detection_tuning(const YAML::Node& yaml) {
           late->play_tracker->breakaway_detection().group_ratio_threshold == 0.8f &&
           late->play_tracker->breakaway_detection().group_velocity_speed_ratio == 0.6f &&
           late->play_tracker->breakaway_detection().scale_speed_constraints == 2.5f &&
-          late->play_tracker->breakaway_detection().nonstop_delay_count == 7,
-      "A source created later must receive all five accumulated breakaway detection settings");
+          late->play_tracker->breakaway_detection().nonstop_delay_count == 7 &&
+          late->play_tracker->breakaway_detection().breakaway_edge_bias == 0.85f,
+      "A source created later must receive all six accumulated breakaway detection settings");
   return ok;
 }
 
@@ -601,6 +604,7 @@ follower-box-min-height-ratio: 0.3
 zoom-in-aggressiveness: 25
 min-considered-group-velocity: 3.0
 group-ratio-threshold: 0.5
+breakaway-edge-bias: 0.7
 group-velocity-speed-ratio: 0.3
 scale-speed-constraints: 3.0
 nonstop-delay-count: 2

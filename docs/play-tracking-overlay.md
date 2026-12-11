@@ -190,11 +190,12 @@ during playback. The others apply at the next Play.
 | `rink.camera.breakaway_detection.overshoot_stop_delay_count` | Overshoot stop-delay frames | Number of brake ticks on the play region | Yes |
 | `rink.camera.breakaway_detection.min_considered_group_velocity` | Breakaway skater speed | Which skater arrows are pink | Yes |
 | `rink.camera.breakaway_detection.group_ratio_threshold` | Breakaway group share | Position of the notches | Yes |
+| `rink.camera.breakaway_detection.edge_bias` | Breakaway edge bias | Where the pink target sits between the middle of the group and its leading skater. No mark of its own | Yes |
 | `rink.camera.breakaway_detection.group_velocity_speed_ratio` | Breakaway catch-up gain | How fast the play region speeds up while it trails a breakaway's leading skater | Yes |
 | `rink.camera.breakaway_detection.scale_speed_constraints` | Breakaway speed-limit scale | How fast the play region may then move. No mark of its own | Yes |
 | `rink.camera.breakaway_detection.nonstop_delay_count` | Breakaway nonstop frames | How long the play region stays pink | Yes |
 
-The five breakaway detection controls are on the Motion tab and in Camera
+The six breakaway detection controls are on the Motion tab and in Camera
 Experiments. A group share of 100 means a breakaway is never declared. With the
 HockeyMON runner they apply at the next Play.
 

@@ -174,9 +174,17 @@ Only `dx` is tested.
 
 When it fires, two things happen, and the second is the one that matters:
 
-**The target moves.** The destination becomes the cluster box re-centred on the
-midpoint between its own centre and the extreme qualifying player in the
-direction of travel.
+**The target moves.** The destination becomes the cluster box re-centred
+between its own centre and the extreme qualifying player in the direction of
+travel. `breakaway_edge_bias` picks the point: 0 leaves it on the cluster, 1
+puts it on that player, and 0.5 is the midpoint this used before the value was
+configurable. The box keeps the cluster's size either way — the bias moves the
+target, it does not resize it.
+
+That last point bounds what the setting can do. When the tracked group is
+spread wider than the follower can display, the frame cannot hold both ends,
+and moving its centre only trades which end is lost. Raising the bias does not
+help there and is measurably slightly worse.
 
 **One box gets a speed command — the fast box.** Every method of the adjuster
 interface targets `living_boxes_.at(0)`. The 16:9 follower that becomes the
@@ -215,24 +223,28 @@ zoom is a fraction of the ice.
    governs and `max_speed_x` is irrelevant.
 3. `zoom_in_aggressiveness` touches shrink only. Zoom-out readiness is not
    configurable at all.
-4. `scale_speed_constraints` relieves the speed clamp, but nothing reads the
+4. `breakaway_edge_bias` reaches the camera only on frames where the vote
+   passes. The vote is re-decided every frame with no memory, so on a passage
+   where it fires intermittently the bias applies to that fraction of frames
+   and the speed caps average the rest away.
+5. `scale_speed_constraints` relieves the speed clamp, but nothing reads the
    speed before the box's own step re-clamps it the same frame. Only its
    acceleration half survives — roughly a 4x kick toward an unchanged ceiling.
-5. `post_nonstop_stop_delay_count` is mapped to the follower, but nonstop
+6. `post_nonstop_stop_delay_count` is mapped to the follower, but nonstop
    windows are only ever set on the fast box, so the shipped value is inert
    unless runtime tuning is explicitly applied to the fast box.
-6. The fast box has no cancellable braking: those keys are follower-only.
-7. `dynamic_acceleration_scaling` scales both the acceleration and speed
+7. The fast box has no cancellable braking: those keys are follower-only.
+8. `dynamic_acceleration_scaling` scales both the acceleration and speed
    ceilings down near the arena ends, with a one-frame 4x escape hatch when the
    demanded move exceeds a quarter of the arena width.
-8. `max_speed_y` hits a floor of 12 at the reference height, so the camera
+9. `max_speed_y` hits a floor of 12 at the reference height, so the camera
    profile does not affect vertical speed. Note also that a *larger* profile
    number gives a *slower* camera — it is a divisor.
-9. Enlarging the follower's destination by `follower_box_scale_*` and then
+10. Enlarging the follower's destination by `follower_box_scale_*` and then
    clamping it edge-wise pulls its centre inward near the arena ends.
-10. `follower_box_min_height_ratio` sets three things at once: tightest zoom,
+11. `follower_box_min_height_ratio` sets three things at once: tightest zoom,
     narrowest box through 16:9, and smallest possible pan hold.
-11. Too few tracked players sends the camera to the **rink** rectangle, not the
+12. Too few tracked players sends the camera to the **rink** rectangle, not the
     padded crop arena.
 
 ## Oddities found while writing this
@@ -252,13 +264,23 @@ what it is standing on. None is fixed here.
 
 ## How to measure a change
 
-Do not reason about these interactions; replay them. The whole camera policy
-runs offline from a published telemetry database in about a second per game:
-compile the pinned engine's `play_tracker` sources plus `kmeans` with g++,
-mirror `create_play_tracker_config`, feed `replay_tracks` in `ordinal` order
-and compare against the recording's own `cameras` table. Reproductions have
-matched recorded runs to a fraction of a pixel, and have twice predicted a
-subsequent real run's statistics exactly.
+Do not reason about these interactions; replay them. `RinkCameraComparison.cpp`
+already does this headlessly through `ReplaySession`, which reads the recorded
+launch configuration out of the database rather than mirroring it.
+
+A scratch harness that compiles the pinned engine's `play_tracker` sources plus
+`kmeans` with g++ and mirrors `create_play_tracker_config` works too, and is
+how the figures in `configs/baseline.yaml`'s camera comments were measured. Be
+careful what you claim for it. Against the December 8 recording its per-frame
+error on the Program box is a median of 1.9 pixels, 21 at the 90th percentile
+and 1091 at worst, with two thirds of frames over a pixel. That is not a
+defect: the camera is a closed loop, so one pixel of difference flips a pan
+hold or a zoom band and the trajectories separate before re-converging. It
+does mean a replay cannot be used to claim what a real run did frame by
+frame. Aggregate statistics over a whole game are stable, and a differential
+sweep — one binary, one setting changed — is sound regardless. Earlier
+revisions of this page claimed a fraction of a pixel; that figure came from a
+different run and binary pairing and did not survive rechecking.
 
 Two traps when reading those databases: put `run_id` in every `WHERE` clause
 or a range scan over a 2 GB file takes minutes, and remember that archive time
