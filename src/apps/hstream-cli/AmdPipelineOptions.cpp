@@ -4,8 +4,11 @@
 #include <glib.h>
 
 #include <charconv>
+#include <limits>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 #include "hstream/src/libs/common/utils.h"
 
@@ -17,9 +20,12 @@ struct RawOptions {
   gchar **applications{}, **options{};
   gboolean realtime{false}, show{false};
   gboolean progress_ui{false}, progress_graph{false}, progress_no_graph{false}, progress_no_capture{false};
-  // A number the launch did not give stays at this value, which none of them can be.
-  gint progress_lines{G_MININT}, progress_alias_lines{G_MININT}, progress_refresh_ms{G_MININT};
-  gint progress_start_threshold{G_MININT};
+  // Read as text, so that a number the launch did not give is a null pointer
+  // and no value of the option's own can be mistaken for one.
+  gchar* progress_lines{};
+  gchar* progress_alias_lines{};
+  gchar* progress_refresh_ms{};
+  gchar* progress_start_threshold{};
   gint64 window{};
   ~RawOptions() {
     for (auto* value :
@@ -34,7 +40,11 @@ struct RawOptions {
           preview_active,
           stitch_time,
           invalidation,
-          settings_overlay})
+          settings_overlay,
+          progress_lines,
+          progress_alias_lines,
+          progress_refresh_ms,
+          progress_start_threshold})
       g_free(value);
     g_strfreev(applications);
     g_strfreev(options);
@@ -119,25 +129,25 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
          &raw.progress_ui,
          "Full-screen terminal progress: a status table, a progress bar, the run's output and its graph",
          nullptr},
-        {"progress-bar-lines", 0, 0, G_OPTION_ARG_INT, &raw.progress_lines, "Lines of output in --progress-ui", "N"},
+        {"progress-bar-lines", 0, 0, G_OPTION_ARG_STRING, &raw.progress_lines, "Lines of output in --progress-ui", "N"},
         {"progress-ui-lines",
          0,
          0,
-         G_OPTION_ARG_INT,
+         G_OPTION_ARG_STRING,
          &raw.progress_alias_lines,
          "The same as --progress-bar-lines",
          "N"},
         {"progress-ui-refresh-ms",
          0,
          0,
-         G_OPTION_ARG_INT,
+         G_OPTION_ARG_STRING,
          &raw.progress_refresh_ms,
          "Least time between two drawings of --progress-ui",
          "MS"},
         {"progress-ui-start-threshold",
          0,
          0,
-         G_OPTION_ARG_INT,
+         G_OPTION_ARG_STRING,
          &raw.progress_start_threshold,
          "Progress updates to wait for before --progress-ui draws",
          "N"},
@@ -247,33 +257,40 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     }
     result.realtime = raw.realtime;
     result.window = raw.window;
-    // The screen's options mean something only with the screen.
-    constexpr gint kNotGiven = G_MININT;
+    // The screen's options mean something only with the screen. Each number is
+    // read from its own text, so an option that was not given is a null
+    // pointer and no value can stand in for one.
+    const auto number = [](const gchar* text, const char* option, int least) {
+      std::optional<int> given;
+      if (!text)
+        return given;
+      const std::string_view said(text);
+      long long value = 0;
+      const auto read = std::from_chars(said.data(), said.data() + said.size(), value);
+      Require(
+          read.ec == std::errc{} && read.ptr == said.data() + said.size() && value >= least &&
+              value <= std::numeric_limits<int>::max(),
+          std::string(option) + " must be a whole number of at least " + std::to_string(least));
+      given = static_cast<int>(value);
+      return given;
+    };
     const bool said_of_screen = raw.progress_graph || raw.progress_no_graph || raw.progress_no_capture ||
-        raw.progress_lines != kNotGiven || raw.progress_alias_lines != kNotGiven ||
-        raw.progress_refresh_ms != kNotGiven || raw.progress_start_threshold != kNotGiven;
+        raw.progress_lines || raw.progress_alias_lines || raw.progress_refresh_ms || raw.progress_start_threshold;
     Require(raw.progress_ui || !said_of_screen, "The --progress-ui options require --progress-ui");
     Require(
-        raw.progress_lines == kNotGiven || raw.progress_alias_lines == kNotGiven,
+        !raw.progress_lines || !raw.progress_alias_lines,
         "--progress-bar-lines and --progress-ui-lines are one option; give one");
-    const gint lines = raw.progress_lines != kNotGiven ? raw.progress_lines : raw.progress_alias_lines;
-    Require(lines == kNotGiven || lines >= 1, "--progress-bar-lines must be at least 1");
-    Require(
-        raw.progress_refresh_ms == kNotGiven || raw.progress_refresh_ms >= 1,
-        "--progress-ui-refresh-ms must be at least 1");
-    Require(
-        raw.progress_start_threshold == kNotGiven || raw.progress_start_threshold >= 0,
-        "--progress-ui-start-threshold must not be negative");
+    const auto lines = raw.progress_lines ? number(raw.progress_lines, "--progress-bar-lines", 1)
+                                          : number(raw.progress_alias_lines, "--progress-ui-lines", 1);
+    const auto refresh = number(raw.progress_refresh_ms, "--progress-ui-refresh-ms", 1);
+    const auto threshold = number(raw.progress_start_threshold, "--progress-ui-start-threshold", 0);
     Require(!raw.progress_graph || !raw.progress_no_graph, "--progress-ui-graph and --progress-ui-no-graph disagree");
     result.progress_ui = raw.progress_ui;
     result.progress_graph = !raw.progress_no_graph;
     result.progress_capture = !raw.progress_no_capture;
-    if (lines != kNotGiven)
-      result.progress_lines = lines;
-    if (raw.progress_refresh_ms != kNotGiven)
-      result.progress_refresh_ms = raw.progress_refresh_ms;
-    if (raw.progress_start_threshold != kNotGiven)
-      result.progress_start_threshold = raw.progress_start_threshold;
+    result.progress_lines = lines;
+    result.progress_refresh_ms = refresh;
+    result.progress_start_threshold = threshold;
     return result;
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(error.what());

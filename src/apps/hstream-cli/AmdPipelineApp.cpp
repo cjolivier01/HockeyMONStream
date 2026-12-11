@@ -91,6 +91,18 @@ void Stop(int signal) {
     interrupted.compare_exchange_strong(running, signal, std::memory_order_relaxed);
   }
 }
+// The screen a signal must put back. A run installs its own handlers once it
+// is ready to stop gracefully; until then the terminal is in the alternate
+// screen with no cursor, and a signal that kills the process would leave it
+// there for the shell. These handlers restore it and then let the signal do
+// what it would have done.
+std::atomic<hm::TerminalProgressUi*> drawing{nullptr};
+void RestoreAndRaise(int signal) {
+  if (auto* screen = drawing.exchange(nullptr, std::memory_order_relaxed))
+    screen->restoreTerminalForInterrupt();
+  std::signal(signal, SIG_DFL);
+  std::raise(signal);
+}
 // HSTREAM_AMD_PREVIEW_OFFSCREEN=1 draws the Program preview into no window, on
 // the GPU's own render node. It is for a host without an accelerated X11
 // display, where the preview and its protocol are qualified: nothing is shown.
@@ -247,6 +259,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     screen_options.capture_output = args.progress_capture;
     screen = std::make_unique<hm::TerminalProgressUi>(screen_options);
     if (screen->start()) {
+      // Until the run installs its own handlers, a signal would kill the
+      // process with the terminal still in the alternate screen. These put it
+      // back first; the run's own handlers replace them below.
+      drawing.store(screen.get(), std::memory_order_relaxed);
+      std::signal(SIGINT, RestoreAndRaise);
+      std::signal(SIGTERM, RestoreAndRaise);
       screen->update(hm::program::StartingProgressSnapshot({args.game, static_cast<int>(args.sinks.size()), false}));
     } else {
       screen.reset();
@@ -255,6 +273,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
 #ifdef HSTREAM_STREAMING_PROGRAM
   Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
+  // The run owns the two signals from here, and takes the screen's restore
+  // with it: its own handlers stop gracefully, and leaving this function
+  // destroys the screen, which puts the terminal back.
+  drawing.store(nullptr, std::memory_order_relaxed);
   std::signal(SIGTERM, Stop);
   std::signal(SIGINT, Stop);
 #else
@@ -1015,6 +1037,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (name == "RENDER")
       preview_output = outputs.back().get();
   }
+  // The run owns the two signals from here, and takes the screen's restore
+  // with it: its own handlers stop gracefully, and leaving this function
+  // destroys the screen, which puts the terminal back.
+  drawing.store(nullptr, std::memory_order_relaxed);
   std::signal(SIGTERM, Stop);
   std::signal(SIGINT, Stop);
   Cancellation cancellation(*source, audio.get(), outputs, launch.amd.cancellation_poll_ns);

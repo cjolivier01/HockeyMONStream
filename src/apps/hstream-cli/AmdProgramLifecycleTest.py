@@ -77,8 +77,9 @@ PLAYER_DRAWING_TILE, PLAYER_DRAWING_OVER, PLAYER_DRAWING_LEVEL = 8, 48, 15
 
 
 # What the terminal progress screen must have drawn of a run: rows of its table, and elements of its graph.
-PROGRESS_SCREEN_SHOWS = ("Output FPS", "Dataset length", "Processed", "Remaining", "Speed", "Stitching",
-                         "hmstitcher0", "dsplaytracker0", "playcropper0")
+PROGRESS_SCREEN_SHOWS = ("Output FPS", "Dataset length", "Processed", "Remaining", "Speed", "Stitching")
+# The graph panel, which only the runner that has a graph to show draws.
+PROGRESS_SCREEN_GRAPH = ("hmstitcher0", "dsplaytracker0", "playcropper0")
 
 
 class PictureMismatch(AssertionError):
@@ -1488,11 +1489,12 @@ def detector_interval_case(cli, game, start, directory, case):
                           tracks=[min(kept), max(kept)])), flush=True)
 
 
-def progress_screen_case(cli, game, start, directory, case):
+def progress_screen_case(cli, game, start, directory, case, streaming):
     """`--progress-ui` draws the terminal screen where stderr is a terminal, and says so where it is not.
 
     The run writes nothing and is half a second long. It is launched twice: on pipes, and on a pseudo-terminal
-    of 140 columns and 50 rows, whose output is everything the screen drew.
+    of 140 columns and 50 rows, whose output is everything the screen drew. Both runners draw the rows; the
+    graph panel is the streaming runner's, which is the one with a graph to show.
     """
     args = [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start,
             "-t=0.5", "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
@@ -1539,6 +1541,8 @@ def progress_screen_case(cli, game, start, directory, case):
     # elements of this runner's graph.
     for shown in PROGRESS_SCREEN_SHOWS + (game,):
         assert shown in text, (case, "the screen never drew", shown, text[-1500:])
+    for shown in PROGRESS_SCREEN_GRAPH:
+        assert (shown in text) == streaming, (case, "the graph panel", shown, streaming, text[-1500:])
     # No notice this time: the screen started.
     assert "--progress-ui needs stderr to be a terminal" not in text, (case, "the screen did not start")
     print(json.dumps(dict(case=case, exit=code, records=plain, drawn=len(drawn))), flush=True)
@@ -2574,7 +2578,7 @@ if __name__ == "__main__":
             elif case == "detector_interval":
                 detector_interval_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "progress_screen":
-                progress_screen_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+                progress_screen_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             elif case == "seek_discard":
                 seek_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("preview_"):

@@ -3242,9 +3242,17 @@ graph panel. Both AMD runners take the option and its companions:
 `--progress-bar-lines` or `--progress-ui-lines`, `--progress-ui-refresh-ms`,
 `--progress-ui-start-threshold`, `--progress-ui-graph`,
 `--progress-ui-no-graph` and `--progress-ui-no-capture`. A companion without
-`--progress-ui` is refused. A number that is not given is the screen's own.
-The screen needs stderr to be a terminal. Where it is not, the run says so
-and prints as it does without the option. `AmdProgressScreen` gives the
+`--progress-ui` is refused, and so are the lines given under both names, the
+two graph switches together, a line count below one, a refresh below one
+millisecond, a negative start threshold, and a number that is not a whole
+one or does not fit the screen's. The NVIDIA application is the more
+forgiving of the two here: it ignores a companion given on its own and
+clamps a number it cannot use. A number that is not given is the screen's
+own. The screen needs stderr to be a terminal. Where it is not, the run says
+so and prints as it does without the option. While the screen is up and the
+run has not yet installed its own signal handlers, an interrupt puts the
+terminal back before it ends the process, so a run stopped during startup
+does not leave the shell in the alternate screen. `AmdProgressScreen` gives the
 screen the NVIDIA application's rows from each playback record: the output's
 frame rate with its average, the video's length, what is done and left, the
 time left, the speed, the stage, the sources, the sinks, the stitching and

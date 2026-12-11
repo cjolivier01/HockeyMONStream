@@ -158,6 +158,16 @@ int main() {
              {"--progress-ui", "--progress-ui-start-threshold=-1"},
              {"--progress-ui", "--progress-bar-lines=many"},
              {"--progress-ui", "--progress-ui-refresh-ms=0"},
+             // The most negative whole number was once the mark for an option that was not given, and
+             // escaped every one of these refusals by being it.
+             {"--progress-bar-lines=-2147483648"},
+             {"--progress-ui", "--progress-bar-lines=-2147483648"},
+             {"--progress-ui", "--progress-ui-refresh-ms=-2147483648"},
+             {"--progress-ui", "--progress-ui-start-threshold=-2147483648"},
+             {"--progress-ui", "--progress-bar-lines=7", "--progress-ui-lines=-2147483648"},
+             // A number too large for the screen, and one with something after it.
+             {"--progress-ui", "--progress-bar-lines=2147483648"},
+             {"--progress-ui", "--progress-ui-refresh-ms=12ms"},
              {"--progress-ui", "--progress-bar-lines=7", "--progress-ui-lines=7"},
              {"--progress-ui", "--progress-ui-graph", "--progress-ui-no-graph"}})
       Check(!parse(extra).ok(), "A malformed progress screen launch was accepted");
