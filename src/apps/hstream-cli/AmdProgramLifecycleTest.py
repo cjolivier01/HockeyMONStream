@@ -1379,9 +1379,16 @@ def seek_camera_case(cli, game, start, directory, case):
     assert code == 0 and recorded.is_file(), (case, code, "".join(log)[-2000:])
     (_, complete, outcome, samples), _, _, _, _ = telemetry_run(recorded)
     assert (complete, outcome) == (1, "end-of-stream") and samples > 30, (case, complete, outcome, samples)
-    # The name is a recording's, with a version no run of this game will reach. One left by a case that was
-    # killed is replaced.
-    published = game_root / game / (game + "_telemetry-900001.db")
+    # The name is a recording's, one version past the game's newest, so the seed tries it first. It is not
+    # given an arbitrarily high version: `publication::next_generation` numbers every later artifact of
+    # this game from the highest it finds here, so one left behind by a case that was killed would
+    # renumber the game's archives for ever. One version costs one version. A leftover is replaced.
+    newest = 0
+    for existing in (game_root / game).glob(game + "_telemetry-*.db"):
+        version = existing.stem.rsplit("-", 1)[-1]
+        if version.isdigit():
+            newest = max(newest, int(version))
+    published = game_root / game / (game + "_telemetry-%d.db" % (newest + 1))
     earlier = Decimal(start) - 1
     assert earlier >= 0, "The case needs a start of at least one second"
     took = "HSTREAM_SEEK_TRACKER source=recording database=%s origin=recorded elapsed_ms=" % published
@@ -1396,7 +1403,7 @@ def seek_camera_case(cli, game, start, directory, case):
         (passed + "it began after the position", None),
         (kept, None),
         ("HSTREAM_SEEK status=ok generation=2 position_ns=", "@seek 8000000000 3"),
-        # A place seven seconds past the recording's end: the recording has no sample there.
+        # A place six seconds past the recording's end, which is one second long from the first run's start: the recording has no sample there.
         (passed, None),
         (kept, None),
         ("HSTREAM_SEEK status=ok generation=3 position_ns=", "@quit"),

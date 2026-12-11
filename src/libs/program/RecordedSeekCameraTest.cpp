@@ -83,13 +83,13 @@ fs::path MakeRecording(const fs::path& directory) {
   Check(!FixtureTool().empty(), "this test was given no replay fixture binary");
   const std::string tool = FixtureTool();
   Check(fs::exists(tool), "the replay fixture binary is not where this test was told: " + tool);
-  const std::string command = "./" + tool + " --make-db-fixture " + directory.string();
+  const std::string command = "'" + tool + "' --make-db-fixture '" + directory.string() + "'";
   FILE* reading = popen(command.c_str(), "r");
   Check(reading, "cannot run the replay fixture");
   std::string said;
   for (char buffer[512]; std::fgets(buffer, sizeof(buffer), reading);)
     said += buffer;
-  Check(pclose(reading) == 0, "the replay fixture failed: " + said);
+  Check(pclose(reading) == 0, "the replay fixture failed: " + command + ": " + said);
   while (!said.empty() && (said.back() == '\n' || said.back() == '\r'))
     said.pop_back();
   // The fixture prints the file it wrote on its last line; anything a library printed before it is
