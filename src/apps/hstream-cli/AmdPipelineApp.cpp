@@ -266,15 +266,21 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     screen_options.show_graph = args.progress_graph;
     screen_options.capture_output = args.progress_capture;
     screen = std::make_unique<hm::TerminalProgressUi>(screen_options);
+    // Before it is started, not after: starting it puts the terminal in the
+    // alternate screen and hides the cursor before it returns, so a signal
+    // between those writes and this would leave the shell there. The screen
+    // writes nothing from this handler until it has a terminal to write to,
+    // so installing it early is safe. The run's own handlers replace these
+    // below.
+    drawing_screen.store(screen.get(), std::memory_order_relaxed);
+    std::signal(SIGINT, RestoreAndRaise);
+    std::signal(SIGTERM, RestoreAndRaise);
     if (screen->start()) {
-      // Until the run installs its own handlers, a signal would kill the
-      // process with the terminal still in the alternate screen. These put it
-      // back first; the run's own handlers replace them below.
-      drawing_screen.store(screen.get(), std::memory_order_relaxed);
-      std::signal(SIGINT, RestoreAndRaise);
-      std::signal(SIGTERM, RestoreAndRaise);
       screen->update(hm::program::StartingProgressSnapshot({args.game, static_cast<int>(args.sinks.size()), false}));
     } else {
+      drawing_screen.store(nullptr, std::memory_order_relaxed);
+      std::signal(SIGINT, SIG_DFL);
+      std::signal(SIGTERM, SIG_DFL);
       screen.reset();
       g_printerr(
           "--progress-ui could not take the terminal, which it needs stderr to be: the run prints as it does "

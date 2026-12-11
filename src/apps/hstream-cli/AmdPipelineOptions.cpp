@@ -267,13 +267,13 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
       const std::string_view said(text);
       long long value = 0;
       const auto read = std::from_chars(said.data(), said.data() + said.size(), value);
+      const std::string range = std::string(option) + " must be at least " + std::to_string(least) + " and at most " +
+          std::to_string(std::numeric_limits<int>::max());
+      Require(read.ec != std::errc::result_out_of_range, range);
       Require(
           read.ec == std::errc{} && read.ptr == said.data() + said.size(),
           std::string(option) + " must be a whole number, in ten");
-      Require(
-          value >= least && value <= std::numeric_limits<int>::max(),
-          std::string(option) + " must be at least " + std::to_string(least) + " and at most " +
-              std::to_string(std::numeric_limits<int>::max()));
+      Require(value >= least && value <= std::numeric_limits<int>::max(), range);
       given = static_cast<int>(value);
       return given;
     };
