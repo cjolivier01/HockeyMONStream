@@ -183,8 +183,9 @@ the terminal back on an interrupt. The controls unit lifts one function out of
 `common/RuntimeConsole.cpp` and another out of
 `pipeline_controller/GstPropertyService.cpp`, which NVIDIA builds compile, so
 11 of 3,654 x86-64 outputs and 9 of 3,922 Jetson outputs differ from the base:
-those three objects, their two generated headers, and the deliverables that
-link them. The rest are identical.
+those three objects, which are the two sources plus the position-independent
+copy of the first, their two generated headers, and the deliverables that link
+them. The rest are identical.
 [https://github.com/cjolivier01/HockeyMONStream/pull/600](https://github.com/cjolivier01/HockeyMONStream/pull/600) ·
 [https://github.com/cjolivier01/HockeyMONStream/pull/601](https://github.com/cjolivier01/HockeyMONStream/pull/601) ·
 [https://github.com/cjolivier01/HockeyMONStream/pull/602](https://github.com/cjolivier01/HockeyMONStream/pull/602) ·

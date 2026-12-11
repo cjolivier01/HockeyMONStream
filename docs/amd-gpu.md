@@ -1061,15 +1061,21 @@ that a loaded module and the host enforce the same admission rules.
 
 ## Application work still required
 
+Both columns describe the default ROCm CLI. Where the opt-in
+`hstream-cli-streaming` already has what a row names as remaining, the row
+says so; the feature table in
+[the parity design](gpu-backend-parity-design.md#feature-ownership)
+separates the two runners row by row.
+
 | Boundary | Current implementation | Remaining AMD work |
 | --- | --- | --- |
 | Decode and encode | VA H.264/HEVC stereo readers and HEVC/MP4 output in the ROCm CLI | Additional application sink modes, including RTMP/RTSP network output and its configured branch dimensions |
 | Allocation and pairing | Bounded VA DMA-BUF pools, HIP imports and exact stereo clock | Broader codec/device qualification |
 | Stitching | Saved calibration with HIP `hm-cupano` and shared conversion | Automatic calibration, rotated generations and live controls |
 | Model execution | Native MIGraphX inference in the ROCm CLI | Broader numerical qualification and optional analytics |
-| Tracking | Native geometric association, shared rink filter and camera policy | Appearance reassociation and telemetry-backed seek history |
-| Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels and Play/Rink diagnostics |
-| Desktop, jobs and publication | Saved Program playback and managed Program/4K archives | Additional live controls, exported job launch and highlight export |
+| Tracking | Native geometric association, shared rink filter and camera policy | Appearance reassociation; telemetry-backed seek history, which the streaming CLI has |
+| Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels and Play/Rink diagnostics, which the streaming CLI shows |
+| Desktop, jobs and publication | Saved Program playback and managed Program/4K archives | Additional live controls, which the streaming CLI takes; exported job launch and highlight export |
 
 `make perf-rocm` builds the optimized AMD `hstream-cli`, `hstream-ui`, and
 `hstream-experiment-task` after preparing the private patched GStreamer VA
@@ -2193,7 +2199,8 @@ The application supplies resolved configuration through `CreateElement`; a
 factory without configuration refuses READY → PAUSED. The plugin is embedded
 in the CLI, not installed as a separately discoverable gst-launch module.
 `GST_DEBUG_DUMP_DOT_DIR` captures both actual graphs with element names and caps.
-The desktop Pipeline tab is not yet connected to these graphs.
+The desktop Pipeline tab is not yet connected to these graphs; it reads the
+streaming runner's shared graph through `program/PipelineInspector`.
 
 Internal `application/x-hstream-amd-frame` envelopes carry typed `GstMeta` with
 retained input samples, an owned immutable GPU panorama and compact observations.
@@ -2313,10 +2320,10 @@ breakaway settings are read at startup like the other tracker settings. The
 opt-in streaming CLI draws the Play layer on its Program and Stitched
 previews, and takes `dsplaytracker0 runtime-tuning-config-file` with the rest
 of the allowlist. The follower scale setter, parser, accumulation and checkpoint
-support are shared too; the existing AMD live-command and Camera Experiments
-preview gaps still apply to this control. Both are in the table under "Application work still required"
-above: the Play diagnostics in its crop and preview row, and the live controls
-in its desktop row.
+support are shared too; on the default CLI the live-command and Camera
+Experiments preview gaps still apply to this control. Both are in the table
+under "Application work still required" above: the Play diagnostics in its
+crop and preview row, and the live controls in its desktop row.
 
 Signed end-relative calibration references are accepted when validating saved Program calibration identities. Fresh automatic calibration, including circular frame extraction, retains the existing AMD calibration limitation; this does not add a new AMD calibration graph.
 The shared CPU extraction, signed-reference planning, Defaults and experiment-store regressions pass on `ripper`.
