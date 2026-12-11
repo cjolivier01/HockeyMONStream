@@ -92,13 +92,16 @@ def results(rates, memory=5000):
     return {"runs": [{"run": index + 1, "exit": 0, "fps": rate, "peak_memory_mib": amount, "memory_readings": 60} for index, (rate, amount) in enumerate(zip(rates, amounts))]}
 
 
-def end(pid):
-    """Kill a process this test left behind, tolerating one that already ended.
+def kill_if_there(pid):
+    """SIGKILL the writer this test leaves behind, tolerating one already gone.
 
-    These are cleanup kills, not assertions. The writer below inherits the
-    measured command's stdout pipe and takes SIGPIPE as soon as the
-    measurement closes it, so whether it is still there when the test tidies
-    up is a race the test does not care about either way.
+    It inherits the measured command's stdout and writes to it in a loop, so
+    it ends on an unhandled BrokenPipeError the moment the measurement closes
+    the read end; CPython ignores SIGPIPE, so the write raises rather than the
+    signal killing it. Whether it is still there when the test tidies up is
+    then decided by who reaps the orphan rather than by anything the test
+    asserts: reparented to init it is gone, under a subreaper that does not
+    reap it is a zombie and can still be signalled.
     """
     try:
         os.kill(pid, signal.SIGKILL)
@@ -465,8 +468,9 @@ def main():
         first = json.loads(run.stdout.splitlines()[0]) if run.stdout else {}
         expect("output that ends without a newline", (run.returncode, first.get("video_seconds"), (scratch / "unfinished-1.log").read_text()), (0, 3.0, "HSTREAM_PROGRESS processed_ns=0\nHSTREAM_PROGRESS processed_ns=3000000000"))
 
-        # What a command starts and leaves is ended with it, and does not keep the measurement waiting:
-        # neither one in the command's process group, which is killed, nor one that left the group.
+        # What a command starts and leaves does not keep the measurement waiting, whether or not it ends
+        # with the command: one still in its process group is killed, and one that left the group is left
+        # running and simply not waited for.
         for name, how, killed in (("in its group", "", True), ("outside its group", ", start_new_session=True", False)):
             run = measure("--runs", "1", *constant, "--log-prefix", f"{scratch}/left-", "--", sys.executable, "-c", "import os, sys;" + STARTS_ANOTHER.format(how=how) + TWO_RECORDS)
             command_pid, other_pid = (int(word) for word in (scratch / "left-1.log").read_text().splitlines()[0].split())
@@ -474,7 +478,14 @@ def main():
             if killed:
                 expect(f"the process left {name}", gone(other_pid), True)
             else:
-                end(other_pid)
+                # reference_run only ever signals the command's own process
+                # group, and this one left it, so nothing should have killed
+                # it. If it has gone, the measurement reached outside that
+                # group -- which is the whole point of this case.
+                left = gone(other_pid, wait=False)
+                expect(f"the process left {name}", left, False)
+                if not left:
+                    os.kill(other_pid, signal.SIGKILL)
 
         # One that left the group and goes on writing does not keep the measurement reading.
         # It starts writing once the command has printed its two lines and its records, so that what it writes
@@ -489,7 +500,7 @@ def main():
         # Beside the run's log, each memory reading that counted: seconds since the command started, and bytes.
         noted = (scratch / "writer-1.memory").read_text().splitlines()
         expect("the readings written beside the log", (len(noted), all(re.fullmatch(r"\d+\.\d{3} \d+", line) for line in noted)), (first.get("memory_readings"), True))
-        end(other_pid)
+        kill_if_there(other_pid)
 
         # A caller that ignores SIGCHLD would have the kernel collect the command, and its status with it.
         ignoring = measure("--runs", "1", *constant, "--", sys.executable, "-c", TWO_RECORDS + "sys.exit(3)", preexec_fn=lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN))

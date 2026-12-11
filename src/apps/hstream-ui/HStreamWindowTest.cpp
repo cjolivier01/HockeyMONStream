@@ -6366,15 +6366,21 @@ bool test_pipeline_buttons(HStreamWindow* window) {
           "The runtime log must take its background from the application palette, not a forced dark one")) {
     return false;
   }
-  // Both expand into whatever their pane gives them, but only Stitched holds a
-  // floor. Program sits above a fixed Apply footer, so a floor there pushes the
-  // footer off the bottom of a short window; its pages scroll instead.
+  // Both expand into whatever their pane gives them; only Stitched pins a
+  // floor. Program's 0 is 50d6c81ff, which left its minimum to the tab
+  // widget's own minimumSizeHint. Note before changing either: qSmartMinSize
+  // *replaces* minimumSizeHint with an explicit minimum rather than taking
+  // the larger of the two, so a positive minimum always binds and 0 is not
+  // simply "smaller than 220" -- with 0 the floor becomes that hint, which
+  // may land either side of it. The window's real floor is guarded by "The
+  // normal UI minimum size must fit the supported 1440x900 viewport" below,
+  // not by these numbers.
   if (!expect(
           program_control_tabs->minimumHeight() == 0 &&
               program_control_tabs->sizePolicy().verticalPolicy() == QSizePolicy::Expanding &&
               stitched_control_tabs->minimumHeight() == 220 &&
               stitched_control_tabs->sizePolicy().verticalPolicy() == QSizePolicy::Expanding,
-          "Program should shrink above its Apply footer while Stitched keeps its floor")) {
+          "Program's control tabs must pin no minimum height while Stitched keeps its 220 floor; both expand")) {
     return false;
   }
   const QRect stopped_target_rect(preview_target->mapTo(window, QPoint(0, 0)), preview_target->size());
