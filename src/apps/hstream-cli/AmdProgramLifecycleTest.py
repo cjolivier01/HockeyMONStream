@@ -1267,6 +1267,15 @@ def runtime_controls_case(cli, game, start, directory, case):
 
     found = {}
 
+    def stale(parsed, command):
+        """A step's second part for a stale answer: hold its message, then send the next command.
+
+        An answer callable that returns something false advances the step without sending anything, and the
+        run then stalls at the step after this one. Assert instead, so the step that was wrong is named.
+        """
+        assert parsed["message"].startswith("Stale pipeline inspector"), (case, parsed)
+        return command
+
     def graph(parsed):
         # The three shared elements are in the graph under the names the desktop addresses, and are linked.
         nodes = {node["name"]: node for node in parsed["nodes"]}
@@ -1308,9 +1317,16 @@ def runtime_controls_case(cli, game, start, directory, case):
         ("runtime command failed: hmstitcher0 nothing", (properties % (5, 1)) + token("x")),
         (record("properties", 5, "error"), lambda parsed: (properties % (6, 1)) + token(found["stitcher"])),
         (record("properties", 6),
-         lambda parsed: exposure(parsed, 0.2) and "@set-property playcropper0 scoreboard-reselect=1"),
+         lambda parsed: exposure(parsed, 0.2) and "@set-property playcropper0 exposure=0.4"),
+        # A tone edit the desktop addresses to the cropper is applied to the stitcher, which is where
+        # this run holds the tone. The answer names the element the command named, which is what the
+        # desktop matches its own pending edit against, and the stitcher reads the new value.
+        ("runtime property playcropper0 exposure=0.4\n", lambda _: (properties % (11, 1)) + token(found["stitcher"])),
+        (record("properties", 11),
+         lambda parsed: exposure(parsed, 0.4) and "@set-property hmstitcher0 exposure=0.2"),
         # The scoreboard's selection is not this runner's to take yet, and a value outside the property's
         # range is refused.
+        ("runtime property hmstitcher0 exposure=0.2\n", "@set-property playcropper0 scoreboard-reselect=1"),
         ("runtime command failed: playcropper0 scoreboard-reselect", "@set-property hmstitcher0 exposure=9"),
         ("runtime command failed: hmstitcher0 exposure", "@set-property dsplaytracker0 dynamic-acceleration-scaling=1.5"),
         ("runtime property dsplaytracker0 dynamic-acceleration-scaling=1.5\n", "@set-player-drawing 1 1"),
@@ -1318,13 +1334,13 @@ def runtime_controls_case(cli, game, start, directory, case):
         ("HSTREAM_PLAYER_DRAWING status=failed generation=1 layers=0 reason=stale-generation\n",
          "@inspect-pipeline 7 0 9"),
         (record("graph", 7, "error", (0, 9)),
-         lambda parsed: parsed["message"].startswith("Stale pipeline inspector") and "@seek 0 1"),
+         lambda parsed: stale(parsed, "@seek 0 1")),
         # A seek replaces the cameras' elements, and the tab's next session says so. The last session's
         # requests are stale, and the stitcher keeps what it was told.
         ("HSTREAM_SEEK status=ok generation=1 position_ns=", None),
         (record("session", 0, session=(0, 2)), "@inspect-pipeline 8 0 1"),
         (record("graph", 8, "error", (0, 1)),
-         lambda parsed: parsed["message"].startswith("Stale pipeline inspector") and "@inspect-pipeline 9 0 2"),
+         lambda parsed: stale(parsed, "@inspect-pipeline 9 0 2")),
         (record("graph", 9, session=(0, 2)), lambda parsed: (properties % (10, 2)) + token(
             {node["name"]: node["path"] for node in parsed["nodes"]}["hmstitcher0"])),
         (record("properties", 10, session=(0, 2)), lambda parsed: exposure(parsed, 0.2) and "@quit"),

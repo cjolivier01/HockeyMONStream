@@ -138,10 +138,11 @@ absl::Status ApplyRuntimeProperties(
       if (digits != std::string::npos) {
         const size_t sign = (text[digits] == '+' || text[digits] == '-') ? digits + 1 : digits;
         if (sign < text.size() && text[sign] == '0' && sign + 1 < text.size()) {
-          const auto rest = text.find_first_not_of('0', sign);
-          if (rest == std::string::npos || text.find_first_not_of("0123456789", sign) != std::string::npos)
+          if (text.find_first_not_of("0123456789", sign) != std::string::npos)
             return absl::InvalidArgumentError(named + ": " + assignment.value + " is no whole number in ten");
-          text = text.substr(0, sign) + text.substr(rest);
+          // All zeros is zero, which the other application's reader also takes.
+          const auto rest = text.find_first_not_of('0', sign);
+          text = text.substr(0, sign) + (rest == std::string::npos ? "0" : text.substr(rest));
         }
       }
     }

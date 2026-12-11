@@ -359,18 +359,26 @@ int main() {
       Check(absl::IsInternal(fixture.control->Service()) && fixture.messages.empty(), "a failed drawing was answered");
     }
     {
-      // A runner without them answers the property and inspector commands as ones it cannot take, and the
-      // drawing command in its own form, so that a desktop waiting for that answer gets one.
+      // A runner without them answers every one of these as a command it cannot take, the drawing
+      // command included. The typed refusal is for a runner that draws and found no target: the desktop
+      // clears what it published on that answer and schedules its selection again, so a runner that can
+      // never draw must not give it, or one operator click writes a command per debounce for the rest of
+      // the run.
       Fixture fixture;
-      for (const auto* command : {"@set-property a b=1\n", "@set-properties a b=1\n", "@inspect-pipeline 4 0 1\n"}) {
+      for (const auto* command :
+           {"@set-property a b=1\n",
+            "@set-properties a b=1\n",
+            "@inspect-pipeline 4 0 1\n",
+            "@set-player-drawing 7 3\n"}) {
         fixture.messages.clear();
         fixture.Send(command);
         Check(fixture.control->Service().ok(), "an optional command stopped the run");
         fixture.WaitMessage("runtime command failed: unsupported or malformed AMD Program command");
+        for (const auto& said : fixture.messages)
+          Check(
+              said.find("HSTREAM_PLAYER_DRAWING") == std::string::npos,
+              "a runner that draws nothing answered the drawing command in its own form: " + said);
       }
-      fixture.Send("@set-player-drawing 7 3\n");
-      Check(fixture.control->Service().ok(), "player drawing without a callback");
-      fixture.WaitMessage("HSTREAM_PLAYER_DRAWING status=failed generation=7 layers=3 reason=no-drawing-targets\n");
     }
     return 0;
   } catch (const std::exception& error) {

@@ -135,6 +135,10 @@ int main(int argc, char** argv) {
     Check(graph && !error, "the test's graph");
     auto* probe_element = GST_ELEMENT(g_object_new(probe_get_type(), "name", "probe", nullptr));
     gst_bin_add(GST_BIN(graph), probe_element);
+    // A name holding the separator the path joins its parts with. The path carries each part's length,
+    // so this name is still one part, and the run's list must be asked with the whole of it.
+    auto* odd_element = GST_ELEMENT(g_object_new(probe_get_type(), "name", "odd/name", nullptr));
+    gst_bin_add(GST_BIN(graph), odd_element);
     const std::string notes = "kept out of the record";
     g_object_set(probe_element, "password", "hunter2", "notes", notes.c_str(), nullptr);
     Check(gst_element_set_state(graph, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE, "the graph does not play");
@@ -158,12 +162,12 @@ int main(int argc, char** argv) {
     }
 
     // The graph: every element with its path, and the links between their pads.
-    std::string hold_path, probe_path;
+    std::string hold_path, probe_path, odd_path;
     {
       const Reply reply(inspector.Answer("inspect-pipeline 7 0 1"));
       Check(reply.Ok("graph", 7) && reply.Number("stage") == 0 && reply.Number("generation") == 1, "the graph");
       JsonArray* nodes = reply.List("nodes");
-      for (const char* name : {"source", "hold", "end", "probe"}) {
+      for (const char* name : {"source", "hold", "end", "probe", "odd/name"}) {
         JsonObject* node = Named(nodes, "name", name);
         Check(node != nullptr, std::string("the graph has no node ") + name);
         const std::string path = json_object_get_string_member(node, "path");
@@ -178,6 +182,8 @@ int main(int argc, char** argv) {
         }
         if (std::string(name) == "probe")
           probe_path = path;
+        if (std::string(name) == "odd/name")
+          odd_path = path;
       }
       // The pipeline itself is the one bin, and the others name it as their parent.
       JsonObject* hold = Named(nodes, "name", "hold");
@@ -267,6 +273,17 @@ int main(int argc, char** argv) {
       Check(
           reinterpret_cast<Probe*>(probe_element)->sheet_count == 3,
           "the set the run admits did not reach the element");
+      // The element whose own name holds the separator: the list is asked with the whole name, so a
+      // run that admits only `probe` refuses it rather than reading it as the part after the slash.
+      asked.clear();
+      const Reply other(fenced.Answer("inspect-properties 14 0 " + generation + " 0 " + Encoded(odd_path)));
+      Check(!asked.empty(), "the run's list was not asked for the element whose name holds a separator");
+      for (const auto& [element, property] : asked)
+        Check(element == "odd/name", "the list was asked for " + element + ", not odd/name");
+      JsonObject* elsewhere = Named(other.List("properties"), "name", "sheet-count");
+      Check(
+          elsewhere && !json_object_get_boolean_member(elsewhere, "editable"),
+          "an element the run does not name was offered");
     }
 
     // A secret property's value is never sent: one the service knows by its name, and any text.
@@ -363,7 +380,9 @@ int main(int argc, char** argv) {
 
     // Lines that are no request: the answer is of kind `command`, with request 0.
     const std::string path = Encoded(hold_path), buffers = Encoded("max-size-buffers");
-    const std::string bare = "YQ"; // "a" without its padding
+    const std::string bare = "YQ"; // Decodes to nothing: a token must hold at least one byte.
+    // Decodes to "a", which an encoder writes "YQ==": a token must be what an encoder would write.
+    const std::string loose = "YR==";
     std::string bad_utf8 = Encoded("\xFF\xFE");
     std::string with_nul = Encoded(std::string("a\0b", 3));
     const std::string too_long = Encoded(std::string(16385, 'a'));
@@ -382,12 +401,14 @@ int main(int argc, char** argv) {
         "inspect-properties 1 0 2 0 " + path + " extra",
         "inspect-properties 1 0 2 x " + path,
         "inspect-properties 1 0 2 0 " + bare,
+        "inspect-properties 1 0 2 0 " + loose,
         "inspect-properties 1 0 2 0 " + bad_utf8,
         "inspect-properties 1 0 2 0 " + with_nul,
         "inspect-properties 1 0 2 0 " + too_long,
         "inspect-properties 1 0 2 0 !!!!",
         "inspect-set-property 1 0 2 0 " + path + " " + buffers,
         "inspect-set-property 1 0 2 0 " + path + " " + buffers + " " + bare,
+        "inspect-set-property 1 0 2 0 " + loose + " " + buffers + " " + Encoded("1"),
     };
     for (const auto& line : malformed) {
       const Reply reply(inspector.Answer(line));

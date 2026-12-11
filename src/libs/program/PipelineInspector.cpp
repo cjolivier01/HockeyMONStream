@@ -176,18 +176,45 @@ PipelineInspector::PipelineInspector(
     std::function<bool(std::string_view element, std::string_view property)> allowed)
     : graph_(graph), stage_(stage), allowed_(std::move(allowed)) {}
 
-// What the run admits. The path is the element's path in the graph: its
-// parts are separated by `/`, and each is the length of a name, a colon and
-// the name itself, so that a name holding a separator is still one part. The
-// last part's name is what a command addresses the element by. An inspector
-// built without a predicate admits whatever its own rules do.
+// The name a command addresses the element of this path by. The path's parts
+// are separated by `/`, and each is the length of a name, a colon and the
+// name itself, so a name holding a separator is still one part and the parts
+// are read from the front by their lengths rather than split on `/`. A path
+// this does not parse has no name, and nothing is admitted for it.
+namespace {
+std::optional<std::string_view> ElementName(std::string_view path) {
+  std::optional<std::string_view> name;
+  while (!path.empty()) {
+    const auto colon = path.find(':');
+    if (colon == std::string_view::npos)
+      return std::nullopt;
+    size_t length = 0;
+    const auto digits = path.substr(0, colon);
+    if (digits.empty() ||
+        std::from_chars(digits.data(), digits.data() + digits.size(), length).ptr != digits.data() + digits.size())
+      return std::nullopt;
+    path.remove_prefix(colon + 1);
+    if (length > path.size())
+      return std::nullopt;
+    name = path.substr(0, length);
+    path.remove_prefix(length);
+    if (path.empty())
+      return name;
+    if (path.front() != '/')
+      return std::nullopt;
+    path.remove_prefix(1);
+  }
+  return std::nullopt;
+}
+} // namespace
+
+// What the run admits. An inspector built without a predicate admits whatever
+// its own rules do; the run always gives one.
 bool PipelineInspector::Admitted(const std::string& path, const std::string& property) const {
   if (!allowed_)
     return true;
-  const auto slash = path.find_last_of('/');
-  const auto part = slash == std::string::npos ? std::string_view(path) : std::string_view(path).substr(slash + 1);
-  const auto colon = part.find(':');
-  return allowed_(colon == std::string_view::npos ? part : part.substr(colon + 1), property);
+  const auto name = ElementName(path);
+  return name && allowed_(*name, property);
 }
 
 std::string PipelineInspector::Session() {

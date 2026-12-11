@@ -170,7 +170,9 @@ and segmented a stitched frame. The smoke test loads it three times and took
 ### Work in progress
 
 The last four units of milestone 8 are in open pull requests, each stacked on
-the one before it and each targeting `master`:
+the one before it and each targeting `master`. The milestone table's left
+column describes what they deliver; its open column names them until they
+merge, and a merge takes that unit out of both this list and that clause:
 
 - Runtime property controls, live tone controls and the Pipeline tab's
   properties.

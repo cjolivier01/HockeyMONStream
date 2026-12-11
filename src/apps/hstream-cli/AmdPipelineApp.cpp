@@ -12,6 +12,7 @@
 #include <charconv>
 #include <condition_variable>
 #include <csignal>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <mutex>
@@ -1283,7 +1284,16 @@ int main(int argc, char** argv) {
   hm::diagnostics::Initialize("hstream-cli", argc ? argv[0] : nullptr);
   g_set_print_handler(+[](const gchar* message) {
     hm::diagnostics::Log("stdout", message ? message : "");
-    hm::WriteRuntimeConsole(message);
+    // `WriteRuntimeConsole` frames what begins with `HSTREAM_`. The desktop
+    // also anchors these two at the start of a line, so they are framed the
+    // same way: an unfinished SDK diagnostic must not leave a command's
+    // answer looking like no answer at all.
+    if (message &&
+        (std::strncmp(message, "runtime property ", 17) == 0 ||
+         std::strncmp(message, "runtime command failed:", 23) == 0))
+      hm::WriteRuntimeRecord(message);
+    else
+      hm::WriteRuntimeConsole(message);
   });
   g_set_printerr_handler(+[](const gchar* message) {
     hm::diagnostics::Log("stderr", message ? message : "");

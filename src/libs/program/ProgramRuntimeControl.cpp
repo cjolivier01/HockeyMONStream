@@ -52,7 +52,13 @@ absl::Status ProgramRuntimeControl::Command(const std::string& line) {
     return callbacks_.properties(line.substr(line.find(command) + command.size()), command == "@set-properties");
   if (command.rfind("@inspect-", 0) == 0 && callbacks_.inspect)
     return callbacks_.inspect(line.substr(line.find('@') + 1));
-  if (command == "@set-player-drawing") {
+  // A runner that draws nothing answers this as it answers any command it
+  // does not have, and the desktop leaves its selection alone. The typed
+  // refusal below is for a runner that does draw and found no target on this
+  // graph: the desktop clears what it had published on that answer and sends
+  // its selection again, which is one command per debounce for the rest of a
+  // run whose refusal can never change.
+  if (command == "@set-player-drawing" && callbacks_.player_drawing) {
     // A generation that is not zero and a mask of layers, and nothing after them.
     std::string first, second, surplus;
     uint64_t generation = 0;
@@ -77,8 +83,6 @@ absl::Status ProgramRuntimeControl::Command(const std::string& line) {
     };
     if (generation <= drawing_generation_)
       return answer("stale-generation");
-    if (!callbacks_.player_drawing)
-      return answer("no-drawing-targets");
     const auto drawn = callbacks_.player_drawing(selection);
     if (!drawn.ok())
       return drawn.status();

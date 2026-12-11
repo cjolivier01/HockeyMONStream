@@ -23,7 +23,6 @@
 #include "hstream/src/gst-plugins/gst-fieldmask/SavedFieldMask.h"
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
-#include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/media/Mp4AudioReader.h"
 #include "hstream/src/libs/program/PipelineInspector.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
@@ -1031,7 +1030,13 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // The tab offers and sets only what this run's own list admits, so it
   // cannot reach a queue's leaky mode on a one-buffer branch, or a key an
   // element of the shared videoprep class ignores.
-  PipelineInspector inspector(graph.get(), 0, r.runtime_property);
+  // The tab edits only what the property commands admit. A run that takes no
+  // property command gives no list, and then the tab sets nothing either: a
+  // fence that is absent must close, not open.
+  PipelineInspector inspector(
+      graph.get(), 0, r.runtime_property ? r.runtime_property : [](std::string_view, std::string_view) {
+        return false;
+      });
   // What a seek resets. A lambda of C++17 cannot capture a structured binding.
   GstElement* const seek_tracker = tracker;
   GstElement* const seek_cropper = scoreboard_camera ? crop : nullptr;
@@ -1451,26 +1456,32 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
              // what it reads, and is not changed.
              if (!status.ok()) {
                std::string said(status.message());
-               // A reason names the element it was applied to. Say the one
-               // the command named instead, so the desktop can tell which of
-               // its own edits failed.
+               // A reason opens with the element and property it was applied
+               // to. Say the ones the command named instead, so the desktop
+               // can tell which of its own edits failed. Only that opening is
+               // rewritten, and only where the whole of it matches: one
+               // property's name can be the start of another's.
                for (size_t index = 0; index < routed.size(); ++index) {
                  const auto& sent = (*assignments)[index];
                  if (routed[index].element == sent.element)
                    continue;
                  const auto applied = routed[index].element + " " + routed[index].property;
-                 const auto named = sent.element + " " + sent.property;
-                 for (auto at = said.find(applied); at != std::string::npos; at = said.find(applied, at + named.size()))
-                   said.replace(at, applied.size(), named);
+                 if (said.compare(0, applied.size(), applied) != 0 ||
+                     (said.size() > applied.size() && said[applied.size()] != ':' && said[applied.size()] != ' '))
+                   continue;
+                 said = sent.element + " " + sent.property + said.substr(applied.size());
+                 break;
                }
-               hm::WriteRuntimeRecord(("runtime command failed: " + said).c_str());
+               g_print("runtime command failed: %s\n", said.c_str());
                return absl::OkStatus();
              }
              adopt_player_drawing();
              for (const auto& assignment : *assignments)
-               hm::WriteRuntimeRecord(
-                   ("runtime property " + assignment.element + " " + assignment.property + "=" + assignment.value)
-                       .c_str());
+               g_print(
+                   "runtime property %s %s=%s\n",
+                   assignment.element.c_str(),
+                   assignment.property.c_str(),
+                   assignment.value.c_str());
              return absl::OkStatus();
            },
            [&](uint32_t layers) -> absl::StatusOr<bool> {

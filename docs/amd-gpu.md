@@ -3108,9 +3108,11 @@ stitcher is `hmstitcher0`, the play tracker `dsplaytracker0` and the cropper
   to set. The NVIDIA application admits and then refuses it the same way.
   The desktop's live drawing does not go through this command; it sends
   `@set-player-drawing`, which this runner answers.
-- The two answers are framed on their own lines, as the `HSTREAM_` records
-  are, because the desktop anchors both at the start of a line and an SDK
-  diagnostic can otherwise leave a line unfinished before one of them.
+- Every `runtime property` and `runtime command failed:` line is framed on
+  its own lines, as the `HSTREAM_` records are, because the desktop anchors
+  both at the start of a line and an SDK diagnostic can otherwise leave a line
+  unfinished before one of them. The CLI's print handler does it, so the lines
+  reach the session's diagnostics log as the other records do.
 - The desktop's tone sliders use those commands. A run prints
   `HSTREAM_HIGH_BIT_DEPTH mode=forced-on enabled=1 sources=0 unknown=0
   minimum-source-bit-depth=0` when it starts: this runner always stitches in
@@ -3162,8 +3164,13 @@ stitcher is `hmstitcher0`, the play tracker `dsplaytracker0` and the cropper
 
 The typed `set-tone-controls` transaction is still not implemented, and the
 session record does not offer it. The default runner refuses the property
-commands and the Pipeline tab's requests as unsupported. It answers
-`@set-player-drawing` with `status=failed` and `reason=no-drawing-targets`.
+commands, the Pipeline tab's requests and `@set-player-drawing` alike, as
+commands it does not have. It does not answer the drawing command in that
+command's own form: the desktop clears what it published on a typed refusal
+and schedules its selection again, so a runner that can never draw would turn
+one operator click into a command every debounce for the rest of the run. The
+typed `reason=no-drawing-targets` belongs to a runner that draws and found no
+target on this graph, which is how the NVIDIA application uses it.
 
 Live input and alternate application YAMLs are outside this entry point. The
 default runner has the Program channel and the Players layer alone.

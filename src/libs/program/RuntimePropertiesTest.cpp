@@ -23,12 +23,16 @@ struct Probe {
   gboolean flag;
   // Two sides written, one number read, as the camera's angle behaves.
   gint angle_left, angle_right, angle_read;
+  // Written and then read back as zero until a live mask has been set, as the
+  // cropper's layers behave: the launch's own drawing is not in the property.
+  guint layers;
+  gboolean layers_live;
   gboolean ok;
 };
 struct ProbeClass {
   GstElementClass parent;
 };
-enum { kLevel = 1, kMode, kTrigger, kFrozen, kBlack, kAngle, kReport };
+enum { kLevel = 1, kMode, kTrigger, kFrozen, kBlack, kAngle, kLayers, kReport };
 G_DEFINE_TYPE(Probe, probe, GST_TYPE_ELEMENT)
 void probe_set(GObject* object, guint id, const GValue* value, GParamSpec*) {
   auto* self = reinterpret_cast<Probe*>(object);
@@ -47,6 +51,9 @@ void probe_set(GObject* object, guint id, const GValue* value, GParamSpec*) {
     self->flag = g_value_get_boolean(value);
   } else if (id == kAngle) {
     self->angle_left = self->angle_right = self->angle_read = g_value_get_int(value);
+  } else if (id == kLayers) {
+    self->layers = g_value_get_uint(value);
+    self->layers_live = TRUE;
   }
 }
 void probe_get(GObject* object, guint id, GValue* value, GParamSpec*) {
@@ -61,6 +68,8 @@ void probe_get(GObject* object, guint id, GValue* value, GParamSpec*) {
     g_value_set_boolean(value, self->flag);
   else if (id == kAngle)
     g_value_set_int(value, self->angle_read);
+  else if (id == kLayers)
+    g_value_set_uint(value, self->layers_live ? self->layers : 0u);
   else if (id == kReport)
     g_value_set_boolean(value, self->ok);
 }
@@ -96,6 +105,17 @@ void probe_class_init(ProbeClass* type) {
           "",
           -90,
           90,
+          0,
+          static_cast<GParamFlags>(G_PARAM_READWRITE | GST_PARAM_MUTABLE_PLAYING)));
+  g_object_class_install_property(
+      object,
+      kLayers,
+      g_param_spec_uint(
+          "player-drawing-layers",
+          "",
+          "",
+          0,
+          31,
           0,
           static_cast<GParamFlags>(G_PARAM_READWRITE | GST_PARAM_MUTABLE_PLAYING)));
   g_object_class_install_property(
@@ -256,6 +276,13 @@ int main(int argc, char** argv) {
     Check(ApplyRuntimeProperties(graph, {{"second", "mode", "0"}}, any).ok() && b->mode == 0, "0 is not zero");
     Check(ApplyRuntimeProperties(graph, {{"second", "mode", "+07"}}, any).ok() && b->mode == 7, "+07 is not seven");
     Check(ApplyRuntimeProperties(graph, {{"second", "mode", "007"}}, any).ok() && b->mode == 7, "007 is not seven");
+    // All zeros is zero, which the other application's reader also takes.
+    for (const auto* zeros : {"00", "+00", "0000"}) {
+      b->mode = 3;
+      Check(
+          ApplyRuntimeProperties(graph, {{"second", "mode", zeros}}, any).ok() && b->mode == 0,
+          std::string("a number of zeros alone was refused: ") + zeros);
+    }
     b->mode = 3;
     for (const auto* based : {"0x5", "0b1", "00x2"}) {
       status = ApplyRuntimeProperties(graph, {{"second", "mode", based}}, any);
@@ -280,6 +307,22 @@ int main(int argc, char** argv) {
         ApplyRuntimeProperties(graph, {{"first", "fixed-edge-rotation-angle", "20"}}, any).ok() &&
             a->angle_left == 20 && a->angle_right == 20,
         "the angle was refused on its own");
+
+    // The cropper's layers are the other property whose read is not its write: before a live mask it
+    // reads zero whatever the launch asked the element to draw, so putting that zero back would turn
+    // the launch's own drawing off. A batch of several holding it is refused before anything is set.
+    a->layers = 0;
+    a->layers_live = FALSE;
+    a->sets = 0;
+    status = ApplyRuntimeProperties(graph, {{"first", "player-drawing-layers", "1"}, {"first", "level", "0.9"}}, any);
+    Check(
+        !status.ok() && status.message().find("first player-drawing-layers") != std::string::npos && a->sets == 0 &&
+            !a->layers_live,
+        "a batch of several took the layers, which it could not put back: " + status.ToString());
+    // On its own it is set, and the element then reads back what it was given.
+    Check(
+        ApplyRuntimeProperties(graph, {{"first", "player-drawing-layers", "1"}}, any).ok() && a->layers == 1u,
+        "the layers were refused on their own");
 
     // Nothing to apply, no graph and no list of what is allowed are errors, not successes.
     const std::vector<PropertyAssignment> none, mode = {{"second", "mode", "1"}};
