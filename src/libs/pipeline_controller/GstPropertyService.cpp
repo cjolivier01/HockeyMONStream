@@ -419,11 +419,9 @@ absl::StatusOr<PropertyValue> propertyValueFromString(GParamSpec* pspec, const s
     } else if (G_TYPE_IS_FLAGS(value_type)) {
       g_value_set_flags(&value, parse_flags_value(value_type, raw_value));
     } else if (!gst_value_deserialize(&value, raw_value.c_str())) {
-      g_value_unset(&value);
       return absl::InvalidArgumentError(absl::StrCat("Unsupported property type for '", pspec->name, "'"));
     }
   } catch (const std::exception& ex) {
-    g_value_unset(&value);
     return absl::InvalidArgumentError(
         absl::StrCat(
             "Could not parse property '",

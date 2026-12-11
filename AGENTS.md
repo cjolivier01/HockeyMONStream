@@ -33,7 +33,8 @@ stitching boundary.
   rate so NFS cached misses cannot hide commands or cancellation markers.
 
 - `common/RuntimeConsole` frames native `HSTREAM_` stdout records against
-  fragmented SDK stderr diagnostics. Both NVIDIA and AMD CLI GLib stdout
+  fragmented SDK stderr diagnostics, and `WriteRuntimeRecord` frames a record
+  of any other name for a reader that anchors one at the start of a line. Both NVIDIA and AMD CLI GLib stdout
   handlers use it; preserve complete protocol lines for Qt and web readers.
 
 ## Project Structure & Modules

@@ -174,6 +174,12 @@ int main(int argc, char** argv) {
     auto* a = reinterpret_cast<Probe*>(first);
     auto* b = reinterpret_cast<Probe*>(second);
     const auto any = [](std::string_view, std::string_view) { return true; };
+    // The status is held before it is read: the compiler warns about the braced list's lifetime where
+    // the call is used directly inside a condition, and these read better for the name.
+    const auto applied = [&](const std::vector<PropertyAssignment>& assignments) {
+      const auto result = ApplyRuntimeProperties(graph, assignments, any);
+      return result.ok();
+    };
 
     // All of a batch is set, in order.
     auto status = ApplyRuntimeProperties(
@@ -239,15 +245,15 @@ int main(int argc, char** argv) {
         "a write-only property in a batch of several: sets " + std::to_string(a->sets));
     status = ApplyRuntimeProperties(graph, {{"first", "trigger", "true"}}, any);
     Check(status.ok() && a->triggers == 1, "a write-only property: " + status.ToString());
-    // Rollback runs backwards: one property twice, the second value refused, leaves the first value, not
-    // the one before the batch.
-    Check(ApplyRuntimeProperties(graph, {{"first", "level", "0.1"}}, any).ok(), "the level was not set");
+    // Rollback runs backwards: one property written twice, the second value refused, is left at the
+    // value it held before the batch, not at the batch's own first value.
+    Check(applied({{"first", "level", "0.1"}}), "the level was not set");
     a->sets = 0;
     status = ApplyRuntimeProperties(graph, {{"first", "level", "0.4"}, {"first", "level", "0.9"}}, any);
     Check(
         !status.ok() && a->level == 0.1 && a->sets == 4,
         "a property written twice was not put back to what it held before the batch: " + std::to_string(a->level));
-    Check(ApplyRuntimeProperties(graph, {{"first", "level", "0.25"}}, any).ok(), "the level was not restored");
+    Check(applied({{"first", "level", "0.25"}}), "the level was not restored");
 
     // A switch takes the values the NVIDIA application's named commands take. A number other than 0 or 1
     // is not one of them, and `yes` is one for every switch but the tone's black point.
@@ -259,12 +265,8 @@ int main(int argc, char** argv) {
     t->sets = 0;
     status = ApplyRuntimeProperties(graph, {{"tone", "shadow-lift-black-point", "yes"}}, any);
     Check(!status.ok() && t->sets == 0, "the tone's black point took yes: " + status.ToString());
-    Check(
-        ApplyRuntimeProperties(graph, {{"tone", "shadow-lift-black-point", "true"}}, any).ok() && t->flag,
-        "the tone's black point refused true");
-    Check(
-        ApplyRuntimeProperties(graph, {{"tone", "trigger", "yes"}}, any).ok() && t->triggers == 1,
-        "another switch refused yes");
+    Check(applied({{"tone", "shadow-lift-black-point", "true"}}) && t->flag, "the tone's black point refused true");
+    Check(applied({{"tone", "trigger", "yes"}}) && t->triggers == 1, "another switch refused yes");
     t->sets = 0;
     status = ApplyRuntimeProperties(graph, {{"tone", "shadow-lift-black-point", "2"}}, any);
     Check(!status.ok() && t->sets == 0, "a switch took 2: " + status.ToString());
@@ -272,15 +274,15 @@ int main(int argc, char** argv) {
     // A whole number is read in ten, as the NVIDIA application's named commands read one: 010 is ten, not
     // eight, and a base that application cannot read is refused by name.
     // The mode runs from 0 to 9, so 08 is the telling one: eight in ten, and no number at all in eight.
-    Check(ApplyRuntimeProperties(graph, {{"second", "mode", "08"}}, any).ok() && b->mode == 8, "08 is not eight");
-    Check(ApplyRuntimeProperties(graph, {{"second", "mode", "0"}}, any).ok() && b->mode == 0, "0 is not zero");
-    Check(ApplyRuntimeProperties(graph, {{"second", "mode", "+07"}}, any).ok() && b->mode == 7, "+07 is not seven");
-    Check(ApplyRuntimeProperties(graph, {{"second", "mode", "007"}}, any).ok() && b->mode == 7, "007 is not seven");
+    Check(applied({{"second", "mode", "08"}}) && b->mode == 8, "08 is not eight");
+    Check(applied({{"second", "mode", "0"}}) && b->mode == 0, "0 is not zero");
+    Check(applied({{"second", "mode", "+07"}}) && b->mode == 7, "+07 is not seven");
+    Check(applied({{"second", "mode", "007"}}) && b->mode == 7, "007 is not seven");
     // All zeros is zero, which the other application's reader also takes.
     for (const auto* zeros : {"00", "+00", "0000"}) {
       b->mode = 3;
       Check(
-          ApplyRuntimeProperties(graph, {{"second", "mode", zeros}}, any).ok() && b->mode == 0,
+          applied({{"second", "mode", zeros}}) && b->mode == 0,
           std::string("a number of zeros alone was refused: ") + zeros);
     }
     b->mode = 3;
@@ -304,8 +306,7 @@ int main(int argc, char** argv) {
         "a batch of several took the angle, which it could not put back: " + status.ToString());
     // On its own it is set, and both sides take the value.
     Check(
-        ApplyRuntimeProperties(graph, {{"first", "fixed-edge-rotation-angle", "20"}}, any).ok() &&
-            a->angle_left == 20 && a->angle_right == 20,
+        applied({{"first", "fixed-edge-rotation-angle", "20"}}) && a->angle_left == 20 && a->angle_right == 20,
         "the angle was refused on its own");
 
     // The cropper's layers are the other property whose read is not its write: before a live mask it
@@ -321,8 +322,7 @@ int main(int argc, char** argv) {
         "a batch of several took the layers, which it could not put back: " + status.ToString());
     // On its own it is set, and the element then reads back what it was given.
     Check(
-        ApplyRuntimeProperties(graph, {{"first", "player-drawing-layers", "1"}}, any).ok() && a->layers == 1u,
-        "the layers were refused on their own");
+        applied({{"first", "player-drawing-layers", "1"}}) && a->layers == 1u, "the layers were refused on their own");
 
     // A failure names the element the command named, where the run applied the assignment elsewhere.
     // The tone this runner holds on the stitcher is the case: the desktop addresses the cropper until

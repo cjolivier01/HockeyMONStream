@@ -26,16 +26,24 @@ absl::StatusOr<std::vector<PropertyAssignment>> ParsePropertyAssignments(std::st
 
 // Applies the assignments to elements of `graph`: all of them, or none.
 //
-// Each assignment is checked before any is applied. `allowed` must admit the
-// element and the property. The graph must hold an element of that name. The
-// property must be one of its own that can be written while the graph plays.
-// Then each is set, in order, with `pipeline::setElementPropertyFromString`,
-// which asks an element that has a boolean `last-property-set-ok` how the set
-// went. When an assignment fails, it and the ones set before it are put back,
-// last first, to the values they had. A property that cannot be read is not
-// put back.
+// Each assignment is checked before any is applied: `allowed` must admit the
+// element and the property, the graph must hold an element of that name, the
+// property must be one of its own that can be written while the graph plays,
+// and the value must convert and be in the property's range. A switch and a
+// whole number take the forms the NVIDIA application's named commands take,
+// which are narrower than the shared converter's.
 //
-// A failure's message names the element and the property.
+// A command of several assignments must be undoable whole, so it is refused
+// when it holds a property that cannot be put back: one that cannot be read,
+// or one whose getter does not answer with what its setter wrote. A command
+// of one has nothing before it to put back and takes either.
+//
+// Then each is set, in order, and an element that has a boolean
+// `last-property-set-ok` is asked how the set went. When an assignment fails,
+// it and the ones set before it are put back, last first, to the values they
+// had.
+//
+// A failure's message opens with the element and the property.
 absl::Status ApplyRuntimeProperties(
     GstElement* graph,
     const std::vector<PropertyAssignment>& assignments,

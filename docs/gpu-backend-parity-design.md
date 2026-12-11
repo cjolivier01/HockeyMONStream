@@ -184,7 +184,7 @@ merge, and a merge takes that unit out of both this list and that clause:
 - The terminal progress UI and its options.
   [https://github.com/cjolivier01/HockeyMONStream/pull/603](https://github.com/cjolivier01/HockeyMONStream/pull/603)
 
-The reviews named above, their prompts and the evidence scripts are on the
+The reviews of each, their prompts and the evidence scripts are on the
 development hosts' shared home under `~/.hstream-parity/`, not in the
 repository.
 
