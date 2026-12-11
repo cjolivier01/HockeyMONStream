@@ -2337,7 +2337,7 @@ too. The fenced selectable-browser overlay protocol, mask and
 next-Play mini-map consumer belong to the NVIDIA WebPreviewSession; no AMD browser-target or
 EGL/HIP interoperability qualification is implied.
 
-`PlayTrackerOverlay`, which builds the Play tracking marks, and the five live
+`PlayTrackerOverlay`, which builds the Play tracking marks, and the six live
 breakaway detection fields of the tracker's runtime tuning are in the shared
 play tracker and build for ROCm; their tests pass on `rocky`. The default AMD
 CLI shows no Play layer and sends no tracker runtime tuning, so there the
