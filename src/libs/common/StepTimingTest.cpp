@@ -53,10 +53,17 @@ int main() {
       hm::ScopedStepTimer cancelled("calibration", "cancelled");
       cancelled.Cancel();
     }
-    // A comma-decimal locale, where the host has one, must not reach the record.
-    for (const char* name : {"de_DE.UTF-8", "fr_FR.UTF-8", "nl_NL.UTF-8", "de_DE.utf8"})
-      if (std::setlocale(LC_ALL, name))
+    // A comma-decimal locale must not reach the record. en_DK comes with
+    // Ubuntu's English language pack. On a host with none of these the case
+    // cannot fail, and says so.
+    bool comma_locale = false;
+    for (const char* name : {"de_DE.UTF-8", "fr_FR.UTF-8", "nl_NL.UTF-8", "de_DE.utf8", "en_DK.UTF-8"})
+      if (std::setlocale(LC_ALL, name)) {
+        comma_locale = true;
         break;
+      }
+    if (!comma_locale)
+      std::cerr << "note: no comma-decimal locale is installed; the locale case proves nothing here\n";
     hm::ReportStepTiming("locale", "decimal", 1500us);
     std::setlocale(LC_ALL, "C");
     // Records from several threads stay whole lines.

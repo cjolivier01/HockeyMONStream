@@ -1,16 +1,20 @@
 # Stitching calibration wall time
 
-Where the time goes between pressing Play on an uncalibrated game and seeing
-stitched video. The goal this document serves is a full stitching calibration
-as close to 5 s as possible; the last section holds the budget.
+Where the time goes between pressing Play on an uncalibrated game and the
+first stitched frame. The goal this document serves is that interval as close
+to 5 s as possible: a full stitching calibration, everything up to the point
+where a stitched run can be played, without the time the operator spends
+answering dialogs. What a dialog computes before it can be answered counts.
+The last section holds the budget.
 
-Timelines 2 and 3 were measured on 2026-12-12 at master `2d24e2302`
-(calibration code unchanged at `44b3d76c1`) on `mini`: Ryzen 7 9800X3D (8
-cores, 16 threads), RTX 5090, Hugin 2025.0.1, enblend 4.2. Timeline 1 is read
-from two earlier desktop runs of an installed package. Games are two GoPro
-cameras, 7680x4320 HEVC 10-bit at 59.94 fps, seven chapters each, on an NFS
-4.2 home over a 20 Gbit link (1.0 GB/s sequential write). Each timeline is
-one run, taken while other jobs used some of the CPU.
+Timelines 2 and 3 were measured on 2026-12-12 with the timing records
+described below built on master `44b3d76c1`, whose calibration code is that
+of `2d24e2302`. The host is `mini`: Ryzen 7 9800X3D (8 cores, 16 threads),
+RTX 5090, Hugin 2025.0.1, enblend 4.2. Timeline 1 is read from two earlier
+desktop runs of an installed package. Games are two GoPro cameras, 7680x4320
+HEVC 10-bit at 59.94 fps, seven chapters each, on an NFS 4.2 home over a
+20 Gbit link (1.0 GB/s sequential write). Each timeline is one run, taken
+while other jobs used some of the CPU.
 
 ## Three timelines
 
@@ -56,7 +60,9 @@ dialog. The game has a saved frame selection, so Clean keeps its eight retained
 PNGs and nothing is captured or tagged. Each dialog is answered as soon as it
 allows it, so its row is the dialog's own work. Phases and steps are the
 tool's output for this run; the split inside each dialog comes from the
-processes it started.
+processes it started. The clock starts at the Clean click, as the tool's
+does. Play is pressed about 2.3 s in, once Clean has returned, so the interval
+the target counts is the last 93 s.
 
 | At | Took | Step |
 | ---: | ---: | --- |
@@ -72,8 +78,9 @@ processes it started.
 | 67.2 s | 14.7 s | `enblend` |
 | 81.9 s | 0.8 s | Seam and map checks, hash, publish |
 | 82.7 s | 8.9 s | Load the stitcher: validation with snapshot 7.8 s, masks 0.2 s, verification 0.8 s |
-| 91.6 s | 3.3 s | Tear down and rebuild the pipeline at 00:04:30; the second load takes 1.7 s |
-| 95.0 s | | First stitched frame |
+| 91.7 s | 3.3 s | Tear down and rebuild the pipeline at 00:04:30; the second load takes 1.7 s |
+| 95.0 s | 0.4 s | Playback has restarted; the first frame reaches the preview |
+| 95.4 s | | First stitched frame |
 
 An earlier run of the same flow on a quieter host took `nona` 16.5 s and
 `enblend` 14.7 s.
@@ -175,16 +182,99 @@ run log, the desktop's diagnostics `events.log`, or a capture of the CLI's
 stdout whose lines begin with epoch seconds and a fraction. hstream-cli's own
 diagnostics `events.log` is not enough: it holds only what passes GLib's print
 handler, which leaves out most stage records, the dialog records and every
-`HSTREAM_TIMING` record, and the tool says so when it is given one. Operator
-time in the leveling, crop and scoreboard dialogs is shown and kept out of the
-machine total, together with whatever the dialog computes in that interval.
+`HSTREAM_TIMING` record. Its lines are filed under `stdout` and `stderr`; the
+tool knows it by that and says so. A finished calibration without a feature
+or canvas record is no sign of one: a Program run that only makes its rink
+mask prints just that. Operator time in the leveling, crop and scoreboard
+dialogs is shown and kept out of the machine total, together with whatever
+the dialog computes in that interval.
+
+A log is read as one run. The desktop opens a run with an `archive job log:`,
+`stitching calibration clean command` or `pipeline command` line, and the
+clock starts at the first of them. A run log begins with its
+`archive job log:` line, written at Play; whatever a session logged before
+its run is the operator's. Clean and the Play that follows are one run, so a
+pause between them is counted. The next such line after the run's pipeline
+command opens another run. The desktop's `events.log` covers a whole session
+and can hold several: the tool shows the first and says how many there are. A
+log without these lines, such as a capture of the CLI, is one run from its
+first line.
 
 ## Reproducing
 
-Never time a real game directly: an aborted run leaves it claimed. Link the
-chapters into a private root and point `HM_GAME_DIR` at it. For the UI flow the
-copy is bound over the game's own path in a private mount namespace, so the
-absolute paths saved in its configuration resolve to the copy.
+Never time a real game directly: an aborted run leaves it claimed. Work on
+private copies: the chapters linked, and for the game as it is, its state
+copied with the timestamps calibration compares, while nothing runs on it.
+
+```
+game=caha-golden-bears
+new=$HOME/calperf/new/$game      # a new game: the chapters alone
+copy=$HOME/calperf/games/$game   # the game as it is: chapters and saved state
+mkdir -p $new $copy/_hockeymon
+ln ~/Videos/$game/*.MP4 $new/    # same filesystem; ln -s from another
+ln ~/Videos/$game/*.MP4 $copy/
+(cd ~/Videos/$game/_hockeymon && cp -rp $(ls -A |
+  grep -vx -e stitching-experiments -e workflows -e cluster-checks -e game-operation.yaml |
+  grep -v -e '^hstream-job-' -e 'game-operation-') $copy/_hockeymon/)
+```
+
+That leaves out the experiment and workflow history, tens of gigabytes for
+this game, and its job and ownership records. The copied state is about 5 GB.
+
+Both runs start in the checkout after a release build (`./perf`). Timeline 3
+is the CLI on the new game. `HM_GAME_DIR` is the directory that holds the
+copy. Each line of stdout gets epoch seconds in front, which is the tool's
+third input format. The run leaves the game calibrated: remove
+`$new/_hockeymon` before repeating it, or the next run has nothing to solve.
+
+```
+out=/var/tmp/calperf/cli-1
+mkdir -p $out/output $out/diagnostics
+HM_GAME_DIR=$HOME/calperf/new HM_OUTPUT_WORK_DIR=$out/output \
+HSTREAM_DIAGNOSTICS_DIR=$out/diagnostics \
+  ./run.sh --game-id=$game --stitching-calibration-only --enable-sinks=FAKE -t=1 |
+  python3 -c 'import sys, time; [sys.stdout.write(f"{time.time():.3f} {line}") for line in sys.stdin]' \
+  > $out/cli.log
+scripts/calibration_timeline.py $out/cli.log --steps
+```
+
+Timeline 2 is the desktop on the copy with the saved state. A saved
+configuration holds absolute paths, so the copy is bound over the game's own
+path in a private mount namespace, and an empty directory over the game's
+output directory: the run finds the copy where the game was and cannot reach
+the real one. `sudo` drops the environment, so a script sets it. The values
+are the game's own: four pairs at 00:04:30 and its saved leveling.
+
+```
+out=/var/tmp/calperf/ui-1
+mkdir -p $out/empty $out/output $out/diagnostics $out/xdg-config
+cat > $out/run.sh <<EOF
+#!/usr/bin/env bash
+export HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR=/run/user/$(id -u)
+export HM_GAME_DIR=$HOME/Videos HM_OUTPUT_WORK_DIR=$out/output
+export HSTREAM_DIAGNOSTICS_DIR=$out/diagnostics XDG_CONFIG_HOME=$out/xdg-config
+export QT_QPA_PLATFORM=xcb HSTREAM_UI_E2E_GAME_ID=$game
+export HSTREAM_UI_E2E_CALIBRATION_COMPLETION_ONLY=1 HSTREAM_UI_E2E_CLEAN_CALIBRATION=1
+export HSTREAM_UI_E2E_RUN_MODE=stitch-calibration HSTREAM_UI_E2E_TIMEOUT_MS=1200000
+export HSTREAM_UI_E2E_CLEAN_FRAME_COUNT=4 HSTREAM_UI_E2E_CLEAN_REFERENCE_MS=270000
+export HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES=0,-33.968,4.298
+cd $PWD
+exec xvfb-run -a bazel-bin/src/apps/hstream-ui/hstream_ui_test > $out/ui.log
+EOF
+chmod +x $out/run.sh
+sudo unshare -m --propagation private bash -c "
+  set -e
+  mount --bind $copy $HOME/Videos/$game
+  [ ! -d $HOME/hstream_output/$game ] || mount --bind $out/empty $HOME/hstream_output/$game
+  exec setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups -- $out/run.sh"
+scripts/calibration_timeline.py $out/ui.log --steps
+```
+
+`ui.log` is the desktop's own log, which the test prints. A run that passed
+holds `clean-leveling-applied=1` and
+`Real cached calibration UI completion (stitch-calibration): PASS`. The split
+inside each dialog in timeline 2 is not in that log: it came from sampling the
+run's process tree in `/proc` every 50 ms.
 
 `hstream_ui_test` takes three more variables in its clean-calibration case:
 `HSTREAM_UI_E2E_CLEAN_FRAME_COUNT`, `HSTREAM_UI_E2E_CLEAN_REFERENCE_MS` and
@@ -194,25 +284,48 @@ angles set the case also answers the crop dialog only once its preview and
 estimate have finished, and requires the saved framing to hold the angles. A
 variable that is set but unusable fails the case. `HSTREAM_UI_E2E_TIMEOUT_MS`
 can raise the case's 300 s limit. The case waits for the operations a game
-load starts before it clicks Clean, and if the ownership dialog still opens it
-closes it and fails instead of blocking in the click.
+load starts before it clicks Clean, and fails at once unless the log then
+reports `stitching calibration clean complete`: a busy admission or a failed
+helper only leaves a line in the log, a disabled button ignores the click, and
+Play would then run on a game that was never cleaned. If Play opens the
+ownership dialog, the case closes it and fails instead of blocking in the
+click.
 
 ## Target
 
-A full stitching calibration as close to 5 s as possible, counted from the
-captured frames to the loaded stitcher. What each step has to become:
+A full stitching calibration as close to 5 s as possible. The interval is the
+one this document opens with: from pressing Play on an uncalibrated game to
+the first stitched frame, without the time the operator spends answering
+dialogs. What each step has to become:
 
 | Step | Today | Budget |
 | --- | ---: | ---: |
+| `hstream-cli --clean` helper process | 1.0 to 3.2 s | 0, removed |
+| Process start to the captured frames | 5.2 to 13.0 s | 2.0 s |
 | Stills: download, encode what is kept, tag | 39.8 s | 1.5 s |
 | Match features | 6.2 s | 1.0 s |
 | Hugin project, optimizer, projection | 1.1 s | 0.5 s |
-| Maps, seam, panorama | 55.9 s | 1.5 s |
+| Leveling dialog's own work | 7.1 s | 0.5 s |
+| Crop dialog's own work | 15.2 s | 0.5 s |
+| Maps, seam, panorama | 55.0 s | 1.5 s |
 | Validate, hash, publish | 1.5 s | 0.3 s |
 | Load the stitcher | 8.4 s | 0.5 s |
+| Tear down and rebuild after the solve | 3.3 to 14.9 s | 0, no rebuild |
+| Program mode: the timed mask pass | 22 to 28 s | 3.0 s |
 
-Around the solve, each of these is near or above the whole target by itself
-and needs its own records before it can be held to a number: process start to
-the first frame (5 to 13 s), the `--clean` helper (1 to 3 s), a dialog's own
-work (7 s and more), pipeline teardown and rebuild (3 to 15 s), and in Program
-mode the mask pass (22 to 28 s).
+The budgets add up to 8.3 s in Stitching Calibration mode and 11.3 s in
+Program mode, not to 5 s. The table says where each step has to go. It does
+not claim that 5 s is reached. The six rows of the solve (stills, features,
+Hugin, maps, publication, stitcher load) are 5.3 s of it.
+
+The budgets of the other six rows are provisional. Those steps have phase
+boundaries only, and each needs its own records before it can be held to a
+number.
+
+Today's column is not one run. The solve's rows are timeline 3's and the
+dialog rows timeline 2's. The ranges span the timelines: the helper at Play
+took 1.0 s in timeline 2 and 3.2 s in timeline 1 (the Clean click's own helper
+comes before Play), the process reached its frames in 5.2 s in
+timeline 3 and in 13.0 s in timeline 1, and the rebuild took 3.3 s in timeline
+2 and 14.9 s for the playback graph in timeline 1. The mask pass is the range
+given under "What the time is spent on".

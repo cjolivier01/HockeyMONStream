@@ -19803,9 +19803,9 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
     }
     if (!expect(clean_count >= 1 && clean_reference.isValid(), "Clean calibration needs a valid frame count and time"))
       return false;
-    // Clean and Play open a modal ownership dialog when the game's admission is
-    // held, even briefly. Nothing else here would dismiss it, so close it and
-    // fail the case instead of blocking in the click.
+    // Play opens a modal ownership dialog when the game's admission is held,
+    // even briefly, and only Play does. Nothing else here would dismiss it, so
+    // close it and fail the case instead of blocking in the click.
     QObject::connect(&ownership_timer, &QTimer::timeout, window, [window, &ownership_blocked]() {
       if (auto* ownership = window->findChild<QDialog*>("gameOwnershipDialog"); ownership && ownership->isVisible()) {
         ownership_blocked = true;
@@ -19813,9 +19813,9 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
       }
     });
     ownership_timer.start(100);
-    // Loading a game runs short owned operations of its own. Clean or Play during
-    // one meets "Game admission is busy" and its modal dialog, which nothing here
-    // would dismiss.
+    // Loading a game runs short owned operations of its own. Play during one
+    // opens that dialog. Clean during one does nothing: its button is
+    // disabled, or the click only logs "Game admission is busy".
     if (!expect(
             QTest::qWaitFor(
                 [&] {
@@ -19830,8 +19830,16 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
     QTest::qWait(1500);
     count->setValue(clean_count);
     set_calibration_time(reference, clean_reference);
+    // Clean Stitching only logs a busy admission or a failed helper, and a
+    // disabled button ignores the click. Require the log's own report of a
+    // completed clean, or Play would run on a game that was never cleaned.
+    const qsizetype log_before_clean = window->completeLogText().size();
     activate(clean);
-    if (!expect(!ownership_blocked, "The game's admission was busy when Clean Stitching was clicked"))
+    const QString clean_log = window->completeLogText().mid(log_before_clean).trimmed();
+    if (!expect(
+            clean_log.contains("stitching calibration clean complete"),
+            "Clean Stitching did not complete. The run log after the click: " +
+                (clean_log.isEmpty() ? std::string("nothing, the click was ignored") : clean_log.toStdString())))
       return false;
     if (!expect(
             count->value() == clean_count && calibration_time(reference) == clean_reference,
@@ -19998,7 +20006,8 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
           for (size_t index = 0; applied && index < 3; ++index)
             applied = std::abs(saved[index].as<double>() - (*leveling_angles)[index]) < 0.001;
           passed = expect(applied, "The leveling typed into the dialog must be accepted and saved") && passed;
-          report += QString("clean-leveling-applied=%1\n").arg(applied);
+          // Only the fresh case prints the report; this one prints its own line.
+          std::cout << "clean-leveling-applied=" << applied << '\n';
         }
         if (expected_camera) {
           const auto saved_camera = HStreamWindowTestAccess::cameraSelection(window, config);

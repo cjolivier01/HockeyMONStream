@@ -8,13 +8,22 @@ LOG is one of:
   `<output-root>/<game>/runs/<run>/telemetry.hstream-run-ui-*.log` and printed
   by the UI E2E test;
 - the desktop's diagnostics `events.log` (`<epoch-ms> tid=N <category> text`,
-  whose runner lines carry the same text);
+  whose `ui-log` and `runner-output` lines carry the same text);
 - a capture of the CLI's stdout whose lines begin with epoch seconds and a
   fraction.
 hstream-cli's own diagnostics `events.log` is not enough: it holds only what
 passes GLib's print handler, which leaves out most stage records, the dialog
-records and every HSTREAM_TIMING record. The tool says so when a log looks
-like that.
+records and every HSTREAM_TIMING record. Its lines are filed under `stdout`
+and `stderr`; the tool knows it by that and says so.
+
+A log is read as one run. The desktop opens a run with an `archive job log:`,
+`stitching calibration clean command` or `pipeline command` line, and the
+clock starts at the first of them: what a session logged before it is the
+operator's. Clean and the Play that follows are one run. The next such line
+after the run's pipeline command opens another run, which is not read: the
+desktop's `events.log` covers a whole session, and the tool says how many runs
+a log holds when it shows only the first. A log without these lines, such as a
+capture of the CLI, is one run from its first line.
 
 The phases come from the records the applications already print. Time between
 a dialog becoming ready and its answer is shown but left out of the machine
@@ -29,13 +38,19 @@ import re
 import sys
 from collections import OrderedDict
 
+# The desktop's own lines for a run. They begin the message: other messages
+# mention "the pipeline command" further in.
+CLEAN_COMMAND = r"^stitching calibration clean command "
+PIPELINE_COMMAND = r"^pipeline command "
+RUN_START = re.compile("|".join((r"^archive job log: ", CLEAN_COMMAND, PIPELINE_COMMAND)))
+LAUNCH = re.compile(PIPELINE_COMMAND)
 # (pattern, name of the phase that this record ENDS, operator wait)
 # A phase runs from the previous boundary that appeared to the record that
 # matches, so its name describes what precedes the record whichever earlier
 # records the run printed.
 BOUNDARIES = [
-    (r"stitching calibration clean command", "UI before the clean helper", False),
-    (r"pipeline command ", "clean helper process", False),
+    (CLEAN_COMMAND, "UI before the clean helper", False),
+    (PIPELINE_COMMAND, "clean helper process", False),
     (r"HSTREAM_CALIBRATION stage=input status=complete", "start to captured or retained frames", False),
     (r"HSTREAM_CALIBRATION stage=features status=started", "write and tag calibration stills", False),
     (r"HSTREAM_CALIBRATION stage=features status=complete", "load stills and match features", False),
@@ -62,12 +77,29 @@ TIMING = re.compile(r"HSTREAM_TIMING scope=(\S+) step=(\S+) ms=([0-9.]+)(?: deta
 CLOCK = re.compile(r"^(\d\d):(\d\d):(\d\d)\.(\d{3})\s+(.*)$")
 EVENT = re.compile(r"^(\d{13})\s+tid=\d+\s+(?:\S+\s+)?(.*)$")
 EPOCH = re.compile(r"^(\d{10}\.\d+)\s+(?:\+\s*[\d.]+\s+)?(.*)$")
+# hstream-cli files its own events.log under these two categories; the desktop
+# files its under ui-log, runner-output and runner-stderr.
+CLI_EVENT = re.compile(r"^\d{13}\s+tid=\d+\s+(?:stdout|stderr)\s")
+CLI_EVENTS_NOTE = (
+    "This is hstream-cli's own diagnostics events.log: it lacks most stage records, the dialog records and every "
+    "HSTREAM_TIMING record. Use the desktop run log, the desktop's events.log or a capture of the CLI's stdout."
+)
+SEVERAL_RUNS_NOTE = (
+    "This log holds {count} runs and only the first is shown. To read another, cut the log at the line that opens "
+    "it: the first archive job log, clean command or pipeline command line after the previous run's pipeline command."
+)
 # Phases shorter than this are bookkeeping between two records, not work.
 MINIMUM_PHASE_SECONDS = 0.05
 
 
+def message(text):
+    """A desktop line inside another format keeps the UI's own stamp in front of its message."""
+    nested = CLOCK.match(text)
+    return nested.group(5) if nested else text
+
+
 def parse_line(line):
-    """Returns (seconds, text) or None. Clock times are seconds since midnight."""
+    """Returns (seconds, message) or None. Clock times are seconds since midnight."""
     line = line.rstrip("\n")
     match = CLOCK.match(line)
     if match:
@@ -75,12 +107,10 @@ def parse_line(line):
         return int(hours) * 3600 + int(minutes) * 60 + int(seconds) + int(millis) / 1000.0, text
     match = EVENT.match(line)
     if match:
-        return int(match.group(1)) / 1000.0, match.group(2)
+        return int(match.group(1)) / 1000.0, message(match.group(2))
     match = EPOCH.match(line)
     if match:
-        text = match.group(2)
-        nested = CLOCK.match(text)  # a capture of a desktop log keeps the UI's own stamp
-        return float(match.group(1)), nested.group(5) if nested else text
+        return float(match.group(1)), message(match.group(2))
     return None
 
 
@@ -99,6 +129,32 @@ def read_events(lines):
         previous = seconds
         events.append((seconds, text.strip()))
     return events
+
+
+def split_runs(events):
+    """The events of each run the log holds, in order. There is always one list, which may be empty."""
+    runs = []
+    launched = False
+    for event in events:
+        if RUN_START.search(event[1]) and (not runs or launched):
+            runs.append([])
+            launched = False
+        if runs:  # what precedes the first run is not part of any
+            runs[-1].append(event)
+            launched = launched or bool(LAUNCH.search(event[1]))
+    return runs or [list(events)]
+
+
+def read_log(lines):
+    """Returns the events of the run that is shown and what the reader has to know about the log."""
+    lines = list(lines)
+    runs = split_runs(read_events(lines))
+    notes = []
+    if any(CLI_EVENT.match(line) for line in lines):
+        notes.append(CLI_EVENTS_NOTE)
+    if len(runs) > 1:
+        notes.append(SEVERAL_RUNS_NOTE.format(count=len(runs)))
+    return runs[0], notes
 
 
 def build_phases(events):
@@ -148,22 +204,8 @@ def summarize_steps(steps):
     return totals
 
 
-def incomplete(events):
-    """True for a log that reports a finished calibration without the records in between."""
-    text = "\n".join(line for _, line in events)
-    finished = "HSTREAM_CALIBRATION stage=calibration status=complete" in text
-    solved = "HSTREAM_CALIBRATION stage=features status=" in text or "HSTREAM_CALIBRATION stage=canvas status=" in text
-    return finished and not solved
-
-
-def render(phases, steps, show_steps, warn=False):
-    out = []
-    if warn:
-        out.append(
-            "This log reports a finished calibration but none of its feature or canvas records: it is probably "
-            "hstream-cli's diagnostics events.log. Use the desktop run log, the desktop's events.log or a capture "
-            "of the CLI's stdout."
-        )
+def render(phases, steps, show_steps, notes=()):
+    out = list(notes)
     if not phases:
         out.append("No calibration records found.")
     else:
@@ -201,8 +243,8 @@ def main(argv=None):
     parser.add_argument("--steps", action="store_true", help="list every HSTREAM_TIMING record in time order")
     args = parser.parse_args(argv)
     with open(args.log, errors="replace") as source:
-        events = read_events(source)
-    print(render(build_phases(events), collect_steps(events), args.steps, incomplete(events)))
+        events, notes = read_log(source)
+    print(render(build_phases(events), collect_steps(events), args.steps, notes))
     return 0
 
 
