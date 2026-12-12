@@ -138,8 +138,11 @@ within a few seconds of the NFS figures.
   in the logs) and waits out a fixed second at teardown.
 - **Dialogs, 22 s.** Each one hashes, copies and decodes both 16-bit stills
   on the UI thread, then runs `nona` on the full-size stills for a 1600 pixel
-  preview. The crop dialog also keeps Accept disabled until a CPU run of two
-  models finishes (8.8 s), even for a manual crop.
+  preview. The crop dialog also kept Use crop disabled until its preview
+  (3.0 s) and a CPU run of two models (8.8 s) had finished, even for a manual
+  crop. It no longer waits for either: its row is now the snapshot it loads
+  before it can be answered, the check it makes at Use crop and stopping its
+  render.
 
 ## What runs more than once
 
@@ -183,12 +186,13 @@ log, with scope `dialog`: loading the snapshot (`leveling-open`, `crop-open`),
 each preview from its request to the picture (`leveling-preview`,
 `crop-preview`, with the seam as detail), the crop dialog's Auto estimate
 (`crop-estimate`) and what each does when it is answered (`leveling-accept`,
-`crop-accept`): the check of its snapshot and, in the crop dialog, stopping
-the render. A snapshot that could not be loaded and an estimate that returned
-no rectangle are timed too, with `no-snapshot`, `no-preview` or `no-estimate`
-as detail. The desktop's log view colours a line that says "failed" as an
-error, so no record says it. A dialog opened outside a run, from
-**Level rink…** or **Adjust crop…**, logs the same records.
+`crop-accept`): the check of its snapshot and, in the crop dialog, the wait
+for a running estimate's first read and stopping the render. A snapshot that
+could not be loaded and an estimate that returned no rectangle are timed too,
+with `no-snapshot`, `no-preview` or `no-estimate` as detail. The desktop's log
+view colours a line that says "failed" as an error, so no record says it. A
+dialog opened outside a run, from **Level rink…** or **Adjust crop…**, logs
+the same records.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
 of each step; `--steps` lists every record in time order. Under a dialog's row
@@ -297,8 +301,9 @@ now put it in the log.
 `HSTREAM_UI_E2E_CLEAN_FRAME_COUNT`, `HSTREAM_UI_E2E_CLEAN_REFERENCE_MS` and
 `HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES=yaw,pitch,roll`, which types the angles
 into the leveling dialog and accepts its preview instead of skipping. With the
-angles set the case also answers the crop dialog only once its preview and
-estimate have finished, and requires the saved framing to hold the angles. It
+angles set the case also answers the crop dialog when an operator could, as
+soon as the dialog has loaded its snapshot, without waiting for its preview or
+its estimate, and requires the saved framing to hold the angles. It
 looks at the dialogs every 20 ms, so its polling adds little to their rows. A
 variable that is set but unusable fails the case. `HSTREAM_UI_E2E_TIMEOUT_MS`
 can raise the case's 300 s limit. The case waits for the operations a game

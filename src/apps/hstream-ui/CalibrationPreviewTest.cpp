@@ -38,9 +38,10 @@ bool wait_for_preview(ProjectionCropDialog* dialog) {
   timer.start();
   while (timer.elapsed() < 30000) {
     QApplication::processEvents();
-    if (!dialog->sourceRevision().isEmpty())
+    // The revision is there before the render; the picture is what proves it.
+    const auto* canvas = static_cast<ProjectionCropCanvas*>(dialog->findChild<QWidget*>("projectionCropCanvas"));
+    if (!dialog->sourceRevision().isEmpty() && canvas && !canvas->imageRect().isEmpty())
       return true;
-    const auto* canvas = dialog->findChild<QWidget*>("projectionCropCanvas");
     if (canvas && canvas->accessibleDescription().contains("unavailable"))
       break;
     QThread::msleep(10);
@@ -134,8 +135,13 @@ bool test_snapshot_paths() {
     ok &= write(game.filePath("_hockeymon/.autooptimiser_out.aligned.pto"), project);
     for (bool in_progress : {false, true}) {
       const auto preview_directory = in_progress ? game.filePath("_hockeymon") : game.path();
-      ProjectionCropDialog crop(preview_directory, {}, "cylindrical", {}, camera, {}, nullptr, in_progress);
-      ok &= expect(wait_for_preview(&crop), "Relative and absolute projects must render saved and in-progress crops");
+      {
+        // The dialogs are modal and never open together. The crop dialog's
+        // estimate reads the saved masks under the artifact lock the leveling
+        // dialog tries, and is out of the game once its dialog has gone.
+        ProjectionCropDialog crop(preview_directory, {}, "cylindrical", {}, camera, {}, nullptr, in_progress);
+        ok &= expect(wait_for_preview(&crop), "Relative and absolute projects must render saved and in-progress crops");
+      }
       RinkLevelingDialog leveling(
           preview_directory, {}, nullptr, camera, in_progress, hm::stitching::StitchProjection::kCylindrical);
       ok &= expect(leveling.loadError().isEmpty(), "Relative and absolute projects must load for rink leveling");
@@ -168,12 +174,15 @@ bool test_game(const QString& directory, const QString& staging = {}, const QStr
                        : RinkLevelingDialog::sourceRevision(directory);
   };
   const auto before = revision();
-  ProjectionCropDialog crop(
-      source, *framing, QString::fromStdString(projection_name), *parameters, *camera, {}, nullptr, in_progress);
-  crop.show();
-  const bool ready = wait_for_preview(&crop);
-  if (!screenshot.isEmpty() && !crop.grab().save(screenshot))
-    return false;
+  bool ready = false;
+  {
+    ProjectionCropDialog crop(
+        source, *framing, QString::fromStdString(projection_name), *parameters, *camera, {}, nullptr, in_progress);
+    crop.show();
+    ready = wait_for_preview(&crop);
+    if (!screenshot.isEmpty() && !crop.grab().save(screenshot))
+      return false;
+  }
   RinkLevelingDialog leveling(
       source, framing->rotation_degrees, nullptr, *camera, in_progress, *projection, *parameters, *framing);
   if (!leveling.loadError().isEmpty())

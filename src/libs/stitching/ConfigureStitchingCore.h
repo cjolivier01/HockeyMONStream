@@ -38,6 +38,11 @@ struct RinkProfile;
 
 // Advisory desktop/browser preview reads reuse the exact saved generation and
 // output geometry when available.
+// `cancelled` is first consulted after `project`, `preview` and, for a saved
+// game, its saved masks have been read and the artifact lock that read takes
+// has been released; none of them is touched again afterwards.
+// ProjectionCropDialog relies on that order: it lets the estimate go on
+// alone once it has asked, removes the preview files and takes the lock.
 absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
     const std::filesystem::path& game,
     const std::filesystem::path& project,

@@ -32,6 +32,22 @@ after opening the dialog. If the estimate is still being calculated, it replaces
 ready.
 Black corners can remain when retaining the full ice and scoreboard. The rectangle shows the retained area.
 
+**Use crop** is available from the moment the dialog opens. It waits for neither the preview nor the estimate:
+Manual saves the rectangle shown, Full canvas the whole canvas, and Auto only its choice, which calibration turns
+into a rectangle. The one exception is that untouched Manual rectangle taken from Auto before the estimate is
+ready: the estimate is about to replace it, so **Use crop** waits for the estimate and the line under the trims says
+so. Editing the rectangle makes it yours and ends the wait. So does a preview that fails or an estimate that finds
+nothing.
+
+Answering or cancelling stops the render and cancels the estimate. Neither waits for a model that is still loading.
+Both wait, for at most two seconds, while the estimate reads its first files: the rendered preview and, for a saved
+calibration, its saved masks, which are read under the lock the answer is checked under. If the saved masks take
+longer than that, **Use crop** says so and works when chosen again.
+
+A choice made against a saved calibration is bound to that calibration as soon as the dialog has checked its
+snapshot, before the preview is drawn, and **Use crop** refuses it if the calibration has changed since. A refused
+answer leaves the dialog as it was: the render and the estimate go on, and the refusal stays in the status line.
+
 ![Manual crop retaining the full rink width](images/projection-crop/manual.jpg)
 
 **Use crop** returns the selection to the main controls. **Save Preset** saves it in the game's private config and

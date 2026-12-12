@@ -2666,20 +2666,21 @@ bool with_projection_crop_dialog(Open open, Handle handle) {
   return seen;
 }
 
-// Opens the crop editor, runs `adjust` once its preview is up, and confirms,
-// retrying while the editor refuses. It refuses in two transient ways, and
-// both ask the reader to reopen rather than to wait: the still-preview worker
-// holds the artifact lock the preview needs, and Confirm bails when the
-// calibration moved underneath the editor. Doing what it asks beats racing the
-// worker, which is otherwise a coin flip on a loaded machine.
+// Opens the crop editor, runs `adjust` once its calibration snapshot is
+// validated, and confirms, retrying while the editor refuses. It refuses in
+// two transient ways, and both ask the reader to reopen rather than to wait:
+// the still-preview worker holds the artifact lock the preview needs, and
+// Confirm bails when the calibration moved underneath the editor. Doing what
+// it asks beats racing the worker, which is otherwise a coin flip on a loaded
+// machine.
 //
-// Two more refusals are silent rather than transient, and both are a click on
-// an insensitive button: Adjust crop goes insensitive while a pipeline the
-// previous step started winds down, and the editor's own Confirm stays
-// insensitive until nona has finished drawing the preview. Neither costs any
-// time, so retrying through them spends the whole budget in a few milliseconds
-// and the step fails on a loaded machine while succeeding on an idle one.
-// Wait for each button instead.
+// One more refusal is silent rather than transient, a click on an insensitive
+// button: Adjust crop goes insensitive while a pipeline the previous step
+// started winds down. It costs no time, so retrying through it spends the
+// whole budget in a few milliseconds and the step fails on a loaded machine
+// while succeeding on an idle one. Wait for the button instead. The editor's
+// own Confirm does not wait for nona to draw the preview; it only binds the
+// choice to the calibration once the snapshot is validated, so wait for that.
 template <typename Adjust>
 bool confirm_projection_crop(QAbstractButton* crop_button, Adjust adjust) {
   bool confirmed = false;
@@ -19890,11 +19891,12 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
       if (!crop || !crop->isVisible())
         return;
       if (leveling_angles) {
-        // A timing run answers when an operator could: once the dialog has
-        // rendered its preview and finished its estimate, which re-enable these.
-        auto* blend = crop->findChild<QCheckBox*>("projectionCropBlendPreview");
+        // A timing run answers when an operator could. The dialog loads its
+        // snapshot before it handles input, and Use crop then waits for
+        // neither the preview nor the estimate.
+        auto* editor = dynamic_cast<ProjectionCropDialog*>(crop);
         auto* accept = crop->findChild<QPushButton*>("acceptProjectionCropButton");
-        if (!blend || !blend->isEnabled() || !accept || !accept->isEnabled())
+        if (!editor || editor->sourceRevision().isEmpty() || !accept || !accept->isEnabled())
           return;
       }
       observed_crop_dialog = true;

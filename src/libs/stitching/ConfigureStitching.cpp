@@ -6086,6 +6086,8 @@ absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
       return absl::InvalidArgumentError("Panorama crop preview is unavailable");
     const auto evidence =
         game.empty() ? PanoramaCropEvidence{} : read_saved_panorama_crop_evidence(game, pto, image.size());
+    // Nothing above this line consults `cancelled`, and nothing below it reads the
+    // game, the project or the preview: the declaration says who relies on that.
     PanoramaCropContent content;
     HM_ASSIGN_OR_RETURN(content, DetectPanoramaCropContent(image, evidence, cancelled, true));
     if (ice_mask)

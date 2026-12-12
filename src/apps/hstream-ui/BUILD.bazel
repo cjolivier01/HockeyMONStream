@@ -1412,10 +1412,12 @@ cc_test(
     srcs = ["ProjectionCropDialogTest.cpp"],
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
+    linkopts = ["-pthread"],
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [
         ":ansi_log_format",
         ":projection_crop_dialog",
+        "//src/libs/stitching:canvas_constraint_check",
         "@qt//:qt_test",
         "@qt//:qt_widgets",
     ],

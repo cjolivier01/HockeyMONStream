@@ -28,7 +28,9 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
+#include <vector>
 
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
@@ -57,7 +59,55 @@ hm::stitching::StitchProjectionFraming withoutCrop(hm::stitching::StitchProjecti
   framing.auto_crop = false;
   return framing;
 }
+
+// How long an answer, or the dialog going away, waits for a running estimate
+// to finish what it reads in its first moments: the dialog's two preview files
+// and, outside a solve, the game's saved masks under the artifact lock.
+constexpr auto kEstimateReadWait = std::chrono::seconds(2);
+
+using EstimateFuture = std::future<absl::StatusOr<ProjectionCropPreview>>;
+
+ProjectionCropDialog::Estimate& estimateOverride() {
+  static ProjectionCropDialog::Estimate estimate;
+  return estimate;
+}
+
+// A std::async future waits for its task when it is destroyed. An estimate
+// that is still running when its dialog is answered has been cancelled, but a
+// model it is loading cannot be interrupted, so its future is parked here
+// instead of making Use crop or Cancel wait. Whatever is still running when
+// the application object goes away is waited for then, before static
+// destruction; the vector's own destructor covers a process without one.
+std::mutex parked_estimates_mutex;
+std::vector<EstimateFuture> parked_estimates;
+
+void waitForParkedEstimates() {
+  std::vector<EstimateFuture> waiting;
+  {
+    const std::lock_guard<std::mutex> lock(parked_estimates_mutex);
+    waiting.swap(parked_estimates);
+  }
+}
+
+void parkEstimate(EstimateFuture estimate) {
+  static const bool registered = (qAddPostRoutine(waitForParkedEstimates), true);
+  (void)registered;
+  const std::lock_guard<std::mutex> lock(parked_estimates_mutex);
+  parked_estimates.erase(
+      std::remove_if(
+          parked_estimates.begin(),
+          parked_estimates.end(),
+          [](const EstimateFuture& parked) {
+            return parked.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+          }),
+      parked_estimates.end());
+  parked_estimates.push_back(std::move(estimate));
+}
 } // namespace
+
+void ProjectionCropDialog::setEstimateForTesting(Estimate estimate) {
+  estimateOverride() = std::move(estimate);
+}
 
 absl::StatusOr<ProjectionCropPreview> readProjectionCropPreview(
     const std::filesystem::path& game,
@@ -481,6 +531,8 @@ ProjectionCropDialog::ProjectionCropDialog(
     manual_waiting_for_auto_ = false;
     syncControls();
   };
+  estimate_poll_.setInterval(40);
+  connect(&estimate_poll_, &QTimer::timeout, this, [this]() { pollEstimate(); });
   syncControls();
   if (preview_unavailable_reason.isEmpty())
     QTimer::singleShot(0, this, [this]() { loadPreview(); });
@@ -490,8 +542,7 @@ ProjectionCropDialog::ProjectionCropDialog(
 
 ProjectionCropDialog::~ProjectionCropDialog() {
   qApp->removeEventFilter(this);
-  if (crop_preview_cancelled_)
-    crop_preview_cancelled_->store(true);
+  stopEstimate();
   stopTool();
 }
 
@@ -553,11 +604,38 @@ void ProjectionCropDialog::syncControls() {
                                       .arg((shown[3] - shown[2]) * 100, 0, 'f', 1));
   if (manual && keep_width_->isChecked())
     coverage_->setText(coverage_->text() + " Uncheck Keep full width to adjust the left and right edges.");
+  // Use crop needs neither the preview nor the estimate: Manual returns the
+  // rectangle shown, Full canvas the whole canvas and Auto only its flag,
+  // which calibration resolves. The one answer that would still change is a
+  // Manual rectangle taken from Auto before Auto had one: the estimate
+  // replaces it while it is untouched.
+  const bool waiting_for_auto = manual && manual_waiting_for_auto_ && !manual_edited_ && auto_pending_;
+  if (waiting_for_auto)
+    coverage_->setText(
+        coverage_->text() +
+        " Auto crop will replace this rectangle when it is ready, and Use crop waits for it. Edit the rectangle to "
+        "keep your own.");
+  if (accept_)
+    accept_->setEnabled(!waiting_for_auto);
+}
+
+void ProjectionCropDialog::setStatus(const QString& text) {
+  if (refusal_.isEmpty())
+    status_->setText(text);
+}
+
+void ProjectionCropDialog::refuse(const QString& text) {
+  refusal_ = text;
+  status_->setText(text);
 }
 
 void ProjectionCropDialog::previewFailed(const QString& message) {
   canvas_->setPlaceholderMessage("Crop preview unavailable\n\n" + message);
-  status_->setText(message + " You can still choose a crop mode or enter manual percentages.");
+  setStatus(message + " You can still choose a crop mode or enter manual percentages.");
+  // Without a preview there is nothing to bind the choice to and no estimate.
+  snapshot_ready_ = false;
+  auto_pending_ = false;
+  syncControls();
 }
 
 QString ProjectionCropDialog::savedCalibrationPreviewError(
@@ -588,6 +666,8 @@ QString ProjectionCropDialog::savedCalibrationPreviewError(
 }
 
 void ProjectionCropDialog::loadPreview() {
+  if (finished_)
+    return;
   bool loaded = false;
   const auto report = qScopeGuard([this, &loaded, started = CalibrationDialogTiming::Clock::now()] {
     timing_.report("crop-open", started, loaded ? QString() : QString("no-preview"));
@@ -741,7 +821,7 @@ void ProjectionCropDialog::loadPreview() {
   // restores the full PTO canvas instead of using an already-cropped snapshot.
   const double scale = std::min(1.0, 1600.0 / std::max(width, height));
   preview_size_ = QSize(std::max(1, int(std::round(width * scale))), std::max(1, int(std::round(height * scale))));
-  loaded = true;
+  loaded = snapshot_ready_ = true;
   // The first preview is this project step and the render that follows it.
   const auto render_started = CalibrationDialogTiming::Clock::now();
   runTool(
@@ -760,16 +840,14 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop, CalibrationDi
   const bool requested_blend = blend_preview_->isChecked();
   const bool previous_blend = rendered_blend_;
   blend_preview_->setEnabled(false);
-  accept_->setEnabled(false);
-  status_->setText(requested_blend ? "Rendering blended crop preview…" : "Rendering fast hard-seam crop preview…");
+  setStatus(requested_blend ? "Rendering blended crop preview…" : "Rendering fast hard-seam crop preview…");
   QFile::remove(QDir(temporary_.path() + "/_hockeymon").filePath("full.png"));
   const auto render_failed = [this, previous_blend](const QString& message) {
     const QSignalBlocker blocker(blend_preview_);
     blend_preview_->setChecked(previous_blend);
     blend_preview_->setEnabled(preview_ready_);
-    accept_->setEnabled(true);
     if (preview_ready_) {
-      status_->setText(message + " Keeping the previous preview.");
+      setStatus(message + " Keeping the previous preview.");
     } else {
       previewFailed(message);
     }
@@ -800,50 +878,86 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop, CalibrationDi
         preview_ready_ = true;
         rendered_blend_ = requested_blend;
         timing_.report("crop-preview", started, requested_blend ? "blend" : "hard");
-        const auto finish = [this]() {
-          blend_preview_->setEnabled(true);
-          accept_->setEnabled(true);
-          status_->setText("Preview of the full projection. Changes to the rectangle update immediately.");
-        };
-        if (!calculate_auto_crop) {
-          finish();
+        if (calculate_auto_crop) {
+          startEstimate();
           return;
         }
-        status_->setText("Finding ice and scoreboard for Auto Crop…");
-        const auto directory = std::filesystem::path(temporary_.path().toStdString()) / "_hockeymon";
-        const auto game =
-            in_progress_calibration_ ? std::filesystem::path() : std::filesystem::path(game_directory_.toStdString());
-        auto cancelled = crop_preview_cancelled_ = std::make_shared<std::atomic<bool>>(false);
-        const auto estimate_started = CalibrationDialogTiming::Clock::now();
-        crop_preview_ = std::async(std::launch::async, [game, directory, cancelled]() {
-          return readProjectionCropPreview(
-              game, directory / "autooptimiser_out.pto", directory / "full.png", [cancelled]() {
-                return cancelled->load();
-              });
-        });
-        auto* timer = new QTimer(this);
-        connect(timer, &QTimer::timeout, this, [this, timer, finish, estimate_started]() {
-          if (crop_preview_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-            return;
-          timer->stop();
-          timer->deleteLater();
-          const auto result = crop_preview_.get();
-          timing_.report("crop-estimate", estimate_started, result.ok() ? QString() : QString("no-estimate"));
-          if (result.ok()) {
-            auto_crop_ = result->crop;
-            canvas_->setRinkMask(result->rink_mask);
-            show_mask_->setEnabled(!result->rink_mask.isNull());
-            auto_ready_ = true;
-            seedManualFromAuto();
-            syncControls();
-          }
-          finish();
-          if (!result.ok())
-            status_->setText("Full preview ready. Auto Crop will be calculated during calibration.");
-        });
-        timer->start(40);
+        blend_preview_->setEnabled(true);
+        setStatus("Preview of the full projection. Changes to the rectangle update immediately.");
       },
       render_failed);
+}
+
+void ProjectionCropDialog::startEstimate() {
+  setStatus("Finding ice and scoreboard for Auto Crop…");
+  const auto directory = std::filesystem::path(temporary_.path().toStdString()) / "_hockeymon";
+  const auto game =
+      in_progress_calibration_ ? std::filesystem::path() : std::filesystem::path(game_directory_.toStdString());
+  const Estimate estimate = estimateOverride() ? estimateOverride() : Estimate(readProjectionCropPreview);
+  // The thread shares only its flags with the dialog. It reads the two preview
+  // files in the dialog's temporary directory before it first asks whether it
+  // was cancelled, and waitForEstimateRead() waits for that, so afterwards it
+  // can outlive the dialog.
+  const auto flags = estimate_flags_ = std::make_shared<EstimateFlags>();
+  estimate_started_ = CalibrationDialogTiming::Clock::now();
+  estimate_ = std::async(std::launch::async, [estimate, game, directory, flags]() {
+    return estimate(game, directory / "autooptimiser_out.pto", directory / "full.png", [flags]() {
+      flags->asked = true;
+      return flags->cancelled.load();
+    });
+  });
+  estimate_poll_.start();
+}
+
+void ProjectionCropDialog::pollEstimate() {
+  if (!estimate_.valid() || estimate_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return;
+  estimate_poll_.stop();
+  const auto result = estimate_.get();
+  timing_.report("crop-estimate", estimate_started_, result.ok() ? QString() : QString("no-estimate"));
+  auto_pending_ = false;
+  if (result.ok()) {
+    auto_crop_ = result->crop;
+    canvas_->setRinkMask(result->rink_mask);
+    show_mask_->setEnabled(!result->rink_mask.isNull());
+    auto_ready_ = true;
+    seedManualFromAuto();
+  }
+  syncControls();
+  blend_preview_->setEnabled(true);
+  setStatus(
+      result.ok() ? "Preview of the full projection. Changes to the rectangle update immediately."
+                  : "Full preview ready. Auto Crop will be calculated during calibration.");
+}
+
+bool ProjectionCropDialog::waitForEstimateRead() {
+  if (!estimate_.valid())
+    return true;
+  // The estimate begins by reading the two preview files in this dialog's
+  // temporary directory and, outside a solve, the game's saved masks under the
+  // artifact lock. It first asks whether it was cancelled after that
+  // (EstimatePanoramaCrop). Wait for that short read: the check at Use crop
+  // and the caller's save take the same lock next, and the directory goes away
+  // with the dialog. The models it loads afterwards are not waited for.
+  const auto deadline = std::chrono::steady_clock::now() + kEstimateReadWait;
+  while (!estimate_flags_->asked && estimate_.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready) {
+    if (std::chrono::steady_clock::now() >= deadline)
+      return false;
+  }
+  return true;
+}
+
+void ProjectionCropDialog::stopEstimate() {
+  estimate_poll_.stop();
+  if (!estimate_.valid())
+    return;
+  estimate_flags_->cancelled = true;
+  waitForEstimateRead();
+  if (estimate_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    estimate_ = {};
+  else
+    parkEstimate(std::move(estimate_));
+  auto_pending_ = false;
 }
 
 void ProjectionCropDialog::runTool(
@@ -889,7 +1003,7 @@ void ProjectionCropDialog::runTool(
     for (auto line = lines.crbegin(); line != lines.crend(); ++line) {
       const QString stage = QString::fromUtf8(*line).trimmed();
       if (!stage.isEmpty()) {
-        status_->setText(QString("Rendering crop preview — %1…").arg(stage));
+        setStatus(QString("Rendering crop preview — %1…").arg(stage));
         break;
       }
     }
@@ -959,33 +1073,40 @@ void ProjectionCropDialog::stopTool() {
 void ProjectionCropDialog::acceptCrop() {
   const auto report =
       qScopeGuard([this, started = CalibrationDialogTiming::Clock::now()] { timing_.report("crop-accept", started); });
+  refusal_.clear();
+  // The answer does not depend on a running estimate, but the saved files it
+  // may be reading are about to be checked under their lock. The estimate is
+  // cancelled only once the answer is accepted, in done(): a refused answer
+  // leaves the dialog as it was.
+  const bool estimate_reading = !waitForEstimateRead();
   if (in_progress_calibration_) {
     if (!source_revision_.isEmpty() &&
         RinkLevelingDialog::inProgressSourceRevision(game_directory_) != source_revision_) {
-      status_->setText("Calibration changed. Cancel calibration and retry.");
+      refuse("Calibration changed. Cancel calibration and retry.");
       return;
     }
-  } else if (preview_ready_) {
+  } else if (snapshot_ready_) {
     const auto lock = hm::stitching::try_lock_canvas_constraint_artifacts(game_directory_.toStdString());
     if (!lock.ok() || !*lock) {
-      status_->setText("Calibration is being updated. Cancel and reopen afterward.");
+      refuse(
+          estimate_reading ? "Auto crop is still reading the saved calibration. Choose Use crop again in a moment."
+                           : "Calibration is being updated. Cancel and reopen afterward.");
       return;
     }
     const auto config_lock = hm::stitching::GameConfigTransactionLock::TryAcquire(game_directory_.toStdString());
     if (!config_lock.ok() || RinkLevelingDialog::sourceRevision(game_directory_) != source_revision_) {
-      status_->setText("Calibration or game settings changed. Cancel and reopen the crop editor.");
+      refuse("Calibration or game settings changed. Cancel and reopen the crop editor.");
       return;
     }
   }
-  stopTool();
   accept();
 }
 
-void ProjectionCropDialog::reject() {
-  if (crop_preview_cancelled_)
-    crop_preview_cancelled_->store(true);
+void ProjectionCropDialog::done(int result) {
+  finished_ = true;
+  stopEstimate();
   stopTool();
-  QDialog::reject();
+  QDialog::done(result);
 }
 
 void ProjectionCropDialog::closeAfterBackendCompletion() {
