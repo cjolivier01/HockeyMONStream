@@ -182,6 +182,13 @@ void OffAndCustom() {
   Expect(
       absl::IsFailedPrecondition(PreparePlayerModelCache(no_tracker, "/unused", forbidden)),
       "Tracker prerequisite did not fail before callbacks/helper");
+  auto recorded_options = forbidden;
+  recorded_options.recorded_tracks = true;
+  auto recorded = YAML::Load(
+      "tracker: {enable: 0, reid-enable: 1, reid-model: [invalid]}\nplayer-analytics: {pose: {enable: 1, bundle: /missing/custom}}");
+  Expect(
+      PreparePlayerModelCache(recorded, "/unused", recorded_options).ok(),
+      "Recorded IDs must support custom analytics without preparing ReID");
   auto action_only = YAML::Load("tracker: {enable: 1}\nplayer-analytics: {action: {enable: 1}}");
   Expect(
       !PreparePlayerModelCache(action_only, "/unused", forbidden).ok(),

@@ -1442,7 +1442,16 @@ def generate(root, *, native_revision=None, include_revision=True):
         raise ValueError(
             "Invalid native hstream_ui.int8_preparation.samples baseline value"
         )
+    replay_source = "src/apps/hstream-ui/TelemetryReplayControls.cpp"
+    sources.extend([replay_source, "src/apps/hstream-ui/TelemetryReplayControls.h"])
+    replay_modes = [
+        {"value": value, "label": label}
+        for label, value in re.findall(r'mode_->addItem\("([^"]+)", "([^"]+)"\)', (root / replay_source).read_text())
+    ]
+    if {item["value"] for item in replay_modes} != {"off", "detections", "tracks"}:
+        raise ValueError("Native telemetry reuse choices are unavailable")
     return {
+        "telemetry_reuse_modes": replay_modes,
         "int8_preparation": {
             "samples": int8_samples,
             "minimum": minimum,
@@ -1475,6 +1484,9 @@ def generate(root, *, native_revision=None, include_revision=True):
             "zoom": value("rink.camera.zoom_in_aggressiveness"),
             "frame_scale": value("rink.camera.follower_box_scale_width"),
             "telemetry": value("telemetry.enabled"),
+            "telemetry_reuse_mode": value("telemetry.reuse.mode"),
+            "telemetry_reuse_artifact": value("telemetry.reuse.database"),
+            "telemetry_reuse_run": value("telemetry.reuse.run_id"),
         },
         "runtime_control_keys": runtime_controls,
         "camera_controls": list(specs.values()),

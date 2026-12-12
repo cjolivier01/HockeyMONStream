@@ -19,6 +19,7 @@ struct RawOptions {
   gchar *output_label{}, *stitch_time{}, *invalidation{}, *settings_overlay{};
   gchar **applications{}, **options{};
   gboolean realtime{false}, show{false};
+  gboolean require_telemetry_replay{false};
   gboolean progress_ui{false}, progress_graph{false}, progress_no_graph{false}, progress_no_capture{false};
   // Read as text, so that a number the launch did not give is a null pointer
   // and no value of the option's own can be mistaken for one.
@@ -87,6 +88,13 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
          "Program outputs",
          "FAKE,RENDER,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_STITCHED_FILE"},
         {"options", 'o', 0, G_OPTION_ARG_STRING_ARRAY, &raw.options, "Configuration overrides", "KEY=VALUE,..."},
+        {"require-telemetry-replay",
+         0,
+         0,
+         G_OPTION_ARG_NONE,
+         &raw.require_telemetry_replay,
+         "Require historical observation replacement support",
+         nullptr},
         {"settings-overlay",
          0,
          0,
@@ -184,6 +192,7 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     Require(raw.window >= 0 && uint64_t(raw.window) <= UINTPTR_MAX, "Invalid native window ID");
     AmdPipelineOptions result;
     result.game = raw.game;
+    result.require_telemetry_replay = raw.require_telemetry_replay;
     if (raw.settings_overlay)
       result.settings_overlay = raw.settings_overlay;
     if (raw.stitch_time) {

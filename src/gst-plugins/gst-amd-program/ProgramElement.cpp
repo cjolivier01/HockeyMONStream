@@ -195,6 +195,8 @@ PROGRAM_ELEMENT(HmObjectTrack, hm_object_track, "Native motion and overlap objec
 PROGRAM_ELEMENT(HmCameraTrack, hm_camera_track, "Program camera policy")
 PROGRAM_ELEMENT(HmAmdCrop, hm_amd_crop, "AMD GPU Program crop and overlays")
 PROGRAM_ELEMENT(HmRinkMap, hm_rink_map, "GPU rink minimap output overlay")
+PROGRAM_ELEMENT(HmReplayDetect, hm_replay_detect, "Historical panorama detections")
+PROGRAM_ELEMENT(HmReplayTrack, hm_replay_track, "Historical panorama tracks")
 #undef PROGRAM_ELEMENT
 
 gboolean Register(GstPlugin* plugin) {
@@ -203,6 +205,8 @@ gboolean Register(GstPlugin* plugin) {
       gst_element_register(plugin, "hmrinkfilter", GST_RANK_NONE, hm_rink_filter_get_type()) &&
       gst_element_register(plugin, "hmobjecttrack", GST_RANK_NONE, hm_object_track_get_type()) &&
       gst_element_register(plugin, "hmcameratrack", GST_RANK_NONE, hm_camera_track_get_type()) &&
+      gst_element_register(plugin, "hmreplaydetect", GST_RANK_NONE, hm_replay_detect_get_type()) &&
+      gst_element_register(plugin, "hmreplaytrack", GST_RANK_NONE, hm_replay_track_get_type()) &&
       gst_element_register(plugin, "hmamdcrop", GST_RANK_NONE, hm_amd_crop_get_type());
 }
 gboolean RegisterRinkMap(GstPlugin* plugin) {

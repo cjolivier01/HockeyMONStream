@@ -410,6 +410,17 @@ int main(int argc, char** argv) {
     Check(
         !load({"pipeline.primary-gie.config-file=/missing/explicit-infer.yaml"}).ok(),
         "Missing explicit inference selection fell back");
+    for (const auto* mode : {"detections", "tracks"}) {
+      const auto replay = load(
+          {std::string("telemetry.reuse.mode=") + mode,
+           "telemetry.reuse.database=/historical.db",
+           "pipeline.primary-gie.config-file=/missing/explicit-infer.yaml",
+           "pipeline.primary-gie.tiled-inference.enable=1,pipeline.primary-gie.batch-size=1"});
+      Check(replay.ok(), replay.status().ToString());
+      Check(
+          replay->inference.IsMap() && replay->inference.size() == 0 && !replay->tiling,
+          "Replay must await the recorded vocabulary without reading current detector settings");
+    }
 
     // Older calibrations store synchronization in the top-level section; null
     // in the newer location must not hide that saved data.

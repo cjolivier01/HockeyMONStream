@@ -23,6 +23,7 @@
 #include "hstream/src/gst-plugins/gst-fieldmask/SavedFieldMask.h"
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
+#include "hstream/src/gst-plugins/gst-telemetry-replay/TelemetryReplayElement.h"
 #include "hstream/src/libs/media/Mp4AudioReader.h"
 #include "hstream/src/libs/program/PipelineInspector.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
@@ -235,17 +236,24 @@ ProgramElements AddProgramElements(
   YAML::Node inference = YAML::Clone(launch.inference);
   if (const auto interval = cfg["pipeline"]["primary-gie"]["interval"]; interval.IsDefined())
     inference["property"]["interval"] = interval.as<int>();
-  auto* infer =
-      Add(graph,
-          Take(CreatePanoramaInfer(
-              launch.inference_file,
-              inference,
-              amd.gpu_id,
-              amd.maximum_inference_io_bytes,
-              amd.model_cache,
-              launch.tiling,
-              r.abort)),
-          "hminfer");
+  auto* infer = launch.telemetry_replay ? Add(graph,
+                                              Take(
+                                                  hm::gst::CreateTelemetryReplayElement(
+                                                      launch.telemetry_replay,
+                                                      hm::gst::TelemetryReplayStage::kDetection,
+                                                      launch.telemetry_replay->component_id(),
+                                                      "historical-detections")),
+                                              "hmtelemetryreplay")
+                                        : Add(graph,
+                                              Take(CreatePanoramaInfer(
+                                                  launch.inference_file,
+                                                  inference,
+                                                  amd.gpu_id,
+                                                  amd.maximum_inference_io_bytes,
+                                                  amd.model_cache,
+                                                  launch.tiling,
+                                                  r.abort)),
+                                              "hminfer");
   auto bounds = cfg["ice_boundaries"];
   auto* mask =
       Add(graph,
@@ -254,7 +262,19 @@ ProgramElements AddProgramElements(
               bounds["raise_bbox_center_by_height_ratio"].as<float>(),
               bounds["lower_bbox_bottom_by_height_ratio"].as<float>())),
           "hmfieldmask");
-  auto* tracker = Add(graph, Take(CreatePanoramaTracker(amd.tracker, 1)), "hmtracker");
+  auto* tracker = launch.telemetry_replay && launch.telemetry_replay->mode() == recording::ReplayMode::kTracks
+      ? Add(graph,
+            Take(
+                hm::gst::CreateTelemetryReplayElement(
+                    launch.telemetry_replay,
+                    hm::gst::TelemetryReplayStage::kTracking,
+                    launch.telemetry_replay->component_id(),
+                    "historical-tracks")),
+            "hmtelemetryreplay")
+      : Add(graph,
+            Take(CreatePanoramaTracker(
+                amd.tracker, launch.telemetry_replay ? launch.telemetry_replay->component_id() : 1)),
+            "hmtracker");
   auto* camera = Add(graph, gst_element_factory_make("vpplaytracker", "dsplaytracker0"), "vpplaytracker");
   auto* crop = Add(graph, gst_element_factory_make("playcropper", "playcropper0"), "playcropper");
   auto* demux = Add(graph, gst_element_factory_make("hstreambatchdemux", nullptr), "hstreambatchdemux");
@@ -1055,6 +1075,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     // recording. A place named outright must lie inside the run.
     const char* refused = encoding                             ? "local-render-required"
         : r.telemetry                                          ? "recording-telemetry"
+        : launch.telemetry_replay                              ? "historical-telemetry"
         : !relative && static_cast<uint64_t>(amount) > horizon ? "position-out-of-range"
                                                                : nullptr;
     if (refused) {
@@ -1535,6 +1556,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // The rates count from here, as the default runner's do: the preparation is not part of them.
   r.reset_rates();
   const char* reason = "source-eos";
+  const auto replay_end = launch.telemetry_replay ? launch.telemetry_replay->end_time_ns() : std::nullopt;
   for (;;) {
     // A run with nothing left to play ends, and takes no further command: a
     // pause now would hold a run that has finished. Only a run whose last
@@ -1561,8 +1583,15 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     // A seek may have moved the run, to the recording's end among other
     // places. Leave both camera pads active until the mux has delivered its
     // last pair.
-    if (!Take(r.reader.Peek()))
+    const auto next_pair = Take(r.reader.Peek());
+    if (!next_pair)
       break;
+    // Replay's end is exclusive. Never submit the first pair outside it: the
+    // replacement element drops that pair, so it cannot count toward settled().
+    if (replay_end && next_pair->time >= *replay_end) {
+      reason = "end-boundary";
+      break;
+    }
     auto next = source->PushNext(&timing);
     {
       std::lock_guard lock(mutex);

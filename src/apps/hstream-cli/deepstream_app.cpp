@@ -3,6 +3,7 @@
 #include "hstream/src/apps/apps-common/PlayerAnalyticsRouting.h"
 #include "hstream/src/apps/apps-common/ProgramTrackColors.h"
 #include "hstream/src/apps/apps-common/deepstream_common.h"
+#include "hstream/src/gst-plugins/gst-telemetry-replay/TelemetryReplayElement.h"
 #include "hstream/src/libs/common/DetectionSnapshotMeta.h"
 #include "hstream/src/libs/common/PacedPlayback.h"
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
@@ -1624,6 +1625,9 @@ static gboolean create_common_elements(
     GstElement** src_elem,
     bbox_generated_callback bbox_generated_post_analytics_cb) {
   gboolean ret = FALSE;
+  const bool has_tracking = config->tracker_config.enable ||
+      (pipeline->common_elements.appCtx->telemetry_replay &&
+       pipeline->common_elements.appCtx->telemetry_replay->mode() == hm::recording::ReplayMode::kTracks);
   auto program_color_producer = hm::gst::ProgramTrackColorProducer::kNone;
   *sink_elem = *src_elem = NULL;
 
@@ -1652,9 +1656,7 @@ static gboolean create_common_elements(
       goto done;
     }
     program_color_producer = hm::gst::ResolveProgramTrackColorProducer(
-        pipeline->common_elements.hmplaycropper_bin.playcropper,
-        config->dsplaytracker_config.enable,
-        config->tracker_config.enable);
+        pipeline->common_elements.hmplaycropper_bin.playcropper, config->dsplaytracker_config.enable, has_tracking);
     gst_bin_add(GST_BIN(pipeline->pipeline), pipeline->common_elements.hmplaycropper_bin.bin);
 
     if (!*src_elem) {
@@ -1752,7 +1754,7 @@ static gboolean create_common_elements(
       program_color_producer,
       config->player_analytics_config.analytics.drawing_layers(),
       config->dsplaytracker_config.enable,
-      config->tracker_config.enable);
+      has_tracking);
 
   if (config->dsplaytracker_config.enable) {
     config->dsplaytracker_config.color_players =
@@ -1774,7 +1776,8 @@ static gboolean create_common_elements(
     // Set this bin as the last element
     *sink_elem = pipeline->dsplaytracker_bin.bin;
 
-    if (pipeline->common_elements.appCtx->capture_playtracker_detections && !config->primary_gie_config.enable) {
+    if (pipeline->common_elements.appCtx->capture_playtracker_detections && !config->primary_gie_config.enable &&
+        !pipeline->common_elements.appCtx->telemetry_replay) {
       NVGSTDS_ELEM_ADD_PROBE(
           pipeline->detection_snapshot_buffer_probe_id,
           pipeline->dsplaytracker_bin.elem_dsplaytracker,
@@ -1788,7 +1791,7 @@ static gboolean create_common_elements(
   // Graph construction proceeds downstream-to-upstream. Analytics therefore
   // consumes native tracker metadata before vpplaytracker and Program cropping.
   if (config->player_analytics_config.analytics.enabled()) {
-    auto analytics = hm::gst::CreatePlayerAnalytics(config->player_analytics_config, config->tracker_config.enable);
+    auto analytics = hm::gst::CreatePlayerAnalytics(config->player_analytics_config, has_tracking);
     if (!analytics.ok()) {
       NVGSTDS_ERR_MSG_V("%s", analytics.status().ToString().c_str());
       goto done;
@@ -1803,7 +1806,25 @@ static gboolean create_common_elements(
     *sink_elem = *analytics;
   }
 
-  if (config->tracker_config.enable) {
+  if (pipeline->common_elements.appCtx->telemetry_replay &&
+      pipeline->common_elements.appCtx->telemetry_replay->mode() == hm::recording::ReplayMode::kTracks) {
+    const auto replay = hm::gst::CreateTelemetryReplayElement(
+        pipeline->common_elements.appCtx->telemetry_replay,
+        hm::gst::TelemetryReplayStage::kTracking,
+        pipeline->common_elements.appCtx->telemetry_replay->component_id(),
+        "historical-tracks");
+    if (!replay.ok()) {
+      NVGSTDS_ERR_MSG_V("%s", replay.status().ToString().c_str());
+      goto done;
+    }
+    gst_bin_add(GST_BIN(pipeline->pipeline), *replay);
+    if (!*src_elem)
+      *src_elem = *replay;
+    if (*sink_elem) {
+      NVGSTDS_LINK_ELEMENT(*replay, *sink_elem);
+    }
+    *sink_elem = *replay;
+  } else if (config->tracker_config.enable) {
     if (!create_tracking_bin(&config->tracker_config, &pipeline->common_elements.tracker_bin)) {
       g_print("creating tracker bin failed\n");
       goto done;
@@ -1888,6 +1909,25 @@ static gboolean create_common_elements(
         gie_primary_processing_done_buf_prob,
         GST_PAD_PROBE_TYPE_BUFFER,
         pipeline->common_elements.appCtx);
+  }
+
+  if (pipeline->common_elements.appCtx->telemetry_replay) {
+    const auto replay = hm::gst::CreateTelemetryReplayElement(
+        pipeline->common_elements.appCtx->telemetry_replay,
+        hm::gst::TelemetryReplayStage::kDetection,
+        pipeline->common_elements.appCtx->telemetry_replay->component_id(),
+        "historical-detections");
+    if (!replay.ok()) {
+      NVGSTDS_ERR_MSG_V("%s", replay.status().ToString().c_str());
+      goto done;
+    }
+    gst_bin_add(GST_BIN(pipeline->pipeline), *replay);
+    if (!*src_elem)
+      *src_elem = *replay;
+    if (*sink_elem) {
+      NVGSTDS_LINK_ELEMENT(*replay, *sink_elem);
+    }
+    *sink_elem = *replay;
   }
 
   if (config->hmsticher_config.enable) {

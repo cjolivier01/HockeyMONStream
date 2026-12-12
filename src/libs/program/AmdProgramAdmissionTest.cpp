@@ -22,6 +22,18 @@ int main(int argc, char** argv) {
     Check(check({}).ok(), "Default Program stages were rejected");
     const std::string video = "pipeline.hmaudio.enable=0,pipeline.hmplaycropper.show-scoreboard=0";
     Check(check({video}).ok(), check({video}).ToString());
+    Check(
+        check({video, "telemetry.reuse.mode=detections,pipeline.primary-gie.enable=0"}).ok(),
+        "Historical detections must not require a live detector");
+    Check(
+        check(
+            {video,
+             "telemetry.reuse.mode=tracks,pipeline.primary-gie.enable=0,pipeline.tracker.enable=0,pipeline.tracker.reid-enable=1"})
+            .ok(),
+        "Historical tracks must bypass live tracker and ReID admission");
+    Check(
+        !check({video, "telemetry.reuse.mode=detections,pipeline.tracker.reid-enable=1"}).ok(),
+        "Fresh AMD tracking must still reject unsupported ReID");
     for (const auto* unsupported :
          {"pipeline.tracker.enable=0",
           "pipeline.player-analytics.pose.enable=true",

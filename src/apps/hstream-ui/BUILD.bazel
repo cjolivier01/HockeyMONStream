@@ -111,6 +111,8 @@ filegroup(
         "RuntimeOptions.h",
         "RinkFramingControls.cpp",
         "RinkFramingControls.h",
+        "TelemetryReplayControls.cpp",
+        "TelemetryReplayControls.h",
         "PreviewDialogWindow.h",
         "NativePreviewSurface.cpp",
         "NativePreviewSurface.h",
@@ -1048,13 +1050,14 @@ cc_test(
 
 cc_library(
     name = "hstream_window",
-    srcs = ["ProgramJobDialog.cpp", "HStreamWindow.cpp", "Int8PreparationDialog.cpp", "RinkFramingControls.cpp"],
-    hdrs = ["ProgramJobDialog.h", "HStreamWindow.h", "Int8PreparationDialog.h", "RinkFramingControls.h", "CameraControlSpecs.h", "CameraPercentSpinBox.h"],
+    srcs = ["ProgramJobDialog.cpp", "HStreamWindow.cpp", "Int8PreparationDialog.cpp", "RinkFramingControls.cpp", "TelemetryReplayControls.cpp"],
+    hdrs = ["ProgramJobDialog.h", "HStreamWindow.h", "Int8PreparationDialog.h", "RinkFramingControls.h", "TelemetryReplayControls.h", "CameraControlSpecs.h", "CameraPercentSpinBox.h"],
     copts = COMMON_COPTS,
     linkopts = ["-lxcb"],
     target_compatible_with = QT_UI_COMPATIBILITY,
     visibility = ["//visibility:public"],
     deps = [
+        "//src/libs/recording",
         "@qt//:qt_network",
         ":game_ownership_dialog",
         "//src/libs/common:config_path",
@@ -1153,6 +1156,15 @@ cc_test(
     env = {"QT_QPA_PLATFORM": "offscreen"},
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [":action_icons", "//src/libs/common:baseline_config", "//src/libs/stitching:playback_rink_map", "@qt//:qt_widgets", "@qt//:qt_test", "@yaml-cpp"],
+)
+
+cc_test(
+    name = "telemetry_replay_controls_test",
+    srcs = ["TelemetryReplayControlsTest.cpp", "TelemetryReplayControls.cpp", "TelemetryReplayControls.h"],
+    copts = COMMON_COPTS,
+    env = {"QT_QPA_PLATFORM": "offscreen"},
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [":action_icons", ":value_control_wheel", "//src/libs/common:baseline_config", "//src/libs/recording", "@qt//:qt_widgets", "@qt//:qt_test", "@yaml-cpp"],
 )
 
 cc_test(

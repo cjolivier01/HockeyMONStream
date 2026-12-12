@@ -104,6 +104,10 @@ int main(int argc, char** argv) {
   selector->setCurrentIndex(0);
   Require(!reset->isHidden() && reset->isEnabled(), "Reset must be available for Defaults");
   Require(window.gameIdText().isEmpty(), "Defaults must not masquerade as a game");
+  auto* reuse = Find<QComboBox>(window, "telemetryReplayMode");
+  Require(!reuse->isEnabled(), "Historical telemetry is a game selection, not a global default");
+  reuse->setCurrentIndex(reuse->findData("tracks"));
+  Find<QComboBox>(window, "telemetryReplayDatabase")->setEditText("another-game.db");
   Require(!Find<QPushButton>(window, "startPipelineButton")->isEnabled(), "Defaults cannot run a pipeline");
   Require(!QFile::exists(defaults_path), "Selecting Defaults must not create a preset");
   Require(HStreamWindowTestAccess::HighBitMode(window) == "auto", "Shipped precision must resolve to Auto");
@@ -129,6 +133,8 @@ int main(int argc, char** argv) {
   Require(!save->isEnabled(), "Saved Defaults must be clean");
   auto defaults = YAML::LoadFile(defaults_path.toStdString());
   Require(defaults["stitching"]["minimize_blend"].as<bool>(), "Minimize blend must save in Defaults");
+  Require(!defaults["telemetry"] || !defaults["telemetry"]["reuse"], "Defaults leaked a historical database selection");
+  Require(reuse->currentData() == "off", "Defaults did not restore the baseline observation mode");
   Require(
       defaults["stitching"]["control_point_selection"].as<std::string>() == "legacy",
       "Match selection must save in Defaults");
@@ -140,6 +146,7 @@ int main(int argc, char** argv) {
       "Output map was not saved to Defaults");
   Require(Read(baseline_path) == original_baseline, "Saving defaults changed baseline.yaml");
   selector->setCurrentIndex(selector->findText("inherit"));
+  Require(reuse->isEnabled(), "Selecting a game did not enable its observation selector");
   Require(
       selection->currentData() == "legacy" && width->value() == 6000 && reset->isHidden() &&
           blend->currentData() == "alpha" && minimize->isChecked(),

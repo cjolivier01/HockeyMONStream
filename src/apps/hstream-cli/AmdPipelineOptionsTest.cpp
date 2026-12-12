@@ -27,7 +27,9 @@ int main() {
       auto result = parse(extra);
       Check(result.ok() && result->limit == 2000000000 && !result->start, "Duration forms differ");
     }
-    auto result = parse({"--clip-end-time=01:02.5"});
+    auto result = parse({"--require-telemetry-replay"});
+    Check(result.ok() && result->require_telemetry_replay, "Historical observation requirement was lost");
+    result = parse({"--clip-end-time=01:02.5"});
     Check(result.ok() && result->clip_end == 62500000000ULL, "Absolute clip end lost");
     result = parse({"--settings-overlay", "ordered,inputs=2.yaml"});
     Check(result.ok() && result->settings_overlay == "ordered,inputs=2.yaml", "Overlay filename was split");

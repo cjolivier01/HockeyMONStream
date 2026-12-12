@@ -31,10 +31,10 @@
 #include "AmdPlaybackRecord.h"
 #include "AmdProgressScreen.h"
 #include "PlaybackProgress.h"
+#include "hstream/src/libs/program/ProgramRunConfiguration.h"
 #ifdef HSTREAM_STREAMING_PROGRAM
 #include "RuntimePropertyAllowlist.h"
 #include "TelemetryConfiguration.h"
-#include "hstream/src/libs/program/ProgramRunConfiguration.h"
 #include "hstream/src/libs/program/ProgramTelemetryConfig.h"
 #include "hstream/src/libs/program/RecordedSeekCamera.h"
 #include "hstream/src/libs/program/StreamingProgram.h"
@@ -305,7 +305,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       args.sinks.count("ENCODE_PROGRAM_MOBILE_FILE") || args.sinks.count("ENCODE_STITCHED_FILE");
   Require(hm::publication::EnvironmentManifest().empty() || encoding, "Managed Program runs require an archive sink");
   const auto root = Take(hm::baseline_config::resolve_root());
-  const auto launch = Take(
+  auto launch = Take(
       hm::program::LoadProgramLaunchConfig(
           args.game,
 #ifdef HSTREAM_STREAMING_PROGRAM
@@ -472,15 +472,16 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     YAML::Node references;
     references["resolved"] = YAML::Clone(launch.configuration.values);
     references["resolved"]["pipeline"]["ds-playtracker"]["config-file"] = launch.camera_file.string();
-    references["resolved"]["pipeline"]["primary-gie"]["config-file"] = launch.inference_file.string();
+    if (!launch.inference_file.empty())
+      references["resolved"]["pipeline"]["primary-gie"]["config-file"] = launch.inference_file.string();
     references["app"]["config-file"] = launch.application_file.string();
     referenced_files = Take(SnapshotTelemetryConfigFiles(
         references, {launch.application_file.parent_path(), std::filesystem::current_path()}));
     hm::program::UseLaunchTexts(
         referenced_files,
-        {{launch.application_file, launch.application_text},
-         {launch.camera_file, launch.camera_text},
-         {launch.inference_file, launch.inference_text}});
+        {{launch.application_file, launch.application_text}, {launch.camera_file, launch.camera_text}});
+    if (!launch.inference_file.empty())
+      hm::program::UseLaunchTexts(referenced_files, {{launch.inference_file, launch.inference_text}});
   }
 #endif
   {
@@ -696,6 +697,41 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     const auto& info = source->video_info(camera);
     trim_seconds[camera] = launch.frame_offsets[camera] * info.fps_d / info.fps_n;
   }
+  const auto replay_selection = Take(hm::recording::ReadReplaySelection(launch.configuration.values));
+  Require(
+      !args.require_telemetry_replay || replay_selection.mode != hm::recording::ReplayMode::kOff,
+      "Historical telemetry was required but no reuse mode was selected");
+  if (replay_selection.mode != hm::recording::ReplayMode::kOff) {
+    auto current = YAML::Clone(launch.configuration.values);
+    for (size_t camera = 0; camera < 2; ++camera) {
+      const auto& info = source->video_info(camera);
+      current["pipeline"]["hmstitcher"][camera ? "right-frame-offset-ns" : "left-frame-offset-ns"] =
+          Take(hm::program::CameraStartNs(launch.frame_offsets[camera], info.fps_n, info.fps_d));
+    }
+    auto end = source->duration();
+    if (limit)
+      end = std::min(end, start + *limit);
+    if (args.clip_end)
+      end = std::min(end, *args.clip_end);
+    launch.telemetry_replay =
+        Take(hm::recording::TelemetryReplay::Open({replay_selection, launch.game, args.game, current, start, end}));
+    launch.inference = launch.telemetry_replay->detector_configuration();
+    launch.camera.remove("person-roles");
+    preview_boxes.SetRoles(-1, -1);
+    if (const auto roles = launch.inference["person-roles"]) {
+      launch.camera["person-roles"] = YAML::Clone(roles);
+      preview_boxes.SetRoles(roles["goalie"].as<int>(), roles["referee"].as<int>());
+    }
+    if (replay_selection.mode == hm::recording::ReplayMode::kDetections)
+      Require(
+          launch.telemetry_replay->detector_interval() <
+              launch.configuration.values["runtime"]["amd"]["tracker"]["keep_lost_frames"].as<uint64_t>(),
+          "Recorded detector interval exceeds this tracker's lost-frame budget");
+    g_print(
+        "HSTREAM_TELEMETRY_REPLAY mode=%s run=%s\n",
+        replay_selection.mode == hm::recording::ReplayMode::kTracks ? "tracks" : "detections",
+        launch.telemetry_replay->run_id().c_str());
+  }
   const auto audio_config = Take(hm::program::ResolveProgramAudioConfig(launch.configuration, trim_seconds));
   if (audio_config && !archives.empty()) {
     Status(hm::gpu::RequireAmdGstPlugin("libav"));
@@ -833,6 +869,19 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (rink_framing)
       record.rink_camera_directory = launch.game;
     auto archive = hm::program::ProgramRunConfiguration(launch.configuration, launch.saved_game, record);
+    for (size_t camera = 0; camera < 2; ++camera) {
+      const auto& info = source->video_info(camera);
+      auto settings = archive["resolved"]["pipeline"]["source" + std::to_string(camera)];
+      settings["camera-fps-n"] = info.fps_n;
+      settings["camera-fps-d"] = info.fps_d;
+    }
+    archive["source-files"] = Take(hm::recording::SnapshotReplaySources(archive["resolved"], launch.game));
+    if (launch.telemetry_replay) {
+      archive["launch"]["detector-origin-time-ns"] = launch.telemetry_replay->detector_origin_ns();
+      archive["observation-detector"] = launch.telemetry_replay->detector_configuration();
+      archive["observation-labels"] = launch.telemetry_replay->labels();
+      archive["resolved"]["pipeline"]["primary-gie"]["interval"] = launch.telemetry_replay->detector_interval();
+    }
     archive["referenced-files"] = referenced_files;
     recording =
         hm::program::StreamingTelemetry{telemetry.directory, telemetry.game_id, [archive](GstClockTime first_sample) {
@@ -992,9 +1041,14 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   const auto& right = pair->cameras[1].info;
   Require(gst_video_colorimetry_is_equal(&left.colorimetry, &right.colorimetry), "Camera colorimetry differs");
   g_print("HSTREAM_AMD_PREPARATION state=begin\n");
-  const auto detector = Take(hm::program::PrepareProgramDetector(launch.inference_file, launch.inference, {}, launch.tiling));
-  const auto detector_config = hm::program::MakeHipDetectorConfig(
-      detector, launch.amd.gpu_id, launch.amd.maximum_inference_io_bytes, launch.amd.model_cache, launch.tiling);
+  hm::detection::DetectorConfig detector_config{};
+  detector_config.device = launch.amd.gpu_id;
+  if (!launch.telemetry_replay) {
+    const auto detector =
+        Take(hm::program::PrepareProgramDetector(launch.inference_file, launch.inference, {}, launch.tiling));
+    detector_config = hm::program::MakeHipDetectorConfig(
+        detector, launch.amd.gpu_id, launch.amd.maximum_inference_io_bytes, launch.amd.model_cache, launch.tiling);
+  }
   auto blend = hm::pano::BlendSettings::HardSeam();
   switch (Take(hm::stitching::ParseBlendMode(launch.blend.mode))) {
     case hm::stitching::BlendMode::kLaplacian:
@@ -1007,24 +1061,27 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     case hm::stitching::BlendMode::kHardSeam:
       break;
   }
-  auto processor = Take(hm::program::AmdProgramGraph::Create(
-      {launch.game,
-       detector_config,
-       launch.camera,
-       launch.amd.tracker,
-       blend,
-       launch.minimize_blend,
-       launch.amd.compact_stitch_workspace,
-       launch.configuration.values["ice_boundaries"]["raise_bbox_center_by_height_ratio"].as<float>(),
-       launch.configuration.values["ice_boundaries"]["lower_bbox_bottom_by_height_ratio"].as<float>(),
-       calibration,
-       output_rink_map ? std::optional<hm::rink_map::Configuration>({rink_settings, output_rink_map, launch.amd.gpu_id})
-                       : std::nullopt,
-       launch.flips},
-      launch.amd.output_pool_frames,
-      launch.amd.operation_timeout_ns,
-      launch.amd.cancellation_poll_ns,
-      [] { return AbortRequested(); }));
+  auto processor = Take(
+      hm::program::AmdProgramGraph::Create(
+          {launch.game,
+           detector_config,
+           launch.camera,
+           launch.amd.tracker,
+           blend,
+           launch.minimize_blend,
+           launch.amd.compact_stitch_workspace,
+           launch.configuration.values["ice_boundaries"]["raise_bbox_center_by_height_ratio"].as<float>(),
+           launch.configuration.values["ice_boundaries"]["lower_bbox_bottom_by_height_ratio"].as<float>(),
+           calibration,
+           output_rink_map
+               ? std::optional<hm::rink_map::Configuration>({rink_settings, output_rink_map, launch.amd.gpu_id})
+               : std::nullopt,
+           launch.flips,
+           launch.telemetry_replay},
+          launch.amd.output_pool_frames,
+          launch.amd.operation_timeout_ns,
+          launch.amd.cancellation_poll_ns,
+          [] { return AbortRequested(); }));
   GstVideoInfo output_info{};
   Require(
       gst_video_info_set_format(&output_info, GST_VIDEO_FORMAT_P010_10LE, output_config.width, output_config.height),
@@ -1243,11 +1300,13 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             const __int128 requested = relative ? static_cast<__int128>(playback_position) + amount : amount;
             const auto position = relative ? static_cast<uint64_t>(std::clamp<__int128>(requested, 0, horizon))
                                            : static_cast<uint64_t>(amount);
-            if (encoding || position > horizon) {
+            if (encoding || launch.telemetry_replay || position > horizon) {
               g_print(
                   "HSTREAM_SEEK status=failed generation=%" G_GUINT64_FORMAT " reason=%s\n",
                   generation,
-                  encoding ? "local-render-required" : "position-out-of-range");
+                  encoding                      ? "local-render-required"
+                      : launch.telemetry_replay ? "historical-telemetry"
+                                                : "position-out-of-range");
               return false;
             }
             if (scoreboard_camera) {
@@ -1336,7 +1395,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   if (!service_control())
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
   // A queued startup seek may land exactly at EOS and leave no input pair.
+  const auto replay_end = launch.telemetry_replay ? launch.telemetry_replay->end_time_ns() : std::nullopt;
   while (pair) {
+    if (replay_end && pair->time >= *replay_end) {
+      clip_reason = "end-boundary";
+      break;
+    }
     const auto completed = Take(processor->Process(
         pair->sequence,
         pair->cameras[0].sample.get(),

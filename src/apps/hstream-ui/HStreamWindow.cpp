@@ -55,6 +55,7 @@
 #include "src/apps/hstream-ui/StitchingStillPreview.h"
 #include "src/apps/hstream-ui/TelemetryCsvPublisher.h"
 #include "src/apps/hstream-ui/TelemetryDbPublisher.h"
+#include "src/apps/hstream-ui/TelemetryReplayControls.h"
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
 #include <QtCore/QCoreApplication>
@@ -8008,6 +8009,12 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
 
     auto* detection_page = new QWidget();
     auto* detection_layout = new QVBoxLayout(detection_page);
+    telemetry_replay_controls_ = new TelemetryReplayControls(baseline_config_, detection_page);
+    detection_layout->addWidget(telemetry_replay_controls_);
+    telemetry_replay_controls_->setChangedCallback([this] {
+      updatePresetDirtyState();
+      updateRunControls();
+    });
     detection_layout->addWidget(new QLabel("Detection model (next run)"));
     detector_model_combo_ = new QComboBox();
     detector_model_combo_->setObjectName("detectorModelCombo");
@@ -11727,6 +11734,8 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
     if (!backend_.isHockeyMon() && tiled_detection_check_)
       args << QString("--options=pipeline.primary-gie.tiled-inference.enable=%1")
                   .arg(tiled_detection_check_->isChecked() ? 1 : 0);
+    if (!backend_.isHockeyMon() && telemetry_replay_controls_)
+      args << telemetry_replay_controls_->arguments();
     args << QString("--options=rink.tracking.cam_ignore_referees=%1")
                 .arg(cameraControlValue("Ignore_Referees") != 0 ? "true" : "false");
     args << QString("--options=rink.tracking.cam_ignore_goalies=%1")
@@ -11955,7 +11964,9 @@ void HStreamWindow::loadPlayerAnalyticsConfig(const YAML::Node& config) {
 bool HStreamWindow::validatePlayerAnalyticsForRun() {
   if (isCalibrationRun() || !player_analytics_controls_)
     return true;
-  const QString error = player_analytics_controls_->validateForRun();
+  const QString error = player_analytics_controls_->validateForRun(
+      telemetry_replay_controls_ && telemetry_replay_controls_->usesRecordedTracks(),
+      telemetry_replay_controls_ && telemetry_replay_controls_->active());
   if (error.isEmpty())
     return true;
   appendLog("Player analytics prerequisites: " + error);
@@ -12002,6 +12013,10 @@ void HStreamWindow::loadBlendMode(const YAML::Node& config) {
 void HStreamWindow::loadDetectorPrecision(const YAML::Node& config) {
   if (!detector_precision_combo_)
     return;
+  if (telemetry_replay_controls_)
+    telemetry_replay_controls_->loadConfig(
+        editing_defaults_ ? baseline_config_ : merge_yaml_maps(baseline_config_, config),
+        editing_defaults_ ? QString() : gameDirectory(game_id_edit_->text().trimmed()));
   if (tiled_detection_check_) {
     const auto resolved = merge_yaml_maps(baseline_config_, config);
     const int enabled = resolved["pipeline"]["primary-gie"]["tiled-inference"]["enable"].as<int>();
@@ -12287,6 +12302,16 @@ void HStreamWindow::startPipeline() {
     setPlaybackProgressState(PlaybackProgressState::kError, detail);
     updateRunControls();
     return;
+  }
+  if (!isCalibrationRun() && telemetry_replay_controls_) {
+    const auto error = backend_.isHockeyMon() && telemetry_replay_controls_->active()
+        ? QString("Historical telemetry reuse requires the native HStream backend.")
+        : telemetry_replay_controls_->validateForRun();
+    if (!error.isEmpty()) {
+      appendLog("pipeline not started: " + error);
+      preview_status_->setText(error);
+      return;
+    }
   }
   if (rink_framing_controls_) {
     rink_framing_controls_->setGameDirectory(gameDirectory(game_id_edit_->text().trimmed()));
@@ -14320,6 +14345,8 @@ void HStreamWindow::updatePlaybackSeekControls() {
     reason = "Seeking is unavailable because the pipeline command channel failed.";
   } else if (active_run_telemetry_requested_) {
     reason = "Seeking is disabled because lossless DriveGPT database capture is active for this run.";
+  } else if (telemetry_replay_controls_ && telemetry_replay_controls_->active()) {
+    reason = "Seeking is disabled while historical detections or tracks are being replayed.";
   } else if (!active_run_local_render_only_) {
     reason = "Seeking is disabled because this run includes a nonlocal output.";
   } else if (!rendering) {
@@ -19858,8 +19885,17 @@ void HStreamWindow::updateRunControls() {
     save_preset_button_->setEnabled(false);
   if (auto* prepare = findChild<QPushButton*>("prepareRecordedInt8Button"))
     prepare->setEnabled(!external_operation && !running && !finalizing);
+  const bool historical_observations = telemetry_replay_controls_ && telemetry_replay_controls_->active();
+  if (detector_model_combo_)
+    detector_model_combo_->setEnabled(!historical_observations && !external_operation && !finalizing);
+  if (detector_precision_combo_)
+    detector_precision_combo_->setEnabled(!historical_observations && !external_operation && !finalizing);
   if (tiled_detection_check_)
-    tiled_detection_check_->setEnabled(!backend_.isHockeyMon() && !external_operation && !running && !finalizing);
+    tiled_detection_check_->setEnabled(
+        !historical_observations && !backend_.isHockeyMon() && !external_operation && !running && !finalizing);
+  if (telemetry_replay_controls_)
+    telemetry_replay_controls_->setEnabled(
+        !editing_defaults_ && !backend_.isHockeyMon() && !external_operation && !running && !finalizing);
   if (ownership_notice_) {
     ownership_notice_->setText(ownership_notice);
     ownership_notice_->setVisible(!ownership_notice.isEmpty());
@@ -20471,6 +20507,7 @@ bool HStreamWindow::saveDefaultsPreset() {
   remove_yaml_path(config, {"hstream_ui", "job"});
   remove_yaml_path(config, {"hstream_ui", "generated_runtime_keys"});
   remove_yaml_path(config, {"hstream_ui", "generated_runtime_values"});
+  remove_yaml_path(config, {"telemetry", "reuse"});
   YAML::Node reference = merge_yaml_maps(baseline_config_, defaults_template_);
   config = preset_difference(config, reference);
   const auto status = hm::stitching::publish_named_file(*path, YAML::Dump(config) + "\n");
@@ -20915,6 +20952,8 @@ void HStreamWindow::resetCameraControls() {
         !backend_.isHockeyMon() && baseline_config_["pipeline"]["primary-gie"]["tiled-inference"]["enable"].as<int>() == 1);
   if (!pipeline_running && player_analytics_controls_)
     player_analytics_controls_->resetToDefaults();
+  if (!pipeline_running && telemetry_replay_controls_)
+    telemetry_replay_controls_->resetToDefaults();
   if (!pipeline_running && rink_framing_controls_)
     rink_framing_controls_->resetToDefaults();
   if (!pipeline_running)
@@ -21186,6 +21225,8 @@ void HStreamWindow::captureSavedControlState() {
   saved_high_bit_depth_mode_ = highBitDepthMode();
   saved_detector_precision_ = detectorPrecision();
   saved_tiled_detection_ = tiled_detection_check_ && tiled_detection_check_->isChecked();
+  if (telemetry_replay_controls_)
+    telemetry_replay_controls_->markSaved();
   saved_detector_model_ = detectorModel();
   saved_prepared_int8_engine_ = prepared_int8_engine_;
   saved_prepared_int8_manifest_ = prepared_int8_manifest_;
@@ -21256,6 +21297,7 @@ void HStreamWindow::updatePresetDirtyState() {
       defaults_reset_pending_ || defaults_save_retry_ || retry_required ||
       saved_auto_input_lens_frozen_ != autoInputLensFrozen() || detectorSelectionChanged() ||
       (tiled_detection_check_ && tiled_detection_check_->isChecked() != saved_tiled_detection_) ||
+      (telemetry_replay_controls_ && telemetry_replay_controls_->isDirty()) ||
       (player_analytics_controls_ && player_analytics_controls_->isDirty()) ||
       (rink_framing_controls_ && rink_framing_controls_->isDirty()) ||
       (rink_mask_time_mode_ && saved_rink_mask_time_mode_ != rink_mask_time_mode_->currentData().toString()) ||
@@ -22474,6 +22516,8 @@ bool HStreamWindow::applySavedControlConfig(
     }
   }
   const auto previous_mask_time = hm::stitching::read_rink_mask_frame_time(merge_yaml_maps(baseline_config_, config));
+  if (!editing_defaults_ && !backend_.isHockeyMon() && telemetry_replay_controls_)
+    telemetry_replay_controls_->applyChanges(config);
   if (!backend_.isHockeyMon() && tiled_detection_check_ && tiled_detection_check_->isChecked() != saved_tiled_detection_)
     config["pipeline"]["primary-gie"]["tiled-inference"]["enable"] = tiled_detection_check_->isChecked() ? 1 : 0;
   if (backend_.isHockeyMon() && !detectorPrecision().isEmpty() && detectorSelectionChanged()) {

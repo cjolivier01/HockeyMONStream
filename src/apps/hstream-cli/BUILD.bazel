@@ -35,6 +35,7 @@ HSTREAM_CLI_RUNTIME_DATA = [
 ]
 
 HSTREAM_CLI_DEPS = [
+    "//src/gst-plugins/gst-telemetry-replay:telemetry_replay",
     "//src/libs/program:archive_interpolation",
     "//src/libs/program:blend_settings",
     "//src/libs/program:runtime_settings_overlay",
@@ -215,6 +216,7 @@ filegroup(
 )
 
 HSTREAM_AMD_CLI_DEPS = [
+    "//src/libs/recording:telemetry_replay", "//src/libs/program:run_configuration",
     "@com_google_absl//absl/cleanup", ":amd_pipeline_options", ":amd_progress_screen", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
     "//src/libs/program:hip_detector_config",
     "//src/libs/program:calibration", "//src/libs/program:preview_overlay_config",
@@ -279,7 +281,7 @@ cc_binary(
     tags = ["manual", "amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = HSTREAM_AMD_CLI_DEPS + [
-        "//src/libs/program:recorded_seek_camera", "//src/libs/program:run_configuration",
+        "//src/libs/program:recorded_seek_camera",
         "//src/libs/program:streaming_program", "//src/libs/program:telemetry_config",
     ],
 )
@@ -757,6 +759,7 @@ cc_test(
         "//src/apps/apps-common:deepstream_apps_common",
         "//src/libs/common:baseline_config",
         "//src/libs/common:utils",
+        "//src/libs/recording:telemetry_replay",
         "//src/libs/stitching:calibration_failure",
         "@com_google_absl//absl/status:statusor",
         "@deepstream//:deepstream_lib",

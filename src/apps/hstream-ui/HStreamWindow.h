@@ -66,6 +66,7 @@ class QToolButton;
 class PipelineInspectorWidget;
 class PlayerAnalyticsControls;
 class RinkFramingControls;
+class TelemetryReplayControls;
 class RinkLevelingDialog;
 class ScoreboardSelectionDialog;
 class ProjectionCropDialog;
@@ -847,6 +848,7 @@ class HStreamWindow : public QMainWindow {
   QTabWidget* program_control_tabs_{nullptr};
   PlayerAnalyticsControls* player_analytics_controls_{nullptr};
   RinkFramingControls* rink_framing_controls_{nullptr};
+  TelemetryReplayControls* telemetry_replay_controls_{nullptr};
   QStringList active_rink_framing_arguments_;
   QStringList active_player_analytics_arguments_;
   QString active_gpu_memory_profile_;

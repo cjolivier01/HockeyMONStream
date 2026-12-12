@@ -405,7 +405,8 @@ cc_library(
     hdrs = ["AmdProgramTypes.h"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = ["//src/libs/media:display_transform_headers", "//src/gst-plugins/gst-rink-map:config", ":render_settings", ":calibration", ":preview_boxes", "//src/libs/detection:hip_detector",
+    deps = [
+        "//src/libs/recording:telemetry_replay","//src/libs/media:display_transform_headers", "//src/gst-plugins/gst-rink-map:config", ":render_settings", ":calibration", ":preview_boxes", "//src/libs/detection:hip_detector",
             "//src/libs/tracking:program_tracking", "@hm-cupano//src/pano:cuda_pano"],
 )
 
@@ -491,6 +492,7 @@ cc_library(
     hdrs = ["ProgramLaunchConfig.h"],
     include_prefix = "hstream/src/libs/program",
     deps = [
+        "//src/libs/recording:telemetry_replay",
         ":tracker_edge_angles",
         "//src/libs/detection:tile_inference_config",
     "//src/libs/common:game_storage",
@@ -878,6 +880,8 @@ cc_library(
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
     deps = [
+        "//src/libs/recording:telemetry_replay",
+        "//src/gst-plugins/gst-telemetry-replay:telemetry_replay",
         ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",
         ":diagnostic_drawing", ":pipeline_inspector", ":program_handoff_sink", ":rink_framing", ":rotation_controls",
         "//src/libs/pipeline_controller:gst_property_service",

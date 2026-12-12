@@ -43,6 +43,10 @@ absl::Status ValidateAmdProgramAdmission(
     bool draws_diagnostics,
     bool detects_at_intervals) {
   try {
+    const auto reuse = get_node(config.values, "telemetry.reuse.mode");
+    const bool recorded_detections =
+        reuse && (reuse->as<std::string>() == "detections" || reuse->as<std::string>() == "tracks");
+    const bool recorded_tracks = reuse && reuse->as<std::string>() == "tracks";
     const auto stitching = Choice(config, {"stitching.enabled", "pipeline.hmstitcher.enable"});
     if (stitching.IsNull() || !Flag(stitching))
       return absl::UnimplementedError("AMD Program currently requires stitching.enabled=true");
@@ -70,6 +74,9 @@ absl::Status ValidateAmdProgramAdmission(
         return absl::UnimplementedError("AMD Program currently requires unrotated saved output geometry");
     }
     for (const auto* stage : {"primary-gie", "ds-fieldmask", "tracker", "ds-playtracker", "hmplaycropper"}) {
+      if ((recorded_detections && std::string(stage) == "primary-gie") ||
+          (recorded_tracks && std::string(stage) == "tracker"))
+        continue;
       const auto path = std::string("pipeline.") + stage + ".enable";
       const auto value = get_node(config.values, path);
       if (!value || !Flag(*value))
@@ -92,7 +99,8 @@ absl::Status ValidateAmdProgramAdmission(
           name == "nvds-analytics")
         reject({"pipeline." + name + ".enable"}, name.c_str());
     }
-    reject({"pipeline.tracker.reid-enable"}, "appearance reassociation");
+    if (!recorded_tracks)
+      reject({"pipeline.tracker.reid-enable"}, "appearance reassociation");
     for (const auto* feature : {"pose", "jersey", "action"})
       reject({std::string("pipeline.player-analytics.") + feature + ".enable"}, "player analytics");
     reject({"team.enabled", "pipeline.player-analytics.team.enable"}, "team analytics");
@@ -177,7 +185,8 @@ absl::Status ValidateAmdProgramAdmission(
               path);
       }
     }
-    if (const auto interval = get_node(config.values, "pipeline.primary-gie.interval")) {
+    if (const auto interval = get_node(config.values, "pipeline.primary-gie.interval");
+        interval && !recorded_detections) {
       const int skipped = interval->as<int>();
       if (skipped < 0)
         return absl::InvalidArgumentError("pipeline.primary-gie.interval must not be negative");

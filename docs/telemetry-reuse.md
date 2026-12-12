@@ -1,0 +1,111 @@
+# Reuse historical observations
+
+Program → Detection has an **Observation source (next run)** selector:
+
+* **Run detection and tracking** uses the configured models.
+* **Historical detections; run tracking** replaces detection with saved boxes,
+  scores and classes. The current player tracker runs, including ReID when enabled.
+* **Historical detections and tracks** also replaces the player tracker. Saved
+  player IDs and tracked boxes go directly to the downstream Program stages.
+
+Select a telemetry database and, if it contains multiple matching completed runs,
+enter the recorded run UUID. Qt lists the game's published databases and permits
+browsing to another database. The browser selects a completed result belonging to
+the same project. Save Preset retains the selection; Reset restores the baseline.
+The selection is locked during playback. Seeking is disabled: choose Playback
+start before launching a new run.
+Replay selections belong to a game and are unavailable in the global Defaults editor.
+
+The browser freezes the artifact, camera selection and file identity at admission,
+charges the private copy to the run's storage reservation, and verifies the copy
+when staging. Source cleanup waits for dependent runs to stop. Browser input never
+supplies a server filesystem path. Both interfaces delegate database and
+calibration compatibility to the native reader.
+
+Both interfaces include `--require-telemetry-replay` in reuse launches. An older
+CLI rejects that argument instead of ignoring the settings and running models.
+
+## Contents and performance
+
+Native SQLite telemetry stores detector boxes before the rink filter, with scores
+and class IDs, and the player track boxes and IDs after tracking. It also stores
+the frame clock, geometry, mask and launch configuration. It does not store raw
+model tensors or ReID embeddings. Reusing tracks does not need the embeddings;
+running fresh ReID still uses the decoded video.
+
+Video decoding, stitching, Program camera decisions, rendering and encoding still
+run. Reuse removes detector work, and optionally tracker/ReID work. Optional player
+analytics still consume recorded IDs and remain separate model work. Camera
+Experiments retains its separate metadata replay workflow.
+
+## Compatibility
+
+The reader opens one read-only SQLite transaction over a completed native run.
+It checks the ordered canonical source files, synchronization offsets, camera
+starts/flips, stitching generation, canvas, rational frame clock and requested
+range. The replacement element checks the actual producer's stitching generation
+on each frame. Track reuse also requires the original mask bytes and rink-filter
+settings. Detection reuse permits a different completed mask/filter configuration.
+Private game directory names and playlist aliases may differ between runs when
+they resolve to the same ordered immutable files.
+Equal-rate cameras retain their fractional synchronization when mapping playback
+starts and ends; mixed-rate cameras use the rebased slower frame clock.
+
+New captures archive canonical camera paths, file sizes and nanosecond change and
+modification times, plus the detector's class configuration and label text. Inputs
+are treated as immutable recording files. Moving, replacing or touching them can
+require a new capture. Older recordings are accepted only while their original
+saved paths still resolve to the same unchanged files and their playback origin
+is unambiguous. Missing provenance is a rejection, not permission to guess.
+
+The supported recording is a single continuous stitched source with every frame
+present, one geometry and no seek/reset discontinuities. Detector intervals retain
+their recorded phase, including an empty skipped-inference frame. Recapturing a
+replay carries its original detector origin and class configuration forward.
+The requested end/duration must fit inside the capture. With no end limit, the
+capture must cover the remaining synchronized source video. Coverage is checked
+when the actual frame clock is negotiated, before observations enter Program.
+Queued video stops at that exclusive end before requesting another observation.
+
+There is no fallback to another recording or to live models. A missing frame,
+changed file, incompatible calibration, unknown observed class, incomplete
+database or missing object row produces a specific error. A database can therefore
+be listed in the selector but rejected at startup. Capture a new normal run when
+the old database cannot establish compatibility.
+
+## Native implementation
+
+`recording/TelemetryReplay` owns compatibility and indexed metadata reads.
+`gst-telemetry-replay` replaces inference or tracking in the NVIDIA and AMD
+streaming graphs. Two instances share one reader and one cached sample. It changes
+batch metadata without mapping, allocating or copying video frames. The legacy
+AMD Program graph has separate `hmreplaydetect` and `hmreplaytrack` component
+factories using the same reader. Existing inference/tracker elements retain
+their normal implementations.
+
+Track replacement verifies the immutable CPU calibration mask once per mask
+instance. Encoding that existing mask for its database hash does not read video
+back from the GPU. Detector metadata remains available to telemetry capture even
+after the current rink filter removes objects.
+
+The defaults live in `configs/baseline.yaml`:
+
+```yaml
+telemetry:
+  reuse:
+    mode: "off"  # off, detections, tracks
+    database: "" # absolute path or path relative to the game
+    run_id: ""   # automatic only for one matching completed run
+```
+
+For example, add these options to a calibrated Program invocation:
+
+```sh
+--require-telemetry-replay --options=telemetry.reuse.mode=tracks \
+--options=telemetry.reuse.database=game_telemetry-1.db
+```
+
+`telemetry_replay_test`, `telemetry_replay_element_test` and
+`telemetry_replay_controls_test` cover admission, clock alignment, metadata
+replacement, masks, IDs, persistence, launch options and wheel scrolling. The
+element tests run against both NVIDIA and AMD batch metadata implementations.

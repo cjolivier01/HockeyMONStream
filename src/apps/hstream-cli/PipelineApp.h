@@ -303,6 +303,7 @@ class PipelineApplication {
   gboolean print_version_;
   gboolean show_;
   gboolean encode_job_{FALSE};
+  gboolean require_telemetry_replay_{FALSE};
   gdouble show_stitching_scale_{-1};
   gdouble show_playtracker_scale_{-1};
   gdouble show_scaled_scale_{-1};

@@ -552,11 +552,11 @@ absl::Status PreparePlayerModelCache(
     if (analytics && analytics.IsMap())
       for (const char* feature : {"pose", "jersey", "action", "team"})
         enabled = enabled || (analytics[feature] && Flag(analytics[feature]["enable"]));
-    const bool reid = tracker && Flag(tracker["enable"]) && Flag(tracker["reid-enable"]);
+    const bool reid = !options.recorded_tracks && tracker && Flag(tracker["enable"]) && Flag(tracker["reid-enable"]);
     // Deliberately precedes all paths, environment access, callbacks and GPU work.
     if (!enabled && !reid)
       return absl::OkStatus();
-    if (!tracker || !Flag(tracker["enable"]))
+    if ((!tracker || !Flag(tracker["enable"])) && !options.recorded_tracks)
       return absl::FailedPreconditionError("Player analytics and ReID require pipeline.tracker.enable=1");
     auto parsed = pa::ParseConfig(analytics);
     Check(parsed.status());

@@ -15,6 +15,7 @@
 
 #include <gst/gst.h>
 
+#include "hstream/src/apps/apps-common/PlayerAnalyticsBin.h"
 #include "hstream/src/apps/apps-common/deepstream_c2d_msg.h"
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/apps/apps-common/deepstream_dsanalytics.h"
@@ -33,8 +34,8 @@
 #include "hstream/src/apps/apps-common/deepstream_streammux.h"
 #include "hstream/src/apps/apps-common/deepstream_tiled_display.h"
 #include "hstream/src/apps/apps-common/deepstream_tracker.h"
-#include "hstream/src/apps/apps-common/PlayerAnalyticsBin.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/recording/TelemetryReplay.h"
 
 // #include "gst-nvdscommonconfig.h"
 
@@ -192,6 +193,7 @@ struct _AppCtx {
   gboolean seeking{false};
   gboolean quit{false};
   gboolean capture_playtracker_detections{false};
+  std::shared_ptr<hm::recording::TelemetryReplay> telemetry_replay;
   gint person_class_id{0};
   gint car_class_id{0};
   gint return_value{0};

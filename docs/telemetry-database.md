@@ -1,5 +1,8 @@
 # Telemetry databases
 
+Program can also [reuse a historical database's detections and tracks](telemetry-reuse.md)
+through replacement metadata elements, after source, calibration and clock validation.
+
 Enable **DriveGPT database** before a Program run. Managed desktop archive runs and exported jobs use a private `runs/<run-id>/` working directory and publish through the shared finalizer; successful cleanup removes the working database copy. See [LIFECYCLE.md](../LIFECYCLE.md). The following root-level working paths also describe direct CLI and legacy runs. Hstream writes `<game-id>_telemetry-N.db` in `~/hstream_output/<game-id>` (or `${HM_OUTPUT_WORK_DIR}/<game-id>`). New working generations start at 1 and advance beyond existing database/manifest suffixes. On successful pipeline shutdown, the UI copies a closed snapshot to the game directory using the same naming convention and the finalized video's suffix. Without video encoding, it chooses the next available generation. Existing recordings are never overwritten. Older `hstream_telemetry[-N].db` and `hm_telemetry[-N].db` files remain readable.
 
 Database publication shares `.hm-output-publication.lock` with HockeyMON and holds it through version selection and publication. Concurrent publishers cannot claim different filename spellings of one numeric version.

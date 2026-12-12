@@ -21,6 +21,11 @@ stitching boundary.
 
 ## Native runtime execution
 
+Historical observation reuse is owned by `recording/TelemetryReplay` and the
+replacement `gst-telemetry-replay` metadata element. Keep model bypass and
+compatibility checks shared across GPU backends; do not add replay branches to
+the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
+
 - `src/libs/runtime_worker/` and `src/apps/hstream-runtime-worker/` own the generic
   versioned shared-storage execution protocol. Keep it independent of Qt, Django,
   browser controls and service database models. `common/ProcessGuard` owns each
