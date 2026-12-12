@@ -21,38 +21,78 @@ absl::Status Error(const char* operation) {
 bool UnnamedTemporaryFilesUnsupported(int code) {
   return code == EOPNOTSUPP || code == EINVAL || code == EISDIR || code == ENOENT || code == ENOSYS;
 }
+struct CloseDirectory {
+  int fd;
+  ~CloseDirectory() {
+    if (fd >= 0)
+      close(fd);
+  }
+};
 } // namespace
 struct ProgramFileOutput::Impl {
   int directory{-1}, file{-1};
   std::string name;
   std::string temporary_name;
+  std::string quarantine_name;
   dev_t temporary_device{};
   ino_t temporary_inode{};
+  bool temporary_quarantined{false};
   bool committed{false};
+  std::function<void()> cleanup_observer;
 
   void CloseFile() {
     if (file >= 0)
       close(file);
     file = -1;
   }
+  void RemoveQuarantine() {
+    if (directory >= 0 && !quarantine_name.empty())
+      unlinkat(directory, quarantine_name.c_str(), AT_REMOVEDIR);
+  }
   absl::Status DiscardTemporary() {
     if (temporary_name.empty())
       return absl::OkStatus();
-    struct stat entry{};
-    if (fstatat(directory, temporary_name.c_str(), &entry, AT_SYMLINK_NOFOLLOW)) {
-      if (errno == ENOENT) {
-        temporary_name.clear();
-        return absl::OkStatus();
+    if (quarantine_name.empty())
+      return absl::UnavailableError("Program output cleanup quarantine is unavailable");
+    const int quarantine = openat(directory, quarantine_name.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (quarantine < 0)
+      return Error("Cannot open Program output cleanup quarantine");
+    CloseDirectory close_quarantine{quarantine};
+    if (!temporary_quarantined) {
+      if (renameat(directory, temporary_name.c_str(), directory, (quarantine_name + "/entry").c_str())) {
+        if (errno == ENOENT) {
+          temporary_name.clear();
+          RemoveQuarantine();
+          return absl::OkStatus();
+        }
+        return Error("Cannot quarantine Program output temporary");
       }
-      return Error("Cannot inspect Program output temporary");
+      temporary_quarantined = true;
     }
-    // A replaced pathname is somebody else's file. The open descriptor still
-    // identifies our output, but it does not authorize removing this entry.
-    if (S_ISREG(entry.st_mode) && entry.st_dev == temporary_device && entry.st_ino == temporary_inode &&
-        unlinkat(directory, temporary_name.c_str(), 0)) {
-      return Error("Cannot remove Program output temporary");
+    struct stat entry{};
+    if (fstatat(quarantine, "entry", &entry, AT_SYMLINK_NOFOLLOW))
+      return Error("Cannot inspect quarantined Program output temporary");
+    if (cleanup_observer)
+      cleanup_observer();
+    if (S_ISREG(entry.st_mode) && entry.st_dev == temporary_device && entry.st_ino == temporary_inode) {
+      // Only our own inode is deleted, from the private quarantine. A racing
+      // replacement at the original pathname is not part of this operation.
+      if (unlinkat(quarantine, "entry", 0))
+        return Error("Cannot remove quarantined Program output temporary");
+    } else {
+      // Restore a captured replacement without overwriting a newer entry at
+      // its original pathname. EEXIST leaves the captured file in quarantine.
+      if (linkat(quarantine, "entry", directory, temporary_name.c_str(), 0)) {
+        if (errno != EEXIST)
+          return Error("Cannot restore replaced Program output temporary");
+      } else if (unlinkat(quarantine, "entry", 0)) {
+        return Error("Cannot retire restored Program output temporary link");
+      }
     }
     temporary_name.clear();
+    close_quarantine.fd = -1;
+    close(quarantine);
+    RemoveQuarantine();
     return absl::OkStatus();
   }
   ~Impl() {
@@ -60,6 +100,7 @@ struct ProgramFileOutput::Impl {
     // Close first so NFS does not retain a silly-renamed temporary on ordinary
     // cancellation and teardown. A fatal process exit cannot run this cleanup.
     DiscardTemporary().IgnoreError();
+    RemoveQuarantine();
     if (directory >= 0)
       close(directory);
   }
@@ -89,6 +130,12 @@ absl::StatusOr<std::unique_ptr<ProgramFileOutput>> ProgramFileOutput::Create(
   if (!force_named_temporary)
     impl->file = openat(impl->directory, ".", O_TMPFILE | O_RDWR | O_CLOEXEC, 0600);
   if (impl->file < 0 && (force_named_temporary || UnnamedTemporaryFilesUnsupported(errno))) {
+    auto quarantine_pattern = "/proc/self/fd/" + std::to_string(impl->directory) + "/.hstream-program-cleanup-XXXXXX";
+    std::vector<char> quarantine(quarantine_pattern.begin(), quarantine_pattern.end());
+    quarantine.push_back('\0');
+    if (!mkdtemp(quarantine.data()))
+      return Error("Cannot create Program output cleanup quarantine");
+    impl->quarantine_name = std::filesystem::path(quarantine.data()).filename().string();
     // Keep the final name invisible until Commit. mkostemp uses O_EXCL and mode
     // 0600, and the pinned directory keeps this temporary beside its output.
     auto pattern = "/proc/self/fd/" + std::to_string(impl->directory) + "/.hstream-program-output-XXXXXX";
@@ -98,14 +145,8 @@ absl::StatusOr<std::unique_ptr<ProgramFileOutput>> ProgramFileOutput::Create(
     if (impl->file >= 0) {
       impl->temporary_name = std::filesystem::path(temporary.data()).filename().string();
       struct stat identity{};
-      if (fstat(impl->file, &identity)) {
-        const auto saved_errno = errno;
-        impl->CloseFile();
-        unlinkat(impl->directory, impl->temporary_name.c_str(), 0);
-        impl->temporary_name.clear();
-        errno = saved_errno;
+      if (fstat(impl->file, &identity))
         return Error("Cannot identify Program output temporary");
-      }
       impl->temporary_device = identity.st_dev;
       impl->temporary_inode = identity.st_ino;
     }
@@ -119,6 +160,9 @@ int ProgramFileOutput::fd() const {
 }
 bool ProgramFileOutput::uses_named_temporary() const {
   return !impl_->temporary_name.empty();
+}
+void ProgramFileOutput::set_cleanup_observer(std::function<void()> observer) {
+  impl_->cleanup_observer = std::move(observer);
 }
 absl::Status ProgramFileOutput::Commit(const std::function<bool()>& cancelled, const std::filesystem::path& game) {
   if (impl_->committed)

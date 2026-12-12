@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstring>
 #include <mutex>
 
 #include "hstream/src/libs/common/PacedPlayback.h"
@@ -521,6 +522,20 @@ absl::Status VaProgramSink::Finish() {
       return impl.Retire(absl::DeadlineExceededError("Program output did not finish EOS"));
     impl.PauseUntil(deadline);
   }
+}
+absl::Status VaProgramSink::ReleaseOutputDescriptor() {
+  auto& impl = *impl_;
+  if (!Encoded(impl.config.kind) || impl.fd < 0)
+    return absl::OkStatus();
+  if (!impl.finished)
+    return absl::FailedPreconditionError("Program output must finish EOS before releasing its descriptor");
+  if (gst_element_set_state(impl.pipeline, GST_STATE_NULL) == GST_STATE_CHANGE_FAILURE)
+    return absl::UnavailableError("Program output did not stop before descriptor release");
+  const int fd = impl.fd;
+  impl.fd = -1;
+  if (close(fd))
+    return absl::UnavailableError(std::string("Cannot close Program output descriptor: ") + std::strerror(errno));
+  return absl::OkStatus();
 }
 absl::Status VaProgramSink::PushAudio(const media::AudioFrame& frame) {
   auto& impl = *impl_;

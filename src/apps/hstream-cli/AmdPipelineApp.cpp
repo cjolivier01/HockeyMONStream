@@ -1,6 +1,6 @@
+#include <X11/Xlib.h>
 #include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/scoreboard/CameraClock.h"
-#include <X11/Xlib.h>
 #undef Status
 #include <fcntl.h>
 #include <gst/gst.h>
@@ -145,7 +145,7 @@ void Require(bool ok, const std::string& message) {
 class ReviewStopSignal {
  public:
   explicit ReviewStopSignal(int signal) : signal_(signal) {
-    struct sigaction action {};
+    struct sigaction action{};
     action.sa_handler = Stop;
     sigemptyset(&action.sa_mask);
     if (::sigaction(signal_, &action, &previous_) != 0)
@@ -159,7 +159,7 @@ class ReviewStopSignal {
 
  private:
   int signal_;
-  struct sigaction previous_ {};
+  struct sigaction previous_{};
 };
 
 class Cancellation {
@@ -920,12 +920,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            seed_camera,
            // The screen's graph panel shows the runner's graph, read when it
            // plays and again after a seek has replaced the cameras' elements.
-           screen && args.progress_graph
-               ? std::function<void(const hm::pipeline::GstPipelineGraphInfo&)>(
-                     [&screen](const hm::pipeline::GstPipelineGraphInfo& graph) {
-                       screen->setGraphSnapshot(hm::program::ProgressGraphSnapshot(graph));
-                     })
-               : nullptr}));
+           screen && args.progress_graph ? std::function<void(const hm::pipeline::GstPipelineGraphInfo&)>(
+                                               [&screen](const hm::pipeline::GstPipelineGraphInfo& graph) {
+                                                 screen->setGraphSnapshot(hm::program::ProgressGraphSnapshot(graph));
+                                               })
+                                         : nullptr}));
   // A stop before the first pair ends the run as cancelled. A run that a seek
   // put at the recording's end completes with no pair, as the default runner's does.
   if (!completed.frames && std::string_view(completed.reason) == "interrupted")
@@ -945,7 +944,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   const auto& right = pair->cameras[1].info;
   Require(gst_video_colorimetry_is_equal(&left.colorimetry, &right.colorimetry), "Camera colorimetry differs");
   g_print("HSTREAM_AMD_PREPARATION state=begin\n");
-  const auto detector = Take(hm::program::PrepareProgramDetector(launch.inference_file, launch.inference, {}, launch.tiling));
+  const auto detector =
+      Take(hm::program::PrepareProgramDetector(launch.inference_file, launch.inference, {}, launch.tiling));
   const auto detector_config = hm::program::MakeHipDetectorConfig(
       detector, launch.amd.gpu_id, launch.amd.maximum_inference_io_bytes, launch.amd.model_cache, launch.tiling);
   auto blend = hm::pano::BlendSettings::HardSeam();
@@ -960,24 +960,26 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     case hm::stitching::BlendMode::kHardSeam:
       break;
   }
-  auto processor = Take(hm::program::AmdProgramGraph::Create(
-      {launch.game,
-       detector_config,
-       launch.camera,
-       launch.amd.tracker,
-       blend,
-       launch.minimize_blend,
-       launch.amd.compact_stitch_workspace,
-       launch.configuration.values["ice_boundaries"]["raise_bbox_center_by_height_ratio"].as<float>(),
-       launch.configuration.values["ice_boundaries"]["lower_bbox_bottom_by_height_ratio"].as<float>(),
-       calibration,
-       output_rink_map ? std::optional<hm::rink_map::Configuration>({rink_settings, output_rink_map, launch.amd.gpu_id})
-                       : std::nullopt,
-       launch.flips},
-      launch.amd.output_pool_frames,
-      launch.amd.operation_timeout_ns,
-      launch.amd.cancellation_poll_ns,
-      [] { return AbortRequested(); }));
+  auto processor = Take(
+      hm::program::AmdProgramGraph::Create(
+          {launch.game,
+           detector_config,
+           launch.camera,
+           launch.amd.tracker,
+           blend,
+           launch.minimize_blend,
+           launch.amd.compact_stitch_workspace,
+           launch.configuration.values["ice_boundaries"]["raise_bbox_center_by_height_ratio"].as<float>(),
+           launch.configuration.values["ice_boundaries"]["lower_bbox_bottom_by_height_ratio"].as<float>(),
+           calibration,
+           output_rink_map
+               ? std::optional<hm::rink_map::Configuration>({rink_settings, output_rink_map, launch.amd.gpu_id})
+               : std::nullopt,
+           launch.flips},
+          launch.amd.output_pool_frames,
+          launch.amd.operation_timeout_ns,
+          launch.amd.cancellation_poll_ns,
+          [] { return AbortRequested(); }));
   GstVideoInfo output_info{};
   Require(
       gst_video_info_set_format(&output_info, GST_VIDEO_FORMAT_P010_10LE, output_config.width, output_config.height),
@@ -1022,13 +1024,14 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     const auto scoreboard =
         Take(hm::program::ResolveProgramScoreboardConfig(launch.configuration, settings.width, settings.height));
     if (scoreboard)
-      settings.render.scoreboard = Take(hm::program::PrepareProgramScoreboard(
-          *scoreboard,
-          processor->generation(),
-          processor->width(),
-          processor->height(),
-          settings.width,
-          settings.height));
+      settings.render.scoreboard = Take(
+          hm::program::PrepareProgramScoreboard(
+              *scoreboard,
+              processor->generation(),
+              processor->width(),
+              processor->height(),
+              settings.width,
+              settings.height));
     render_settings.emplace_back(info, settings.render);
     encoded_outputs.push_back(files.count(name));
     auto output = hm::program::VaProgramSink::Create(
@@ -1141,124 +1144,126 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   hm::AmdPlaybackRecord record(std::chrono::steady_clock::now());
   const hm::program::ProgressScreenRun screen_run{args.game, static_cast<int>(args.sinks.size()), bool(audio)};
   const auto reset_rates = [&] { record.Reset(std::chrono::steady_clock::now()); };
-  auto control = Take(hm::program::ProgramRuntimeControl::Create(
-      STDIN_FILENO,
-      launch.amd.maximum_runtime_command_bytes,
-      launch.amd.cancellation_poll_ns,
-      {
-          [&](bool paused) {
-            for (const auto& output : outputs) {
-              const auto status = output->SetPaused(paused);
-              if (!status.ok())
-                return status;
-            }
-            hm::scoreboard::CameraClock::SetPaused(paused);
-            if (!paused)
-              reset_rates();
-            return absl::OkStatus();
-          },
-          [&](bool muted) -> absl::StatusOr<size_t> {
-            size_t branches = 0;
-            size_t index = 0;
-            for (const auto& name : args.sinks) {
-              if (name == "RENDER" && sink_audio) {
-                const auto status = outputs[index]->SetAudioMuted(muted);
-                if (!status.ok())
-                  return status;
-                ++branches;
-              }
-              ++index;
-            }
-            return branches;
-          },
-          [](const std::string& message) { g_print("%s", message.c_str()); },
-          [] { return interrupted.load(std::memory_order_relaxed) != 0; },
-          [&](uint64_t generation) {
-            if (generation < progress_generation) {
-              g_print(
-                  "HSTREAM_PROGRESS status=stale-reset generation=%" G_GUINT64_FORMAT
-                  " active_generation=%" G_GUINT64_FORMAT " stage=0 instance=aggregate instances=1\n",
-                  generation,
-                  progress_generation);
-            } else {
-              if (generation > progress_generation) {
-                progress_generation = generation;
+  auto control = Take(
+      hm::program::ProgramRuntimeControl::Create(
+          STDIN_FILENO,
+          launch.amd.maximum_runtime_command_bytes,
+          launch.amd.cancellation_poll_ns,
+          {
+              [&](bool paused) {
+                for (const auto& output : outputs) {
+                  const auto status = output->SetPaused(paused);
+                  if (!status.ok())
+                    return status;
+                }
+                hm::scoreboard::CameraClock::SetPaused(paused);
+                if (!paused)
+                  reset_rates();
+                return absl::OkStatus();
+              },
+              [&](bool muted) -> absl::StatusOr<size_t> {
+                size_t branches = 0;
+                size_t index = 0;
+                for (const auto& name : args.sinks) {
+                  if (name == "RENDER" && sink_audio) {
+                    const auto status = outputs[index]->SetAudioMuted(muted);
+                    if (!status.ok())
+                      return status;
+                    ++branches;
+                  }
+                  ++index;
+                }
+                return branches;
+              },
+              [](const std::string& message) { g_print("%s", message.c_str()); },
+              [] { return interrupted.load(std::memory_order_relaxed) != 0; },
+              [&](uint64_t generation) {
+                if (generation < progress_generation) {
+                  g_print(
+                      "HSTREAM_PROGRESS status=stale-reset generation=%" G_GUINT64_FORMAT
+                      " active_generation=%" G_GUINT64_FORMAT " stage=0 instance=aggregate instances=1\n",
+                      generation,
+                      progress_generation);
+                } else {
+                  if (generation > progress_generation) {
+                    progress_generation = generation;
+                    reset_rates();
+                  }
+                  g_print(
+                      "HSTREAM_PROGRESS status=reset generation=%" G_GUINT64_FORMAT
+                      " stage=0 instance=aggregate instances=1\n",
+                      generation);
+                }
+                return absl::OkStatus();
+              },
+              [&](int64_t amount, bool relative, uint64_t generation) -> absl::StatusOr<bool> {
+                const __int128 requested = relative ? static_cast<__int128>(playback_position) + amount : amount;
+                const auto position = relative ? static_cast<uint64_t>(std::clamp<__int128>(requested, 0, horizon))
+                                               : static_cast<uint64_t>(amount);
+                if (encoding || position > horizon) {
+                  g_print(
+                      "HSTREAM_SEEK status=failed generation=%" G_GUINT64_FORMAT " reason=%s\n",
+                      generation,
+                      encoding ? "local-render-required" : "position-out-of-range");
+                  return false;
+                }
+                if (scoreboard_camera) {
+                  scoreboard_camera->Cancel();
+                  scoreboard_camera.reset();
+                }
+                pair.reset();
+                Status(source->Seek(start + position));
+                pair = Take(source->Read());
+                Status(processor->Reset());
+                if (pair) {
+                  first = pair->time;
+                  if (audio) {
+                    Status(audio->Seek(first + audio_source_offset));
+                    first_audio_sample =
+                        gst_util_uint64_scale_round(first + audio_source_offset, audio->format().rate, GST_SECOND);
+                  }
+                  for (const auto& output : outputs)
+                    Status(output->ResetTimeline());
+                  next_preview_time = 0;
+                  preview_boxes.Reset();
+                  preview_waiting = !args.preview_windows.empty() && preview_channel == "program";
+                }
+                previous_segments = completed_video;
+                repositioned = true;
+                playback_position = pair ? std::min(horizon, pair->time - start) : horizon;
                 reset_rates();
-              }
-              g_print(
-                  "HSTREAM_PROGRESS status=reset generation=%" G_GUINT64_FORMAT
-                  " stage=0 instance=aggregate instances=1\n",
-                  generation);
-            }
-            return absl::OkStatus();
-          },
-          [&](int64_t amount, bool relative, uint64_t generation) -> absl::StatusOr<bool> {
-            const __int128 requested = relative ? static_cast<__int128>(playback_position) + amount : amount;
-            const auto position = relative ? static_cast<uint64_t>(std::clamp<__int128>(requested, 0, horizon))
-                                           : static_cast<uint64_t>(amount);
-            if (encoding || position > horizon) {
-              g_print(
-                  "HSTREAM_SEEK status=failed generation=%" G_GUINT64_FORMAT " reason=%s\n",
-                  generation,
-                  encoding ? "local-render-required" : "position-out-of-range");
-              return false;
-            }
-            if (scoreboard_camera) {
-              scoreboard_camera->Cancel();
-              scoreboard_camera.reset();
-            }
-            pair.reset();
-            Status(source->Seek(start + position));
-            pair = Take(source->Read());
-            Status(processor->Reset());
-            if (pair) {
-              first = pair->time;
-              if (audio) {
-                Status(audio->Seek(first + audio_source_offset));
-                first_audio_sample =
-                    gst_util_uint64_scale_round(first + audio_source_offset, audio->format().rate, GST_SECOND);
-              }
-              for (const auto& output : outputs)
-                Status(output->ResetTimeline());
-              next_preview_time = 0;
-              preview_boxes.Reset();
-              preview_waiting = !args.preview_windows.empty() && preview_channel == "program";
-            }
-            previous_segments = completed_video;
-            repositioned = true;
-            playback_position = pair ? std::min(horizon, pair->time - start) : horizon;
-            reset_rates();
-            g_print(
-                "HSTREAM_SEEK status=ok generation=%" G_GUINT64_FORMAT " position_ns=%" G_GUINT64_FORMAT "\n",
-                generation,
-                playback_position);
-            return true;
-          },
-          select_preview,
-          [&](const hm::pipeline_internal::PreviewOverlayCommand& command) {
-            const auto& s = command.selection;
-            const char* reason = !overlay_state.is_fresh(command) ? "stale-generation"
-                : !preview_output                                 ? "preview-unavailable"
-                : s.play || s.rink                                ? "unsupported-layer"
-                                                                  : nullptr;
-            if (!reason) {
-              overlay_state.commit(command);
-              if (!s.players)
-                preview_boxes.Reset();
-            }
-            g_print(
-                "HSTREAM_PREVIEW_OVERLAYS status=%s generation=%" G_GUINT64_FORMAT " players=%u play=%u rink=%u%s%s\n",
-                reason ? "failed" : "applied",
-                command.generation,
-                unsigned(s.players),
-                unsigned(s.play),
-                unsigned(s.rink),
-                reason ? " reason=" : "",
-                reason ? reason : "");
-            return absl::OkStatus();
-          },
-          [] { Stop(SIGINT); },
-      }));
+                g_print(
+                    "HSTREAM_SEEK status=ok generation=%" G_GUINT64_FORMAT " position_ns=%" G_GUINT64_FORMAT "\n",
+                    generation,
+                    playback_position);
+                return true;
+              },
+              select_preview,
+              [&](const hm::pipeline_internal::PreviewOverlayCommand& command) {
+                const auto& s = command.selection;
+                const char* reason = !overlay_state.is_fresh(command) ? "stale-generation"
+                    : !preview_output                                 ? "preview-unavailable"
+                    : s.play || s.rink                                ? "unsupported-layer"
+                                                                      : nullptr;
+                if (!reason) {
+                  overlay_state.commit(command);
+                  if (!s.players)
+                    preview_boxes.Reset();
+                }
+                g_print(
+                    "HSTREAM_PREVIEW_OVERLAYS status=%s generation=%" G_GUINT64_FORMAT
+                    " players=%u play=%u rink=%u%s%s\n",
+                    reason ? "failed" : "applied",
+                    command.generation,
+                    unsigned(s.players),
+                    unsigned(s.play),
+                    unsigned(s.rink),
+                    reason ? " reason=" : "",
+                    reason ? reason : "");
+                return absl::OkStatus();
+              },
+              [] { Stop(SIGINT); },
+          }));
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
   if (!args.preview_windows.empty()) {
     // Announce protocol availability before activation/first-frame responses.
@@ -1266,8 +1271,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     Status(select_preview(args.preview_active, 1));
   }
   auto next_owner_check = std::chrono::steady_clock::time_point{};
-  const auto owner_poll = std::chrono::milliseconds(
-      launch.configuration.values["workflow"]["poll_interval_ms"].as<int64_t>());
+  const auto owner_poll =
+      std::chrono::milliseconds(launch.configuration.values["workflow"]["poll_interval_ms"].as<int64_t>());
   const auto service_control = [&] {
     const auto now = std::chrono::steady_clock::now();
     if (now >= next_owner_check) {
@@ -1392,6 +1397,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     // PAUSED. Resume the clocks before waiting for the audio/video mux EOS.
     Status(output->SetPaused(false));
     Status(output->Finish());
+    // The mux and AAC editor are done. Close the sink's duplicate before the
+    // named output's NFS cleanup, while the original remains open for Commit.
+    Status(output->ReleaseOutputDescriptor());
   }
   publish_preview_ready();
   commit(frames, tracks);

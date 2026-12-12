@@ -19,6 +19,9 @@ class ProgramFileOutputTestPeer {
   static bool UsesNamedTemporary(const ProgramFileOutput& output) {
     return output.uses_named_temporary();
   }
+  static void AfterQuarantine(ProgramFileOutput& output, std::function<void()> observer) {
+    output.set_cleanup_observer(std::move(observer));
+  }
 };
 } // namespace hm::program
 
@@ -149,6 +152,23 @@ void TemporaryReplacement(const std::filesystem::path& root) {
     Check(Contents(moved) == "video", "Commit changed the renamed original temporary");
   }
   {
+    const auto directory = root / "race";
+    Check(fs::create_directory(directory), "Cannot create racing replacement directory");
+    const auto destination = directory / "video.mp4";
+    auto output = Create(destination, true);
+    Check(output.ok(), output.status().ToString());
+    Check(write((*output)->fd(), "video", 5) == 5, "Write failed");
+    const auto temporary = TemporaryPath(directory);
+    hm::program::ProgramFileOutputTestPeer::AfterQuarantine(**output, [&] {
+      // Replace the source after its identity was captured and inspected,
+      // before quarantine deletion. This replacement must survive cleanup.
+      std::ofstream(temporary) << "other";
+    });
+    Check((*output)->Commit({}).ok(), "Publication with a racing replacement failed");
+    Check(Contents(destination) == "video", "Racing publication did not retain the original bytes");
+    Check(Contents(temporary) == "other", "Quarantine deletion removed a racing replacement");
+  }
+  {
     const auto directory = root / "destroy";
     Check(fs::create_directory(directory), "Cannot create destruction replacement directory");
     const auto destination = directory / "video.mp4";
@@ -229,11 +249,19 @@ void OutputLifecycle(const std::filesystem::path& root, bool force_named) {
     std::vector<fs::path> entries;
     for (const auto& entry : fs::directory_iterator(root))
       entries.push_back(entry.path());
-    Check(entries.size() == 1, "Named fallback left unexpected crash artifacts");
-    Check(
-        entries.front().filename().string().rfind(".hstream-program-output-", 0) == 0,
-        "Named fallback crash artifact is not its private temporary");
-    fs::remove(entries.front());
+    Check(entries.size() == 2, "Named fallback left unexpected crash artifacts");
+    bool temporary = false, quarantine = false;
+    for (const auto& entry : entries) {
+      const auto name = entry.filename().string();
+      if (name.rfind(".hstream-program-output-", 0) == 0) {
+        temporary = true;
+        fs::remove(entry);
+      } else if (name.rfind(".hstream-program-cleanup-", 0) == 0) {
+        quarantine = true;
+        fs::remove(entry);
+      }
+    }
+    Check(temporary && quarantine, "Named fallback did not retain its private crash artifacts");
   } else {
     Check(fs::is_empty(root), "O_TMPFILE left partial output after SIGKILL");
   }

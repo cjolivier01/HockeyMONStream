@@ -38,6 +38,7 @@ class ProgramFileOutput {
   struct Impl;
   explicit ProgramFileOutput(std::unique_ptr<Impl> impl);
   bool uses_named_temporary() const;
+  void set_cleanup_observer(std::function<void()> observer);
   std::unique_ptr<Impl> impl_;
 };
 } // namespace hm::program

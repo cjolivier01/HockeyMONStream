@@ -1640,13 +1640,14 @@ command runs without them. Package discovery and installation are pending.
 filesystem. Filesystems without that facility, including NFS, use a hidden
 named temporary in the same pinned destination directory. Only after every
 sink reports EOS does it flush the file and create the final name without
-replacement. The named commit closes the writer before removing the matching
-temporary inode, then reopens the published file for its supervisor, keeping
-NFS tombstones out of game inventory. Cleanup never removes a replaced
+replacement. Encoded sinks release their duplicated descriptor after EOS and
+AAC editing. The named commit closes the writer before removing the matching
+temporary inode through a private quarantine, then reopens the published file
+for its supervisor, keeping NFS tombstones out of game inventory. Cleanup never removes a replaced
 temporary pathname. Errors and ordinary cancellation remove the temporary;
 process death never exposes a partial MP4 at the final name. A fatal exit on the named
-fallback can leave a hidden `.hstream-program-output-*` temporary for manual
-cleanup. Managed runs register the completed file with the existing archive
+fallback can leave a hidden `.hstream-program-output-*` temporary and its
+quarantine directory for manual cleanup. Managed runs register the completed file with the existing archive
 publisher, described below. An error flushing the directory after linking
 reports that the completed working file is already named.
 
@@ -2428,7 +2429,7 @@ build stopped in the existing `VaDetectorImage.cpp` toolchain include chain
 (`/usr/include/c++/12/cstdlib` could not find `stdlib.h`); full application
 validation remains incomplete on that host.
 
-Ownership Request stop and explicit force release use the abort path, never graceful partial publication. Completion checks durable ownership again before standalone file links and managed completion. AMD in-progress video uses a temporary inode; ordinary abort closes and discards it. A fatal exit on the named fallback can leave a hidden temporary for manual cleanup. Named working files and logs remain subject to the shared retention rules in `ownership-recovery.md`.
+Ownership Request stop and explicit force release use the abort path, never graceful partial publication. Completion checks durable ownership again before standalone file links and managed completion. AMD in-progress video uses a temporary inode; ordinary abort closes and discards it. A fatal exit on the named fallback can leave a hidden temporary and its quarantine directory for manual cleanup. Named working files and logs remain subject to the shared retention rules in `ownership-recovery.md`.
 
 
 ### Manual ice mask review
