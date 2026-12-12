@@ -46,9 +46,23 @@ struct ProgramFileOutput::Impl {
       close(file);
     file = -1;
   }
-  void RemoveQuarantine() {
-    if (directory >= 0 && !quarantine_name.empty())
-      unlinkat(directory, quarantine_name.c_str(), AT_REMOVEDIR);
+  // True when nothing of ours is left. A silly-renamed tombstone inside the
+  // quarantine makes the rmdir fail ENOTEMPTY while the unlink that created
+  // it returned 0, so this result is the only sign that cleanup did not
+  // finish. NFS retires the tombstone asynchronously, so a later attempt
+  // usually succeeds; callers report, they do not fail an archive over it.
+  bool RemoveQuarantine() {
+    if (directory < 0 || quarantine_name.empty())
+      return true;
+    if (unlinkat(directory, quarantine_name.c_str(), AT_REMOVEDIR) && errno != ENOENT)
+      return false;
+    quarantine_name.clear();
+    return true;
+  }
+  absl::Status RetireQuarantine() {
+    const auto name = quarantine_name;
+    return RemoveQuarantine() ? absl::OkStatus()
+                              : absl::UnavailableError("Program output cleanup directory remains: " + name);
   }
   absl::Status DiscardTemporary() {
     if (temporary_name.empty())
@@ -80,8 +94,9 @@ struct ProgramFileOutput::Impl {
         if (fstatat(quarantine, "entry", &moved, AT_SYMLINK_NOFOLLOW) || !S_ISREG(moved.st_mode) ||
             moved.st_dev != temporary_device || moved.st_ino != temporary_inode) {
           temporary_name.clear();
-          RemoveQuarantine();
-          return absl::OkStatus();
+          close_quarantine.fd = -1;
+          close(quarantine);
+          return RetireQuarantine();
         }
       }
       temporary_quarantined = true;
@@ -105,10 +120,11 @@ struct ProgramFileOutput::Impl {
       }
     }
     temporary_name.clear();
+    // Close before the rmdir, as the ENOENT arm above also does: a directory
+    // held open is not removable on every filesystem.
     close_quarantine.fd = -1;
     close(quarantine);
-    RemoveQuarantine();
-    return absl::OkStatus();
+    return RetireQuarantine();
   }
   ~Impl() {
     CloseFile();
@@ -217,8 +233,13 @@ absl::Status ProgramFileOutput::Commit(const std::function<bool()>& cancelled, c
     // a condition that usually clears itself moments later. Record it for the
     // caller to report instead. Only failing to prove what was published,
     // below, is worth the run.
-    if (const auto cleanup = impl_->DiscardTemporary(); !cleanup.ok())
+    if (const auto cleanup = impl_->DiscardTemporary(); !cleanup.ok()) {
+      // Name what is left, since the point of reporting it is that an
+      // operator has to find a dotfile they have no other pointer to.
       impl_->uncleaned = std::string(cleanup.message());
+      if (!impl_->temporary_name.empty())
+        impl_->uncleaned += "; temporary " + impl_->temporary_name + " remains beside " + impl_->name;
+    }
     impl_->file = openat(impl_->directory, impl_->name.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
     if (impl_->file < 0)
       return Error("Program output is published but cannot be reopened");

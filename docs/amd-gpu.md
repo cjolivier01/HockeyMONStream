@@ -1664,13 +1664,15 @@ something with write access to the output directory can do that. Errors
 and ordinary cancellation remove the temporary;
 process death never exposes a partial MP4 at the final name. A fatal exit on the named
 fallback can leave a hidden `.hstream-program-output-*` temporary and its
-quarantine directory for manual cleanup. A retained descriptor delays the
-quarantine's removal rather than preventing it: the unlink inside it
-silly-renames, so the `rmdir` at commit fails, and the sinks are destroyed
-before the outputs are, which retires the tombstone in time for the
-destructor's second attempt. Retiring the temporary cannot fail a published
-archive either way. The commit publishes, reports
-`HSTREAM_AMD_OUTPUT status=temporary-retained` and leaves the residue to that
+quarantine directory for manual cleanup. A retained descriptor usually only
+delays the quarantine's removal: the unlink inside it silly-renames, so the
+`rmdir` at commit fails, and the sinks are destroyed before the outputs are,
+giving the destructor a second attempt after the tombstone's own descriptor
+is gone. NFS submits that removal asynchronously, so the second attempt is
+not guaranteed to win either, and the directory can survive a successful
+run. Retiring the temporary never fails a published archive. The commit
+publishes, reports `HSTREAM_AMD_OUTPUT status=temporary-retained` with the
+output's kind and the name left behind, and leaves the residue to that
 retry, because on NFS these are the calls most likely to meet `ESTALE` and
 the file is already at its final name. Cleanup believes an `ENOENT` from its
 rename only when the quarantine does not already hold the temporary's inode,
@@ -2848,8 +2850,12 @@ either and ship on, so neither runner can refuse them.
 
 A graceful Stop drains the accepted pairs. An abort while the archives are
 still uncommitted retires them. A standalone run then links its archives one at a
-time, as the default runner does: if a later link fails or the run is aborted
-between two, the archives already linked stay published. A managed run
+time, as the default runner does, but every one of them is attempted: an
+archive whose commit or registration fails does not end the sequence, since
+the others are complete and leaving the loop would retire them. Those
+already linked stay published, each failure is reported as
+`HSTREAM_AMD_OUTPUT status=commit-failed`, and the first ends the run once
+the rest have had their turn. A managed run
 publishes its set through the finalizer. The ordinary
 `hstream-finalize --game-dir DIR --new-run -- RUNNER ARGS...` wrapper runs the
 same managed publication and cleanup transaction as the default CLI.

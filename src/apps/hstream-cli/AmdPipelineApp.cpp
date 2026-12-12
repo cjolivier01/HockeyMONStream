@@ -618,26 +618,38 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       // failure says nothing about the others, and they are complete and
       // still unnamed: dropping out of the loop would run their destructors
       // and discard finished recordings over an unrelated archive's error.
+      // RegisterOutput throws too, over a shared manifest that has nothing to
+      // do with the outputs still waiting, so it is inside the same guard.
       absl::Status failed;
       for (const auto& [name, file] : files) {
-        if (const auto published =
-                file->Commit(AbortRequested, managed_work.empty() ? launch.game : std::filesystem::path{});
-            !published.ok()) {
+        const auto& archive = archives.at(name);
+        const auto registered = [&]() -> absl::Status {
+          if (const auto published =
+                  file->Commit(AbortRequested, managed_work.empty() ? launch.game : std::filesystem::path{});
+              !published.ok())
+            return published;
+          // Published, but its hidden temporary or quarantine outlived the
+          // commit. The recording is complete; say what was left behind.
+          if (!file->uncleaned_temporary().empty())
+            g_printerr(
+                "HSTREAM_AMD_OUTPUT status=temporary-retained kind=%s message=%s\n",
+                archive.kind.c_str(),
+                file->uncleaned_temporary().c_str());
+          try {
+            hm::publication::RegisterOutput(archive.path, archive.kind, archive.hevc, file->fd());
+          } catch (const std::exception& error) {
+            return absl::UnavailableError(error.what());
+          }
+          return absl::OkStatus();
+        }();
+        if (!registered.ok()) {
           if (failed.ok())
-            failed = published;
+            failed = registered;
           g_printerr(
               "HSTREAM_AMD_OUTPUT status=commit-failed kind=%s message=%s\n",
-              archives.at(name).kind.c_str(),
-              std::string(published.message()).c_str());
-          continue;
+              archive.kind.c_str(),
+              std::string(registered.message()).c_str());
         }
-        // Published, but its hidden temporary or quarantine outlived the
-        // commit. The recording is complete; say what was left behind.
-        if (!file->uncleaned_temporary().empty())
-          g_printerr(
-              "HSTREAM_AMD_OUTPUT status=temporary-retained message=%s\n", file->uncleaned_temporary().c_str());
-        const auto& archive = archives.at(name);
-        hm::publication::RegisterOutput(archive.path, archive.kind, archive.hevc, file->fd());
       }
       Status(failed);
     }
