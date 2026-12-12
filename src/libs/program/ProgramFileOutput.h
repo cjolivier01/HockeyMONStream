@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <string>
 
 #include "absl/status/statusor.h"
 
@@ -35,6 +36,11 @@ class ProgramFileOutput {
   // their publication finalizer owns the inventory. An inventory failure does
   // not retract an already durable output.
   absl::Status Commit(const std::function<bool()>& cancelled, const std::filesystem::path& game = {});
+  // Empty unless a successful Commit could not retire the hidden temporary it
+  // published from. The output is complete and named; what is left behind is
+  // a hidden link to it, or the quarantine directory, for the destructor's
+  // retry and then for manual cleanup. Callers should report it, not fail.
+  const std::string& uncleaned_temporary() const;
 
  private:
   friend class ProgramFileOutputTestPeer;

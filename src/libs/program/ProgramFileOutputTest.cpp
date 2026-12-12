@@ -40,6 +40,13 @@ std::filesystem::path TemporaryPath(const std::filesystem::path& directory) {
   Check(matches.size() == 1, "Expected one named Program temporary");
   return matches.front();
 }
+size_t QuarantineCount(const std::filesystem::path& directory) {
+  size_t found = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(directory))
+    if (entry.path().filename().string().rfind(".hstream-program-cleanup-", 0) == 0)
+      ++found;
+  return found;
+}
 std::string Contents(const std::filesystem::path& path) {
   std::ifstream input(path);
   return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
@@ -147,6 +154,52 @@ void TemporaryReplacement(const std::filesystem::path& root) {
     Check(Contents(destination) == "video", "Publication did not retain the original output bytes");
     Check(Contents(temporary) == "other", "Commit deleted a replacement temporary");
     Check(Contents(moved) == "video", "Commit changed the renamed original temporary");
+  }
+  {
+    // The temporary is removed before Commit, which takes cleanup's ENOENT
+    // arm. Whether publication still succeeds is the filesystem's choice and
+    // not this class's: a local unlink leaves the inode with no links, so the
+    // linkat through /proc/self/fd cannot resurrect it, while NFS silly-
+    // renames an unlinked open file and the link survives. Assert what holds
+    // either way — published bytes are the right ones, and cleanup neither
+    // reports residue nor leaves a quarantine behind.
+    const auto directory = root / "vanished";
+    Check(fs::create_directory(directory), "Cannot create vanished temporary directory");
+    const auto destination = directory / "video.mp4";
+    bool published = false;
+    {
+      auto output = Create(destination, true);
+      Check(output.ok(), output.status().ToString());
+      Check(write((*output)->fd(), "video", 5) == 5, "Write failed");
+      fs::remove(TemporaryPath(directory));
+      published = (*output)->Commit({}).ok();
+      if (published)
+        Check((*output)->uncleaned_temporary().empty(), "A vanished temporary was reported as residue");
+    }
+    Check(fs::exists(destination) == published, "Publication outcome did not match the destination");
+    if (published)
+      Check(Contents(destination) == "video", "Publication did not retain the original output bytes");
+    Check(QuarantineCount(directory) == 0, "Cleanup left a quarantine after its temporary vanished");
+  }
+  {
+    // Cleanup cannot run at all, yet the archive is published and named; the
+    // failure is reported as residue rather than failing the run.
+    const auto directory = root / "unquarantinable";
+    Check(fs::create_directory(directory), "Cannot create unquarantinable directory");
+    const auto destination = directory / "video.mp4";
+    auto output = Create(destination, true);
+    Check(output.ok(), output.status().ToString());
+    Check(write((*output)->fd(), "video", 5) == 5, "Write failed");
+    const auto temporary = TemporaryPath(directory);
+    Check(QuarantineCount(directory) == 1, "Expected one quarantine directory");
+    for (const auto& entry : fs::directory_iterator(directory))
+      if (entry.is_directory())
+        fs::remove_all(entry.path());
+    const auto status = (*output)->Commit({});
+    Check(status.ok(), "Publication without a usable quarantine failed: " + status.ToString());
+    Check(!(*output)->uncleaned_temporary().empty(), "Failed cleanup was not reported as residue");
+    Check(Contents(destination) == "video", "Publication did not retain the original output bytes");
+    Check(fs::exists(temporary), "Unquarantinable temporary was removed anyway");
   }
   {
     const auto directory = root / "destroy";

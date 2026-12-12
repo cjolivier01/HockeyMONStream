@@ -616,6 +616,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       auto authority = Take(hm::game_operation::Completion(launch.game));
       for (const auto& [name, file] : files) {
         Status(file->Commit(AbortRequested, managed_work.empty() ? launch.game : std::filesystem::path{}));
+        // Published, but its hidden temporary or quarantine outlived the
+        // commit. The recording is complete; say what was left behind.
+        if (!file->uncleaned_temporary().empty())
+          g_printerr(
+              "HSTREAM_AMD_OUTPUT status=temporary-retained message=%s\n", file->uncleaned_temporary().c_str());
         const auto& archive = archives.at(name);
         hm::publication::RegisterOutput(archive.path, archive.kind, archive.hevc, file->fd());
       }

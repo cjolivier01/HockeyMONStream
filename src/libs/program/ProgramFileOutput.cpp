@@ -39,6 +39,7 @@ struct ProgramFileOutput::Impl {
   ino_t temporary_inode{};
   bool temporary_quarantined{false};
   bool committed{false};
+  std::string uncleaned;
 
   void CloseFile() {
     if (file >= 0)
@@ -67,12 +68,21 @@ struct ProgramFileOutput::Impl {
       // openat above and here, which nothing but a third party inside a 0700
       // mkdtemp directory can do.
       if (renameat(directory, temporary_name.c_str(), quarantine, "entry")) {
-        if (errno == ENOENT) {
+        if (errno != ENOENT)
+          return Error("Cannot quarantine Program output temporary");
+        // ENOENT does not prove the temporary is gone. NFS RENAME is not
+        // idempotent, so a retransmission of a call that already succeeded
+        // reports it too, as does the destructor's retry after a rename that
+        // failed locally but landed on the server. Believe it only when the
+        // quarantine does not already hold our inode, or the whole partial
+        // MP4 stays in a directory nothing looks at again.
+        struct stat moved{};
+        if (fstatat(quarantine, "entry", &moved, AT_SYMLINK_NOFOLLOW) || !S_ISREG(moved.st_mode) ||
+            moved.st_dev != temporary_device || moved.st_ino != temporary_inode) {
           temporary_name.clear();
           RemoveQuarantine();
           return absl::OkStatus();
         }
-        return Error("Cannot quarantine Program output temporary");
       }
       temporary_quarantined = true;
     }
@@ -175,6 +185,9 @@ int ProgramFileOutput::fd() const {
 bool ProgramFileOutput::uses_named_temporary() const {
   return !impl_->temporary_name.empty();
 }
+const std::string& ProgramFileOutput::uncleaned_temporary() const {
+  return impl_->uncleaned;
+}
 absl::Status ProgramFileOutput::Commit(const std::function<bool()>& cancelled, const std::filesystem::path& game) {
   if (impl_->committed)
     return absl::FailedPreconditionError("Program output is already published");
@@ -196,10 +209,16 @@ absl::Status ProgramFileOutput::Commit(const std::function<bool()>& cancelled, c
     // remove the matching temporary inode, then reopen the published file for
     // the publication supervisor. All writers have finished before Commit.
     impl_->CloseFile();
-    const auto cleanup = impl_->DiscardTemporary();
-    if (!cleanup.ok())
-      return absl::UnavailableError(
-          "Program output is published but temporary cleanup failed: " + std::string(cleanup.message()));
+    // Retiring the temporary is janitorial: the archive is already durably at
+    // its final name, and what a failure leaves behind is a hidden link to
+    // the file just published, or the quarantine directory, both of which the
+    // destructor retries. On NFS these are the calls most likely to meet
+    // ESTALE, so failing the run here would discard a complete recording for
+    // a condition that usually clears itself moments later. Record it for the
+    // caller to report instead. Only failing to prove what was published,
+    // below, is worth the run.
+    if (const auto cleanup = impl_->DiscardTemporary(); !cleanup.ok())
+      impl_->uncleaned = std::string(cleanup.message());
     impl_->file = openat(impl_->directory, impl_->name.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
     if (impl_->file < 0)
       return Error("Program output is published but cannot be reopened");
