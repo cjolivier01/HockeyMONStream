@@ -23282,10 +23282,12 @@ bool test_camera_experiment_initial_controls(HStreamWindow* window) {
           differs(
               experiment_slider->minimum() <= spec.minimum && experiment_slider->maximum() >= spec.maximum,
               "an experiment slider over the shared domain");
+          // QAbstractSlider clamps on setValue and setRange, so asserting
+          // the value lies inside the range proves nothing. What matters is
+          // that the dialog opened on the Program control's current value.
           differs(
-              experiment_slider->minimum() <= experiment_slider->value() &&
-                  experiment_slider->value() <= experiment_slider->maximum(),
-              "an experiment slider holding its copied value");
+              experiment_slider->value() == program_slider->value(),
+              "an experiment slider opening on the Program value");
         }
         break;
       case CameraControlWidget::kToggle:

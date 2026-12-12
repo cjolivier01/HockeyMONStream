@@ -1130,8 +1130,10 @@ def generate(root, *, native_revision=None, include_revision=True):
             qt_stage="program",
             qt_tab="Motion" if identifier.startswith("Max_") else "Tracking",
             qt_order=list(specs).index(identifier) + 5,
-            # The same widget, units and help the other loop carries, so a
-            # reader of `fields` sees one shape for all 27 controls.
+            # The same widget, units and help the other loop carries, so no
+            # control in `fields` is missing what its neighbours have. Frame
+            # scale and zoom reach the browser through `camera_controls`
+            # instead and carry it there.
             qt_slider=spec["widget"] == "slider",
             widget=spec["widget"],
             display_divisor=spec["display_divisor"],
