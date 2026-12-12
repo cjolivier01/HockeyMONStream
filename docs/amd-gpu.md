@@ -1639,12 +1639,54 @@ because its prefixes are under `/tmp`. With the runtimes where
 `HSTREAM_AMD_MIGRAPHX_RUNTIME`, the CLI selects both itself and the same
 command runs without them. Package discovery and installation are pending.
 
-`ProgramFileOutput` holds an unnamed file on the destination filesystem. Only
-after every sink reports EOS does it flush the file and create the final name
-without replacement. Errors, cancellation and process death leave no partial
-MP4 at that name. The directory is pinned for the run. This staging path requires
-Linux `O_TMPFILE` and `/proc/self/fd`; unsupported filesystems fail before GPU
-preparation. Managed runs register the completed file with the existing archive
+`ProgramFileOutput` prefers an unnamed `O_TMPFILE` on the destination
+filesystem. Filesystems without that facility, including NFS, use a hidden
+named temporary in the same pinned destination directory. That mode creates
+through `/proc/self/fd`, and both modes publish through it, so it remains
+required; `O_TMPFILE` creates with `openat(dir, ".", ...)`. Only after every
+sink reports EOS does it flush the file and create the final name without
+replacement. Encoded sinks release their duplicated descriptor after EOS and
+AAC editing, once the sink's graph has settled in `NULL`; a sink retired by a
+failed AAC edit keeps its descriptor. Failing to settle costs the hidden
+temporary's removal, not the recording, because Commit flushes and publishes
+the same inode through its own descriptor, so the runner reports
+`HSTREAM_AMD_OUTPUT status=descriptor-retained` and goes on rather than
+discard a drained archive. A failing `close()` is the exception and ends the
+run: it is the duplicate of Commit's own descriptor, one open file
+description and so one writeback-error cursor, and on NFS `close()` runs the
+writeback, so `EIO` or `ENOSPC` there means the archive was never written.
+That one returns `DataLoss` and nothing is published. Both of those are the
+default runner's: `hstream-cli-streaming` never calls the release, because
+its bridges are locals of the streaming runner's own `Render` and close the
+duplicates before it returns, so there the last close is the sink
+destructor's and its result is not examined. The named commit closes the writer before
+removing the matching temporary inode through a private quarantine, then
+reopens the published file for its supervisor. Closing first is what keeps
+the unlink from silly-renaming into a tombstone that would hold the
+quarantine open and survive beside the archive. Cleanup never removes a replaced temporary pathname, and it
+renames into the quarantine's own descriptor, so a quarantine missing when
+cleanup starts fails at the `openat` instead of being read as a temporary
+that was already gone. One removed in the window between that `openat` and
+the rename still reads as gone, and leaves the temporary behind; only
+something with write access to the output directory can do that. Errors
+and ordinary cancellation remove the temporary;
+process death never exposes a partial MP4 at the final name. A fatal exit on the named
+fallback can leave a hidden `.hstream-program-output-*` temporary and its
+quarantine directory for manual cleanup. A retained descriptor usually only
+delays the quarantine's removal: the unlink inside it silly-renames, so the
+`rmdir` at commit fails, and the sinks are destroyed before the outputs are,
+giving the destructor a second attempt after the tombstone's own descriptor
+is gone. NFS submits that removal asynchronously, so the second attempt is
+not guaranteed to win either, and the directory can survive a successful
+run. Retiring the temporary never fails a published archive. The commit
+publishes, reports `HSTREAM_AMD_OUTPUT status=temporary-retained` with the
+output's kind and the name left behind, and leaves the residue to that
+retry, because on NFS these are the calls most likely to meet `ESTALE` and
+the file is already at its final name. Cleanup believes an `ENOENT` from its
+rename only when the quarantine does not already hold the temporary's inode,
+since NFS reports one for a retransmitted rename that had succeeded. No
+residue reaches game inventory, which scans `_hockeymon/` only and is taken
+by standalone runs, whose archives are not written there. Managed runs register the completed file with the existing archive
 publisher, described below. An error flushing the directory after linking
 reports that the completed working file is already named.
 
@@ -2063,7 +2105,7 @@ frame boundary, resume paused output clocks, and drain every sink through EOS.
 A file is named only after that drain and its AAC edit succeed, so a deliberate
 Stop retains the completed clip. A queued quit before the first frame produces
 no file. SIGTERM, parent death, paused stdin EOF and processing/output failures
-still abort and discard the unnamed output. A later SIGINT cannot downgrade a
+still abort and discard the uncommitted output. A later SIGINT cannot downgrade a
 SIGTERM cancellation. Decoder/output waits retain their configured bounds.
 
 The opt-in `//src/apps/hstream-cli:amd_program_lifecycle_test` runs ten real-camera
@@ -2426,7 +2468,7 @@ build stopped in the existing `VaDetectorImage.cpp` toolchain include chain
 (`/usr/include/c++/12/cstdlib` could not find `stdlib.h`); full application
 validation remains incomplete on that host.
 
-Ownership Request stop and explicit force release use the abort path, never graceful partial publication. Completion checks durable ownership again before standalone file links and managed completion. AMD in-progress video uses an unnamed temporary inode; abort closes and discards it. Named working files and logs remain subject to the shared retention rules in `ownership-recovery.md`.
+Ownership Request stop and explicit force release use the abort path, never graceful partial publication. Completion checks durable ownership again before standalone file links and managed completion. AMD in-progress video uses a temporary inode; ordinary abort closes and discards it. A fatal exit on the named fallback can leave a hidden temporary and its quarantine directory for manual cleanup. Named working files and logs remain subject to the shared retention rules in `ownership-recovery.md`.
 
 
 ### Manual ice mask review
@@ -2517,7 +2559,7 @@ the run ends with the recording. A pair counts as completed, and its
 `HSTREAM_AMD_FRAME` and progress records are printed, when every output has
 accepted it; a Stitched or source preview that is not shown, or has failed,
 accepts a pair without converting its picture. The runner checks each finished archive's frame count, codec and
-size on its anonymous descriptor before committing any of them.
+size on its pinned descriptor before committing any of them.
 
 The stitched archive is not a copy of Program. When it is selected the
 stitcher gives its ten-bit panorama, BGR10A2, to a tee, as the NVIDIA graph
@@ -2815,9 +2857,13 @@ is on. `plot.plot_tracking_circles` and `plot.plot_referees` have no reader
 either and ship on, so neither runner can refuse them.
 
 A graceful Stop drains the accepted pairs. An abort while the archives are
-still unnamed retires them. A standalone run then links its archives one at a
-time, as the default runner does: if a later link fails or the run is aborted
-between two, the archives already linked stay published. A managed run
+still uncommitted retires them. A standalone run then links its archives one at a
+time, as the default runner does, but every one of them is attempted: an
+archive whose commit or registration fails does not end the sequence, since
+the others are complete and leaving the loop would retire them. Those
+already linked stay published, each failure is reported as
+`HSTREAM_AMD_OUTPUT status=commit-failed`, and the first ends the run once
+the rest have had their turn. A managed run
 publishes its set through the finalizer. The ordinary
 `hstream-finalize --game-dir DIR --new-run -- RUNNER ARGS...` wrapper runs the
 same managed publication and cleanup transaction as the default CLI.

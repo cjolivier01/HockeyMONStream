@@ -189,6 +189,6 @@ struct StreamingProgramResult {
 };
 
 // Returns only after graph and mux EOS and GPU teardown. The application
-// retains its anonymous archives and game claim until it decides to commit.
+// retains its uncommitted archives and game claim until it decides to commit.
 absl::StatusOr<StreamingProgramResult> RunStreamingProgram(const StreamingProgramRequest& request);
 } // namespace hm::program

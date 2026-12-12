@@ -1,5 +1,9 @@
+// These two come before Xlib.h, which defines Status, Bool, None and Success
+// as macros. Keep the blank line: .clang-format ranks <*.h> first, so without
+// a block break a whole-file format hoists Xlib above them, past the #undef.
 #include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/scoreboard/CameraClock.h"
+
 #include <X11/Xlib.h>
 #undef Status
 #include <fcntl.h>
@@ -610,11 +614,50 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       // The final timer poll can precede a durable Stop or force release. Fence
       // standalone output links too, before the managed completion check below.
       auto authority = Take(hm::game_operation::Completion(launch.game));
+      // Give every archive its commit before failing the run. One output's
+      // failure says nothing about the others, and they are complete and
+      // still at their hidden names: dropping out of the loop would run
+      // their destructors and discard finished recordings over an unrelated
+      // archive's error. RegisterOutput throws too, over a shared manifest
+      // that has nothing to do with the outputs still waiting, so it is
+      // inside the same guard. Its failure is reported separately: that
+      // archive is published and durable and only the manifest is missing
+      // it, which is the opposite recovery from a commit that failed.
+      absl::Status failed;
       for (const auto& [name, file] : files) {
-        Status(file->Commit(AbortRequested, managed_work.empty() ? launch.game : std::filesystem::path{}));
         const auto& archive = archives.at(name);
-        hm::publication::RegisterOutput(archive.path, archive.kind, archive.hevc, file->fd());
+        const char* stage = "commit-failed";
+        const auto registered = [&]() -> absl::Status {
+          if (const auto published =
+                  file->Commit(AbortRequested, managed_work.empty() ? launch.game : std::filesystem::path{});
+              !published.ok())
+            return published;
+          // Published, but its hidden temporary or quarantine outlived the
+          // commit. The recording is complete; say what was left behind.
+          if (!file->uncleaned_temporary().empty())
+            g_printerr(
+                "HSTREAM_AMD_OUTPUT status=temporary-retained kind=%s message=%s\n",
+                archive.kind.c_str(),
+                file->uncleaned_temporary().c_str());
+          try {
+            hm::publication::RegisterOutput(archive.path, archive.kind, archive.hevc, file->fd());
+          } catch (const std::exception& error) {
+            stage = "register-failed";
+            return absl::UnavailableError(error.what());
+          }
+          return absl::OkStatus();
+        }();
+        if (!registered.ok()) {
+          if (failed.ok())
+            failed = registered;
+          g_printerr(
+              "HSTREAM_AMD_OUTPUT status=%s kind=%s message=%s\n",
+              stage,
+              archive.kind.c_str(),
+              std::string(registered.message()).c_str());
+        }
       }
+      Status(failed);
     }
     Require(!AbortRequested(), "Program cancelled before managed completion");
     hm::publication::CompletePipeline(true, start / GST_MSECOND);
@@ -836,7 +879,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (args.clip_end)
       g_print("HSTREAM_CLIP_RESULT reason=%s\n", clip_reason);
   });
-  // Each archive is read back from its anonymous descriptor once its output
+  // Each archive is read back from its pinned descriptor once its output
   // has ended: the frames the run completed, in the codec and at the size it
   // announced. The runner asks before it declares the run complete, so a
   // recording is not closed as complete over an archive that is not.
@@ -930,6 +973,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   // put at the recording's end completes with no pair, as the default runner's does.
   if (!completed.frames && std::string_view(completed.reason) == "interrupted")
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
+  // No ReleaseOutputDescriptor here: the bridges owning the sinks are locals
+  // of the streaming runner's own Render, so their duplicated descriptors are
+  // closed by the time it returns. Commit's NFS cleanup needs that. Hoisting
+  // a bridge out of Render would silently bring the silly-rename back.
   commit(completed.frames, completed.tracks);
   clip_reason = DrainRequested() ? "interrupted" : completed.reason;
 #else
@@ -1392,6 +1439,21 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     // PAUSED. Resume the clocks before waiting for the audio/video mux EOS.
     Status(output->SetPaused(false));
     Status(output->Finish());
+    // The mux and AAC editor are done. Close the sink's duplicate before the
+    // named output's NFS cleanup, while the original remains open for Commit.
+    // DataLoss means close() failed to write the archive back, so that one is
+    // fatal. A teardown failure is not: Commit publishes the same inode
+    // through its own descriptor, so say so and go on rather than discard a
+    // drained, complete archive. Going on leaves the dup open, so the NFS
+    // cleanup below silly-renames inside the quarantine instead of
+    // unlinking; the sinks are destroyed before the outputs, which retires
+    // the tombstone in time for the destructor's second rmdir.
+    if (const auto released = output->ReleaseOutputDescriptor(); !released.ok()) {
+      if (absl::IsDataLoss(released))
+        throw Failure(released);
+      g_printerr(
+          "HSTREAM_AMD_OUTPUT status=descriptor-retained message=%s\n", std::string(released.message()).c_str());
+    }
   }
   publish_preview_ready();
   commit(frames, tracks);

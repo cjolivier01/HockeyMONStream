@@ -373,8 +373,11 @@ static int Exercise() {
           sample += sample_count;
         }
       }
+      Check(!sink->ReleaseOutputDescriptor().ok(), "Descriptor release preceded EOS");
       Status(sink->Finish());
       Status(sink->Finish());
+      Status(sink->ReleaseOutputDescriptor());
+      Status(sink->ReleaseOutputDescriptor());
       sink.reset();
       const auto video = Take(hm::media::ReadMp4VideoTrack(path, 10 * GST_SECOND, {}));
       Check(

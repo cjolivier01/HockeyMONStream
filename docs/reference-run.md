@@ -131,9 +131,12 @@ scripts/reference_run.py measure --runs 3 --source-fps 59.94 MEMORY \
 - `SCRATCH` is a directory on a local disk that exists and is empty: a new one
   for each measurement, the first run below included. The script writes its
   logs there before it starts anything, and the AMD application refuses to
-  write over an archive that is already there. Its filesystem has to have
-  `O_TMPFILE`, as ext4 and XFS do: the AMD application writes its archive
-  through one and has no other way.
+  write over an archive that is already there. Use local ext4 or XFS: the
+  recorded results below were measured on one, and the 2% gate `compare`
+  applies has no headroom for a different filesystem's write path. A
+  filesystem without `O_TMPFILE` still works, through a hidden named
+  temporary with the same no-replace publication boundary, but its numbers
+  are not comparable with these.
 - `HSTREAM_UI_PARENT_PID` is what makes the NVIDIA application print progress
   records. It has to name the process that starts the application, which here
   is the measuring script.

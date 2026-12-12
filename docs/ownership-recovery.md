@@ -46,9 +46,16 @@ archive and telemetry finalizers follow the same rule. If authority was revoked
 or cancellation requested, they leave named working files in place.
 Ordinary completion still requires exact process-guard/kernel proof; recovery is
 a separate operator action. Recovery does not delete or publish existing logs,
-configuration or named working outputs. Active AMD encodes use unnamed temporary
-files: cancellation closes and discards those incomplete encodes; force release
-cannot retain them. Releasing does not automatically start Play.
+configuration or named working outputs. Active AMD encodes keep their final
+names unpublished, so a force release never publishes one. Ordinary
+cancellation closes and discards the incomplete encode. On a filesystem
+without `O_TMPFILE` the discard runs during unwinding, so a release that ends
+in a fatal signal instead leaves a readable partial encode under a hidden
+`.hstream-program-output-*` name, with its quarantine directory. That residue
+never takes the destination name, but it is a named working output:
+recovery does not remove it, and it needs manual cleanup. This weakens the
+earlier guarantee that force release could retain nothing. Releasing does not
+automatically start Play.
 
 New owner records use schema 2, adding `started_unix_ms` and
 `process_start_ticks`. Schema 1 remains readable, with unknown start identity.

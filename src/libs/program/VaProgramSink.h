@@ -60,6 +60,12 @@ class VaProgramSink {
   // Drain output through mux/sink EOS with a bounded, cancellable wait. File
   // publication is permitted only after this succeeds.
   absl::Status Finish();
+  // Close the encoded writer's duplicated output descriptor after Finish and
+  // before ProgramFileOutput::Commit. Other sink kinds have nothing to release.
+  // A DataLoss status reports that close() failed to write the file back and
+  // the output must not be published; any other failure is teardown only and
+  // costs the hidden temporary's cleanup, not the recording.
+  absl::Status ReleaseOutputDescriptor();
   absl::Status SetWindow(uintptr_t window);
   // Changes visibility at a complete frame boundary. Disabling fences earlier
   // GL draws; subsequent exposes draw black. Enabling starts a new readiness

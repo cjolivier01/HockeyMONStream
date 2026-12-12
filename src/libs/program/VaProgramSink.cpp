@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstring>
 #include <mutex>
 
 #include "hstream/src/libs/common/PacedPlayback.h"
@@ -521,6 +522,37 @@ absl::Status VaProgramSink::Finish() {
       return impl.Retire(absl::DeadlineExceededError("Program output did not finish EOS"));
     impl.PauseUntil(deadline);
   }
+}
+absl::Status VaProgramSink::ReleaseOutputDescriptor() {
+  auto& impl = *impl_;
+  if (!Encoded(impl.config.kind) || impl.fd < 0)
+    return absl::OkStatus();
+  if (!impl.finished)
+    return absl::FailedPreconditionError("Program output must finish EOS before releasing its descriptor");
+  // Finish() marks finished before the AAC edit runs, and a failed edit retires
+  // the sink without clearing it. Releasing then would close the descriptor
+  // under a half-applied edit, so check what every other mutator checks.
+  if (impl.retired)
+    return absl::FailedPreconditionError("Program output retired after failure");
+  // The descriptor is shared with ProgramFileOutput, and its number is reused
+  // by the next open. Require a settled NULL before closing so no sink thread
+  // can still write, as the streaming runner's teardown does.
+  GstState state = GST_STATE_VOID_PENDING, pending = GST_STATE_VOID_PENDING;
+  if (gst_element_set_state(impl.pipeline, GST_STATE_NULL) == GST_STATE_CHANGE_FAILURE ||
+      gst_element_get_state(impl.pipeline, &state, &pending, 0) != GST_STATE_CHANGE_SUCCESS ||
+      state != GST_STATE_NULL || pending != GST_STATE_VOID_PENDING)
+    return absl::UnavailableError("Program output did not stop before descriptor release");
+  const int fd = impl.fd;
+  impl.fd = -1;
+  // DataLoss, distinct from the teardown failures above, because this one does
+  // speak for the bytes: on NFS close() runs the writeback, so EIO or ENOSPC
+  // here means the archive was not written. The descriptor is a F_DUPFD of
+  // ProgramFileOutput's, one open file description and so one writeback-error
+  // cursor, and whether Commit's fsync re-reports what close() already
+  // returned is kernel-dependent. The caller must not publish over this.
+  if (close(fd))
+    return absl::DataLossError(std::string("Cannot close Program output descriptor: ") + std::strerror(errno));
+  return absl::OkStatus();
 }
 absl::Status VaProgramSink::PushAudio(const media::AudioFrame& frame) {
   auto& impl = *impl_;
