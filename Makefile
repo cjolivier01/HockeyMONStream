@@ -167,6 +167,16 @@ qualify-native-onnx:
 hstream-cli:
 	$(BAZEL) build --config=$(BUILD_CONFIG) $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/apps/hstream-cli:hstream-cli
 
+# Build the native CLI, then benchmark its six seam/minimize combinations on a
+# private copy of a calibrated game. Export the game ID instead of embedding it
+# in shell syntax. BENCHMARK_ARGS carries additional explicitly supplied flags.
+export GAME_ID BAZEL BAZEL_JOBS
+BENCHMARK_ARGS ?=
+.PHONY: benchmark-stitching
+benchmark-stitching:
+	@test -n "$$GAME_ID" || { echo 'Usage: make benchmark-stitching GAME_ID=<game>' >&2; exit 2; }
+	python3 scripts/benchmark_stitching.py --build --game-id "$$GAME_ID" $(BENCHMARK_ARGS)
+
 hstream-finalize:
 	$(BAZEL) build --config=$(BUILD_CONFIG) $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/apps/hstream-finalize:hstream-finalize
 
@@ -351,6 +361,7 @@ print_targets:
 		'hstream-model-prepare Prepare exact native analytics/ReID model bundles.' \
 		'hstream-model-infer Run exact prepared appearance models with native TensorRT.' \
 		'hstream-cli   Build //src/apps/hstream-cli:hstream-cli.' \
+		'benchmark-stitching  Build and benchmark six seam/minimize cases plus decode: GAME_ID=<game>.' \
 		'run-hstream-cli  Run hstream-cli with the canonical hockey config (RENDER sink).' \
 		'hstream-ui    Build //src/apps/hstream-ui:hstream-ui.' \
 		'hstream-web-job Build the headless native web workflow adapter.' \
