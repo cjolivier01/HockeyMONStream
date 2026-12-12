@@ -1644,16 +1644,23 @@ required; `O_TMPFILE` creates with `openat(dir, ".", ...)`. Only after every
 sink reports EOS does it flush the file and create the final name without
 replacement. Encoded sinks release their duplicated descriptor after EOS and
 AAC editing, once the sink's graph has settled in `NULL`; a sink retired by a
-failed AAC edit keeps its descriptor. That release is best effort. Failing it
-costs the hidden temporary's removal, not the recording, because Commit
-flushes and publishes the same inode through its own descriptor, so the runner
-reports `HSTREAM_AMD_OUTPUT status=descriptor-retained` and goes on rather
-than discard a drained archive. The named commit closes the writer before
+failed AAC edit keeps its descriptor. Failing to settle costs the hidden
+temporary's removal, not the recording, because Commit flushes and publishes
+the same inode through its own descriptor, so the runner reports
+`HSTREAM_AMD_OUTPUT status=descriptor-retained` and goes on rather than
+discard a drained archive. A failing `close()` is the exception and ends the
+run: it is the duplicate of Commit's own descriptor, one open file
+description and so one writeback-error cursor, and on NFS `close()` runs the
+writeback, so `EIO` or `ENOSPC` there means the archive was never written.
+That one returns `DataLoss` and nothing is published. The named commit closes the writer before
 removing the matching temporary inode through a private quarantine, then
 reopens the published file for its supervisor, keeping NFS tombstones out of
 game inventory. Cleanup never removes a replaced temporary pathname, and it
-renames into the quarantine's own descriptor so that a quarantine removed
-before the rename cannot be read as a temporary that was already gone. Errors
+renames into the quarantine's own descriptor, so a quarantine missing when
+cleanup starts fails at the `openat` instead of being read as a temporary
+that was already gone. One removed in the window between that `openat` and
+the rename still reads as gone, and leaves the temporary behind; only
+something with write access to the output directory can do that. Errors
 and ordinary cancellation remove the temporary;
 process death never exposes a partial MP4 at the final name. A fatal exit on the named
 fallback can leave a hidden `.hstream-program-output-*` temporary and its

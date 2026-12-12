@@ -614,8 +614,23 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       // The final timer poll can precede a durable Stop or force release. Fence
       // standalone output links too, before the managed completion check below.
       auto authority = Take(hm::game_operation::Completion(launch.game));
+      // Give every archive its commit before failing the run. One output's
+      // failure says nothing about the others, and they are complete and
+      // still unnamed: dropping out of the loop would run their destructors
+      // and discard finished recordings over an unrelated archive's error.
+      absl::Status failed;
       for (const auto& [name, file] : files) {
-        Status(file->Commit(AbortRequested, managed_work.empty() ? launch.game : std::filesystem::path{}));
+        if (const auto published =
+                file->Commit(AbortRequested, managed_work.empty() ? launch.game : std::filesystem::path{});
+            !published.ok()) {
+          if (failed.ok())
+            failed = published;
+          g_printerr(
+              "HSTREAM_AMD_OUTPUT status=commit-failed kind=%s message=%s\n",
+              archives.at(name).kind.c_str(),
+              std::string(published.message()).c_str());
+          continue;
+        }
         // Published, but its hidden temporary or quarantine outlived the
         // commit. The recording is complete; say what was left behind.
         if (!file->uncleaned_temporary().empty())
@@ -624,6 +639,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         const auto& archive = archives.at(name);
         hm::publication::RegisterOutput(archive.path, archive.kind, archive.hevc, file->fd());
       }
+      Status(failed);
     }
     Require(!AbortRequested(), "Program cancelled before managed completion");
     hm::publication::CompletePipeline(true, start / GST_MSECOND);
@@ -1410,9 +1426,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     // DataLoss means close() failed to write the archive back, so that one is
     // fatal. A teardown failure is not: Commit publishes the same inode
     // through its own descriptor, so say so and go on rather than discard a
-    // drained, complete archive. Going on leaves the dup open, and the NFS
-    // cleanup below then silly-renames inside the quarantine instead of
-    // unlinking, leaving an empty quarantine directory beside the archive.
+    // drained, complete archive. Going on leaves the dup open, so the NFS
+    // cleanup below silly-renames inside the quarantine instead of
+    // unlinking; the sinks are destroyed before the outputs, which retires
+    // the tombstone in time for the destructor's second rmdir.
     if (const auto released = output->ReleaseOutputDescriptor(); !released.ok()) {
       if (absl::IsDataLoss(released))
         throw Failure(released);
