@@ -52,7 +52,8 @@ Three whole pipelines are built in one process: alignment, the mask pass at
 `-00:00:01`, and playback.
 
 The capture and mask rows are from before the changes described under
-[The mask pass](#the-mask-pass).
+[The mask pass](#the-mask-pass), and each teardown in these timelines still
+waited out its fixed second.
 
 ### 2. Clean, then Play, in Stitching Calibration mode on caha-golden-bears
 
@@ -139,7 +140,8 @@ within a few seconds of the NFS figures.
   and 16 s on a 16673x5418 canvas, where they take 6.5 to 7 s now
   ([The mask pass](#the-mask-pass)). The 281 MB rink model is loaded again.
 - **Graph and configuration passes.** Each pass configures again (2 to 17 s
-  in the logs) and waits out a fixed second at teardown.
+  in the logs). Every teardown also waited out a fixed second, which is gone
+  ([Teardown](#teardown)).
 - **Dialogs, 22 s.** Each one hashes, copies and decodes both 16-bit stills
   on the UI thread, then runs `nona` on the full-size stills for a 1600 pixel
   preview. The crop dialog also keeps Accept disabled until a CPU run of two
@@ -235,6 +237,27 @@ conversion 0.2 s; the model's session 1.0 to 1.2 s; inference 0.5 to 0.6 s;
 encoding and writing `s.png`, 75 MB, 1.5 s, and the mask 0.1 s; and the check
 that binds the retained input to the mask, which hashes the input and the
 generation again, 0.9 s.
+
+### Teardown
+
+| | At `5349c064e` | Now |
+| --- | ---: | ---: |
+| `App run successful` of one pass to the run's next record | 1.02 s | 0.02 to 0.03 s |
+| Last record of a run to the exit of the process | 1.3 s | 0.25 to 0.3 s |
+
+`destroy_pipeline` waited on a condition until one second after it had been
+entered. The wait came with NVIDIA's sample application, where a one-second
+sleep for EOS stood in front of it and used up the deadline. When the sleep
+became a wait for the EOS message itself, the condition began to run out what
+was left of the second in every teardown: twice in a Program run that
+prepares a mask, three times when it calibrates first. Nothing could end it
+early. Only the bus callback signals that condition, on the pipeline's change
+to NULL, and a pipeline flushes its bus on the way to NULL, so the message is
+never delivered. The change to NULL is synchronous, which is the ordering the
+rest of the teardown needs, and the wait is deleted. Five Program runs with
+an encoder in the playback graph and five calibration runs with a mask pass,
+two pipelines each, ended with status 0 and opened their decoders and encoder
+in the second graph.
 
 ## Timing records
 
