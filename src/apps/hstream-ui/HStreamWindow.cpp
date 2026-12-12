@@ -784,8 +784,11 @@ class LetterboxRenderHost : public QWidget {
       // The video-overlay sink owns a native child window. Make the control a
       // native sibling too so the window system can stack it visibly above
       // the sink instead of hiding Qt backing-store pixels behind the video.
+      // Do not force winId() here: this host's tab hierarchy is still being
+      // assembled, and doing so can briefly map an unparented ancestor as a
+      // top-level X11 window. Qt creates the handle when the control is shown
+      // after the hierarchy is attached to HStreamWindow.
       focus_button_->setAttribute(Qt::WA_NativeWindow);
-      focus_button_->winId();
     }
     render_target_->setFocusButton(focus_button_);
     setFocusAvailable(false);
@@ -825,6 +828,11 @@ class LetterboxRenderHost : public QWidget {
     focus_available_ = available;
     render_target_->setFocusAvailable(available);
     focus_button_->setEnabled(available);
+    // The host is attached to HStreamWindow by the time preview rendering can
+    // enable focus. Realize the native sibling immediately before its first
+    // mapping, not while the startup tab hierarchy is still unparented.
+    if (available && QGuiApplication::platformName().compare("xcb", Qt::CaseInsensitive) == 0)
+      focus_button_->winId();
     focus_button_->setVisible(available);
     if (available)
       focus_button_->raise();
@@ -7231,7 +7239,10 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   auto* program_preview = new QWidget(program_splitter);
   auto* program_preview_layout = new QVBoxLayout(program_preview);
   program_preview_layout->setContentsMargins(0, 0, 0, 0);
-  auto* preview_host = new LetterboxRenderHost(16.0 / 9.0);
+  // Native X11 preview children are created by the host constructor. Parent
+  // the host first, so that creating those handles never briefly creates an
+  // independent top-level window during application startup.
+  auto* preview_host = new LetterboxRenderHost(16.0 / 9.0, program_preview);
   preview_host->setObjectName("programLetterboxHost");
   configure_host(preview_host, 0, "programFocusButton");
   preview_surface_ = preview_host->renderSurface();
@@ -7341,7 +7352,7 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   auto* stitched_preview = new QWidget(stitched_splitter);
   auto* stitched_preview_layout = new QVBoxLayout(stitched_preview);
   stitched_preview_layout->setContentsMargins(0, 0, 0, 0);
-  auto* stitched_host = new LetterboxRenderHost(16.0 / 9.0);
+  auto* stitched_host = new LetterboxRenderHost(16.0 / 9.0, stitched_preview);
   stitched_host->setObjectName("stitchedLetterboxHost");
   configure_host(stitched_host, 1, "stitchedFocusButton");
   stitched_surface_ = stitched_host->renderSurface();
@@ -7394,7 +7405,7 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
     auto* camera_preview = new QWidget(camera_splitter);
     camera_preview->setFocusPolicy(Qt::StrongFocus);
     auto* camera_preview_layout = new QVBoxLayout(camera_preview);
-    auto* camera_host = new LetterboxRenderHost(16.0 / 9.0);
+    auto* camera_host = new LetterboxRenderHost(16.0 / 9.0, camera_preview);
     camera_host->setObjectName(QString("camera%1LetterboxHost").arg(camera_index + 1));
     configure_host(camera_host, camera_index + 2, QString("camera%1FocusButton").arg(camera_index + 1));
     QWidget* camera_surface = camera_host->renderSurface();
