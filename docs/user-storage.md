@@ -15,6 +15,7 @@ separate local mount. `XDG_CACHE_HOME` does not redirect these HStream defaults.
 | `gstva-*`, `migraphx-core-*` | Private AMD runtimes, selected against the installed SDK |
 | `gstreamer-1.0` | Host-specific plugin registries |
 | `gst-plugin-path`, `runtime-lib-path` | Per-launch native library staging |
+| `jetson-release-build` | Shared repository downloads and per-builder Bazel state for Jetson packages |
 
 Native library staging includes the host identity and process ID so simultaneous
 launches on different hosts cannot replace one another's files. Managed jobs keep
@@ -45,6 +46,11 @@ Stop preparations and playback before moving their cache. Copy the complete old
 verify file contents before removing the old copies. Preserve `hstream.yaml`
 and any existing destination files. When combining host-local caches, retain
 different files with the same name separately instead of overwriting them.
+
+For `jetson-release-build`, only `repository/` needs copying. Bazel output
+trees contain absolute links. The Jetson packager starts a fresh build tree
+when the build host or the physical cache path changes, then reuses it for
+subsequent releases.
 
 An old `~/.cache/hstream` symlink to `~/.hstream`, or to that host's complete
 import under `~/.hstream/cache-imports/<host>`, keeps existing saved absolute

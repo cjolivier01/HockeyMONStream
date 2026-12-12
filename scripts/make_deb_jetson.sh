@@ -153,7 +153,14 @@ jetson_qt="$3"
 deploy_deepstream="$4"
 source_dir="${remote_root}/source"
 package_home="${remote_root}/home"
-persistent_cache_root="${HOME}/.hstream/jetson-release-build"
+cache_root="$(realpath -m "${HOME}/.hstream/jetson-release-build")"
+# Bazel keeps absolute symlinks in its output tree. After a cache is copied,
+# a virtual include can still read a header from the tree it was copied from.
+# Reuse build state only on the same host at the same physical path.
+build_host="$(hostname)"
+build_key="$(printf '%s\0' "${build_host}" "${cache_root}" | sha256sum)"
+persistent_cache_root="${cache_root}/builds/${build_key%% *}"
+repository_cache="${cache_root}/repository"
 output_base="${persistent_cache_root}/output"
 sandbox_base="${persistent_cache_root}/sandboxes"
 
@@ -169,7 +176,7 @@ export HOME="${package_home}"
 export BAZELISK_HOME="${persistent_cache_root}/bazelisk"
 export BAZELISK_HOME_LINUX="${BAZELISK_HOME}"
 bazel_user_root="${persistent_cache_root}/bazel"
-mkdir -p "${persistent_cache_root}/repository" "${sandbox_base}"
+mkdir -p "${repository_cache}" "${sandbox_base}"
 git config --global url.https://github.com/.insteadOf ssh://git@github.com/
 cd "${source_dir}"
 
@@ -283,7 +290,7 @@ python3 scripts/sync_stream_contract.py --hstream-root . \
   --config-checksums dist/web-contract/configs.sha256
 
 bazelisk --batch --output_user_root="${bazel_user_root}" --output_base="${output_base}" build \
-  --repository_cache="${persistent_cache_root}/repository" \
+  --repository_cache="${repository_cache}" \
   --sandbox_base="${sandbox_base}" \
   --action_env=TMPDIR=/var/tmp \
   --sandbox_tmpfs_path=/var/tmp \

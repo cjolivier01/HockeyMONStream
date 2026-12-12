@@ -775,6 +775,9 @@ jetson_tool mkdir 'exit 0'
 jetson_tool git 'exit 0'
 jetson_tool python3 'exit 0'
 jetson_tool sudo 'exit 0'
+jetson_tool hostname 'printf "%s\n" "${JETSON_TEST_HOST}"'
+ln -s "$(command -v realpath)" "${jetson_tools}/realpath"
+ln -s "$(command -v sha256sum)" "${jetson_tools}/sha256sum"
 # Every build package reads as installed, so the script asks nothing of APT.
 jetson_tool dpkg-query "printf 'install ok installed'"
 # The two roots as bazelisk 1.27 and Bazel 6.5 choose them.  bazelisk takes the
@@ -784,22 +787,25 @@ jetson_tool dpkg-query "printf 'install ok installed'"
 jetson_tool bazelisk '
 bazelisk_root="${BAZELISK_HOME_LINUX:-${BAZELISK_HOME:-${XDG_CACHE_HOME:-${HOME}/.cache}/bazelisk}}"
 bazel_root="${HOME}/.cache/bazel/_bazel_user"
+output_base=""
 for argument in "$@"; do
   case "${argument}" in
     --output_user_root=*) bazel_root="${argument#*=}" ;;
+    --output_base=*) output_base="${argument#*=}" ;;
     build) break ;;
   esac
 done
-printf "%s\n%s\n" "${bazelisk_root}" "${bazel_root}" > "${JETSON_TEST_STARTED_FROM}"
+printf "%s\n" "${bazelisk_root}" "${bazel_root}" "${output_base}" > "${JETSON_TEST_STARTED_FROM}"
 exit 77'
 jetson_started_from() {
   local root="${fixture_root}/$1"
+  local login_home="${2:-${fixture_root}/login-home}"
   local status=0
   mkdir -p "${root}/source"
   printf 'test-revision 0\n' > "${root}/source/.hstream-package-source"
   # A build host can set either variable itself.  bazelisk expands $HOME in
   # them when it starts, and by then that is the build's HOME.
-  env -i HOME="${fixture_root}/login-home" PATH="${jetson_tools}" \
+  env -i HOME="${login_home}" PATH="${jetson_tools}" JETSON_TEST_HOST="${3:-stubby}" \
     'BAZELISK_HOME=$HOME/.cache/bazelisk' 'BAZELISK_HOME_LINUX=$HOME/.cache/bazelisk' \
     JETSON_TEST_STARTED_FROM="${root}/started-from" \
     "${BASH}" -s -- "${root}" 1.2.3 1 1 < "${jetson_script}" > "${root}/output" 2>&1 || status=$?
@@ -823,6 +829,24 @@ jetson_root_is_kept() {
 }
 jetson_root_is_kept 1 "bazelisk's cache root"
 jetson_root_is_kept 2 "the root Bazel unpacks its install base under"
+jetson_root_is_kept 3 "the output base used for incremental Jetson builds"
+
+# A copied output base carries virtual includes that still resolve in the old
+# tree. Model both the legacy layout and a subsequent move of a warm cache.
+login_home="${fixture_root}/login-home"
+legacy_output="${login_home}/.hstream/jetson-release-build/output"
+selected_output="$(sed -n '3p' <<< "${first_jetson_build}")"
+[[ "${selected_output}" != "${legacy_output}" ]] || fail "selected the imported legacy Bazel output"
+mkdir -p "${selected_output}"
+touch "${selected_output}/header.h"
+ln -s "${selected_output}/header.h" "${selected_output}/virtual-header.h"
+cp -a "${login_home}" "${fixture_root}/moved-home"
+moved_build="$(jetson_started_from tmp-build-moved "${fixture_root}/moved-home")"
+peer_build="$(jetson_started_from tmp-build-peer "${login_home}" other-jetson)"
+for build in "${moved_build}" "${peer_build}"; do
+  selected_output="$(sed -n '3p' <<< "${build}")"
+  [[ ! -L "${selected_output}/virtual-header.h" ]] || fail "reused a Jetson output tree from another host or path"
+done
 rm -rf "${fixture_root}"
 
 # The installer is copied to each node on its own and carries no copy of this
