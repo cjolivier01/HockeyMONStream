@@ -177,7 +177,9 @@ absl::Status ValidateAmdProgramAdmission(
               path);
       }
     }
-    if (const auto interval = get_node(config.values, "pipeline.primary-gie.interval")) {
+    const auto reuse = get_node(config.values, "telemetry.reuse.mode");
+    if (const auto interval = get_node(config.values, "pipeline.primary-gie.interval");
+        interval && (!reuse || reuse->as<std::string>() == "off")) {
       const int skipped = interval->as<int>();
       if (skipped < 0)
         return absl::InvalidArgumentError("pipeline.primary-gie.interval must not be negative");

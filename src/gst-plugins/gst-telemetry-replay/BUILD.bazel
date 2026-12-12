@@ -1,0 +1,24 @@
+cc_library(
+    name = "telemetry_replay",
+    srcs = ["TelemetryReplayElement.cpp"],
+    hdrs = ["TelemetryReplayElement.h"],
+    include_prefix = "hstream/src/gst-plugins/gst-telemetry-replay",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/recording:telemetry_replay",
+        "//src/libs/stitching:stitched_output_generation_meta",
+        "//src/libs/common:detection_snapshot_meta",
+        "//src/libs/common:application_payload",
+        "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
+        "//src/libs/dsbase:deepstream",
+        "@com_google_absl//absl/cleanup",
+        "@gstreamer",
+        "@opencv_linux//:opencv",
+    ],
+)
+
+cc_test(
+    name = "telemetry_replay_element_test",
+    srcs = ["TelemetryReplayElementTest.cpp"],
+    deps = [":telemetry_replay", "//src/libs/recording:telemetry_replay_fixture"],
+)

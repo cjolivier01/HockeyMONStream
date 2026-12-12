@@ -5,6 +5,7 @@
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/video/video-info-dma.h>
+#include <opencv2/imgcodecs.hpp>
 #include <chrono>
 #include <stdexcept>
 #include <utility>
@@ -50,6 +51,7 @@ struct Frame {
   std::array<media::DisplayTransform, 2> display{};
   std::shared_ptr<const AmdPanoramaFrame> panorama;
   size_t detection_count{};
+  std::optional<recording::ReplaySample> historical;
   tracking::ProgramObservation observation;
   hm::BBox crop;
   std::shared_ptr<RenderTask> render;
@@ -188,6 +190,75 @@ class Track final : public gst::Component {
  private:
   std::unique_ptr<tracking::NativeTracker> stage_;
 };
+class ReplayDetection final : public gst::Component {
+ public:
+  explicit ReplayDetection(std::shared_ptr<recording::TelemetryReplay> recording) : recording_(std::move(recording)) {}
+  absl::StatusOr<GstBuffer*> Process(GstBuffer* input) override {
+    auto& frame = Get(input, Phase::kPanorama);
+    const auto& info = frame.panorama->source_info();
+    const auto image = frame.panorama->image();
+    if (!ready_) {
+      Ok(recording_->ConfigureClock(info.fps_n, info.fps_d, image.width, image.height));
+      first_pts_ = GST_BUFFER_PTS(input);
+      ready_ = true;
+    }
+    Require(
+        GST_CLOCK_TIME_IS_VALID(GST_BUFFER_PTS(input)) && GST_BUFFER_PTS(input) >= first_pts_,
+        "Historical observations require an increasing source clock");
+    frame.historical = Take(recording_->Read(GST_BUFFER_PTS(input) - first_pts_));
+    uint32_t ordinal = 0;
+    for (const auto& box : frame.historical->detections)
+      frame.observation.detections.push_back(
+          {box.left, box.top, box.left + box.width, box.top + box.height, box.score, box.class_id, ordinal++});
+    frame.detection_count = frame.observation.detections.size();
+    frame.phase = Phase::kDetected;
+    return input;
+  }
+  absl::Status Reset() override {
+    ready_ = false;
+    return absl::OkStatus();
+  }
+
+ private:
+  std::shared_ptr<recording::TelemetryReplay> recording_;
+  bool ready_ = false;
+  GstClockTime first_pts_ = GST_CLOCK_TIME_NONE;
+};
+
+class ReplayTracking final : public gst::Component {
+ public:
+  ReplayTracking(
+      std::shared_ptr<recording::TelemetryReplay> recording,
+      std::unique_ptr<tracking::NativeTracker> tracker)
+      : recording_(std::move(recording)), tracker_(std::move(tracker)) {}
+  absl::StatusOr<GstBuffer*> Process(GstBuffer* input) override {
+    auto& frame = Get(input, Phase::kFiltered);
+    Require(frame.historical.has_value(), "Replay tracking requires its historical detector");
+    if (tracker_) {
+      frame.observation.tracks = Take(
+          frame.historical->inferred ? tracker_->Update(frame.sequence, frame.observation.detections)
+                                     : tracker_->PredictSkipped(frame.sequence));
+    } else {
+      uint32_t ordinal = 0;
+      for (const auto& box : frame.historical->tracks)
+        frame.observation.tracks.push_back(
+            {box.id,
+             {box.left, box.top, box.left + box.width, box.top + box.height, box.score, box.class_id, ordinal++}});
+    }
+    frame.phase = Phase::kTracked;
+    return input;
+  }
+  absl::Status Reset() override {
+    if (tracker_)
+      tracker_->Reset();
+    return absl::OkStatus();
+  }
+
+ private:
+  std::shared_ptr<recording::TelemetryReplay> recording_;
+  std::unique_ptr<tracking::NativeTracker> tracker_;
+};
+
 class Camera final : public gst::Component {
  public:
   explicit Camera(std::unique_ptr<tracking::ProgramCamera> stage) : stage_(std::move(stage)) {}
@@ -371,11 +442,25 @@ absl::StatusOr<std::unique_ptr<AmdProgramGraph>> AmdProgramGraph::Create(
     return absl::InvalidArgumentError("Program graph requires explicit finite timing and cancellation");
   try {
     auto stitcher = Take(AmdStitcher::Create(config, maximum_frames));
+    if (config.telemetry_replay)
+      Require(
+          config.telemetry_replay->output_generation() == stitcher->generation(),
+          "Historical observations do not match the loaded stitching calibration");
     auto mask = Take(tracking::ProgramRinkFilter::Create(
         stitcher->rink_mask(), config.tracker.maximum_tracks, config.raise_center_ratio, config.lower_bottom_ratio));
     auto camera = Take(tracking::ProgramCamera::Create(mask->arena(), config.camera, mask->rink()));
-    auto tracker = Take(tracking::NativeTracker::Create(config.tracker));
-    auto detector = Take(AmdDetector::Create(config.detector));
+    const bool historical_tracks =
+        config.telemetry_replay && config.telemetry_replay->mode() == recording::ReplayMode::kTracks;
+    auto tracker = historical_tracks ? nullptr : Take(tracking::NativeTracker::Create(config.tracker));
+    auto detector = config.telemetry_replay ? nullptr : Take(AmdDetector::Create(config.detector));
+    if (historical_tracks) {
+      std::vector<unsigned char> png;
+      Require(cv::imencode(".png", stitcher->rink_mask(), png), "Cannot verify current rink mask");
+      gchar* digest = g_compute_checksum_for_data(G_CHECKSUM_SHA256, png.data(), png.size());
+      const bool same = digest && config.telemetry_replay->mask_sha256() == digest;
+      g_free(digest);
+      Require(same, "Historical tracks were filtered with another rink mask; reuse detections instead");
+    }
     auto renderer = Take(AmdProgramRenderer::Create(config.detector.device));
     auto impl = std::make_unique<Impl>();
     impl->width = stitcher->width();
@@ -389,9 +474,17 @@ absl::StatusOr<std::unique_ptr<AmdProgramGraph>> AmdProgramGraph::Create(
       stages.emplace_back(Take(gst::CreateElement(factory, name, std::move(component))), gst_object_unref);
     };
     add("hmamdstitch", "stitcher", std::make_unique<Stitch>(std::move(stitcher)));
-    add("hmamdinfer", "primary-inference", std::make_unique<Infer>(std::move(detector)));
+    if (config.telemetry_replay)
+      add("hmreplaydetect", "historical-detections", std::make_unique<ReplayDetection>(config.telemetry_replay));
+    else
+      add("hmamdinfer", "primary-inference", std::make_unique<Infer>(std::move(detector)));
     add("hmrinkfilter", "field-mask", std::make_unique<Rink>(std::move(mask)));
-    add("hmobjecttrack", "object-tracker", std::make_unique<Track>(std::move(tracker)));
+    if (config.telemetry_replay)
+      add("hmreplaytrack",
+          historical_tracks ? "historical-tracks" : "object-tracker",
+          std::make_unique<ReplayTracking>(config.telemetry_replay, std::move(tracker)));
+    else
+      add("hmobjecttrack", "object-tracker", std::make_unique<Track>(std::move(tracker)));
     add("hmcameratrack", "camera-policy", std::make_unique<Camera>(std::move(camera)));
     std::vector<GstElement*> raw;
     for (auto& stage : stages)

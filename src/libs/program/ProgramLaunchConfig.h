@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <vector>
 #include "hstream/src/libs/media/FrameFlip.h"
+#include "hstream/src/libs/recording/TelemetryReplay.h"
 
 #include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/detection/TileInferenceConfig.h"
@@ -27,6 +28,7 @@ struct ProgramLaunchConfig {
   std::array<double, 2> frame_offsets;
   std::pair<float, float> tracker_edge_angles;
   std::array<media::FrameFlip, 2> flips{};
+  std::shared_ptr<recording::TelemetryReplay> telemetry_replay;
 };
 
 // Resolve saved Program playback configuration before GPU/model preparation.

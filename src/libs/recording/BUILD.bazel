@@ -12,3 +12,27 @@ cc_library(
     linkopts = ["-lsqlite3"],
     visibility = ["//visibility:public"],
 )
+
+cc_library(
+    name = "telemetry_replay",
+    srcs = ["TelemetryReplay.cpp"],
+    hdrs = ["TelemetryReplay.h"],
+    include_prefix = "hstream/src/libs/recording",
+    visibility = ["//visibility:public"],
+    deps = [":recording", "@yaml-cpp", "@com_google_absl//absl/status:statusor"],
+)
+
+cc_test(
+    name = "telemetry_replay_test",
+    srcs = ["TelemetryReplayTest.cpp"],
+    deps = [":telemetry_replay_fixture"],
+)
+
+cc_library(
+    name = "telemetry_replay_fixture",
+    testonly = True,
+    hdrs = ["TelemetryReplayFixture.h"],
+    include_prefix = "hstream/src/libs/recording",
+    visibility = ["//visibility:public"],
+    deps = [":telemetry_replay", ":recording"],
+)

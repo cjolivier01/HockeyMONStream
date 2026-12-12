@@ -15,6 +15,7 @@
 #include "hstream/src/libs/program/ProgramCalibration.h"
 #include "hstream/src/libs/program/ProgramPreviewBoxes.h"
 #include "hstream/src/libs/program/ProgramRenderSettings.h"
+#include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/tracking/ProgramTracking.h"
 
 namespace hm::program {
@@ -31,6 +32,7 @@ struct AmdProgramProcessorConfig {
   ProgramCalibrationRequest calibration;
   std::optional<rink_map::Configuration> rink_map;
   std::array<media::FrameFlip, 2> flips{};
+  std::shared_ptr<recording::TelemetryReplay> telemetry_replay;
 };
 
 struct AmdProgramFrame {

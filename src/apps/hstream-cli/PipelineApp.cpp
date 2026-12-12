@@ -1741,6 +1741,36 @@ absl::Status PipelineApplication::configureInstances(
         app_ctx->return_value = -1;
         return absl::InternalError("Failed to parse config file");
       }
+      hm::recording::ReplaySelection replay_selection;
+      HM_ASSIGN_OR_RETURN(replay_selection, hm::recording::ReadReplaySelection(config));
+      if (require_telemetry_replay_ && replay_selection.mode == hm::recording::ReplayMode::kOff)
+        return absl::InvalidArgumentError("Historical telemetry was required but no reuse mode was selected");
+      if (replay_selection.mode != hm::recording::ReplayMode::kOff && !stitching_calibration_only_ &&
+          !stitching_player_scan_output_ && !stitching_materialize_selected_frames_ && !int8_sample_output_) {
+        if (app_ctx->configurator().stitching_calibration_required() || app_ctx->configurator().rink_mask_required())
+          return absl::FailedPreconditionError(
+              "Historical telemetry requires completed, unchanged stitching calibration");
+        std::optional<uint64_t> end;
+        if (time_limit_seconds_ > 0)
+          end = start_time_ns_ + uint64_t(time_limit_seconds_) * GST_SECOND;
+        if (clip_end_time_ns_ && (!end || clip_end_time_ns_ < *end))
+          end = clip_end_time_ns_;
+        if (app_contexts.size() != 1 || !game_id_ || !*game_id_)
+          return absl::InvalidArgumentError("Historical telemetry requires one game pipeline");
+        const std::string game = *game_id_;
+        HM_ASSIGN_OR_RETURN(
+            app_ctx->telemetry_replay,
+            hm::recording::TelemetryReplay::Open(
+                {replay_selection, hm::Configurator::get_game_dir(game), game, config, start_time_ns_, end}));
+        config["pipeline"]["primary-gie"]["enable"] = 0;
+        config["pipeline"]["primary-gie"]["interval"] = app_ctx->telemetry_replay->detector_interval();
+        if (replay_selection.mode == hm::recording::ReplayMode::kTracks)
+          config["pipeline"]["tracker"]["enable"] = 0;
+        g_print(
+            "HSTREAM_TELEMETRY_REPLAY mode=%s run=%s\n",
+            replay_selection.mode == hm::recording::ReplayMode::kTracks ? "tracks" : "detections",
+            app_ctx->telemetry_replay->run_id().c_str());
+      }
       HM_RETURN_IF_ERROR(
           ensure_effective_inference_assets(config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path()));
       {
@@ -1753,6 +1783,8 @@ absl::Status PipelineApplication::configureInstances(
             config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(),
             hm::inference::TensorRtGpuName, detector_options));
         hm::pipeline::PlayerModelCacheOptions options;
+        options.recorded_tracks =
+            app_ctx->telemetry_replay && app_ctx->telemetry_replay->mode() == hm::recording::ReplayMode::kTracks;
         options.cancelled = [this] { return cintr_ || player_model_preparation_interrupted; };
         options.progress = [](const std::string& message) {
           if (g_getenv("HSTREAM_UI_PARENT_PID"))
@@ -1841,6 +1873,17 @@ absl::Status PipelineApplication::configureInstances(
       archive["launch"]["gpu-override"] = override_gpu_id_;
       archive["launch"]["ui-preview"] = app_ctx->config.hmsticher_config.ui_preview != 0;
       archive["launch"]["start-time-ns"] = start_time_ns_;
+      if (game_id_ && *game_id_) {
+        const auto source_files =
+            hm::recording::SnapshotReplaySources(archive["resolved"], hm::Configurator::get_game_dir(*game_id_));
+        if (source_files.ok())
+          archive["source-files"] = *source_files;
+      }
+      if (app_ctx->telemetry_replay) {
+        archive["launch"]["detector-origin-time-ns"] = app_ctx->telemetry_replay->detector_origin_ns();
+        archive["observation-detector"] = app_ctx->telemetry_replay->detector_configuration();
+        archive["observation-labels"] = app_ctx->telemetry_replay->labels();
+      }
       YAML::Node reference_inputs;
       reference_inputs["resolved"] = YAML::Clone(archive["resolved"]);
       reference_inputs["app"]["config-file"] = fs::absolute(app_ctx->app_config_file()).string();
@@ -1973,6 +2016,22 @@ absl::Status PipelineApplication::createPipelines(
     properties.push_back({"calibration-playback-start-ns", std::to_string(start_time_ns_)});
   }
   // Section 2: Create pipelines for each instance.
+  for (const auto& app : app_contexts) {
+    if (!app->telemetry_replay)
+      continue;
+    if (app->config.num_source_sub_bins != 2)
+      return absl::FailedPreconditionError("Historical telemetry requires two recorded camera sources");
+    uint64_t end = GST_CLOCK_TIME_NONE;
+    for (guint index = 0; index < 2; ++index) {
+      const auto& source = app->config.multi_source_config[index];
+      const auto duration = duration_for_source_ns(source);
+      if (!source.enable || duration == GST_CLOCK_TIME_NONE)
+        return absl::FailedPreconditionError("Cannot establish the recording end for historical telemetry");
+      end = std::min(
+          end, subtract_duration_ns(duration, hmstitcher_source_offset_ns(app->config.hmsticher_config, index)));
+    }
+    HM_RETURN_IF_ERROR(app->telemetry_replay->LimitEnd(end));
+  }
   if (rink_mask_preparation_ == RinkMaskPreparation::kMask) {
     const auto& app = app_contexts.front();
     uint64_t duration = GST_CLOCK_TIME_NONE;
@@ -3627,6 +3686,13 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
   char** pipline_options{nullptr};
   global_cleanup_stack.push([&output_label] { g_free(output_label); });
   GOptionEntry entries[] = {
+      {"require-telemetry-replay",
+       0,
+       0,
+       G_OPTION_ARG_NONE,
+       &require_telemetry_replay_,
+       "Require historical observation replacement support",
+       nullptr},
       {"output-label", 0, 0, G_OPTION_ARG_STRING, &output_label, "Optional output artifact label", "LABEL"},
       {"label", 0, 0, G_OPTION_ARG_STRING, &output_label, "Alias for --output-label", "LABEL"},
       {"version", 'v', 0, G_OPTION_ARG_NONE, &print_version_, "Print DeepStreamSDK version", nullptr},
@@ -7311,6 +7377,8 @@ bool PipelineApplication::runtime_seek_is_local_render_only() const {
     if (!app_context) {
       continue;
     }
+    if (app_context->telemetry_replay)
+      return false;
     if (private_browser) {
       bool file_source = false;
       for (guint index = 0; index < app_context->config.num_source_sub_bins; ++index) {

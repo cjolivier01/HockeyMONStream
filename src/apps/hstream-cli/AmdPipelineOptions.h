@@ -16,6 +16,7 @@ struct AmdPipelineOptions {
   std::set<std::string> sinks;
   std::optional<uint64_t> start, limit, clip_end;
   bool realtime;
+  bool require_telemetry_replay = false;
   uintptr_t window;
   std::map<std::string, uintptr_t> preview_windows;
   std::string preview_active;

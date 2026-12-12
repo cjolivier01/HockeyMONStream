@@ -2,6 +2,7 @@
 
 #include <yaml-cpp/yaml.h>
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -38,8 +39,18 @@ inline absl::StatusOr<YAML::Node> SnapshotTelemetryConfigFiles(
         const auto& value = entry.second;
         if (value.IsScalar() &&
             (key == "config-file" || key == "config-file-path" || key == "ll-config-file" ||
-             key == "runtime-tuning-config-file")) {
-          const fs::path requested(value.as<std::string>());
+             key == "runtime-tuning-config-file" || key == "labelfile-path")) {
+          auto requested_text = value.as<std::string>();
+          // Match the HOME spellings accepted by native inference setup.
+          if (const char* home = std::getenv("HOME"))
+            for (const auto* prefix : {"$HOME/", "${HOME}/", "~/"}) {
+              const std::string spelling(prefix);
+              if (requested_text.rfind(spelling, 0) == 0) {
+                requested_text = (fs::path(home) / requested_text.substr(spelling.size())).string();
+                break;
+              }
+            }
+          const fs::path requested(requested_text);
           if (requested.empty())
             continue;
           fs::path path = requested;

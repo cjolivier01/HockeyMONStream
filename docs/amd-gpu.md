@@ -1,5 +1,11 @@
 # AMD GPU port
 
+Both AMD Program graphs support [historical telemetry replacement](telemetry-reuse.md).
+The streaming graph uses the same metadata element as NVIDIA; the legacy graph
+selects separate replay detector/tracker factories. This bypasses model work but
+retains VA decoding and HIP stitching. It does not add live ReID or telemetry
+capture to the legacy graph; those existing limitations remain.
+
 The shipped ROCm CLI and desktop support saved-calibration Program playback
 with stereo VA decode, HIP stitching, MIGraphX detection, rink filtering,
 geometric tracking, camera crop, saved scoreboard, GL preview and HEVC/AAC

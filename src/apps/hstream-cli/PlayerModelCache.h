@@ -22,6 +22,8 @@ struct PlayerModelCacheOptions {
   std::filesystem::path builder_path;
   std::filesystem::path cache_root;
   std::function<const hm::player_analytics::CatalogModel*(std::string_view, std::string_view)> model_lookup;
+  // The replacement tracker supplies IDs without loading a ReID model.
+  bool recorded_tracks = false;
 };
 
 // Resolve enabled built-in selections into verified immutable GPU-specific
