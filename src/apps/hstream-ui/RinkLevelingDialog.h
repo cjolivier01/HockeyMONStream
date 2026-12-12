@@ -52,6 +52,9 @@ class RinkLevelingDialog : public QDialog {
   // Caller holds artifact -> config locks when this is used at publication.
   static QByteArray sourceRevision(const QString& game_directory);
   static QByteArray inProgressSourceRevision(const QString& calibration_directory);
+  // How many revisions this process has computed. Each one reads both stills,
+  // so tests hold the paths that must not compute one to this count.
+  static int sourceRevisionReadsForTesting();
   bool calibrationCancellationRequested() const {
     return calibration_cancellation_requested_;
   }

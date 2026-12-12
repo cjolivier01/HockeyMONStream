@@ -361,6 +361,7 @@ cc_library(
         "//src/libs/stitching:game_config",
         "//src/libs/stitching:hugin_project",
         "//src/libs/stitching:rink_leveling",
+        "//src/libs/stitching:stitching_reframe",
         "@qt//:qt_widgets",
     ],
 )

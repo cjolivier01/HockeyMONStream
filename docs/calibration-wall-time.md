@@ -85,6 +85,34 @@ the target counts is the last 93 s.
 An earlier run of the same flow on a quieter host took `nona` 16.5 s and
 `enblend` 14.7 s.
 
+The two dialog rows are that run's. Since then the dialogs time their own
+work, Use crop no longer waits for the crop preview or the Auto estimate, and
+the dialogs' digests of the stills come from OpenSSL instead of
+QCryptographicHash. The same flow on the same host later that day, from the
+dialogs' own records, in a build that only adds the records and in the build
+with both changes (one run each, load averages 6 to 12 from other jobs):
+
+| Step | Records only | Now |
+| --- | ---: | ---: |
+| **Leveling dialog, from ready to answered** | **6.3 s** | **5.0 s** |
+| Snapshot: hash, copy, hash the copy, decode both stills (`leveling-open`) | 3.09 s | 2.28 s |
+| Preview: two `pano_modify`, `nona` on the full-size stills (`leveling-preview`) | 2.52 s | 2.51 s |
+| Check at Use angles: hash (`leveling-accept`) | 0.54 s | 0.08 s |
+| **Crop dialog, from ready to answered** | **13.7 s** | **0.4 s** |
+| Snapshot: hash, copy, hash the copy (`crop-open`) | 1.17 s | 0.23 s |
+| Preview: `pano_modify`, `nona` (`crop-preview`) | 2.52 s | not waited for |
+| Auto estimate, two models on the CPU (`crop-estimate`) | 9.38 s | not waited for |
+| Answer at Use crop: check (hash), stop the render (`crop-accept`) | 0.55 s | 0.11 s |
+| Calibration applying an answer (`prompt-apply`), each | 0.03 s | 0.03 s |
+
+What is left of the leveling row is the copy and decode of both stills in its
+snapshot, and `nona` reading them again for the preview that Use angles
+requires.
+
+A second pair of runs that evening, on another private copy while other jobs
+loaded the host more (load averages 16 to 28), took 8.5 s and 15.6 s for the
+two rows on the unchanged master and 5.1 s and 0.4 s with the changes.
+
 ### 3. Inside one solve
 
 A new game with `hstream-cli --stitching-calibration-only --enable-sinks=FAKE`,
@@ -136,13 +164,15 @@ within a few seconds of the NFS figures.
   and decoded twice; the 281 MB rink model is loaded again.
 - **Graph and configuration passes.** Each pass configures again (2 to 17 s
   in the logs) and waits out a fixed second at teardown.
-- **Dialogs, 22 s.** Each one hashes, copies and decodes both 16-bit stills
-  on the UI thread, then runs `nona` on the full-size stills for a 1600 pixel
-  preview. The crop dialog also kept Use crop disabled until its preview
-  (3.0 s) and a CPU run of two models (8.8 s) had finished, even for a manual
-  crop. It no longer waits for either: its row is now the snapshot it loads
-  before it can be answered, the check it makes at Use crop and stopping its
-  render.
+- **Dialogs, 22 s then and 5.4 s now.** Each one hashes and copies both
+  16-bit stills on the UI thread, and the leveling dialog decodes them. Each
+  pass over the stills took 0.55 s with QCryptographicHash and takes 0.08 s
+  with OpenSSL. The leveling dialog then runs `nona` on the full-size stills
+  for a 1600 pixel preview, which Use angles requires. The crop dialog kept Use
+  crop disabled until its own preview (3.0 s) and a CPU run of two models
+  (8.8 s) had finished, even for a manual crop. It no longer waits for either:
+  its row is the snapshot it loads before it can be answered, the check it
+  makes at Use crop and stopping its render.
 
 ## What runs more than once
 
@@ -150,12 +180,13 @@ within a few seconds of the NFS figures.
 | --- | ---: | --- |
 | Full `nona` and `enblend` | 1 per solve, 1 more per saved leveling or crop edit | The dialogs inside a solve come before the render. An edit saved afterwards is a reframe: maps, seam and panorama are built again and the rink mask and scoreboard are invalidated. Leveling and crop saved separately are two reframes. |
 | PNG encode, ExifTool rewrite, PNG decode | 8 each | Four pairs, six of the eight discarded |
-| Decode of `left.png` and `right.png` | 2 in the matcher, 2 per `nona` run, 2 per dialog | Every tool starts from the files |
+| Decode of `left.png` and `right.png` | 2 in the matcher, 2 per `nona` run, 2 in the leveling dialog | Every tool starts from the files |
 | SHA-256 of the 624 MB generation | 6 per solve, 17 with the mask and playback passes, 8 per reframe | NFS only |
 | Stitcher load with snapshot | 2 in calibration mode, 3 in Program mode | One per pipeline |
 | Pipeline build and configuration | 2 in calibration mode, 3 in Program mode | Alignment, mask, playback |
 | `hstream-cli --clean` | 1 per Play that calibrates, 1 more per Clean | The main CLI cleans a pending generation itself |
 | Rink model session | 1 for camera roles, 1 in the crop dialog (CPU), 1 for the mask | Never kept |
+| SHA-256 of the two stills in a dialog | 3 per dialog; 1 per Play of a calibrated game whose crop is not yet reviewed | The snapshot, its copy and the check at accept. Play used to hash before it looked whether the crop was reviewed, on every Play. |
 
 ## Timing records
 
@@ -328,8 +359,8 @@ dialogs. What each step has to become:
 | Stills: download, encode what is kept, tag | 39.8 s | 1.5 s |
 | Match features | 6.2 s | 1.0 s |
 | Hugin project, optimizer, projection | 1.1 s | 0.5 s |
-| Leveling dialog's own work | 7.1 s | 0.5 s |
-| Crop dialog's own work | 15.2 s | 0.5 s |
+| Leveling dialog's own work | 5.0 s | 0.5 s |
+| Crop dialog's own work | 0.4 s | 0.5 s |
 | Maps, seam, panorama | 55.0 s | 1.5 s |
 | Validate, hash, publish | 1.5 s | 0.3 s |
 | Load the stitcher | 8.4 s | 0.5 s |
@@ -341,12 +372,13 @@ Program mode, not to 5 s. The table says where each step has to go. It does
 not claim that 5 s is reached. The six rows of the solve (stills, features,
 Hugin, maps, publication, stitcher load) are 5.3 s of it.
 
-The budgets of the other six rows are provisional. Those steps have phase
-boundaries only, and each needs its own records before it can be held to a
-number.
+The budgets of the other six rows are provisional. The two dialog rows have
+records now. The other four have phase boundaries only, and each needs its own
+records before it can be held to a number.
 
 Today's column is not one run. The solve's rows are timeline 3's and the
-dialog rows timeline 2's. The ranges span the timelines: the helper at Play
+dialog rows are the later run under timeline 2's table. The ranges span the
+timelines: the helper at Play
 took 1.0 s in timeline 2 and 3.2 s in timeline 1 (the Clean click's own helper
 comes before Play), the process reached its frames in 5.2 s in
 timeline 3 and in 13.0 s in timeline 1, and the rebuild took 3.3 s in timeline

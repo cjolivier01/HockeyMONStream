@@ -1,7 +1,6 @@
 #include "src/apps/hstream-ui/RinkLevelingDialog.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
 
-#include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QMap>
@@ -23,11 +22,13 @@
 #include <QtWidgets/QVBoxLayout>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <utility>
 
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/StitchingReframe.h"
 #include "src/apps/hstream-ui/PreviewDialogWindow.h"
 #include "src/apps/hstream-ui/RinkMapBackend.h"
 #include "src/apps/hstream-ui/ScoreboardSelectionDialog.h"
@@ -70,20 +71,30 @@ bool writeFile(const QString& path, const QByteArray& contents) {
       file.flush();
 }
 
+// How many revisions this process has computed, for sourceRevisionReadsForTesting().
+std::atomic<int> source_revision_reads{0};
+
+// The SHA-256 of each file, in order. Nothing stores this value: every user
+// compares two results of this function, in one process. The digests come
+// from the reader calibration uses for the same stills, on OpenSSL, which
+// hashes them several times faster than QCryptographicHash did.
 QByteArray sourceRevisionForFiles(const QString& directory, const QStringList& files) {
-  QCryptographicHash hash(QCryptographicHash::Sha256);
+  ++source_revision_reads;
+  QByteArray revision;
   for (const QString& name : files) {
-    QFile file(QDir(directory).filePath(name));
     // config.yaml is the one entry that is not a stitch artifact, so it takes
     // readFile's own limit: hashing a config this dialog would then read back
     // as empty skips the calibration-status check below instead of failing.
     const auto maximum = name == "config.yaml" ? kMaximumReadFileBytes
                                                : hm::stitching::maximum_stitch_artifact_bytes(name.toStdString());
-    if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || static_cast<uint64_t>(file.size()) > maximum ||
-        !hash.addData(&file))
+    // A symbolic link is followed, as QFile followed it.
+    const auto digest =
+        hm::stitching::FileSha256(QDir(directory).filePath(name).toStdString(), maximum, /*follow_symlink=*/true);
+    if (!digest.ok())
       return {};
+    revision += QByteArray::fromStdString(*digest);
   }
-  return hash.result();
+  return revision;
 }
 } // namespace
 
@@ -304,6 +315,10 @@ QByteArray RinkLevelingDialog::sourceRevision(const QString& directory) {
 
 QByteArray RinkLevelingDialog::inProgressSourceRevision(const QString& directory) {
   return sourceRevisionForFiles(directory, kInProgressSnapshotFiles);
+}
+
+int RinkLevelingDialog::sourceRevisionReadsForTesting() {
+  return source_revision_reads;
 }
 
 void RinkLevelingDialog::loadSnapshot() {

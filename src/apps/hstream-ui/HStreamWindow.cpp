@@ -9934,8 +9934,12 @@ bool HStreamWindow::ensureProjectionCropReviewed(bool* cancelled) {
       if (!project.ok())
         return true;
       geometry = hm::stitching::projection_crop_geometry(*project, stitchProjectionFraming());
+      // Every Play of a calibrated game comes through here. The stills are
+      // hashed only for a crop that still has to be reviewed.
+      if (geometry.empty() || hm::stitching::projection_crop_reviewed(config, geometry))
+        return true;
       revision = RinkLevelingDialog::sourceRevision(directory);
-      if (geometry.empty() || revision.isEmpty() || hm::stitching::projection_crop_reviewed(config, geometry))
+      if (revision.isEmpty())
         return true;
     } catch (const std::exception&) {
       return true; // Normal startup reports invalid or missing calibration/config.

@@ -97,6 +97,37 @@ void write(const fs::path& path, const std::string& bytes) {
   std::ofstream(path, std::ios::binary) << bytes;
 }
 
+// The digest recorded for a still, which the leveling and crop dialogs also
+// compare: what it is for known bytes and what it refuses.
+bool test_file_digest(const fs::path& root) {
+  fs::create_directories(root);
+  write(root / "abc", "abc");
+  write(root / "million", std::string(1000000, 'a'));
+  write(root / "empty", "");
+  fs::create_symlink(root / "abc", root / "link");
+  const auto digest = FileSha256(root / "abc");
+  bool ok = expect(
+      digest.ok() && *digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "The digest is the SHA-256 of the file's bytes in lowercase hex");
+  // Longer than the read buffer, so several updates make up one digest.
+  const auto million = FileSha256(root / "million");
+  ok &= expect(
+      million.ok() && *million == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+      "A file read in several pieces has the digest of all its bytes");
+  ok &= expect(
+      FileSha256(root / "abc", 3).ok() && !FileSha256(root / "abc", 2).ok() &&
+          FileSha256(root / "million", 1000000).ok() && !FileSha256(root / "million", 999999).ok(),
+      "A file at its bound is hashed, and one that is a byte larger is refused");
+  ok &= expect(
+      !FileSha256(root / "empty").ok() && !FileSha256(root / "missing").ok() && !FileSha256(root).ok(),
+      "An empty file, a missing one and a directory have no digest");
+  const auto followed = FileSha256(root / "link", std::nullopt, true);
+  ok &= expect(
+      !FileSha256(root / "link").ok() && followed.ok() && *followed == *digest,
+      "A symbolic link is refused unless the caller asks to follow it");
+  return ok;
+}
+
 StitchingBackendChoices choices(const YAML::Node& config) {
   StitchingBackendChoices result;
   result.control_point_matcher = ControlPointMatcherName(value(resolve_control_point_matcher(config)));
@@ -1181,6 +1212,7 @@ int main() {
   try {
     ScopedEnvironment no_platform_limit("HM_ALLOW_OVERSIZED_LIVE_STITCH", "1");
     bool ok = test_optional_presence();
+    ok &= test_file_digest(root / "digest");
     ok &= test_serialized_intent(root / "serialized");
     for (int version : {10, 16, 17})
       ok &= test_camera_start_reframe(root / ("camera-start-" + std::to_string(version)), version);

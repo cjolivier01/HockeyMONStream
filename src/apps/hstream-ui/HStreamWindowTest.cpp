@@ -11837,12 +11837,16 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
     return false;
   }
   bool startup_reused = false;
+  // Every Play of a calibrated game asks this question. A reviewed crop must
+  // answer it from the saved settings, without reading the stills for a revision.
+  const int revision_reads = RinkLevelingDialog::sourceRevisionReadsForTesting();
   startup_crop_opened = with_projection_crop_dialog(
       [&]() { startup_reused = HStreamWindowTestAccess::ensureProjectionCropReviewed(window); },
       [](ProjectionCropDialog*) {});
   if (!expect(
-          startup_reused && !startup_crop_opened,
-          "An unchanged, reviewed calibration must start without another crop popup")) {
+          startup_reused && !startup_crop_opened &&
+              RinkLevelingDialog::sourceRevisionReadsForTesting() == revision_reads,
+          "An unchanged, reviewed calibration must start without another crop popup or a hash of its stills")) {
     qputenv("PATH", crop_original_path);
     return false;
   }

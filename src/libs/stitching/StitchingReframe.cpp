@@ -671,6 +671,13 @@ absl::StatusOr<StitchingReframeIntent> validate_intent(const fs::path& directory
 
 } // namespace
 
+absl::StatusOr<std::string> FileSha256(
+    const fs::path& path,
+    std::optional<uint64_t> maximum_bytes,
+    bool follow_symlink) {
+  return file_sha256(path, maximum_bytes, follow_symlink);
+}
+
 bool HasStitchingReframeIntent(const YAML::Node& config) {
   const YAML::Node value = node_at(config, {"hstream_ui", "stitching_calibration", "reframe"});
   return value && !value.IsNull();
