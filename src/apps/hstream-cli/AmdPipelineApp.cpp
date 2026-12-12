@@ -616,13 +616,17 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       auto authority = Take(hm::game_operation::Completion(launch.game));
       // Give every archive its commit before failing the run. One output's
       // failure says nothing about the others, and they are complete and
-      // still unnamed: dropping out of the loop would run their destructors
-      // and discard finished recordings over an unrelated archive's error.
-      // RegisterOutput throws too, over a shared manifest that has nothing to
-      // do with the outputs still waiting, so it is inside the same guard.
+      // still at their hidden names: dropping out of the loop would run
+      // their destructors and discard finished recordings over an unrelated
+      // archive's error. RegisterOutput throws too, over a shared manifest
+      // that has nothing to do with the outputs still waiting, so it is
+      // inside the same guard. Its failure is reported separately: that
+      // archive is published and durable and only the manifest is missing
+      // it, which is the opposite recovery from a commit that failed.
       absl::Status failed;
       for (const auto& [name, file] : files) {
         const auto& archive = archives.at(name);
+        const char* stage = "commit-failed";
         const auto registered = [&]() -> absl::Status {
           if (const auto published =
                   file->Commit(AbortRequested, managed_work.empty() ? launch.game : std::filesystem::path{});
@@ -638,6 +642,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           try {
             hm::publication::RegisterOutput(archive.path, archive.kind, archive.hevc, file->fd());
           } catch (const std::exception& error) {
+            stage = "register-failed";
             return absl::UnavailableError(error.what());
           }
           return absl::OkStatus();
@@ -646,7 +651,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           if (failed.ok())
             failed = registered;
           g_printerr(
-              "HSTREAM_AMD_OUTPUT status=commit-failed kind=%s message=%s\n",
+              "HSTREAM_AMD_OUTPUT status=%s kind=%s message=%s\n",
+              stage,
               archive.kind.c_str(),
               std::string(registered.message()).c_str());
         }

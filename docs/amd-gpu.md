@@ -1652,10 +1652,15 @@ discard a drained archive. A failing `close()` is the exception and ends the
 run: it is the duplicate of Commit's own descriptor, one open file
 description and so one writeback-error cursor, and on NFS `close()` runs the
 writeback, so `EIO` or `ENOSPC` there means the archive was never written.
-That one returns `DataLoss` and nothing is published. The named commit closes the writer before
+That one returns `DataLoss` and nothing is published. Both of those are the
+default runner's: `hstream-cli-streaming` never calls the release, because
+its bridges are locals of the streaming runner's own `Render` and close the
+duplicates before it returns, so there the last close is the sink
+destructor's and its result is not examined. The named commit closes the writer before
 removing the matching temporary inode through a private quarantine, then
-reopens the published file for its supervisor, keeping NFS tombstones out of
-game inventory. Cleanup never removes a replaced temporary pathname, and it
+reopens the published file for its supervisor. Closing first is what keeps
+the unlink from silly-renaming into a tombstone that would hold the
+quarantine open and survive beside the archive. Cleanup never removes a replaced temporary pathname, and it
 renames into the quarantine's own descriptor, so a quarantine missing when
 cleanup starts fails at the `openat` instead of being read as a temporary
 that was already gone. One removed in the window between that `openat` and

@@ -67,6 +67,8 @@ struct ProgramFileOutput::Impl {
   absl::Status DiscardTemporary() {
     if (temporary_name.empty())
       return absl::OkStatus();
+    // Unreachable while every exit that clears quarantine_name clears
+    // temporary_name first, which is the invariant the two passes rely on.
     if (quarantine_name.empty())
       return absl::UnavailableError("Program output cleanup quarantine is unavailable");
     const int quarantine = openat(directory, quarantine_name.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
@@ -102,8 +104,18 @@ struct ProgramFileOutput::Impl {
       temporary_quarantined = true;
     }
     struct stat entry{};
-    if (fstatat(quarantine, "entry", &entry, AT_SYMLINK_NOFOLLOW))
-      return Error("Cannot inspect quarantined Program output temporary");
+    if (fstatat(quarantine, "entry", &entry, AT_SYMLINK_NOFOLLOW)) {
+      // Gone means this pass is done, for the same reason the rename above
+      // cannot trust its own ENOENT: NFS REMOVE is not idempotent either, so
+      // a retry after an unlink that failed locally and landed on the server
+      // arrives here with nothing left to inspect.
+      if (errno != ENOENT)
+        return Error("Cannot inspect quarantined Program output temporary");
+      temporary_name.clear();
+      close_quarantine.fd = -1;
+      close(quarantine);
+      return RetireQuarantine();
+    }
     if (S_ISREG(entry.st_mode) && entry.st_dev == temporary_device && entry.st_ino == temporary_inode) {
       // Only our own inode is deleted, from the private quarantine. A racing
       // replacement at the original pathname is not part of this operation.
@@ -220,10 +232,11 @@ absl::Status ProgramFileOutput::Commit(const std::function<bool()>& cancelled, c
     return Error("Cannot publish completed Program output");
   impl_->committed = true;
   if (!impl_->temporary_name.empty()) {
-    // NFS silly-renames an open unlinked file, which would leak a tombstone into
-    // the game inventory below. Close every descriptor owned by this writer,
-    // remove the matching temporary inode, then reopen the published file for
-    // the publication supervisor. All writers have finished before Commit.
+    // NFS silly-renames an open unlinked file, leaving a tombstone that keeps
+    // the quarantine from being removed and survives beside the archive.
+    // Close every descriptor owned by this writer, remove the matching
+    // temporary inode, then reopen the published file for the publication
+    // supervisor. All writers have finished before Commit.
     impl_->CloseFile();
     // Retiring the temporary is janitorial: the archive is already durably at
     // its final name, and what a failure leaves behind is a hidden link to
@@ -234,10 +247,14 @@ absl::Status ProgramFileOutput::Commit(const std::function<bool()>& cancelled, c
     // caller to report instead. Only failing to prove what was published,
     // below, is worth the run.
     if (const auto cleanup = impl_->DiscardTemporary(); !cleanup.ok()) {
-      // Name what is left, since the point of reporting it is that an
-      // operator has to find a dotfile they have no other pointer to.
+      // Name what is left and where, since the point of reporting it is that
+      // an operator has to find a dotfile they have no other pointer to. Once
+      // the rename has run the file is the quarantine's entry, not the
+      // temporary beside the archive, and the two have different names.
       impl_->uncleaned = std::string(cleanup.message());
-      if (!impl_->temporary_name.empty())
+      if (impl_->temporary_quarantined && !impl_->quarantine_name.empty())
+        impl_->uncleaned += "; held as " + impl_->quarantine_name + "/entry beside " + impl_->name;
+      else if (!impl_->temporary_name.empty())
         impl_->uncleaned += "; temporary " + impl_->temporary_name + " remains beside " + impl_->name;
     }
     impl_->file = openat(impl_->directory, impl_->name.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
