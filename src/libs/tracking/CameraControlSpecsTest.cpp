@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <set>
+#include <tuple>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -81,6 +82,22 @@ int main() {
   Check(
       FormatCameraControlValue(CameraControlPresentationFor("Breakaway_Nonstop_Frames"), 12) == "12 frames",
       "Breakaway nonstop window did not read as a frame count");
+  // One pinned reading per scaled control, so moving a display divisor onto
+  // the wrong control cannot stay consistent across every surface and pass.
+  for (const auto& [id, stored, reading] : std::vector<std::tuple<const char*, int, const char*>>{
+           {"Overshoot_Speed_Ratio_x100", 70, "0.70x"},
+           {"Breakaway_Edge_Bias_x100", 62, "62%"},
+           {"Breakaway_Catch_Up_Gain_x100", 150, "1.50x"},
+           {"Breakaway_Speed_Limit_Scale_x10", 25, "2.5x"},
+           {"Max_Speed_X_x10", 123, "12.3 px/frame"},
+           {"Max_Accel_Y_x10", 40, "4.0 px/frame each frame"},
+           {"Zoom_In_Aggressiveness", 25, "25"},
+           {"Ignore_Largest_Count", 3, "3"},
+           {"Oversized_Player_Percent", 100, "100%"}})
+    Check(
+        FormatCameraControlValue(CameraControlPresentationFor(id), stored) == reading,
+        std::string("Camera control ") + id + " reads " +
+            FormatCameraControlValue(CameraControlPresentationFor(id), stored) + " rather than " + reading);
 
   bool threw = false;
   try {

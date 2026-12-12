@@ -134,8 +134,15 @@ that choice once, with how to read the stored number and a plain-language
 description both surfaces show on hover, and `sync_stream_contract.py` carries
 it to the browser. A slider reads its position and both of its endpoints in
 those units — `1.46x`, `50%`, `12 frames` — so a breakaway group share sitting
-at its 50% minimum is not read as a fifth of a 0-100 scale. Labels therefore
+at its 50% minimum is not read as half of a 0-100 scale. Labels therefore
 carry no `x10`/`x100` suffix.
+
+Frame counts and pixel speeds are reference units, not this recording's:
+`ScaleCameraMotion` converts them once from the reference rink and frame rate
+in `rink.camera.motion_reference`, so a time-to-destination of 12 frames is 24
+on a 59.94 fps source. The readout shows the configured number, and each
+control's hover text says the runner converts it. Ratios and fractions are
+dimensionless and are not converted. See `docs/camera-motion-scaling.md`.
 
 The Players tab includes **Ignore referees for play tracking** and **Ignore
 goalies for play tracking**, with the main Program controls' values. Enable an

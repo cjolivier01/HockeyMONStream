@@ -25831,8 +25831,8 @@ QSlider* HStreamWindow::addSlider(
     });
   }
   // The endpoints read in the same units as the value, so a control whose
-  // range starts at 50% is not mistaken for one sitting a twentieth of the
-  // way along a 0-100 scale.
+  // range starts at 50% is not mistaken for one sitting halfway
+  // along a 0-100 scale.
   row->addWidget(name, 0, 0, 1, 2);
   row->addWidget(value_label, 0, 2);
   row->addWidget(make_endpoint_label("cameraMinimum_" + id, camera_slider_reading(id, slider->minimum())), 1, 0);

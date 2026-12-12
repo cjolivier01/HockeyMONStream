@@ -39,7 +39,7 @@ std::vector<CameraSliderSpec> tracking_control_specs(Defaults default_value) {
        "zoom-in-aggressiveness",
        1},
       {"Stop_Direction_Change_Delay_Frames",
-       "Stop direction-change delay frames",
+       "Stop direction-change delay",
        0,
        60,
        default_value("Stop_Direction_Change_Delay_Frames"),
@@ -53,21 +53,21 @@ std::vector<CameraSliderSpec> tracking_control_specs(Defaults default_value) {
        "cancel-stop-on-opposite-dir",
        1},
       {"Stop_Cancel_Hysteresis_Frames",
-       "Stop cancel hysteresis frames",
+       "Stop cancel hysteresis",
        0,
        10,
        default_value("Stop_Cancel_Hysteresis_Frames"),
        "cancel-stop-hysteresis-frames",
        1},
       {"Stop_Delay_Cooldown_Frames",
-       "Stop-delay cooldown frames",
+       "Stop-delay cooldown",
        0,
        30,
        default_value("Stop_Delay_Cooldown_Frames"),
        "stop-delay-cooldown-frames",
        1},
       {"Time_To_Dest_Speed_Limit_Frames",
-       "Time-to-destination speed limit frames",
+       "Time-to-destination speed limit",
        0,
        120,
        default_value("Time_To_Dest_Speed_Limit_Frames"),
@@ -82,14 +82,14 @@ template <typename Defaults>
 std::vector<CameraSliderSpec> motion_control_specs(Defaults default_value) {
   return {
       {"Overshoot_Stop_Delay_Frames",
-       "Overshoot stop-delay frames",
+       "Overshoot stop-delay",
        0,
        60,
        default_value("Overshoot_Stop_Delay_Frames"),
        "overshoot-stop-delay-count",
        1},
       {"Post_Nonstop_Stop_Delay_Frames",
-       "Post-nonstop stop-delay frames",
+       "Post-nonstop stop-delay",
        0,
        60,
        default_value("Post_Nonstop_Stop_Delay_Frames"),
@@ -138,7 +138,7 @@ std::vector<CameraSliderSpec> motion_control_specs(Defaults default_value) {
        "scale-speed-constraints",
        10},
       {"Breakaway_Nonstop_Frames",
-       "Breakaway nonstop frames",
+       "Breakaway nonstop window",
        0,
        120,
        default_value("Breakaway_Nonstop_Frames"),
@@ -234,7 +234,9 @@ enum class CameraControlWidget {
   kSlider,  // Integer slider across the spec's [minimum, maximum].
   kToggle,  // Check box; the stored value is 0 or 1.
   kCount,   // Whole number with no useful upper bound, typed rather than dragged.
-  kPercent, // Percentage with a fractional part and no useful upper bound.
+  // Percentage with a fractional part. Its widget spans the finite double
+  // range rather than the spec's maximum, which no surface applies.
+  kPercent,
 };
 
 struct CameraControlPresentation {
@@ -267,7 +269,8 @@ inline constexpr CameraControlPresentation kCameraControlPresentation[] = {
      1,
      " frames",
      "When the play turns around, the camera slows to a stop over this many frames instead of snapping the other "
-     "way. Zero stops it at once."},
+     "way. At zero there is no timed brake: the camera sheds speed quickly instead, and only stops outright once it "
+     "is already crawling. These are standard-rate frames; the runner converts them for this recording."},
     {"Cancel_Stop_On_Opposite_Direction",
      CameraControlWidget::kToggle,
      1,
@@ -278,18 +281,18 @@ inline constexpr CameraControlPresentation kCameraControlPresentation[] = {
      1,
      " frames",
      "How many frames in a row the play must keep going the other way before a stop already under way is called "
-     "off. Higher ignores quick wobbles."},
+     "off. Higher ignores quick wobbles. These are standard-rate frames; the runner converts them for this recording."},
     {"Stop_Delay_Cooldown_Frames",
      CameraControlWidget::kSlider,
      1,
      " frames",
-     "After a stop is called off, how many frames to wait before the camera may start stopping again."},
+     "After a stop is called off, how many frames to wait before the camera may start stopping again. These are standard-rate frames; the runner converts them for this recording."},
     {"Time_To_Dest_Speed_Limit_Frames",
      CameraControlWidget::kSlider,
      1,
      " frames",
      "The camera aims to arrive where it is going in about this many frames, so short moves are gentle and long "
-     "moves are quick. For most moves this, and not the top speed, sets the pace. Zero turns it off."},
+     "moves are quick. For most moves this, and not the top speed, sets the pace. Zero turns it off. These are standard-rate frames; the runner converts them for this recording."},
     {"Apply_To_Fast_Box",
      CameraControlWidget::kToggle,
      1,
@@ -304,25 +307,26 @@ inline constexpr CameraControlPresentation kCameraControlPresentation[] = {
      CameraControlWidget::kSlider,
      1,
      " frames",
-     "When the camera runs past a breakaway it is chasing, brake over this many frames. Zero brakes in one step."},
+     "When the camera runs past a breakaway it is chasing, brake over this many frames. At zero there is no timed "
+     "brake and the overshoot speed ratio trims its speed on every frame instead. These are standard-rate frames; the runner converts them for this recording."},
     {"Post_Nonstop_Stop_Delay_Frames",
      CameraControlWidget::kSlider,
      1,
      " frames",
      "After a stretch where the camera was told not to stop, brake over this many frames. Only the quick inner box "
-     "is ever given those stretches."},
+     "is ever given those stretches. These are standard-rate frames; the runner converts them for this recording."},
     {"Overshoot_Speed_Ratio_x100",
      CameraControlWidget::kSlider,
      100,
      "x",
      "How much of its speed the camera keeps each frame after running past a breakaway, used only when the brake "
-     "above is set to zero frames. 0.70x keeps seven tenths."},
+     "above is set to zero frames. 0.70x keeps seven tenths. It is taken for a frame at the standard rate."},
     {"Breakaway_Skater_Speed_x10",
      CameraControlWidget::kSlider,
      10,
      " px/frame",
-     "How fast a skater has to travel along the ice to count towards a breakaway, in picture dots per frame on a "
-     "standard rink. The runner converts it for this recording."},
+     "How fast a skater has to travel along the length of the rink to count towards a breakaway, in picture dots "
+     "per frame on a standard rink. Only sideways travel counts. The runner converts it for this recording."},
     {"Breakaway_Group_Share_x100",
      CameraControlWidget::kSlider,
      1,
@@ -340,7 +344,7 @@ inline constexpr CameraControlPresentation kCameraControlPresentation[] = {
      100,
      "x",
      "How hard the camera accelerates to catch a breakaway, as a share of the group's own speed added on each "
-     "frame it is behind."},
+     "frame it is behind. It is taken for a frame at the standard rate."},
     {"Breakaway_Speed_Limit_Scale_x10",
      CameraControlWidget::kSlider,
      10,
@@ -351,41 +355,44 @@ inline constexpr CameraControlPresentation kCameraControlPresentation[] = {
      CameraControlWidget::kSlider,
      1,
      " frames",
-     "Once a breakaway is spotted, how many frames the camera refuses to slow down for a change of direction."},
+     "Once a breakaway is spotted, how many frames the quick inner box refuses to slow down for a change of "
+     "direction. Only that box is ever given one of these stretches. These are standard-rate frames; the runner converts them for this recording."},
     {"Max_Speed_X_x10",
      CameraControlWidget::kSlider,
      10,
      " px/frame",
      "A hand-set ceiling on how fast the camera may pan sideways, in picture dots per frame. Zero keeps the "
-     "ceiling worked out from the rink. Short moves are governed by the time-to-destination setting instead."},
+     "ceiling worked out from the rink. Short moves are governed by the time-to-destination setting instead. This is a standard-rink speed; the runner converts it for this recording."},
     {"Max_Speed_Y_x10",
      CameraControlWidget::kSlider,
      10,
      " px/frame",
      "A hand-set ceiling on how fast the camera may move up and down, in picture dots per frame. Zero keeps the "
-     "ceiling worked out from the rink."},
+     "ceiling worked out from the rink. This is a standard-rink speed; the runner converts it for this recording."},
     {"Max_Accel_X_x10",
      CameraControlWidget::kSlider,
      10,
      " px/frame each frame",
      "A hand-set ceiling on how quickly the camera may pick up sideways speed. Zero keeps the ceiling worked out "
-     "from the rink."},
+     "from the rink. This is a standard-rink speed; the runner converts it for this recording."},
     {"Max_Accel_Y_x10",
      CameraControlWidget::kSlider,
      10,
      " px/frame each frame",
      "A hand-set ceiling on how quickly the camera may pick up up-and-down speed. Zero keeps the ceiling worked "
-     "out from the rink."},
+     "out from the rink. This is a standard-rink speed; the runner converts it for this recording."},
     {"Ignore_Referees",
      CameraControlWidget::kToggle,
      1,
      "",
-     "Leave referees out when deciding where to point the camera. Their boxes still appear in the picture."},
+     "Leave referees out when deciding where to point the camera. They are still tracked, and still drawn wherever "
+     "player boxes are being drawn."},
     {"Ignore_Goalies",
      CameraControlWidget::kToggle,
      1,
      "",
-     "Leave goalies out when deciding where to point the camera. Their boxes still appear in the picture."},
+     "Leave goalies out when deciding where to point the camera. They are still tracked, and still drawn wherever "
+     "player boxes are being drawn."},
     // No unit: the label already names players, so a suffix would repeat it.
     {"Ignore_Largest_Count",
      CameraControlWidget::kCount,
@@ -403,8 +410,8 @@ inline constexpr CameraControlPresentation kCameraControlPresentation[] = {
      CameraControlWidget::kPercent,
      1,
      "%",
-     "How much bigger than the other players' average a box has to be before the setting above drops it. 100% "
-     "means more than twice that average."},
+     "How much bigger than the other players' average a box has to be before Ignore oversized players drops it. "
+     "Boxes are compared by area, so 100% means more than twice that average area."},
 };
 
 // Null for an id outside this table, so a surface may share its slider row

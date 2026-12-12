@@ -174,7 +174,9 @@ def camera_presentation(root):
         }
     if not result:
         raise ValueError(
-            "Qt camera control presentation changed; review the browser widgets."
+            "No camera control presentation in CameraControlSpecs.h. A native "
+            "tree from before that table cannot generate this contract; check "
+            "the checkout's revision before reviewing the browser widgets."
         )
     return result
 
@@ -1319,34 +1321,21 @@ def generate(root, *, native_revision=None, include_revision=True):
         qt_tristate=True,
         choice_labels=precision["choices"],
     )
+    # These five reach the form through their canonical rink.tracking keys
+    # rather than the camera-control mapping, so only their order and bound
+    # live here. The label is the shared one, or the browser's Program page
+    # would read differently from Qt and from its own Camera Experiments.
     tracking_extras = {
-        "rink.tracking.cam_ignore_referees": (
-            "Ignore_Referees",
-            "Ignore referees for play tracking",
-            2,
-            None,
-        ),
-        "rink.tracking.cam_ignore_goalies": (
-            "Ignore_Goalies",
-            "Ignore goalies for play tracking",
-            3,
-            None,
-        ),
+        "rink.tracking.cam_ignore_referees": ("Ignore_Referees", 2, None),
+        "rink.tracking.cam_ignore_goalies": ("Ignore_Goalies", 3, None),
         "rink.tracking.cam_ignore_largest_count": (
             "Ignore_Largest_Count",
-            "Ignore largest players (0 = off)",
             0,
             2147483647,
         ),
-        "rink.tracking.cam_ignore_oversized": (
-            "Ignore_Oversized_Players",
-            "Ignore oversized players",
-            1,
-            None,
-        ),
+        "rink.tracking.cam_ignore_oversized": ("Ignore_Oversized_Players", 1, None),
         "rink.tracking.cam_oversized_percent": (
             "Oversized_Player_Percent",
-            "Larger than other players' average (%)",
             4,
             1.7976931348623157e308,
         ),
@@ -1356,8 +1345,17 @@ def generate(root, *, native_revision=None, include_revision=True):
         if field["key"] in players:
             field.update(players[field["key"]])
         if field["key"] in tracking_extras:
-            identifier, label, order, maximum = tracking_extras[field["key"]]
-            field.update(qt_control_id=identifier, label=label, qt_order=order)
+            identifier, order, maximum = tracking_extras[field["key"]]
+            shown = specs[identifier]
+            field.update(
+                qt_control_id=identifier,
+                label=shown["label"],
+                qt_order=order,
+                widget=shown["widget"],
+                display_divisor=shown["display_divisor"],
+                unit=shown["unit"],
+                description=shown["description"],
+            )
             if maximum is not None:
                 field.update(minimum=0, maximum=maximum)
             if identifier == "Oversized_Player_Percent":

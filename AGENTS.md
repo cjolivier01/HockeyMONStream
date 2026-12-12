@@ -109,11 +109,15 @@ Notes:
   when all of its controls require recalibration. Detection/runtime setup and
   controls unrelated to play tracking do not belong in this dialog.
   `src/libs/tracking/CameraControlSpecs.h` owns one table for all four
-  surfaces: the stored domain and runtime conversion, plus which widget to
-  build, how to read the stored value and the plain-language description shown
-  on hover. A slider reads its position and both of its endpoints in those
-  units, so a range that begins at 50% is not mistaken for a value a twentieth
-  of the way along a 0-100 scale, and labels carry no `x10`/`x100` suffix. Add
+  surfaces: the stored domain and runtime conversion, plus which widget each
+  control uses, how to read its stored value and the plain-language
+  description shown on hover. Camera Experiments and the browser dispatch on
+  that `widget` field; the main window still derives its own choice from the
+  stored domain, so the table records what it builds rather than driving it,
+  and the UI test is what holds the two together. A slider reads its position
+  and both of its endpoints in those
+  units, so a range that begins at 50% is not mistaken for a value halfway
+  along a 0-100 scale, and labels carry no `x10`/`x100` suffix. Add
   a control to that table in the same change that adds it to the specs;
   `camera_control_specs_test` fails otherwise, and `sync_stream_contract.py`
   carries the table to the browser.

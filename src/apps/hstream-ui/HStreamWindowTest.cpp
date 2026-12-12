@@ -13156,7 +13156,7 @@ bool test_camera_controls(HStreamWindow* window) {
          "min_considered_group_velocity",
          "min-considered-group-velocity",
          6.2,
-         "How fast a skater has to travel along the ice"},
+         "How fast a skater has to travel"},
         {"Breakaway_Edge_Bias_x100",
          0,
          100,
@@ -23239,9 +23239,25 @@ bool test_camera_experiment_initial_controls(HStreamWindow* window) {
        {motion_control_specs(unused), role_filter_control_specs(unused), player_control_specs(unused)})
     shared.insert(shared.end(), group.begin(), group.end());
   for (const CameraSliderSpec& spec : shared) {
-    if (!dialog || !spec.runtime_key)
+    if (!dialog)
       continue;
     const QString id = QString::fromLatin1(spec.id);
+    // The two target selectors have no runtime key, so the dialog builds them
+    // by hand above its tabs rather than through add_control. They still owe
+    // the reader the same explanation the Program check box gives.
+    if (!spec.runtime_key) {
+      const QString selector = id == "Apply_To_Fast_Box" ? "experimentFastBox" : "experimentFollowerBox";
+      auto* experiment_target = dialog->findChild<QCheckBox*>(selector);
+      auto* program_target = window->findChild<QCheckBox*>("cameraCheck_" + id);
+      const QString description = QString::fromLatin1(CameraControlPresentationFor(spec.id).description);
+      if (!experiment_target || !program_target || !experiment_target->toolTip().startsWith(description) ||
+          !program_target->toolTip().startsWith(description)) {
+        same_widgets = false;
+        mismatch = id + " needs the shared help on both target selectors";
+        break;
+      }
+      continue;
+    }
     const CameraControlPresentation& presentation = CameraControlPresentationFor(spec.id);
     auto* program_slider = window->findChild<QSlider*>("cameraSlider_" + id);
     auto* experiment_slider = dialog->findChild<QSlider*>("experimentValue_" + id);
@@ -23288,8 +23304,8 @@ bool test_camera_experiment_initial_controls(HStreamWindow* window) {
         break;
     }
     // The reading and the two endpoints name their units in the Program row,
-    // so a range starting at 50% is not read as a value a twentieth of the
-    // way along a 0-100 scale.
+    // so a range starting at 50% is not read as a value halfway
+    // along a 0-100 scale.
     if (reason.isEmpty() && slider) {
       auto* reading = window->findChild<QLabel*>("cameraValue_" + id);
       auto* lowest = window->findChild<QLabel*>("cameraMinimum_" + id);
@@ -23302,6 +23318,21 @@ bool test_camera_experiment_initial_controls(HStreamWindow* window) {
         differs(reads(reading, program_slider->value()), "a reading in its own units");
         differs(reads(lowest, program_slider->minimum()), "a minimum in its own units");
         differs(reads(highest, program_slider->maximum()), "a maximum in its own units");
+      }
+      // The dialog's own row reads the same way over its own range.
+      auto* experiment_reading = dialog->findChild<QLabel*>("experimentReading_" + id);
+      auto* experiment_lowest = dialog->findChild<QLabel*>("experimentMinimum_" + id);
+      auto* experiment_highest = dialog->findChild<QLabel*>("experimentMaximum_" + id);
+      differs(
+          experiment_reading && experiment_lowest && experiment_highest,
+          "a reading and two endpoint labels in the experiment row");
+      if (experiment_reading && experiment_lowest && experiment_highest) {
+        const auto reads_experiment = [&](QLabel* label, int value) {
+          return label->text() == QString::fromStdString(FormatCameraControlValue(presentation, value));
+        };
+        differs(reads_experiment(experiment_reading, experiment_slider->value()), "an experiment reading in units");
+        differs(reads_experiment(experiment_lowest, experiment_slider->minimum()), "an experiment minimum in units");
+        differs(reads_experiment(experiment_highest, experiment_slider->maximum()), "an experiment maximum in units");
       }
     }
     // The same plain-language explanation on hover in both places.

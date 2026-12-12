@@ -908,7 +908,11 @@ struct CameraExperimentDialog::Impl {
       case CameraControlWidget::kCount: {
         control.count = new QSpinBox();
         control.count->setRange(0, std::numeric_limits<int>::max());
-        control.count->setKeyboardTracking(false);
+        // Keyboard tracking stays on, unlike the main window's own spin box.
+        // Apply is gated on the edit being visible here, and with tracking
+        // off Qt holds value() at the old number until Return or focus-out,
+        // so a typed digit would grey Apply and leave Save pointing at a
+        // trial computed from the number the reader can no longer see.
         control.count->setSuffix(QString::fromLatin1(presentation.unit));
         control.field = control.count;
         break;
@@ -919,7 +923,7 @@ struct CameraExperimentDialog::Impl {
         // value; copying one into a trial override must not clamp it.
         control.percent->setDecimals(std::numeric_limits<double>::max_digits10);
         control.percent->setRange(0, std::numeric_limits<double>::max());
-        control.percent->setKeyboardTracking(false);
+        // Keyboard tracking stays on here too; see the count above.
         control.percent->setSuffix(QString::fromLatin1(presentation.unit));
         control.percent->setMaximumWidth(180);
         control.field = control.percent;
@@ -929,12 +933,15 @@ struct CameraExperimentDialog::Impl {
         control.slider = new QSlider(Qt::Horizontal);
         control.slider->setRange(spec.minimum, spec.maximum);
         control.reading = new QLabel();
+        control.reading->setObjectName("experimentReading_" + identifier);
         control.reading->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         control.lowest = endpoint_label();
+        control.lowest->setObjectName("experimentMinimum_" + identifier);
         control.highest = endpoint_label();
+        control.highest->setObjectName("experimentMaximum_" + identifier);
         // The main window's row: the reading above, the two endpoints beside
         // the slider, so a range that starts at 50% is not read as a value
-        // sitting at one twentieth of a 0-100 scale.
+        // sitting halfway along a 0-100 scale.
         auto* row = new QWidget();
         auto* grid = new QGridLayout(row);
         grid->setContentsMargins(0, 0, 0, 0);
@@ -1951,6 +1958,16 @@ CameraExperimentDialog::CameraExperimentDialog(
   s.follower = new QCheckBox("Program / follower box");
   s.follower->setObjectName("experimentFollowerBox");
   s.follower->setChecked(preferences["apply_to_follower_box"].as<bool>());
+
+  // These two have no runtime key, so add_control never sees them; they still
+  // explain themselves the way the main window's own check boxes do.
+  for (const auto& [target, id] :
+       {std::pair{s.fast, "Apply_To_Fast_Box"}, std::pair{s.follower, "Apply_To_Follower_Box"}}) {
+    const QString description = QString::fromLatin1(CameraControlPresentationFor(id).description);
+    target->setToolTip(description);
+    target->setWhatsThis(description);
+    target->setAccessibleDescription(description);
+  }
 
   if (const auto value = camera_controls.find("Apply_To_Fast_Box"); value != camera_controls.end())
     s.fast->setChecked(value->second != 0);

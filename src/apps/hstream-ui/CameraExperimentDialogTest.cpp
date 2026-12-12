@@ -79,24 +79,55 @@ int control_divisor(const QString& id) {
   throw std::runtime_error(("Unknown camera control " + id).toStdString());
 }
 
-double control_value(QWidget& root, const QString& id) {
+// The widget the override check box enables; a slider sits inside the row
+// that carries its reading and endpoints. The kind is checked against the
+// shared table, so this still fails if a control is rebuilt as another
+// widget -- which is the regression the whole arrangement exists to prevent.
+QWidget* control_field(QWidget& root, const QString& id) {
   const QString name = "experimentValue_" + id;
-  if (auto* slider = root.findChild<QSlider*>(name))
+  const CameraControlPresentation& presentation = CameraControlPresentationFor(id.toStdString());
+  QWidget* field = nullptr;
+  switch (presentation.widget) {
+    case CameraControlWidget::kSlider:
+      field = root.findChild<QSlider*>(name);
+      break;
+    case CameraControlWidget::kToggle:
+      field = root.findChild<QCheckBox*>(name);
+      break;
+    case CameraControlWidget::kCount:
+      field = root.findChild<QSpinBox*>(name);
+      break;
+    case CameraControlWidget::kPercent:
+      field = root.findChild<QDoubleSpinBox*>(name);
+      break;
+  }
+  if (!field)
+    throw std::runtime_error(
+        ("Camera control " + id + " is not the widget its shared presentation names").toStdString());
+  return field;
+}
+
+double control_value(QWidget& root, const QString& id) {
+  QWidget* field = control_field(root, id);
+  if (auto* slider = qobject_cast<QSlider*>(field))
     return slider->value() / static_cast<double>(control_divisor(id));
-  if (auto* count = root.findChild<QSpinBox*>(name))
+  if (auto* count = qobject_cast<QSpinBox*>(field))
     return count->value();
-  if (auto* percent = root.findChild<QDoubleSpinBox*>(name))
+  if (auto* percent = qobject_cast<QDoubleSpinBox*>(field))
     return percent->value();
-  if (auto* toggle = root.findChild<QCheckBox*>(name))
-    return toggle->isChecked() ? 1 : 0;
-  throw std::runtime_error(("Missing experiment widget: experimentValue_" + id).toStdString());
+  return qobject_cast<QCheckBox*>(field)->isChecked() ? 1 : 0;
 }
 
 void set_control_value(QWidget& root, const QString& id, double value) {
   const QString name = "experimentValue_" + id;
   if (auto* slider = root.findChild<QSlider*>(name)) {
     const int stored = static_cast<int>(std::llround(value * control_divisor(id)));
-    slider->setRange(std::min(slider->minimum(), stored), std::max(slider->maximum(), stored));
+    // A spin box used to clamp, so a write outside the control's range failed
+    // the following read-back. Keep that: widening here would make an
+    // out-of-range write look like it succeeded.
+    if (stored < slider->minimum() || stored > slider->maximum())
+      throw std::runtime_error(
+          ("Camera control " + id + " cannot hold " + QString::number(value)).toStdString());
     slider->setValue(stored);
   } else if (auto* count = root.findChild<QSpinBox*>(name)) {
     count->setValue(static_cast<int>(std::llround(value)));
@@ -107,17 +138,6 @@ void set_control_value(QWidget& root, const QString& id, double value) {
   } else {
     throw std::runtime_error(("Missing experiment widget: experimentValue_" + id).toStdString());
   }
-}
-
-// The widget the override check box enables; a slider sits inside the row
-// that carries its reading and endpoints.
-QWidget* control_field(QWidget& root, const QString& id) {
-  const QString name = "experimentValue_" + id;
-  if (auto* slider = root.findChild<QSlider*>(name))
-    return slider;
-  if (auto* other = root.findChild<QWidget*>(name))
-    return other;
-  throw std::runtime_error(("Missing experiment widget: experimentValue_" + id).toStdString());
 }
 
 QJsonObject camera_capture_geometry(CameraExperimentDialog& dialog) {
