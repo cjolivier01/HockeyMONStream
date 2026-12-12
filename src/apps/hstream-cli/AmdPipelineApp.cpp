@@ -934,6 +934,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   // put at the recording's end completes with no pair, as the default runner's does.
   if (!completed.frames && std::string_view(completed.reason) == "interrupted")
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
+  // No ReleaseOutputDescriptor here: the bridges owning the sinks are locals
+  // of the streaming runner's own Render, so their duplicated descriptors are
+  // closed by the time it returns. Commit's NFS cleanup needs that. Hoisting
+  // a bridge out of Render would silently bring the silly-rename back.
   commit(completed.frames, completed.tracks);
   clip_reason = DrainRequested() ? "interrupted" : completed.reason;
 #else
@@ -1398,12 +1402,18 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     Status(output->Finish());
     // The mux and AAC editor are done. Close the sink's duplicate before the
     // named output's NFS cleanup, while the original remains open for Commit.
-    // Failing here costs the hidden temporary's removal, not the recording:
-    // Commit flushes and publishes the same inode through its own descriptor.
-    // Say so and go on rather than discard a drained, complete archive.
-    if (const auto released = output->ReleaseOutputDescriptor(); !released.ok())
+    // DataLoss means close() failed to write the archive back, so that one is
+    // fatal. A teardown failure is not: Commit publishes the same inode
+    // through its own descriptor, so say so and go on rather than discard a
+    // drained, complete archive. Going on leaves the dup open, and the NFS
+    // cleanup below then silly-renames inside the quarantine instead of
+    // unlinking, leaving an empty quarantine directory beside the archive.
+    if (const auto released = output->ReleaseOutputDescriptor(); !released.ok()) {
+      if (absl::IsDataLoss(released))
+        throw Failure(released);
       g_printerr(
           "HSTREAM_AMD_OUTPUT status=descriptor-retained message=%s\n", std::string(released.message()).c_str());
+    }
   }
   publish_preview_ready();
   commit(frames, tracks);

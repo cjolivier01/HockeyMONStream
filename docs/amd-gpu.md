@@ -1638,8 +1638,9 @@ command runs without them. Package discovery and installation are pending.
 
 `ProgramFileOutput` prefers an unnamed `O_TMPFILE` on the destination
 filesystem. Filesystems without that facility, including NFS, use a hidden
-named temporary in the same pinned destination directory. Both modes create
-and publish through `/proc/self/fd`, which remains required. Only after every
+named temporary in the same pinned destination directory. That mode creates
+through `/proc/self/fd`, and both modes publish through it, so it remains
+required; `O_TMPFILE` creates with `openat(dir, ".", ...)`. Only after every
 sink reports EOS does it flush the file and create the final name without
 replacement. Encoded sinks release their duplicated descriptor after EOS and
 AAC editing, once the sink's graph has settled in `NULL`; a sink retired by a
@@ -1651,11 +1652,17 @@ than discard a drained archive. The named commit closes the writer before
 removing the matching temporary inode through a private quarantine, then
 reopens the published file for its supervisor, keeping NFS tombstones out of
 game inventory. Cleanup never removes a replaced temporary pathname, and it
-renames into the quarantine's own descriptor so a missing quarantine cannot be
-read as a temporary that was already gone. Errors and ordinary cancellation remove the temporary;
+renames into the quarantine's own descriptor so that a quarantine removed
+before the rename cannot be read as a temporary that was already gone. Errors
+and ordinary cancellation remove the temporary;
 process death never exposes a partial MP4 at the final name. A fatal exit on the named
 fallback can leave a hidden `.hstream-program-output-*` temporary and its
-quarantine directory for manual cleanup. Managed runs register the completed file with the existing archive
+quarantine directory for manual cleanup. A retained descriptor leaves the
+quarantine directory the same way: the unlink inside it silly-renames rather
+than removing, so the directory does not go empty until the sink is destroyed
+and the `rmdir` has already been skipped. Neither residue reaches game
+inventory, which scans `_hockeymon/` only and is taken by standalone runs,
+whose archives are not written there. Managed runs register the completed file with the existing archive
 publisher, described below. An error flushing the directory after linking
 reports that the completed working file is already named.
 

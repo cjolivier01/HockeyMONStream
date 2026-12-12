@@ -544,8 +544,14 @@ absl::Status VaProgramSink::ReleaseOutputDescriptor() {
     return absl::UnavailableError("Program output did not stop before descriptor release");
   const int fd = impl.fd;
   impl.fd = -1;
+  // DataLoss, distinct from the teardown failures above, because this one does
+  // speak for the bytes: on NFS close() runs the writeback, so EIO or ENOSPC
+  // here means the archive was not written. The descriptor is a F_DUPFD of
+  // ProgramFileOutput's, one open file description and so one writeback-error
+  // cursor, and whether Commit's fsync re-reports what close() already
+  // returned is kernel-dependent. The caller must not publish over this.
   if (close(fd))
-    return absl::UnavailableError(std::string("Cannot close Program output descriptor: ") + std::strerror(errno));
+    return absl::DataLossError(std::string("Cannot close Program output descriptor: ") + std::strerror(errno));
   return absl::OkStatus();
 }
 absl::Status VaProgramSink::PushAudio(const media::AudioFrame& frame) {

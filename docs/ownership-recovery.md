@@ -52,7 +52,7 @@ cancellation closes and discards the incomplete encode. On a filesystem
 without `O_TMPFILE` the discard runs during unwinding, so a release that ends
 in a fatal signal instead leaves a readable partial encode under a hidden
 `.hstream-program-output-*` name, with its quarantine directory. That residue
-is unpublished and unnamed at the destination, but it is a working output:
+never takes the destination name, but it is a named working output:
 recovery does not remove it, and it needs manual cleanup. This weakens the
 earlier guarantee that force release could retain nothing. Releasing does not
 automatically start Play.

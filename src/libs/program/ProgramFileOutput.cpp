@@ -59,10 +59,13 @@ struct ProgramFileOutput::Impl {
       return Error("Cannot open Program output cleanup quarantine");
     CloseDirectory close_quarantine{quarantine};
     if (!temporary_quarantined) {
-      // Rename into the open quarantine descriptor. Naming it through the
-      // parent would make ENOENT ambiguous: it would also fire when the
-      // quarantine directory itself went missing, and the handler below would
-      // then report a leaked temporary as a clean one.
+      // Rename into the open quarantine descriptor. Naming the destination
+      // through the parent resolved the quarantine component on every call,
+      // so a missing quarantine also returned ENOENT and the handler below
+      // reported a leaked temporary as a clean one. Against the descriptor
+      // that only remains possible if the directory is removed between the
+      // openat above and here, which nothing but a third party inside a 0700
+      // mkdtemp directory can do.
       if (renameat(directory, temporary_name.c_str(), quarantine, "entry")) {
         if (errno == ENOENT) {
           temporary_name.clear();
