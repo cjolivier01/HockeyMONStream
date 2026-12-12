@@ -30,6 +30,27 @@ void Check(bool ok, const std::string& message) {
 auto Create(const std::filesystem::path& path, bool force_named) {
   return hm::program::ProgramFileOutputTestPeer::Create(path, force_named);
 }
+std::filesystem::path TemporaryPath(const std::filesystem::path& directory) {
+  namespace fs = std::filesystem;
+  std::vector<fs::path> matches;
+  for (const auto& entry : fs::directory_iterator(directory)) {
+    if (entry.path().filename().string().rfind(".hstream-program-output-", 0) == 0)
+      matches.push_back(entry.path());
+  }
+  Check(matches.size() == 1, "Expected one named Program temporary");
+  return matches.front();
+}
+std::string Contents(const std::filesystem::path& path) {
+  std::ifstream input(path);
+  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+void CheckNoNfsInventoryEntries(const std::filesystem::path& game) {
+  const auto inventory = YAML::LoadFile((game / "_hockeymon/manifest.json").string());
+  for (const auto& entry : inventory["files"]) {
+    const auto path = entry["path"].as<std::string>();
+    Check(path.find(".nfs") == std::string::npos, "Inventory retained an NFS temporary: " + path);
+  }
+}
 YAML::Node InventoryEntry(const std::filesystem::path& game, const std::string& path) {
   const auto inventory = YAML::LoadFile((game / "_hockeymon/manifest.json").string());
   for (const auto& entry : inventory["files"])
@@ -72,6 +93,7 @@ void GameInventory(const std::filesystem::path& root, bool force_named) {
     Check(write((*output)->fd(), "video", 5) == 5, "Write failed");
     const auto status = (*output)->Commit({}, game);
     Check(status.ok(), status.ToString());
+    CheckNoNfsInventoryEntries(game);
     Check(
         InventoryEntry(game, "_hockeymon/work/private.mp4")["role"].as<std::string>() == "temporary",
         "Private output was published as a root asset");
@@ -106,6 +128,45 @@ void GameInventory(const std::filesystem::path& root, bool force_named) {
     Check(status.ok(), status.ToString());
     Check(fs::is_regular_file(external) && fs::is_empty(untouched_game), "External export created game state");
   }
+}
+void TemporaryReplacement(const std::filesystem::path& root) {
+  namespace fs = std::filesystem;
+  Check(fs::create_directory(root), "Cannot create replacement test root");
+  {
+    const auto directory = root / "commit";
+    Check(fs::create_directory(directory), "Cannot create commit replacement directory");
+    const auto destination = directory / "video.mp4";
+    auto output = Create(destination, true);
+    Check(output.ok(), output.status().ToString());
+    Check(write((*output)->fd(), "video", 5) == 5, "Write failed");
+    const auto temporary = TemporaryPath(directory);
+    const auto moved = directory / "moved.tmp";
+    fs::rename(temporary, moved);
+    std::ofstream(temporary) << "other";
+    Check((*output)->Commit({}).ok(), "Publication with a replaced temporary failed");
+    Check(Contents(destination) == "video", "Publication did not retain the original output bytes");
+    Check(Contents(temporary) == "other", "Commit deleted a replacement temporary");
+    Check(Contents(moved) == "video", "Commit changed the renamed original temporary");
+  }
+  {
+    const auto directory = root / "destroy";
+    Check(fs::create_directory(directory), "Cannot create destruction replacement directory");
+    const auto destination = directory / "video.mp4";
+    fs::path temporary, moved;
+    {
+      auto output = Create(destination, true);
+      Check(output.ok(), output.status().ToString());
+      Check(write((*output)->fd(), "video", 5) == 5, "Write failed");
+      temporary = TemporaryPath(directory);
+      moved = directory / "moved.tmp";
+      fs::rename(temporary, moved);
+      std::ofstream(temporary) << "other";
+    }
+    Check(!fs::exists(destination), "Uncommitted output became visible");
+    Check(Contents(temporary) == "other", "Destruction deleted a replacement temporary");
+    Check(Contents(moved) == "video", "Destruction changed the renamed original temporary");
+  }
+  fs::remove_all(root);
 }
 void OutputLifecycle(const std::filesystem::path& root, bool force_named) {
   namespace fs = std::filesystem;
@@ -186,6 +247,7 @@ int main() {
     const auto base = fs::path(std::getenv("TEST_TMPDIR") ? std::getenv("TEST_TMPDIR") : "/tmp");
     OutputLifecycle(base / ("program-output-" + std::to_string(getpid())), false);
     OutputLifecycle(base / ("program-output-named-" + std::to_string(getpid())), true);
+    TemporaryReplacement(base / ("program-output-replacement-" + std::to_string(getpid())));
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -1640,8 +1640,11 @@ command runs without them. Package discovery and installation are pending.
 filesystem. Filesystems without that facility, including NFS, use a hidden
 named temporary in the same pinned destination directory. Only after every
 sink reports EOS does it flush the file and create the final name without
-replacement. Errors and ordinary cancellation remove the temporary; process
-death never exposes a partial MP4 at the final name. A fatal exit on the named
+replacement. The named commit closes the writer before removing the matching
+temporary inode, then reopens the published file for its supervisor, keeping
+NFS tombstones out of game inventory. Cleanup never removes a replaced
+temporary pathname. Errors and ordinary cancellation remove the temporary;
+process death never exposes a partial MP4 at the final name. A fatal exit on the named
 fallback can leave a hidden `.hstream-program-output-*` temporary for manual
 cleanup. Managed runs register the completed file with the existing archive
 publisher, described below. An error flushing the directory after linking
@@ -2062,7 +2065,7 @@ frame boundary, resume paused output clocks, and drain every sink through EOS.
 A file is named only after that drain and its AAC edit succeed, so a deliberate
 Stop retains the completed clip. A queued quit before the first frame produces
 no file. SIGTERM, parent death, paused stdin EOF and processing/output failures
-still abort and discard the unnamed output. A later SIGINT cannot downgrade a
+still abort and discard the uncommitted output. A later SIGINT cannot downgrade a
 SIGTERM cancellation. Decoder/output waits retain their configured bounds.
 
 The opt-in `//src/apps/hstream-cli:amd_program_lifecycle_test` runs ten real-camera
@@ -2425,7 +2428,7 @@ build stopped in the existing `VaDetectorImage.cpp` toolchain include chain
 (`/usr/include/c++/12/cstdlib` could not find `stdlib.h`); full application
 validation remains incomplete on that host.
 
-Ownership Request stop and explicit force release use the abort path, never graceful partial publication. Completion checks durable ownership again before standalone file links and managed completion. AMD in-progress video uses an unnamed temporary inode; abort closes and discards it. Named working files and logs remain subject to the shared retention rules in `ownership-recovery.md`.
+Ownership Request stop and explicit force release use the abort path, never graceful partial publication. Completion checks durable ownership again before standalone file links and managed completion. AMD in-progress video uses a temporary inode; ordinary abort closes and discards it. A fatal exit on the named fallback can leave a hidden temporary for manual cleanup. Named working files and logs remain subject to the shared retention rules in `ownership-recovery.md`.
 
 
 ### Manual ice mask review
@@ -2814,7 +2817,7 @@ is on. `plot.plot_tracking_circles` and `plot.plot_referees` have no reader
 either and ship on, so neither runner can refuse them.
 
 A graceful Stop drains the accepted pairs. An abort while the archives are
-still unnamed retires them. A standalone run then links its archives one at a
+still uncommitted retires them. A standalone run then links its archives one at a
 time, as the default runner does: if a later link fails or the run is aborted
 between two, the archives already linked stay published. A managed run
 publishes its set through the finalizer. The ordinary
