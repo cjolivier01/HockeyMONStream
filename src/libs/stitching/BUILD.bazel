@@ -276,6 +276,7 @@ cc_library(
   visibility = ["//visibility:public"],
   implementation_deps = [
     "//src/libs/common:runtime_console",
+    "//src/libs/common:step_timing",
     "//src/libs/common:runtime_control_config",
     "//src/libs/common:game_storage",
     ":orientation_internal",
@@ -615,6 +616,7 @@ cc_library(
     "//src/libs/common:status_macros",
     "//src/libs/common:utils_base",
     "//src/libs/common:process",
+    "//src/libs/common:step_timing",
     "@opencv_linux//:opencv",
     "@com_google_absl//absl/status:status",
     "@com_google_absl//absl/status:statusor",

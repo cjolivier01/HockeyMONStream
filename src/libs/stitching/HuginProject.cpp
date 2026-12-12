@@ -38,6 +38,7 @@
 #include "absl/status/status.h"
 #include "hstream/src/libs/common/Process.h"
 #include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HomographyMaps.h"
@@ -619,6 +620,10 @@ absl::Status run_checked(
     const fs::path& working_dir,
     std::string* captured = nullptr,
     const std::function<bool()>& is_cancelled = {}) {
+  // Every Hugin tool is timed here: the whole optimizer, projection and canvas
+  // stages are these processes and little else.
+  hm::ScopedStepTimer timer(
+      "calibration", "tool", command.empty() ? std::string() : fs::path(command.front()).filename().string());
   const int exit_code = hm::run_command(
       command,
       working_dir.string(),
@@ -3438,10 +3443,15 @@ absl::Status HuginProject::Configure(
   }
   if (options.is_cancelled && options.is_cancelled())
     return absl::CancelledError("Hugin calibration cancelled before publication");
+  hm::ScopedStepTimer prepare_timer("calibration", "publish-prepare");
   auto prepared_publication = prepare_stitch_generation_publication(staging, game_dir);
+  prepare_timer.Stop();
   if (!prepared_publication.ok())
     return prepared_publication.status();
-  status = publish_artifacts(staging, game_dir, *prepared_publication, &cleanup.prepared, selected_config);
+  {
+    hm::ScopedStepTimer timer("calibration", "publish-commit");
+    status = publish_artifacts(staging, game_dir, *prepared_publication, &cleanup.prepared, selected_config);
+  }
   if (status.ok() && options.progress)
     options.progress("canvas", "complete", "Stitch maps and panorama preview are ready");
   return status;
@@ -3902,8 +3912,11 @@ absl::Status render_staged_project(
   if (!status.ok())
     return status;
 
-  status = validate_staged_artifacts(
-      staging, options.max_canvas_dimension, options.max_output_width, content_crop, options.is_cancelled);
+  {
+    hm::ScopedStepTimer timer("calibration", "canvas-validate");
+    status = validate_staged_artifacts(
+        staging, options.max_canvas_dimension, options.max_output_width, content_crop, options.is_cancelled);
+  }
   if (!status.ok())
     return status;
   if (options.is_cancelled && options.is_cancelled())
@@ -4155,10 +4168,14 @@ absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOption
   HM_RETURN_IF_ERROR(fsync_stitch_path(staging, true));
   if (request.is_cancelled && request.is_cancelled())
     return absl::CancelledError("Reframing cancelled before transaction preparation");
+  hm::ScopedStepTimer prepare_timer("calibration", "publish-prepare");
   auto prepared = prepare_stitch_generation_publication(staging, game_dir);
+  prepare_timer.Stop();
   if (!prepared.ok())
     return prepared.status();
+  hm::ScopedStepTimer commit_timer("calibration", "publish-commit");
   const auto published = publish_artifacts(staging, game_dir, *prepared, &cleanup.prepared, selected_config);
+  commit_timer.Stop();
   if (published.ok() && request.progress)
     request.progress("canvas", "complete", "Edited stitch maps published with the saved camera alignment");
   return published;

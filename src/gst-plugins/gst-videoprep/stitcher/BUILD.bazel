@@ -42,6 +42,7 @@ STITCHER_DEPS = [
     "//src/libs/common:force_pipeline_eos",
     "//src/libs/common:decoded_frame_sequence_meta",
     "//src/libs/common:stitching_frame_pair_meta",
+    "//src/libs/common:step_timing",
     "//src/libs/stitching",
     "//src/libs/stitching:calibration_frame_exif",
     "//src/libs/stitching:live_output_epoch",

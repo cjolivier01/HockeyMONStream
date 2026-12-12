@@ -238,6 +238,15 @@ py_test(
     main = "benchmark_stitching_test.py",
 )
 
+# docs/calibration-wall-time.md: a calibration's phases and timed steps, from its log.
+py_test(
+    name = "calibration_timeline_test",
+    size = "small",
+    srcs = ["calibration_timeline.py", "calibration_timeline_test.py"],
+    imports = ["."],
+    main = "calibration_timeline_test.py",
+)
+
 py_test(
     name = "compare_panorama_detections_test",
     size = "small",
