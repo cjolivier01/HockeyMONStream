@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import csv
 from dataclasses import dataclass
 from fractions import Fraction
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -34,6 +36,87 @@ STATE_PATTERNS = (
 # The generation receipt rebinds inode/ctime identities after a private copy.
 # Compare the actual maps, seam and canvas provenance instead of that receipt.
 CALIBRATION_PATTERNS = ("mapping_*.tif", "seam_file.png", "stitching_canvas_provenance")
+CANCEL_SIGNAL = None
+
+
+class Cancelled(RuntimeError):
+    def __init__(self, number):
+        self.number = number
+        super().__init__(f"Benchmark cancelled by {signal.Signals(number).name}")
+
+
+def check_cancelled():
+    if CANCEL_SIGNAL is not None:
+        raise Cancelled(CANCEL_SIGNAL)
+
+
+@contextmanager
+def cancellation_handlers():
+    # Defer the exception until the child Popen object is assigned. Raising
+    # from the handler itself could strand a just-spawned detached process.
+    global CANCEL_SIGNAL
+    CANCEL_SIGNAL = None
+
+    def requested(number, _frame):
+        global CANCEL_SIGNAL
+        CANCEL_SIGNAL = number
+
+    previous = {number: signal.signal(number, requested) for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+class Console:
+    def __init__(self, stream=None):
+        self.stream = stream if stream is not None else sys.stdout
+        self.color = self.stream.isatty() and "NO_COLOR" not in os.environ and os.environ.get("TERM") != "dumb"
+        self.round = self.mode = None
+
+    def styled(self, text, color):
+        return f"\033[{color}m{text}\033[0m" if self.color else text
+
+    def write(self, text="", color=None):
+        print(self.styled(text, color) if color else text, file=self.stream, flush=True)
+
+    def case(self, case, repetition, repetitions):
+        if repetition != self.round:
+            self.write(f"\nRound {repetition} of {repetitions}", "1;36")
+            self.round, self.mode = repetition, None
+        if case.mode != self.mode:
+            self.write(f"  {mode_title(case.mode)}", "1")
+            self.mode = case.mode
+        self.write("    Measuring source/decode baseline..." if case.mode == "decode" else
+                   f"    Measuring minimize blend {'on' if case.minimize else 'off'}...")
+
+    def summary(self, summary, report):
+        self.write("\nStitching results", "1;36")
+        self.write("  " + f"{'Seam':<15}{'Minimize off':>16}{'Minimize on':>16}{'On vs off':>13}", "1")
+        for mode in MODES:
+            off = summary.get(Case(mode, False).name)
+            on = summary.get(Case(mode, True).name)
+            def rate(row):
+                return f"{row['fps']:.2f} FPS" if row else "—"
+            change = f"{100 * (on['fps'] / off['fps'] - 1):+.1f}%" if off and on and off['fps'] else "—"
+            self.write("  " + f"{mode_title(mode):<15}{rate(off):>16}{rate(on):>16}{change:>13}")
+        if "decode" in summary:
+            self.write(f"\n  Source/decode baseline: {summary['decode']['fps']:.2f} FPS per camera", "1;32")
+        self.write("\nBottleneck evidence", "1;36")
+        for mode in MODES:
+            for minimize in (False, True):
+                row = summary.get(Case(mode, minimize).name)
+                if row:
+                    self.write(f"  {mode_title(mode)}, minimize {'on' if minimize else 'off'}: {row['bottleneck']}", "33")
+        self.write(f"\nReport: {report}", "1;36")
+
+
+def mode_title(mode):
+    return {"laplacian": "Laplacian", "alpha": "Alpha", "gpu-hard-seam": "Hard seam", "decode": "Source baseline"}[mode]
+
+
+CONSOLE = Console()
 
 
 @dataclass(frozen=True)
@@ -89,8 +172,17 @@ def build_runtime(args):
         flags.append(f"--jobs={jobs}")
     argv = shlex.split(args.bazel) + [f"--output_user_root={root}", "build"] + flags
     argv += [f"--symlink_prefix={runtime}/bazel-", "//src/apps/hstream-cli:hstream-cli"]
-    print("Building the native release CLI", flush=True)
-    subprocess.run(argv, cwd=REPO, check=True)
+    CONSOLE.write("Building the native release CLI", "1;36")
+    process = subprocess.Popen(argv, cwd=REPO, start_new_session=True)
+    try:
+        while process.poll() is None:
+            check_cancelled()
+            time.sleep(0.1)
+        check_cancelled()
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, argv)
+    finally:
+        stop_group(process)
     shutil.copy2(REPO / "run.sh", runtime / "run.sh")
     for name in ("configs", "scripts"):
         link = runtime / name
@@ -146,6 +238,7 @@ def snapshot_game(source, destination):
     target = destination / "_hockeymon"
     target.mkdir(parents=True, exist_ok=False)
     for name in before:
+        check_cancelled()
         shutil.copy2(state / name, target / name)
     # This directory contains saved UI calibration inputs, not ownership records.
     if (state / "hstream-ui").is_dir():
@@ -161,7 +254,8 @@ def snapshot_game(source, destination):
 
 def video_info(path):
     output = query(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                    "stream=codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate", "-of", "json", str(path)], 60)
+                    "stream=codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate:stream_side_data=side_data_type,rotation,displaymatrix",
+                    "-of", "json", str(path)], 60)
     if output is None:
         raise ValueError(f"ffprobe failed: {path}")
     streams = json.loads(output).get("streams", [])
@@ -170,17 +264,38 @@ def video_info(path):
     return streams[0]
 
 
+def display_size(fmt):
+    width, height = fmt["width"], fmt["height"]
+    for side in fmt.get("side_data_list", []):
+        if "displaymatrix" in side:
+            matrix = [int(value) for line in side["displaymatrix"].splitlines() if ":" in line
+                      for value in line.split(":", 1)[1].split()]
+            if len(matrix) == 9 and not matrix[2] and not matrix[5] and matrix[8] > 0:
+                if not matrix[1] and not matrix[3] and matrix[0] and matrix[4]:
+                    return width, height
+                if not matrix[0] and not matrix[4] and matrix[1] and matrix[3]:
+                    return height, width
+            raise ValueError("Camera display matrix requires a non-orthogonal transform")
+        if "rotation" in side:
+            angle = float(side["rotation"]) % 360
+            quarter = round(angle / 90)
+            if not math.isclose(angle, quarter * 90, abs_tol=0.01):
+                raise ValueError("Camera display matrix requires a non-orthogonal transform")
+            return (height, width) if quarter % 2 else (width, height)
+    return width, height
+
+
 def decode_config(game, playlists, formats):
     # Keep complete playlists and native camera geometry. This diagnostic omits
     # stereo alignment trims and measures each source's independent output rate.
-    pipeline = {"streammux": {"width": max(f["width"] for f in formats),
-                              "height": max(f["height"] for f in formats)}}
+    sizes = [display_size(fmt) for fmt in formats]
+    pipeline = {"streammux": {"width": max(size[0] for size in sizes), "height": max(size[1] for size in sizes)}}
     for index, (playlist, fmt) in enumerate(zip(playlists, formats)):
         rate = Fraction(fmt["r_frame_rate"])
         uris = [(game / path).as_uri() for path in playlist]
         pipeline[f"source{index}"] = {
             "enable": 1, "uri": uris[0], "uri-list": uris,
-            "stitch-input-width": fmt["width"], "stitch-input-height": fmt["height"],
+            "stitch-input-width": sizes[index][0], "stitch-input-height": sizes[index][1],
             "camera-fps-n": rate.numerator, "camera-fps-d": rate.denominator,
         }
     return {"pipeline": pipeline, "stitching": {"enabled": False}}
@@ -211,11 +326,13 @@ def parse_perf(line):
 
 
 def steady_samples(samples, warmup):
-    positive = [r for r in samples if r["fps"] and all(v > 0 for v in r["fps"])]
-    if not positive:
+    first = next((i for i, r in enumerate(samples) if r["fps"] and all(v > 0 for v in r["fps"])), None)
+    if first is None:
         return []
-    start = positive[0]["elapsed"] + warmup
-    return [r for r in positive[:-1] if r["elapsed"] >= start]
+    start = samples[first]["elapsed"] + warmup
+    # Only startup zeros are discarded. Zeros inside the window represent
+    # decoder/I/O stalls and must remain part of the throughput measurement.
+    return [r for r in samples[first:-1] if r["elapsed"] >= start]
 
 
 def validate_log(text, case):
@@ -315,7 +432,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
     out.mkdir()
     argv = command(args, case, overlay)
     run_env = dict(env, GST_DEBUG_DUMP_DOT_DIR=str(out))
-    print(f"Running {case.name}, repetition {repetition}/{args.repetitions}", flush=True)
+    CONSOLE.case(case, repetition, args.repetitions)
     result = {"case": case.name, "mode": case.mode, "minimize_blend": case.minimize,
               "repetition": repetition, "command": argv, "samples": [], "valid": False}
     telemetry = Telemetry(out, args.gpu_id)
@@ -331,6 +448,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
                 selector.register(process.stdout, selectors.EVENT_READ)
                 pending = b""
                 while selector.get_map():
+                    check_cancelled()
                     if time.monotonic() - began > args.timeout:
                         raise ValueError(f"Run exceeded {args.timeout:g} seconds of wall time")
                     for key, _ in selector.select(timeout=0.25):
@@ -350,6 +468,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
                         log.flush()
                         events.flush()
             result["returncode"] = process.wait(timeout=30)
+        check_cancelled()
         if result["returncode"]:
             raise ValueError(f"Runtime exited with status {result['returncode']}")
         text = (out / "stdout.log").read_text()
@@ -384,7 +503,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
         (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     if error is not None:
         raise error
-    print(f"  {result['fps']:.2f} FPS", flush=True)
+    CONSOLE.write(f"    Result: {result['fps']:.2f} FPS", "32")
     return result
 
 
@@ -431,7 +550,6 @@ def write_report(args, runs, metadata):
         percentage = 100 * row["fps"] / ceiling if ceiling else 0
         lines.append(f"| {case.mode} | {'on' if case.minimize else 'off'} | {row['fps']:.2f} | "
                      f"{row['min_fps']:.2f}–{row['max_fps']:.2f} | {percentage:.1f}% | {row['bottleneck']} |")
-    table_end = len(lines)
     lines += ["", f"Each run processes {args.seconds} seconds of video; the first {args.warmup:g} wall seconds "
               "after the first positive FPS sample and the final sample are excluded. Case order reverses on alternate repetitions.", "",
               "Only Stitching Calibration runs, with unpaced fake sinks and audio/telemetry disabled. "
@@ -445,7 +563,7 @@ def write_report(args, runs, metadata):
               "original calibration files are copied with timestamps. No source recording or calibration is intentionally modified."]
     (args.output / "summary.json").write_text(json.dumps({"metadata": metadata, "summary": summary, "runs": runs}, indent=2) + "\n")
     (args.output / "REPORT.md").write_text("\n".join(lines) + "\n")
-    return "\n".join(lines[:table_end])
+    return summary
 
 
 def main(argv=None):
@@ -513,16 +631,25 @@ def main(argv=None):
     metadata["canvas_provenance"] = (args.game / "_hockeymon/stitching_canvas_provenance").read_text()
     plugin = args.runner.parent / "bazel-bin/src/gst-plugins/gst-videoprep/libnvdsgst_videoprep.so"
     metadata["plugin_sha256"] = digest(plugin) if plugin.is_file() else None
+    runtime_files = {str(p): digest(p) for p in (binary, plugin, args.runner) if p.is_file()}
+    metadata["runtime_hashes"] = runtime_files
     (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
     calibration = fingerprints(args.game / "_hockeymon", CALIBRATION_PATTERNS)
     runs = []
+    CONSOLE.write(f"\nStitching benchmark · {args.game_id} · {platform.node()}", "1;36")
+    CONSOLE.write(f"{args.repetitions} repetitions · {args.seconds} video seconds per case · {args.warmup:g}s warmup")
     try:
         for repetition in range(1, args.repetitions + 1):
             order = cases() if repetition % 2 else list(reversed(cases()))
             for case in order:
+                check_cancelled()
                 if {str(p): digest(p) for p in configs if p.is_file()} != metadata["config_hashes"]:
                     raise ValueError("Configuration changed during the benchmark; rerun with stable settings")
+                if {p: digest(Path(p)) for p in runtime_files} != runtime_files:
+                    raise ValueError("Runtime build changed during the benchmark")
                 runs.append(run_case(args, case, repetition, env, overlay, calibration))
+                if {p: digest(Path(p)) for p in runtime_files} != runtime_files:
+                    raise ValueError("Runtime build changed during the benchmark")
                 write_report(args, runs, metadata)
         if {str(p): digest(p) for p in configs if p.is_file()} != metadata["config_hashes"]:
             raise ValueError("Configuration changed during the benchmark; rerun with stable settings")
@@ -538,12 +665,16 @@ def main(argv=None):
         (args.output / "original-state-check.json").write_text(json.dumps({"unchanged": unchanged}) + "\n")
         if not unchanged:
             print("Source calibration changed during the suite; inspect original-state-check.json", file=sys.stderr)
-    print(write_report(args, runs, metadata))
-    print(f"Full report: {args.output / 'REPORT.md'}")
+    CONSOLE.summary(write_report(args, runs, metadata), args.output / "REPORT.md")
 
 
 if __name__ == "__main__":
     try:
-        main()
+        with cancellation_handlers():
+            main()
+    except Cancelled as error:
+        Console(sys.stderr).write(str(error), "1;31")
+        raise SystemExit(128 + error.number) from None
     except (ValueError, OSError, subprocess.SubprocessError) as error:
-        raise SystemExit(str(error)) from error
+        Console(sys.stderr).write(str(error), "1;31")
+        raise SystemExit(1) from None

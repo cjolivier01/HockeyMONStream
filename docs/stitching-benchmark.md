@@ -16,6 +16,12 @@ so shared checkouts can retain their desktop and Jetson builds.
 Detection, tracking, crop, overlays, audio, display and encoding are disabled.
 The runner checks the enabled stages and rejects an unexpected graph.
 
+Terminal output groups each repetition by seam and finishes with minimize
+off/on columns and their percentage difference. Headings and results use color
+only on a terminal; `NO_COLOR` or `TERM=dumb` disables it. Redirected output and
+saved reports contain no color escapes. In `make` help, this target and the
+`run-*` targets appear under **Actions** rather than **Apps**.
+
 Install Python 3, PyYAML and `ffprobe` alongside the normal build/runtime
 prerequisites. The game lives under `~/Videos`, or `$HM_GAME_DIR`. Save its
 Stitching Calibration first: the benchmark requires existing maps, seam and
@@ -28,6 +34,9 @@ saved Playback start. Runs are sequential, with the case order reversed in
 alternate repetitions. The first five wall seconds after the first positive
 FPS sample and the last sample are excluded. At least three steady samples
 must remain. A fast machine or a short clip may need a longer video interval.
+Zero-FPS samples after startup remain in the measured window, so stalls lower
+the reported throughput. SIGINT, SIGTERM and SIGHUP retire the active run and
+retain its failed result before the benchmark exits.
 A slow machine may take substantially longer than 60 wall seconds per case.
 
 ```sh

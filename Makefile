@@ -175,7 +175,7 @@ BENCHMARK_ARGS ?=
 .PHONY: benchmark-stitching
 benchmark-stitching:
 	@test -n "$$GAME_ID" || { echo 'Usage: make benchmark-stitching GAME_ID=<game>' >&2; exit 2; }
-	python3 scripts/benchmark_stitching.py --build --game-id "$$GAME_ID" $(BENCHMARK_ARGS)
+	@python3 scripts/benchmark_stitching.py --build --game-id "$$GAME_ID" $(BENCHMARK_ARGS)
 
 hstream-finalize:
 	$(BAZEL) build --config=$(BUILD_CONFIG) $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/apps/hstream-finalize:hstream-finalize
@@ -349,6 +349,8 @@ print_targets:
 		'jetson         Build optimized for Jetson (--config=jetson, needs $(JETSON_SYSROOT)).' \
 		'jetson-qt      Build for Jetson with Qt applications (--config=jetson-qt, needs Qt 6 development packages).' \
 		'amd-kernels    Build the portable GPU kernels and tests with native HIP/ROCm (see docs/amd-gpu.md).' \
+		'yolo-custom-lib Build //src/libs/nvdsinfer_custom_impl_Yolo:nvdsinfer_custom_impl_Yolo.' \
+		'hstream-gst-plugins Build the four HStream-owned GStreamer plugins.' \
 		'' \
 		'Apps' \
 		'----' \
@@ -357,22 +359,24 @@ print_targets:
 		'hstream-process-guard Build the local process-tree supervisor.' \
 		'hstream-finalize Build the headless publisher and cleanup supervisor.' \
 		'hstream-calibration-export Build the validated calibration snapshot helper.' \
-		'hstream-prepared-model-validate Validate private prepared model imports.' \
-		'hstream-model-prepare Prepare exact native analytics/ReID model bundles.' \
-		'hstream-model-infer Run exact prepared appearance models with native TensorRT.' \
+		'hstream-prepared-model-validate Build the private prepared-model validator.' \
+		'hstream-model-prepare Build the native analytics/ReID model preparation helper.' \
+		'hstream-model-infer Build the prepared appearance model inference helper.' \
 		'hstream-cli   Build //src/apps/hstream-cli:hstream-cli.' \
-		'benchmark-stitching  Build and benchmark six seam/minimize cases plus decode: GAME_ID=<game>.' \
-		'run-hstream-cli  Run hstream-cli with the canonical hockey config (RENDER sink).' \
 		'hstream-ui    Build //src/apps/hstream-ui:hstream-ui.' \
 		'hstream-web-job Build the headless native web workflow adapter.' \
 		'hstream-experiment-task Build the standalone native workflow task adapter.' \
-		'hstream-workflow Build the task adapter and test the workflow controller.' \
-		'run-hstream-ui   Run the hstream-ui desktop control surface.' \
 		'video-player   Build //src/apps/video-player:video-player.' \
+		'' \
+		'Actions' \
+		'-------' \
+		'benchmark-stitching  Benchmark six seam/minimize cases plus decode: GAME_ID=<game>.' \
+		'run-hstream-cli  Run hstream-cli with the canonical hockey config (RENDER sink).' \
+		'run-hstream-ui   Run the hstream-ui desktop control surface.' \
 		'run-video-player  Run video-player --help (smoke check).' \
-		'yolo-custom-lib Build //src/libs/nvdsinfer_custom_impl_Yolo:nvdsinfer_custom_impl_Yolo.' \
-		'hstream-gst-plugins Build the four HStream-owned GStreamer plugins.' \
-		'qualify-native-onnx Run the non-skippable native/Python ONNX release gate.' \
+		'' \
+		'Packaging & Deployment' \
+		'----------------------' \
 		'deb            Build in Docker; write the package under dist/ubuntu<version> (override DEB_OUTPUT_DIR).' \
 		'deb-ubuntu24   Build the Ubuntu 24.04 package in Docker (pass DEEPSTREAM_DEB=/path/to/deb if needed).' \
 		'deb-ubuntu26   Build the Ubuntu 26.04 package in Docker (output under dist/ubuntu26.04).' \
@@ -397,6 +401,8 @@ print_targets:
 		'Tests' \
 		'-----' \
 		'test           Run Bazel tests with --config=opt.' \
+		'hstream-workflow Build the task adapter and test the workflow controller.' \
+		'qualify-native-onnx Run the non-skippable native/Python ONNX release gate.' \
 		'test-amd-kernels Run the shared pixel and preprocessing tests on AMD.' \
 		'test-amd-video Run VA/HIP hardware decode, processing and encode tests on AMD.' \
 		'test-amd-import Run the VA import suite, the rink map and the scoreboard camera on AMD.' \

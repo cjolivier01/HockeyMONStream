@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 import json
+import io
 import os
 from pathlib import Path
 import signal
+import subprocess
+import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -21,6 +25,42 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(bench.parse_perf('decoder 17.50 (16.00)'), [])
         samples = [{'elapsed': t, 'fps': [fps]} for t, fps in ((0, 0), (10, 80), (11, 70), (15, 60), (16, 20))]
         self.assertEqual(bench.steady_samples(samples, 5), [{'elapsed': 15, 'fps': [60]}])
+
+    def test_midrun_stalls_remain_in_measurement(self):
+        samples = [{'elapsed': i, 'fps': [fps]} for i, fps in enumerate((0, 60, 60, 60, 0, 0, 20, 60, 60, 60))]
+        measured = bench.steady_samples(samples, 0)
+        self.assertEqual(len(measured), 8)
+        self.assertEqual(sum(r['fps'][0] for r in measured) / len(measured), 40)
+
+    def test_rotated_and_reflected_source_geometry(self):
+        fmt = {'width': 3840, 'height': 2160, 'r_frame_rate': '30/1', 'side_data_list': [{'rotation': -90}]}
+        self.assertEqual(bench.display_size(fmt), (2160, 3840))
+        overlay = bench.decode_config(Path('/private/game'), [[Path('left.mp4')], [Path('right.mp4')]], [fmt, fmt])
+        self.assertEqual(overlay['pipeline']['source0']['stitch-input-width'], 2160)
+        self.assertEqual(overlay['pipeline']['streammux']['height'], 3840)
+        fmt['side_data_list'] = [{'displaymatrix': '\n00000000: 0 65536 0\n00000001: 65536 0 0\n00000002: 0 0 1073741824\n'}]
+        self.assertEqual(bench.display_size(fmt), (2160, 3840))
+        fmt['side_data_list'] = [{'rotation': 180}]
+        self.assertEqual(bench.display_size(fmt), (3840, 2160))
+
+    def test_terminal_grouping_and_plain_redirects(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        for stream, color in ((Terminal(), True), (io.StringIO(), False)):
+            with mock.patch.dict(os.environ, {'TERM': 'xterm'}, clear=True):
+                console = bench.Console(stream)
+            console.case(bench.Case('alpha', False), 1, 3)
+            console.case(bench.Case('alpha', True), 1, 3)
+            text = stream.getvalue()
+            self.assertEqual('\033[' in text, color)
+            self.assertEqual(text.count('Round 1 of 3'), 1)
+            self.assertEqual(text.count('Alpha'), 1)
+            self.assertIn('blend off', text)
+            self.assertIn('blend on', text)
+        with mock.patch.dict(os.environ, {'NO_COLOR': '', 'TERM': 'xterm'}):
+            self.assertFalse(bench.Console(Terminal()).color)
 
     def test_unknown_counters_are_not_decoder_proof(self):
         self.assertIn('not established', bench.bottleneck(99, 100, {}))
@@ -119,6 +159,50 @@ class BenchmarkTest(unittest.TestCase):
                 os.kill(pid, 0)
             result = json.loads((root / 'alpha-minimize-off-r1/result.json').read_text())
             self.assertFalse(result['valid'])
+
+    def test_termination_and_hangup_retire_active_case(self):
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=number), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                args = self.run_fixture(root, '''
+                    import os, time
+                    from pathlib import Path
+                    Path('fixture.pid').write_text(str(os.getpid()))
+                    time.sleep(60)
+                ''')
+                driver = root / 'driver.py'
+                values = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
+                driver.write_text(textwrap.dedent(f'''
+                    import os, sys
+                    from pathlib import Path
+                    from types import SimpleNamespace
+                    sys.path.insert(0, {str(Path(bench.__file__).parent)!r})
+                    import benchmark_stitching as bench
+                    args = SimpleNamespace(**{values!r})
+                    for name in ('output', 'runner', 'game'):
+                        setattr(args, name, Path(getattr(args, name)))
+                    bench.shutil.which = lambda _: None
+                    with bench.cancellation_handlers():
+                        bench.run_case(args, bench.Case('alpha'), 1, os.environ, args.output / 'decode.yaml', {{}})
+                '''))
+                parent = subprocess.Popen([sys.executable, str(driver)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    deadline = time.monotonic() + 10
+                    while not (root / 'fixture.pid').exists() and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    self.assertTrue((root / 'fixture.pid').exists())
+                    child = int((root / 'fixture.pid').read_text())
+                    parent.send_signal(number)
+                    parent.wait(timeout=10)
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(child, 0)
+                    result = json.loads((root / 'alpha-minimize-off-r1/result.json').read_text())
+                    self.assertFalse(result['valid'])
+                    self.assertIn('cancelled', result['error'])
+                finally:
+                    if parent.poll() is None:
+                        parent.kill()
+                        parent.wait()
 
 
 if __name__ == '__main__':
