@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import csv
+import ctypes
 from dataclasses import dataclass
 from fractions import Fraction
 import hashlib
@@ -19,6 +20,7 @@ import shlex
 import shutil
 import signal
 import statistics
+import struct
 import subprocess
 import sys
 import threading
@@ -44,6 +46,7 @@ STATE_PATTERNS = (
 # Compare the actual maps, seam and canvas provenance instead of that receipt.
 CALIBRATION_PATTERNS = ("mapping_*.tif", "seam_file.png", "stitching_canvas_provenance")
 CANCEL_SIGNAL = None
+TELEMETRY_INTERVAL_SECONDS = 2
 
 
 class Cancelled(RuntimeError):
@@ -109,6 +112,8 @@ class Console:
         self.suite_started = time.monotonic()
         self.title = f"Stitching benchmark · {args.game_id} · {platform.node()}"
         self.write(f"\n{self.title}", "1;36")
+        self.write(f"GPU: {getattr(args, 'gpu_name', 'unavailable')}. "
+                   f"Calibrated overlap: {format_overlap(getattr(args, 'overlap', None))}.")
         self.write(f"{args.repetitions} repetitions · {args.seconds} video seconds per case · {args.warmup:g}s warmup")
         # Manual refresh stays on the reader thread and is capped at 2 Hz. No
         # rendering thread competes with the workload or survives cancellation.
@@ -128,6 +133,7 @@ class Console:
         self.case_started = time.monotonic()
         self.first_frame = self.rate = self.video_percent = self.eta = None
         self.phase = "Starting / loading calibration"
+        self.telemetry = None
         if case.name in self.rows:
             self.rows[case.name]["status"] = "running"
         if repetition != self.round:
@@ -202,6 +208,12 @@ class Console:
                 detail += f" · ETA {self.eta}"
             progress.add_task("Video", total=100 if self.video_percent is not None else None,
                               completed=self.video_percent or 0, detail=detail)
+        telemetry = getattr(self, "telemetry", None)
+        if telemetry:
+            meters = telemetry.meters()
+            if meters:
+                status.append("\n")
+                status.append(meters, style="dim")
         table = Table(box=box.SIMPLE, expand=True, padding=(0, 1))
         for title, justify in (("Case", "left"), ("Blend min.", "left"), ("Runs", "right"),
                                ("Last FPS", "right"), ("Time", "right"), ("Status", "left")):
@@ -273,6 +285,107 @@ def digest(path):
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             value.update(chunk)
     return value.hexdigest()
+
+
+def format_overlap(overlap):
+    return f"{overlap:.1f}% mapping-extent overlap" if overlap is not None else "unavailable"
+
+
+def calibrated_overlap(state):
+    """Return the overlap of the two calibrated mapping extents.
+
+    Read only the placement headers: this keeps a benchmark setup independent
+    of optional Python image packages and avoids decoding its large mapping
+    images before the timed runs.
+    """
+    try:
+        first, second = (tiff_placement(state / f"mapping_{camera:04d}.tif") for camera in range(2))
+        left = max(first[0], second[0])
+        top = max(first[1], second[1])
+        right = min(first[0] + first[2], second[0] + second[2])
+        bottom = min(first[1] + first[3], second[1] + second[3])
+        overlap = max(0, right - left) * max(0, bottom - top)
+        union = first[2] * first[3] + second[2] * second[3] - overlap
+        return 100 * overlap / union if union else None
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
+def tiff_placement(path):
+    """Read width, height and X/Y position from the first TIFF/BigTIFF IFD."""
+    with path.open("rb") as stream:
+        header = stream.read(16)
+        if len(header) < 8 or header[:2] not in (b"II", b"MM"):
+            raise ValueError("not a TIFF")
+        byteorder = "little" if header[:2] == b"II" else "big"
+        integer = lambda value: int.from_bytes(value, byteorder)
+        magic = integer(header[2:4])
+        if magic == 42:
+            directory, count_size, entry_size, inline_size = integer(header[4:8]), 2, 12, 4
+        elif magic == 43 and len(header) == 16 and integer(header[4:6]) == 8 and not integer(header[6:8]):
+            directory, count_size, entry_size, inline_size = integer(header[8:16]), 8, 20, 8
+        else:
+            raise ValueError("unsupported TIFF")
+        stream.seek(directory)
+        count_bytes = stream.read(count_size)
+        if len(count_bytes) != count_size:
+            raise ValueError("truncated TIFF directory")
+        count = integer(count_bytes)
+        if count > 1024:
+            raise ValueError("oversized TIFF directory")
+        entries = stream.read(entry_size * count)
+        if len(entries) != entry_size * count:
+            raise ValueError("truncated TIFF directory")
+        kinds = {3: (2, "integer"), 4: (4, "integer"), 5: (8, "rational"), 11: (4, "float"),
+                 12: (8, "double"), 16: (8, "integer")}
+        tags = {}
+        for index in range(count):
+            entry = entries[entry_size * index:entry_size * (index + 1)]
+            tag, kind = integer(entry[:2]), integer(entry[2:4])
+            values = integer(entry[4:8 if magic == 42 else 12])
+            offset = 8 if magic == 42 else 12
+            if tag not in (256, 257, 282, 283, 286, 287) or kind not in kinds or values != 1:
+                continue
+            size, encoding = kinds[kind]
+            raw = entry[offset:offset + size] if size <= inline_size else b""
+            if not raw:
+                stream.seek(integer(entry[offset:offset + inline_size]))
+                raw = stream.read(size)
+            if len(raw) != size:
+                raise ValueError("truncated TIFF value")
+            if encoding == "integer":
+                tags[tag] = integer(raw)
+            elif encoding == "rational":
+                denominator = integer(raw[4:])
+                # BigTIFF permits an 8-byte rational inline, but libtiff may
+                # also store it out-of-line. A zero inline denominator is the
+                # unambiguous latter form because valid rationals cannot use it.
+                if not denominator and size == inline_size:
+                    stream.seek(integer(entry[offset:offset + inline_size]))
+                    raw = stream.read(size)
+                    denominator = integer(raw[4:]) if len(raw) == size else 0
+                if not denominator:
+                    raise ValueError("invalid TIFF rational")
+                tags[tag] = integer(raw[:4]) / denominator
+            else:
+                tags[tag] = struct.unpack(("<" if byteorder == "little" else ">") +
+                                          ("f" if encoding == "float" else "d"), raw)[0]
+    if not all(tag in tags for tag in (256, 257, 282, 283, 286, 287)):
+        raise ValueError("TIFF placement missing")
+    if (not all(math.isfinite(tags[tag]) for tag in (256, 257, 282, 283, 286, 287)) or
+            tags[256] <= 0 or tags[257] <= 0 or tags[282] <= 0 or tags[283] <= 0):
+        raise ValueError("invalid TIFF placement")
+    return (int(round(tags[286] * tags[282])), int(round(tags[287] * tags[283])),
+            int(round(tags[256])), int(round(tags[257])))
+
+
+def gpu_name(gpu_id):
+    name = query(["nvidia-smi", f"--id={gpu_id}", "--query-gpu=name", "--format=csv,noheader"], 10)
+    if name:
+        return name.splitlines()[0].strip()
+    if Path("/etc/nv_tegra_release").exists():
+        return "NVIDIA Jetson integrated GPU"
+    return f"GPU {gpu_id} (type unavailable)"
 
 
 def fingerprints(directory, patterns):
@@ -552,16 +665,19 @@ class Telemetry:
     def __init__(self, directory, gpu_id):
         self.directory, self.gpu_id = directory, gpu_id
         self.samples, self.process, self.thread = [], None, None
+        self.lock = threading.Lock()
+        self.gpm = None
 
     def start(self):
         if Path("/etc/nv_tegra_release").exists() and shutil.which("tegrastats"):
             self.kind = "tegrastats"
-            argv = ["tegrastats", "--interval", "500"]
+            argv = ["tegrastats", "--interval", str(TELEMETRY_INTERVAL_SECONDS * 1000)]
         elif shutil.which("nvidia-smi"):
             self.kind = "nvidia-smi"
             fields = "utilization.gpu,utilization.decoder,utilization.memory,power.draw,clocks.current.sm,clocks.current.video,temperature.gpu"
             argv = ["nvidia-smi", f"--id={self.gpu_id}", f"--query-gpu={fields}",
-                    "--format=csv,noheader,nounits", "--loop-ms=500"]
+                    "--format=csv,noheader,nounits", f"--loop-ms={TELEMETRY_INTERVAL_SECONDS * 1000}"]
+            self.gpm = NvmlGpmOccupancy(self.gpu_id)
         else:
             self.kind = "unavailable"
             return
@@ -595,7 +711,21 @@ class Telemetry:
                             sample[name] = int(Path(f"/sys/class/devfreq/{device}/cur_freq").read_text()) / 1e6
                         except (OSError, ValueError):
                             pass
-                self.samples.append(sample)
+                if self.gpm:
+                    occupancy = self.gpm.sample()
+                    if occupancy is not None:
+                        sample["sm_occupancy_percent"] = occupancy
+                with self.lock:
+                    self.samples.append(sample)
+
+    def meters(self):
+        with self.lock:
+            samples = self.samples[-20:]
+        if not samples:
+            return "GPU telemetry: waiting for 2 s sample"
+        labels = [("GPU", "gpu_percent"), ("SM", "sm_occupancy_percent")]
+        rendered = [meter(label, samples, key) for label, key in labels if any(key in item for item in samples)]
+        return "  ".join(rendered) or "GPU telemetry unavailable"
 
     def close(self):
         if self.process:
@@ -607,7 +737,111 @@ class Telemetry:
                 self.process.wait()
             self.thread.join(timeout=5)
             self.process.stdout.close()
-        (self.directory / "hardware.json").write_text(json.dumps({"provider": self.kind, "samples": self.samples}, indent=2))
+        if self.gpm:
+            self.gpm.close()
+        with self.lock:
+            samples = list(self.samples)
+        (self.directory / "hardware.json").write_text(json.dumps({"provider": self.kind,
+                                                                     "sample_interval_seconds": TELEMETRY_INTERVAL_SECONDS,
+                                                                     "samples": samples}, indent=2))
+
+
+def meter(label, samples, key, width=20):
+    values = [sample[key] for sample in samples if key in sample]
+    current = values[-1]
+    levels = "▁▂▃▄▅▆▇█"
+    graph = "".join(
+        levels[min(len(levels) - 1, max(0, round(value * (len(levels) - 1) / 100)))] for value in values[-width:])
+    return f"{label} {current:4.0f}% {graph}"
+
+
+class GpmMetricInfo(ctypes.Structure):
+    _fields_ = [("short_name", ctypes.c_char_p), ("long_name", ctypes.c_char_p), ("unit", ctypes.c_char_p)]
+
+
+class GpmMetric(ctypes.Structure):
+    _fields_ = [("metric_id", ctypes.c_uint), ("nvml_return", ctypes.c_int), ("value", ctypes.c_double),
+                ("info", GpmMetricInfo)]
+
+
+class GpmMetricsGet(ctypes.Structure):
+    _fields_ = [("version", ctypes.c_uint), ("num_metrics", ctypes.c_uint),
+                ("sample1", ctypes.c_void_p), ("sample2", ctypes.c_void_p),
+                ("metrics", GpmMetric * 333)]
+
+
+class GpmSupport(ctypes.Structure):
+    _fields_ = [("version", ctypes.c_uint), ("is_supported_device", ctypes.c_uint)]
+
+
+class NvmlGpmOccupancy:
+    """Best-effort NVML GPM SM occupancy sampler, matching nvtop's metric."""
+    METRIC_SM_OCCUPANCY = 3
+    SUCCESS = 0
+
+    def __init__(self, gpu_id):
+        self.library = self.device = self.previous = None
+        try:
+            self.library = ctypes.CDLL("libnvidia-ml.so.1")
+            self.library.nvmlInit_v2.restype = ctypes.c_int
+            self.library.nvmlDeviceGetHandleByIndex_v2.argtypes = (ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p))
+            self.library.nvmlDeviceGetHandleByIndex_v2.restype = ctypes.c_int
+            for name in ("nvmlGpmSampleAlloc", "nvmlGpmSampleFree", "nvmlGpmSampleGet", "nvmlGpmMetricsGet",
+                         "nvmlGpmQueryDeviceSupport"):
+                getattr(self.library, name)
+            if self.library.nvmlInit_v2() != self.SUCCESS:
+                self.library = None
+                return
+            self.device = ctypes.c_void_p()
+            if self.library.nvmlDeviceGetHandleByIndex_v2(gpu_id, ctypes.byref(self.device)) != self.SUCCESS:
+                self.close()
+                return
+            self.library.nvmlGpmSampleAlloc.argtypes = (ctypes.POINTER(ctypes.c_void_p),)
+            self.library.nvmlGpmSampleAlloc.restype = ctypes.c_int
+            self.library.nvmlGpmSampleFree.argtypes = (ctypes.c_void_p,)
+            self.library.nvmlGpmSampleFree.restype = ctypes.c_int
+            self.library.nvmlGpmSampleGet.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+            self.library.nvmlGpmSampleGet.restype = ctypes.c_int
+            self.library.nvmlGpmMetricsGet.argtypes = (ctypes.POINTER(GpmMetricsGet),)
+            self.library.nvmlGpmMetricsGet.restype = ctypes.c_int
+            self.library.nvmlGpmQueryDeviceSupport.argtypes = (ctypes.c_void_p, ctypes.POINTER(GpmSupport))
+            self.library.nvmlGpmQueryDeviceSupport.restype = ctypes.c_int
+            support = GpmSupport(version=1)
+            if (self.library.nvmlGpmQueryDeviceSupport(self.device, ctypes.byref(support)) != self.SUCCESS or
+                    not support.is_supported_device):
+                self.close()
+        except (AttributeError, OSError):
+            self.library = None
+
+    def sample(self):
+        if not self.library or not self.device:
+            return None
+        current = ctypes.c_void_p()
+        if self.library.nvmlGpmSampleAlloc(ctypes.byref(current)) != self.SUCCESS:
+            return None
+        if self.library.nvmlGpmSampleGet(self.device, current) != self.SUCCESS:
+            self.library.nvmlGpmSampleFree(current)
+            return None
+        previous, self.previous = self.previous, current
+        if not previous:
+            return None
+        metrics = GpmMetricsGet()
+        metrics.version, metrics.num_metrics = 1, 1
+        metrics.sample1, metrics.sample2 = previous, current
+        metrics.metrics[0].metric_id = self.METRIC_SM_OCCUPANCY
+        result = self.library.nvmlGpmMetricsGet(ctypes.byref(metrics))
+        self.library.nvmlGpmSampleFree(previous)
+        if result != self.SUCCESS or metrics.metrics[0].nvml_return != self.SUCCESS:
+            return None
+        return max(0.0, min(100.0, metrics.metrics[0].value))
+
+    def close(self):
+        if self.library and self.previous:
+            self.library.nvmlGpmSampleFree(self.previous)
+            self.previous = None
+        if self.library:
+            self.library.nvmlShutdown()
+        self.library = self.device = None
 
 
 def run_case(args, case, repetition, env, overlay, calibration):
@@ -619,6 +853,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
     result = {"case": case.name, "mode": case.mode, "minimize_blend": case.minimize,
               "repetition": repetition, "command": argv, "samples": [], "valid": False}
     telemetry = Telemetry(out, args.gpu_id)
+    CONSOLE.telemetry = telemetry
     process = None
     began = time.monotonic()
     error = None
@@ -664,7 +899,9 @@ def run_case(args, case, repetition, env, overlay, calibration):
         result["fps_per_source"] = measured_rates(steady, columns, args.perf_interval)
         result["fps"] = min(result["fps_per_source"])
         low, high = began + steady[0]["elapsed"], began + steady[-1]["elapsed"]
-        hardware = [r for r in telemetry.samples if low <= r["timestamp"] <= high]
+        with telemetry.lock:
+            all_hardware = list(telemetry.samples)
+        hardware = [r for r in all_hardware if low <= r["timestamp"] <= high]
         keys = set().union(*(r.keys() for r in hardware)) - {"timestamp"}
         result["hardware"] = {k: statistics.mean(r[k] for r in hardware if k in r) for k in sorted(keys)}
         result["canvas"] = re.findall(r"Stitched canvas size: (\d+) x (\d+)", text)
@@ -717,7 +954,8 @@ def write_report(args, runs, metadata):
                                   k: statistics.mean(r["hardware"][k] for r in measured if k in r["hardware"])
                                   for k in sorted(keys)}}
     ceiling = summary.get("decode", {}).get("fps", 0)
-    lines = ["# Stitching benchmark", "", f"Game: `{args.game_id}`. Host: `{platform.node()}`. Status: **{metadata.get('status', 'running')}**.", "",
+    lines = ["# Stitching benchmark", "", f"Game: `{args.game_id}`. Host: `{platform.node()}`. Status: **{metadata.get('status', 'running')}**.",
+             f"GPU: **{metadata.get('gpu_name', 'unavailable')}**. Calibrated overlap: **{format_overlap(metadata.get('overlap_percent'))}**.", "",
              f"Source/decode baseline: **{ceiling:.2f} FPS per camera** (slower camera, never the sum).", "",
              "| Seam | Minimize blend | FPS | Run range | % of source baseline | Evidence |",
              "|---|---|---:|---:|---:|---|"]
@@ -741,7 +979,9 @@ def write_report(args, runs, metadata):
               "missing counters are unknown, not zero. Jetson decoder clocks alone do not prove decoder saturation.", "",
               "`metadata.json` records hardware, build/config fingerprints and source formats. Each run retains its command, "
               "log, timestamped FPS, hardware samples and pipeline DOT graphs. The recording is linked into a private snapshot; "
-              "original calibration files are copied with timestamps. No source recording or calibration is intentionally modified."]
+              "original calibration files are copied with timestamps. GPU and SM occupancy are sampled every "
+              f"{TELEMETRY_INTERVAL_SECONDS} seconds; SM occupancy appears only on NVIDIA GPUs whose NVML GPM counters support it. "
+              "No source recording or calibration is intentionally modified."]
     (args.output / "summary.json").write_text(json.dumps({"metadata": metadata, "summary": summary, "runs": runs}, indent=2) + "\n")
     (args.output / "REPORT.md").write_text("\n".join(lines) + "\n")
     return summary
@@ -786,6 +1026,8 @@ def main(argv=None):
     args.output.mkdir(parents=True, exist_ok=False)
     args.game = args.output / "games" / args.game_id
     playlists, original = snapshot_game(source, args.game)
+    args.overlap = calibrated_overlap(args.game / "_hockeymon")
+    args.gpu_name = gpu_name(args.gpu_id)
     formats = [video_info(args.game / playlist[0]) for playlist in playlists]
     overlay = args.output / "decode.yaml"
     overlay.write_text(yaml.safe_dump(decode_config(args.game, playlists, formats)))
@@ -796,7 +1038,8 @@ def main(argv=None):
     env["HM_CONFIG_ROOT"] = env.get("HM_CONFIG_ROOT", str(args.runner.parent / "configs"))
     metadata = {"status": "running", "host": platform.node(), "platform": platform.platform(), "runner": str(args.runner),
                 "binary": str(binary.resolve()), "binary_sha256": digest(binary), "source_game": str(source),
-                "source_formats": formats, "original_state": original,
+                "source_formats": formats, "original_state": original, "gpu_name": args.gpu_name,
+                "overlap_percent": args.overlap,
                 "git_head": query(["git", "-C", str(REPO), "rev-parse", "HEAD"]),
                 "git_diff": query(["git", "-C", str(REPO), "diff", "--", "WORKSPACE.bazel"]),
                 "nvidia": query(["nvidia-smi", "-q"]), "power_mode": query(["nvpmodel", "-q"]),
