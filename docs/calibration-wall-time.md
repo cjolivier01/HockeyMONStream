@@ -224,7 +224,8 @@ this game, and its job and ownership records. The copied state is about 5 GB.
 Both runs start in the checkout after a release build (`./perf`). Timeline 3
 is the CLI on the new game. `HM_GAME_DIR` is the directory that holds the
 copy. Each line of stdout gets epoch seconds in front, which is the tool's
-third input format:
+third input format. The run leaves the game calibrated: remove
+`$new/_hockeymon` before repeating it, or the next run has nothing to solve.
 
 ```
 out=/var/tmp/calperf/cli-1
@@ -299,7 +300,7 @@ dialogs. What each step has to become:
 
 | Step | Today | Budget |
 | --- | ---: | ---: |
-| `hstream-cli --clean` helper processes | 1.0 to 3.8 s | 0, removed |
+| `hstream-cli --clean` helper process | 1.0 to 3.2 s | 0, removed |
 | Process start to the captured frames | 5.2 to 13.0 s | 2.0 s |
 | Stills: download, encode what is kept, tag | 39.8 s | 1.5 s |
 | Match features | 6.2 s | 1.0 s |
@@ -322,8 +323,9 @@ boundaries only, and each needs its own records before it can be held to a
 number.
 
 Today's column is not one run. The solve's rows are timeline 3's and the
-dialog rows timeline 2's. The ranges span the timelines: one helper took 1.0 s
-and two took 3.8 s in timeline 2, the process reached its frames in 5.2 s in
+dialog rows timeline 2's. The ranges span the timelines: the helper at Play
+took 1.0 s in timeline 2 and 3.2 s in timeline 1 (the Clean click's own helper
+comes before Play), the process reached its frames in 5.2 s in
 timeline 3 and in 13.0 s in timeline 1, and the rebuild took 3.3 s in timeline
 2 and 14.9 s for the playback graph in timeline 1. The mask pass is the range
 given under "What the time is spent on".
