@@ -277,14 +277,26 @@ absl::Status publish_model_file(const fs::path& source, const fs::path& target, 
       return absl::OkStatus();
   }
 
-  const fs::path temporary =
-      target.parent_path() / ("." + target.filename().string() + "." + std::to_string(::getpid()) + ".tmp");
-  fs::remove(temporary, error);
+  // A shared home can have simultaneous publishers with the same PID on
+  // different hosts. Reserve a private directory before creating the hard link.
+  const std::string pattern = (target.parent_path() / ("." + target.filename().string() + ".XXXXXX")).string();
+  std::vector<char> writable(pattern.begin(), pattern.end());
+  writable.push_back('\0');
+  if (!::mkdtemp(writable.data()))
+    return absl::InternalError("Unable to stage cached ONNX model: " + std::string(std::strerror(errno)));
+  struct StagingDirectory {
+    fs::path path;
+    ~StagingDirectory() {
+      std::error_code ignored;
+      fs::remove_all(path, ignored);
+    }
+  } staging{fs::path(writable.data())};
+  const fs::path temporary = staging.path / target.filename();
   error.clear();
   fs::create_hard_link(source, temporary, error);
   if (error) {
     error.clear();
-    fs::copy_file(source, temporary, fs::copy_options::overwrite_existing, error);
+    fs::copy_file(source, temporary, fs::copy_options::none, error);
   }
   if (error) {
     const std::string message = error.message();

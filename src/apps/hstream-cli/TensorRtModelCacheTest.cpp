@@ -427,6 +427,17 @@ int main(int argc, char** argv) {
     ok &= expect(
         cached["property"]["raw-output-file-write"].as<bool>(),
         "raw-output-file-write must remain a boolean instead of being treated as a path");
+    // A publisher on another host can have the same PID and cache key. Its
+    // in-progress file must survive our own cold ONNX publication.
+    const fs::path other_publisher =
+        cached_onnx.parent_path() / ("." + cached_onnx.filename().string() + "." + std::to_string(::getpid()) + ".tmp");
+    std::ofstream(other_publisher) << "another host is publishing";
+    fs::remove(cached_onnx);
+    auto concurrent_pipeline = pipeline_for("infer.yaml");
+    ok &= expect(prepare_cache(concurrent_pipeline, configs).ok(), "cold ONNX publication must use private staging");
+    std::string retained;
+    std::getline(std::ifstream(other_publisher), retained);
+    ok &= expect(retained == "another host is publishing", "a matching PID must not replace another publisher's file");
   }
 
   // BF16 and ordinary inference share one lock even when runners encounter

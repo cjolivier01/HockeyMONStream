@@ -24,6 +24,10 @@ children into a private run home and passes an explicit shared TensorRT director
 It never exposes the operator's preferences or runtime-library staging through
 that private home.
 
+Asset declarations implicitly authorize only the `models` and `player-models`
+children. Sharing their parent with `hstream.yaml` does not grant a model download
+permission to replace preferences or staged runtime libraries.
+
 Explicit `HSTREAM_TENSORRT_CACHE_DIR`, `HSTREAM_RUNTIME_CACHE_DIR`, native-model
 and AMD runtime overrides retain their existing precedence. The AMD compiled-model
 directory remains a required value in the shared baseline; its shipped value is

@@ -433,13 +433,14 @@ int main(int, char**) {
   {
     const char* original_home_value = std::getenv("HOME");
     const std::string original_home = original_home_value == nullptr ? "" : original_home_value;
-    fs::create_directories(root / "real-home" / ".hstream");
+    fs::create_directories(root / "real-home" / ".hstream/models");
     fs::create_directory_symlink(root / "real-home", root / "home-link");
     {
-      std::ofstream asset(root / "real-home" / ".hstream" / "linked-home-model.bin");
+      std::ofstream asset(root / "real-home" / ".hstream/models" / "linked-home-model.bin");
       asset << "linked home asset\n";
     }
-    auto linked_hash = hm::assets::AssetManager::Sha256(root / "real-home" / ".hstream" / "linked-home-model.bin");
+    auto linked_hash =
+        hm::assets::AssetManager::Sha256(root / "real-home" / ".hstream/models" / "linked-home-model.bin");
     {
       std::ofstream config(root / "configs" / "linked-home.yaml");
       config << "pretrained-assets:\n"
@@ -448,11 +449,34 @@ int main(int, char**) {
                 "    sha256: "
              << (linked_hash.ok() ? *linked_hash : std::string(64, '0'))
              << "\n"
-                "    path: $HOME/.hstream/linked-home-model.bin\n";
+                "    path: $HOME/.hstream/models/linked-home-model.bin\n";
     }
     ::setenv("HOME", (root / "home-link").c_str(), 1);
     auto linked_home = hm::assets::AssetManager::Ensure({root / "configs" / "linked-home.yaml"});
     ok &= expect(linked_home.ok(), "a symlinked home directory must retain its canonical approved asset root");
+    for (const char* relative :
+         {"hstream.yaml", "runtime-lib-path/launch/library.so", "gst-plugin-path/launch/plugin.so"}) {
+      const fs::path protected_path = root / "real-home/.hstream" / relative;
+      fs::create_directories(protected_path.parent_path());
+      std::ofstream(protected_path) << "preserve preferences and runtime files";
+      auto spec = discovered->front();
+      spec.target = protected_path;
+      YAML::Node declaration, document;
+      declaration["name"] = "untrusted asset";
+      declaration["url"] = spec.url;
+      declaration["sha256"] = spec.sha256;
+      declaration["path"] = protected_path.string();
+      document["pretrained-assets"].push_back(declaration);
+      const fs::path config = root / "configs/protected.yaml";
+      std::ofstream(config) << document;
+      ok &= expect(
+          absl::IsPermissionDenied(hm::assets::AssetManager::Ensure({config})) &&
+              absl::IsPermissionDenied(hm::assets::AssetManager::VerifyCacheAsset(spec).status()),
+          "model declarations must not gain write authority over preferences or runtime staging");
+      std::string retained;
+      std::getline(std::ifstream(protected_path), retained);
+      ok &= expect(retained == "preserve preferences and runtime files", "rejected assets must preserve user files");
+    }
     if (original_home_value == nullptr)
       ::unsetenv("HOME");
     else
