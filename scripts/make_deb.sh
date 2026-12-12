@@ -621,7 +621,7 @@ for native_config in ds_hockey_app_config.yaml ds_hockey_configure_stitching.yam
   for packaged_native_model in \
       efficient-loftr-outdoor-opt-a2cbdcfef0ddb5cd.onnx; do
     sed -i \
-      "s#\\\$HOME/.cache/hstream/models/${packaged_native_model}#${INSTALL_PREFIX}/pretrained/native-calibration/${packaged_native_model}#g" \
+      "s#\\\$HOME/.hstream/models/${packaged_native_model}#${INSTALL_PREFIX}/pretrained/native-calibration/${packaged_native_model}#g" \
       "${STAGING}${INSTALL_PREFIX}/configs/${native_config}"
   done
 done
@@ -630,10 +630,10 @@ done
 # download target for the nonredistributable hockey YOLO checkpoint.
 hockey_yolo_model="hm_crowdhuman_yolov8_m_1984_736_epoch90-4b701af53e11cd79.onnx"
 sed -i \
-  "s#onnx-file: ../pretrained/deepstream/yolov8/${hockey_yolo_model}#onnx-file: \$HOME/.cache/hstream/models/${hockey_yolo_model}#g" \
+  "s#onnx-file: ../pretrained/deepstream/yolov8/${hockey_yolo_model}#onnx-file: \$HOME/.hstream/models/${hockey_yolo_model}#g" \
   "${STAGING}${INSTALL_PREFIX}/configs/config_infer_yolov8_hockey.yaml"
 if ! grep -Fqx \
-    "  onnx-file: \$HOME/.cache/hstream/models/${hockey_yolo_model}" \
+    "  onnx-file: \$HOME/.hstream/models/${hockey_yolo_model}" \
     "${STAGING}${INSTALL_PREFIX}/configs/config_infer_yolov8_hockey.yaml"; then
   echo "ERROR: installed hockey YOLO config does not preserve its per-user model path." >&2
   exit 1
@@ -661,7 +661,7 @@ fi
 "${HSTREAM_ASSETS}" --package-assets --print-targets "${TOPDIR}/configs/ds_hockey_app_config.yaml" \
   > "${asset_manifest}"
 pretrained_root="$(readlink -f "${TOPDIR}/pretrained" 2>/dev/null || true)"
-model_cache_root="$(readlink -f "${HOME}/.cache/hstream/models" 2>/dev/null || true)"
+model_cache_root="$(readlink -f "${HOME}/.hstream/models" 2>/dev/null || true)"
 while IFS= read -r asset; do
   [[ -n "${asset}" ]] || continue
   [[ "${asset}" != *.engine ]] || continue
@@ -741,9 +741,9 @@ append_path() {
 }
 
 # Managed jobs own their cache; ordinary launches use the per-user registry.
-GST_REGISTRY_DIR="${HSTREAM_RUNTIME_CACHE_DIR:-${HOME}/.cache}/gstreamer-1.0"
+GST_REGISTRY_DIR="${HSTREAM_RUNTIME_CACHE_DIR:-${HOME}/.hstream}/gstreamer-1.0"
 mkdir -p "${GST_REGISTRY_DIR}"
-export GST_REGISTRY="${GST_REGISTRY_DIR}/registry.hstream.$(uname -m).bin"
+export GST_REGISTRY="${GST_REGISTRY_DIR}/registry.hstream.$(uname -m).$(uname -n).bin"
 
 prepend_path GST_PLUGIN_PATH "${INSTALL_DIR}/lib/gst-plugins"
 prepend_path GST_PLUGIN_PATH "/opt/nvidia/deepstream/deepstream/lib/gst-plugins"

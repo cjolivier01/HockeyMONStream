@@ -60,6 +60,14 @@ absl::StatusOr<AmdProgramSettings> ResolveAmdProgramSettings(const YAML::Node& c
     auto cache_directory = Required(config, "model_cache.directory").as<std::string>();
     const auto cache_bytes = Integer<size_t>(config, "model_cache.maximum_entry_bytes");
     if (cache_enabled) {
+      const std::string home_token = "{user_home}";
+      if (cache_directory.rfind(home_token + '/', 0) == 0) {
+        const char* home = std::getenv("HOME");
+        if (!home || !*home)
+          return absl::InvalidArgumentError("model_cache with {user_home} requires HOME");
+        cache_directory.replace(0, home_token.size(), home);
+      }
+      // Retain the old token for explicitly configured cache locations.
       const std::string token = "{user_cache}";
       if (cache_directory.rfind(token + '/', 0) == 0) {
         const char* xdg = std::getenv("XDG_CACHE_HOME");

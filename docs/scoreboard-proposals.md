@@ -47,7 +47,7 @@ Saved-polygon playback performs no new work, and no frame processing path
 loads the model, copies video to the CPU, or polls for suggestions.
 
 The native asset is downloaded on demand to
-`~/.cache/hstream/models/scoreboard-mask2former-r50-3d7fc57ac7ab4513.onnx`.
+`~/.hstream/models/scoreboard-mask2former-r50-3d7fc57ac7ab4513.onnx`.
 The existing asset manager verifies its full SHA-256 and publishes it
 atomically. `HM_SCOREBOARD_ONNX_MODEL` selects an explicit local model for
 development/offline use; it must have the same tensor contract. HockeyMON

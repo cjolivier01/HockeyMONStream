@@ -256,8 +256,8 @@ void PrivateHomeReuse() {
   fs::file_time_type engine_write_time;
   for (const char* name : {"first-run", "second-run"}) {
     const auto private_home = fixture.directory / name / "home";
-    fs::create_directories(private_home / ".cache/hstream");
-    fs::create_directory_symlink(shared_cache, private_home / ".cache/hstream/player-models");
+    fs::create_directories(private_home / ".hstream");
+    fs::create_directory_symlink(shared_cache, private_home / ".hstream/player-models");
     ::setenv("HOME", private_home.c_str(), 1);
     auto pipeline = fixture.Pipeline();
     const auto status = PreparePlayerModelCache(pipeline, fixture.directory, options);

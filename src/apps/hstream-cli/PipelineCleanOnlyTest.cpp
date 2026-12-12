@@ -175,7 +175,7 @@ int main(int argc, char** argv) {
   const bool missing_tracker_ignored = run_clean("missing-tracker-clean-only-test", {"--clean"}, nullptr) &&
       !fs::exists(missing_tracker_game / "_hockeymon/seam_file.png");
 
-  const bool no_asset_download = !fs::exists(root / "home" / ".cache" / "hstream" / "models");
+  const bool no_asset_download = !fs::exists(root / "home" / ".hstream" / "models");
   fs::remove_all(root);
   if (!full_clean_ok || !default_config_from_executable || !partial_clean_ok || !synchronization_preserved ||
       !combined_clean_ok || !mismatched_runtime_token_rejected || !incomplete_context_skipped ||

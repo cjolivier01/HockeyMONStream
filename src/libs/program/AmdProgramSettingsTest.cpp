@@ -19,7 +19,8 @@ int main(int argc, char** argv) {
     return 2;
   try {
     // Bazel omits the user's HOME/XDG settings. This resolver creates no files.
-    Check(setenv("XDG_CACHE_HOME", "/tmp/hstream-config-test-cache", 1) == 0, "Cannot set test cache base");
+    Check(setenv("HOME", "/tmp/hstream-config-test-home", 1) == 0, "Cannot set test home");
+    Check(setenv("XDG_CACHE_HOME", "/tmp/hstream-config-test-cache", 1) == 0, "Cannot set unrelated XDG cache");
     auto baseline = hm::baseline_config::load_from_root(std::filesystem::path(argv[1]).parent_path());
     Check(baseline.ok(), "Cannot load baseline");
     const auto settings = hm::program::ResolveAmdProgramSettings(baseline->values);
@@ -55,7 +56,8 @@ int main(int argc, char** argv) {
             changed->tracker.keep_lost_frames == 0,
         "Explicit settings were ignored");
     Check(
-        settings->model_cache && settings->model_cache->directory.is_absolute() &&
+        settings->model_cache &&
+            settings->model_cache->directory == "/tmp/hstream-config-test-home/.hstream/migraphx" &&
             settings->model_cache->maximum_entry_bytes == 2147483648ULL,
         "Missing shipped cache policy");
     override["runtime"]["amd"]["model_cache"]["directory"] = "/tmp/explicit-model-cache";

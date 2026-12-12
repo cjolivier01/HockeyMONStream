@@ -339,13 +339,9 @@ fs::path Builder(const PlayerModelCacheOptions& options) {
 fs::path CacheRoot(const PlayerModelCacheOptions& options) {
   if (!options.cache_root.empty())
     return fs::weakly_canonical(fs::absolute(options.cache_root));
-  if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg) {
-    Require(fs::path(xdg).is_absolute(), "XDG_CACHE_HOME must be absolute");
-    return fs::weakly_canonical(fs::path(xdg) / "hstream/player-models");
-  }
   const char* home = std::getenv("HOME");
   Require(home && *home, "Cannot resolve the user model cache directory");
-  return fs::weakly_canonical(fs::path(home) / ".cache/hstream/player-models");
+  return fs::weakly_canonical(fs::path(home) / ".hstream/player-models");
 }
 YAML::Node Manifest(const pa::CatalogModel& model, const YAML::Node& identity, const std::string& engine_digest) {
   auto manifest = YAML::Load(model.contract_json);

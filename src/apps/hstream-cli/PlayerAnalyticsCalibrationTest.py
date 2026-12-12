@@ -17,6 +17,7 @@ def main():
         saved.write_text("team: {enabled: true}\n")
         environment = dict(os.environ)
         environment.update(
+            HOME=str(root / "home"),
             HM_GAME_DIR=str(root / "games"),
             XDG_CONFIG_HOME=str(root / "config"),
             XDG_CACHE_HOME=str(root / "cache"),

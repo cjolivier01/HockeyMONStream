@@ -553,8 +553,15 @@ std::string bazel_solib_directory_name() {
 #endif
 }
 
+std::string runtime_host_key() {
+  gchar* digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, g_get_host_name(), -1);
+  const std::string key(digest, 16);
+  g_free(digest);
+  return key;
+}
+
 std::string runtime_launch_key() {
-  return "launch-" + std::to_string(static_cast<unsigned long>(::getpid()));
+  return "launch-" + runtime_host_key() + "-" + std::to_string(static_cast<unsigned long>(::getpid()));
 }
 
 bool manages_its_own_window(GstElement* sink) {
@@ -776,10 +783,9 @@ absl::StatusOr<fs::path> select_runtime_cache_root(const fs::path& root) {
       candidates.push_back(fs::path(value) / suffix);
   };
   add_environment_candidate("HSTREAM_RUNTIME_CACHE_DIR");
-  candidates.push_back(root / ".cache");
   add_environment_candidate("TEST_TMPDIR", "hstream-runtime-cache");
-  add_environment_candidate("XDG_CACHE_HOME", "hstream");
-  add_environment_candidate("HOME", ".cache/hstream");
+  add_environment_candidate("HOME", ".hstream");
+  candidates.push_back(root / ".cache");
 
   std::error_code ec;
   for (const fs::path& candidate : candidates) {
@@ -790,7 +796,7 @@ absl::StatusOr<fs::path> select_runtime_cache_root(const fs::path& root) {
       ec.clear();
       continue;
     }
-    const fs::path probe = candidate / (".write-probe-" + std::to_string(static_cast<unsigned long>(::getpid())));
+    const fs::path probe = candidate / (".write-probe-" + runtime_launch_key());
     fs::remove(probe, ec);
     ec.clear();
     if (!fs::create_directory(probe, ec) || ec) {
@@ -1001,16 +1007,16 @@ absl::Status configure_pipeline_runtime_environment(const char* argv0) {
   fs::create_directories(registry_dir, ec);
   if (ec) {
     if (const char* home = std::getenv("HOME"); home && *home) {
-      registry_dir = fs::path(home) / ".cache/gstreamer-1.0";
+      registry_dir = fs::path(home) / ".hstream/gstreamer-1.0";
       ec.clear();
       fs::create_directories(registry_dir, ec);
     }
   }
   if (!ec) {
-    const std::string registry =
-        (registry_dir /
-         ("registry.hstream.native-onnx-v1." + host_arch_name() + "." + runtime.output_configuration + ".bin"))
-            .string();
+    const std::string registry = (registry_dir /
+                                  ("registry.hstream.native-onnx-v1." + host_arch_name() + "." + runtime_host_key() +
+                                   "." + runtime.output_configuration + ".bin"))
+                                     .string();
     setenv("GST_REGISTRY", registry.c_str(), 1);
   }
 

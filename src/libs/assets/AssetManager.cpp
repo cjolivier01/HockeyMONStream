@@ -525,7 +525,7 @@ std::vector<fs::path> allowed_roots(const AssetSpec& spec) {
       "/opt/hstream/pretrained",
   };
   if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0')
-    roots.push_back((fs::path(home) / ".cache" / "hstream").lexically_normal());
+    roots.push_back((fs::path(home) / ".hstream").lexically_normal());
   if (const char* extra = std::getenv("HSTREAM_ASSET_ROOTS"); extra != nullptr) {
     std::istringstream values(extra);
     std::string value;

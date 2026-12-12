@@ -433,14 +433,13 @@ int main(int, char**) {
   {
     const char* original_home_value = std::getenv("HOME");
     const std::string original_home = original_home_value == nullptr ? "" : original_home_value;
-    fs::create_directories(root / "real-home" / ".cache" / "hstream");
+    fs::create_directories(root / "real-home" / ".hstream");
     fs::create_directory_symlink(root / "real-home", root / "home-link");
     {
-      std::ofstream asset(root / "real-home" / ".cache" / "hstream" / "linked-home-model.bin");
+      std::ofstream asset(root / "real-home" / ".hstream" / "linked-home-model.bin");
       asset << "linked home asset\n";
     }
-    auto linked_hash =
-        hm::assets::AssetManager::Sha256(root / "real-home" / ".cache" / "hstream" / "linked-home-model.bin");
+    auto linked_hash = hm::assets::AssetManager::Sha256(root / "real-home" / ".hstream" / "linked-home-model.bin");
     {
       std::ofstream config(root / "configs" / "linked-home.yaml");
       config << "pretrained-assets:\n"
@@ -449,7 +448,7 @@ int main(int, char**) {
                 "    sha256: "
              << (linked_hash.ok() ? *linked_hash : std::string(64, '0'))
              << "\n"
-                "    path: $HOME/.cache/hstream/linked-home-model.bin\n";
+                "    path: $HOME/.hstream/linked-home-model.bin\n";
     }
     ::setenv("HOME", (root / "home-link").c_str(), 1);
     auto linked_home = hm::assets::AssetManager::Ensure({root / "configs" / "linked-home.yaml"});
@@ -463,7 +462,7 @@ int main(int, char**) {
     const char* original_roots_value = std::getenv("HSTREAM_ASSET_ROOTS");
     const std::string original_roots = original_roots_value == nullptr ? "" : original_roots_value;
     const fs::path cache = root / "shared-models";
-    const fs::path alias = root / "private-home" / ".cache" / "hstream" / "models";
+    const fs::path alias = root / "private-home" / ".hstream" / "models";
     const fs::path escaped_cache = root / "shared-models-escape";
     fs::create_directories(cache);
     fs::create_directories(escaped_cache);

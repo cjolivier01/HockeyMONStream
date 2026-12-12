@@ -838,7 +838,7 @@ absl::StatusOr<RinkMapWorkResult> UpdateRinkMap(
     const char* override_path = std::getenv("HM_RINK_LANDMARKS_ONNX_MODEL");
     QString model_path = override_path && *override_path
         ? QString::fromLocal8Bit(override_path)
-        : QDir::home().filePath(".cache/hstream/models/rink-landmarks-mask2former-swin-s-76b96e34a9386267.onnx");
+        : QDir::home().filePath(".hstream/models/rink-landmarks-mask2former-swin-s-76b96e34a9386267.onnx");
     if (!(override_path && *override_path)) {
       hm::assets::AssetSpec spec;
       spec.name = "Rink landmarks";

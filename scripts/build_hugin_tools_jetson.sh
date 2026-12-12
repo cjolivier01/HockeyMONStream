@@ -15,7 +15,7 @@ CACHE_FORMAT=hugin-2022-vigra-1.11.1-r2
 
 OUTPUT_DIR=""
 EXPORT_SOURCES_DIR=""
-CACHE_DIR="${HOME}/.cache/hstream/jetson-hugin-tools"
+CACHE_DIR="${HOME}/.hstream/jetson-hugin-tools"
 
 usage() {
   cat <<'USAGE'

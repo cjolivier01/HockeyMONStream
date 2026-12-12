@@ -523,7 +523,7 @@ void RunGenerations(
 int Run(const std::filesystem::path& structural_camera) {
   hm::media::test::Directory dir;
   const auto baseline = Take(hm::baseline_config::load_from_root(structural_camera.parent_path()));
-  g_assert_cmpint(setenv("XDG_CACHE_HOME", dir.path.c_str(), 1), ==, 0);
+  g_assert_cmpint(setenv("HOME", dir.path.c_str(), 1), ==, 0);
   const auto tracker_config = Take(hm::program::ResolveAmdProgramSettings(baseline.values)).tracker;
   const auto camera_config = dir.path / "effective-camera.yaml";
   std::ofstream(camera_config) << Take(

@@ -124,7 +124,7 @@ scripts/reference_run.py measure --runs 3 --source-fps 59.94 MEMORY \
 - `MEMORY` is `--nvidia-gpu 0`, or `--vram-file` with the AMD card's
   `/sys/class/drm/cardN/device/mem_info_vram_used`.
 - `CLI` is the `hstream-cli` that was built. The AMD one selects its private
-  VA runtime and MIGraphX core itself from `~/.cache/hstream`, where
+  VA runtime and MIGraphX core itself from `~/.hstream`, where
   `make perf-rocm` puts them, as [AMD status and tests](amd-gpu.md) describes.
   Runtimes kept elsewhere are named with `--env HSTREAM_AMD_VA_RUNTIME=` and
   `--env HSTREAM_AMD_MIGRAPHX_RUNTIME=`.
@@ -414,7 +414,7 @@ telemetry and the independent policy evaluation. The shipped CLI workload above
 uses its separate Program runner, different detector precision and no telemetry.
 The archives, SQLite telemetry, per-run probes, raw memory samples and timing
 report are on ripper under
-`~/.cache/hstream/qualification/amd-program/dec3-production-graph-bc013a567/`.
+`~/.hstream/qualification/amd-program/dec3-production-graph-bc013a567/`.
 
 The earlier direct AMD camera loaded the same base camera YAML but omitted the
 configured fixed-edge angle that the native camera applies to every living box.

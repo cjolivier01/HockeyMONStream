@@ -185,7 +185,7 @@ def main():
   parser.add_argument("--game-id", required=True)
   parser.add_argument("--samples", type=int, default=64)
   cache = Path(os.environ.get("HSTREAM_TENSORRT_CACHE_DIR",
-               str(Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "hstream/tensorrt")))
+               str(Path.home() / ".hstream/tensorrt")))
   parser.add_argument("--cache", type=Path, default=cache / "recording-int8")
   args = parser.parse_args()
   if not 16 <= args.samples <= 256:

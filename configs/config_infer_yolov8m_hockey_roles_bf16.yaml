@@ -23,10 +23,10 @@ property:
   net-scale-factor: 0.0039215697906911373
   model-color-format: 0
   # Iter 412500: original-background hockey with 2x official-containing frames; person/goalie/official.
-  onnx-file: $HOME/.cache/hstream/models/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39.onnx
+  onnx-file: $HOME/.hstream/models/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39.onnx
   # Built automatically for the selected model/GPU/runtime; do not commit this engine.
-  model-engine-file: $HOME/.cache/hstream/models/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39.onnx_b2_gpu0_{gpu}_bf16.engine
-  labelfile-path: $HOME/.cache/hstream/models/hockey_roles_person_goalie_official.txt
+  model-engine-file: $HOME/.hstream/models/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39.onnx_b2_gpu0_{gpu}_bf16.engine
+  labelfile-path: $HOME/.hstream/models/hockey_roles_person_goalie_official.txt
   batch-size: 2
   # DeepStream has no BF16 network-mode. Startup builds/validates BF16 before loading it.
   network-mode: 0

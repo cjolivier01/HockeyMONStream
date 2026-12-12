@@ -119,7 +119,7 @@ pipeline parity tests.
 /path/to/export-env/bin/python scripts/prepare_player_models.py build \
   --export-dir /path/to/new/pose-export \
   --builder bazel-bin/src/apps/player-model-builder/player-model-builder \
-  --output "$HOME/.cache/hstream/player-models/pose-prepared-generation"
+  --output "$HOME/.hstream/player-models/pose-prepared-generation"
 ```
 
 `export` downloads only the chosen pinned public pose/action checkpoint, or accepts a

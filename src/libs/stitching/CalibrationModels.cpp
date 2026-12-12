@@ -28,7 +28,7 @@ absl::StatusOr<std::filesystem::path> model_target_path(
     if (home == nullptr || *home == '\0') {
       return absl::NotFoundError(std::string(override_name) + " is unset and HOME is unavailable");
     }
-    path = std::filesystem::path(home) / ".cache" / "hstream" / "models" / content_addressed_name;
+    path = std::filesystem::path(home) / ".hstream" / "models" / content_addressed_name;
   }
   return path;
 }

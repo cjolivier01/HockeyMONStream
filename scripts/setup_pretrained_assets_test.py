@@ -17,14 +17,14 @@ pretrained-assets:
     on-demand: true
     redistributable: true
     url: https://example.invalid/packaged.onnx
-    path: $HOME/.cache/hstream/models/packaged.onnx
+    path: $HOME/.hstream/models/packaged.onnx
   - name: private
     redistributable: false
     url: https://example.invalid/private.onnx
-    path: $HOME/.cache/hstream/models/private.onnx
+    path: $HOME/.hstream/models/private.onnx
   - name: unmarked
     url: https://example.invalid/unmarked.onnx
-    path: $HOME/.cache/hstream/models/unmarked.onnx
+    path: $HOME/.hstream/models/unmarked.onnx
   - name: in-tree
     redistributable: true
     url: https://example.invalid/in-tree.onnx
@@ -37,7 +37,7 @@ APP_YAML = Path("app.yaml")
 def selected(model_cache_dir=""):
     """Return {name: target} for the assets a packaging prefetch would act on.
 
-    HOME is pinned so the declared `$HOME/.cache/...` targets resolve the same
+    HOME is pinned so the declared `$HOME/.hstream/...` targets resolve the same
     way under a bazel sandbox, which does not export one.
     """
     args = argparse.Namespace(model_cache_dir=model_cache_dir)
@@ -98,7 +98,7 @@ class ModelCacheOverrideTest(unittest.TestCase):
 
     def test_no_override_keeps_the_declared_cache_path(self):
         home, targets = selected()
-        self.assertEqual(targets["packaged"], home / ".cache/hstream/models/packaged.onnx")
+        self.assertEqual(targets["packaged"], home / ".hstream/models/packaged.onnx")
 
 
 if __name__ == "__main__":

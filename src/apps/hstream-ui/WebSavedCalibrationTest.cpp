@@ -1361,6 +1361,10 @@ void sparse_still_defaults(const QString& binary) {
 }
 } // namespace
 int main(int argc, char** argv) {
+  QTemporaryDir home;
+  if (!home.isValid())
+    return 1;
+  qputenv("HOME", home.path().toUtf8());
   QGuiApplication app(argc, argv);
   try {
     const bool promotion_only = argc == 3 && std::string(argv[2]) == "--promotion-review-only";

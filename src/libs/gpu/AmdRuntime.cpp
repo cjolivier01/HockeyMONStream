@@ -289,10 +289,8 @@ std::string OsVersion() {
 }
 
 fs::path CacheRoot() {
-  if (const auto cache = Variable("XDG_CACHE_HOME"); cache && !cache->empty())
-    return fs::path(*cache) / "hstream";
   if (const auto home = Variable("HOME"); home && !home->empty())
-    return fs::path(*home) / ".cache" / "hstream";
+    return fs::path(*home) / ".hstream";
   return {};
 }
 } // namespace
@@ -347,7 +345,7 @@ absl::StatusOr<AmdRuntimeSelection> FindAmdRuntime(const AmdRuntimeQuery& query)
   } else if (!supplied_va.empty() && supplied_va_problem.empty()) {
     selection.va = supplied_va;
   } else if (query.cache_root.empty()) {
-    selection.notes.push_back("no private VA runtime: neither XDG_CACHE_HOME nor HOME is set");
+    selection.notes.push_back("no private VA runtime: HOME is not set");
   } else if (query.os_version.empty()) {
     selection.notes.push_back("no private VA runtime: os-release has no VERSION_ID");
   } else {
@@ -560,7 +558,9 @@ absl::Status UseAmdRuntime(char** argv, std::vector<std::string>* notes, fs::pat
   // this backend's scanner cache from desktop GStreamer and other hosts
   // sharing HOME (VA factories are bound to the host's render nodes).
   const auto managed = Variable("HSTREAM_RUNTIME_CACHE_DIR");
-  const fs::path root = managed && !managed->empty() ? fs::path(*managed) : fs::path(g_get_user_cache_dir()) / "hstream";
+  const fs::path root = managed && !managed->empty() ? fs::path(*managed) : CacheRoot();
+  if (root.empty())
+    return absl::FailedPreconditionError("AMD GStreamer registry requires HOME or HSTREAM_RUNTIME_CACHE_DIR");
   const fs::path directory = root / "gstreamer-1.0";
   std::error_code error;
   fs::create_directories(directory, error);

@@ -15,7 +15,7 @@ def main(binary):
     binary = Path(binary).resolve()
     with tempfile.TemporaryDirectory(prefix="hstream-model-prepare-test-") as temporary:
         root = Path(temporary)
-        environment = dict(os.environ, XDG_CACHE_HOME=str(root / "cache"))
+        environment = dict(os.environ, HOME=str(root / "home"), XDG_CACHE_HOME=str(root / "cache"))
         environment.pop("HSTREAM_UI_PARENT_PID", None)
 
         def command(name, content, executable=binary):
