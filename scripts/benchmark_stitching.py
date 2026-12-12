@@ -462,7 +462,10 @@ def decode_config(game, playlists, formats):
         uris = [(game / path).as_uri() for path in playlist]
         pipeline[f"source{index}"] = {
             "enable": 1, "uri": uris[0], "uri-list": uris,
-            "stitch-input-width": sizes[index][0], "stitch-input-height": sizes[index][1],
+            # Nonzero stitch geometry makes the native configurator force RGBA
+            # even with stitching disabled. Let sources negotiate native caps;
+            # only the mux needs the display-oriented canvas dimensions above.
+            "stitch-input-width": 0, "stitch-input-height": 0,
             "camera-fps-n": rate.numerator, "camera-fps-d": rate.denominator,
         }
     return {"pipeline": pipeline, "stitching": {"enabled": False}}
@@ -611,7 +614,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
     out = args.output / f"{case.name}-r{repetition}"
     out.mkdir()
     argv = command(args, case, overlay)
-    run_env = dict(env, GST_DEBUG_DUMP_DOT_DIR=str(out))
+    run_env = dict(env, GST_DEBUG_DUMP_DOT_DIR=str(out), GST_DEBUG_NO_COLOR="1")
     CONSOLE.case(case, repetition, args.repetitions)
     result = {"case": case.name, "mode": case.mode, "minimize_blend": case.minimize,
               "repetition": repetition, "command": argv, "samples": [], "valid": False}
