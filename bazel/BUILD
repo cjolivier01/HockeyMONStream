@@ -1,5 +1,7 @@
 load(":cuda_dependencies.bzl", "cuda_dependencies")
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
+load("@rules_cc//cc:defs.bzl", "cc_test")
+load("@rules_python//python:defs.bzl", "py_test")
 
 # Loaded by the pin's build file and by the installed SDK's, and read by
 # scripts/sync_deepstream_sources.py --check.

@@ -60,10 +60,10 @@ absl::StatusOr<QString> executable(const QProcess& process) {
   QStringList candidates{
       directory + "/hstream-process-guard",
       directory + "/../hstream-process-guard/hstream-process-guard",
-      application + ".runfiles/kstream/src/apps/hstream-process-guard/hstream-process-guard"};
+      application + ".runfiles/_main/src/apps/hstream-process-guard/hstream-process-guard"};
   for (const auto& key : {"RUNFILES_DIR", "TEST_SRCDIR"})
     if (!environment.value(key).isEmpty())
-      candidates << environment.value(key) + "/kstream/src/apps/hstream-process-guard/hstream-process-guard";
+      candidates << environment.value(key) + "/_main/src/apps/hstream-process-guard/hstream-process-guard";
   candidates
       << QDir(process.workingDirectory()).filePath("bazel-bin/src/apps/hstream-process-guard/hstream-process-guard");
   candidates << QStandardPaths::findExecutable(

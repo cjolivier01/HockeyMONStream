@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
   }
   const QString expected = QFileInfo(
                                QCoreApplication::applicationFilePath() +
-                               ".runfiles/kstream/src/gst-plugins/gst-videoprep/libnvdsgst_videoprep.so")
+                               ".runfiles/_main/src/gst-plugins/gst-videoprep/libnvdsgst_videoprep.so")
                                .canonicalFilePath();
   GstElementFactory* factory = gst_element_factory_find("playcropper");
   GstPlugin* plugin = factory ? gst_plugin_feature_get_plugin(GST_PLUGIN_FEATURE(factory)) : nullptr;

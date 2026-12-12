@@ -1,4 +1,5 @@
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 INCLUDE_PREFIX = "hstream/src/libs/player_analytics/"
 

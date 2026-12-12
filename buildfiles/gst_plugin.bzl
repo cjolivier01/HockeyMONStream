@@ -1,3 +1,4 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary")
 load("//bazel:backend.bzl", "NVIDIA_ONLY", "NVIDIA_ONLY_TAG")
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 
@@ -34,7 +35,7 @@ def gst_cc_plugin(
         ])
         plugin_tags = tags + [NVIDIA_ONLY_TAG]
         plugin_constraints = target_compatible_with + NVIDIA_ONLY
-    native.cc_binary(
+    cc_binary(
         name = "lib" + name + ".so",
         srcs = srcs + hdrs,
         tags = plugin_tags,

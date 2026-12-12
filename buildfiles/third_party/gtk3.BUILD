@@ -1,7 +1,13 @@
 
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# The headers of an installed library are system headers: -isystem, as before
+# Bazel 9 made a target's `includes` plain -I.
+package(features = ["system_include_paths"])
+
 cc_library(
     name = "gtk3",
-    hdrs = glob(["**/*.h"]),
+    hdrs = glob(["**/*.h"], allow_empty = True),
     copts = [
     ],
     linkopts = [
@@ -16,7 +22,7 @@ cc_library(
 
 cc_library(
     name = "pango",
-    hdrs = glob(["**/*.h"]),
+    hdrs = glob(["**/*.h"], allow_empty = True),
     includes = ["."],
     linkopts = [
       "-lpango-1.0",
@@ -31,7 +37,7 @@ cc_library(
 
 cc_library(
     name = "harfbuzz",
-    hdrs = glob(["**/*.h"]),
+    hdrs = glob(["**/*.h"], allow_empty = True),
     includes = ["."],
     linkopts = [
       "-lharfbuzz",
@@ -41,7 +47,7 @@ cc_library(
 
 cc_library(
     name = "cairo",
-    hdrs = glob(["**/*.h"]),
+    hdrs = glob(["**/*.h"], allow_empty = True),
     linkopts = [
       "-lcairo-gobject",
       "-lcairo ",
@@ -55,7 +61,7 @@ cc_library(
 
 cc_library(
     name = "gdk-pixbuf",
-    hdrs = glob(["**/*.h"]),
+    hdrs = glob(["**/*.h"], allow_empty = True),
     includes = ["."],
     linkopts = [
       "-lgdk_pixbuf-2.0",
@@ -65,7 +71,7 @@ cc_library(
 
 cc_library(
     name = "atk",
-    hdrs = glob(["**/*.h"]),
+    hdrs = glob(["**/*.h"], allow_empty = True),
     includes = ["."],
     linkopts = [
       "-latk-1.0",

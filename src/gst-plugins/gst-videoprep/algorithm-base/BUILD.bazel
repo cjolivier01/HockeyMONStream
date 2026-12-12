@@ -1,6 +1,7 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
 load("//bazel:backend.bzl", "AMD_ONLY", "NVIDIA_ONLY")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-videoprep/algorithm-base"
 

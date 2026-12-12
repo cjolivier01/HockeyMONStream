@@ -469,9 +469,27 @@ if [[ "${PACKAGE_QT}" == 1 ]]; then
   package_elfs+=("${STAGING}${INSTALL_PREFIX}/bin/hstream-web-job")
 fi
 
+# The directory Bazel gives a repository that MODULE.bazel names. Under
+# external/ and in a binary's runfiles `exiftool` is `+http_archive+exiftool`,
+# and the scheme has changed between Bazel releases, so read it from the
+# mapping the binary's runfiles record: source repository, name, directory.
+bazel_repository_directory() {
+  local mapping="$1.runfiles/_repo_mapping" directory
+  if [[ ! -f "${mapping}" ]]; then
+    echo "ERROR: $1 has no runfiles repository mapping; was it built by Bazel?" >&2
+    return 1
+  fi
+  directory="$(awk -F, -v name="$2" '$1 == "" && $2 == name { print $3; exit }' "${mapping}")"
+  if [[ -z "${directory}" ]]; then
+    echo "ERROR: $1 does not carry the repository '$2' in its runfiles." >&2
+    return 1
+  fi
+  printf '%s\n' "${directory}"
+}
+
 # Keep the pinned ExifTool and its Perl modules together, as in Bazel runfiles.
 # Distro ExifTool versions (especially Jammy on Jetson) lack current camera tags.
-exiftool_runtime="${HSTREAM_CLI}.runfiles/exiftool"
+exiftool_runtime="${HSTREAM_CLI}.runfiles/$(bazel_repository_directory "${HSTREAM_CLI}" exiftool)"
 if [[ ! -f "${exiftool_runtime}/exiftool" || ! -f "${exiftool_runtime}/lib/Image/ExifTool.pm" ]]; then
   echo "ERROR: pinned ExifTool runtime is missing from hstream-cli runfiles." >&2
   exit 1
@@ -502,7 +520,7 @@ for elf in "${all_elfs[@]}"; do
   done < <(collect_bundled_libs "${elf}")
 done
 
-# ONNX Runtime is pinned by WORKSPACE and is not assumed to exist as a distro
+# ONNX Runtime is pinned by MODULE.bazel and is not assumed to exist as a distro
 # package. collect_bundled_libs stages its shared library; preserve the
 # upstream notices alongside it.
 BAZEL_OUTPUT_BASE="${HSTREAM_BAZEL_OUTPUT_BASE:-}"
@@ -523,7 +541,7 @@ case "${PKG_ARCH}" in
     exit 1
     ;;
 esac
-ORT_SOURCE="${BAZEL_OUTPUT_BASE}/external/${ORT_REPOSITORY}"
+ORT_SOURCE="${BAZEL_OUTPUT_BASE}/external/$(bazel_repository_directory "${HSTREAM_CLI}" "${ORT_REPOSITORY}")"
 if [[ ! -f "${ORT_SOURCE}/LICENSE" || ! -f "${ORT_SOURCE}/ThirdPartyNotices.txt" ]]; then
   echo "ERROR: pinned ONNX Runtime notices were not found under ${ORT_SOURCE}" >&2
   exit 1

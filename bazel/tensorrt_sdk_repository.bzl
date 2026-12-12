@@ -8,6 +8,8 @@ def _tensorrt_sdk_impl(ctx):
     ctx.symlink(libraries["nvinfer"], "lib/libnvinfer.so")
     ctx.symlink(libraries["nvonnxparser"], "lib/libnvonnxparser.so")
     ctx.file("BUILD.bazel", """
+load("@rules_cc//cc:defs.bzl", "cc_import", "cc_library")
+
 cc_import(name = "infer", shared_library = "lib/libnvinfer.so")
 cc_import(name = "onnx_parser", shared_library = "lib/libnvonnxparser.so")
 cc_library(
