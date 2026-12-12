@@ -942,6 +942,13 @@ int main(int argc, char** argv) {
         write_game_config(game / "_hockeymon/config.yaml", 128, "timed-mask", false, 1, "akaze-hamming"),
         "Timed mask fixture must be written");
     YAML::Node config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    // Synthetic rectilinear crops, as in the watchdog fixture: the named lens
+    // profile of the older fixtures needs the NONA backend.
+    config["stitching"]["camera_config"] = "manual";
+    config["stitching"]["camera_automation"]["fov"] = false;
+    config["stitching"]["camera_automation"]["lens"] = false;
+    config["stitching"]["input_lens"] =
+        YAML::Load("{projection: rectilinear, optimization: auto, distortion: [0, 0, 0], center_offset: [0, 0]}");
     config["stitching"]["mapping_backend"] = "opencv-magsac";
     config["stitching"]["projection"] = "rectilinear";
     config["stitching"]["rink_mask_frame_time"] = "-00:00:01";
