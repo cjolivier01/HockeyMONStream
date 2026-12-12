@@ -1638,7 +1638,8 @@ command runs without them. Package discovery and installation are pending.
 
 `ProgramFileOutput` prefers an unnamed `O_TMPFILE` on the destination
 filesystem. Filesystems without that facility, including NFS, use a hidden
-named temporary in the same pinned destination directory. Only after every
+named temporary in the same pinned destination directory. Both modes create
+and publish through `/proc/self/fd`, which remains required. Only after every
 sink reports EOS does it flush the file and create the final name without
 replacement. Encoded sinks release their duplicated descriptor after EOS and
 AAC editing. The named commit closes the writer before removing the matching
