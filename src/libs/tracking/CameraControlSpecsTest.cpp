@@ -90,7 +90,7 @@ int main() {
            {"Breakaway_Catch_Up_Gain_x100", 150, "1.50x"},
            {"Breakaway_Speed_Limit_Scale_x10", 25, "2.5x"},
            {"Max_Speed_X_x10", 123, "12.3 px/frame"},
-           {"Max_Accel_Y_x10", 40, "4.0 px/frame each frame"},
+           {"Max_Accel_Y_x10", 40, "4.0 px/frame²"},
            {"Zoom_In_Aggressiveness", 25, "25"},
            {"Ignore_Largest_Count", 3, "3"},
            {"Oversized_Player_Percent", 100, "100%"}})
@@ -98,6 +98,14 @@ int main() {
         FormatCameraControlValue(CameraControlPresentationFor(id), stored) == reading,
         std::string("Camera control ") + id + " reads " +
             FormatCameraControlValue(CameraControlPresentationFor(id), stored) + " rather than " + reading);
+
+  // A slider's endpoints drop the unit the reading above them carries.
+  Check(
+      FormatCameraControlValue(CameraControlPresentationFor("Max_Accel_Y_x10"), 40, false) == "4.0",
+      "A slider endpoint must read as a bare number");
+  Check(
+      FormatCameraControlValue(CameraControlPresentationFor("Breakaway_Group_Share_x100"), 100, false) == "100",
+      "A percentage endpoint must read as a bare number");
 
   bool threw = false;
   try {

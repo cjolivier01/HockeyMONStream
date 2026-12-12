@@ -571,8 +571,9 @@ struct CameraExperimentDialog::Impl {
       if (!slider)
         return;
       reading->setText(QString::fromStdString(FormatCameraControlValue(*presentation, slider->value())));
-      lowest->setText(QString::fromStdString(FormatCameraControlValue(*presentation, slider->minimum())));
-      highest->setText(QString::fromStdString(FormatCameraControlValue(*presentation, slider->maximum())));
+      // Bare numbers at the ends; the reading above them carries the unit.
+      lowest->setText(QString::fromStdString(FormatCameraControlValue(*presentation, slider->minimum(), false)));
+      highest->setText(QString::fromStdString(FormatCameraControlValue(*presentation, slider->maximum(), false)));
     }
 
     // The stored domain, as CameraSliderSpec and the main window's widgets
@@ -925,7 +926,9 @@ struct CameraExperimentDialog::Impl {
         control.percent->setRange(0, std::numeric_limits<double>::max());
         // Keyboard tracking stays on here too; see the count above.
         control.percent->setSuffix(QString::fromLatin1(presentation.unit));
-        control.percent->setMaximumWidth(180);
+        // Narrower than the main window's 180: this panel is narrower, and
+        // the field holds max_digits10 decimals it will never need.
+        control.percent->setMaximumWidth(110);
         control.field = control.percent;
         break;
       }

@@ -23312,12 +23312,17 @@ bool test_camera_experiment_initial_controls(HStreamWindow* window) {
       auto* highest = window->findChild<QLabel*>("cameraMaximum_" + id);
       differs(reading && lowest && highest, "a reading and two endpoint labels");
       if (reading && lowest && highest) {
-        const auto reads = [&](QLabel* label, int value) {
-          return label->text() == QString::fromStdString(FormatCameraControlValue(presentation, value));
+        const auto reads = [&](QLabel* label, int value, bool with_unit) {
+          return label->text() == QString::fromStdString(FormatCameraControlValue(presentation, value, with_unit));
         };
-        differs(reads(reading, program_slider->value()), "a reading in its own units");
-        differs(reads(lowest, program_slider->minimum()), "a minimum in its own units");
-        differs(reads(highest, program_slider->maximum()), "a maximum in its own units");
+        // The reading names the unit; the endpoints are bare, so a long unit
+        // cannot squeeze the slider out of a narrow panel.
+        differs(reads(reading, program_slider->value(), true), "a reading in its own units");
+        differs(reads(lowest, program_slider->minimum(), false), "a bare minimum");
+        differs(reads(highest, program_slider->maximum(), false), "a bare maximum");
+        differs(
+            QString(presentation.unit).isEmpty() || !lowest->text().endsWith(presentation.unit),
+            "endpoints without the unit the reading already carries");
       }
       // The dialog's own row reads the same way over its own range.
       auto* experiment_reading = dialog->findChild<QLabel*>("experimentReading_" + id);
@@ -23327,12 +23332,13 @@ bool test_camera_experiment_initial_controls(HStreamWindow* window) {
           experiment_reading && experiment_lowest && experiment_highest,
           "a reading and two endpoint labels in the experiment row");
       if (experiment_reading && experiment_lowest && experiment_highest) {
-        const auto reads_experiment = [&](QLabel* label, int value) {
-          return label->text() == QString::fromStdString(FormatCameraControlValue(presentation, value));
+        const auto reads_experiment = [&](QLabel* label, int value, bool with_unit) {
+          return label->text() == QString::fromStdString(FormatCameraControlValue(presentation, value, with_unit));
         };
-        differs(reads_experiment(experiment_reading, experiment_slider->value()), "an experiment reading in units");
-        differs(reads_experiment(experiment_lowest, experiment_slider->minimum()), "an experiment minimum in units");
-        differs(reads_experiment(experiment_highest, experiment_slider->maximum()), "an experiment maximum in units");
+        differs(
+            reads_experiment(experiment_reading, experiment_slider->value(), true), "an experiment reading in units");
+        differs(reads_experiment(experiment_lowest, experiment_slider->minimum(), false), "a bare experiment minimum");
+        differs(reads_experiment(experiment_highest, experiment_slider->maximum(), false), "a bare experiment maximum");
       }
     }
     // The same plain-language explanation on hover in both places.

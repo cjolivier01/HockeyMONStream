@@ -31,6 +31,7 @@
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QProgressBar>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QScrollArea>
 #include <QtWidgets/QScrollBar>
 #include <QtWidgets/QSizeGrip>
 #include <QtWidgets/QSlider>
@@ -138,6 +139,44 @@ void set_control_value(QWidget& root, const QString& id, double value) {
   } else {
     throw std::runtime_error(("Missing experiment widget: experimentValue_" + id).toStdString());
   }
+}
+
+// Every parameter row has to fit the panel it is in. The other assertions
+// reach the reading and endpoint labels through findChild, which succeeds
+// just as well when they are scrolled out of sight -- and a value and a
+// maximum the reader cannot see is the misreading this all exists to stop.
+bool control_rows_fit() {
+  CameraExperimentDialog dialog({}, nullptr, {{"Ignore_Referees", 1}, {"Ignore_Goalies", 1}});
+  dialog.show();
+  QCoreApplication::processEvents();
+  bool fits = true;
+  auto* tabs = widget<QTabWidget>(dialog, "experimentControlTabs");
+  for (int index = 0; index < tabs->count(); ++index) {
+    tabs->setCurrentIndex(index);
+    QCoreApplication::processEvents();
+    auto* scroll = qobject_cast<QScrollArea*>(tabs->widget(index));
+    if (!scroll)
+      continue;
+    const std::string tab = tabs->tabText(index).toStdString();
+    auto* bar = scroll->horizontalScrollBar();
+    if (bar && bar->isVisible() && bar->maximum() > bar->minimum()) {
+      std::cerr << "Camera experiment tab " << tab << " scrolls sideways, hiding its readings and maxima\n";
+      fits = false;
+    }
+    const int right = scroll->viewport()->mapToGlobal(QPoint(scroll->viewport()->width(), 0)).x();
+    for (QLabel* label : scroll->findChildren<QLabel*>()) {
+      const QString name = label->objectName();
+      if (!name.startsWith("experimentReading_") && !name.startsWith("experimentMaximum_"))
+        continue;
+      const int edge = label->mapToGlobal(QPoint(label->width(), 0)).x();
+      if (edge > right) {
+        std::cerr << "Camera experiment " << name.toStdString() << " sits " << (edge - right)
+                  << " px past the " << tab << " panel\n";
+        fits = false;
+      }
+    }
+  }
+  return fits;
 }
 
 QJsonObject camera_capture_geometry(CameraExperimentDialog& dialog) {
@@ -2479,7 +2518,8 @@ int main(int argc, char** argv) {
     if (app.arguments().size() == 3 && app.arguments()[1] == "--confirmation")
       return confirmation(app.arguments()[2]) ? 0 : 1;
     return camera_capture_test::tests() && recording_version_controls() && recorded_only_preparation() &&
-            legacy_source_controls() && smoke() && screenshot_export_inventory() && responsive_worker()
+            legacy_source_controls() && control_rows_fit() && smoke() && screenshot_export_inventory() &&
+            responsive_worker()
         ? 0
         : 1;
   } catch (const std::exception& error) {

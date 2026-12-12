@@ -115,9 +115,11 @@ Notes:
   that `widget` field; the main window still derives its own choice from the
   stored domain, so the table records what it builds rather than driving it,
   and the UI test is what holds the two together. A slider reads its position
-  and both of its endpoints in those
-  units, so a range that begins at 50% is not mistaken for a value halfway
-  along a 0-100 scale, and labels carry no `x10`/`x100` suffix. Add
+  in those units and labels its two ends with bare numbers, so a range that
+  begins at 50% is not mistaken for a value halfway along a 0-100 scale, and
+  labels carry no `x10`/`x100` suffix. Keep a unit short enough for the
+  narrowest panel: `control_rows_fit` in `camera_experiment_dialog_test`
+  fails when a reading or a maximum lands outside its tab. Add
   a control to that table in the same change that adds it to the specs;
   `camera_control_specs_test` fails otherwise, and `sync_stream_contract.py`
   carries the table to the browser.

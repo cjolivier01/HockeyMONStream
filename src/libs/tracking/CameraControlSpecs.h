@@ -314,13 +314,15 @@ inline constexpr CameraControlPresentation kCameraControlPresentation[] = {
      1,
      " frames",
      "After a stretch where the camera was told not to stop, brake over this many frames. Only the quick inner box "
-     "is ever given those stretches. These are standard-rate frames; the runner converts them for this recording."},
+     "is ever given those stretches, and Program sends this setting to the outer box, so it does nothing unless a "
+     "trial applies it to the fast box. These are standard-rate frames; the runner converts them for this "
+     "recording."},
     {"Overshoot_Speed_Ratio_x100",
      CameraControlWidget::kSlider,
      100,
      "x",
-     "How much of its speed the camera keeps each frame after running past a breakaway, used only when the brake "
-     "above is set to zero frames. 0.70x keeps seven tenths. It is taken for a frame at the standard rate."},
+     "How much of its speed the camera keeps each frame after running past a breakaway, used only when Overshoot "
+     "stop-delay is zero. 0.70x keeps seven tenths. It is taken for a frame at the standard rate."},
     {"Breakaway_Skater_Speed_x10",
      CameraControlWidget::kSlider,
      10,
@@ -372,15 +374,15 @@ inline constexpr CameraControlPresentation kCameraControlPresentation[] = {
     {"Max_Accel_X_x10",
      CameraControlWidget::kSlider,
      10,
-     " px/frame each frame",
+     " px/frame²",
      "A hand-set ceiling on how quickly the camera may pick up sideways speed. Zero keeps the ceiling worked out "
-     "from the rink. This is a standard-rink speed; the runner converts it for this recording."},
+     "from the rink. This is measured on a standard rink; the runner converts it for this recording."},
     {"Max_Accel_Y_x10",
      CameraControlWidget::kSlider,
      10,
-     " px/frame each frame",
+     " px/frame²",
      "A hand-set ceiling on how quickly the camera may pick up up-and-down speed. Zero keeps the ceiling worked "
-     "out from the rink. This is a standard-rink speed; the runner converts it for this recording."},
+     "out from the rink. This is measured on a standard rink; the runner converts it for this recording."},
     {"Ignore_Referees",
      CameraControlWidget::kToggle,
      1,
@@ -434,7 +436,14 @@ inline int CameraControlDisplayDecimals(const CameraControlPresentation& present
 }
 
 // The reading of one stored value, units included: "1.46x", "50%", "12 frames".
-inline std::string FormatCameraControlValue(const CameraControlPresentation& presentation, double stored) {
+// A slider's two endpoints pass with_unit = false and read as bare numbers,
+// the way a slider's tick marks do: the reading above them already names the
+// unit, and repeating a unit at both ends leaves a narrow
+// panel no room for the slider itself.
+inline std::string FormatCameraControlValue(
+    const CameraControlPresentation& presentation,
+    double stored,
+    bool with_unit = true) {
   char text[64];
   std::snprintf(
       text,
@@ -442,6 +451,6 @@ inline std::string FormatCameraControlValue(const CameraControlPresentation& pre
       "%.*f%s",
       CameraControlDisplayDecimals(presentation),
       stored / presentation.display_divisor,
-      presentation.unit);
+      with_unit ? presentation.unit : "");
   return text;
 }

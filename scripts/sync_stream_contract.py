@@ -1130,7 +1130,13 @@ def generate(root, *, native_revision=None, include_revision=True):
             qt_stage="program",
             qt_tab="Motion" if identifier.startswith("Max_") else "Tracking",
             qt_order=list(specs).index(identifier) + 5,
-            qt_slider=spec["maximum"] != 1,
+            # The same widget, units and help the other loop carries, so a
+            # reader of `fields` sees one shape for all 27 controls.
+            qt_slider=spec["widget"] == "slider",
+            widget=spec["widget"],
+            display_divisor=spec["display_divisor"],
+            unit=spec["unit"],
+            description=spec["description"],
         )
         if spec["maximum"] == 1:
             fields[-1]["qt_toggle"] = True

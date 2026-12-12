@@ -499,9 +499,9 @@ QLabel* make_value_label(const QString& object_name, const QString& value) {
 // The reading of one slider position. Play-tracking controls name their own
 // units in the shared table; the tone and rotation sliders keep the bare
 // number their own presentation already uses.
-QString camera_slider_reading(const QString& id, int value) {
+QString camera_slider_reading(const QString& id, int value, bool with_unit = true) {
   if (const CameraControlPresentation* presentation = FindCameraControlPresentation(id.toStdString()))
-    return QString::fromStdString(FormatCameraControlValue(*presentation, value));
+    return QString::fromStdString(FormatCameraControlValue(*presentation, value, with_unit));
   return QString::number(value);
 }
 
@@ -520,9 +520,9 @@ void refresh_camera_slider_row(QWidget* row, const QString& id, const QSlider* s
   if (!row)
     return;
   if (auto* minimum = row->findChild<QLabel*>("cameraMinimum_" + id))
-    minimum->setText(camera_slider_reading(id, slider->minimum()));
+    minimum->setText(camera_slider_reading(id, slider->minimum(), false));
   if (auto* maximum = row->findChild<QLabel*>("cameraMaximum_" + id))
-    maximum->setText(camera_slider_reading(id, slider->maximum()));
+    maximum->setText(camera_slider_reading(id, slider->maximum(), false));
 }
 
 void set_control_help(QWidget* control, const QString& description) {
@@ -25835,10 +25835,13 @@ QSlider* HStreamWindow::addSlider(
   // along a 0-100 scale.
   row->addWidget(name, 0, 0, 1, 2);
   row->addWidget(value_label, 0, 2);
-  row->addWidget(make_endpoint_label("cameraMinimum_" + id, camera_slider_reading(id, slider->minimum())), 1, 0);
+  row->addWidget(make_endpoint_label("cameraMinimum_" + id, camera_slider_reading(id, slider->minimum(), false)), 1, 0);
   row->addWidget(slider, 1, 1);
   row->addWidget(
-      make_endpoint_label("cameraMaximum_" + id, camera_slider_reading(id, slider->maximum())), 1, 2, Qt::AlignRight);
+      make_endpoint_label("cameraMaximum_" + id, camera_slider_reading(id, slider->maximum(), false)),
+      1,
+      2,
+      Qt::AlignRight);
   row->setColumnStretch(1, 1);
   layout->addWidget(row_widget);
   return slider;
