@@ -5195,6 +5195,10 @@ void HStreamWindow::loadBaselineDefaults() {
   if (default_blend.ok())
     default_blend_mode_ = QString::fromStdString(hm::stitching::BlendModeName(*default_blend));
   default_blend_feather_fraction_ = blend->feather_fraction;
+  const auto minimize = hm::stitching::ResolveMinimizeBlend({baseline_layer_, user_layer_});
+  if (!minimize.ok())
+    throw std::invalid_argument(minimize.status().ToString());
+  default_minimize_blend_ = *minimize;
   const auto selection = hm::stitching::read_control_point_selection(baseline_config_);
   if (!selection.ok())
     throw std::invalid_argument(selection.status().ToString());
@@ -8189,12 +8193,12 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
           "Laplacian mixes the cameras across every scale in the overlap, which hides exposure\n"
           "differences but softens detail the detector uses. Alpha crossfades over a narrow band\n"
           "at the seam and leaves the rest of the overlap untouched. Takes effect on the next run.");
-      blend_mode_combo_->addItem("Laplacian (multi-band)", "laplacian");
-      blend_mode_combo_->addItem("Alpha (feathered seam)", "alpha");
-      blend_mode_combo_->addItem("Hard seam (no blending)", "gpu-hard-seam");
+      blend_mode_combo_->addItem("Laplacian", "laplacian");
+      blend_mode_combo_->addItem("Alpha", "alpha");
+      blend_mode_combo_->addItem("Hard seam", "gpu-hard-seam");
       blend_label->setBuddy(blend_mode_combo_);
       blend_row_layout->addWidget(blend_label);
-      blend_row_layout->addWidget(blend_mode_combo_, 1);
+      blend_row_layout->addWidget(blend_mode_combo_);
       color_layout->addWidget(blend_row);
 
       blend_feather_row_ = new QWidget();
@@ -8218,6 +8222,15 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
       feather_layout->addWidget(feather_label);
       feather_layout->addWidget(blend_feather_spin_, 1);
       color_layout->addWidget(blend_feather_row_);
+
+      minimize_blend_toggle_ = new QCheckBox("Minimize blend");
+      minimize_blend_toggle_->setObjectName("minimizeBlendCheck");
+      minimize_blend_toggle_->setToolTip(
+          "Limit blending to the seam region to reduce GPU work and memory. "
+          "Takes effect on the next run; saved calibration is reused.");
+      blend_row_layout->addStretch();
+      blend_row_layout->addWidget(minimize_blend_toggle_);
+      connect(minimize_blend_toggle_, &QCheckBox::toggled, this, [this] { updatePresetDirtyState(); });
 
       const auto sync_feather_visibility = [this] {
         if (blend_feather_row_)
@@ -11675,6 +11688,7 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
   }
   // A mode the live path cannot run stays whatever the config layers resolve to; overriding it
   // here would silently run something else.
+  args << QString("--options=stitching.minimize_blend=%1").arg(minimizeBlend() ? "true" : "false");
   if (blendMode() != kUnrepresentableBlendData) {
     args << QString("--options=stitching.blend_mode=%1").arg(blendMode());
     if (blendMode() == "alpha") {
@@ -11776,6 +11790,10 @@ QString HStreamWindow::detectorPrecision() const {
 
 QString HStreamWindow::blendMode() const {
   return blend_mode_combo_ ? blend_mode_combo_->currentData().toString() : default_blend_mode_;
+}
+
+bool HStreamWindow::minimizeBlend() const {
+  return minimize_blend_toggle_ ? minimize_blend_toggle_->isChecked() : default_minimize_blend_;
 }
 
 double HStreamWindow::blendFeatherFraction() const {
@@ -11945,6 +11963,13 @@ bool HStreamWindow::validatePlayerAnalyticsForRun() {
 }
 
 void HStreamWindow::loadBlendMode(const YAML::Node& config) {
+  if (minimize_blend_toggle_) {
+    const auto minimize = hm::stitching::ResolveMinimizeBlend({baseline_layer_, user_layer_, config});
+    if (!minimize.ok())
+      throw std::invalid_argument(minimize.status().ToString());
+    const QSignalBlocker blocker(minimize_blend_toggle_);
+    minimize_blend_toggle_->setChecked(*minimize);
+  }
   if (!blend_mode_combo_)
     return;
   const auto resolved = hm::stitching::ResolveBlendSettings(baseline_layer_, user_layer_, config);
@@ -21175,6 +21200,7 @@ void HStreamWindow::captureSavedControlState() {
   saved_control_point_selection_ = control_point_selection_;
   saved_control_point_resolution_ = control_point_resolution_;
   saved_control_point_filtering_ = control_point_filtering_;
+  saved_minimize_blend_ = minimizeBlend();
   saved_blend_mode_ = blendMode();
   saved_blend_feather_fraction_ = blendFeatherFraction();
   saved_mapping_backend_ = mappingBackend();
@@ -21247,7 +21273,8 @@ void HStreamWindow::updatePresetDirtyState() {
       (saved_control_point_selection_ != control_point_selection_ ||
        saved_control_point_resolution_ != control_point_resolution_ ||
        saved_control_point_filtering_ != control_point_filtering_) ||
-      saved_blend_mode_ != blendMode() || saved_blend_feather_fraction_ != blendFeatherFraction() ||
+      saved_minimize_blend_ != minimizeBlend() || saved_blend_mode_ != blendMode() ||
+      saved_blend_feather_fraction_ != blendFeatherFraction() ||
       saved_control_point_matcher_ != controlPointMatcher() || saved_mapping_backend_ != mappingBackend() ||
       !saved_camera_selection_.same_automation(stitchCameraSelection(), true) ||
       saved_camera_selection_ != stitchCameraSelection() || saved_projection_ != stitchProjection() ||
@@ -22779,6 +22806,11 @@ bool HStreamWindow::applySavedControlConfig(
   config["stitching"]["control_point_resolution"] = control_point_resolution_.toStdString();
   hm::stitching::write_control_point_filtering(config, control_point_filtering_);
   remove_yaml_path(config, {"hstream_ui", "generated_control_point_filtering"});
+  const auto minimize_status = hm::stitching::WriteMinimizeBlend(config, minimizeBlend());
+  if (!minimize_status.ok()) {
+    appendLog(QString("could not save preset: %1").arg(minimize_status.ToString().c_str()));
+    return false;
+  }
   if (blendMode() != kUnrepresentableBlendData) {
     const auto blend_status = hm::stitching::WriteBlendSettings(
         config,

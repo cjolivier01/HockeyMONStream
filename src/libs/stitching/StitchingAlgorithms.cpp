@@ -271,6 +271,66 @@ absl::Status WriteBlendSettings(
   return absl::OkStatus();
 }
 
+absl::StatusOr<bool> ResolveMinimizeBlend(const std::vector<YAML::Node>& layers) {
+  YAML::Node selected(YAML::NodeType::Undefined);
+  try {
+    for (const auto& layer : layers) {
+      if (!layer.IsDefined() || layer.IsNull())
+        continue;
+      if (!layer.IsMap())
+        return absl::InvalidArgumentError("Minimize blend configuration must be a map");
+      const auto stitching = layer["stitching"];
+      if (stitching.IsDefined() && stitching.IsMap()) {
+        const auto value = stitching["minimize_blend"];
+        if (value.IsDefined() && !value.IsNull())
+          selected.reset(value);
+      }
+      const auto pipeline = layer["pipeline"];
+      if (pipeline.IsDefined() && pipeline.IsMap()) {
+        const auto stitcher = pipeline["hmstitcher"];
+        if (stitcher.IsDefined() && stitcher.IsMap()) {
+          const auto properties = stitcher["private-properties"];
+          if (properties.IsDefined() && properties.IsMap()) {
+            for (const char* key : {"minimize_blend", "minimize-blend"}) {
+              const auto value = properties[key];
+              if (value.IsDefined() && !value.IsNull())
+                selected.reset(value);
+            }
+          }
+          for (const char* key : {"minimize_blend", "minimize-blend"}) {
+            const auto value = stitcher[key];
+            if (value.IsDefined() && !value.IsNull())
+              selected.reset(value);
+          }
+        }
+      }
+    }
+    if (!selected.IsDefined())
+      return absl::InvalidArgumentError("Effective baseline requires stitching.minimize_blend");
+    const auto text = selected.as<std::string>();
+    return text == "1" ? true : text == "0" ? false : selected.as<bool>();
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError("Invalid minimize blend setting: " + std::string(error.what()));
+  }
+}
+
+absl::Status WriteMinimizeBlend(YAML::Node config, bool enabled) {
+  try {
+    config["stitching"]["minimize_blend"] = enabled;
+    if (config["pipeline"].IsMap() && config["pipeline"]["hmstitcher"].IsMap()) {
+      auto stitcher = config["pipeline"]["hmstitcher"];
+      for (const char* key : {"minimize_blend", "minimize-blend"}) {
+        stitcher.remove(key);
+        if (stitcher["private-properties"].IsMap())
+          stitcher["private-properties"].remove(key);
+      }
+    }
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError("Could not save minimize blend: " + std::string(error.what()));
+  }
+  return absl::OkStatus();
+}
+
 absl::StatusOr<MappingBackend> ParseMappingBackend(const std::string& value) {
   const std::string normalized = normalize_choice(value.empty() ? "nona" : value);
   if (normalized == "nona")

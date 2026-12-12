@@ -1441,6 +1441,35 @@ bool edited_match_workspace(const fs::path& root) {
 
 bool resolved_seam_blend() {
   using hm::stitching::ResolveBlendSettings;
+  using hm::stitching::ResolveMinimizeBlend;
+  const auto minimize_baseline = YAML::Load("stitching: {minimize_blend: false}");
+  const auto minimize_user = YAML::Load("pipeline: {hmstitcher: {minimize-blend: 1}}");
+  const auto minimize_game = YAML::Load("stitching: {minimize_blend: false}");
+  const auto default_minimize = ResolveMinimizeBlend({minimize_baseline});
+  const auto user_minimize = ResolveMinimizeBlend({minimize_baseline, minimize_user});
+  const auto game_minimize = ResolveMinimizeBlend({minimize_baseline, minimize_user, minimize_game});
+  const auto null_minimize = ResolveMinimizeBlend({minimize_baseline, minimize_user, YAML::Load("stitching: {minimize_blend: null}")});
+  if (!expect(default_minimize.ok() && !*default_minimize && user_minimize.ok() && *user_minimize &&
+                  game_minimize.ok() && !*game_minimize && null_minimize.ok() && *null_minimize,
+              "Minimize blend must use baseline, user and game precedence including native aliases") ||
+      !expect(!ResolveMinimizeBlend({}).ok() &&
+                  !ResolveMinimizeBlend({YAML::Load("stitching: {minimize_blend: invalid}")}).ok(),
+              "Missing and invalid minimize blend must fail instead of guessing a default"))
+    return false;
+  for (const char* alias : {"minimize-blend", "minimize_blend"}) {
+    auto config = YAML::Load("stitching: {minimize_blend: false}");
+    config["pipeline"]["hmstitcher"]["private-properties"][alias] = 1;
+    const auto inherited = ResolveMinimizeBlend({minimize_baseline, config});
+    if (!expect(inherited.ok() && *inherited, "Private minimize blend alias must be inherited"))
+      return false;
+    if (!hm::stitching::WriteMinimizeBlend(config, false).ok())
+      return false;
+    const auto saved = ResolveMinimizeBlend({config});
+    if (!expect(
+            saved.ok() && !*saved && !config["pipeline"]["hmstitcher"]["private-properties"][alias],
+            "Saving minimize blend must retire private aliases"))
+      return false;
+  }
   const auto baseline = YAML::Load("stitching: {blend_mode: laplacian, blend_feather_fraction: 0.05}");
   const auto user = YAML::Load("pipeline: {hmstitcher: {blend-mode: alpha, blend-feather-fraction: 0.2}}");
   const std::string before = YAML::Dump(user);
@@ -1497,6 +1526,7 @@ bool selected_seam_blend(const fs::path& root) {
       "pipeline:\n"
       "  hmstitcher:\n"
       "    blend-mode: gpu-hard-seam\n"
+      "    minimize-blend: 1\n"
       "    blend_feather_fraction: 0.8\n"
       "    private-properties: {blend_mode: laplacian, blend-feather-fraction: 0.9, unrelated: keep}\n"
       "game:\n"
@@ -1510,10 +1540,15 @@ bool selected_seam_blend(const fs::path& root) {
   StitchingExperimentBlend alpha;
   alpha.mode = "alpha";
   alpha.feather_fraction = 0.2;
+  alpha.minimize_blend = false;
   const auto with_alpha = BuildStitchingExperimentSelectionConfig(experiment_config, game_config, alpha);
   if (!expect(with_alpha.ok(), "Applying an alpha blend must succeed"))
     return false;
   const YAML::Node alpha_config = YAML::Load(*with_alpha);
+  const auto minimize = hm::stitching::ResolveMinimizeBlend({alpha_config});
+  if (!expect(minimize.ok() && !*minimize && !alpha_config["pipeline"]["hmstitcher"]["minimize-blend"],
+              "Promotion must save false and retire the native minimize blend alias"))
+    return false;
   if (!expect(
           alpha_config["stitching"]["control_point_selection"].as<std::string>() == "legacy" &&
               !alpha_config["hstream_ui"]["generated_control_point_selection"],

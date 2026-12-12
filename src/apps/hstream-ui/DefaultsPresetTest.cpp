@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
   Write(games.filePath("inherit/_hockeymon/config.yaml"), "{}\n");
   Write(
       games.filePath("override/_hockeymon/config.yaml"),
-      "stitching: {max_output_width: 6200}\nplayback: {realtime: true}\ntelemetry: {enabled: false}\n");
+      "stitching: {max_output_width: 6200, minimize_blend: false}\nplayback: {realtime: true}\ntelemetry: {enabled: false}\n");
   Write(games.filePath("Defaults/_hockeymon/config.yaml"), "stitching: {max_output_width: 6400}\n");
   auto original_game = Read(games.filePath("override/_hockeymon/config.yaml"));
   QDir().mkpath(home.filePath(".hstream"));
@@ -120,11 +120,15 @@ int main(int argc, char** argv) {
   Require(selection->currentData() == "quality-coverage", "Main UI must default to the new match selection");
   selection->setCurrentIndex(selection->findData("legacy"));
   width->setValue(6000);
+  auto* minimize = Find<QCheckBox>(window, "minimizeBlendCheck");
+  Require(!minimize->isChecked(), "Minimize blend must inherit false from baseline");
+  minimize->setChecked(true);
   auto* blend = Find<QComboBox>(window, "blendModeCombo");
   blend->setCurrentIndex(blend->findData("alpha"));
   Require(save->isEnabled() && HStreamWindowTestAccess::Save(window), "Cannot save default width");
   Require(!save->isEnabled(), "Saved Defaults must be clean");
   auto defaults = YAML::LoadFile(defaults_path.toStdString());
+  Require(defaults["stitching"]["minimize_blend"].as<bool>(), "Minimize blend must save in Defaults");
   Require(
       defaults["stitching"]["control_point_selection"].as<std::string>() == "legacy",
       "Match selection must save in Defaults");
@@ -138,10 +142,11 @@ int main(int argc, char** argv) {
   selector->setCurrentIndex(selector->findText("inherit"));
   Require(
       selection->currentData() == "legacy" && width->value() == 6000 && reset->isHidden() &&
-          blend->currentData() == "alpha",
+          blend->currentData() == "alpha" && minimize->isChecked(),
       "Game did not inherit defaults or old native blend alias overrode Defaults");
   selector->setCurrentIndex(selector->findText("override"));
   Require(width->value() == 6200, "Game override must outrank defaults");
+  Require(!minimize->isChecked(), "Game can disable inherited minimize blend");
   Require(
       Find<QCheckBox>(window, "realtimePlaybackCheck")->isChecked() &&
           !Find<QCheckBox>(window, "drivegptCsvCheck")->isChecked(),

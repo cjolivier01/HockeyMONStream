@@ -1697,8 +1697,11 @@ absl::StatusOr<std::string> BuildStitchingExperimentSelectionConfig(
     }
     remove_downstream_generation(current);
     // Blend is an explicit render choice, independent of the candidate's calibration settings.
-    if (blend.has_value())
+    if (blend.has_value()) {
       HM_RETURN_IF_ERROR(hm::stitching::WriteBlendSettings(current, blend->mode, blend->feather_fraction));
+      if (blend->minimize_blend.has_value())
+        HM_RETURN_IF_ERROR(hm::stitching::WriteMinimizeBlend(current, *blend->minimize_blend));
+    }
     return YAML::Dump(current) + "\n";
   } catch (const YAML::Exception& exception) {
     return absl::InvalidArgumentError(

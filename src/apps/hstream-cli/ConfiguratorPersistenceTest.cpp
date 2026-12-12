@@ -1615,6 +1615,21 @@ int main() {
     }
     return YAML::Clone(app.config()["pipeline"]["hmstitcher"]);
   };
+  for (const char* alias : {"minimize-blend", "minimize_blend"}) {
+    for (const bool enabled : {false, true}) {
+      const std::string saved = std::string("pipeline: {hmstitcher: {private-properties: {") + alias + ": " +
+          (enabled ? "1" : "0") + ", show: 0}}}";
+      const auto inherited = mapped_blend_case(saved.c_str(), {}, "minimize-inherit");
+      const auto overridden = mapped_blend_case(
+          saved.c_str(), {{"stitching.minimize_blend", enabled ? "false" : "true"}}, "minimize-override");
+      ok &= expect(
+          inherited.ok() && (*inherited)["minimize-blend"].as<int>() == static_cast<int>(enabled) && overridden.ok() &&
+              (*overridden)["minimize-blend"].as<int>() == static_cast<int>(!enabled) &&
+              !(*overridden)["private-properties"][alias].IsDefined() &&
+              (*overridden)["private-properties"]["show"].as<int>() == 0,
+          "Private minimize aliases must inherit, yield to CLI and remain retired across repeated startup mappings");
+    }
+  }
   const auto private_blend = mapped_blend_case(
       "stitching: {blend_mode: laplacian, blend_feather_fraction: 0.1}\n"
       "pipeline: {hmstitcher: {private-properties: {blend_mode: alpha, blend_feather_fraction: 0.2, show: 0}}}",

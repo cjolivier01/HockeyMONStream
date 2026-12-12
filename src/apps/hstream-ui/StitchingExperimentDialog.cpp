@@ -647,6 +647,8 @@ struct StitchingExperimentDialog::Impl {
   QSpinBox* preview_duration{nullptr};
   int scan_interval_ms{0};
   int shutdown_timeout_ms{0};
+  QCheckBox* minimize_blend{nullptr};
+  bool initial_minimize_blend{};
   QComboBox* blend_mode{nullptr};
   QDoubleSpinBox* blend_feather{nullptr};
   QWidget* blend_feather_row{nullptr};
@@ -963,6 +965,7 @@ struct StitchingExperimentDialog::Impl {
     QStringList options{QString("stitching.blend_mode=%1").arg(mode)};
     if (mode == "alpha" && blend_feather)
       options << QString("stitching.blend_feather_fraction=%1").arg(blend_feather->value());
+    options << QString("stitching.minimize_blend=%1").arg(minimize_blend->isChecked() ? "true" : "false");
     return options.join(',');
   }
 
@@ -973,10 +976,13 @@ struct StitchingExperimentDialog::Impl {
     if (mode.isEmpty())
       return std::nullopt;
     const bool feather_changed = mode == "alpha" && blend_feather && blend_feather->value() != initial_blend_feather;
-    if (mode == initial_blend_mode && !feather_changed)
+    const bool minimize_changed = minimize_blend->isChecked() != initial_minimize_blend;
+    if (mode == initial_blend_mode && !feather_changed && !minimize_changed)
       return std::nullopt;
     StitchingExperimentBlend blend;
     blend.mode = mode.toStdString();
+    if (minimize_changed)
+      blend.minimize_blend = minimize_blend->isChecked();
     if (mode == "alpha" && blend_feather)
       blend.feather_fraction = blend_feather->value();
     return blend;
@@ -4826,8 +4832,7 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   s.still_preview->setObjectName("stitchExperimentStillPreview");
   s.video->setObjectName("stitchExperimentVideo");
   preview_layout->addWidget(s.video, 1);
-  auto* preview_controls = new QFormLayout();
-  preview_controls->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+  auto* preview_controls = new QVBoxLayout();
   s.preview_start = new QTimeEdit();
   s.preview_start->setObjectName("stitchExperimentPreviewStart");
   s.preview_start->setDisplayFormat("HH:mm:ss.zzz");
@@ -4851,9 +4856,14 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   auto* duration_label = new QLabel("Duration");
   duration_label->setObjectName("stitchExperimentPreviewDurationLabel");
   duration_label->setBuddy(s.preview_duration);
-  auto* duration_controls = new QHBoxLayout();
-  duration_controls->addWidget(s.preview_duration);
-  duration_controls->addWidget(s.loop);
+  auto* timing_controls = new QHBoxLayout();
+  timing_controls->addWidget(start_label);
+  timing_controls->addWidget(s.preview_start);
+  timing_controls->addStretch();
+  timing_controls->addWidget(duration_label);
+  timing_controls->addWidget(s.preview_duration);
+  timing_controls->addStretch();
+  timing_controls->addWidget(s.loop);
   s.blend_mode = new QComboBox();
   s.blend_mode->setObjectName("stitchExperimentBlendMode");
   s.blend_mode->setAccessibleName("Seam blend mode");
@@ -4886,6 +4896,11 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   feather_label->setBuddy(s.blend_feather);
   feather_layout->addWidget(feather_label);
   feather_layout->addWidget(s.blend_feather, 1);
+  s.minimize_blend = new QCheckBox("Minimize blend");
+  s.minimize_blend->setObjectName("stitchExperimentMinimizeBlend");
+  s.minimize_blend->setToolTip(
+      "Limit blending to the seam region to reduce GPU work and memory. "
+      "Takes effect on the next preview; saved calibration is reused.");
   // Resolve the same baseline, user and game layers as the runner, including native aliases.
   // An unsupported value is an explicit entry so choosing Laplacian is a real change to promote.
   try {
@@ -4913,6 +4928,11 @@ StitchingExperimentDialog::StitchingExperimentDialog(
     }
     s.blend_mode->setCurrentIndex(index);
     s.blend_feather->setValue(blend->feather_fraction);
+    const auto minimize =
+        hm::stitching::ResolveMinimizeBlend({baseline->values, *user, game->value_or(YAML::Node(YAML::NodeType::Map))});
+    if (!minimize.ok())
+      throw std::runtime_error(minimize.status().ToString());
+    s.minimize_blend->setChecked(*minimize);
   } catch (const std::exception& error) {
     s.blend_settings_error = "Cannot load seam blend settings: " + QString::fromUtf8(error.what());
     s.blend_mode->addItem("Unavailable", QString());
@@ -4920,7 +4940,9 @@ StitchingExperimentDialog::StitchingExperimentDialog(
     s.blend_mode->setEnabled(false);
     s.blend_mode->setToolTip(s.blend_settings_error);
     s.blend_feather->setEnabled(false);
+    s.minimize_blend->setEnabled(false);
   }
+  s.initial_minimize_blend = s.minimize_blend->isChecked();
   s.initial_blend_mode = s.selected_blend_mode();
   s.initial_blend_feather = s.blend_feather->value();
 
@@ -4932,10 +4954,14 @@ StitchingExperimentDialog::StitchingExperimentDialog(
     sync_blend_feather();
   });
   sync_blend_feather();
-  preview_controls->addRow(start_label, s.preview_start);
-  preview_controls->addRow(duration_label, duration_controls);
-  preview_controls->addRow(blend_label, s.blend_mode);
-  preview_controls->addRow(s.blend_feather_row);
+  auto* blend_controls = new QHBoxLayout();
+  blend_controls->addWidget(blend_label);
+  blend_controls->addWidget(s.blend_mode);
+  blend_controls->addStretch();
+  blend_controls->addWidget(s.minimize_blend);
+  preview_controls->addLayout(timing_controls);
+  preview_controls->addLayout(blend_controls);
+  preview_controls->addWidget(s.blend_feather_row);
   preview_layout->addLayout(preview_controls);
   auto* preview_actions = new QHBoxLayout();
   preview_actions->addWidget(s.preview);

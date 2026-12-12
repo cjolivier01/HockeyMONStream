@@ -384,6 +384,19 @@ int main(int argc, char** argv) {
     Check(overridden.ok() && overridden->minimize_blend, "Lower native minimize-blend overrode launch choice");
     overridden = load({"stitching.minimize_blend=true", "pipeline.hmstitcher.minimize-blend=0"});
     Check(overridden.ok() && !overridden->minimize_blend, "Native minimize-blend lost same-layer precedence");
+    game["pipeline"]["hmstitcher"].remove("minimize-blend");
+    for (const char* alias : {"minimize-blend", "minimize_blend"}) {
+      for (const bool enabled : {false, true}) {
+        game["pipeline"]["hmstitcher"]["private-properties"][alias] = enabled ? 1 : 0;
+        Write(game_dir / "_hockeymon" / "config.yaml", game);
+        result = load();
+        Check(result.ok() && result->minimize_blend == enabled, "Saved private minimize alias was ignored");
+        overridden = load({enabled ? "stitching.minimize_blend=false" : "stitching.minimize_blend=true"});
+        Check(overridden.ok() && overridden->minimize_blend == !enabled, "Private minimize alias overrode CLI choice");
+      }
+      game["pipeline"]["hmstitcher"]["private-properties"].remove(alias);
+    }
+    Write(game_dir / "_hockeymon" / "config.yaml", game);
     overridden = load({"stitching.blend_mode=alpha,stitching.blend_feather_fraction=0.3"});
     Check(
         overridden.ok() && overridden->blend.mode == "alpha" && overridden->blend.feather_fraction == 0.3,

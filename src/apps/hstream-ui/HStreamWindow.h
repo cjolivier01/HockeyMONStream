@@ -513,6 +513,7 @@ class HStreamWindow : public QMainWindow {
   // Seam blend mode for the next run.
   QString blendMode() const;
   double blendFeatherFraction() const;
+  bool minimizeBlend() const;
   std::vector<DetectorModel> detectorModels() const;
   QString detectorModel() const;
   QString detectorConfigPrefix() const;
@@ -700,6 +701,8 @@ class HStreamWindow : public QMainWindow {
   QString selected_game_root_;
   QLineEdit* game_root_edit_{nullptr};
   QComboBox* run_mode_selector_{nullptr};
+  bool default_minimize_blend_{};
+  QCheckBox* minimize_blend_toggle_{nullptr};
   QComboBox* blend_mode_combo_{nullptr};
   QDoubleSpinBox* blend_feather_spin_{nullptr};
   QWidget* blend_feather_row_{nullptr};
@@ -1208,6 +1211,7 @@ class HStreamWindow : public QMainWindow {
   hm::stitching::ControlPointFiltering saved_control_point_filtering_;
   QString saved_control_point_selection_{};
   QString saved_control_point_resolution_{"native"};
+  bool saved_minimize_blend_{};
   QString saved_blend_mode_{"laplacian"};
   double saved_blend_feather_fraction_{0.05};
   QString saved_control_point_matcher_;

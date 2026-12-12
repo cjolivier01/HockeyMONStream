@@ -5694,8 +5694,20 @@ absl::Status Configurator::map_common_config_keys() {
     }
     YAML::Node stitcher_properties = stitcher["properties"];
     HM_RETURN_IF_ERROR(map_bool("stitching.enabled", "pipeline.hmstitcher.enable", stitcher, "enable"));
-    HM_RETURN_IF_ERROR(
-        map_bool("stitching.minimize_blend", "pipeline.hmstitcher.minimize-blend", stitcher, "minimize-blend"));
+    hm::program::RankedMinimizeBlendSettings minimize;
+    HM_ASSIGN_OR_RETURN(
+        minimize,
+        hm::program::ResolveProgramMinimizeBlendSettings(
+            {recording_config_layers_["baseline"], recording_config_layers_["user"], recording_config_layers_["game"]},
+            config_,
+            explicit_value_ranks_));
+    for (const char* key : {"minimize-blend", "minimize_blend"}) {
+      stitcher.remove(key);
+      if (stitcher["private-properties"].IsMap())
+        stitcher["private-properties"].remove(key);
+    }
+    stitcher["minimize-blend"] = minimize.enabled ? 1 : 0;
+    explicit_value_ranks_["pipeline.hmstitcher.minimize-blend"] = minimize.rank;
     HM_RETURN_IF_ERROR(map_stitch_max_output_width());
 
     std::optional<YAML::Node> dtype;
