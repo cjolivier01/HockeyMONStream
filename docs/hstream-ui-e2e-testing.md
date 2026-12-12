@@ -119,8 +119,15 @@ into the crop dialog. By default it uses one frame at 00:01:24.
 `HSTREAM_UI_E2E_CLEAN_FRAME_COUNT` and `HSTREAM_UI_E2E_CLEAN_REFERENCE_MS`
 replace those, and `HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES=yaw,pitch,roll` makes
 it switch the leveling dialog to posts, type the angles, wait for the dialog's
-own preview and accept it. `HSTREAM_UI_E2E_TIMEOUT_MS` applies to this case as
-it does to the fresh one. With the game's own values this is the run
+own preview and accept it. With the angles set it answers the crop dialog only
+after that dialog's preview and estimate have finished, as an operator must,
+and the case passes only if the saved framing holds the angles. A variable
+that is set but unusable fails the case. `HSTREAM_UI_E2E_TIMEOUT_MS` can raise
+this case's 300 s limit. In Stitching Calibration mode the case accepts a
+pending Program mask, as the fresh case does: a clean run solves again and
+calibration mode leaves the mask for the next Program run. It closes the
+ownership dialog and fails if the game's admission is busy when it clicks
+Clean or Play. With the game's own values this is the run
 `docs/calibration-wall-time.md` times; `scripts/calibration_timeline.py` reads
 the printed log.
 

@@ -168,6 +168,11 @@ void Evidence::Record(const std::string& line, std::uint64_t generation, bool co
   const auto diagnostic = trim(line);
   if (diagnostic.empty())
     return;
+  // A step's duration is not evidence of a failure. Its detail names the tool
+  // it timed, which would otherwise match the enblend and autooptimiser filter
+  // below and push real diagnostics out of the bounded list.
+  if (starts(diagnostic, "HSTREAM_TIMING "))
+    return;
   latest_generation_ = generation;
   latest_context_bound_ = context_bound;
   if (starts(diagnostic, "HSTREAM_ONNX_FALLBACK provider=cpu reason=cuda-out-of-memory ")) {

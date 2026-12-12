@@ -19761,6 +19761,11 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
     });
     selection_timer.start(200);
   }
+  // Set by the clean case when it is asked to apply a leveling instead of skipping.
+  std::optional<std::array<double, 3>> leveling_angles;
+  bool accepted_leveling = false;
+  bool ownership_blocked = false;
+  QTimer ownership_timer;
   if (clean_calibration) {
     auto* count = require_child<QSpinBox>(window, "calibrationFrameCountSpin");
     auto* reference = require_child<QLineEdit>(window, "stitchFrameTimeEdit");
@@ -19768,23 +19773,29 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
     if (!count || !reference || !clean)
       return false;
     // The defaults keep the one-frame fixture. A timing run replays a game's own
-    // sampling and applies its leveling through the dialog's angle controls.
+    // sampling and applies its leveling through the dialog's angle controls. A
+    // variable that is set but unusable fails the case: falling back would time
+    // another flow without saying so.
     bool count_valid = false, reference_valid = false;
     const int requested_count = qEnvironmentVariableIntValue("HSTREAM_UI_E2E_CLEAN_FRAME_COUNT", &count_valid);
     const int requested_reference_ms =
         qEnvironmentVariableIntValue("HSTREAM_UI_E2E_CLEAN_REFERENCE_MS", &reference_valid);
+    if (!expect(
+            (count_valid || !qEnvironmentVariableIsSet("HSTREAM_UI_E2E_CLEAN_FRAME_COUNT")) &&
+                (reference_valid || !qEnvironmentVariableIsSet("HSTREAM_UI_E2E_CLEAN_REFERENCE_MS")),
+            "HSTREAM_UI_E2E_CLEAN_FRAME_COUNT and HSTREAM_UI_E2E_CLEAN_REFERENCE_MS must be integers"))
+      return false;
     const int clean_count = count_valid ? requested_count : 1;
     const QTime clean_reference =
         reference_valid ? QTime::fromMSecsSinceStartOfDay(requested_reference_ms) : QTime(0, 1, 24);
-    std::optional<std::array<double, 3>> leveling_angles;
-    if (const QStringList parts = qEnvironmentVariable("HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES").split(',');
-        parts.size() == 3) {
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES")) {
+      const QStringList parts = qEnvironmentVariable("HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES").split(',');
       std::array<double, 3> parsed{};
-      bool valid = true;
-      for (int index = 0; index < 3; ++index) {
+      bool valid = parts.size() == 3;
+      for (int index = 0; valid && index < 3; ++index) {
         bool ok = false;
         parsed[static_cast<size_t>(index)] = parts[index].toDouble(&ok);
-        valid = valid && ok;
+        valid = ok && std::abs(parsed[static_cast<size_t>(index)]) <= 180.0;
       }
       if (!expect(valid, "HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES must be yaw,pitch,roll in degrees"))
         return false;
@@ -19792,6 +19803,16 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
     }
     if (!expect(clean_count >= 1 && clean_reference.isValid(), "Clean calibration needs a valid frame count and time"))
       return false;
+    // Clean and Play open a modal ownership dialog when the game's admission is
+    // held, even briefly. Nothing else here would dismiss it, so close it and
+    // fail the case instead of blocking in the click.
+    QObject::connect(&ownership_timer, &QTimer::timeout, window, [window, &ownership_blocked]() {
+      if (auto* ownership = window->findChild<QDialog*>("gameOwnershipDialog"); ownership && ownership->isVisible()) {
+        ownership_blocked = true;
+        ownership->reject();
+      }
+    });
+    ownership_timer.start(100);
     // Loading a game runs short owned operations of its own. Clean or Play during
     // one meets "Game admission is busy" and its modal dialog, which nothing here
     // would dismiss.
@@ -19810,13 +19831,15 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
     count->setValue(clean_count);
     set_calibration_time(reference, clean_reference);
     activate(clean);
+    if (!expect(!ownership_blocked, "The game's admission was busy when Clean Stitching was clicked"))
+      return false;
     if (!expect(
             count->value() == clean_count && calibration_time(reference) == clean_reference,
             "Clean Stitching must retain the selected reference settings"))
       return false;
     const auto framing = initial_config["stitching"]["projection_framing"]["crop"].as<std::array<double, 4>>();
-    QObject::connect(
-        &selection_timer, &QTimer::timeout, window, [window, framing, leveling_angles, &observed_crop_dialog]() {
+    // The flags and the optional angles live in this function; the crop is this block's.
+    QObject::connect(&selection_timer, &QTimer::timeout, window, [&, window, framing]() {
       if (auto* leveling = window->findChild<QDialog*>("rinkLevelingDialog");
           leveling_angles && leveling && leveling->isVisible()) {
         // Accept enables only after the dialog has rendered its own preview of
@@ -19844,10 +19867,12 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
         }
         if (!entered || !accept || !next || !tabs)
           return;
-        if (accept->isEnabled())
+        if (accept->isEnabled()) {
+          accepted_leveling = true;
           accept->click();
-        else if (next->isEnabled() && tabs->currentIndex() != 2)
+        } else if (next->isEnabled() && tabs->currentIndex() != 2) {
           next->click();
+        }
         return;
       }
       if (auto* skip = window->findChild<QPushButton*>("skipRinkLevelingButton");
@@ -19856,6 +19881,14 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
       auto* crop = window->findChild<QDialog*>("projectionCropDialog");
       if (!crop || !crop->isVisible())
         return;
+      if (leveling_angles) {
+        // A timing run answers when an operator could: once the dialog has
+        // rendered its preview and finished its estimate, which re-enable these.
+        auto* blend = crop->findChild<QCheckBox*>("projectionCropBlendPreview");
+        auto* accept = crop->findChild<QPushButton*>("acceptProjectionCropButton");
+        if (!blend || !blend->isEnabled() || !accept || !accept->isEnabled())
+          return;
+      }
       observed_crop_dialog = true;
       crop->findChild<QComboBox*>("projectionCropMode")->setCurrentIndex(2);
       crop->findChild<QCheckBox*>("projectionCropKeepWidth")->setChecked(false);
@@ -19870,6 +19903,9 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
   if (unsaved && !expect(start->isVisible() && start->isEnabled(), "Play must be ordinarily eligible"))
     return false;
   activate(start);
+  if (!expect(!ownership_blocked, "The game's admission was busy when Play was clicked"))
+    return false;
+  ownership_timer.stop();
   if (unsaved) {
     if (!expect(
             QTest::qWaitFor([&] { return observer->started; }, remaining(5000)),
@@ -19901,9 +19937,11 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
   qint64 completed_at = -1;
   bool passed = false;
   const int configured_timeout = qEnvironmentVariableIntValue("HSTREAM_UI_E2E_TIMEOUT_MS");
-  const int timeout = (fresh_calibration || clean_calibration) && configured_timeout > 0
+  // The wrapper script always exports its 180 s default; the clean case needs at
+  // least the 300 s it always had, and a timing run may ask for more.
+  const int timeout = fresh_calibration && configured_timeout > 0
       ? configured_timeout
-      : (clean_calibration ? 300000 : 180000);
+      : (clean_calibration ? std::max(configured_timeout, 300000) : 180000);
   while (timer.elapsed() < timeout && window->pipelineStateText() != "STOPPED" &&
          (!unsaved || std::chrono::steady_clock::now() < overall_deadline)) {
     QTest::qWait(50);
@@ -19926,6 +19964,11 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
         const YAML::Node calibration = config["hstream_ui"]["stitching_calibration"];
         const std::string mask_status = calibration["rink_mask_status"].as<std::string>("");
         bool mask_state_matches = mask_status == (stitching_only ? "omitted" : "complete");
+        // A clean run solves again. Like a fresh solve it publishes its own
+        // generation with the Program mask pending, and calibration mode leaves
+        // it so.
+        if (clean_calibration && stitching_only)
+          mask_state_matches = mask_status == "pending" || mask_status == "omitted";
         if (fresh_calibration) {
           // ConfigureStitching publishes the owned solve before Qt receives
           // playback restart. Qt preserves that completed generation and its
@@ -19948,6 +19991,15 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
         passed = (!clean_calibration || observed_crop_dialog) &&
             (!fresh_calibration || (observed_leveling_dialog && observed_crop_dialog)) &&
             calibration["status"].as<std::string>() == "complete" && mask_state_matches;
+        if (leveling_angles) {
+          // The angles were typed into the dialog; the saved framing must hold them.
+          const auto saved = config["stitching"]["projection_framing"]["rotation_degrees"];
+          bool applied = accepted_leveling && saved.IsSequence() && saved.size() == 3;
+          for (size_t index = 0; applied && index < 3; ++index)
+            applied = std::abs(saved[index].as<double>() - (*leveling_angles)[index]) < 0.001;
+          passed = expect(applied, "The leveling typed into the dialog must be accepted and saved") && passed;
+          report += QString("clean-leveling-applied=%1\n").arg(applied);
+        }
         if (expected_camera) {
           const auto saved_camera = HStreamWindowTestAccess::cameraSelection(window, config);
           const bool retained =

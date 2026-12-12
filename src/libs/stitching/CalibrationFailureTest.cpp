@@ -249,5 +249,34 @@ int main() {
       !failure::IsCudaOutOfMemory("Cuda failure: status=20") &&
           !failure::IsCudaOutOfMemory("CUDA error at cudaBlend.cu: illegal memory access"),
       "Non-OOM CUDA error misclassified");
+  // Step timings name the tool they timed. They are not diagnostics: the
+  // evidence must be what the same log gives without them.
+  const auto timed_evidence = [](bool with_timings) {
+    failure::Session timed(binding);
+    scope(timed, 1, context());
+    for (int attempt = 0; attempt < 4; ++attempt) {
+      line(timed, "Trying stitching calibration frame pair " + std::to_string(attempt + 1) + "/4 with 500 points");
+      if (with_timings)
+        line(timed, "HSTREAM_TIMING scope=calibration step=tool ms=370.6 detail=autooptimiser");
+      line(timed, "Skipping stitching calibration frame pair " + std::to_string(attempt + 1) + "/4: no overlap");
+    }
+    line(timed, "enblend: info: loading next image: mapping_0000.tif 1/1");
+    if (with_timings) {
+      line(timed, "HSTREAM_TIMING scope=calibration step=tool ms=32160.4 detail=nona");
+      line(timed, "HSTREAM_TIMING scope=calibration step=tool ms=22841.9 detail=enblend");
+      line(timed, "HSTREAM_TIMING scope=stitcher step=load-validate ms=5920.0");
+    }
+    line(timed, "HSTREAM_CALIBRATION stage=canvas status=failed message=Canvas generation failed");
+    return timed.Analyze("INTERNAL: App run failed");
+  };
+  const auto with_timings = timed_evidence(true);
+  const auto without_timings = timed_evidence(false);
+  check(!without_timings.evidence.empty(), "The timing fixture produced no evidence at all");
+  check(with_timings.evidence == without_timings.evidence, "Step timing records changed the failure evidence");
+  check(
+      with_timings.category == without_timings.category && with_timings.rendered_text == without_timings.rendered_text,
+      "Step timing records changed the failure report");
+  for (const auto& item : with_timings.evidence)
+    check(!has(item, "HSTREAM_TIMING"), "A step timing record was kept as failure evidence");
   std::cout << "Calibration failure analysis and scoped protocol passed\n";
 }

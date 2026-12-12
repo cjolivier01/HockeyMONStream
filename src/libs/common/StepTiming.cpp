@@ -3,7 +3,6 @@
 #include "hstream/src/libs/common/RuntimeConsole.h"
 
 #include <algorithm>
-#include <cstdio>
 
 namespace hm {
 namespace {
@@ -29,10 +28,12 @@ void ReportStepTiming(
     std::string_view step,
     std::chrono::steady_clock::duration elapsed,
     std::string_view detail) {
-  const double milliseconds = std::chrono::duration<double, std::milli>(elapsed).count();
-  char number[32];
-  std::snprintf(number, sizeof(number), "%.1f", milliseconds < 0.0 ? 0.0 : milliseconds);
-  std::string record = "HSTREAM_TIMING scope=" + token(scope) + " step=" + token(step) + " ms=" + number;
+  // Tenths of a millisecond as integers: printf's decimal separator follows
+  // LC_NUMERIC, and Qt processes set a locale.
+  const auto microseconds = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+  const long long tenths = microseconds < 0 ? 0 : (static_cast<long long>(microseconds) + 50) / 100;
+  std::string record = "HSTREAM_TIMING scope=" + token(scope) + " step=" + token(step) +
+      " ms=" + std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
   if (!detail.empty())
     record += " detail=" + single_line(detail);
   WriteRuntimeRecord(record.c_str());

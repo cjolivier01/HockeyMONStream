@@ -3,16 +3,24 @@
 
 Usage: scripts/calibration_timeline.py LOG [--steps]
 
-LOG is a desktop run log (`HH:MM:SS.mmm text`, as written under
-`<output-root>/<game>/runs/<run>/telemetry.hstream-run-ui-*.log` and by the UI
-E2E test), a diagnostics `events.log` (`<epoch-ms> tid=N <category> text`), or
-any capture whose lines begin with epoch seconds.
+LOG is one of:
+- a desktop run log (`HH:MM:SS.mmm text`), as written under
+  `<output-root>/<game>/runs/<run>/telemetry.hstream-run-ui-*.log` and printed
+  by the UI E2E test;
+- the desktop's diagnostics `events.log` (`<epoch-ms> tid=N <category> text`,
+  whose runner lines carry the same text);
+- a capture of the CLI's stdout whose lines begin with epoch seconds and a
+  fraction.
+hstream-cli's own diagnostics `events.log` is not enough: it holds only what
+passes GLib's print handler, which leaves out most stage records, the dialog
+records and every HSTREAM_TIMING record. The tool says so when a log looks
+like that.
 
 The phases come from the records the applications already print. Time between
 a dialog becoming ready and its answer is shown but left out of the machine
 total: it is the operator's, plus whatever the dialog itself computes.
-`HSTREAM_TIMING` records (docs/calibration-wall-time.md) are listed with
---steps and summed per step.
+`HSTREAM_TIMING` records (docs/calibration-wall-time.md) are summed per step
+and listed with --steps.
 
 Offline tooling. Nothing here enters calibration or playback.
 """
@@ -22,7 +30,9 @@ import sys
 from collections import OrderedDict
 
 # (pattern, name of the phase that this record ENDS, operator wait)
-# A phase runs from the previous boundary to the record that matches.
+# A phase runs from the previous boundary that appeared to the record that
+# matches, so its name describes what precedes the record whichever earlier
+# records the run printed.
 BOUNDARIES = [
     (r"stitching calibration clean command", "UI before the clean helper", False),
     (r"pipeline command ", "clean helper process", False),
@@ -30,16 +40,17 @@ BOUNDARIES = [
     (r"HSTREAM_CALIBRATION stage=features status=started", "write and tag calibration stills", False),
     (r"HSTREAM_CALIBRATION stage=features status=complete", "load stills and match features", False),
     (r"HSTREAM_CALIBRATION stage=optimizer status=complete", "Hugin project and optimizer", False),
-    (r"HSTREAM_RINK_LEVELING status=ready", "projection", False),
+    (r"HSTREAM_CALIBRATION stage=projection status=complete", "projection", False),
+    (r"HSTREAM_RINK_LEVELING status=ready", "before the leveling dialog", False),
     (r"HSTREAM_RINK_LEVELING status=(selected|skipped)", "leveling dialog", True),
     (r"HSTREAM_PROJECTION_CROP status=ready", "apply leveling", False),
     (r"HSTREAM_PROJECTION_CROP status=selected", "crop dialog", True),
-    (r"HSTREAM_CALIBRATION stage=canvas status=started", "apply crop", False),
+    (r"HSTREAM_CALIBRATION stage=canvas status=started", "before the canvas stage", False),
     (r"HSTREAM_CALIBRATION stage=canvas status=complete", "maps, seam, panorama, publication", False),
     (r"HSTREAM_CALIBRATION stage=rink-mask status=started message=Preparing", "load stitcher, tear down, configure mask pass", False),
     (r"HSTREAM_CALIBRATION stage=rink-mask status=started message=Looking", "mask graph to its frame", False),
     (r"HSTREAM_CALIBRATION stage=rink-mask status=complete", "mask input capture, rink model, publication", False),
-    (r"HSTREAM_CALIBRATION stage=calibration status=complete", "validate, load stitcher, report completion", False),
+    (r"HSTREAM_CALIBRATION stage=calibration status=complete", "up to calibration complete", False),
     (r"HSTREAM_CALIBRATION stage=playback-restart status=complete", "tear down and rebuild for playback", False),
     (r"GPU preview ready channel=stitched", "first stitched frame", False),
     (r"scoreboard selector opened", "scoreboard proposal", False),
@@ -51,6 +62,8 @@ TIMING = re.compile(r"HSTREAM_TIMING scope=(\S+) step=(\S+) ms=([0-9.]+)(?: deta
 CLOCK = re.compile(r"^(\d\d):(\d\d):(\d\d)\.(\d{3})\s+(.*)$")
 EVENT = re.compile(r"^(\d{13})\s+tid=\d+\s+(?:\S+\s+)?(.*)$")
 EPOCH = re.compile(r"^(\d{10}\.\d+)\s+(?:\+\s*[\d.]+\s+)?(.*)$")
+# Phases shorter than this are bookkeeping between two records, not work.
+MINIMUM_PHASE_SECONDS = 0.05
 
 
 def parse_line(line):
@@ -135,8 +148,22 @@ def summarize_steps(steps):
     return totals
 
 
-def render(phases, steps, show_steps):
+def incomplete(events):
+    """True for a log that reports a finished calibration without the records in between."""
+    text = "\n".join(line for _, line in events)
+    finished = "HSTREAM_CALIBRATION stage=calibration status=complete" in text
+    solved = "HSTREAM_CALIBRATION stage=features status=" in text or "HSTREAM_CALIBRATION stage=canvas status=" in text
+    return finished and not solved
+
+
+def render(phases, steps, show_steps, warn=False):
     out = []
+    if warn:
+        out.append(
+            "This log reports a finished calibration but none of its feature or canvas records: it is probably "
+            "hstream-cli's diagnostics events.log. Use the desktop run log, the desktop's events.log or a capture "
+            "of the CLI's stdout."
+        )
     if not phases:
         out.append("No calibration records found.")
     else:
@@ -145,12 +172,14 @@ def render(phases, steps, show_steps):
         machine = 0.0
         waited = 0.0
         for phase in phases:
-            mark = "  (operator)" if phase["wait"] else ""
-            out.append(f"{phase['start']:8.1f}  {phase['seconds']:8.1f}  {phase['name']:<{width}}{mark}".rstrip())
             if phase["wait"]:
                 waited += phase["seconds"]
             else:
                 machine += phase["seconds"]
+            if phase["seconds"] < MINIMUM_PHASE_SECONDS and not phase["wait"]:
+                continue
+            mark = "  (operator)" if phase["wait"] else ""
+            out.append(f"{phase['start']:8.1f}  {phase['seconds']:8.1f}  {phase['name']:<{width}}{mark}".rstrip())
         out.append(f"machine time {machine:.1f} s, dialogs {waited:.1f} s, total {machine + waited:.1f} s")
     if steps:
         out.append("")
@@ -173,7 +202,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     with open(args.log, errors="replace") as source:
         events = read_events(source)
-    print(render(build_phases(events), collect_steps(events), args.steps))
+    print(render(build_phases(events), collect_steps(events), args.steps, incomplete(events)))
     return 0
 
 

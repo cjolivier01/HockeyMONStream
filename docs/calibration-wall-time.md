@@ -1,22 +1,30 @@
 # Stitching calibration wall time
 
 Where the time goes between pressing Play on an uncalibrated game and seeing
-stitched video, measured on 2026-12-12 at master `2d24e2302` (calibration code
-unchanged at `44b3d76c1`). Operator time inside the dialogs is excluded; the
-machine work a dialog does before it can be used is not.
+stitched video. The goal this document serves is a full stitching calibration
+as close to 5 s as possible; the last section holds the budget.
 
-Host: `mini`, Ryzen 7 9800X3D (8 cores, 16 threads), RTX 5090, Hugin 2025.0.1,
-enblend 4.2. Games are two GoPro cameras, 7680x4320 HEVC 10-bit at 59.94 fps,
-seven chapters each, on an NFS 4.2 home over a 20 Gbit link (1.0 GB/s
-sequential write).
+Timelines 2 and 3 were measured on 2026-12-12 at master `2d24e2302`
+(calibration code unchanged at `44b3d76c1`) on `mini`: Ryzen 7 9800X3D (8
+cores, 16 threads), RTX 5090, Hugin 2025.0.1, enblend 4.2. Timeline 1 is read
+from two earlier desktop runs of an installed package. Games are two GoPro
+cameras, 7680x4320 HEVC 10-bit at 59.94 fps, seven chapters each, on an NFS
+4.2 home over a 20 Gbit link (1.0 GB/s sequential write). Each timeline is
+one run, taken while other jobs used some of the CPU.
 
 ## Three timelines
 
 ### 1. A new game, played in Program mode
 
-These are two of the user's own runs, read from the UI run logs in
-`~/hstream_output/<game>/runs/<run>/telemetry.hstream-run-ui-*.log`. Both use
-four calibration pairs, AKAZE, general panini, a leveling and a manual crop.
+Two desktop runs, of 2026-12-05 and 2026-12-11, read from the UI run logs in
+`~/hstream_output/<game>/runs/<run>/telemetry.hstream-run-ui-*.log`. Both ran
+the installed `/opt/hstream/bin/hstream-cli` on an RTX 5090 with four
+calibration pairs, AKAZE, general panini, a leveling and a manual crop. The
+phase rows are `scripts/calibration_timeline.py`'s; the mask pass is split
+further at the logs' own `Rink-mask input capture ... elapsed-ms=` and
+stitcher-load lines. The two dialog rows are left out of the total whole: these
+logs cannot separate the operator from the work a dialog does before it can be
+answered, which timeline 2 measures.
 
 | Step | caha-sdia-oilers, 11257x2950 | tv-14-2-p1, 15204x4992 |
 | --- | ---: | ---: |
@@ -25,7 +33,7 @@ four calibration pairs, AKAZE, general panini, a leveling and a manual crop.
 | Write eight 16-bit PNGs, tag them with ExifTool | 46.9 s | 46.7 s |
 | Reload the PNGs, AKAZE, select matches | 7.4 s | 5.9 s |
 | `pto_gen`, `autooptimiser`, `pano_modify` | 1.4 s | 1.1 s |
-| Leveling dialog (operator, plus its own work) | (50.2 s) | (28.9 s) |
+| Leveling dialog (operator, plus its own work) | (50.2 s) | (28.8 s) |
 | Crop dialog (operator, plus its own work) | (32.5 s) | (32.1 s) |
 | `nona`, `enblend` | 21.9 s | 52.5 s |
 | Validate, hash, publish, load the stitcher | 7.1 s | 10.8 s |
@@ -44,25 +52,31 @@ Three whole pipelines are built in one process: alignment, the mask pass at
 The real desktop UI, driven by `hstream_ui_test`, on a private copy of the game
 with its settings unchanged: four pairs at 00:04:30, leveling `0, -33.968,
 4.298` typed into the leveling dialog, the saved crop typed into the crop
-dialog. Each dialog is answered as soon as it allows it. The game has a saved
-frame selection, so Clean keeps its eight retained PNGs and nothing is captured
-or tagged.
+dialog. The game has a saved frame selection, so Clean keeps its eight retained
+PNGs and nothing is captured or tagged. Each dialog is answered as soon as it
+allows it, so its row is the dialog's own work. Phases and steps are the
+tool's output for this run; the split inside each dialog comes from the
+processes it started.
 
 | At | Took | Step |
 | ---: | ---: | --- |
-| 0.0 s | 2.0 s | Clean button: `hstream-cli --clean`, UI blocked |
-| 2.7 s | 1.0 s | Play: a second `hstream-cli --clean` |
-| 3.8 s | 7.4 s | CLI start: configure, rink model for camera roles (1.5 s), audio sync, graph, seek to 00:04:30 |
-| 11.5 s | 11.4 s | Read eight PNGs from NFS, AKAZE, inspection images |
-| 22.8 s | 1.1 s | `pto_gen`, `autooptimiser`, `pano_modify` |
-| 24.0 s | 6.8 s | Leveling dialog: hash, copy and decode the stills (3.7 s), preview `nona` (2.4 s) |
-| 31.0 s | 1.8 s | Crop dialog |
-| 33.0 s | 16.5 s | `nona` |
-| 49.7 s | 14.7 s | `enblend` |
-| 64.3 s | 1.0 s | Seam and map checks |
-| 65.3 s | 10.2 s | Validate, hash, publish, load the stitcher |
-| 75.6 s | 3.3 s | Tear down and rebuild the pipeline at 00:04:30 |
-| 79.3 s | | First stitched frame |
+| 0.0 s | 3.8 s | Two `hstream-cli --clean` helpers, the UI blocked in each: Clean (2.0 s), then Play (1.0 s) |
+| 3.8 s | 7.4 s | CLI start: configure, rink model for camera roles (1.5 s), audio sync, graph, check of the retained stills (3.2 s), seek to 00:04:30 |
+| 11.5 s | 9.9 s | Read the eight retained PNGs from NFS (1.75 s a pair), AKAZE (0.28 s a pair), inspection images |
+| 21.4 s | 1.1 s | `pto_gen`, `autooptimiser`, `pano_modify` |
+| 22.5 s | 7.1 s | Leveling dialog: hash, copy and decode the stills (3.7 s), preview `nona` (2.4 s) |
+| 29.6 s | 0.5 s | `pano_modify` for the leveling |
+| 30.1 s | 15.2 s | Crop dialog: hash, copy, decode, `pano_modify` (3.3 s), preview `nona` (3.0 s), ice and scoreboard models on the CPU (8.8 s) |
+| 45.2 s | 0.4 s | `pano_modify` for the crop |
+| 45.6 s | 21.6 s | `nona` |
+| 67.2 s | 14.7 s | `enblend` |
+| 81.9 s | 0.8 s | Seam and map checks, hash, publish |
+| 82.7 s | 8.9 s | Load the stitcher: validation with snapshot 7.8 s, masks 0.2 s, verification 0.8 s |
+| 91.6 s | 3.3 s | Tear down and rebuild the pipeline at 00:04:30; the second load takes 1.7 s |
+| 95.0 s | | First stitched frame |
+
+An earlier run of the same flow on a quieter host took `nona` 16.5 s and
+`enblend` 14.7 s.
 
 ### 3. Inside one solve
 
@@ -73,7 +87,7 @@ are the `HSTREAM_TIMING` records described below.
 | At | Took | Step |
 | ---: | ---: | --- |
 | 5.2 s | 9.7 s | Eight GPU downloads and PNG encodes, one after another (1.2 s each) |
-| 14.9 s | 30.1 s | ExifTool: two `-ee` reads of the 11 GB chapters in parallel (8 to 10 s), then eight PNG rewrites two at a time (5 to 6 s each) |
+| 14.9 s | 30.1 s | ExifTool: two `-ee` reads of the 11 GB chapters in parallel (7.7 s each), then eight PNG rewrites two at a time (5 to 6 s each) |
 | 45.0 s | 5.0 s | Decode the eight PNGs again (1.25 s a pair) |
 | | 1.2 s | AKAZE and matching (0.29 s a pair) |
 | 51.4 s | 0.9 s | `pto_gen` 0.31 s, `autooptimiser` 0.37 s, `pano_modify` 0.21 s |
@@ -94,13 +108,16 @@ within a few seconds of the NFS figures.
   video: nothing sets `calibration-sample-span-ns`. All eight are encoded,
   tagged, read back and decoded for a matcher that shrinks them to 1920 pixels
   of 8-bit gray. Only the best pair goes on to Hugin; the rest are deleted.
-  AKAZE itself is 0.33 s a pair.
+  AKAZE itself is 0.29 s a pair.
 - **`nona`, 16 to 32 s.** About 11 s of every run is one thread writing the
   coordinate maps. The remapped RGBA pixels, two thirds of the bytes, are read
   by `enblend` only: the stitcher reads the placement tags, the maps and the
   seam.
-- **`enblend`, 15 to 25 s**, of which 3 to 6 s is LZW-compressing a
-  `panorama.tif` that does not compress.
+- **`enblend`, 15 to 25 s.** Nearly all of it is OpenMP threads spinning
+  while they wait. With `OMP_WAIT_POLICY=passive` in its environment the same
+  cropped render takes 4.3 s instead of 15.6 s (7.8 CPU-seconds instead of
+  177) and writes the same seam mask for the same inputs. `nona` does not
+  change with it.
 - **NFS, 7 to 11 s per stitcher load.** A game on NFS never takes the
   bindings fast path, so each identity check hashes 624 MB again, and a load
   clones the artifacts into a snapshot and reads the clone back over the wire.
@@ -112,10 +129,10 @@ within a few seconds of the NFS figures.
   and decoded twice; the 281 MB rink model is loaded again.
 - **Graph and configuration passes.** Each pass configures again (2 to 17 s
   in the logs) and waits out a fixed second at teardown.
-- **Dialogs.** Each one hashes, copies and decodes both 16-bit stills on the
-  UI thread, then runs `nona` on the full-size stills for a 1600 pixel
+- **Dialogs, 22 s.** Each one hashes, copies and decodes both 16-bit stills
+  on the UI thread, then runs `nona` on the full-size stills for a 1600 pixel
   preview. The crop dialog also keeps Accept disabled until a CPU run of two
-  models finishes, even for a manual crop.
+  models finishes (8.8 s), even for a manual crop.
 
 ## What runs more than once
 
@@ -139,24 +156,32 @@ HSTREAM_TIMING scope=calibration step=tool ms=32160.4 detail=nona
 ```
 
 `common/StepTiming` writes them (`ReportStepTiming`, `ScopedStepTimer`). They
-are framed like every other `HSTREAM_` line, and the name does not contain
-`HSTREAM_CALIBRATION`, so progress and failure readers do not match them. Timed
-today: each calibration still written (`frame-write`), EXIF tagging
-(`frame-exif`), each pair's reload and match (`feature-load`,
-`feature-match`), every Hugin tool (`tool`), staged-map validation
-(`canvas-validate`), publication (`publish-prepare`, `publish-commit`) and the
-four parts of a stitcher load (`stitcher/load-validate`, `load-masks`,
-`load-verify`, `load-gpu`).
+are framed like every other `HSTREAM_` line. The Qt and browser progress
+readers anchor `HSTREAM_CALIBRATION stage=` and do not match them. The failure
+synthesis keeps any line that names enblend or autooptimiser, which a tool's
+timing does, so `stitching/CalibrationFailure` drops `HSTREAM_TIMING` lines by
+name; a new reader that filters on text has to do the same. Timed today: each
+calibration still written (`frame-write`), EXIF tagging (`frame-exif`), each
+pair's reload and match (`feature-load`, `feature-match`), every Hugin tool
+(`tool`), staged-map validation (`canvas-validate`), publication
+(`publish-prepare`, `publish-commit`) and the four parts of a stitcher load
+(`stitcher/load-validate`, `load-masks`, `load-verify`, `load-gpu`). Process
+start to the first frame, pipeline teardown and rebuild, the mask pass and the
+dialogs' own work have phase boundaries only.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
-of each step, from a desktop run log, a diagnostics `events.log` or any capture
-whose lines begin with epoch seconds; `--steps` lists every record in time
-order. Operator time in the leveling, crop and scoreboard dialogs is shown and
-kept out of the machine total.
+of each step; `--steps` lists every record in time order. It reads a desktop
+run log, the desktop's diagnostics `events.log`, or a capture of the CLI's
+stdout whose lines begin with epoch seconds and a fraction. hstream-cli's own
+diagnostics `events.log` is not enough: it holds only what passes GLib's print
+handler, which leaves out most stage records, the dialog records and every
+`HSTREAM_TIMING` record, and the tool says so when it is given one. Operator
+time in the leveling, crop and scoreboard dialogs is shown and kept out of the
+machine total, together with whatever the dialog computes in that interval.
 
 ## Reproducing
 
-Never time the user's game directly: an aborted run leaves it claimed. Link the
+Never time a real game directly: an aborted run leaves it claimed. Link the
 chapters into a private root and point `HM_GAME_DIR` at it. For the UI flow the
 copy is bound over the game's own path in a private mount namespace, so the
 absolute paths saved in its configuration resolve to the copy.
@@ -164,7 +189,30 @@ absolute paths saved in its configuration resolve to the copy.
 `hstream_ui_test` takes three more variables in its clean-calibration case:
 `HSTREAM_UI_E2E_CLEAN_FRAME_COUNT`, `HSTREAM_UI_E2E_CLEAN_REFERENCE_MS` and
 `HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES=yaw,pitch,roll`, which types the angles
-into the leveling dialog and accepts its preview instead of skipping.
-`HSTREAM_UI_E2E_TIMEOUT_MS` now applies to that case too. The case also waits
-for the operations a game load starts before it clicks Clean: a click during
-one opens the ownership dialog and the test never ends.
+into the leveling dialog and accepts its preview instead of skipping. With the
+angles set the case also answers the crop dialog only once its preview and
+estimate have finished, and requires the saved framing to hold the angles. A
+variable that is set but unusable fails the case. `HSTREAM_UI_E2E_TIMEOUT_MS`
+can raise the case's 300 s limit. The case waits for the operations a game
+load starts before it clicks Clean, and if the ownership dialog still opens it
+closes it and fails instead of blocking in the click.
+
+## Target
+
+A full stitching calibration as close to 5 s as possible, counted from the
+captured frames to the loaded stitcher. What each step has to become:
+
+| Step | Today | Budget |
+| --- | ---: | ---: |
+| Stills: download, encode what is kept, tag | 39.8 s | 1.5 s |
+| Match features | 6.2 s | 1.0 s |
+| Hugin project, optimizer, projection | 1.1 s | 0.5 s |
+| Maps, seam, panorama | 55.9 s | 1.5 s |
+| Validate, hash, publish | 1.5 s | 0.3 s |
+| Load the stitcher | 8.4 s | 0.5 s |
+
+Around the solve, each of these is near or above the whole target by itself
+and needs its own records before it can be held to a number: process start to
+the first frame (5 to 13 s), the `--clean` helper (1 to 3 s), a dialog's own
+work (7 s and more), pipeline teardown and rebuild (3 to 15 s), and in Program
+mode the mask pass (22 to 28 s).

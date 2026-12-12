@@ -5,6 +5,7 @@
 
 #include <cerrno>
 #include <chrono>
+#include <clocale>
 #include <iostream>
 #include <regex>
 #include <sstream>
@@ -52,6 +53,12 @@ int main() {
       hm::ScopedStepTimer cancelled("calibration", "cancelled");
       cancelled.Cancel();
     }
+    // A comma-decimal locale, where the host has one, must not reach the record.
+    for (const char* name : {"de_DE.UTF-8", "fr_FR.UTF-8", "nl_NL.UTF-8", "de_DE.utf8"})
+      if (std::setlocale(LC_ALL, name))
+        break;
+    hm::ReportStepTiming("locale", "decimal", 1500us);
+    std::setlocale(LC_ALL, "C");
     // Records from several threads stay whole lines.
     std::vector<std::thread> workers;
     for (int worker = 0; worker < 8; ++worker)
@@ -86,8 +93,8 @@ int main() {
     if (!line.empty())
       lines.push_back(line);
   bool ok = true;
-  ok = expect(lines.size() == 5 + 400, "expected five single records and 400 threaded ones") && ok;
-  if (lines.size() < 5)
+  ok = expect(lines.size() == 6 + 400, "expected six single records and 400 threaded ones") && ok;
+  if (lines.size() < 6)
     return 1;
   ok = expect(lines[0] == "HSTREAM_TIMING scope=calibration step=tool ms=1234.6 detail=nona", lines[0]) && ok;
   // Tokens lose spaces, tabs and '='; a negative duration reads as zero; the detail stays on one line.
@@ -98,8 +105,9 @@ int main() {
   ok = expect(std::regex_match(lines[3], match, scoped) && std::stod(match[1]) >= 19.0, lines[3]) && ok;
   const std::regex stopped(R"(^HSTREAM_TIMING scope=calibration step=stopped ms=[0-9]+\.[0-9]$)");
   ok = expect(std::regex_match(lines[4], stopped), lines[4]) && ok;
+  ok = expect(lines[5] == "HSTREAM_TIMING scope=locale step=decimal ms=1.5", lines[5]) && ok;
   const std::regex threaded(R"(^HSTREAM_TIMING scope=threads step=worker-[0-7] ms=1\.0 detail=x{200}$)");
-  for (size_t index = 5; index < lines.size(); ++index)
+  for (size_t index = 6; index < lines.size(); ++index)
     ok = expect(std::regex_match(lines[index], threaded), "threaded record " + lines[index]) && ok;
   ok = expect(captured.find("cancelled") == std::string::npos, "a cancelled timer reports nothing") && ok;
   ok = expect(

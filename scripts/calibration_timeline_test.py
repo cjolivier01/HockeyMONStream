@@ -13,6 +13,7 @@ UI_LOG = """\
 00:00:12.000 HSTREAM_CALIBRATION stage=features status=complete message=Control points found
 00:00:12.250 HSTREAM_TIMING scope=calibration step=tool ms=250.0 detail=autooptimiser
 00:00:13.000 HSTREAM_CALIBRATION stage=optimizer status=complete message=Panorama alignment optimized
+00:00:13.480 HSTREAM_CALIBRATION stage=projection status=complete message=Projection-aware canvas and crop are ready
 00:00:13.500 HSTREAM_RINK_LEVELING status=ready directory-hex=2f
 00:00:43.500 HSTREAM_RINK_LEVELING status=selected yaw=0 pitch=-30 roll=1
 00:00:44.000 HSTREAM_PROJECTION_CROP status=ready directory-hex=2f
@@ -29,9 +30,12 @@ UI_LOG = """\
 class TimelineTest(unittest.TestCase):
     def test_line_formats(self):
         self.assertEqual(timeline.parse_line("12:09:21.057 HSTREAM_X a=1"), (12 * 3600 + 9 * 60 + 21.057, "HSTREAM_X a=1"))
+        # The desktop's diagnostics log: a runner line keeps the run log's own stamp in front of the text.
         self.assertEqual(
-            timeline.parse_line("1797091644392 tid=877077 stdout HSTREAM_CALIBRATION stage=input status=started"),
-            (1797091644.392, "HSTREAM_CALIBRATION stage=input status=started"),
+            timeline.parse_line(
+                "1797091644392 tid=877077 runner-output 08:35:59.026 HSTREAM_CALIBRATION stage=input status=started"
+            ),
+            (1797091644.392, "08:35:59.026 HSTREAM_CALIBRATION stage=input status=started"),
         )
         # A capture of a desktop log keeps only the text behind the UI's own stamp.
         self.assertEqual(
@@ -40,6 +44,8 @@ class TimelineTest(unittest.TestCase):
         )
         self.assertEqual(timeline.parse_line("1797092175.469 +   46.150 plain text"), (1797092175.469, "plain text"))
         self.assertIsNone(timeline.parse_line("no timestamp here"))
+        # Whole epoch seconds are not a capture stamp: ten digits also begin other lines.
+        self.assertIsNone(timeline.parse_line("1797092175 plain text"))
 
     def test_phases_cross_midnight_and_separate_dialogs(self):
         events = timeline.read_events(UI_LOG.splitlines())
@@ -48,6 +54,8 @@ class TimelineTest(unittest.TestCase):
         self.assertAlmostEqual(by_name["clean helper process"]["seconds"], 3.0)
         self.assertAlmostEqual(by_name["start to captured or retained frames"]["seconds"], 10.0)
         self.assertAlmostEqual(by_name["write and tag calibration stills"]["seconds"], 7.0)
+        self.assertAlmostEqual(by_name["projection"]["seconds"], 0.48)
+        self.assertAlmostEqual(by_name["before the leveling dialog"]["seconds"], 0.02)
         self.assertAlmostEqual(by_name["leveling dialog"]["seconds"], 30.0)
         self.assertTrue(by_name["leveling dialog"]["wait"])
         self.assertAlmostEqual(by_name["crop dialog"]["seconds"], 20.0)
@@ -75,6 +83,45 @@ class TimelineTest(unittest.TestCase):
         self.assertIn("machine time 54.0 s, dialogs 50.0 s, total 104.0 s", text)
         self.assertIn("calibration/frame-write left.png", text)
         self.assertNotIn(" \n", text)
+        # Bookkeeping between two records is counted but not listed.
+        self.assertNotIn("before the leveling dialog", text)
+        self.assertIn("  projection", text)
+
+    def test_runs_without_dialogs_name_the_projection_step(self):
+        lines = [
+            "1797095129.000 HSTREAM_CALIBRATION stage=input status=complete message=Captured",
+            "1797095170.000 HSTREAM_CALIBRATION stage=features status=started message=Looking",
+            "1797095176.000 HSTREAM_CALIBRATION stage=features status=complete message=Found",
+            "1797095177.000 HSTREAM_CALIBRATION stage=optimizer status=complete message=Optimized",
+            "1797095177.250 HSTREAM_CALIBRATION stage=projection status=complete message=Ready",
+            "1797095177.250 HSTREAM_CALIBRATION stage=canvas status=started message=Building",
+            "1797095230.250 HSTREAM_CALIBRATION stage=canvas status=complete message=Ready",
+        ]
+        events = timeline.read_events(lines)
+        phases = timeline.build_phases(events)
+        self.assertEqual(
+            [phase["name"] for phase in phases if phase["seconds"] >= timeline.MINIMUM_PHASE_SECONDS],
+            [
+                "write and tag calibration stills",
+                "load stills and match features",
+                "Hugin project and optimizer",
+                "projection",
+                "maps, seam, panorama, publication",
+            ],
+        )
+        self.assertFalse(timeline.incomplete(events))
+
+    def test_cli_diagnostics_log_is_called_out(self):
+        # hstream-cli's own events.log: the stitcher's records, none of the library's.
+        lines = [
+            "1797091644392 tid=877077 stdout HSTREAM_CALIBRATION stage=input status=complete message=Captured",
+            "1797091757000 tid=877077 stdout HSTREAM_CALIBRATION stage=calibration status=complete message=Done",
+            "1797091757600 tid=876804 stdout HSTREAM_CALIBRATION stage=playback-restart status=complete message=Restarted",
+        ]
+        events = timeline.read_events(lines)
+        self.assertTrue(timeline.incomplete(events))
+        text = timeline.render(timeline.build_phases(events), timeline.collect_steps(events), False, True)
+        self.assertTrue(text.startswith("This log reports a finished calibration but none of its feature or canvas"))
 
     def test_empty_log(self):
         self.assertEqual(timeline.render([], [], False), "No calibration records found.")
