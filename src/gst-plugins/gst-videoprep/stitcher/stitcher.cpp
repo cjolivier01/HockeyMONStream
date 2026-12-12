@@ -7,6 +7,7 @@
 #include "hstream/src/gst-plugins/gst-videoprep/stitcher/cudaHighBitStitch.h"
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
 #include "hstream/src/libs/common/Status.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/StitchingFramePairMeta.h"
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/stitching/CalibrationCompletion.h"
@@ -662,7 +663,9 @@ absl::Status StitcherPriv::ensure_stitcher() {
 
   // Validate artifacts and normalize the seam in one pass before hm-cupano
   // loading so stale native-over-cap maps are regenerated instead of resized here.
+  hm::ScopedStepTimer validate_timer("stitcher", "load-validate");
   auto artifacts = hm::stitching::lock_stitching_artifacts_for_load(config_file_, max_output_width_);
+  validate_timer.Stop();
   if (!artifacts.ok()) {
     return artifacts.status();
   }
@@ -723,8 +726,11 @@ absl::Status StitcherPriv::ensure_stitcher() {
     hm::pano::ControlMasks control_masks;
     const std::string load_directory =
         artifacts->load_snapshot ? artifacts->load_snapshot->directory().string() : config_file_;
+    hm::ScopedStepTimer masks_timer("stitcher", "load-masks");
     const bool loaded = control_masks.load(load_directory, max_output_width_);
+    masks_timer.Stop();
     if (loaded && artifacts->load_snapshot) {
+      hm::ScopedStepTimer verify_timer("stitcher", "load-verify");
       const absl::Status snapshot_status = artifacts->load_snapshot->verify();
       if (!snapshot_status.ok())
         return snapshot_status;
@@ -775,6 +781,7 @@ absl::Status StitcherPriv::ensure_stitcher() {
     if (blend_mode_ != hm::stitching::BlendMode::kLaplacian) {
       g_print("hmstitcher: blend mode %s\n", hm::stitching::BlendModeName(blend_mode_));
     }
+    hm::ScopedStepTimer build_timer("stitcher", "load-gpu");
     if (high_bit_depth_) {
       g_print(
           "hmstitcher: using RGB10A2 input with fp16 stitch compute (%s)\n",

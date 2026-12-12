@@ -19767,16 +19767,91 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
     auto* clean = require_child<QPushButton>(window, "cleanStitchingButton");
     if (!count || !reference || !clean)
       return false;
-    count->setValue(1);
-    set_calibration_time(reference, QTime(0, 1, 24));
+    // The defaults keep the one-frame fixture. A timing run replays a game's own
+    // sampling and applies its leveling through the dialog's angle controls.
+    bool count_valid = false, reference_valid = false;
+    const int requested_count = qEnvironmentVariableIntValue("HSTREAM_UI_E2E_CLEAN_FRAME_COUNT", &count_valid);
+    const int requested_reference_ms =
+        qEnvironmentVariableIntValue("HSTREAM_UI_E2E_CLEAN_REFERENCE_MS", &reference_valid);
+    const int clean_count = count_valid ? requested_count : 1;
+    const QTime clean_reference =
+        reference_valid ? QTime::fromMSecsSinceStartOfDay(requested_reference_ms) : QTime(0, 1, 24);
+    std::optional<std::array<double, 3>> leveling_angles;
+    if (const QStringList parts = qEnvironmentVariable("HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES").split(',');
+        parts.size() == 3) {
+      std::array<double, 3> parsed{};
+      bool valid = true;
+      for (int index = 0; index < 3; ++index) {
+        bool ok = false;
+        parsed[static_cast<size_t>(index)] = parts[index].toDouble(&ok);
+        valid = valid && ok;
+      }
+      if (!expect(valid, "HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES must be yaw,pitch,roll in degrees"))
+        return false;
+      leveling_angles = parsed;
+    }
+    if (!expect(clean_count >= 1 && clean_reference.isValid(), "Clean calibration needs a valid frame count and time"))
+      return false;
+    // Loading a game runs short owned operations of its own. Clean or Play during
+    // one meets "Game admission is busy" and its modal dialog, which nothing here
+    // would dismiss.
+    if (!expect(
+            QTest::qWaitFor(
+                [&] {
+                  return HStreamWindowTestAccess::freshCalibrationIdentity(window)["operation_token"]
+                             .toString()
+                             .isEmpty() &&
+                      clean->isEnabled() && start->isEnabled();
+                },
+                120000),
+            "Game-load operations must retire before Clean"))
+      return false;
+    QTest::qWait(1500);
+    count->setValue(clean_count);
+    set_calibration_time(reference, clean_reference);
     activate(clean);
     if (!expect(
-            count->value() == 1 && calibration_time(reference) == QTime(0, 1, 24),
-            "Clean Stitching must retain the selected one-frame reference settings"))
+            count->value() == clean_count && calibration_time(reference) == clean_reference,
+            "Clean Stitching must retain the selected reference settings"))
       return false;
     const auto framing = initial_config["stitching"]["projection_framing"]["crop"].as<std::array<double, 4>>();
-    QObject::connect(&selection_timer, &QTimer::timeout, window, [window, framing, &observed_crop_dialog]() {
-      if (auto* skip = window->findChild<QPushButton*>("skipRinkLevelingButton"); skip && skip->isVisible())
+    QObject::connect(
+        &selection_timer, &QTimer::timeout, window, [window, framing, leveling_angles, &observed_crop_dialog]() {
+      if (auto* leveling = window->findChild<QDialog*>("rinkLevelingDialog");
+          leveling_angles && leveling && leveling->isVisible()) {
+        // Accept enables only after the dialog has rendered its own preview of
+        // the entered angles, as it does for an operator: Next reaches Preview.
+        auto* accept = leveling->findChild<QPushButton*>("acceptRinkLevelingButton");
+        auto* next = leveling->findChild<QPushButton*>("nextRinkLevelingButton");
+        auto* tabs = leveling->findChild<QTabWidget*>("rinkLevelingTabs");
+        // Typed angles preview without marks only under the posts method; the
+        // rectangle method refuses Preview until four corners are placed.
+        if (auto* posts = leveling->findChild<QCheckBox*>("markRinkPostsCheck");
+            posts && posts->isEnabled() && !posts->isChecked()) {
+          posts->click();
+          return;
+        }
+        const std::array<QString, 3> names{"Yaw", "Pitch", "Roll"};
+        bool entered = true;
+        for (size_t index = 0; index < names.size(); ++index) {
+          auto* spin = leveling->findChild<QDoubleSpinBox*>("rinkLeveling" + names[index]);
+          if (!spin || !spin->isEnabled())
+            return;
+          if (std::abs(spin->value() - (*leveling_angles)[index]) > 0.0005) {
+            spin->setValue((*leveling_angles)[index]);
+            entered = false;
+          }
+        }
+        if (!entered || !accept || !next || !tabs)
+          return;
+        if (accept->isEnabled())
+          accept->click();
+        else if (next->isEnabled() && tabs->currentIndex() != 2)
+          next->click();
+        return;
+      }
+      if (auto* skip = window->findChild<QPushButton*>("skipRinkLevelingButton");
+          !leveling_angles && skip && skip->isVisible())
         skip->click();
       auto* crop = window->findChild<QDialog*>("projectionCropDialog");
       if (!crop || !crop->isVisible())
@@ -19826,8 +19901,9 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
   qint64 completed_at = -1;
   bool passed = false;
   const int configured_timeout = qEnvironmentVariableIntValue("HSTREAM_UI_E2E_TIMEOUT_MS");
-  const int timeout =
-      fresh_calibration && configured_timeout > 0 ? configured_timeout : (clean_calibration ? 300000 : 180000);
+  const int timeout = (fresh_calibration || clean_calibration) && configured_timeout > 0
+      ? configured_timeout
+      : (clean_calibration ? 300000 : 180000);
   while (timer.elapsed() < timeout && window->pipelineStateText() != "STOPPED" &&
          (!unsaved || std::chrono::steady_clock::now() < overall_deadline)) {
     QTest::qWait(50);

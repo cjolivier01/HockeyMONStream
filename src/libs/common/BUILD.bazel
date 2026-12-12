@@ -676,6 +676,23 @@ cc_test(
     deps = [":runtime_console"],
 )
 
+# Wall-clock records for named steps (HSTREAM_TIMING); offline tooling reads them.
+cc_library(
+    name = "step_timing",
+    srcs = ["StepTiming.cpp"],
+    hdrs = ["StepTiming.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [":runtime_console"],
+)
+
+cc_test(
+    name = "step_timing_test",
+    srcs = ["StepTimingTest.cpp"],
+    linkopts = ["-pthread"],
+    deps = [":step_timing"],
+)
+
 # Process-local crash reports; no dependency on GUI, GPU, or GStreamer.
 cc_library(
     name = "process_diagnostics",

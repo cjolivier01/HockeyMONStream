@@ -2,6 +2,7 @@
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/stitching/CalibrationMatchImages.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
@@ -3444,14 +3445,22 @@ absl::Status create_control_points(
       return absl::FailedPreconditionError("Calibration cannot mix retained inputs and captured surfaces");
     if (!pair.left || !pair.right)
       return absl::InvalidArgumentError("Captured calibration inputs require both image writers");
-    HM_RETURN_IF_ERROR(pair.left(left_file));
-    HM_RETURN_IF_ERROR(pair.right(right_file));
+    {
+      hm::ScopedStepTimer timer("calibration", "frame-write", left_file.filename().string());
+      HM_RETURN_IF_ERROR(pair.left(left_file));
+    }
+    {
+      hm::ScopedStepTimer timer("calibration", "frame-write", right_file.filename().string());
+      HM_RETURN_IF_ERROR(pair.right(right_file));
+    }
     metadata_frames.emplace_back(left_file, pair.source(0));
     metadata_frames.emplace_back(right_file, pair.source(1));
     input_files.emplace_back(left_file, right_file);
   }
   CalibrationFrameExifWriter exif_writer(is_cancelled);
+  hm::ScopedStepTimer exif_timer("calibration", "frame-exif", TO_STRING(metadata_frames.size() << " images"));
   const auto metadata_statuses = exif_writer.WriteAll(metadata_frames);
+  exif_timer.Stop();
   for (size_t i = 0; i < metadata_frames.size(); ++i) {
     if (absl::IsCancelled(metadata_statuses[i]))
       return metadata_statuses[i];
@@ -3582,12 +3591,14 @@ absl::Status create_control_points(
     HM_ASSIGN_OR_RETURN(recorded.source_context, CalibrationMatchSourceContext(*match_config, game_dir));
   }
   for (size_t index = 0; index < input_files.size(); ++index) {
+    hm::ScopedStepTimer load_timer("calibration", "feature-load", TO_STRING("pair " << index));
     auto left_or = load_feature_image(input_files[index].first);
     if (!left_or.ok())
       return left_or.status();
     auto right_or = load_feature_image(input_files[index].second);
     if (!right_or.ok())
       return right_or.status();
+    load_timer.Stop();
     cv::Mat left = std::move(*left_or);
     cv::Mat right = std::move(*right_or);
     if (!backend_choices.calibration_frame_selection_fingerprint.empty()) {
@@ -3646,7 +3657,9 @@ absl::Status create_control_points(
               manual_matches->frames[index].matches, recorded_frame.sizes, akaze_calibration, false));
       frame_matches.accepted = frame_matches.selected;
     } else {
+      hm::ScopedStepTimer match_timer("calibration", "feature-match", TO_STRING("pair " << index));
       auto inferred = matcher->Infer(left, right, max_control_points, {}, is_cancelled);
+      match_timer.Stop();
       if (!inferred.ok()) {
         if (absl::IsNotFound(inferred.status())) {
         ++skipped_frame_pairs;

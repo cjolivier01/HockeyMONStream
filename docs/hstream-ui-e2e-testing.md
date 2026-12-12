@@ -112,6 +112,18 @@ CLI, UI and plugins from the same build and route test audio to an explicitly
 owned virtual sink. HockeyMONWeb's matching fresh and saved Calibration tests
 check authenticated adoption and actual decoded browser frames.
 
+`HSTREAM_UI_E2E_CALIBRATION_COMPLETION_ONLY=1` with
+`HSTREAM_UI_E2E_CLEAN_CALIBRATION=1` recalibrates a copy of a calibrated game:
+it clicks Clean Stitching, then Play, skips leveling and types the saved crop
+into the crop dialog. By default it uses one frame at 00:01:24.
+`HSTREAM_UI_E2E_CLEAN_FRAME_COUNT` and `HSTREAM_UI_E2E_CLEAN_REFERENCE_MS`
+replace those, and `HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES=yaw,pitch,roll` makes
+it switch the leveling dialog to posts, type the angles, wait for the dialog's
+own preview and accept it. `HSTREAM_UI_E2E_TIMEOUT_MS` applies to this case as
+it does to the fresh one. With the game's own values this is the run
+`docs/calibration-wall-time.md` times; `scripts/calibration_timeline.py` reads
+the printed log.
+
 For the focused Drawing/source-seek regression, use
 `HSTREAM_UI_E2E_EFFECTS_OBSERVE_ONLY=1` and an explicit
 `HSTREAM_UI_E2E_EFFECTS_PRECISION=0` (Standard) or `1` (FP16). This mode disables
