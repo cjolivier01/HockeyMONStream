@@ -24,6 +24,7 @@
 #include "src/apps/hstream-ui/BackendPreview.h"
 #include "src/apps/hstream-ui/CameraChapterWarning.h"
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
+#include "src/apps/hstream-ui/CameraPercentSpinBox.h"
 #include "src/apps/hstream-ui/ClusterPreferences.h"
 #include "src/apps/hstream-ui/ExperimentTaskRuntime.h"
 #include "src/apps/hstream-ui/LogTextEdit.h"
@@ -265,14 +266,6 @@ void set_native_child_geometry(QWidget* child, const QRect& geometry) {
   }
 }
 
-// Keep fractional percentages without displaying a long tail of zeroes.
-class CameraDoubleSpinBox : public QDoubleSpinBox {
- protected:
-  QString textFromValue(double value) const override {
-    return locale().toString(value, 'g', std::numeric_limits<double>::max_digits10);
-  }
-};
-
 double nonnegative_percentage(const YAML::Node& node) {
   const double value = node.as<double>();
   if (!std::isfinite(value) || value < 0)
@@ -494,6 +487,35 @@ QLabel* make_value_label(const QString& object_name, const QString& value) {
   label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   label->setMinimumWidth(92);
   return label;
+}
+
+// The reading of one slider position. Play-tracking controls name their own
+// units in the shared table; the tone and rotation sliders keep the bare
+// number their own presentation already uses.
+QString camera_slider_reading(const QString& id, int value, bool with_unit = true) {
+  if (const CameraControlPresentation* presentation = FindCameraControlPresentation(id.toStdString()))
+    return QString::fromStdString(FormatCameraControlValue(*presentation, value, with_unit));
+  return QString::number(value);
+}
+
+QLabel* make_endpoint_label(const QString& object_name, const QString& text) {
+  auto* label = new QLabel(text);
+  label->setObjectName(object_name);
+  label->setStyleSheet("color: #98a2b3; font-size: 10px;");
+  return label;
+}
+
+// Re-reads a slider row after its value or range changed, so the endpoints
+// never describe a range the slider no longer has.
+void refresh_camera_slider_row(QWidget* row, const QString& id, const QSlider* slider, QLabel* value_label) {
+  if (value_label)
+    value_label->setText(camera_slider_reading(id, slider->value()));
+  if (!row)
+    return;
+  if (auto* minimum = row->findChild<QLabel*>("cameraMinimum_" + id))
+    minimum->setText(camera_slider_reading(id, slider->minimum(), false));
+  if (auto* maximum = row->findChild<QLabel*>("cameraMaximum_" + id))
+    maximum->setText(camera_slider_reading(id, slider->maximum(), false));
 }
 
 void set_control_help(QWidget* control, const QString& description) {
@@ -7780,28 +7802,13 @@ void HStreamWindow::configureControlHelp() {
       "stitchedControlsToggle",
       "Show or hide controls that affect the stitched canvas before Program tracking, allowing the video preview to use more space.");
 
-  const std::map<QString, QString> camera_help = {
-      {"Stop_Direction_Change_Delay_Frames",
-       "Frames to wait before stopping tracked motion after its direction changes."},
-      {"Cancel_Stop_On_Opposite_Direction", "When enabled, cancel a pending stop if motion reverses direction again."},
-      {"Stop_Cancel_Hysteresis_Frames",
-       "Frames of opposite-direction motion required before a pending stop is cancelled."},
-      {"Stop_Delay_Cooldown_Frames", "Cooldown frames before another direction-change stop delay may begin."},
-      {"Time_To_Dest_Speed_Limit_Frames",
-       "Limit tracking speed when the estimated time to the destination falls below this frame count."},
-      {"Ignore_Largest_Count",
-       "Ignore this many largest tracked player areas. Zero disables this filter. Size filters leave at least three players."},
-      {"Ignore_Referees", "Exclude referees from play framing while keeping their tracked boxes visible."},
-      {"Ignore_Goalies", "Exclude goalies from play framing while keeping their tracked boxes visible."},
-      {"Ignore_Oversized_Players",
-       "Exclude unusually large player areas after the largest-count filter, such as a nearby referee or a player at the bench."},
-      {"Oversized_Player_Percent",
-       "Percent larger than the average area of the OTHER remaining players. 100 means more than twice that average. All comparisons use the same snapshot."},
-      {"Zoom_In_Aggressiveness",
-       "How readily play tracking zooms in. 25 exactly preserves the established behavior; higher values lower "
-       "only the shrink threshold so the camera zooms in sooner and more often."},
-      {"Apply_To_Fast_Box", "Apply saved tracking and motion tuning to the fast/current-ROI tracking box."},
-      {"Apply_To_Follower_Box", "Apply saved tracking and motion tuning to the follower/aspect tracking box."},
+  // Play-tracking help comes from the shared presentation table, so this
+  // window, Camera Experiments and the browser explain a control the same
+  // way. The entries below are this window's own controls.
+  std::map<QString, QString> camera_help;
+  for (const CameraControlPresentation& presentation : kCameraControlPresentation)
+    camera_help[QString::fromLatin1(presentation.id)] = QString::fromLatin1(presentation.description);
+  camera_help.insert({
       {"Bring_Up_Shadows",
        "Reveal shadow and midtone detail with a hue-preserving luma gamma lift matched to the supplied reference. "
        "The effect rolls off smoothly toward white; overlays and alpha are protected. Zero bypasses the grade, and "
@@ -7817,35 +7824,6 @@ void HStreamWindow::configureControlHelp() {
        "Source videos at 10-bit or higher automatically use P010/RGB10A2 and FP16 stitching and grading. The "
        "partially checked state is Auto, checked forces that path, and unchecked forces standard 8-bit. The stitched "
        "result has one final RGBA8 conversion before the existing archive encoder. This applies on the next run."},
-      {"Overshoot_Stop_Delay_Frames", "Frames to delay stopping when tracking motion overshoots its destination."},
-      {"Post_Nonstop_Stop_Delay_Frames", "Frames to delay stopping after a continuous non-stop movement segment."},
-      {"Overshoot_Speed_Ratio_x100",
-       "Overshoot speed multiplier in hundredths; 70 means 0.70 times the configured speed."},
-      {"Breakaway_Skater_Speed_x10",
-       "A skater counts toward a breakaway when moving along the rink faster than this, in pixels per frame. The "
-       "native runner takes it for a rink of the reference width at the reference frame rate "
-       "(rink.camera.motion_reference) and converts it for the recording."},
-      {"Breakaway_Group_Share_x100",
-       "Share of the tracked skaters that must move the same way before a breakaway is declared. At 100 a breakaway "
-       "is never declared."},
-      {"Breakaway_Edge_Bias_x100",
-       "Where the breakaway target sits between the middle of the tracked group and the skater leading it, in "
-       "hundredths. At 0 it stays on the group, at 100 it sits on that skater. It does not help when the play is "
-       "spread wider than the frame can show."},
-      {"Breakaway_Catch_Up_Gain_x100",
-       "How much of the group's speed is added to the play region's speed on each frame it trails a breakaway. The "
-       "native runner takes it for a frame at the reference frame rate."},
-      {"Breakaway_Speed_Limit_Scale_x10",
-       "Multiplies the play region's speed and acceleration limits for the speed a breakaway adds."},
-      {"Breakaway_Nonstop_Frames",
-       "Frames after a breakaway is seen during which the play region does not slow for a change of direction. The "
-       "native runner counts them at the reference frame rate."},
-      {"Max_Speed_X_x10", "Horizontal tracking speed override in tenths; zero keeps the underlying configured value."},
-      {"Max_Speed_Y_x10", "Vertical tracking speed override in tenths; zero keeps the underlying configured value."},
-      {"Max_Accel_X_x10",
-       "Horizontal tracking acceleration override in tenths; zero keeps the underlying configured value."},
-      {"Max_Accel_Y_x10",
-       "Vertical tracking acceleration override in tenths; zero keeps the underlying configured value."},
       {"Stitch_Rotate_Degrees",
        "Rotate the completed stitched canvas after mapping and blending, before play tracking. This does not rotate "
        "either source camera or change calibration geometry. The default display value of 90 corresponds to no "
@@ -7857,12 +7835,16 @@ void HStreamWindow::configureControlHelp() {
        "Left fixed-edge crop rotation in tenths of a degree; 250 means 25.0 degrees."},
       {"Right_Fixed_Edge_Rotation_Angle_x10",
        "Right fixed-edge crop rotation in tenths of a degree; 250 means 25.0 degrees."},
-  };
+  });
   for (const auto& [id, description] : camera_help) {
     const QString object_name = (camera_spinboxes_.count(id) || camera_double_spinboxes_.count(id)) ? "cameraSpin_" + id
         : camera_checkboxes_.count(id) ? "cameraCheck_" + id
                                        : "cameraSlider_" + id;
-    help(object_name, description + " Changes apply live where supported; Save Preset stores the value for this game.");
+    const QString full = description + " Changes apply live where supported; Save Preset stores the value for this game.";
+    help(object_name, full);
+    // Hovering the name or the slider's endpoints explains the control too,
+    // not only the editor itself.
+    help("cameraRow_" + id, full);
     if (id == "Bring_Up_Shadows" || id == "Exposure_x100" || id == "Lift_Shadow_Black_Point" ||
         id == "Use_10_Bit_Grading") {
       const QString stitched_object_name = id == "Lift_Shadow_Black_Point" || id == "Use_10_Bit_Grading"
@@ -7931,29 +7913,28 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
     if (std::any_of(specs.begin(), specs.end(), [](const auto& spec) {
           return std::string_view(spec.id) == "Zoom_In_Aggressiveness";
         })) {
-      addCameraSpinBox(
-          content_layout,
-          "Ignore_Largest_Count",
-          "Ignore largest players (0 = off)",
-          default_value("Ignore_Largest_Count"));
-      addCameraCheckBox(
-          content_layout,
-          "Ignore_Oversized_Players",
-          "Ignore oversized players",
-          default_value("Ignore_Oversized_Players") != 0);
-      addCameraCheckBox(
-          content_layout,
-          "Ignore_Referees",
-          "Ignore referees for play tracking",
-          default_value("Ignore_Referees") != 0);
-      addCameraCheckBox(
-          content_layout, "Ignore_Goalies", "Ignore goalies for play tracking", default_value("Ignore_Goalies") != 0);
+      // The player filters sit at the top of this tab rather than in their
+      // own, but they are the same shared controls Camera Experiments shows,
+      // so their labels come from the same table.
+      auto filters = role_filter_control_specs(default_value);
+      const auto sizes = player_control_specs(default_value);
+      filters.insert(filters.end(), sizes.begin(), sizes.end());
+      const auto filter = [&filters](const char* id) -> const CameraSliderSpec& {
+        for (const CameraSliderSpec& candidate : filters)
+          if (std::string_view(candidate.id) == id)
+            return candidate;
+        throw std::logic_error(std::string("No shared player filter named ") + id);
+      };
+      const auto& largest = filter("Ignore_Largest_Count");
+      addCameraSpinBox(content_layout, largest.id, largest.label, largest.default_value);
+      for (const char* id : {"Ignore_Oversized_Players", "Ignore_Referees", "Ignore_Goalies"}) {
+        const CameraSliderSpec& toggle = filter(id);
+        addCameraCheckBox(content_layout, toggle.id, toggle.label, toggle.default_value != 0);
+      }
+      const auto& oversized = filter("Oversized_Player_Percent");
       auto* percent = addCameraDoubleSpinBox(
-          content_layout,
-          "Oversized_Player_Percent",
-          "Larger than other players' average (%)",
-          camera_defaults_.at("Oversized_Player_Percent"));
-      percent->setSuffix("%");
+          content_layout, oversized.id, oversized.label, camera_defaults_.at(oversized.id));
+      percent->setSuffix(QString::fromLatin1(CameraControlPresentationFor(oversized.id).unit));
     }
     for (const CameraSliderSpec& spec : specs) {
       if (spec.minimum == 0 && spec.maximum == 1) {
@@ -9681,7 +9662,7 @@ void HStreamWindow::updateCropRotationControls() {
         suppressed_crop_rotation_controls_.erase(saved);
       }
     }
-    camera_value_labels_.at(id)->setText(QString::number(slider->second->value()));
+    refresh_camera_slider_row(camera_control_rows_.at(id), id, slider->second, camera_value_labels_.at(id));
     camera_control_rows_.at(id)->setEnabled(!suppressed);
   }
   const auto link = camera_checkboxes_.find("Link_Fixed_Edge_Rotation_Left_Right");
@@ -21639,9 +21620,12 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
     slider_it->second->setValue(value);
     slider_it->second->blockSignals(blocked);
     const auto label_it = camera_value_labels_.find(id);
-    if (label_it != camera_value_labels_.end()) {
-      label_it->second->setText(QString::number(value));
-    }
+    const auto row_it = camera_control_rows_.find(id);
+    refresh_camera_slider_row(
+        row_it == camera_control_rows_.end() ? nullptr : row_it->second,
+        id,
+        slider_it->second,
+        label_it == camera_value_labels_.end() ? nullptr : label_it->second);
   }
   suppressed_crop_rotation_controls_.clear();
   updateCropRotationControls();
@@ -22365,10 +22349,15 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
           std::max(slider_it->second->maximum(), static_cast<int>(value)));
       slider_it->second->setValue(value);
       slider_it->second->blockSignals(blocked);
+      // A saved value outside the presentation range widens the slider, so
+      // the endpoints are re-read along with the value.
       const auto label_it = camera_value_labels_.find(id);
-      if (label_it != camera_value_labels_.end()) {
-        label_it->second->setText(QString::number(slider_it->second->value()));
-      }
+      const auto row_it = camera_control_rows_.find(id);
+      refresh_camera_slider_row(
+          row_it == camera_control_rows_.end() ? nullptr : row_it->second,
+          id,
+          slider_it->second,
+          label_it == camera_value_labels_.end() ? nullptr : label_it->second);
     }
     {
       const QSignalBlocker blocker(output_label_edit_);
@@ -25806,9 +25795,12 @@ void HStreamWindow::synchronizeFixedEdgeRotationControls(const QString& changed_
   slider_it->second->setValue(linked_value);
   slider_it->second->blockSignals(blocked);
   const auto label_it = camera_value_labels_.find(target_id);
-  if (label_it != camera_value_labels_.end()) {
-    label_it->second->setText(QString::number(slider_it->second->value()));
-  }
+  const auto row_it = camera_control_rows_.find(target_id);
+  refresh_camera_slider_row(
+      row_it == camera_control_rows_.end() ? nullptr : row_it->second,
+      target_id,
+      slider_it->second,
+      label_it == camera_value_labels_.end() ? nullptr : label_it->second);
 }
 
 QSlider* HStreamWindow::addSlider(
@@ -25825,7 +25817,7 @@ QSlider* HStreamWindow::addSlider(
   row->setContentsMargins(0, 0, 0, 0);
   auto* name = new QLabel(label);
   name->setObjectName("cameraLabel_" + id);
-  auto* value_label = make_value_label("cameraValue_" + id, QString::number(value));
+  auto* value_label = make_value_label("cameraValue_" + id, camera_slider_reading(id, value));
   auto* slider = new WheelPassthroughSlider(Qt::Horizontal);
   slider->setObjectName("cameraSlider_" + id);
   slider->setRange(std::min(minimum, value), std::max(maximum, value));
@@ -25836,7 +25828,7 @@ QSlider* HStreamWindow::addSlider(
   connect(slider, &QSlider::valueChanged, this, [this, id, value_label](int new_value) {
     if (id == "Follower_Box_Scale_x100")
       loaded_follower_scale_.reset();
-    value_label->setText(QString::number(new_value));
+    value_label->setText(camera_slider_reading(id, new_value));
     synchronizeFixedEdgeRotationControls(id, new_value);
     const bool sent_live = sendLiveCameraControl(id, new_value);
     if (sent_live) {
@@ -25863,9 +25855,19 @@ QSlider* HStreamWindow::addSlider(
       flushScheduledRuntimeControls();
     });
   }
-  row->addWidget(name, 0, 0);
-  row->addWidget(value_label, 0, 1);
-  row->addWidget(slider, 1, 0, 1, 2);
+  // The endpoints read in the same units as the value, so a control whose
+  // range starts at 50% is not mistaken for one sitting halfway
+  // along a 0-100 scale.
+  row->addWidget(name, 0, 0, 1, 2);
+  row->addWidget(value_label, 0, 2);
+  row->addWidget(make_endpoint_label("cameraMinimum_" + id, camera_slider_reading(id, slider->minimum(), false)), 1, 0);
+  row->addWidget(slider, 1, 1);
+  row->addWidget(
+      make_endpoint_label("cameraMaximum_" + id, camera_slider_reading(id, slider->maximum(), false)),
+      1,
+      2,
+      Qt::AlignRight);
+  row->setColumnStretch(1, 1);
   layout->addWidget(row_widget);
   return slider;
 }
@@ -25908,7 +25910,7 @@ QDoubleSpinBox* HStreamWindow::addCameraDoubleSpinBox(
   row->setContentsMargins(0, 0, 0, 0);
   auto* name = new QLabel(label);
   name->setObjectName("cameraLabel_" + id);
-  auto* spin = new CameraDoubleSpinBox();
+  auto* spin = new CameraPercentSpinBox();
   spin->setObjectName("cameraSpin_" + id);
   spin->setDecimals(std::numeric_limits<double>::max_digits10);
   spin->setRange(0, std::numeric_limits<double>::max());

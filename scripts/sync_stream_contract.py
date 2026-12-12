@@ -133,6 +133,50 @@ def camera_experiment_defaults(specs, value):
     return resolved
 
 
+STRING_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def cpp_string(text):
+    """One C++ string, including the adjacent literals a long one is split into."""
+    return "".join(
+        part.replace('\\"', '"').replace("\\\\", "\\")
+        for part in STRING_LITERAL.findall(text)
+    )
+
+
+def camera_presentation(root):
+    """How each shared camera control is shown: widget, units and help.
+
+    Qt's main window, its Camera Experiments dialog and both browser pages
+    build the same widget over the same domain for an id, so this travels
+    with the ranges rather than being restated per surface.
+    """
+    source = (root / "src/libs/tracking/CameraControlSpecs.h").read_text()
+    pattern = re.compile(
+        r'\{\s*"(?P<id>[^"\n]+)"\s*,'
+        r"\s*CameraControlWidget::k(?P<widget>\w+)\s*,"
+        r"\s*(?P<display_divisor>\d+)\s*,"
+        r'\s*(?P<unit>"(?:[^"\\]|\\.)*")\s*,'
+        r'\s*(?P<description>"(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*)\s*\}'
+    )
+    result = {}
+    for match in pattern.finditer(source):
+        entry = match.groupdict()
+        result[entry["id"]] = {
+            "widget": entry["widget"].lower(),
+            "display_divisor": int(entry["display_divisor"]),
+            "unit": cpp_string(entry["unit"]),
+            "description": cpp_string(entry["description"]),
+        }
+    if not result:
+        raise ValueError(
+            "No camera control presentation in CameraControlSpecs.h. A native "
+            "tree from before that table cannot generate this contract; check "
+            "the checkout's revision before reviewing the browser widgets."
+        )
+    return result
+
+
 def camera_specs(root):
     source = (root / "src/libs/tracking/CameraControlSpecs.h").read_text()
     pattern = re.compile(
@@ -141,16 +185,28 @@ def camera_specs(root):
         r'\s*default_value\("(?P=id)"\)'
         r'(?:\s*,\s*"(?P<runtime_key>[^"\n]+)"\s*,\s*(?P<divisor>\d+))?\s*\}'
     )
+    presentation = camera_presentation(root)
     result = {}
     for match in pattern.finditer(source):
         spec = match.groupdict()
         spec["minimum"] = int(spec["minimum"])
         spec["maximum"] = int(spec["maximum"])
         spec["divisor"] = int(spec["divisor"] or 1)
+        if spec["id"] not in presentation:
+            raise ValueError(
+                f"Camera control {spec['id']} has no shared presentation; "
+                "the browser cannot build the widget Qt builds."
+            )
+        spec.update(presentation[spec["id"]])
         result[spec["id"]] = spec
     if not CAMERA_KEYS.keys() <= result.keys():
         raise ValueError(
             "Qt camera specifications changed; review the canonical mappings."
+        )
+    if set(presentation) != set(result):
+        raise ValueError(
+            "Camera control presentation names an unknown control: "
+            + ", ".join(sorted(set(presentation) - set(result)))
         )
     return result
 
@@ -758,7 +814,13 @@ def generate(root, *, native_revision=None, include_revision=True):
                 runtime_key=spec["runtime_key"],
                 divisor=spec["divisor"],
                 qt_order=list(specs).index(spec["id"]) + 5,
-                qt_slider=not (spec["minimum"] == 0 and spec["maximum"] == 1),
+                # The widget Qt builds, so the browser builds the same one.
+                # An unbounded count or percentage is typed, not dragged.
+                qt_slider=spec["widget"] == "slider",
+                widget=spec["widget"],
+                display_divisor=spec["display_divisor"],
+                unit=spec["unit"],
+                description=spec["description"],
             )
             if kind != "boolean":
                 item.update(
@@ -1070,7 +1132,15 @@ def generate(root, *, native_revision=None, include_revision=True):
             qt_stage="program",
             qt_tab="Motion" if identifier.startswith("Max_") else "Tracking",
             qt_order=list(specs).index(identifier) + 5,
-            qt_slider=spec["maximum"] != 1,
+            # The same widget, units and help the other loop carries, so no
+            # control in `fields` is missing what its neighbours have. Frame
+            # scale and zoom reach the browser through `camera_controls`
+            # instead and carry it there.
+            qt_slider=spec["widget"] == "slider",
+            widget=spec["widget"],
+            display_divisor=spec["display_divisor"],
+            unit=spec["unit"],
+            description=spec["description"],
         )
         if spec["maximum"] == 1:
             fields[-1]["qt_toggle"] = True
@@ -1261,34 +1331,21 @@ def generate(root, *, native_revision=None, include_revision=True):
         qt_tristate=True,
         choice_labels=precision["choices"],
     )
+    # These five reach the form through their canonical rink.tracking keys
+    # rather than the camera-control mapping, so only their order and bound
+    # live here. The label is the shared one, or the browser's Program page
+    # would read differently from Qt and from its own Camera Experiments.
     tracking_extras = {
-        "rink.tracking.cam_ignore_referees": (
-            "Ignore_Referees",
-            "Ignore referees for play tracking",
-            2,
-            None,
-        ),
-        "rink.tracking.cam_ignore_goalies": (
-            "Ignore_Goalies",
-            "Ignore goalies for play tracking",
-            3,
-            None,
-        ),
+        "rink.tracking.cam_ignore_referees": ("Ignore_Referees", 2, None),
+        "rink.tracking.cam_ignore_goalies": ("Ignore_Goalies", 3, None),
         "rink.tracking.cam_ignore_largest_count": (
             "Ignore_Largest_Count",
-            "Ignore largest players (0 = off)",
             0,
             2147483647,
         ),
-        "rink.tracking.cam_ignore_oversized": (
-            "Ignore_Oversized_Players",
-            "Ignore oversized players",
-            1,
-            None,
-        ),
+        "rink.tracking.cam_ignore_oversized": ("Ignore_Oversized_Players", 1, None),
         "rink.tracking.cam_oversized_percent": (
             "Oversized_Player_Percent",
-            "Larger than other players' average (%)",
             4,
             1.7976931348623157e308,
         ),
@@ -1298,8 +1355,17 @@ def generate(root, *, native_revision=None, include_revision=True):
         if field["key"] in players:
             field.update(players[field["key"]])
         if field["key"] in tracking_extras:
-            identifier, label, order, maximum = tracking_extras[field["key"]]
-            field.update(qt_control_id=identifier, label=label, qt_order=order)
+            identifier, order, maximum = tracking_extras[field["key"]]
+            shown = specs[identifier]
+            field.update(
+                qt_control_id=identifier,
+                label=shown["label"],
+                qt_order=order,
+                widget=shown["widget"],
+                display_divisor=shown["display_divisor"],
+                unit=shown["unit"],
+                description=shown["description"],
+            )
             if maximum is not None:
                 field.update(minimum=0, maximum=maximum)
             if identifier == "Oversized_Player_Percent":

@@ -108,6 +108,21 @@ Notes:
   position. Disable controls that can recalibrate the panorama, or omit a tab
   when all of its controls require recalibration. Detection/runtime setup and
   controls unrelated to play tracking do not belong in this dialog.
+  `src/libs/tracking/CameraControlSpecs.h` owns one table for all four
+  surfaces: the stored domain and runtime conversion, plus which widget each
+  control uses, how to read its stored value and the plain-language
+  description shown on hover. Camera Experiments and the browser dispatch on
+  that `widget` field; the main window still derives its own choice from the
+  stored domain, so the table records what it builds rather than driving it,
+  and the UI test is what holds the two together. A slider reads its position
+  in those units and labels its two ends with bare numbers, so a range that
+  begins at 50% is not mistaken for a value halfway along a 0-100 scale, and
+  labels carry no `x10`/`x100` suffix. Keep a unit short enough for the
+  narrowest panel: `control_rows_fit` in `camera_experiment_dialog_test`
+  fails when a reading or a maximum lands outside its tab. Add
+  a control to that table in the same change that adds it to the specs;
+  `camera_control_specs_test` fails otherwise, and `sync_stream_contract.py`
+  carries the table to the browser.
 
 - Every log view, including Workflow and dialog logs, follows the main runtime log's scrolling behavior: open at the newest output, keep following while at the bottom, preserve the reader's position when they scroll up, and resume following when they return to the bottom. Polls with unchanged text must not reset the document or selection. Appends, bounded-history trimming, resizing and tab switches must not reset scrolling to the top or disable tail following; selecting a different run/stage/attempt starts at its tail. Cover these behaviors in Qt and browser regressions.
 
