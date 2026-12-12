@@ -1560,10 +1560,12 @@ int main() {
     description.frame.sources = {{{timed / "left.mp4", 99.0}, {timed / "right.mp4", 99.5}}};
     lock = absl::CancelledError("release lock");
     const RinkMaskInputLimits limits{2147483648ULL, 2214592512ULL};
-    auto input = PublishRinkMaskInput(timed, description, limits, [](uint32_t y, void* row, size_t bytes) {
-      std::memset(row, y, bytes);
+    const auto row_number_pixels = [](uint32_t first, uint32_t rows, void* pixels, size_t row_bytes) {
+      for (uint32_t row = 0; row < rows; ++row)
+        std::memset(static_cast<char*>(pixels) + row * row_bytes, first + row, row_bytes);
       return absl::OkStatus();
-    });
+    };
+    auto input = PublishRinkMaskInput(timed, description, limits, row_number_pixels);
     ok &= expect(generation.ok() && input.ok(), "timed fixture must retain its original unrotated pixels");
     if (generation.ok() && input.ok()) {
       description.frame.input_id = input->id;
@@ -1805,11 +1807,7 @@ int main() {
       const std::string before = YAML::Dump(adopted);
       auto wrong_description = description;
       wrong_description.hugin_fingerprint = std::string(64, 'b');
-      auto wrong_input =
-          PublishRinkMaskInput(timed, wrong_description, limits, [](uint32_t y, void* row, size_t bytes) {
-            std::memset(row, y, bytes);
-            return absl::OkStatus();
-          });
+      auto wrong_input = PublishRinkMaskInput(timed, wrong_description, limits, row_number_pixels);
       ok &= expect(wrong_input.ok(), "wrong-fingerprint fixture must be a structurally valid immutable bundle");
       if (wrong_input.ok()) {
         auto wrong_frame = description.frame;

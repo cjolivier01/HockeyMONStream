@@ -1144,7 +1144,8 @@ cc_library(
   hdrs = ["RinkMaskInputStore.h"],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
-  linkopts = ["-lcrypto", "-ltiff"],
+  linkopts = ["-lcrypto", "-ltiff", "-lz", "-pthread"],
+  implementation_deps = ["//src/libs/common:step_timing"],
   deps = [
     "//src/libs/common:game_storage",
     ":calibration_frame_exif",
@@ -1161,6 +1162,15 @@ cc_library(
 cc_test(
   name = "rink_mask_input_store_test",
   srcs = ["RinkMaskInputStoreTest.cpp"],
+  deps = [":rink_mask_input_store"],
+)
+
+# Manual: times one capture on a filesystem of the caller's choice.
+cc_binary(
+  name = "rink_mask_input_store_benchmark",
+  testonly = True,
+  tags = ["manual"],
+  srcs = ["RinkMaskInputStoreBenchmark.cpp"],
   deps = [":rink_mask_input_store"],
 )
 

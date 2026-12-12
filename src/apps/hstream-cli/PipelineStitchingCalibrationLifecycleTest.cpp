@@ -16,9 +16,11 @@
 #include <thread>
 #include <vector>
 
+#include <opencv2/imgcodecs.hpp>
 #include <yaml-cpp/yaml.h>
 
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
 namespace {
 
@@ -547,6 +549,37 @@ bool write_nonstitch_peer_pipeline_config(
   }
 }
 
+// The number of bands the capture of a retained rink-mask input reported, or 0.
+int capture_bands(const std::string& output) {
+  const size_t record = output.find("step=mask-capture-read ");
+  if (record == std::string::npos)
+    return 0;
+  const size_t bands = output.find("bands=", record);
+  return bands < output.find('\n', record) ? std::atoi(output.c_str() + bands + 6) : 0;
+}
+
+// On 8-bit cameras without rotation the retained input is the canvas s.png was
+// made from, so every row of the capture's GPU copies has to be in its place.
+bool retained_input_is_the_snapshot(const fs::path& game, const std::string& input_id) {
+  using namespace hm::stitching;
+  // The limits configs/baseline.yaml ships.
+  const auto input = InspectRinkMaskInput(game, input_id, RinkMaskInputLimits{2147483648ULL, 2214592512ULL});
+  const cv::Mat snapshot = cv::imread((game / "_hockeymon/s.png").string(), cv::IMREAD_COLOR);
+  if (!input.ok() || input->description.format != "rgba8" || snapshot.empty() ||
+      snapshot.cols != static_cast<int>(input->description.width) ||
+      snapshot.rows != static_cast<int>(input->description.height))
+    return false;
+  const auto same_row = [&](uint32_t y, const void* row, size_t) -> absl::Status {
+    const auto* rgba = static_cast<const unsigned char*>(row);
+    const cv::Vec3b* bgr = snapshot.ptr<cv::Vec3b>(static_cast<int>(y));
+    for (int x = 0; x < snapshot.cols; ++x)
+      if (bgr[x][0] != rgba[x * 4 + 2] || bgr[x][1] != rgba[x * 4 + 1] || bgr[x][2] != rgba[x * 4])
+        return absl::DataLossError("a retained row differs from s.png");
+    return absl::OkStatus();
+  };
+  return ReadRinkMaskInputRows(*input, same_row).ok();
+}
+
 size_t count_occurrences(const std::string& value, const std::string& needle, size_t begin, size_t end) {
   size_t count = 0;
   size_t position = begin;
@@ -954,6 +987,9 @@ int main(int argc, char** argv) {
     config["stitching"]["rink_mask_frame_time"] = "-00:00:01";
     config["stitching"]["stitch_frame_time"] = "00:00:59.900";
     std::ofstream(game / "_hockeymon/config.yaml") << YAML::Dump(config) << '\n';
+    // The canvas fits one band of the retained input many times over. A band of
+    // 64 KiB makes the stitcher copy it from the GPU in several.
+    ::setenv("HSTREAM_RINK_MASK_INPUT_BAND_BYTES", "65536", 1);
     std::string first_generation;
     int pass = 0;
     for (const std::string selection : {"-00:00:01", "00:00:05", "00:00:05"}) {
@@ -992,6 +1028,10 @@ int main(int argc, char** argv) {
       const bool prepared = timed.output().find("Preparing mask at recording time") != std::string::npos;
       ok &= expect(prepared == (pass < 2), "Only new mask selections must run preparation");
       if (prepared) {
+        ok &= expect(
+            capture_bands(timed.output()) > 1 &&
+                retained_input_is_the_snapshot(game, frame["input_id"].as<std::string>("")),
+            "The retained input, captured in several bands, must hold the frame the mask was made from");
         const std::string restart_event = "HSTREAM_CALIBRATION stage=playback-restart status=complete";
         const size_t restart = timed.output().find(restart_event);
         ok &= expect(

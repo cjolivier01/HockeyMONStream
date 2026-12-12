@@ -51,6 +51,9 @@ answered, which timeline 2 measures.
 Three whole pipelines are built in one process: alignment, the mask pass at
 `-00:00:01`, and playback.
 
+The capture row is from before the change described under
+[The mask pass](#the-mask-pass).
+
 ### 2. Clean, then Play, in Stitching Calibration mode on caha-golden-bears
 
 The real desktop UI, driven by `hstream_ui_test`, on a private copy of the game
@@ -130,9 +133,10 @@ within a few seconds of the NFS figures.
   clones the artifacts into a snapshot and reads the clone back over the wire.
   The work needed is about 0.5 s. A calibration loads two or three times, and
   every later Play loads once.
-- **The mask pass, 22 to 28 s.** A second pipeline for one frame. The frame
-  is copied to the host a row at a time into a one-row-per-strip Deflate TIFF
-  with an `fstat` per row (6 to 24 s in the logs); `s.png` is encoded twice
+- **The mask pass, 22 to 28 s in those logs.** A second pipeline for one
+  frame: about 10 s to tear down, configure and build its graph, then the
+  capture of the frame and the mask. The capture took 6 to 24 s and takes
+  under 2 s now ([The mask pass](#the-mask-pass)). `s.png` is encoded twice
   and decoded twice; the 281 MB rink model is loaded again.
 - **Graph and configuration passes.** Each pass configures again (2 to 17 s
   in the logs) and waits out a fixed second at teardown.
@@ -154,6 +158,59 @@ within a few seconds of the NFS figures.
 | `hstream-cli --clean` | 1 per Play that calibrates, 1 more per Clean | The main CLI cleans a pending generation itself |
 | Rink model session | 1 for camera roles, 1 in the crop dialog (CPU), 1 for the mask | Never kept |
 
+## The mask pass
+
+A Program run whose timed rink mask is missing builds a pipeline of its own
+for one frame. It stitches the pair at `stitching.rink_mask_frame_time`, keeps
+that frame's panorama as it is before rotation and tone, the mask's retained
+input (`_hockeymon/rink-mask-input/<id>/input.tiff`), runs the rink model on
+it and publishes the mask. The pipeline figures below are from clones of one
+calibrated copy of caha-golden-bears with default framing (16673x5418 canvas,
+722 MB of half-float pixels), game on NFS, run with
+`hstream-cli --enable-sinks=FAKE -t=1`, so that the mask is the only thing
+missing; `HM_NO_SCOREBOARD=1` keeps such a run from waiting at the scoreboard
+dialog. Other jobs were using the host; a figure is the range of two or three
+runs, and every run published the same `rink_mask_0.png` and `s.png`, byte
+for byte.
+
+### Capture
+
+| | At `5349c064e` | Now |
+| --- | ---: | ---: |
+| `Rink-mask input capture` in the pipeline, 16673x5418 (722 MB) | 7.0 to 7.2 s | 1.6 to 2.1 s |
+| The store alone, 12050x3259 (314 MB), local disk | 2.5 s | 0.5 s |
+| The store alone, 12050x3259 (314 MB), NFS | 3.1 to 3.3 s | 0.5 s |
+
+The capture copied the canvas to the host a row at a time, each row a
+synchronized GPU copy of its own, wrote it through libtiff's Deflate encoder
+at its default level on one thread, called `fstat` after every row to bound
+the file, which on NFS writes the row out to the server first, and read the
+finished file twice to hash it. It now copies a band of at most 64 MiB per GPU
+call, compresses the band's rows at level 1 on up to eight threads, writes
+them as the same strips with `TIFFWriteRawStrip`, bounds the file by adding up
+the strips, and hashes it once. The file is the TIFF it was, one Adobe Deflate
+strip per row with the same tags, so a build from before reads it and this one
+reads theirs. It decodes to the same pixels and is 8 to 9% larger: 112 MB
+instead of 103 MB at 12050x3259. Host memory holds one band and zlib's bound
+on its compressed size, at most 128 MiB whatever the canvas; the benchmark's
+resident size grew by 100 MB.
+
+Inside 1.6 s of capture: the artifact identity the input is bound to, which
+hashes the whole generation, 0.57 s; GPU copies 0.05 s; compression 0.6 to
+0.75 s; strip writes and the final sync 0.25 s for 239 MB; the hash, manifest
+and publication of the bundle 0.12 s.
+
+The two store rows are `//src/libs/stitching:rink_mask_input_store_benchmark`
+on the retained input of the user's game, three runs each. It times the store
+without a GPU on the filesystem it is pointed at and compares what it reads
+back with the source. An earlier pass of the same benchmark, while other jobs
+were building, took 5.1 to 6.6 s and 0.9 to 1.5 s on local disk, 4.4 to 6.0 s
+and 0.7 s on NFS; the load average was about 20 during both passes.
+`HSTREAM_RINK_MASK_INPUT_THREADS` sets the number of compression threads for
+such a measurement: one thread compresses that input in 2.0 s, eight in
+0.3 s, and with one thread the store takes 2.2 s on NFS where it took 3.1 to
+3.3 s. Most of the gain is the threads.
+
 ## Timing records
 
 Calibration prints one record per timed step:
@@ -173,8 +230,17 @@ pair's reload and match (`feature-load`, `feature-match`), every Hugin tool
 (`tool`), staged-map validation (`canvas-validate`), publication
 (`publish-prepare`, `publish-commit`) and the four parts of a stitcher load
 (`stitcher/load-validate`, `load-masks`, `load-verify`, `load-gpu`). Process
-start to the first frame, pipeline teardown and rebuild, the mask pass and the
-dialogs' own work have phase boundaries only.
+start to the first frame, pipeline teardown and rebuild and the dialogs' own
+work have phase boundaries only.
+
+The mask pass reports its capture as `mask-capture`, the interval the
+`Rink-mask input capture` line measures, and inside it the artifact identity
+(`mask-identity`), the GPU copies (`mask-capture-read`, with the number of
+bands), the compression
+(`mask-capture-encode`), the strip writes with the final sync
+(`mask-capture-write`) and the hash, manifest and publication of the bundle
+(`mask-capture-publish`). A reload of the retained input after a live rotation
+is `mask-reload`.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
 of each step; `--steps` lists every record in time order. It reads a desktop

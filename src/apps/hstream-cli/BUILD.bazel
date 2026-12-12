@@ -503,6 +503,8 @@ cc_test(
     ],
     deps = [
         "//src/libs/stitching:game_config",
+        "//src/libs/stitching:rink_mask_input_store",
+        "@opencv_linux//:opencv",
         "@yaml-cpp",
     ],
     size = "large",

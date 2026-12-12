@@ -2695,6 +2695,7 @@ absl::Status StitcherPriv::GenerateOutput(
             // reference, including overrides supplied by the configurator.
             saved_config["stitching"]["rink_mask_input"]["max_raw_bytes"] = limits.max_raw_bytes;
             saved_config["stitching"]["rink_mask_input"]["max_file_bytes"] = limits.max_file_bytes;
+            hm::ScopedStepTimer identity_timer("calibration", "mask-identity");
             auto lock = stitching::HuginProject::RecoverAndLock(config_file_);
             if (!lock.ok())
               return report_calibration_failure(lock.status());
@@ -2704,6 +2705,7 @@ absl::Status StitcherPriv::GenerateOutput(
                 stitching::stitch_artifact_content_identity_locked(hm::game_storage::StateDirectory(config_file_)));
             if (identity.generation_id != hugin_generation)
               return report_calibration_failure(absl::AbortedError("Rink-mask input mapping changed"));
+            identity_timer.Stop();
             if (mask_preparation_ && frame.selection == requested_time && frame.recording_time_ns) {
               stitching::RinkMaskInputDescription description;
               description.width = canvas->width();
@@ -2717,18 +2719,22 @@ absl::Status StitcherPriv::GenerateOutput(
                   : canvas->data_raw();
               const size_t pitch = stitcher_rgb10_fp16_ ? current_high_bit_canvas->pitch() : canvas->pitch();
               // One bounded D2H capture at the selected recording frame, before
-              // rotation/tone. Normal playback never reads pixels back here.
+              // rotation/tone, a band of rows per copy. Normal playback never
+              // reads pixels back here.
               HM_ASSIGN_OR_RETURN(
                   retained,
                   stitching::PublishRinkMaskInput(
                       config_file_,
                       description,
                       limits,
-                      [&](uint32_t y, void* row, size_t bytes) -> absl::Status {
-                        HM_RETURN_IF_ERROR(to_status(cudaMemcpyAsync(
-                            row,
-                            static_cast<const char*>(original) + y * pitch,
-                            bytes,
+                      [&](uint32_t first_row, uint32_t rows, void* pixels, size_t row_bytes) -> absl::Status {
+                        HM_RETURN_IF_ERROR(to_status(cudaMemcpy2DAsync(
+                            pixels,
+                            row_bytes,
+                            static_cast<const char*>(original) + first_row * pitch,
+                            pitch,
+                            row_bytes,
+                            rows,
                             cudaMemcpyDeviceToHost,
                             cuda_stream_)));
                         return to_status(cudaStreamSynchronize(cuda_stream_));
@@ -2800,13 +2806,19 @@ absl::Status StitcherPriv::GenerateOutput(
           }
           HM_RETURN_IF_ERROR(to_status(cudaStreamSynchronize(cuda_stream_)));
           if (retained) {
-            const auto elapsed =
-                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - input_started)
-                    .count();
+            const auto elapsed = std::chrono::steady_clock::now() - input_started;
+            const uint64_t raw_bytes = uint64_t(canvas->width()) * canvas->height() * (stitcher_rgb10_fp16_ ? 8 : 4);
             std::cout << "Rink-mask input " << (reuse_input ? "reload" : "capture") << ": format=" << input_format
-                      << " raw-bytes=" << uint64_t(canvas->width()) * canvas->height() * (stitcher_rgb10_fp16_ ? 8 : 4)
-                      << " file-bytes=" << retained->file_bytes << " elapsed-ms=" << elapsed << "\n"
+                      << " raw-bytes=" << raw_bytes << " file-bytes=" << retained->file_bytes
+                      << " elapsed-ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()
+                      << "\n"
                       << std::flush;
+            hm::ReportStepTiming(
+                "calibration",
+                reuse_input ? "mask-reload" : "mask-capture",
+                elapsed,
+                TO_STRING(
+                    "format=" << input_format << " raw-bytes=" << raw_bytes << " file-bytes=" << retained->file_bytes));
           }
           const auto inference_started = std::chrono::steady_clock::now();
           absl::Status mask_status = stitching::create_field_mask(
