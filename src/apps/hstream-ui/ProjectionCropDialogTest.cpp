@@ -1,12 +1,14 @@
 #include "src/apps/hstream-ui/ProjectionCropDialog.h"
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include "src/apps/hstream-ui/AnsiLogFormat.h"
 
 #include <QtTest/qtest_widgets.h>
 #include <QtTest/qtestmouse.h>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QProcess>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QPainter>
 #include <QtGui/QWheelEvent>
@@ -48,6 +50,21 @@ bool waitUntil(const std::function<bool()>& condition, int timeout = 5000) {
     QTest::qWait(20);
   }
   return condition();
+}
+
+// One timing record of a dialog step, as the run log receives it.
+bool timedRecord(const QString& record, const QString& step, const QString& detail = {}) {
+  return QRegularExpression(QString("^HSTREAM_TIMING scope=dialog step=%1 ms=[0-9]+\\.[0-9]%2$")
+                                .arg(step, detail.isEmpty() ? QString() : " detail=" + detail))
+      .match(record)
+      .hasMatch();
+}
+
+// The desktop's log view colours a line by the words in it. A timing record is
+// an ordinary line, also when its step found nothing to work on.
+bool ordinaryLogLine(const QString& record) {
+  return hm::ui::log_message_color(record, false, true).isEmpty() &&
+      hm::ui::log_message_color(record, false, false).isEmpty();
 }
 } // namespace
 
@@ -118,6 +135,8 @@ int main(int argc, char** argv) {
     QTemporaryDir partial;
     const auto check_unavailable = [&](const QString& expected) {
       ProjectionCropDialog dialog(partial.path(), framing, "general-panini", {100, 0, 0}, camera);
+      QStringList timing;
+      dialog.setTimingSink([&timing](const QString& record) { timing.push_back(record); });
       dialog.show();
       auto* status = dialog.findChild<QLabel*>("projectionCropStatus");
       auto* canvas = dialog.findChild<QWidget*>("projectionCropCanvas");
@@ -128,10 +147,18 @@ int main(int argc, char** argv) {
       const bool numeric_available = dialog.findChild<QDoubleSpinBox*>("projectionCropTop")->isEnabled();
       const bool accept_available = dialog.findChild<QPushButton*>("acceptProjectionCropButton")->isEnabled();
       dialog.close();
-      return expect(
+      const bool controls = expect(
           explained && visible && numeric_available && accept_available && dialog.sourceRevision().isEmpty(),
           "An unavailable crop preview must explain why and keep crop controls available");
+      const bool record = expect(
+          timing.size() == 1 && timedRecord(timing.value(0), "crop-open", "no-preview") &&
+              ordinaryLogLine(timing.value(0)),
+          "A snapshot that could not be loaded is timed as such, in a line the log view does not colour");
+      return controls && record;
     };
+    ok &= expect(
+        !ordinaryLogLine("HSTREAM_TIMING scope=dialog step=crop-open ms=7.3 detail=failed"),
+        "The log view colours a line that says failed, which is why no timing record says it");
     ok &= check_unavailable("Stitching calibration is not available yet");
     ok &= write(partial.filePath("_hockeymon/config.yaml"), "hstream_ui: {stitching_calibration: {status: pending}}\n");
     ok &= check_unavailable("Stitching calibration is incomplete");
@@ -379,6 +406,9 @@ int main(int argc, char** argv) {
   {
     hm::stitching::StitchProjectionFraming full;
     ProjectionCropDialog dialog(game.path(), full, "general-panini", {100, 0, 0}, camera);
+    // The dialog's own work, as the run log receives it.
+    QStringList timing;
+    dialog.setTimingSink([&timing](const QString& record) { timing.push_back(record); });
     dialog.show();
     auto* mode = dialog.findChild<QComboBox*>("projectionCropMode");
     auto* keep = dialog.findChild<QCheckBox*>("projectionCropKeepWidth");
@@ -418,6 +448,13 @@ int main(int argc, char** argv) {
           return accept->isEnabled() && readContents(bin.filePath("crop-nona-arguments")).contains("--seam=blend\n");
         }),
         "Blend preview seams must rerender the crop preview with blended composition");
+    const auto timed = [&timing](int index, const QString& step, const QString& detail = {}) {
+      return timedRecord(timing.value(index), step, detail);
+    };
+    ok &= expect(
+        timing.size() == 4 && timed(0, "crop-open") && timed(1, "crop-preview", "hard") && timed(2, "crop-estimate") &&
+            timed(3, "crop-preview", "blend"),
+        "The snapshot, each render and the estimate are each reported once");
     ok &= write(bin.filePath("nona"), "#!/bin/sh\nprintf 'rerender failed' >&2\nexit 1\n", true);
     blend->setChecked(false);
     ok &= expect(
@@ -454,6 +491,8 @@ int main(int argc, char** argv) {
     framing.auto_crop = true;
     framing.crop = {0, 1, 0, 1};
     ProjectionCropDialog dialog(game.path(), framing, "general-panini", {100, 0, 0}, camera);
+    QStringList timing;
+    dialog.setTimingSink([&timing](const QString& record) { timing.push_back(record); });
     dialog.show();
     auto* coverage = dialog.findChild<QLabel*>("projectionCropCoverage");
     ok &= expect(
@@ -470,6 +509,9 @@ int main(int argc, char** argv) {
     write(game.filePath("_hockeymon/config.yaml"), "changed: true\n");
     dialog.findChild<QPushButton*>("acceptProjectionCropButton")->click();
     ok &= expect(dialog.result() != QDialog::Accepted, "a stale calibration preview cannot be applied");
+    ok &= expect(
+        timing.value(timing.size() - 1).startsWith("HSTREAM_TIMING scope=dialog step=crop-accept ms="),
+        "The check at Use crop is reported, also when it refuses");
     dialog.close();
   }
   {

@@ -7,6 +7,7 @@
 #include <QtCore/QMap>
 #include <QtCore/QProcessEnvironment>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QScopeGuard>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
@@ -109,6 +110,7 @@ RinkLevelingDialog::RinkLevelingDialog(
       preview_projection_(preview_projection),
       preview_projection_parameters_(std::move(preview_projection_parameters)),
       preview_projection_framing_(preview_projection_framing) {
+  const auto opened = CalibrationDialogTiming::Clock::now();
   setObjectName("rinkLevelingDialog");
   setWindowTitle("Level the rink");
   resize(1120, 820);
@@ -274,6 +276,7 @@ RinkLevelingDialog::RinkLevelingDialog(
   if (!load_error_.isEmpty())
     fail(load_error_);
   setBusy(false);
+  timing_.report("leveling-open", opened, load_error_.isEmpty() ? QString() : QString("no-snapshot"));
 }
 
 RinkLevelingDialog::~RinkLevelingDialog() {
@@ -891,6 +894,7 @@ void RinkLevelingDialog::preview() {
     return;
   estimate_timer_.stop();
   invalidatePreview();
+  preview_started_ = CalibrationDialogTiming::Clock::now();
   status_->setText("Rendering a temporary still preview…");
   auto render_preview = [this](const QString& framed_project) {
     const auto canvas = hm::stitching::HuginProject::ParseCanvasSize(
@@ -927,6 +931,8 @@ void RinkLevelingDialog::preview() {
                 tabs_->setCurrentIndex(2);
                 preview_canvas_->fitImage();
                 accept_button_->setEnabled(true);
+                timing_.report(
+                    "leveling-preview", preview_started_, blend_preview_check_->isChecked() ? "blend" : "hard");
                 status_->setText(
                     landmarks_estimated_
                         ? "Reused saved landmarks. Inspect the walls and both rink ends, then Use angles when satisfied."
@@ -975,6 +981,8 @@ void RinkLevelingDialog::preview() {
 void RinkLevelingDialog::acceptAngles() {
   if (busy_ || !previewed_)
     return;
+  const auto report = qScopeGuard(
+      [this, started = CalibrationDialogTiming::Clock::now()] { timing_.report("leveling-accept", started); });
   if (in_progress_calibration_) {
     if (inProgressSourceRevision(game_directory_) != source_revision_) {
       fail("The in-progress calibration changed. Skip leveling and retry calibration.");

@@ -17,6 +17,7 @@
 
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/RinkLeveling.h"
+#include "src/apps/hstream-ui/CalibrationDialogTiming.h"
 
 class QLabel;
 class QPushButton;
@@ -59,6 +60,12 @@ class RinkLevelingDialog : public QDialog {
   }
   void closeAfterBackendCompletion();
   void useSavedLandmarks();
+  // Records of this dialog's own work: leveling-open, leveling-preview and
+  // leveling-accept. The snapshot is loaded during construction, so the first
+  // record is delivered when the sink is set.
+  void setTimingSink(CalibrationDialogTiming::Sink sink) {
+    timing_.setSink(std::move(sink));
+  }
 
  protected:
   void reject() override;
@@ -84,6 +91,8 @@ class RinkLevelingDialog : public QDialog {
   void acceptAngles();
   void cancelCalibration();
 
+  CalibrationDialogTiming timing_;
+  CalibrationDialogTiming::Clock::time_point preview_started_;
   QString game_directory_;
   QTemporaryDir temporary_;
   QString load_error_;

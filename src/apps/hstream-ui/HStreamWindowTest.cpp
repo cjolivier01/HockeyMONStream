@@ -19906,7 +19906,9 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
             ->setValue((i == 1 || i == 3 ? 1.0 - framing[i] : framing[i]) * 100.0);
       crop->findChild<QPushButton*>("acceptProjectionCropButton")->click();
     });
-    selection_timer.start(200);
+    // A timing run reads the dialogs' rows from this log, and each step here
+    // waits for a tick: at 200 ms the driver added up to 0.8 s to a row.
+    selection_timer.start(20);
   }
   if (unsaved && !expect(start->isVisible() && start->isEnabled(), "Play must be ordinarily eligible"))
     return false;

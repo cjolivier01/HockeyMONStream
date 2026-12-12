@@ -5,6 +5,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QScopeGuard>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QTimer>
@@ -587,6 +588,10 @@ QString ProjectionCropDialog::savedCalibrationPreviewError(
 }
 
 void ProjectionCropDialog::loadPreview() {
+  bool loaded = false;
+  const auto report = qScopeGuard([this, &loaded, started = CalibrationDialogTiming::Clock::now()] {
+    timing_.report("crop-open", started, loaded ? QString() : QString("no-preview"));
+  });
   QDir(temporary_.path()).mkpath("_hockeymon");
   if (in_progress_calibration_) {
     source_revision_ = RinkLevelingDialog::inProgressSourceRevision(game_directory_);
@@ -736,6 +741,9 @@ void ProjectionCropDialog::loadPreview() {
   // restores the full PTO canvas instead of using an already-cropped snapshot.
   const double scale = std::min(1.0, 1600.0 / std::max(width, height));
   preview_size_ = QSize(std::max(1, int(std::round(width * scale))), std::max(1, int(std::round(height * scale))));
+  loaded = true;
+  // The first preview is this project step and the render that follows it.
+  const auto render_started = CalibrationDialogTiming::Clock::now();
   runTool(
       "pano_modify",
       {QString("--canvas=%1x%2").arg(preview_size_.width()).arg(preview_size_.height()),
@@ -743,10 +751,10 @@ void ProjectionCropDialog::loadPreview() {
        "-o",
        "full.pto",
        "autooptimiser_out.pto"},
-      [this]() { renderPreview(true); });
+      [this, render_started]() { renderPreview(true, render_started); });
 }
 
-void ProjectionCropDialog::renderPreview(bool calculate_auto_crop) {
+void ProjectionCropDialog::renderPreview(bool calculate_auto_crop, CalibrationDialogTiming::Clock::time_point started) {
   if (process_)
     return;
   const bool requested_blend = blend_preview_->isChecked();
@@ -776,7 +784,7 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop) {
        "-o",
        "full.png",
        "full.pto"},
-      [this, calculate_auto_crop, requested_blend, render_failed]() {
+      [this, calculate_auto_crop, requested_blend, render_failed, started]() {
         QImageReader reader(QDir(temporary_.path() + "/_hockeymon").filePath("full.png"));
         const QImage image = reader.read();
         if (image.isNull()) {
@@ -791,6 +799,7 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop) {
         navigation_->setEnabled(true);
         preview_ready_ = true;
         rendered_blend_ = requested_blend;
+        timing_.report("crop-preview", started, requested_blend ? "blend" : "hard");
         const auto finish = [this]() {
           blend_preview_->setEnabled(true);
           accept_->setEnabled(true);
@@ -805,6 +814,7 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop) {
         const auto game =
             in_progress_calibration_ ? std::filesystem::path() : std::filesystem::path(game_directory_.toStdString());
         auto cancelled = crop_preview_cancelled_ = std::make_shared<std::atomic<bool>>(false);
+        const auto estimate_started = CalibrationDialogTiming::Clock::now();
         crop_preview_ = std::async(std::launch::async, [game, directory, cancelled]() {
           return readProjectionCropPreview(
               game, directory / "autooptimiser_out.pto", directory / "full.png", [cancelled]() {
@@ -812,12 +822,13 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop) {
               });
         });
         auto* timer = new QTimer(this);
-        connect(timer, &QTimer::timeout, this, [this, timer, finish]() {
+        connect(timer, &QTimer::timeout, this, [this, timer, finish, estimate_started]() {
           if (crop_preview_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return;
           timer->stop();
           timer->deleteLater();
           const auto result = crop_preview_.get();
+          timing_.report("crop-estimate", estimate_started, result.ok() ? QString() : QString("no-estimate"));
           if (result.ok()) {
             auto_crop_ = result->crop;
             canvas_->setRinkMask(result->rink_mask);
@@ -946,6 +957,8 @@ void ProjectionCropDialog::stopTool() {
 }
 
 void ProjectionCropDialog::acceptCrop() {
+  const auto report =
+      qScopeGuard([this, started = CalibrationDialogTiming::Clock::now()] { timing_.report("crop-accept", started); });
   if (in_progress_calibration_) {
     if (!source_revision_.isEmpty() &&
         RinkLevelingDialog::inProgressSourceRevision(game_directory_) != source_revision_) {

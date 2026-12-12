@@ -1,6 +1,7 @@
 #include "src/apps/hstream-ui/RinkLevelingDialog.h"
 #include <QtCore/QFileInfo>
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "src/apps/hstream-ui/AnsiLogFormat.h"
 #include "src/apps/hstream-ui/ScoreboardSelectionDialog.h"
 
 #include <QtTest/qtest_widgets.h>
@@ -8,6 +9,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QImage>
 #include <QtGui/QWheelEvent>
@@ -345,6 +347,18 @@ int main(int argc, char** argv) {
     ok &= expect(
         dialog.loadError().contains("pending or incomplete"),
         "a pending calibration must be reported even when config.yaml is over 1 MiB");
+    // A snapshot that was not loaded is timed as such. The run log colours a
+    // line by the words in it, and this one is neither an error nor a warning.
+    QStringList timing;
+    dialog.setTimingSink([&timing](const QString& record) { timing.push_back(record); });
+    ok &= expect(
+        timing.size() == 1 &&
+            QRegularExpression("^HSTREAM_TIMING scope=dialog step=leveling-open ms=[0-9]+\\.[0-9] detail=no-snapshot$")
+                .match(timing.value(0))
+                .hasMatch() &&
+            hm::ui::log_message_color(timing.value(0), false, true).isEmpty() &&
+            hm::ui::log_message_color(timing.value(0), false, false).isEmpty(),
+        "a snapshot that could not be loaded is reported in a line the log view does not colour");
     ok &= write(game.filePath("_hockeymon/config.yaml"), config);
   }
   const auto revision = RinkLevelingDialog::sourceRevision(game.path());
@@ -901,6 +915,16 @@ int main(int argc, char** argv) {
             !dialog.findChild<QPushButton*>("cancelRinkLevelingButton") &&
             !dialog.findChild<QPushButton*>("estimateRinkLevelingButton"),
         "in-progress selection loads the aligned snapshot and offers Skip and whole-calibration cancellation");
+    // The dialog's own work, as the run log receives it. The snapshot was
+    // loaded before anyone could set a sink.
+    QStringList timing;
+    dialog.setTimingSink([&timing](const QString& record) { timing.push_back(record); });
+    ok &= expect(
+        timing.size() == 1 &&
+            QRegularExpression("^HSTREAM_TIMING scope=dialog step=leveling-open ms=[0-9]+\\.[0-9]$")
+                .match(timing.value(0))
+                .hasMatch(),
+        "The snapshot load is reported once, when the sink is set");
     dialog.show();
     markPosts(dialog);
     ok &= expect(estimateComplete(dialog), "in-progress post edits automatically update the estimated angles");
@@ -921,6 +945,15 @@ int main(int argc, char** argv) {
     ok &= expect(
         dialog.result() == QDialog::Accepted && dialog.rotationDegrees()[0] == -11,
         "in-progress Use angles returns the edited yaw with the estimated pitch and roll");
+    ok &= expect(
+        timing.size() == 3 &&
+            QRegularExpression("^HSTREAM_TIMING scope=dialog step=leveling-preview ms=[0-9]+\\.[0-9] detail=hard$")
+                .match(timing.value(1))
+                .hasMatch() &&
+            QRegularExpression("^HSTREAM_TIMING scope=dialog step=leveling-accept ms=[0-9]+\\.[0-9]$")
+                .match(timing.value(2))
+                .hasMatch(),
+        "One preview and the check at Use angles are each reported once");
   }
   {
     QTemporaryDir staging;

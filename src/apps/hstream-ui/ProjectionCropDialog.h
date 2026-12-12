@@ -14,6 +14,7 @@
 #include <memory>
 
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "src/apps/hstream-ui/CalibrationDialogTiming.h"
 
 class QCheckBox;
 class QComboBox;
@@ -110,6 +111,11 @@ class ProjectionCropDialog : public QDialog {
   QByteArray sourceRevision() const {
     return preview_ready_ ? source_revision_ : QByteArray();
   }
+  // Records of this dialog's own work: crop-open, crop-preview, crop-estimate
+  // and crop-accept.
+  void setTimingSink(CalibrationDialogTiming::Sink sink) {
+    timing_.setSink(std::move(sink));
+  }
 
  protected:
   void reject() override;
@@ -120,7 +126,9 @@ class ProjectionCropDialog : public QDialog {
   void seedManualFromMode(const QString& source_mode);
   void seedManualFromAuto();
   void loadPreview();
-  void renderPreview(bool calculate_auto_crop);
+  void renderPreview(
+      bool calculate_auto_crop,
+      CalibrationDialogTiming::Clock::time_point started = CalibrationDialogTiming::Clock::now());
   void runTool(
       const QString& program,
       const QStringList& arguments,
@@ -129,6 +137,7 @@ class ProjectionCropDialog : public QDialog {
   void previewFailed(const QString& message);
   void acceptCrop();
   void stopTool();
+  CalibrationDialogTiming timing_;
   QString game_directory_;
   bool in_progress_calibration_{false};
   bool backend_completed_{false};

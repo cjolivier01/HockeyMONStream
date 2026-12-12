@@ -171,13 +171,29 @@ name; a new reader that filters on text has to do the same. Timed today: each
 calibration still written (`frame-write`), EXIF tagging (`frame-exif`), each
 pair's reload and match (`feature-load`, `feature-match`), every Hugin tool
 (`tool`), staged-map validation (`canvas-validate`), publication
-(`publish-prepare`, `publish-commit`) and the four parts of a stitcher load
-(`stitcher/load-validate`, `load-masks`, `load-verify`, `load-gpu`). Process
-start to the first frame, pipeline teardown and rebuild, the mask pass and the
-dialogs' own work have phase boundaries only.
+(`publish-prepare`, `publish-commit`), the four parts of a stitcher load
+(`stitcher/load-validate`, `load-masks`, `load-verify`, `load-gpu`) and what
+calibration does with a dialog's answer before it goes on (`prompt-apply`,
+with `leveling` or `crop` as its detail). Process start to the first frame,
+pipeline teardown and rebuild and the mask pass have phase boundaries only.
+
+The leveling and crop dialogs time their own work. They run in the desktop,
+whose log is not its stdout, so the desktop writes their records into its run
+log, with scope `dialog`: loading the snapshot (`leveling-open`, `crop-open`),
+each preview from its request to the picture (`leveling-preview`,
+`crop-preview`, with the seam as detail), the crop dialog's Auto estimate
+(`crop-estimate`) and what each does when it is answered (`leveling-accept`,
+`crop-accept`): the check of its snapshot and, in the crop dialog, stopping
+the render. A snapshot that could not be loaded and an estimate that returned
+no rectangle are timed too, with `no-snapshot`, `no-preview` or `no-estimate`
+as detail. The desktop's log view colours a line that says "failed" as an
+error, so no record says it. A dialog opened outside a run, from
+**Level rink…** or **Adjust crop…**, logs the same records.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
-of each step; `--steps` lists every record in time order. It reads a desktop
+of each step; `--steps` lists every record in time order. Under a dialog's row
+it prints what was timed inside that row, the dialog's records and
+`prompt-apply`; the rest of the row is the operator's. It reads a desktop
 run log, the desktop's diagnostics `events.log`, or a capture of the CLI's
 stdout whose lines begin with epoch seconds and a fraction. hstream-cli's own
 diagnostics `events.log` is not enough: it holds only what passes GLib's print
@@ -273,15 +289,17 @@ scripts/calibration_timeline.py $out/ui.log --steps
 `ui.log` is the desktop's own log, which the test prints. A run that passed
 holds `clean-leveling-applied=1` and
 `Real cached calibration UI completion (stitch-calibration): PASS`. The split
-inside each dialog in timeline 2 is not in that log: it came from sampling the
-run's process tree in `/proc` every 50 ms.
+inside each dialog in timeline 2 came from sampling the run's process tree in
+`/proc` every 50 ms; the dialogs' own records, which that build did not have,
+now put it in the log.
 
 `hstream_ui_test` takes three more variables in its clean-calibration case:
 `HSTREAM_UI_E2E_CLEAN_FRAME_COUNT`, `HSTREAM_UI_E2E_CLEAN_REFERENCE_MS` and
 `HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES=yaw,pitch,roll`, which types the angles
 into the leveling dialog and accepts its preview instead of skipping. With the
 angles set the case also answers the crop dialog only once its preview and
-estimate have finished, and requires the saved framing to hold the angles. A
+estimate have finished, and requires the saved framing to hold the angles. It
+looks at the dialogs every 20 ms, so its polling adds little to their rows. A
 variable that is set but unusable fails the case. `HSTREAM_UI_E2E_TIMEOUT_MS`
 can raise the case's 300 s limit. The case waits for the operations a game
 load starts before it clicks Clean, and fails at once unless the log then
