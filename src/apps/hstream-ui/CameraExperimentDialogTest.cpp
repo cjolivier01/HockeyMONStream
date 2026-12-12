@@ -64,6 +64,62 @@ T* widget(CameraExperimentDialog& dialog, const char* name) {
   return result;
 }
 
+// Each parameter uses the main window's widget for that id, so a test reads
+// and writes runtime units rather than one particular widget's scale. Slider
+// positions are the stored x10/x100 domain; the other three hold runtime
+// units directly.
+int control_divisor(const QString& id) {
+  const auto zero = [](const QString&) { return 0; };
+  std::vector<CameraSliderSpec> all = tracking_control_specs(zero);
+  for (const auto& group : {motion_control_specs(zero), role_filter_control_specs(zero), player_control_specs(zero)})
+    all.insert(all.end(), group.begin(), group.end());
+  for (const CameraSliderSpec& spec : all)
+    if (id == QString::fromLatin1(spec.id))
+      return spec.divisor;
+  throw std::runtime_error(("Unknown camera control " + id).toStdString());
+}
+
+double control_value(QWidget& root, const QString& id) {
+  const QString name = "experimentValue_" + id;
+  if (auto* slider = root.findChild<QSlider*>(name))
+    return slider->value() / static_cast<double>(control_divisor(id));
+  if (auto* count = root.findChild<QSpinBox*>(name))
+    return count->value();
+  if (auto* percent = root.findChild<QDoubleSpinBox*>(name))
+    return percent->value();
+  if (auto* toggle = root.findChild<QCheckBox*>(name))
+    return toggle->isChecked() ? 1 : 0;
+  throw std::runtime_error(("Missing experiment widget: experimentValue_" + id).toStdString());
+}
+
+void set_control_value(QWidget& root, const QString& id, double value) {
+  const QString name = "experimentValue_" + id;
+  if (auto* slider = root.findChild<QSlider*>(name)) {
+    const int stored = static_cast<int>(std::llround(value * control_divisor(id)));
+    slider->setRange(std::min(slider->minimum(), stored), std::max(slider->maximum(), stored));
+    slider->setValue(stored);
+  } else if (auto* count = root.findChild<QSpinBox*>(name)) {
+    count->setValue(static_cast<int>(std::llround(value)));
+  } else if (auto* percent = root.findChild<QDoubleSpinBox*>(name)) {
+    percent->setValue(value);
+  } else if (auto* toggle = root.findChild<QCheckBox*>(name)) {
+    toggle->setChecked(value != 0);
+  } else {
+    throw std::runtime_error(("Missing experiment widget: experimentValue_" + id).toStdString());
+  }
+}
+
+// The widget the override check box enables; a slider sits inside the row
+// that carries its reading and endpoints.
+QWidget* control_field(QWidget& root, const QString& id) {
+  const QString name = "experimentValue_" + id;
+  if (auto* slider = root.findChild<QSlider*>(name))
+    return slider;
+  if (auto* other = root.findChild<QWidget*>(name))
+    return other;
+  throw std::runtime_error(("Missing experiment widget: experimentValue_" + id).toStdString());
+}
+
 QJsonObject camera_capture_geometry(CameraExperimentDialog& dialog) {
   QJsonObject geometry, visibility;
   for (const auto& [key, name] :
@@ -125,10 +181,9 @@ bool live_tuning_preview(const QStringList& args) {
   }
   const int before = timeline->value(), previous_views = views->count();
   auto* enabled = widget<QCheckBox>(dialog, "experimentOverride_Follower_Box_Scale_x100");
-  auto* scale = widget<QDoubleSpinBox>(dialog, "experimentValue_Follower_Box_Scale_x100");
   enabled->setChecked(true);
-  scale->setValue(1.1);
-  scale->setValue(1.9);
+  set_control_value(dialog, "Follower_Box_Scale_x100", 1.1);
+  set_control_value(dialog, "Follower_Box_Scale_x100", 1.9);
   auto* apply = widget<QPushButton>(dialog, "experimentApply");
   if (!apply->isEnabled() || wait_until([&] { return views->count() != previous_views; }, 400)) {
     std::cerr << "Camera edits applied before Apply was clicked\n";
@@ -150,11 +205,11 @@ bool live_tuning_preview(const QStringList& args) {
     return false;
   const int held = timeline->value(), paused_views = views->count();
   const QString prior_frame = widget<QLabel>(dialog, "experimentFrameStatus")->text();
-  scale->setValue(1.05);
-  scale->setValue(1.9);
+  set_control_value(dialog, "Follower_Box_Scale_x100", 1.05);
+  set_control_value(dialog, "Follower_Box_Scale_x100", 1.9);
   if (apply->isEnabled() || !screenshot->isEnabled())
     return false;
-  scale->setValue(1.05);
+  set_control_value(dialog, "Follower_Box_Scale_x100", 1.05);
   if (widget<QPushButton>(dialog, "experimentSave")->isEnabled() || screenshot->isEnabled()) {
     std::cerr << "Pending edits left Save or Screenshot enabled\n";
     return false;
@@ -189,7 +244,8 @@ bool live_tuning_preview(const QStringList& args) {
   const QImage program = program_capture.copy(video_rect);
   preview_tabs->setCurrentIndex(1);
   if (!wait_until([&] { return screenshot->isEnabled(); }) || timeline->value() != held || play->text() == "Pause" ||
-      video->winId() != target || scale->value() != 1.05 || views->count() != paused_views + 1)
+      video->winId() != target || control_value(dialog, "Follower_Box_Scale_x100") != 1.05 ||
+      views->count() != paused_views + 1)
     return false;
   const auto stitched_path = QDir(args[4]).filePath("camera-stitched.png");
   if (!dialog.captureScreenshot(stitched_path, &error) || QImage(stitched_path).copy(video_rect) == program)
@@ -209,7 +265,7 @@ bool live_tuning_preview(const QStringList& args) {
       timeline->value() < switching_frame)
     return false;
   // A pending edit must never reopen a preview after Stop.
-  scale->setValue(1.2);
+  set_control_value(dialog, "Follower_Box_Scale_x100", 1.2);
   widget<QPushButton>(dialog, "experimentStopPreview")->click();
   if (!wait_until([&] { return widget<QPushButton>(dialog, "experimentPrepare")->isEnabled(); }))
     return false;
@@ -218,7 +274,7 @@ bool live_tuning_preview(const QStringList& args) {
   auto* confirmed = widget<QCheckBox>(dialog, "experimentUncropped");
   confirmed->setChecked(false);
   const int stopped_views = views->count();
-  scale->setValue(1.3);
+  set_control_value(dialog, "Follower_Box_Scale_x100", 1.3);
   if (wait_until([&] { return views->count() != stopped_views; }, 300))
     return false;
   confirmed->setChecked(true);
@@ -837,11 +893,11 @@ bool smoke() {
       camera_capture_test::capture_identity(camera_capture_geometry(first)))
     return false; // Restoring visibility is itself a different presented layout.
   auto* first_override = widget<QCheckBox>(first, "experimentOverride_Max_Speed_X_x10");
-  auto* first_value = widget<QDoubleSpinBox>(first, "experimentValue_Max_Speed_X_x10");
+  QWidget* first_value = control_field(first, "Max_Speed_X_x10");
   if (first_value->isEnabled() || !first.findChild<QPushButton*>("experimentApply"))
     return false;
   first_override->setChecked(true);
-  first_value->setValue(3.5);
+  set_control_value(first, "Max_Speed_X_x10", 3.5);
   if (!first_value->isEnabled() || widget<QCheckBox>(second, "experimentOverride_Max_Speed_X_x10")->isChecked())
     return false;
   widget<QLineEdit>(first, "experimentManifest")->setText("/missing/hstream_telemetry.json");
@@ -869,11 +925,11 @@ bool smoke() {
        {"Oversized_Player_Percent", 1234.567890123},
        {"Apply_To_Fast_Box", 1},
        {"Apply_To_Follower_Box", 0}});
-  if (widget<QDoubleSpinBox>(seeded, "experimentValue_Ignore_Largest_Count")->value() != 1 ||
+  if (control_value(seeded, "Ignore_Largest_Count") != 1 ||
       !widget<QCheckBox>(seeded, "experimentOverride_Ignore_Largest_Count")->isChecked() ||
-      widget<QDoubleSpinBox>(seeded, "experimentValue_Max_Speed_X_x10")->value() != 3.5 ||
-      widget<QDoubleSpinBox>(seeded, "experimentValue_Stop_Delay_Cooldown_Frames")->value() != 90 ||
-      widget<QDoubleSpinBox>(seeded, "experimentValue_Oversized_Player_Percent")->value() != 1234.567890123 ||
+      control_value(seeded, "Max_Speed_X_x10") != 3.5 ||
+      control_value(seeded, "Stop_Delay_Cooldown_Frames") != 90 ||
+      control_value(seeded, "Oversized_Player_Percent") != 1234.567890123 ||
       !widget<QCheckBox>(seeded, "experimentFastBox")->isChecked() ||
       widget<QCheckBox>(seeded, "experimentFollowerBox")->isChecked())
     return false;
@@ -886,12 +942,12 @@ bool smoke() {
     preview_tabs->setCurrentIndex(tab);
     for (const auto& [id, expected] : std::map<QString, double>{{"Ignore_Referees", 1}, {"Ignore_Goalies", 0}}) {
       if (!roles.findChild<QCheckBox*>("experimentOverride_" + id)->isChecked() ||
-          roles.findChild<QDoubleSpinBox*>("experimentValue_" + id)->value() != expected)
+          control_value(roles, id) != expected)
         return false;
     }
   }
   CameraExperimentDialog small_percentage({}, nullptr, {{"Oversized_Player_Percent", 0.004}});
-  if (widget<QDoubleSpinBox>(small_percentage, "experimentValue_Oversized_Player_Percent")->value() != 0.004)
+  if (control_value(small_percentage, "Oversized_Player_Percent") != 0.004)
     return false;
   // The percentage a dialog with no main window opens at need not be whole:
   // the main window's own field and the published contract both carry the raw
@@ -914,10 +970,9 @@ bool smoke() {
   // A dialog opened without supplied controls starts at the configured
   // camera, so compare against its own starting value rather than a literal:
   // one dialog's edit must not reach another.
-  auto* independent = widget<QDoubleSpinBox>(second, "experimentValue_Ignore_Largest_Count");
-  const double independent_start = independent->value();
-  widget<QDoubleSpinBox>(seeded, "experimentValue_Ignore_Largest_Count")->setValue(3);
-  if (independent->value() != independent_start || independent_start == 3)
+  const double independent_start = control_value(second, "Ignore_Largest_Count");
+  set_control_value(seeded, "Ignore_Largest_Count", 3);
+  if (control_value(second, "Ignore_Largest_Count") != independent_start || independent_start == 3)
     return false;
   second.show();
   widget<QLineEdit>(second, "experimentManifest")->setText("/missing/hstream_telemetry.json");
@@ -1038,7 +1093,7 @@ bool confirmation(const QString& manifest) {
     widget<QLineEdit>(edited, "experimentManifest")->setText(manifest);
     widget<QDoubleSpinBox>(edited, "experimentDuration")->setValue(1);
     widget<QCheckBox>(edited, "experimentOverride_Follower_Box_Scale_x100")->setChecked(true);
-    widget<QDoubleSpinBox>(edited, "experimentValue_Follower_Box_Scale_x100")->setValue(1.8);
+    set_control_value(edited, "Follower_Box_Scale_x100", 1.8);
     widget<QCheckBox>(edited, "experimentUncropped")->setChecked(true);
     widget<QPushButton>(edited, "experimentPrepare")->click();
     if (!wait_until([&] { return widget<QComboBox>(edited, "experimentComparison")->count() == 3; })) {
@@ -1322,17 +1377,18 @@ QJsonObject camera_control_snapshot(CameraExperimentDialog& dialog) {
       if (!spec.runtime_key)
         continue;
       const QByteArray id(spec.id);
-      auto* value = widget<QDoubleSpinBox>(dialog, ("experimentValue_" + id).constData());
+      const double value = control_value(dialog, QString::fromLatin1(spec.id));
+      QWidget* field = control_field(dialog, QString::fromLatin1(spec.id));
       auto* enabled = widget<QCheckBox>(dialog, ("experimentOverride_" + id).constData());
       controls.append(
           QJsonObject{
               {"id", spec.id},
-              {"raw_value", value->value() * spec.divisor},
-              {"value", value->value()},
+              {"raw_value", value * spec.divisor},
+              {"value", value},
               {"divisor", spec.divisor},
               {"override_checked", enabled->isChecked()},
               {"override_enabled", enabled->isEnabled()},
-              {"value_enabled", value->isEnabled()}});
+              {"value_enabled", field->isEnabled()}});
     }
   }
   return {
@@ -1569,9 +1625,9 @@ bool e2e(const QStringList& raw_args) {
   widget<QCheckBox>(dialog, "experimentFastBox")->setChecked(false);
   widget<QCheckBox>(dialog, "experimentFollowerBox")->setChecked(true);
   widget<QCheckBox>(dialog, "experimentOverride_Max_Speed_X_x10")->setChecked(true);
-  widget<QDoubleSpinBox>(dialog, "experimentValue_Max_Speed_X_x10")->setValue(1.5);
+  set_control_value(dialog, "Max_Speed_X_x10", 1.5);
   widget<QCheckBox>(dialog, "experimentOverride_Max_Accel_X_x10")->setChecked(true);
-  widget<QDoubleSpinBox>(dialog, "experimentValue_Max_Accel_X_x10")->setValue(0.2);
+  set_control_value(dialog, "Max_Accel_X_x10", 0.2);
   widget<QLineEdit>(dialog, "experimentTrialName")->setText("A · slower pan");
   camera_capture_test::write_json(
       QDir(artifacts).filePath("control-context-trial.json"), camera_control_snapshot(dialog));
@@ -1756,7 +1812,7 @@ bool e2e(const QStringList& raw_args) {
     return false;
   }
   auto* control_tabs = widget<QTabWidget>(dialog, "experimentControlTabs");
-  auto* tuning_value = widget<QDoubleSpinBox>(dialog, "experimentValue_Max_Speed_X_x10");
+  QWidget* tuning_value = control_field(dialog, "Max_Speed_X_x10");
   if (play->text() == "Pause" &&
       (!control_tabs->isEnabled() || !trial_controls->isEnabled() || !tuning_value->isEnabled())) {
     std::cerr << "Tracking controls must remain editable during looping playback\n";

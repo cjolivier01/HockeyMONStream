@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
 
 // Shared presentation ranges and runtime-unit conversion for Program and
@@ -21,7 +25,7 @@ std::vector<CameraSliderSpec> tracking_control_specs(Defaults default_value) {
       // chasing. Larger is a wider shot. Bounded below at 1.00, where the
       // frame would be the play box itself.
       {"Follower_Box_Scale_x100",
-       "Frame size vs play x100",
+       "Frame size vs play",
        100,
        400,
        default_value("Follower_Box_Scale_x100"),
@@ -92,42 +96,42 @@ std::vector<CameraSliderSpec> motion_control_specs(Defaults default_value) {
        "post-nonstop-stop-delay-count",
        1},
       {"Overshoot_Speed_Ratio_x100",
-       "Overshoot speed ratio x100",
+       "Overshoot speed ratio",
        0,
        200,
        default_value("Overshoot_Speed_Ratio_x100"),
        "overshoot-scale-speed-ratio",
        100},
       {"Breakaway_Skater_Speed_x10",
-       "Breakaway skater speed x10",
+       "Breakaway skater speed",
        1,
        1000,
        default_value("Breakaway_Skater_Speed_x10"),
        "min-considered-group-velocity",
        10},
       {"Breakaway_Group_Share_x100",
-       "Breakaway group share x100",
+       "Breakaway group share",
        50,
        100,
        default_value("Breakaway_Group_Share_x100"),
        "group-ratio-threshold",
        100},
       {"Breakaway_Edge_Bias_x100",
-       "Breakaway edge bias x100",
+       "Breakaway edge bias",
        0,
        100,
        default_value("Breakaway_Edge_Bias_x100"),
        "breakaway-edge-bias",
        100},
       {"Breakaway_Catch_Up_Gain_x100",
-       "Breakaway catch-up gain x100",
+       "Breakaway catch-up gain",
        0,
        300,
        default_value("Breakaway_Catch_Up_Gain_x100"),
        "group-velocity-speed-ratio",
        100},
       {"Breakaway_Speed_Limit_Scale_x10",
-       "Breakaway speed-limit scale x10",
+       "Breakaway speed-limit scale",
        0,
        100,
        default_value("Breakaway_Speed_Limit_Scale_x10"),
@@ -141,28 +145,28 @@ std::vector<CameraSliderSpec> motion_control_specs(Defaults default_value) {
        "nonstop-delay-count",
        1},
       {"Max_Speed_X_x10",
-       "Max speed X override x10 (0 = configured)",
+       "Max speed X override (0 = automatic)",
        0,
        2000,
        default_value("Max_Speed_X_x10"),
        "max-speed-x",
        10},
       {"Max_Speed_Y_x10",
-       "Max speed Y override x10 (0 = configured)",
+       "Max speed Y override (0 = automatic)",
        0,
        2000,
        default_value("Max_Speed_Y_x10"),
        "max-speed-y",
        10},
       {"Max_Accel_X_x10",
-       "Max accel X override x10 (0 = configured)",
+       "Max accel X override (0 = automatic)",
        0,
        1000,
        default_value("Max_Accel_X_x10"),
        "max-accel-x",
        10},
       {"Max_Accel_Y_x10",
-       "Max accel Y override x10 (0 = configured)",
+       "Max accel Y override (0 = automatic)",
        0,
        1000,
        default_value("Max_Accel_Y_x10"),
@@ -195,25 +199,242 @@ template <typename Defaults>
 std::vector<CameraSliderSpec> player_control_specs(Defaults default_value) {
   return {
       {"Ignore_Largest_Count",
-       "Ignore largest players",
+       "Ignore largest players (0 = off)",
        0,
        2147483647,
        default_value("Ignore_Largest_Count"),
        "ignore-largest-bbox-count",
        1},
       {"Ignore_Oversized_Players",
-       "Ignore oversized players (0 / 1)",
+       "Ignore oversized players",
        0,
        1,
        default_value("Ignore_Oversized_Players"),
        "ignore-oversized-bboxes",
        1},
       {"Oversized_Player_Percent",
-       "Larger than average (%)",
+       "Larger than other players' average",
        0,
        1000,
        default_value("Oversized_Player_Percent"),
        "oversized-bbox-percent",
        1},
   };
+}
+
+// --- Presentation --------------------------------------------------------
+//
+// Every surface that edits these values builds the same kind of widget over
+// the same numeric domain for a given id: the Qt main window, the Qt Camera
+// Experiments dialog, and the browser's Program controls and Camera
+// Experiments pages. The spec above owns the stored domain and the runtime
+// conversion; this table owns how that domain is shown and what the control
+// does, so a person reads one thing wherever a value is edited.
+enum class CameraControlWidget {
+  kSlider,  // Integer slider across the spec's [minimum, maximum].
+  kToggle,  // Check box; the stored value is 0 or 1.
+  kCount,   // Whole number with no useful upper bound, typed rather than dragged.
+  kPercent, // Percentage with a fractional part and no useful upper bound.
+};
+
+struct CameraControlPresentation {
+  const char* id;
+  CameraControlWidget widget;
+  // Shown value = stored value / display_divisor. This is a reading choice,
+  // not CameraSliderSpec::divisor, which is the runtime conversion. A
+  // breakaway group share is stored as 50..100, reaches the runtime as
+  // 0.50..1.00, and is read by a person as 50%..100%.
+  int display_divisor;
+  const char* unit;        // Appended to the shown value; "" for a bare number.
+  const char* description; // One plain sentence, shown on hover.
+};
+
+inline constexpr CameraControlPresentation kCameraControlPresentation[] = {
+    {"Follower_Box_Scale_x100",
+     CameraControlWidget::kSlider,
+     100,
+     "x",
+     "How much bigger the picture is than the bunch of players the camera is following. 1.00x sits right around "
+     "them; larger numbers leave more ice in view."},
+    {"Zoom_In_Aggressiveness",
+     CameraControlWidget::kSlider,
+     1,
+     "",
+     "How eager the camera is to zoom in when the players bunch together. Higher zooms in sooner and more often, and "
+     "25 is the long-standing setting. It never changes how readily the camera zooms back out."},
+    {"Stop_Direction_Change_Delay_Frames",
+     CameraControlWidget::kSlider,
+     1,
+     " frames",
+     "When the play turns around, the camera slows to a stop over this many frames instead of snapping the other "
+     "way. Zero stops it at once."},
+    {"Cancel_Stop_On_Opposite_Direction",
+     CameraControlWidget::kToggle,
+     1,
+     "",
+     "If the play turns back again while the camera is slowing down, let it call off the stop and keep going."},
+    {"Stop_Cancel_Hysteresis_Frames",
+     CameraControlWidget::kSlider,
+     1,
+     " frames",
+     "How many frames in a row the play must keep going the other way before a stop already under way is called "
+     "off. Higher ignores quick wobbles."},
+    {"Stop_Delay_Cooldown_Frames",
+     CameraControlWidget::kSlider,
+     1,
+     " frames",
+     "After a stop is called off, how many frames to wait before the camera may start stopping again."},
+    {"Time_To_Dest_Speed_Limit_Frames",
+     CameraControlWidget::kSlider,
+     1,
+     " frames",
+     "The camera aims to arrive where it is going in about this many frames, so short moves are gentle and long "
+     "moves are quick. For most moves this, and not the top speed, sets the pace. Zero turns it off."},
+    {"Apply_To_Fast_Box",
+     CameraControlWidget::kToggle,
+     1,
+     "",
+     "Use these settings on the quick inner box that chases the players directly."},
+    {"Apply_To_Follower_Box",
+     CameraControlWidget::kToggle,
+     1,
+     "",
+     "Use these settings on the smooth outer box that becomes the picture people watch."},
+    {"Overshoot_Stop_Delay_Frames",
+     CameraControlWidget::kSlider,
+     1,
+     " frames",
+     "When the camera runs past a breakaway it is chasing, brake over this many frames. Zero brakes in one step."},
+    {"Post_Nonstop_Stop_Delay_Frames",
+     CameraControlWidget::kSlider,
+     1,
+     " frames",
+     "After a stretch where the camera was told not to stop, brake over this many frames. Only the quick inner box "
+     "is ever given those stretches."},
+    {"Overshoot_Speed_Ratio_x100",
+     CameraControlWidget::kSlider,
+     100,
+     "x",
+     "How much of its speed the camera keeps each frame after running past a breakaway, used only when the brake "
+     "above is set to zero frames. 0.70x keeps seven tenths."},
+    {"Breakaway_Skater_Speed_x10",
+     CameraControlWidget::kSlider,
+     10,
+     " px/frame",
+     "How fast a skater has to travel along the ice to count towards a breakaway, in picture dots per frame on a "
+     "standard rink. The runner converts it for this recording."},
+    {"Breakaway_Group_Share_x100",
+     CameraControlWidget::kSlider,
+     1,
+     "%",
+     "How many of the skaters on screen must be heading the same way before the camera calls it a breakaway. At "
+     "100% it never calls one."},
+    {"Breakaway_Edge_Bias_x100",
+     CameraControlWidget::kSlider,
+     1,
+     "%",
+     "During a breakaway, where the camera aims between the middle of the group at 0% and the skater out in front "
+     "at 100%. It cannot help when the players are spread wider than the picture can show."},
+    {"Breakaway_Catch_Up_Gain_x100",
+     CameraControlWidget::kSlider,
+     100,
+     "x",
+     "How hard the camera accelerates to catch a breakaway, as a share of the group's own speed added on each "
+     "frame it is behind."},
+    {"Breakaway_Speed_Limit_Scale_x10",
+     CameraControlWidget::kSlider,
+     10,
+     "x",
+     "How far the camera's speed and acceleration limits are relaxed for the extra push a breakaway adds. In "
+     "practice only the acceleration half of that survives."},
+    {"Breakaway_Nonstop_Frames",
+     CameraControlWidget::kSlider,
+     1,
+     " frames",
+     "Once a breakaway is spotted, how many frames the camera refuses to slow down for a change of direction."},
+    {"Max_Speed_X_x10",
+     CameraControlWidget::kSlider,
+     10,
+     " px/frame",
+     "A hand-set ceiling on how fast the camera may pan sideways, in picture dots per frame. Zero keeps the "
+     "ceiling worked out from the rink. Short moves are governed by the time-to-destination setting instead."},
+    {"Max_Speed_Y_x10",
+     CameraControlWidget::kSlider,
+     10,
+     " px/frame",
+     "A hand-set ceiling on how fast the camera may move up and down, in picture dots per frame. Zero keeps the "
+     "ceiling worked out from the rink."},
+    {"Max_Accel_X_x10",
+     CameraControlWidget::kSlider,
+     10,
+     " px/frame each frame",
+     "A hand-set ceiling on how quickly the camera may pick up sideways speed. Zero keeps the ceiling worked out "
+     "from the rink."},
+    {"Max_Accel_Y_x10",
+     CameraControlWidget::kSlider,
+     10,
+     " px/frame each frame",
+     "A hand-set ceiling on how quickly the camera may pick up up-and-down speed. Zero keeps the ceiling worked "
+     "out from the rink."},
+    {"Ignore_Referees",
+     CameraControlWidget::kToggle,
+     1,
+     "",
+     "Leave referees out when deciding where to point the camera. Their boxes still appear in the picture."},
+    {"Ignore_Goalies",
+     CameraControlWidget::kToggle,
+     1,
+     "",
+     "Leave goalies out when deciding where to point the camera. Their boxes still appear in the picture."},
+    // No unit: the label already names players, so a suffix would repeat it.
+    {"Ignore_Largest_Count",
+     CameraControlWidget::kCount,
+     1,
+     "",
+     "Drop this many of the biggest player boxes before aiming the camera, which usually means whoever is standing "
+     "closest to the lens. Zero keeps everyone, and at least three players always remain."},
+    {"Ignore_Oversized_Players",
+     CameraControlWidget::kToggle,
+     1,
+     "",
+     "Also drop players whose box is much bigger than the rest, such as someone at the bench right in front of the "
+     "camera."},
+    {"Oversized_Player_Percent",
+     CameraControlWidget::kPercent,
+     1,
+     "%",
+     "How much bigger than the other players' average a box has to be before the setting above drops it. 100% "
+     "means more than twice that average."},
+};
+
+// Null for an id outside this table, so a surface may share its slider row
+// with controls that have their own presentation, such as tone and rotation.
+inline const CameraControlPresentation* FindCameraControlPresentation(std::string_view id) {
+  for (const CameraControlPresentation& entry : kCameraControlPresentation)
+    if (id == entry.id)
+      return &entry;
+  return nullptr;
+}
+
+inline const CameraControlPresentation& CameraControlPresentationFor(std::string_view id) {
+  if (const CameraControlPresentation* found = FindCameraControlPresentation(id))
+    return *found;
+  throw std::logic_error("No camera-control presentation for " + std::string(id));
+}
+
+inline int CameraControlDisplayDecimals(const CameraControlPresentation& presentation) {
+  return presentation.display_divisor >= 100 ? 2 : presentation.display_divisor >= 10 ? 1 : 0;
+}
+
+// The reading of one stored value, units included: "1.46x", "50%", "12 frames".
+inline std::string FormatCameraControlValue(const CameraControlPresentation& presentation, double stored) {
+  char text[64];
+  std::snprintf(
+      text,
+      sizeof(text),
+      "%.*f%s",
+      CameraControlDisplayDecimals(presentation),
+      stored / presentation.display_divisor,
+      presentation.unit);
+  return text;
 }

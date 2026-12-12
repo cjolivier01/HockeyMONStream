@@ -137,6 +137,48 @@ def camera_experiment_defaults(specs, value):
     return resolved
 
 
+STRING_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def cpp_string(text):
+    """One C++ string, including the adjacent literals a long one is split into."""
+    return "".join(
+        part.replace('\\"', '"').replace("\\\\", "\\")
+        for part in STRING_LITERAL.findall(text)
+    )
+
+
+def camera_presentation(root):
+    """How each shared camera control is shown: widget, units and help.
+
+    Qt's main window, its Camera Experiments dialog and both browser pages
+    build the same widget over the same domain for an id, so this travels
+    with the ranges rather than being restated per surface.
+    """
+    source = (root / "src/libs/tracking/CameraControlSpecs.h").read_text()
+    pattern = re.compile(
+        r'\{\s*"(?P<id>[^"\n]+)"\s*,'
+        r"\s*CameraControlWidget::k(?P<widget>\w+)\s*,"
+        r"\s*(?P<display_divisor>\d+)\s*,"
+        r'\s*(?P<unit>"(?:[^"\\]|\\.)*")\s*,'
+        r'\s*(?P<description>"(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*)\s*\}'
+    )
+    result = {}
+    for match in pattern.finditer(source):
+        entry = match.groupdict()
+        result[entry["id"]] = {
+            "widget": entry["widget"].lower(),
+            "display_divisor": int(entry["display_divisor"]),
+            "unit": cpp_string(entry["unit"]),
+            "description": cpp_string(entry["description"]),
+        }
+    if not result:
+        raise ValueError(
+            "Qt camera control presentation changed; review the browser widgets."
+        )
+    return result
+
+
 def camera_specs(root):
     source = (root / "src/libs/tracking/CameraControlSpecs.h").read_text()
     pattern = re.compile(
@@ -145,16 +187,28 @@ def camera_specs(root):
         r'\s*default_value\("(?P=id)"\)'
         r'(?:\s*,\s*"(?P<runtime_key>[^"\n]+)"\s*,\s*(?P<divisor>\d+))?\s*\}'
     )
+    presentation = camera_presentation(root)
     result = {}
     for match in pattern.finditer(source):
         spec = match.groupdict()
         spec["minimum"] = int(spec["minimum"])
         spec["maximum"] = int(spec["maximum"])
         spec["divisor"] = int(spec["divisor"] or 1)
+        if spec["id"] not in presentation:
+            raise ValueError(
+                f"Camera control {spec['id']} has no shared presentation; "
+                "the browser cannot build the widget Qt builds."
+            )
+        spec.update(presentation[spec["id"]])
         result[spec["id"]] = spec
     if not CAMERA_KEYS.keys() <= result.keys():
         raise ValueError(
             "Qt camera specifications changed; review the canonical mappings."
+        )
+    if set(presentation) != set(result):
+        raise ValueError(
+            "Camera control presentation names an unknown control: "
+            + ", ".join(sorted(set(presentation) - set(result)))
         )
     return result
 
@@ -762,7 +816,13 @@ def generate(root, *, native_revision=None, include_revision=True):
                 runtime_key=spec["runtime_key"],
                 divisor=spec["divisor"],
                 qt_order=list(specs).index(spec["id"]) + 5,
-                qt_slider=not (spec["minimum"] == 0 and spec["maximum"] == 1),
+                # The widget Qt builds, so the browser builds the same one.
+                # An unbounded count or percentage is typed, not dragged.
+                qt_slider=spec["widget"] == "slider",
+                widget=spec["widget"],
+                display_divisor=spec["display_divisor"],
+                unit=spec["unit"],
+                description=spec["description"],
             )
             if kind != "boolean":
                 item.update(

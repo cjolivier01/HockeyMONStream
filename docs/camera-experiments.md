@@ -125,9 +125,21 @@ sample and Play/Pause state; a brief GPU graph refresh presents the new view.
 The panorama's saved calibration is reused. Controls that could recalibrate it
 are omitted.
 
+Each parameter is the control the main window builds for the same id, over the
+same stored domain: a slider for a range, a check box for an on/off setting, a
+whole-number box for the ignored-player count and a decimal box for the
+oversized-player percentage. The override check box carries the label; the
+widget beside it is the value. `src/libs/tracking/CameraControlSpecs.h` holds
+that choice once, with how to read the stored number and a plain-language
+description both surfaces show on hover, and `sync_stream_contract.py` carries
+it to the browser. A slider reads its position and both of its endpoints in
+those units — `1.46x`, `50%`, `12 frames` — so a breakaway group share sitting
+at its 50% minimum is not read as a fifth of a 0-100 scale. Labels therefore
+carry no `x10`/`x100` suffix.
+
 The Players tab includes **Ignore referees for play tracking** and **Ignore
 goalies for play tracking**, with the main Program controls' values. Enable an
-override and set it to 1 to exclude that role, or 0 to include it. Unchecking the
+override and tick its value to exclude that role, or untick it to include it. Unchecking the
 override retains the recording's original filtering. Apply, trial isolation and
 Save behave like the other play-tracking controls. These filters change camera
 framing; excluded people remain visible in the diagnostic player drawing.

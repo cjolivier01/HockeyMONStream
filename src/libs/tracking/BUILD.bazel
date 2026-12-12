@@ -26,6 +26,12 @@ cc_library(
     include_prefix = "hstream/src/libs/tracking",
 )
 
+cc_test(
+    name = "camera_control_specs_test",
+    srcs = ["CameraControlSpecsTest.cpp"],
+    deps = [":camera_control_specs"],
+)
+
 cc_library(
     name = "playtracker_runtime_controls",
     srcs = ["PlayTrackerRuntimeControls.cpp"],
