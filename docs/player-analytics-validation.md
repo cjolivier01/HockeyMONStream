@@ -170,7 +170,7 @@ settings and completes both source EOS paths.
 
 The complete x86 build uses the isolated output base above and the coherent
 TensorRT 10.16 SDK selected with
-`HSTREAM_PLAYER_TENSORRT_SDK_ROOT=$HOME/.cache/hstream/player-sdk/trt10.16/usr`.
+`HSTREAM_PLAYER_TENSORRT_SDK_ROOT=$HOME/.hstream/player-sdk/trt10.16/usr`.
 The native Jetson build uses its TensorRT 10.3 SDK. The x86-only manual preview
 target is explicitly built on x86; it is incompatible with the Jetson platform.
 Logs are `/tmp/hstream-player-pr2-{final-build,full-build}.log` on their respective

@@ -27,7 +27,7 @@ int main() {
   namespace fs = std::filesystem;
   const fs::path root = fs::temp_directory_path() / ("hstream-calibration-models-test-" + std::to_string(::getpid()));
   const fs::path package_models = root / "package-models";
-  const fs::path user_models = root / "home/.cache/hstream/models";
+  const fs::path user_models = root / "home/.hstream/models";
 
   constexpr const char* rink = "ice-rink-mask2former-swin-s-2c231f9f4897779d.onnx";
   constexpr const char* superpoint = "superpoint-lightglue-cuda-k2048-59460a88dac888ad.onnx";

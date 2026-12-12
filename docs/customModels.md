@@ -209,12 +209,13 @@ To understand and edit `config_infer_primary.txt` file, read the [DeepStream Plu
   HStream's CLI (also used by the desktop UI and exported jobs) prepares missing
   engines for YAML ONNX inference configs in a persistent cache shared across
   games and output directories. This applies to both writable model directories
-  and read-only packaged models. The default is `~/.cache/hstream/tensorrt/`, or
-  `$XDG_CACHE_HOME/hstream/tensorrt/` when `XDG_CACHE_HOME` is set. To place it
-  under the top-level working directory instead, launch with:
+  and read-only packaged models. The default is `~/.hstream/tensorrt/`.
+  `XDG_CACHE_HOME` does not redirect HStream's persistent storage, so a shared
+  home remains usable when each compute host mounts a local `.cache` directory.
+  To choose an explicit engine-cache directory, launch with:
 
   ```sh
-  export HSTREAM_TENSORRT_CACHE_DIR="$HOME/hstream_output/tensorrt"
+  export HSTREAM_TENSORRT_CACHE_DIR="/path/to/shared/tensorrt"
   ./run.sh --game-id=<game_id> -t=5
   ```
 

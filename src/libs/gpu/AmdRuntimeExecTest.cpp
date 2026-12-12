@@ -10,6 +10,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -123,7 +124,9 @@ Report Run(
   const auto entries = root / "entries";
   fs::remove(entries);
   environment.push_back("TEST_ENTRIES=" + entries.string());
-  environment.push_back("HOME=" + root.string());
+  if (std::none_of(
+          environment.begin(), environment.end(), [](const auto& value) { return value.rfind("HOME=", 0) == 0; }))
+    environment.push_back("HOME=" + root.string());
   std::array<int, 2> output{};
   Check(::pipe(output.data()) == 0, "pipe failed");
   const pid_t child = ::fork();
@@ -203,13 +206,15 @@ void TestProcess(const std::string& executable, const fs::path& root) {
   Check(report["library"] == library && report["plugins"] == plugins, "the runtime is not first on both paths");
 
   Check(
-      fs::path(report["registry"]).parent_path() == root / ".cache/hstream/gstreamer-1.0",
+      fs::path(report["registry"]).parent_path() == root / ".hstream/gstreamer-1.0",
       "standalone AMD launch used the wrong registry directory");
   Check(
       fs::path(report["registry"]).filename().string().find("registry.hstream.amd.") == 0,
       "standalone AMD launch used a shared registry");
   report = Run(executable, root, "--process", {select, "HSTREAM_RUNTIME_CACHE_DIR=" + (root / "managed").string()}, 2);
   Check(fs::path(report["registry"]).parent_path() == root / "managed/gstreamer-1.0", "ignored managed cache root");
+  report = Run(executable, root, "--process", {select, "HOME="}, 2, false);
+  Check(report["error"].find("requires HOME") != std::string::npos, "missing HOME must not create a relative registry");
   for (const char* key : {"GST_REGISTRY", "GST_REGISTRY_1_0"}) {
     const auto override = (root / key).string();
     report = Run(executable, root, "--process", {select, std::string(key) + "=" + override}, 2);
@@ -380,8 +385,8 @@ void TestProcess(const std::string& executable, const fs::path& root) {
 
   // Nothing installed: the installed plugin is used and the caller is told why.
   const auto empty = root / "empty";
-  fs::create_directories(empty / "hstream");
-  report = Run(executable, root, "--process", {"XDG_CACHE_HOME=" + empty.string()}, 1);
+  fs::create_directories(empty / ".hstream");
+  report = Run(executable, root, "--process", {"HOME=" + empty.string()}, 1);
   Check(report["library"].empty() && report["notes"].find("none is installed") != std::string::npos, "no runtime");
   report = Run(executable, root, "--process", {}, 1);
   Check(!report["notes"].empty(), "a missing cache location must be explained");
@@ -389,7 +394,7 @@ void TestProcess(const std::string& executable, const fs::path& root) {
   // The per-user cache, as `make private-amd-gstreamer` lays it out.
   const auto release = OsVersion();
   Check(!release.empty(), "this host's os-release has no VERSION_ID");
-  const auto cached = VaRuntime(root / "home/.cache/hstream" / ("gstva-" + release + "-r3"));
+  const auto cached = VaRuntime(root / "home/.hstream" / ("gstva-" + release + "-r3"));
   report = Run(executable, root, "--process", {"HOME=" + (root / "home").string()}, 2);
   Check(report["library"] == (cached / "lib").string(), "the cached runtime was missed");
   const auto xdg = VaRuntime(root / "xdg/hstream" / ("gstva-" + release + "-r1"));
@@ -399,12 +404,12 @@ void TestProcess(const std::string& executable, const fs::path& root) {
           "--process",
           {"HOME=" + (root / "home").string(), "XDG_CACHE_HOME=" + (root / "xdg").string()},
           2);
-  Check(report["library"] == (xdg / "lib").string(), "XDG_CACHE_HOME must win over HOME");
+  Check(report["library"] == (cached / "lib").string(), "XDG_CACHE_HOME must not redirect shared HStream storage");
   // A cache location spelled with a dot component. The first pass and the
   // re-executed one must agree on the prefix, or the second would report that
   // the runtime it is already running on was lost.
-  report = Run(executable, root, "--process", {"XDG_CACHE_HOME=" + (root / "xdg/.").string()}, 2);
-  Check(report["library"] == (xdg / "lib").string(), "a cache path with a dot component was not resolved");
+  report = Run(executable, root, "--process", {"HOME=" + (root / "home/.").string()}, 2);
+  Check(report["library"] == (cached / "lib").string(), "a cache path with a dot component was not resolved");
   // Paths a launcher wrote through a symlinked prefix name the same runtime.
   fs::create_directory_symlink(runtime, root / "runtime-link");
   report =

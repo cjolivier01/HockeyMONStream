@@ -59,6 +59,7 @@
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QDirIterator>
@@ -1128,8 +1129,13 @@ QString runtime_architecture_name() {
   return architecture.isEmpty() ? QString("unknown") : architecture;
 }
 
+QString runtime_host_key() {
+  return QString::fromLatin1(
+      QCryptographicHash::hash(QSysInfo::machineHostName().toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+}
+
 QString runtime_launch_key() {
-  return QString("launch-%1").arg(QCoreApplication::applicationPid());
+  return QString("launch-%1-%2").arg(runtime_host_key()).arg(QCoreApplication::applicationPid());
 }
 
 QString writable_runtime_cache_root(const QString& working_dir, const QProcessEnvironment& env) {
@@ -1148,12 +1154,9 @@ QString writable_runtime_cache_root(const QString& working_dir, const QProcessEn
     QTemporaryDir probe(QDir(candidates.front()).filePath(".write-probe-XXXXXX"));
     return probe.isValid() ? QDir(candidates.front()).absolutePath() : QString();
   }
-  candidates.push_back(QDir(working_dir).filePath(".cache"));
   add_environment_candidate("TEST_TMPDIR", "hstream-runtime-cache");
-  add_environment_candidate("XDG_CACHE_HOME", "hstream");
-  const QString standard_cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-  if (!standard_cache.isEmpty())
-    candidates.push_back(QDir(standard_cache).filePath("runtime"));
+  add_environment_candidate("HOME", ".hstream");
+  candidates.push_back(QDir(working_dir).filePath(".cache"));
 
   for (const QString& candidate : candidates) {
     if (candidate.isEmpty() || !QDir().mkpath(candidate))
@@ -1314,7 +1317,8 @@ QString configure_pipeline_runtime_environment(
     const QString output_configuration = bazel_output_configuration(selected_bazel_bin);
     env.insert(
         "GST_REGISTRY",
-        registry_dir.filePath(QString("registry.hstream.native-onnx-v1.%1.%2.bin").arg(arch, output_configuration)));
+        registry_dir.filePath(QString("registry.hstream.native-onnx-v1.%1.%2.%3.bin")
+                                  .arg(arch, runtime_host_key(), output_configuration)));
   }
 #endif
   // AMD runtime startup already selected the host-specific registry or kept

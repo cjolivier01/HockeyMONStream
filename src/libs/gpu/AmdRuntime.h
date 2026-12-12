@@ -41,8 +41,8 @@ struct AmdRuntimeQuery {
   // HSTREAM_AMD_VA_RUNTIME and HSTREAM_AMD_MIGRAPHX_RUNTIME. Empty when unset.
   std::string explicit_va;
   std::string explicit_migraphx;
-  // The per-user HStream cache, ${XDG_CACHE_HOME:-$HOME/.cache}/hstream.
-  // Empty when neither variable is set.
+  // The per-user HStream storage directory, $HOME/.hstream.
+  // Empty when HOME is not set.
   std::filesystem::path cache_root;
   // VERSION_ID from os-release, for example "26.04".
   std::string os_version;

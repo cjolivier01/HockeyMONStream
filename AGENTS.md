@@ -370,6 +370,14 @@ camera files / live sources -> decode and batch -> hmstitcher
 
 ### Dependency and distribution boundaries
 
+- Persistent HStream models, engines and private runtimes live under `~/.hstream`,
+  alongside the untouched legacy `hstream.yaml`. `TensorRtModelCache`,
+  `PlayerModelCache` and `gpu/AmdRuntime` resolve their respective stores;
+  Qt/CLI library staging and plugin registries distinguish compute hosts.
+  Browser private homes bind only the shared model children through
+  `stream/model_cache.py`. Managed runtime directories retain their explicit
+  operation ownership. See `docs/user-storage.md` for overrides and migration.
+
 - `.bazelrc` selects native RTX 3060 Ti/4090/5090 code plus Turing PTX for other supported GPUs in source and desktop package builds. Jetson source/package builds use Orin PTX. Package checks enforce these payloads; V100/Volta is excluded. See `docs/cuda-targets.md` for driver/JIT compatibility and cache behavior.
 - `src/apps/hstream-ui/BUILD.bazel` keeps Qt targets optional on Jetson through `--config=jetson-qt`. Native and cross builds share the gate; cross builds use the sysroot's Qt headers/libraries. See `docs/jetson-cross-build.md`.
 - Jetson packaging and deployment opt in separately with `JETSON_QT=1`; `make_deb_jetson.sh` builds the Qt applications and `make_deb.sh` includes their launchers and runtime dependencies. `deploy.sh` checks the package's `X-HStream-Qt` field against the request.

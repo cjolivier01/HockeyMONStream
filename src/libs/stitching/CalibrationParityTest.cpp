@@ -70,7 +70,7 @@ fs::path model_path(const char* variable, const char* filename) {
   if (const char* value = std::getenv(variable); value != nullptr && *value != '\0')
     return value;
   const char* home = std::getenv("HOME");
-  return fs::path(home == nullptr ? "/nonexistent" : home) / ".cache/hstream/models" / filename;
+  return fs::path(home == nullptr ? "/nonexistent" : home) / ".hstream/models" / filename;
 }
 
 std::vector<cv::Point2f> yaml_points(const YAML::Node& node) {

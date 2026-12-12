@@ -497,7 +497,7 @@ scripts/build_amd_gstreamer.sh /tmp/hstream-private-gstva 8
    recognised by the `build-info.txt` its recipe wrote; a prefix without one
    is treated like any other directory;
 3. the highest `gstva-<release>-r<N>` under
-   `${XDG_CACHE_HOME:-$HOME/.cache}/hstream` that was built for the running
+   `$HOME/.hstream` that was built for the running
    GStreamer core. That is where `make private-amd-gstreamer` puts it.
 
 The private VA decoder publishes the active H.264 or HEVC sequence's 4:2:0
@@ -731,8 +731,8 @@ ROCm development packages, `libmsgpack-cxx-dev`, `nlohmann-json3-dev`,
 prefix outside the installed SDK; the script refuses to overwrite a prefix:
 
 ```sh
-scripts/build_amd_migraphx.sh /opt/rocm "$HOME/.cache/hstream/migraphx-6.4.1-local" 8
-"$HOME/.cache/hstream/migraphx-6.4.1-local/run" make test-amd-driver-interop
+scripts/build_amd_migraphx.sh /opt/rocm "$HOME/.hstream/migraphx-6.4.1-local" 8
+"$HOME/.hstream/migraphx-6.4.1-local/run" make test-amd-driver-interop
 ```
 
 `make private-amd-migraphx`, a prerequisite of `make perf-rocm`, calls the same
@@ -1899,9 +1899,10 @@ The scheduling fix does not hide that driver limitation.
 
 `gpu/migraphx/MigraphxCache` retains native compiled programs across CLI runs.
 `runtime.amd.model_cache` in the shared baseline enables it, sets the directory
-to `{user_cache}/hstream/migraphx`, and bounds each serialized program at 2 GiB.
-`{user_cache}` resolves to `XDG_CACHE_HOME` or `HOME/.cache`; an explicit absolute
-directory is also supported. Set `enable=false` for uncached preparation.
+to `{user_home}/.hstream/migraphx`, and bounds each serialized program at 2 GiB.
+`{user_home}` resolves to `HOME`; an explicit absolute directory is also supported.
+The older `{user_cache}` token remains available for explicit overlays and resolves
+to `XDG_CACHE_HOME` or `HOME/.cache`. Set `enable=false` for uncached preparation.
 These settings are resolved before GPU preparation and do not affect NVIDIA.
 
 Every launch parses ONNX and hashes the uncompiled program, including external

@@ -56,7 +56,7 @@ absl::StatusOr<std::optional<ScoreboardProposal>> SuggestScoreboard(
     const char* home = std::getenv("HOME");
     if (!home || !*home)
       return absl::NotFoundError("HOME is unavailable for the scoreboard model cache");
-    path = std::filesystem::path(home) / ".cache/hstream/models" / kFilename;
+    path = std::filesystem::path(home) / ".hstream/models" / kFilename;
     hm::assets::AssetSpec spec;
     spec.name = "Scoreboard proposal";
     spec.url = "https://github.com/cjolivier01/HockeyMONStream/releases/download/pretrained-assets-v1/" +

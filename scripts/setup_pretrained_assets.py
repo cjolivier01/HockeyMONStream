@@ -27,7 +27,7 @@ YAML_SUFFIXES = {".yaml", ".yml"}
 # Source checkouts keep native models in this per-user content-addressed cache.
 # --model-cache-dir relocates exactly these targets so a packaging prefetch can
 # populate the directory the Docker build will mount.
-DEFAULT_MODEL_CACHE = "~/.cache/hstream/models"
+DEFAULT_MODEL_CACHE = "~/.hstream/models"
 # yaml-cpp's boolean scalar tokens. AssetManager parses `redistributable` with
 # as<bool>(), so this script must accept the same spellings or the host prefetch
 # and the in-package verification would disagree about which assets ship.

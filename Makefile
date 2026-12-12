@@ -2,11 +2,11 @@ TOPDIR := $(shell pwd)
 BAZEL ?= bazelisk
 BUILD_CONFIG ?= opt
 HOST_OS_VERSION := $(shell . /etc/os-release 2>/dev/null && printf '%s' "$$VERSION_ID")
-AMD_GSTREAMER_CACHE_ROOT ?= $(if $(XDG_CACHE_HOME),$(XDG_CACHE_HOME),$(HOME)/.cache)
+AMD_GSTREAMER_CACHE_ROOT ?= $(HOME)/.hstream
 AMD_GSTREAMER_RECIPE_REVISION ?= $(if $(filter 26.04,$(HOST_OS_VERSION)),3,2)
-AMD_GSTREAMER_PREFIX ?= $(AMD_GSTREAMER_CACHE_ROOT)/hstream/gstva-$(HOST_OS_VERSION)-r$(AMD_GSTREAMER_RECIPE_REVISION)
+AMD_GSTREAMER_PREFIX ?= $(AMD_GSTREAMER_CACHE_ROOT)/gstva-$(HOST_OS_VERSION)-r$(AMD_GSTREAMER_RECIPE_REVISION)
 AMD_MIGRAPHX_RECIPE_REVISION ?= 1
-AMD_MIGRAPHX_PREFIX ?= $(AMD_GSTREAMER_CACHE_ROOT)/hstream/migraphx-core-r$(AMD_MIGRAPHX_RECIPE_REVISION)
+AMD_MIGRAPHX_PREFIX ?= $(AMD_GSTREAMER_CACHE_ROOT)/migraphx-core-r$(AMD_MIGRAPHX_RECIPE_REVISION)
 ROCM_PATH ?= $(shell if [ -x /opt/rocm/bin/hipcc ]; then printf '%s' /opt/rocm; else for rocm_root in /opt/rocm-*; do if [ -x "$$rocm_root/bin/hipcc" ]; then printf '%s' "$$rocm_root"; break; fi; done; fi)
 ROCM_REPO_ENV := $(if $(strip $(ROCM_PATH)),--repo_env=ROCM_PATH="$(ROCM_PATH)",) \
 	$(if $(strip $(MIGRAPHX_PATH)),--repo_env=MIGRAPHX_PATH="$(MIGRAPHX_PATH)",)

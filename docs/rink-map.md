@@ -377,7 +377,7 @@ uses the saved calibration pair, so occluded features may need manual help.
 ## Native model
 
 First use downloads the 269 MiB ONNX export into
-`~/.cache/hstream/models/rink-landmarks-mask2former-swin-s-76b96e34a9386267.onnx`.
+`~/.hstream/models/rink-landmarks-mask2former-swin-s-76b96e34a9386267.onnx`.
 AssetManager verifies SHA-256
 `76b96e34a9386267c08e0edc6cb09b2196a94a933b27e2f92fcae5d9f0426a08`.
 The model and export manifest are assets of the `pretrained-assets-v1` release.

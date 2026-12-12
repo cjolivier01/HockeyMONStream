@@ -22,7 +22,7 @@ class DetectorWrapperTest(unittest.TestCase):
                 (root / "configs" / name).write_text(
                     contents.replace("$HOME", str(root))
                 )
-                models = root / ".cache/hstream/models"
+                models = root / ".hstream/models"
                 models.mkdir(parents=True, exist_ok=True)
                 engine = (
                     models

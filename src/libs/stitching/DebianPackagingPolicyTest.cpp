@@ -80,7 +80,7 @@ int main(int argc, char** argv) {
       "package must carry platform provenance, enforce each platform's CUDA ABI, and stage verified native models "
       "with their notices");
   ok &= expect(
-      contains(docker_runner, ":/root/.cache/hstream/models:ro") && contains(docker_runner, "HSTREAM_MODEL_CACHE_DIR"),
+      contains(docker_runner, ":/root/.hstream/models:ro") && contains(docker_runner, "HSTREAM_MODEL_CACHE_DIR"),
       "immutable Docker build must expose the content-addressed native model cache read-only");
   ok &= expect(
       contains(docker_runner, "setup_pretrained_assets.py") && contains(docker_runner, "--redistributable-only") &&

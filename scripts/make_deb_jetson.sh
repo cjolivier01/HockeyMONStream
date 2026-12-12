@@ -90,7 +90,7 @@ if [[ -n "${unexpected_untracked}" ]]; then
   exit 1
 fi
 
-model_cache="${HSTREAM_MODEL_CACHE_DIR:-${HOME}/.cache/hstream/models}"
+model_cache="${HSTREAM_MODEL_CACHE_DIR:-${HOME}/.hstream/models}"
 if [[ ! -d "${model_cache}" ]]; then
   echo "ERROR: native model cache is missing: ${model_cache}" >&2
   echo "Run the normal asset download once before building a release package." >&2
@@ -139,9 +139,9 @@ if [[ "${remote_root}" != /tmp/hstream-jetson-deb.* ]]; then
   exit 1
 fi
 ssh -o BatchMode=yes "${JETSON_HOST}" mkdir -p \
-  "${remote_root}/source" "${remote_root}/home/.cache/hstream/models" "${remote_root}/output"
+  "${remote_root}/source" "${remote_root}/home/.hstream/models" "${remote_root}/output"
 rsync -a "${local_snapshot}/" "${JETSON_HOST}:${remote_root}/source/"
-rsync -a "${model_cache}/" "${JETSON_HOST}:${remote_root}/home/.cache/hstream/models/"
+rsync -a "${model_cache}/" "${JETSON_HOST}:${remote_root}/home/.hstream/models/"
 
 echo "[make_deb_jetson] Building ${PACKAGE_VERSION} on ${JETSON_HOST}..."
 ssh -o BatchMode=yes "${JETSON_HOST}" bash -s -- "${remote_root}" "${PACKAGE_VERSION}" "${JETSON_QT}" \
@@ -153,7 +153,7 @@ jetson_qt="$3"
 deploy_deepstream="$4"
 source_dir="${remote_root}/source"
 package_home="${remote_root}/home"
-persistent_cache_root="${HOME}/.cache/hstream/jetson-release-build"
+persistent_cache_root="${HOME}/.hstream/jetson-release-build"
 output_base="${persistent_cache_root}/output"
 sandbox_base="${persistent_cache_root}/sandboxes"
 

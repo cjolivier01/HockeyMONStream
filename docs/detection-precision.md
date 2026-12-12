@@ -247,7 +247,7 @@ set `HSTREAM_BF16_TEST_ONNX` to the selected FP32 ONNX and run
 For explicit offline preparation, the existing builder remains available:
 
 ```sh
-MODEL="$HOME/.cache/hstream/models/hm_crowdhuman_yolov8_m_1984_736_epoch90-4b701af53e11cd79.onnx"
+MODEL="$HOME/.hstream/models/hm_crowdhuman_yolov8_m_1984_736_epoch90-4b701af53e11cd79.onnx"
 bazel-bin/src/apps/int8-calib-builder/int8-calib-builder \
   --precision=bf16 --onnx="$MODEL" \
   --engine="${MODEL}_b2_gpu0_{gpu}_bf16.engine" --batch-size=2 --min-batch-size=1

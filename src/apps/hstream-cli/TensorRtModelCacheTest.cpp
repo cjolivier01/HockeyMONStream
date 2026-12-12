@@ -163,7 +163,7 @@ int main(int argc, char** argv) {
   const fs::path configs = root / "configs";
   const fs::path models = root / "packaged-models";
   const fs::path home = root / "home";
-  const fs::path home_models = home / ".cache/hstream/models";
+  const fs::path home_models = home / ".hstream/models";
   const fs::path cache = root / "cache";
   fs::create_directories(configs);
   fs::create_directories(models);
@@ -234,9 +234,9 @@ int main(int argc, char** argv) {
              std::pair{"home-tilde.yaml", "~"},
          }) {
       std::ofstream(configs / name) << "property:\n"
-                                    << "  onnx-file: " << prefix << "/.cache/hstream/models/home-detector.onnx\n"
+                                    << "  onnx-file: " << prefix << "/.hstream/models/home-detector.onnx\n"
                                     << "  model-engine-file: " << prefix
-                                    << "/.cache/hstream/models/home-detector.engine\n"
+                                    << "/.hstream/models/home-detector.engine\n"
                                        "  network-mode: 0\n";
     }
   }
@@ -427,6 +427,17 @@ int main(int argc, char** argv) {
     ok &= expect(
         cached["property"]["raw-output-file-write"].as<bool>(),
         "raw-output-file-write must remain a boolean instead of being treated as a path");
+    // A publisher on another host can have the same PID and cache key. Its
+    // in-progress file must survive our own cold ONNX publication.
+    const fs::path other_publisher =
+        cached_onnx.parent_path() / ("." + cached_onnx.filename().string() + "." + std::to_string(::getpid()) + ".tmp");
+    std::ofstream(other_publisher) << "another host is publishing";
+    fs::remove(cached_onnx);
+    auto concurrent_pipeline = pipeline_for("infer.yaml");
+    ok &= expect(prepare_cache(concurrent_pipeline, configs).ok(), "cold ONNX publication must use private staging");
+    std::string retained;
+    std::getline(std::ifstream(other_publisher), retained);
+    ok &= expect(retained == "another host is publishing", "a matching PID must not replace another publisher's file");
   }
 
   // BF16 and ordinary inference share one lock even when runners encounter
@@ -851,18 +862,17 @@ int main(int argc, char** argv) {
 
   // Web runs keep separate HOME directories for their frozen preferences but
   // share verified model files. Their aliases must not create new engines.
-  std::ofstream(configs / "home-alias.yaml")
-      << "property:\n"
-         "  onnx-file: $HOME/.cache/hstream/models/home-detector.onnx\n"
-         "  model-engine-file: $HOME/.cache/hstream/models/missing-alias.engine\n"
-         "  labelfile-path: $HOME/.cache/hstream/models/labels_coco.txt\n"
-         "  network-mode: 0\n";
+  std::ofstream(configs / "home-alias.yaml") << "property:\n"
+                                                "  onnx-file: $HOME/.hstream/models/home-detector.onnx\n"
+                                                "  model-engine-file: $HOME/.hstream/models/missing-alias.engine\n"
+                                                "  labelfile-path: $HOME/.hstream/models/labels_coco.txt\n"
+                                                "  network-mode: 0\n";
   fs::path alias_engine;
   fs::file_time_type alias_engine_write_time;
   for (const char* name : {"first-run", "second-run"}) {
     const fs::path private_home = root / name / "home";
-    fs::create_directories(private_home / ".cache/hstream");
-    fs::create_directory_symlink(home_models, private_home / ".cache/hstream/models");
+    fs::create_directories(private_home / ".hstream");
+    fs::create_directory_symlink(home_models, private_home / ".hstream/models");
     ::setenv("HOME", private_home.c_str(), 1);
     auto alias_pipeline = pipeline_for("home-alias.yaml");
     ok &= expect(prepare_cache(alias_pipeline, configs).ok(), "private model alias must prepare successfully");
@@ -880,7 +890,7 @@ int main(int argc, char** argv) {
     }
     ok &= expect(
         alias_config["property"]["labelfile-path"].as<std::string>() ==
-            (private_home / ".cache/hstream/models/labels_coco.txt").string(),
+            (private_home / ".hstream/models/labels_coco.txt").string(),
         "runtime inference config must retain this launch's model alias");
     hm::pipeline::ReleaseTensorRtModelCacheLocks();
   }
@@ -1091,8 +1101,8 @@ int main(int argc, char** argv) {
         prepare_cache(default_pipeline, configs).ok(), "the default shared engine cache must prepare successfully");
     const fs::path default_runtime = default_pipeline["primary-gie"]["config-file"].as<std::string>();
     ok &= expect(
-        default_runtime.parent_path().parent_path() == (use_xdg ? xdg_cache : home / ".cache") / "hstream/tensorrt",
-        "the default cache must honor XDG_CACHE_HOME and fall back to ~/.cache/hstream/tensorrt");
+        default_runtime.parent_path().parent_path() == home / ".hstream/tensorrt",
+        "the shared cache must remain under ~/.hstream even when XDG_CACHE_HOME is host-local");
     hm::pipeline::ReleaseTensorRtModelCacheLocks();
   }
   hm::pipeline::ReleaseTensorRtModelCacheLocks();

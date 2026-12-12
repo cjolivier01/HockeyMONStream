@@ -134,7 +134,7 @@ fi
 # ran the matcher has no copy, and the staging step fails only after a full
 # compile.  Prefetch on the host against the same config make_deb.sh verifies,
 # so a missing or corrupt model is reported in seconds instead of at the end.
-MODEL_CACHE_SOURCE="${HSTREAM_MODEL_CACHE_DIR:-${HOME}/.cache/hstream/models}"
+MODEL_CACHE_SOURCE="${HSTREAM_MODEL_CACHE_DIR:-${HOME}/.hstream/models}"
 if python3 -c "import yaml" >/dev/null 2>&1; then
   echo "[make_deb_docker] Prefetching package-owned pretrained assets into ${MODEL_CACHE_SOURCE}..."
   "${TOPDIR}/scripts/setup_pretrained_assets.py" \
@@ -195,7 +195,7 @@ fi
 # copying the models into the package-owned pretrained tree.
 if [[ -d "${MODEL_CACHE_SOURCE}" ]]; then
   MODEL_CACHE_SOURCE="$(readlink -f "${MODEL_CACHE_SOURCE}")"
-  docker_args+=(--volume "${MODEL_CACHE_SOURCE}:/root/.cache/hstream/models:ro")
+  docker_args+=(--volume "${MODEL_CACHE_SOURCE}:/root/.hstream/models:ro")
 fi
 
 if [[ -n "${SSH_AUTH_SOCK:-}" && -S "${SSH_AUTH_SOCK}" ]]; then
