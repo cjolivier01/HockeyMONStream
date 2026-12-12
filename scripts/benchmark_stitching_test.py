@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import struct
 import sys
 import tempfile
 import textwrap
@@ -149,6 +150,48 @@ Missing plugins
         self.assertIn('hardware decode', bench.bottleneck(99, 100, {'decoder_percent': 99}))
         self.assertIn('GPU stitching', bench.bottleneck(60, 100, {'gpu_percent': 99}))
         self.assertIn('needs profiling', bench.bottleneck(60, 100, {'gpu_percent': 25}))
+
+    def test_calibrated_overlap_uses_mapping_coverage(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('Pillow unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for camera, x in enumerate((0, 2)):
+                image = Image.new('RGBA', (4, 2), (0, 0, 0, 255))
+                image.save(root / f'mapping_{camera:04d}.tif', tiffinfo={
+                    282: 150.0, 283: 150.0, 286: x / 150.0, 287: 0.0})
+            self.assertAlmostEqual(bench.calibrated_overlap(root), 100 / 3)
+        self.assertEqual(bench.format_overlap(None), 'unavailable')
+        self.assertEqual(bench.meter('GPU', [{'gpu_percent': 50}], 'gpu_percent'), 'GPU   50% ▅')
+        with mock.patch.object(bench, 'tiff_placement', side_effect=OverflowError):
+            self.assertIsNone(bench.calibrated_overlap(root))
+
+    def test_console_identifies_gpu_and_overlap(self):
+        stream = io.StringIO()
+        args = SimpleNamespace(game_id='example', repetitions=1, seconds=60, warmup=5,
+                               gpu_name='NVIDIA Test GPU', overlap=23.5)
+        console = bench.Console(stream)
+        with console.watch(args):
+            pass
+        self.assertIn('GPU: NVIDIA Test GPU. Calibrated overlap: 23.5% mapping-extent overlap.', stream.getvalue())
+
+    def test_tiff_placement_reads_bigtiff_headers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'mapping.tif'
+            entries = []
+            data_offset = 16 + 8 + 6 * 20 + 8
+            def entry(tag, kind, value):
+                entries.append(struct.pack('<HHQ8s', tag, kind, 1, value))
+            entry(256, 4, struct.pack('<I', 4) + b'\0' * 4)
+            entry(257, 4, struct.pack('<I', 2) + b'\0' * 4)
+            for index, tag in enumerate((282, 283, 286, 287)):
+                entry(tag, 5, struct.pack('<Q', data_offset + index * 8))
+            path.write_bytes(b'II' + struct.pack('<HHHQ', 43, 8, 0, 16) + struct.pack('<Q', 6) +
+                             b''.join(entries) + b'\0' * 8 +
+                             struct.pack('<II', 150, 1) * 2 + struct.pack('<II', 2, 150) + struct.pack('<II', 0, 1))
+            self.assertEqual(bench.tiff_placement(path), (2, 0, 4, 2))
 
     def test_matrix_and_decode_overlay_preserve_chapters(self):
         self.assertEqual(len(bench.cases()), 7)
