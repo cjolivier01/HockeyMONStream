@@ -51,7 +51,7 @@ answered, which timeline 2 measures.
 Three whole pipelines are built in one process: alignment, the mask pass at
 `-00:00:01`, and playback.
 
-The capture row is from before the change described under
+The capture and mask rows are from before the changes described under
 [The mask pass](#the-mask-pass).
 
 ### 2. Clean, then Play, in Stitching Calibration mode on caha-golden-bears
@@ -135,9 +135,9 @@ within a few seconds of the NFS figures.
   every later Play loads once.
 - **The mask pass, 22 to 28 s in those logs.** A second pipeline for one
   frame: about 10 s to tear down, configure and build its graph, then the
-  capture of the frame and the mask. The capture took 6 to 24 s and takes
-  under 2 s now ([The mask pass](#the-mask-pass)). `s.png` is encoded twice
-  and decoded twice; the 281 MB rink model is loaded again.
+  capture of the frame and the mask. Those two took 12 to 13 s in the logs
+  and 16 s on a 16673x5418 canvas, where they take 6.5 to 7 s now
+  ([The mask pass](#the-mask-pass)). The 281 MB rink model is loaded again.
 - **Graph and configuration passes.** Each pass configures again (2 to 17 s
   in the logs) and waits out a fixed second at teardown.
 - **Dialogs, 22 s.** Each one hashes, copies and decodes both 16-bit stills
@@ -211,6 +211,31 @@ such a measurement: one thread compresses that input in 2.0 s, eight in
 0.3 s, and with one thread the store takes 2.2 s on NFS where it took 3.1 to
 3.3 s. Most of the gain is the threads.
 
+### The mask
+
+| | At `5349c064e` | Now |
+| --- | ---: | ---: |
+| `Rink-mask inference/publication`, 16673x5418 | 8.6 to 8.9 s | 4.9 to 5.3 s |
+| Mask frame to published mask | 15.6 to 16.0 s | 6.5 to 7.0 s |
+
+`create_field_mask` wrote the frame as a PNG into a scratch directory in the
+game and decoded it again to hand it to the model, and publication decoded
+`s.png` and every mask it had just written to check them. The model now gets
+the downloaded frame, converted in memory to what that round trip produced:
+8-bit BGR, with alpha dropped and the high byte of a 16-bit sample kept.
+`field_mask_inference_image_test` compares the two bit for bit for each frame
+a stitched surface downloads to, so the mask and `s.png` are the bytes they
+were. A staged PNG is encoded in memory and written through one descriptor,
+with the write, the sync and the size checked, instead of being decoded
+again. The scratch directory, and the inventory refresh that followed its
+removal, remain for the mask review only.
+
+Inside 5.0 s: the generation identity 0.56 s; the GPU download and its
+conversion 0.2 s; the model's session 1.0 to 1.2 s; inference 0.5 to 0.6 s;
+encoding and writing `s.png`, 75 MB, 1.5 s, and the mask 0.1 s; and the check
+that binds the retained input to the mask, which hashes the input and the
+generation again, 0.9 s.
+
 ## Timing records
 
 Calibration prints one record per timed step:
@@ -240,7 +265,12 @@ bands), the compression
 (`mask-capture-encode`), the strip writes with the final sync
 (`mask-capture-write`) and the hash, manifest and publication of the bundle
 (`mask-capture-publish`). A reload of the retained input after a live rotation
-is `mask-reload`.
+is `mask-reload`. The mask reports the generation identity
+(`mask-generation`), the GPU download and conversion of the frame
+(`mask-readback`), the rink model's session (`rink-session`), inference
+(`rink-infer`), the session's release (`rink-session-release`) and
+publication (`mask-publish`), which holds each PNG's encode and write
+(`mask-encode`) and the retained input's binding check (`mask-input-check`).
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
 of each step; `--steps` lists every record in time order. It reads a desktop

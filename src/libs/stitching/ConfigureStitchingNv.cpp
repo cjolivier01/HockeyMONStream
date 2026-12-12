@@ -75,6 +75,11 @@ absl::Status save_image(surface::Surface surf, const std::string& filename) {
 CalibrationImageWriter Writer(surface::Surface surface) {
   return [surface](const std::filesystem::path& path) { return save_image(surface, path.string()); };
 }
+
+// The image save_image encodes, for calibration to match from and to write only when a still is read.
+CalibrationImageReader Reader(surface::Surface surface) {
+  return [surface] { return download_image(surface); };
+}
 } // namespace
 
 absl::Status save_stitched_image(const std::string& game_dir, surface::Surface surface, const std::string& generation) {
@@ -92,7 +97,7 @@ absl::Status create_field_mask(
     const RinkMaskFrameProvenance& frame) {
   return create_field_mask(
       game_dir,
-      Writer(surface),
+      Reader(surface),
       expected_output_generation,
       expected_invalidation_id,
       is_cancelled,

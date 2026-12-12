@@ -5149,6 +5149,42 @@ RinkProfile make_forced_test_rink_profile(const cv::Mat& stitched_image) {
   return profile;
 }
 
+// Stages one PNG of a rink transaction. The image is encoded in memory and its
+// bytes go through one descriptor, so a short write, a failed sync or a file of
+// another size fails here, and nothing decodes the staged file to find out.
+absl::Status stage_rink_png(const fs::path& path, const cv::Mat& image) {
+  hm::ScopedStepTimer timer("calibration", "mask-encode", path.filename().string());
+  std::vector<uchar> encoded;
+  // cv::imwrite reported an encoder's failure as false; cv::imencode throws it.
+  try {
+    if (!cv::imencode(".png", image, encoded) || encoded.empty())
+      return absl::InternalError("Unable to encode " + path.string());
+  } catch (const std::exception& error) {
+    return absl::InternalError("Unable to encode " + path.string() + ": " + error.what());
+  }
+  const int descriptor = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0666);
+  if (descriptor < 0)
+    return absl::InternalError("Unable to stage " + path.string() + ": " + std::strerror(errno));
+  absl::Status status = absl::OkStatus();
+  for (size_t offset = 0; status.ok() && offset < encoded.size();) {
+    const ssize_t count = ::write(descriptor, encoded.data() + offset, encoded.size() - offset);
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count <= 0)
+      status = absl::InternalError("Unable to write " + path.string() + ": " + std::strerror(errno));
+    else
+      offset += static_cast<size_t>(count);
+  }
+  struct stat written{};
+  if (status.ok() && (::fsync(descriptor) != 0 || ::fstat(descriptor, &written) != 0))
+    status = absl::InternalError("Unable to sync " + path.string() + ": " + std::strerror(errno));
+  if (status.ok() && static_cast<uint64_t>(written.st_size) != encoded.size())
+    status = absl::InternalError("Staged size differs from the encoded image: " + path.string());
+  if (::close(descriptor) != 0 && status.ok())
+    status = absl::InternalError("Unable to close " + path.string() + ": " + std::strerror(errno));
+  return status;
+}
+
 } // namespace
 
 absl::Status save_rink_profile_locked(
@@ -5273,36 +5309,12 @@ absl::Status save_rink_profile_locked(
   HM_RETURN_IF_ERROR(write_owned_directory_marker(staging, kOwnedDirectoryMarkerName, kOwnedDirectoryMarkerContents));
   cleanup.owned = true;
 
-  for (size_t index = 0; index < profile.masks.size(); ++index) {
-    const cv::Mat& mask = profile.masks[index];
-    const fs::path path = staging / ("rink_mask_" + std::to_string(index) + ".png");
-    if (!cv::imwrite(path.string(), mask))
-      return absl::InternalError("Unable to stage rink mask " + path.string());
-    const cv::Mat validation = cv::imread(path.string(), cv::IMREAD_GRAYSCALE);
-    if (validation.empty() || validation.size() != expected_size) {
-      return absl::InternalError("Staged rink mask failed validation: " + path.string());
-    }
-    auto sync_status = fsync_path(path);
-    if (!sync_status.ok())
-      return sync_status;
-  }
-  if (stitched_image != nullptr) {
-    const fs::path path = staging / "s.png";
-    if (!cv::imwrite(path.string(), *stitched_image))
-      return absl::InternalError("Unable to stage stitched calibration image " + path.string());
-    const cv::Mat validation = cv::imread(path.string(), cv::IMREAD_COLOR);
-    if (validation.empty() || validation.size() != stitched_image->size())
-      return absl::InternalError("Staged stitched calibration image failed validation: " + path.string());
-    auto sync_status = fsync_path(path);
-    if (!sync_status.ok())
-      return sync_status;
-  }
-  if (!brush_edits.empty()) {
-    const auto path = staging / kRinkMaskPaintArtifact;
-    if (!cv::imwrite(path.string(), brush_edits))
-      return absl::InternalError("Unable to stage rink mask paint");
-    HM_RETURN_IF_ERROR(fsync_path(path));
-  }
+  for (size_t index = 0; index < profile.masks.size(); ++index)
+    HM_RETURN_IF_ERROR(stage_rink_png(staging / ("rink_mask_" + std::to_string(index) + ".png"), profile.masks[index]));
+  if (stitched_image != nullptr)
+    HM_RETURN_IF_ERROR(stage_rink_png(staging / "s.png", *stitched_image));
+  if (!brush_edits.empty())
+    HM_RETURN_IF_ERROR(stage_rink_png(staging / kRinkMaskPaintArtifact, brush_edits));
 
   const fs::path config_path = hm::game_storage::StateDirectory(root) / "config.yaml";
   YAML::Node config(YAML::NodeType::Map);
@@ -5396,6 +5408,7 @@ absl::Status save_rink_profile_locked(
     if (!frame.input_id.empty()) {
       // The large immutable payload is outside this journal. Validate its
       // binding before atomically adopting the small reference with the mask.
+      hm::ScopedStepTimer input_timer("calibration", "mask-input-check");
       RinkMaskInputLimits limits;
       HM_ASSIGN_OR_RETURN(limits, ReadRinkMaskInputLimits(config));
       RinkMaskInput input;
@@ -5644,9 +5657,11 @@ absl::Status save_rink_profile_with_stitched_image(
 namespace {
 
 struct RemoveInputDirectory {
-  fs::path path;
+  fs::path path; // Empty when no scratch was made.
   fs::path game;
   ~RemoveInputDirectory() {
+    if (path.empty())
+      return;
     std::error_code ignored;
     fs::remove_all(path, ignored);
     // Nested publication may have inventoried this scratch directory before
@@ -6210,9 +6225,37 @@ absl::Status review_saved_field_mask(
   }
 }
 
+absl::StatusOr<cv::Mat> field_mask_inference_image(const cv::Mat& frame) {
+  if (frame.empty())
+    return absl::FailedPreconditionError("The stitched frame for rink inference is empty");
+  switch (frame.type()) {
+    case CV_8UC3:
+      return frame;
+    case CV_8UC4: {
+      cv::Mat image;
+      cv::cvtColor(frame, image, cv::COLOR_BGRA2BGR);
+      return image;
+    }
+    case CV_16UC3: {
+      cv::Mat image(frame.rows, frame.cols, CV_8UC3);
+      cv::parallel_for_(cv::Range(0, frame.rows), [&](const cv::Range& rows) {
+        for (int y = rows.start; y < rows.end; ++y) {
+          const uint16_t* source = frame.ptr<uint16_t>(y);
+          uint8_t* target = image.ptr<uint8_t>(y);
+          for (int sample = 0; sample < frame.cols * 3; ++sample)
+            target[sample] = static_cast<uint8_t>(source[sample] >> 8);
+        }
+      });
+      return image;
+    }
+    default:
+      return absl::InvalidArgumentError("Unsupported stitched frame format for rink inference");
+  }
+}
+
 absl::Status create_field_mask(
     const std::string& game_dir,
-    const CalibrationImageWriter& write_image,
+    const CalibrationImageReader& read_image,
     const std::string& expected_output_generation,
     const std::string& expected_invalidation_id,
     const std::function<bool()>& is_cancelled,
@@ -6221,6 +6264,7 @@ absl::Status create_field_mask(
   if (is_cancelled && is_cancelled())
     return absl::CancelledError("Rink-mask calibration cancelled before inference");
   const fs::path root(game_dir);
+  hm::ScopedStepTimer generation_timer("calibration", "mask-generation");
   auto hugin_lock = HuginProject::RecoverAndLock(root);
   if (!hugin_lock.ok())
     return hugin_lock.status();
@@ -6230,6 +6274,7 @@ absl::Status create_field_mask(
   if (!expected_output_generation.empty()) {
     HM_RETURN_IF_ERROR(validate_output_generation_hugin(expected_output_generation, *hugin_generation));
   }
+  generation_timer.Stop();
   auto frame_config = load_config_or_empty(hm::game_storage::StateDirectory(root) / "config.yaml");
   if (!frame_config.ok())
     return frame_config.status();
@@ -6266,16 +6311,22 @@ absl::Status create_field_mask(
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
   }
+  if (!read_image)
+    return absl::InvalidArgumentError("A calibration image reader is required");
+  // Only the review keeps files: the editor's previews and its response.
+  const bool review = rink_mask_review_requested();
   fs::path input_dir;
-  HM_ASSIGN_OR_RETURN(input_dir, create_mask_scratch(root));
+  if (review)
+    HM_ASSIGN_OR_RETURN(input_dir, create_mask_scratch(root));
   RemoveInputDirectory input_cleanup{input_dir, root};
-  const fs::path stitched_path = input_dir / "s.png";
-  if (!write_image)
-    return absl::InvalidArgumentError("A calibration image writer is required");
-  HM_RETURN_IF_ERROR(write_image(stitched_path));
-  const cv::Mat stitched = cv::imread(stitched_path.string(), cv::IMREAD_COLOR);
-  if (stitched.empty())
-    return absl::FailedPreconditionError("Unable to reload stitched frame for rink inference");
+  cv::Mat stitched;
+  {
+    hm::ScopedStepTimer timer("calibration", "mask-readback");
+    cv::Mat downloaded;
+    HM_ASSIGN_OR_RETURN(downloaded, read_image());
+    HM_ASSIGN_OR_RETURN(stitched, field_mask_inference_image(downloaded));
+    timer.set_detail(TO_STRING(stitched.cols << "x" << stitched.rows));
+  }
   if (is_cancelled && is_cancelled())
     return absl::CancelledError("Rink-mask calibration cancelled before inference");
   double rotation = 0;
@@ -6292,19 +6343,27 @@ absl::Status create_field_mask(
     fs::path model_path;
     HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
     std::unique_ptr<RinkSegmentation> model;
-    HM_ASSIGN_OR_RETURN(
-        model, RinkSegmentation::Create(model_path.string(), [] {
-          report_calibration_progress(
-              "rink-mask", "started", "GPU memory exhausted; finding the ice surface on CPU (may take longer)");
-        }));
-    HM_ASSIGN_OR_RETURN(profile, model->Infer(stitched, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled));
+    {
+      hm::ScopedStepTimer timer("calibration", "rink-session");
+      HM_ASSIGN_OR_RETURN(
+          model, RinkSegmentation::Create(model_path.string(), [] {
+            report_calibration_progress(
+                "rink-mask", "started", "GPU memory exhausted; finding the ice surface on CPU (may take longer)");
+          }));
+    }
+    {
+      hm::ScopedStepTimer timer("calibration", "rink-infer");
+      HM_ASSIGN_OR_RETURN(profile, model->Infer(stitched, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled));
+    }
+    hm::ScopedStepTimer timer("calibration", "rink-session-release");
+    model.reset();
   }
   apply_panorama_crop_brush(panorama_crop_brush_output(root, stitched.size(), rotation), profile);
-  const bool review = rink_mask_review_requested();
   cv::Mat brush_edits;
   if (review)
     HM_RETURN_IF_ERROR(review_detected_rink_mask(
         root, input_dir, stitched, profile, brush_edits, *hugin_lock, *hugin_generation, is_cancelled));
+  hm::ScopedStepTimer publish_timer("calibration", "mask-publish");
   return save_rink_profile_locked(
       game_dir,
       profile,

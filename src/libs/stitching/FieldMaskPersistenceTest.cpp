@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -27,6 +28,7 @@
 
 #include <fcntl.h>
 #include <opencv2/imgcodecs.hpp>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <tiffio.h>
 #include <unistd.h>
@@ -183,7 +185,7 @@ int main() {
                   root.string(), initial_output_generation, "superseded-owner")),
       "stitching-only completion must reject a superseded persisted calibration owner");
 #ifdef HSTREAM_RINK_MASK_CORE_TEST
-  const hm::stitching::CalibrationImageWriter unused_surface = [](const fs::path&) {
+  const hm::stitching::CalibrationImageReader unused_surface = []() -> absl::StatusOr<cv::Mat> {
     return absl::InternalError("Rejected mask work attempted to read pixels");
   };
 #else
@@ -1515,6 +1517,50 @@ int main() {
   ok &= expect(
       absl::IsResourceExhausted(status),
       "rink profile writer must reject masks, config, and stitched snapshot above the artifact limit");
+  // No staged PNG is decoded again, so a write that stops short has to fail
+  // publication by itself. With files limited to 1 KiB the mask fits and the
+  // noisy snapshot does not.
+  {
+    const auto bytes = [&](const char* name) {
+      std::ifstream stream(saved_state(root) / name, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+    };
+    const std::string mask_before = bytes("rink_mask_0.png"), image_before = bytes("s.png"),
+                      config_before = bytes("config.yaml");
+    cv::Mat noisy(one_mask.masks.front().size(), CV_8UC3);
+    cv::randu(noisy, cv::Scalar::all(0), cv::Scalar::all(256));
+    struct rlimit unlimited{};
+    ::getrlimit(RLIMIT_FSIZE, &unlimited);
+    struct rlimit limited = unlimited;
+    limited.rlim_cur = 1024;
+    std::signal(SIGXFSZ, SIG_IGN);
+    ::setrlimit(RLIMIT_FSIZE, &limited);
+    status = hm::stitching::save_rink_profile_with_stitched_image(root.string(), one_mask, noisy);
+    ::setrlimit(RLIMIT_FSIZE, &unlimited);
+    std::signal(SIGXFSZ, SIG_DFL);
+    // The failed publication names s.png, leaves no staging and changes nothing published.
+    const auto kept_previous = [&] {
+      bool staging_retired = true;
+      for (const auto& entry : fs::directory_iterator(saved_state(root)))
+        staging_retired &= entry.path().filename().string().find("hstream-rink-") != 0;
+      return !status.ok() && status.message().find("s.png") != std::string_view::npos && staging_retired &&
+          !mask_before.empty() && bytes("rink_mask_0.png") == mask_before && bytes("s.png") == image_before &&
+          bytes("config.yaml") == config_before;
+    };
+    ok &= expect(
+        kept_previous(),
+        "a staged image that cannot be written in full must fail publication and keep the previous mask");
+    // libpng takes at most a million columns. cv::imwrite returned false for
+    // such an image; cv::imencode throws, which must not leave the transaction.
+    status = hm::stitching::save_rink_profile_with_stitched_image(
+        root.string(), one_mask, cv::Mat(1, 1000001, CV_8UC3, cv::Scalar::all(0)));
+    ok &= expect(kept_previous(), "an image the PNG encoder refuses must fail publication and keep the previous mask");
+    status = hm::stitching::save_rink_profile_with_stitched_image(root.string(), one_mask, noisy);
+    ok &= expect(
+        status.ok() &&
+            cv::norm(cv::imread((saved_state(root) / "s.png").string(), cv::IMREAD_COLOR), noisy, cv::NORM_INF) == 0,
+        "the same publication must succeed once the image can be written");
+  }
   profile.masks[1] = cv::Mat(10, 10, CV_8U);
   ok &= expect(!hm::stitching::save_rink_profile(root.string(), profile).ok(), "mixed mask dimensions must fail");
   // Retained selected-frame input is adopted with the exact mask generation,
@@ -1570,16 +1616,42 @@ int main() {
     if (generation.ok() && input.ok()) {
       description.frame.input_id = input->id;
       auto output = stitched_output_generation_id(*generation, 0.0, 32, 24);
-      const auto writer = [](const fs::path& path) {
-        return cv::imwrite(path.string(), cv::Mat(24, 32, CV_8UC3, cv::Scalar(32, 64, 96)))
-            ? absl::OkStatus()
-            : absl::InternalError("fixture image write failed");
-      };
+      const auto reader = []() -> absl::StatusOr<cv::Mat> { return cv::Mat(24, 32, CV_8UC3, cv::Scalar(32, 64, 96)); };
       ::setenv("HM_TEST_RINK_FORCE_PROFILE", "1", 1);
-      auto published = create_field_mask(timed.string(), writer, *output, {}, {}, {}, description.frame);
+      auto published = create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame);
       if (!published.ok())
         std::cerr << published << '\n';
       ok &= expect(published.ok(), "timed mask publication adopts the retained input");
+      // The frame is converted once, whatever a stitched surface downloads to:
+      // s.png holds, as 8-bit BGR, what cv::imread(IMREAD_COLOR) made of that
+      // frame's PNG.
+      {
+        cv::Mat bgra(24, 32, CV_8UC4), deep(24, 32, CV_16UC3);
+        for (int y = 0; y < bgra.rows; ++y)
+          for (int x = 0; x < bgra.cols; ++x) {
+            bgra.at<cv::Vec4b>(y, x) = cv::Vec4b(x * 8, y * 10, x + y, x * y);
+            deep.at<cv::Vec3w>(y, x) = cv::Vec3w(x * 2047 + y, 65535 - y * 2730, x * y * 85 + 127);
+          }
+        for (const cv::Mat& downloaded : {bgra, deep}) {
+          std::vector<uchar> png;
+          const cv::Mat round_trip =
+              cv::imencode(".png", downloaded, png) ? cv::imdecode(png, cv::IMREAD_COLOR) : cv::Mat();
+          const auto converted = create_field_mask(
+              timed.string(),
+              [&]() -> absl::StatusOr<cv::Mat> { return downloaded; },
+              *output,
+              {},
+              {},
+              {},
+              description.frame);
+          const cv::Mat saved = cv::imread((saved_state(timed) / "s.png").string(), cv::IMREAD_UNCHANGED);
+          ok &= expect(
+              converted.ok() && round_trip.type() == CV_8UC3 && saved.type() == CV_8UC3 &&
+                  saved.size() == round_trip.size() && cv::norm(saved, round_trip, cv::NORM_INF) == 0,
+              downloaded.depth() == CV_16U ? "a 16-bit BGR frame must reach s.png as its PNG round trip"
+                                           : "a BGRA frame must reach s.png as its PNG round trip");
+        }
+      }
       const auto sampled_mask = cv::imread((saved_state(timed) / "rink_mask_0.png").string(), cv::IMREAD_GRAYSCALE);
       const auto sampled_frame = YAML::LoadFile((saved_state(timed) / "config.yaml").string())["rink"]["mask_frame"];
       ok &= expect(
@@ -1607,7 +1679,7 @@ int main() {
         };
         const auto status = saved
             ? review_saved_field_mask(timed.string(), {}, cancelled)
-            : create_field_mask(timed.string(), writer, *output, {}, cancelled, {}, description.frame);
+            : create_field_mask(timed.string(), reader, *output, {}, cancelled, {}, description.frame);
         if (!status.ok())
           std::cerr << status << '\n';
         return status.ok();
@@ -1718,7 +1790,7 @@ int main() {
       std::ofstream(config_path) << original;
       const auto cancelled = create_field_mask(
           timed.string(),
-          writer,
+          reader,
           *output,
           {},
           [&] {
@@ -1742,7 +1814,7 @@ int main() {
       auto old = std::async(std::launch::async, [&] {
         return create_field_mask(
             timed.string(),
-            writer,
+            reader,
             *output,
             {},
             [&] {
@@ -1768,7 +1840,7 @@ int main() {
         // This write belongs to the new directory only. An earlier prompt stays unanswered.
         auto replacement = create_field_mask(
             timed.string(),
-            writer,
+            reader,
             *output,
             {},
             [&] {
@@ -1813,7 +1885,7 @@ int main() {
         auto wrong_frame = description.frame;
         wrong_frame.input_id = wrong_input->id;
         ok &= expect(
-            !create_field_mask(timed.string(), writer, *output, {}, {}, {}, wrong_frame).ok(),
+            !create_field_mask(timed.string(), reader, *output, {}, {}, {}, wrong_frame).ok(),
             "publication must reject the wrong Hugin content fingerprint");
         auto wrong_config = YAML::Clone(adopted);
         wrong_config["rink"]["mask_frame"]["input_id"] = wrong_input->id;
@@ -1824,14 +1896,14 @@ int main() {
       auto invalid_frame = description.frame;
       invalid_frame.recording_time_ns = 1;
       ok &= expect(
-          !create_field_mask(timed.string(), writer, *output, {}, {}, {}, invalid_frame).ok(),
+          !create_field_mask(timed.string(), reader, *output, {}, {}, {}, invalid_frame).ok(),
           "a different sampled position cannot claim retained pixels");
       ok &= expect(
           YAML::Dump(YAML::LoadFile((saved_state(timed) / "config.yaml").string())) == before,
           "rejected input adoption preserves committed mask and provenance");
       ok &= expect(
           absl::IsCancelled(create_field_mask(
-              timed.string(), writer, *output, {}, [] { return true; }, {}, description.frame)),
+              timed.string(), reader, *output, {}, [] { return true; }, {}, description.frame)),
           "cancelled successor preserves retained evidence");
       // Cancel after inference, first while the retained input is verified and
       // then after rollback files are staged. Neither may adopt new artifacts.
@@ -1854,8 +1926,8 @@ int main() {
           }
           return false;
         };
-        const auto stopped = create_field_mask(
-            timed.string(), writer, *output, {}, stop_when_staged, {}, description.frame);
+        const auto stopped =
+            create_field_mask(timed.string(), reader, *output, {}, stop_when_staged, {}, description.frame);
         ok &= expect(observed_staging && absl::IsCancelled(stopped), "Stop must reach mask publication staging");
         if (staged_artifact == "s.png")
           ok &= expect(
@@ -1882,7 +1954,7 @@ int main() {
           "changed frame selection cannot reuse selected-frame evidence");
       adopted["stitching"]["rink_mask_frame_time"] = "auto";
       std::ofstream(config_path) << adopted;
-      auto automatic = create_field_mask(timed.string(), writer, *output);
+      auto automatic = create_field_mask(timed.string(), reader, *output);
       const auto automatic_mask = cv::imread((saved_state(timed) / "rink_mask_0.png").string(), cv::IMREAD_GRAYSCALE);
       ok &= expect(
           automatic.ok() && !automatic_mask.empty() && automatic_mask.at<uint8_t>(1, 1) == 0 &&

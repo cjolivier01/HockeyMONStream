@@ -354,9 +354,17 @@ absl::Status review_saved_field_mask(
     const std::string& expected_owner,
     const std::function<bool()>& cancelled);
 
+// The image the rink model is given, and the one saved as s.png: what
+// cv::imread(IMREAD_COLOR) returned for the PNG cv::imwrite made of a stitched
+// frame. 8-bit BGR is itself, BGRA drops its alpha, and a 16-bit BGR sample
+// keeps its high byte.
+absl::StatusOr<cv::Mat> field_mask_inference_image(const cv::Mat& frame);
+
+// `read_image` is called once, after the generation checks: 8-bit BGR or BGRA,
+// or 16-bit BGR. Without a mask review nothing is written before publication.
 absl::Status create_field_mask(
     const std::string& game_dir,
-    const CalibrationImageWriter& write_image,
+    const CalibrationImageReader& read_image,
     const std::string& expected_output_generation = {},
     const std::string& expected_invalidation_id = {},
     const std::function<bool()>& is_cancelled = {},
