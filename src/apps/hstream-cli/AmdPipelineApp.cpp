@@ -836,7 +836,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (args.clip_end)
       g_print("HSTREAM_CLIP_RESULT reason=%s\n", clip_reason);
   });
-  // Each archive is read back from its anonymous descriptor once its output
+  // Each archive is read back from its pinned descriptor once its output
   // has ended: the frames the run completed, in the codec and at the size it
   // announced. The runner asks before it declares the run complete, so a
   // recording is not closed as complete over an archive that is not.

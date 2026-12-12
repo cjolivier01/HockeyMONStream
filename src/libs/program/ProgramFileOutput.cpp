@@ -5,7 +5,9 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
+#include <vector>
 
 #include "hstream/src/libs/common/GameStorage.h"
 
@@ -16,14 +18,22 @@ absl::Status Error(const char* operation) {
   const auto detail = std::string(operation) + ": " + std::strerror(code);
   return code == EEXIST ? absl::AlreadyExistsError(detail) : absl::UnavailableError(detail);
 }
+bool UnnamedTemporaryFilesUnsupported(int code) {
+  return code == EOPNOTSUPP || code == EINVAL || code == EISDIR || code == ENOENT || code == ENOSYS;
+}
 } // namespace
 struct ProgramFileOutput::Impl {
   int directory{-1}, file{-1};
   std::string name;
+  std::string temporary_name;
   bool committed{false};
   ~Impl() {
     if (file >= 0)
       close(file);
+    // Close first so NFS does not retain a silly-renamed temporary on ordinary
+    // cancellation and teardown. A fatal process exit cannot run this cleanup.
+    if (directory >= 0 && !temporary_name.empty())
+      unlinkat(directory, temporary_name.c_str(), 0);
     if (directory >= 0)
       close(directory);
   }
@@ -31,6 +41,11 @@ struct ProgramFileOutput::Impl {
 ProgramFileOutput::ProgramFileOutput(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 ProgramFileOutput::~ProgramFileOutput() = default;
 absl::StatusOr<std::unique_ptr<ProgramFileOutput>> ProgramFileOutput::Create(const std::filesystem::path& destination) {
+  return Create(destination, false);
+}
+absl::StatusOr<std::unique_ptr<ProgramFileOutput>> ProgramFileOutput::Create(
+    const std::filesystem::path& destination,
+    bool force_named_temporary) {
   if (destination.empty() || destination.filename().empty() || destination.filename() == "." ||
       destination.filename() == "..")
     return absl::InvalidArgumentError("Program output requires a filename");
@@ -45,15 +60,27 @@ absl::StatusOr<std::unique_ptr<ProgramFileOutput>> ProgramFileOutput::Create(con
     return absl::AlreadyExistsError("Program output already exists");
   if (errno != ENOENT)
     return Error("Cannot inspect Program output destination");
-  // An unnamed inode is removed by the kernel even on SIGKILL. Never fall back
-  // to an externally visible partial MP4 on filesystems lacking O_TMPFILE.
-  impl->file = openat(impl->directory, ".", O_TMPFILE | O_RDWR | O_CLOEXEC, 0600);
+  if (!force_named_temporary)
+    impl->file = openat(impl->directory, ".", O_TMPFILE | O_RDWR | O_CLOEXEC, 0600);
+  if (impl->file < 0 && (force_named_temporary || UnnamedTemporaryFilesUnsupported(errno))) {
+    // Keep the final name invisible until Commit. mkostemp uses O_EXCL and mode
+    // 0600, and the pinned directory keeps this temporary beside its output.
+    auto pattern = "/proc/self/fd/" + std::to_string(impl->directory) + "/.hstream-program-output-XXXXXX";
+    std::vector<char> temporary(pattern.begin(), pattern.end());
+    temporary.push_back('\0');
+    impl->file = mkostemp(temporary.data(), O_CLOEXEC);
+    if (impl->file >= 0)
+      impl->temporary_name = std::filesystem::path(temporary.data()).filename().string();
+  }
   if (impl->file < 0)
-    return Error("Program output requires a local filesystem supporting O_TMPFILE");
+    return Error("Cannot create Program output temporary file");
   return std::unique_ptr<ProgramFileOutput>(new ProgramFileOutput(std::move(impl)));
 }
 int ProgramFileOutput::fd() const {
   return impl_->file;
+}
+bool ProgramFileOutput::uses_named_temporary() const {
+  return !impl_->temporary_name.empty();
 }
 absl::Status ProgramFileOutput::Commit(const std::function<bool()>& cancelled, const std::filesystem::path& game) {
   if (impl_->committed)
@@ -64,11 +91,17 @@ absl::Status ProgramFileOutput::Commit(const std::function<bool()>& cancelled, c
     return Error("Cannot flush completed Program output");
   if (cancelled && cancelled())
     return absl::CancelledError("Program cancelled while flushing output");
-  // /proc/self/fd allows an unprivileged owner to link its O_TMPFILE inode.
+  // Link the open inode, whether it is unnamed or still has its hidden name.
+  // Replacing a named temporary's pathname cannot redirect this publication.
   const auto descriptor = "/proc/self/fd/" + std::to_string(impl_->file);
   if (linkat(AT_FDCWD, descriptor.c_str(), impl_->directory, impl_->name.c_str(), AT_SYMLINK_FOLLOW))
     return Error("Cannot publish completed Program output");
   impl_->committed = true;
+  if (!impl_->temporary_name.empty()) {
+    if (unlinkat(impl_->directory, impl_->temporary_name.c_str(), 0))
+      return Error("Program output is published but temporary cleanup failed");
+    impl_->temporary_name.clear();
+  }
   if (fsync(impl_->directory))
     return Error("Program output is published but directory flush failed");
   if (!game.empty()) {

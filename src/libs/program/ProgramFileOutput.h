@@ -7,7 +7,9 @@
 #include "absl/status/statusor.h"
 
 namespace hm::program {
-// Linux anonymous output on the destination filesystem. Only Commit makes the
+class ProgramFileOutputTestPeer;
+// Output pinned to its destination directory. O_TMPFILE is preferred; other
+// filesystems use a hidden named temporary. Only Commit makes the destination
 // name visible, without replacing any existing entry. Destruction discards an
 // uncommitted output, including after cancellation. Commit requires every writer
 // to have finished mux EOS; it does not supervise writers or finalize containers.
@@ -28,8 +30,14 @@ class ProgramFileOutput {
   absl::Status Commit(const std::function<bool()>& cancelled, const std::filesystem::path& game = {});
 
  private:
+  friend class ProgramFileOutputTestPeer;
+  static absl::StatusOr<std::unique_ptr<ProgramFileOutput>> Create(
+      const std::filesystem::path& destination,
+      bool force_named_temporary);
+
   struct Impl;
   explicit ProgramFileOutput(std::unique_ptr<Impl> impl);
+  bool uses_named_temporary() const;
   std::unique_ptr<Impl> impl_;
 };
 } // namespace hm::program

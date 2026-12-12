@@ -46,9 +46,10 @@ archive and telemetry finalizers follow the same rule. If authority was revoked
 or cancellation requested, they leave named working files in place.
 Ordinary completion still requires exact process-guard/kernel proof; recovery is
 a separate operator action. Recovery does not delete or publish existing logs,
-configuration or named working outputs. Active AMD encodes use unnamed temporary
-files: cancellation closes and discards those incomplete encodes; force release
-cannot retain them. Releasing does not automatically start Play.
+configuration or named working outputs. Active AMD encodes use temporary files
+whose final names remain unpublished: cancellation closes and discards those
+incomplete encodes; force release cannot retain them. Releasing does not
+automatically start Play.
 
 New owner records use schema 2, adding `started_unix_ms` and
 `process_start_ticks`. Schema 1 remains readable, with unknown start identity.

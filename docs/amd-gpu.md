@@ -1636,12 +1636,14 @@ because its prefixes are under `/tmp`. With the runtimes where
 `HSTREAM_AMD_MIGRAPHX_RUNTIME`, the CLI selects both itself and the same
 command runs without them. Package discovery and installation are pending.
 
-`ProgramFileOutput` holds an unnamed file on the destination filesystem. Only
-after every sink reports EOS does it flush the file and create the final name
-without replacement. Errors, cancellation and process death leave no partial
-MP4 at that name. The directory is pinned for the run. This staging path requires
-Linux `O_TMPFILE` and `/proc/self/fd`; unsupported filesystems fail before GPU
-preparation. Managed runs register the completed file with the existing archive
+`ProgramFileOutput` prefers an unnamed `O_TMPFILE` on the destination
+filesystem. Filesystems without that facility, including NFS, use a hidden
+named temporary in the same pinned destination directory. Only after every
+sink reports EOS does it flush the file and create the final name without
+replacement. Errors and ordinary cancellation remove the temporary; process
+death never exposes a partial MP4 at the final name. A fatal exit on the named
+fallback can leave a hidden `.hstream-program-output-*` temporary for manual
+cleanup. Managed runs register the completed file with the existing archive
 publisher, described below. An error flushing the directory after linking
 reports that the completed working file is already named.
 
@@ -2514,7 +2516,7 @@ the run ends with the recording. A pair counts as completed, and its
 `HSTREAM_AMD_FRAME` and progress records are printed, when every output has
 accepted it; a Stitched or source preview that is not shown, or has failed,
 accepts a pair without converting its picture. The runner checks each finished archive's frame count, codec and
-size on its anonymous descriptor before committing any of them.
+size on its pinned descriptor before committing any of them.
 
 The stitched archive is not a copy of Program. When it is selected the
 stitcher gives its ten-bit panorama, BGR10A2, to a tee, as the NVIDIA graph
