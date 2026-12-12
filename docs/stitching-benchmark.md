@@ -76,6 +76,9 @@ Reports default to `~/benchmarks/stitching-<game>-<host>-<timestamp>/`:
 
 The source/decode diagnostic retains conversion and muxing. It uses both full
 camera playlists at native geometry but omits stereo alignment trims. Its
+source caps negotiate without stitch-input dimensions, which would otherwise
+force an RGBA conversion even with stitching disabled. The mux canvas uses
+the cameras' display-oriented dimensions, including quarter-turn rotation. Its
 reported ceiling is the slower camera's rate, not the sum. It measures the
 source path rather than isolated decoder silicon. Mixed camera frame rates
 need separate interpretation of the retained per-camera rates.

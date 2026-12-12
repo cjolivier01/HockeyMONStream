@@ -42,7 +42,7 @@ class BenchmarkTest(unittest.TestCase):
         fmt = {'width': 3840, 'height': 2160, 'r_frame_rate': '30/1', 'side_data_list': [{'rotation': -90}]}
         self.assertEqual(bench.display_size(fmt), (2160, 3840))
         overlay = bench.decode_config(Path('/private/game'), [[Path('left.mp4')], [Path('right.mp4')]], [fmt, fmt])
-        self.assertEqual(overlay['pipeline']['source0']['stitch-input-width'], 2160)
+        self.assertEqual(overlay['pipeline']['source0']['stitch-input-width'], 0)
         self.assertEqual(overlay['pipeline']['streammux']['height'], 3840)
         fmt['side_data_list'] = [{'displaymatrix': '\n00000000: 0 65536 0\n00000001: 65536 0 0\n00000002: 0 0 1073741824\n'}]
         self.assertEqual(bench.display_size(fmt), (2160, 3840))
@@ -159,6 +159,10 @@ Missing plugins
         self.assertFalse(overlay['stitching']['enabled'])
         self.assertEqual(overlay['pipeline']['source0']['uri-list'], ['file:///private/game/a.mp4', 'file:///private/game/b.mp4'])
         self.assertEqual(overlay['pipeline']['source0']['camera-fps-d'], 1001)
+        # Stitch-input dimensions force RGBA conversion in the native
+        # configurator even with stitching disabled, lowering the baseline.
+        self.assertEqual(overlay['pipeline']['source0']['stitch-input-width'], 0)
+        self.assertEqual(overlay['pipeline']['source1']['stitch-input-height'], 0)
 
     def test_snapshot_preserves_state_and_links_recordings(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -209,7 +213,8 @@ Missing plugins
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             args = self.run_fixture(root, '''
-                import time
+                import os, time
+                assert os.environ['GST_DEBUG_NO_COLOR'] == '1'
                 print('HSTREAM_PIPELINE_MODE mode=stitching-calibration-only', flush=True)
                 print('Enabled bins: \\n  hmstitcher\\n  source0\\n  source1\\n  sink0', flush=True)
                 for fps in (60, 61, 62, 63, 1):
