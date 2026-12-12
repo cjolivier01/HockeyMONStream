@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -38,7 +39,6 @@ struct ProgramFileOutput::Impl {
   ino_t temporary_inode{};
   bool temporary_quarantined{false};
   bool committed{false};
-  std::function<void()> cleanup_observer;
 
   void CloseFile() {
     if (file >= 0)
@@ -59,7 +59,11 @@ struct ProgramFileOutput::Impl {
       return Error("Cannot open Program output cleanup quarantine");
     CloseDirectory close_quarantine{quarantine};
     if (!temporary_quarantined) {
-      if (renameat(directory, temporary_name.c_str(), directory, (quarantine_name + "/entry").c_str())) {
+      // Rename into the open quarantine descriptor. Naming it through the
+      // parent would make ENOENT ambiguous: it would also fire when the
+      // quarantine directory itself went missing, and the handler below would
+      // then report a leaked temporary as a clean one.
+      if (renameat(directory, temporary_name.c_str(), quarantine, "entry")) {
         if (errno == ENOENT) {
           temporary_name.clear();
           RemoveQuarantine();
@@ -72,8 +76,6 @@ struct ProgramFileOutput::Impl {
     struct stat entry{};
     if (fstatat(quarantine, "entry", &entry, AT_SYMLINK_NOFOLLOW))
       return Error("Cannot inspect quarantined Program output temporary");
-    if (cleanup_observer)
-      cleanup_observer();
     if (S_ISREG(entry.st_mode) && entry.st_dev == temporary_device && entry.st_ino == temporary_inode) {
       // Only our own inode is deleted, from the private quarantine. A racing
       // replacement at the original pathname is not part of this operation.
@@ -143,12 +145,21 @@ absl::StatusOr<std::unique_ptr<ProgramFileOutput>> ProgramFileOutput::Create(
     temporary.push_back('\0');
     impl->file = mkostemp(temporary.data(), O_CLOEXEC);
     if (impl->file >= 0) {
-      impl->temporary_name = std::filesystem::path(temporary.data()).filename().string();
+      const auto name = std::filesystem::path(temporary.data()).filename().string();
       struct stat identity{};
-      if (fstat(impl->file, &identity))
-        return Error("Cannot identify Program output temporary");
+      if (fstat(impl->file, &identity)) {
+        // Cleanup matches on this identity, so an unidentified temporary must
+        // be retired here. Recording its name first would instead leave the
+        // destructor comparing against a zero identity, taking its restore
+        // branch, and linking the partial file back under its hidden name.
+        const auto failure = Error("Cannot identify Program output temporary");
+        impl->CloseFile();
+        unlinkat(impl->directory, name.c_str(), 0);
+        return failure;
+      }
       impl->temporary_device = identity.st_dev;
       impl->temporary_inode = identity.st_ino;
+      impl->temporary_name = name;
     }
   }
   if (impl->file < 0)
@@ -160,9 +171,6 @@ int ProgramFileOutput::fd() const {
 }
 bool ProgramFileOutput::uses_named_temporary() const {
   return !impl_->temporary_name.empty();
-}
-void ProgramFileOutput::set_cleanup_observer(std::function<void()> observer) {
-  impl_->cleanup_observer = std::move(observer);
 }
 absl::Status ProgramFileOutput::Commit(const std::function<bool()>& cancelled, const std::filesystem::path& game) {
   if (impl_->committed)

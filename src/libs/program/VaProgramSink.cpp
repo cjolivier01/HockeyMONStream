@@ -529,7 +529,18 @@ absl::Status VaProgramSink::ReleaseOutputDescriptor() {
     return absl::OkStatus();
   if (!impl.finished)
     return absl::FailedPreconditionError("Program output must finish EOS before releasing its descriptor");
-  if (gst_element_set_state(impl.pipeline, GST_STATE_NULL) == GST_STATE_CHANGE_FAILURE)
+  // Finish() marks finished before the AAC edit runs, and a failed edit retires
+  // the sink without clearing it. Releasing then would close the descriptor
+  // under a half-applied edit, so check what every other mutator checks.
+  if (impl.retired)
+    return absl::FailedPreconditionError("Program output retired after failure");
+  // The descriptor is shared with ProgramFileOutput, and its number is reused
+  // by the next open. Require a settled NULL before closing so no sink thread
+  // can still write, as the streaming runner's teardown does.
+  GstState state = GST_STATE_VOID_PENDING, pending = GST_STATE_VOID_PENDING;
+  if (gst_element_set_state(impl.pipeline, GST_STATE_NULL) == GST_STATE_CHANGE_FAILURE ||
+      gst_element_get_state(impl.pipeline, &state, &pending, 0) != GST_STATE_CHANGE_SUCCESS ||
+      state != GST_STATE_NULL || pending != GST_STATE_VOID_PENDING)
     return absl::UnavailableError("Program output did not stop before descriptor release");
   const int fd = impl.fd;
   impl.fd = -1;

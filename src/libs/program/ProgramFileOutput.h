@@ -19,6 +19,13 @@ class ProgramFileOutput {
   ~ProgramFileOutput();
   ProgramFileOutput(const ProgramFileOutput&) = delete;
   ProgramFileOutput& operator=(const ProgramFileOutput&) = delete;
+  // The writer's descriptor, valid after a successful Create and after a
+  // successful Commit. A named Commit closes this descriptor to retire the
+  // temporary and reopens the published file, so afterwards fd() names a
+  // fresh open file description at offset zero rather than the original at
+  // end of file. A failed Commit may leave fd() at -1; callers must treat a
+  // Commit error as fatal to the output and must not pass -1 on as an
+  // identity, which publication::RegisterOutput reads as "do not check".
   int fd() const;
   // Cancellation is checked before and after flushing the file. The successful
   // link is the commit boundary: cancellation after that point does not retract
@@ -38,7 +45,6 @@ class ProgramFileOutput {
   struct Impl;
   explicit ProgramFileOutput(std::unique_ptr<Impl> impl);
   bool uses_named_temporary() const;
-  void set_cleanup_observer(std::function<void()> observer);
   std::unique_ptr<Impl> impl_;
 };
 } // namespace hm::program
