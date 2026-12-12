@@ -733,9 +733,16 @@ absl::Status PruneRinkMaskInputs(const fs::path& game, const std::string& keep_i
     auto child = (**store).OpenChild(name, "obsolete rink-mask input");
     if (!child.ok() || !child->has_value())
       continue;
-    Descriptor fd{::openat((**child).descriptor(), "input.tiff", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)};
+    // NFS serves flock with byte-range locks, and an exclusive one needs a
+    // descriptor open for writing: a read-only probe failed there with EBADF
+    // and no bundle was ever pruned.
+    Descriptor fd{::openat((**child).descriptor(), "input.tiff", O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)};
     if (fd.value < 0 || ::flock(fd.value, LOCK_EX | LOCK_NB) != 0)
       continue;
+    // NFS also keeps an unlinked file in its directory while it is open here.
+    // The caller's artifact and config locks keep new readers out meanwhile.
+    if (::close(std::exchange(fd.value, -1)) != 0)
+      return io_error("Cannot release an obsolete rink-mask input");
     HM_RETURN_IF_ERROR(remove_owned_directory((**store).path() / name, kOwnedMarker, kOwnedContents));
   }
   return hm::game_storage::RefreshManifest(game, "rink-mask-input-cleanup");

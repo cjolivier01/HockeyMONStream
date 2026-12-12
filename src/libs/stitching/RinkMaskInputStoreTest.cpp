@@ -106,6 +106,58 @@ bool write_scanline_tiff(const fs::path& path, uint32_t width, uint32_t height, 
   return ok;
 }
 
+// TMPDIR can put this game on NFS, where the exclusive lock that finds an
+// unleased bundle needs a writable descriptor and an open file cannot be unlinked.
+// A local disk needs neither, and `bazel test` gives the test a local TMPDIR, so
+// this case guards the NFS behaviour only when the built test is run by hand:
+//   TMPDIR=<a directory on NFS> bazel-bin/src/libs/stitching/rink_mask_input_store_test
+bool test_pruning(const RinkMaskInputLimits& limits) {
+  std::string pattern = (fs::temp_directory_path() / "rink-mask-prune-test-XXXXXX").string();
+  if (!::mkdtemp(pattern.data()))
+    return false;
+  const fs::path game = pattern;
+  struct Cleanup {
+    fs::path path;
+    ~Cleanup() {
+      std::error_code ignored;
+      fs::remove_all(path, ignored);
+    }
+  } cleanup{game};
+  std::ofstream(game / "left.mp4") << "left camera content";
+  std::ofstream(game / "right.mp4") << "right camera content";
+  RinkMaskInputDescription d;
+  d.width = 9;
+  d.height = 6;
+  d.format = "rgba8";
+  d.hugin_generation = "logical-hugin-generation";
+  d.hugin_fingerprint = std::string(64, 'a');
+  d.frame.selection = "-00:00:01";
+  d.frame.sources = {{{game / "left.mp4", 12.5}, {game / "right.mp4", 13.5}}};
+  const auto pixels = noise(size_t(d.width) * d.height * 4, 0x0f);
+  // A different sampled position is a different manifest, so a different bundle.
+  const auto publish = [&](uint64_t recording_time_ns) {
+    d.frame.recording_time_ns = recording_time_ns;
+    return PublishRinkMaskInput(game, d, limits, rows_from(pixels));
+  };
+  auto leased = publish(1000), obsolete = publish(2000), referenced = publish(3000);
+  if (!expect(leased.ok() && obsolete.ok() && referenced.ok(), "publish three inputs to prune"))
+    return false;
+  const std::string leased_id = leased->id, obsolete_id = obsolete->id, referenced_id = referenced->id;
+  const auto exists = [&](const std::string& id) { return fs::exists(saved_state(game) / "rink-mask-input" / id); };
+  obsolete = absl::CancelledError("release lease");
+  referenced = absl::CancelledError("release lease");
+  bool ok = expect(
+      PruneRinkMaskInputs(game, referenced_id).ok() && exists(leased_id) && !exists(obsolete_id) &&
+          exists(referenced_id),
+      "pruning removes an unleased obsolete bundle and keeps the leased and the referenced ones");
+  leased = absl::CancelledError("release lease");
+  ok &= expect(
+      PruneRinkMaskInputs(game, referenced_id).ok() && !exists(leased_id) && exists(referenced_id) &&
+          InspectRinkMaskInput(game, referenced_id, limits).ok(),
+      "a bundle is pruned once its lease is released, and the referenced one stays readable");
+  return ok;
+}
+
 // Bands, threads, limits and failures of the capture's encoder.
 bool test_encoding(const fs::path& root, const RinkMaskInputLimits& limits) {
   bool ok = true;
@@ -454,5 +506,6 @@ int main() {
   config["stitching"]["rink_mask_input"]["max_file_bytes"] = 0;
   ok &= expect(!ReadRinkMaskInputLimits(config).ok(), "invalid effective limit fails");
   ok &= test_encoding(root, limits);
+  ok &= test_pruning(limits);
   return ok ? 0 : 1;
 }

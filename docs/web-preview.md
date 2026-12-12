@@ -151,6 +151,12 @@ camera samples and encoded-payload checksum. `rink.mask_frame.input_id` is
 adopted with the mask/provenance transaction; the large TIFF stays outside its
 rollback snapshot. Private copies preserve manifest bytes and historical source
 paths. Failed or cancelled publication preserves the previous reference.
+Adopting a reference prunes the bundles it replaces, except any that another
+producer or reader still leases. The lease probe takes an exclusive lock, for
+which NFS wants a descriptor open for writing, and it is released before the
+bundle is removed because NFS keeps an unlinked file in its directory while it
+is open; with a read-only probe nothing was ever pruned on NFS, so a game
+there holds its earlier inputs until its next mask is published.
 
 The selected-time preparation pass captures one panorama, a band of rows of at
 most 64 MiB per GPU copy: RGBA8, or exact half4 encodings before rotation and
