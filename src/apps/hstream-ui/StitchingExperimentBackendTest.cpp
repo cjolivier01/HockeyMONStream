@@ -1456,6 +1456,20 @@ bool resolved_seam_blend() {
                   !ResolveMinimizeBlend({YAML::Load("stitching: {minimize_blend: invalid}")}).ok(),
               "Missing and invalid minimize blend must fail instead of guessing a default"))
     return false;
+  for (const char* alias : {"minimize-blend", "minimize_blend"}) {
+    auto config = YAML::Load("stitching: {minimize_blend: false}");
+    config["pipeline"]["hmstitcher"]["private-properties"][alias] = 1;
+    const auto inherited = ResolveMinimizeBlend({minimize_baseline, config});
+    if (!expect(inherited.ok() && *inherited, "Private minimize blend alias must be inherited"))
+      return false;
+    if (!hm::stitching::WriteMinimizeBlend(config, false).ok())
+      return false;
+    const auto saved = ResolveMinimizeBlend({config});
+    if (!expect(
+            saved.ok() && !*saved && !config["pipeline"]["hmstitcher"]["private-properties"][alias],
+            "Saving minimize blend must retire private aliases"))
+      return false;
+  }
   const auto baseline = YAML::Load("stitching: {blend_mode: laplacian, blend_feather_fraction: 0.05}");
   const auto user = YAML::Load("pipeline: {hmstitcher: {blend-mode: alpha, blend-feather-fraction: 0.2}}");
   const std::string before = YAML::Dump(user);

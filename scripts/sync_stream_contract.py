@@ -979,7 +979,7 @@ def generate(root, *, native_revision=None, include_revision=True):
     add(
         "stitching.minimize_blend",
         "Stitching and cameras",
-        label="Minimize blend (next run)",
+        label="Minimize blend",
     )
     fields[-1].update(qt_control_id="minimizeBlendCheck", qt_order=6)
     add("stitching.max_blend_levels", "Stitching and cameras", minimum=1, maximum=16)

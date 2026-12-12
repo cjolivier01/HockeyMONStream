@@ -4832,8 +4832,7 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   s.still_preview->setObjectName("stitchExperimentStillPreview");
   s.video->setObjectName("stitchExperimentVideo");
   preview_layout->addWidget(s.video, 1);
-  auto* preview_controls = new QFormLayout();
-  preview_controls->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+  auto* preview_controls = new QVBoxLayout();
   s.preview_start = new QTimeEdit();
   s.preview_start->setObjectName("stitchExperimentPreviewStart");
   s.preview_start->setDisplayFormat("HH:mm:ss.zzz");
@@ -4857,9 +4856,14 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   auto* duration_label = new QLabel("Duration");
   duration_label->setObjectName("stitchExperimentPreviewDurationLabel");
   duration_label->setBuddy(s.preview_duration);
-  auto* duration_controls = new QHBoxLayout();
-  duration_controls->addWidget(s.preview_duration);
-  duration_controls->addWidget(s.loop);
+  auto* timing_controls = new QHBoxLayout();
+  timing_controls->addWidget(start_label);
+  timing_controls->addWidget(s.preview_start);
+  timing_controls->addStretch();
+  timing_controls->addWidget(duration_label);
+  timing_controls->addWidget(s.preview_duration);
+  timing_controls->addStretch();
+  timing_controls->addWidget(s.loop);
   s.blend_mode = new QComboBox();
   s.blend_mode->setObjectName("stitchExperimentBlendMode");
   s.blend_mode->setAccessibleName("Seam blend mode");
@@ -4892,7 +4896,7 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   feather_label->setBuddy(s.blend_feather);
   feather_layout->addWidget(feather_label);
   feather_layout->addWidget(s.blend_feather, 1);
-  s.minimize_blend = new QCheckBox("Minimize blend (next preview)");
+  s.minimize_blend = new QCheckBox("Minimize blend");
   s.minimize_blend->setObjectName("stitchExperimentMinimizeBlend");
   s.minimize_blend->setToolTip(
       "Limit blending to the seam region to reduce GPU work and memory. "
@@ -4950,11 +4954,14 @@ StitchingExperimentDialog::StitchingExperimentDialog(
     sync_blend_feather();
   });
   sync_blend_feather();
-  preview_controls->addRow(start_label, s.preview_start);
-  preview_controls->addRow(duration_label, duration_controls);
-  preview_controls->addRow(blend_label, s.blend_mode);
-  preview_controls->addRow(s.blend_feather_row);
-  preview_controls->addRow(s.minimize_blend);
+  auto* blend_controls = new QHBoxLayout();
+  blend_controls->addWidget(blend_label);
+  blend_controls->addWidget(s.blend_mode);
+  blend_controls->addStretch();
+  blend_controls->addWidget(s.minimize_blend);
+  preview_controls->addLayout(timing_controls);
+  preview_controls->addLayout(blend_controls);
+  preview_controls->addWidget(s.blend_feather_row);
   preview_layout->addLayout(preview_controls);
   auto* preview_actions = new QHBoxLayout();
   preview_actions->addWidget(s.preview);

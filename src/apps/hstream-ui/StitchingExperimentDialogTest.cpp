@@ -209,6 +209,9 @@ void check_preview_layout(StitchingExperimentDialog& dialog) {
       "stitchExperimentPreviewDurationLabel",
       "stitchExperimentPreviewDuration",
       "stitchExperimentLoop",
+      "stitchExperimentBlendModeLabel",
+      "stitchExperimentBlendMode",
+      "stitchExperimentMinimizeBlend",
       "previewStitchExperimentButton",
       "stopStitchExperimentPreviewButton",
       "maximizeStitchExperimentButton"};

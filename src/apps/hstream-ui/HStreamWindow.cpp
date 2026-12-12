@@ -8212,12 +8212,12 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
           "Laplacian mixes the cameras across every scale in the overlap, which hides exposure\n"
           "differences but softens detail the detector uses. Alpha crossfades over a narrow band\n"
           "at the seam and leaves the rest of the overlap untouched. Takes effect on the next run.");
-      blend_mode_combo_->addItem("Laplacian (multi-band)", "laplacian");
-      blend_mode_combo_->addItem("Alpha (feathered seam)", "alpha");
-      blend_mode_combo_->addItem("Hard seam (no blending)", "gpu-hard-seam");
+      blend_mode_combo_->addItem("Laplacian", "laplacian");
+      blend_mode_combo_->addItem("Alpha", "alpha");
+      blend_mode_combo_->addItem("Hard seam", "gpu-hard-seam");
       blend_label->setBuddy(blend_mode_combo_);
       blend_row_layout->addWidget(blend_label);
-      blend_row_layout->addWidget(blend_mode_combo_, 1);
+      blend_row_layout->addWidget(blend_mode_combo_);
       color_layout->addWidget(blend_row);
 
       blend_feather_row_ = new QWidget();
@@ -8242,12 +8242,13 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
       feather_layout->addWidget(blend_feather_spin_, 1);
       color_layout->addWidget(blend_feather_row_);
 
-      minimize_blend_toggle_ = new QCheckBox("Minimize blend (next run)");
+      minimize_blend_toggle_ = new QCheckBox("Minimize blend");
       minimize_blend_toggle_->setObjectName("minimizeBlendCheck");
       minimize_blend_toggle_->setToolTip(
           "Limit blending to the seam region to reduce GPU work and memory. "
           "Takes effect on the next run; saved calibration is reused.");
-      color_layout->addWidget(minimize_blend_toggle_);
+      blend_row_layout->addStretch();
+      blend_row_layout->addWidget(minimize_blend_toggle_);
       connect(minimize_blend_toggle_, &QCheckBox::toggled, this, [this] { updatePresetDirtyState(); });
 
       const auto sync_feather_visibility = [this] {
