@@ -1652,6 +1652,41 @@ int main() {
                                            : "a BGRA frame must reach s.png as its PNG round trip");
         }
       }
+      {
+        // The model's session may be started before the call. The forced
+        // profile has no model, so nothing is started and the mask is the same.
+        const auto mask_bytes = [&] {
+          std::ifstream stream(saved_state(timed) / "rink_mask_0.png", std::ios::binary);
+          return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+        };
+        const std::string first_mask = mask_bytes();
+        {
+          RinkModelPrewarm prewarmed;
+          ok &= expect(
+              create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, &prewarmed).ok() &&
+                  !first_mask.empty() && mask_bytes() == first_mask,
+              "a mask made with a prewarmed model handle must publish the same mask");
+        }
+        // A session that cannot be created fails the mask the same way whether
+        // or not it was started ahead, and the published mask stays.
+        ::unsetenv("HM_TEST_RINK_FORCE_PROFILE");
+        ::setenv("HM_RINK_ONNX_MODEL", (timed / "missing.onnx").c_str(), 1);
+        const auto direct = create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame);
+        absl::Status ahead;
+        {
+          RinkModelPrewarm prewarmed;
+          ahead = create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, &prewarmed);
+        }
+        {
+          RinkModelPrewarm never_taken;
+        }
+        ::unsetenv("HM_RINK_ONNX_MODEL");
+        ::setenv("HM_TEST_RINK_FORCE_PROFILE", "1", 1);
+        ok &= expect(
+            absl::IsNotFound(direct) && absl::IsNotFound(ahead) && direct.message() == ahead.message() &&
+                mask_bytes() == first_mask,
+            "a model that cannot be loaded must fail a prewarmed mask as it fails any other");
+      }
       const auto sampled_mask = cv::imread((saved_state(timed) / "rink_mask_0.png").string(), cv::IMREAD_GRAYSCALE);
       const auto sampled_frame = YAML::LoadFile((saved_state(timed) / "config.yaml").string())["rink"]["mask_frame"];
       ok &= expect(

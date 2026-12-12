@@ -137,8 +137,9 @@ within a few seconds of the NFS figures.
 - **The mask pass, 22 to 28 s in those logs.** A second pipeline for one
   frame: about 10 s to tear down, configure and build its graph, then the
   capture of the frame and the mask. Those two took 12 to 13 s in the logs
-  and 16 s on a 16673x5418 canvas, where they take 6.5 to 7 s now
-  ([The mask pass](#the-mask-pass)). The 281 MB rink model is loaded again.
+  and 16 s on a 16673x5418 canvas, where they take about 6 s now
+  ([The mask pass](#the-mask-pass)). The rink model's session is created
+  again, beside the capture.
 - **Graph and configuration passes.** Each pass configures again (2 to 17 s
   in the logs). Every teardown also waited out a fixed second, which is gone
   ([Teardown](#teardown)).
@@ -158,7 +159,7 @@ within a few seconds of the NFS figures.
 | Stitcher load with snapshot | 2 in calibration mode, 3 in Program mode | One per pipeline |
 | Pipeline build and configuration | 2 in calibration mode, 3 in Program mode | Alignment, mask, playback |
 | `hstream-cli --clean` | 1 per Play that calibrates, 1 more per Clean | The main CLI cleans a pending generation itself |
-| Rink model session | 1 for camera roles, 1 in the crop dialog (CPU), 1 for the mask | Never kept |
+| Rink model session | 1 for camera roles, 1 in the crop dialog (CPU), 1 for the mask | Never kept. The mask's is created while its frame is captured |
 
 ## The mask pass
 
@@ -217,8 +218,8 @@ such a measurement: one thread compresses that input in 2.0 s, eight in
 
 | | At `5349c064e` | Now |
 | --- | ---: | ---: |
-| `Rink-mask inference/publication`, 16673x5418 | 8.6 to 8.9 s | 4.9 to 5.3 s |
-| Mask frame to published mask | 15.6 to 16.0 s | 6.5 to 7.0 s |
+| `Rink-mask inference/publication`, 16673x5418 | 8.6 to 8.9 s | 4.0 to 4.5 s |
+| Mask frame to published mask | 15.6 to 16.0 s | 5.7 to 6.3 s |
 
 `create_field_mask` wrote the frame as a PNG into a scratch directory in the
 game and decoded it again to hand it to the model, and publication decoded
@@ -232,11 +233,24 @@ with the write, the sync and the size checked, instead of being decoded
 again. The scratch directory, and the inventory refresh that followed its
 removal, remain for the mask review only.
 
-Inside 5.0 s: the generation identity 0.56 s; the GPU download and its
-conversion 0.2 s; the model's session 1.0 to 1.2 s; inference 0.5 to 0.6 s;
-encoding and writing `s.png`, 75 MB, 1.5 s, and the mask 0.1 s; and the check
-that binds the retained input to the mask, which hashes the input and the
-generation again, 0.9 s.
+The model's session takes 1.0 to 1.2 s to create and was created after the
+capture, for 4.9 to 5.3 s of inference and publication. The preparation pass
+creates it on another thread now, from the moment the mask frame arrives, and
+it is ready before inference asks for it. What inference allocates on the GPU,
+its 8-bit canvas on the half-float path and the rotation scratch on the 8-bit
+one, is still allocated before the session: a GPU without room for all of it
+keeps those and runs the model on the CPU, as it did. A run that is stopped
+during the capture waits for the session's creation to finish before it
+releases it. The reload after a live rotation is as it was, with the session
+created after the reload: an attempt there can end before inference, when a
+newer rotation owns publication.
+
+Inside 4.0 s: the generation identity 0.56 s; the GPU download and its
+conversion 0.2 s; inference 0.5 to 0.7 s; encoding and writing `s.png`,
+75 MB, 1.5 s, and the mask 0.1 s; and the check that binds the retained input
+to the mask, which hashes the input and the generation again, 0.9 s. Of the
+5.7 s from frame to mask, 2.0 s are those three identity checks, 1.5 s is
+`s.png`, and 1.0 s is the capture's own compression and writes.
 
 ### Teardown
 
@@ -290,10 +304,12 @@ bands), the compression
 (`mask-capture-publish`). A reload of the retained input after a live rotation
 is `mask-reload`. The mask reports the generation identity
 (`mask-generation`), the GPU download and conversion of the frame
-(`mask-readback`), the rink model's session (`rink-session`), inference
-(`rink-infer`), the session's release (`rink-session-release`) and
-publication (`mask-publish`), which holds each PNG's encode and write
-(`mask-encode`) and the retained input's binding check (`mask-input-check`).
+(`mask-readback`), the rink model's session (`rink-session`, which the
+preparation pass ends on its own thread, during the capture), what inference
+waited for it (`rink-session-wait`), inference (`rink-infer`), the session's
+release (`rink-session-release`) and publication (`mask-publish`), which holds
+each PNG's encode and write (`mask-encode`) and the retained input's binding
+check (`mask-input-check`).
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
 of each step; `--steps` lists every record in time order. It reads a desktop

@@ -360,6 +360,34 @@ absl::Status review_saved_field_mask(
 // keeps its high byte.
 absl::StatusOr<cv::Mat> field_mask_inference_image(const cv::Mat& frame);
 
+// The rink model's session, created on another thread from construction, for a
+// caller with work to do before create_field_mask: the session is then ready, or
+// nearly, when inference needs it. create_field_mask takes it. One that is not
+// taken is dropped with this object once its creation has finished, which a
+// cancelled caller waits for. The forced test profile has no model and starts
+// nothing.
+class RinkModelPrewarm {
+ public:
+  RinkModelPrewarm();
+  ~RinkModelPrewarm();
+  RinkModelPrewarm(const RinkModelPrewarm&) = delete;
+  RinkModelPrewarm& operator=(const RinkModelPrewarm&) = delete;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+
+  friend absl::Status create_field_mask(
+      const std::string& game_dir,
+      const CalibrationImageReader& read_image,
+      const std::string& expected_output_generation,
+      const std::string& expected_invalidation_id,
+      const std::function<bool()>& is_cancelled,
+      const std::string& expected_output_authorization_id,
+      const RinkMaskFrameProvenance& frame,
+      RinkModelPrewarm* prewarmed_model);
+};
+
 // `read_image` is called once, after the generation checks: 8-bit BGR or BGRA,
 // or 16-bit BGR. Without a mask review nothing is written before publication.
 absl::Status create_field_mask(
@@ -369,7 +397,8 @@ absl::Status create_field_mask(
     const std::string& expected_invalidation_id = {},
     const std::function<bool()>& is_cancelled = {},
     const std::string& expected_output_authorization_id = {},
-    const RinkMaskFrameProvenance& frame = {});
+    const RinkMaskFrameProvenance& frame = {},
+    RinkModelPrewarm* prewarmed_model = nullptr);
 
 absl::Status save_rink_profile(
     const std::string& game_dir,

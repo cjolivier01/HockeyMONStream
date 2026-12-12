@@ -171,6 +171,11 @@ NvBufSurfaceParams cuda_mat_surface_params(hm::CudaMat<Pixel>& mat, NvBufSurface
   return params;
 }
 
+// A smaller angle leaves the stitched output as it is, and needs no scratch.
+bool rotates_stitched_output(double degrees) {
+  return !(std::abs(degrees) < 1e-6);
+}
+
 } // namespace
 
 static constexpr int kNumStitcherLaplacianLevels = 11;
@@ -1946,7 +1951,7 @@ absl::Status StitcherPriv::apply_post_stitch_rotation(
     size_t width,
     size_t height,
     double post_stitch_rotate_degrees) {
-  if (std::abs(post_stitch_rotate_degrees) < 1e-6) {
+  if (!rotates_stitched_output(post_stitch_rotate_degrees)) {
     return absl::OkStatus();
   }
   HM_RETURN_IF_ERROR(ensure_rotation_scratch(surface, width, height));
@@ -2684,7 +2689,38 @@ absl::Status StitcherPriv::GenerateOutput(
           const auto is_cancelled = [this] { return calibration_cancelled_.load(std::memory_order_acquire); };
           const std::string input_format = stitcher_rgb10_fp16_ ? "half4-bits" : "rgba8";
           const auto input_started = std::chrono::steady_clock::now();
+          // Rink inference reads an 8-bit canvas of its own unless the live
+          // output is that image: on the half-float path, and for a reloaded input.
+          const auto use_mask_canvas = [&]() -> absl::Status {
+            if (!high_bit_field_mask_canvas_ || high_bit_field_mask_canvas_->width() != canvas->width() ||
+                high_bit_field_mask_canvas_->height() != canvas->height()) {
+              high_bit_field_mask_canvas_ = std::make_unique<hm::CudaMat<uchar4>>(
+                  /*batch_size=*/1, canvas->width(), canvas->height(), /*pixel_channels=*/1);
+            }
+            if (!high_bit_field_mask_canvas_ || !high_bit_field_mask_canvas_->is_valid())
+              return report_calibration_failure(
+                  absl::ResourceExhaustedError("Could not allocate the ungraded rink-mask calibration canvas"));
+            high_bit_field_mask_canvas_params_ =
+                cuda_mat_surface_params(*high_bit_field_mask_canvas_, NVBUF_COLOR_FORMAT_RGBA);
+            field_mask_surface = hm::surface::Surface(&high_bit_field_mask_canvas_params_);
+            return absl::OkStatus();
+          };
+          // The preparation pass creates the model's session beside its capture.
+          // A reload after a live rotation creates it afterwards, as it always
+          // did: an attempt there can end before inference, when a newer
+          // authorization owns publication.
+          std::optional<stitching::RinkModelPrewarm> rink_model;
           if (requested_time != "auto") {
+            if (mask_preparation_) {
+              // What inference allocates on the GPU still comes before the
+              // session, as when they were made in turn: a GPU without room for
+              // all of it keeps these and runs the model on the CPU.
+              if (stitcher_rgb10_fp16_)
+                HM_RETURN_IF_ERROR(use_mask_canvas());
+              else if (rotates_stitched_output(applied_post_stitch_rotation))
+                HM_RETURN_IF_ERROR(ensure_rotation_scratch(field_mask_surface, canvas->width(), canvas->height()));
+              rink_model.emplace();
+            }
             stitching::RinkMaskInputLimits limits;
             if (mask_input_limits_) {
               limits = *mask_input_limits_;
@@ -2760,19 +2796,8 @@ absl::Status StitcherPriv::GenerateOutput(
             }
           }
           const bool reuse_input = retained.has_value() && !mask_preparation_;
-          if (stitcher_rgb10_fp16_ || reuse_input) {
-            if (!high_bit_field_mask_canvas_ || high_bit_field_mask_canvas_->width() != canvas->width() ||
-                high_bit_field_mask_canvas_->height() != canvas->height()) {
-              high_bit_field_mask_canvas_ = std::make_unique<hm::CudaMat<uchar4>>(
-                  /*batch_size=*/1, canvas->width(), canvas->height(), /*pixel_channels=*/1);
-            }
-            if (!high_bit_field_mask_canvas_ || !high_bit_field_mask_canvas_->is_valid())
-              return report_calibration_failure(
-                  absl::ResourceExhaustedError("Could not allocate the ungraded rink-mask calibration canvas"));
-            high_bit_field_mask_canvas_params_ =
-                cuda_mat_surface_params(*high_bit_field_mask_canvas_, NVBUF_COLOR_FORMAT_RGBA);
-            field_mask_surface = hm::surface::Surface(&high_bit_field_mask_canvas_params_);
-          }
+          if (stitcher_rgb10_fp16_ || reuse_input)
+            HM_RETURN_IF_ERROR(use_mask_canvas());
           if (reuse_input) {
             // High-bit live output conversion is already queued on this stream.
             // Its borrowed blend workspace can now hold the retained original;
@@ -2828,7 +2853,8 @@ absl::Status StitcherPriv::GenerateOutput(
               calibration_invalidation_id_,
               [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
               output_authorization_id,
-              frame);
+              frame,
+              rink_model ? &*rink_model : nullptr);
           std::cout << "Rink-mask inference/publication: elapsed-ms="
                     << std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now() - inference_started)

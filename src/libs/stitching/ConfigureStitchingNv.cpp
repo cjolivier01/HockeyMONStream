@@ -94,7 +94,8 @@ absl::Status create_field_mask(
     const std::string& expected_invalidation_id,
     const std::function<bool()>& is_cancelled,
     const std::string& expected_output_authorization_id,
-    const RinkMaskFrameProvenance& frame) {
+    const RinkMaskFrameProvenance& frame,
+    RinkModelPrewarm* prewarmed_model) {
   return create_field_mask(
       game_dir,
       Reader(surface),
@@ -102,7 +103,8 @@ absl::Status create_field_mask(
       expected_invalidation_id,
       is_cancelled,
       expected_output_authorization_id,
-      frame);
+      frame,
+      prewarmed_model);
 }
 
 absl::Status configure_stitching(

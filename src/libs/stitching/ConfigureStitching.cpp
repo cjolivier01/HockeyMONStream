@@ -39,6 +39,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -6225,6 +6226,35 @@ absl::Status review_saved_field_mask(
   }
 }
 
+namespace {
+absl::StatusOr<std::unique_ptr<RinkSegmentation>> create_rink_mask_model() {
+  hm::ScopedStepTimer timer("calibration", "rink-session");
+  fs::path model_path;
+  HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
+  return RinkSegmentation::Create(model_path.string(), [] {
+    report_calibration_progress(
+        "rink-mask", "started", "GPU memory exhausted; finding the ice surface on CPU (may take longer)");
+  });
+}
+} // namespace
+
+struct RinkModelPrewarm::Impl {
+  std::future<absl::StatusOr<std::unique_ptr<RinkSegmentation>>> model;
+};
+
+RinkModelPrewarm::RinkModelPrewarm() : impl_(std::make_unique<Impl>()) {
+  if (forced_test_rink_profile_enabled())
+    return;
+  try {
+    impl_->model = std::async(std::launch::async, create_rink_mask_model);
+  } catch (const std::system_error&) {
+    // No thread to spare: create_field_mask creates the session itself.
+  }
+}
+
+// A future from std::async waits for its thread, then drops a session nobody took.
+RinkModelPrewarm::~RinkModelPrewarm() = default;
+
 absl::StatusOr<cv::Mat> field_mask_inference_image(const cv::Mat& frame) {
   if (frame.empty())
     return absl::FailedPreconditionError("The stitched frame for rink inference is empty");
@@ -6260,7 +6290,8 @@ absl::Status create_field_mask(
     const std::string& expected_invalidation_id,
     const std::function<bool()>& is_cancelled,
     const std::string& expected_output_authorization_id,
-    const RinkMaskFrameProvenance& frame) {
+    const RinkMaskFrameProvenance& frame,
+    RinkModelPrewarm* prewarmed_model) {
   if (is_cancelled && is_cancelled())
     return absl::CancelledError("Rink-mask calibration cancelled before inference");
   const fs::path root(game_dir);
@@ -6340,16 +6371,12 @@ absl::Status create_field_mask(
   if (forced_test_rink_profile_enabled()) {
     profile = make_forced_test_rink_profile(stitched);
   } else {
-    fs::path model_path;
-    HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
     std::unique_ptr<RinkSegmentation> model;
-    {
-      hm::ScopedStepTimer timer("calibration", "rink-session");
-      HM_ASSIGN_OR_RETURN(
-          model, RinkSegmentation::Create(model_path.string(), [] {
-            report_calibration_progress(
-                "rink-mask", "started", "GPU memory exhausted; finding the ice surface on CPU (may take longer)");
-          }));
+    if (prewarmed_model && prewarmed_model->impl_->model.valid()) {
+      hm::ScopedStepTimer timer("calibration", "rink-session-wait");
+      HM_ASSIGN_OR_RETURN(model, prewarmed_model->impl_->model.get());
+    } else {
+      HM_ASSIGN_OR_RETURN(model, create_rink_mask_model());
     }
     {
       hm::ScopedStepTimer timer("calibration", "rink-infer");
