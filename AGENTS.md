@@ -99,6 +99,16 @@ Notes:
 
 ## Desktop UI
 
+- Keep the main UI's Program play-tracking controls and Camera Experiments in
+  parity: tracking, motion, player filters (including referees and goalies),
+  target boxes and rink-aware framing share their definitions, defaults and
+  behavior. Carry changes into both Qt and the browser. Camera Experiments has
+  Program and Stitched preview tabs with one shared set of controls, trial,
+  timeline and transport; switching previews must preserve drafts and playback
+  position. Disable controls that can recalibrate the panorama, or omit a tab
+  when all of its controls require recalibration. Detection/runtime setup and
+  controls unrelated to play tracking do not belong in this dialog.
+
 - Every log view, including Workflow and dialog logs, follows the main runtime log's scrolling behavior: open at the newest output, keep following while at the bottom, preserve the reader's position when they scroll up, and resume following when they return to the bottom. Polls with unchanged text must not reset the document or selection. Appends, bounded-history trimming, resizing and tab switches must not reset scrolling to the top or disable tail following; selecting a different run/stage/attempt starts at its tail. Cover these behaviors in Qt and browser regressions.
 
 - Keep shared UI and features in the Qt desktop and HockeyMONWeb workspace in lock-step. Additions, removals and changes to shared features, layouts, tabs, controls, defaults, enabled states, dialogs, or runtime commands must include both interfaces in the same coordinated change. Update the generated web contract from this checkout, test both interfaces against the same native revision, and record the compared behavior and remaining gaps. Source fingerprints and matching screenshots alone do not establish workflow parity. See HockeyMONWeb's `docs/qt-web-parity.md` for the comparison gate and unfinished workflows; preserve its explicit limitations until both implementations and their behavior tests exist.

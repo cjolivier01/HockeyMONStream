@@ -53,7 +53,8 @@ std::string fixture(
     bool guided = false,
     std::size_t ticks = 300,
     bool continuous = false,
-    bool zooming = false) {
+    bool zooming = false,
+    bool roles = false) {
   fs::create_directories(directory);
   const hm::BBox arena(40, 0, width - 40, height);
   // A zooming recording keeps the frame's dead bands and spreads its skaters
@@ -65,6 +66,14 @@ std::string fixture(
       check(at != std::string::npos, "fixture config has the follower's dead-band switches");
       config.replace(at + key.size(), 5, "true");
     }
+  }
+  if (roles) {
+    auto document = YAML::Load(config);
+    document["play-tracker"]["person-roles"]["goalie"] = 1;
+    document["play-tracker"]["person-roles"]["referee"] = 2;
+    document["play-tracker"]["ignore-referees"] = true;
+    document["play-tracker"]["ignore-goalies"] = true;
+    config = YAML::Dump(document);
   }
   auto created = DsPlayTrackerCreateCpuTracker(arena, YAML::Load(config)["play-tracker"]);
   check(created.ok(), created.status().ToString());
@@ -127,9 +136,12 @@ std::string fixture(
         const float x = zooming ? 1750 + (int(player % 4) - 2) * (130 + 4.0F * tick)
                                 : 1750 + 900 * std::sin(tick * 0.02) + (int(player % 4) - 2) * 130;
         const float y = 750 + (player / 4) * 140;
-        ids.push_back(player + 1);
-        boxes.emplace_back(x, y, x + 44, y + 95);
-        sample.tracks.push_back({player + 1, x, y, 44, 95, 1, 0});
+        const int class_id = roles ? int(player / 4) : 0;
+        if (class_id == 0) {
+          ids.push_back(player + 1);
+          boxes.emplace_back(x, y, x + 44, y + 95);
+        }
+        sample.tracks.push_back({player + 1, x, y, 44, 95, 1, class_id});
       }
     }
     const auto captured = DsPlayTrackerCaptureReplayInput(tracker, arena, ids, boxes, checkpoint);
@@ -514,6 +526,74 @@ int main(int argc, char** argv) {
       }
       check(after_checkpoint >= 2, "the range crosses recorded checkpoints");
       check(resizing + 2 == original.size(), "the frame's size changes on every step compared");
+    }
+    {
+      auto options = drawing_options;
+      options.manifest_path = fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+          directory / "role-database", false, false, 3840, 2160, 10, false, 300, true, false, true);
+      const auto database_path = options.manifest_path;
+      const auto csv_path =
+          fixture<>(directory / "role-csv", false, false, 3840, 2160, 10, false, 300, true, false, true);
+      for (const auto& recording : {database_path, csv_path}) {
+        options.manifest_path = recording;
+        auto roles = ReplaySession::Prepare(options);
+        check(roles.ok(), roles.status().ToString());
+        for (bool referees : {false, true}) {
+          for (bool goalies : {false, true}) {
+            DsPlayTrackerRuntimeTuning tuning;
+            tuning.ignore_referees = referees;
+            tuning.ignore_goalies = goalies;
+            auto trial = (*roles)->RunTrial("role filters", tuning);
+            check(trial.ok(), trial.status().ToString());
+            check(
+                trial->frames.front().overlays->player_rects.size() == 12,
+                "Role-filtered people remain visible in trial drawings");
+            MediaBinding unbound;
+            const auto path = (directory / "role-trial.yaml").string();
+            check((*roles)->SaveTrial(path, *trial, unbound).ok(), "Save role-filtered trial");
+            auto saved = YAML::LoadFile(path);
+            const auto values = saved["tuning"]["play-tracker"]["hstream-runtime-tuning"];
+            check(
+                values["ignore-referees"].as<bool>() == referees && values["ignore-goalies"].as<bool>() == goalies,
+                "Saved role overrides preserve both true and false");
+            check(
+                saved["frames"][0]["tracks"].size() == size_t(4 + (referees ? 0 : 4) + (goalies ? 0 : 4)),
+                "Trial inputs reflect referee/goalie filters, including historically excluded people");
+            if (!referees || !goalies)
+              check(!same_frames(trial->frames, (*roles)->baseline()), "Role inclusion changes the camera trajectory");
+          }
+        }
+      }
+      options.manifest_path = database_path;
+      // The selected detector's archived text is sufficient; current files are
+      // neither consulted nor required to identify historical classes.
+      hm::recording::Database db(options.manifest_path, true);
+      auto archive = YAML::Load(
+          "schema: hstream-run-configuration-v1\nresolved: {pipeline: {primary-gie: {config-file: /gone/roles.yaml}}}\n");
+      auto file = archive["referenced-files"][0];
+      file["path"] = "/gone/roles.yaml";
+      file["status"] = "captured";
+      file["contents"] = "person-roles: {goalie: 1, referee: 2}";
+      hm::recording::Statement insert(
+          db.get(), "INSERT INTO config_events SELECT run_id,999,1,'run-configuration','','','',? FROM runs");
+      insert.Bind(1, YAML::Dump(archive));
+      insert.Execute();
+      auto roles = ReplaySession::Prepare(options);
+      check(roles.ok(), roles.status().ToString());
+      DsPlayTrackerRuntimeTuning include;
+      include.ignore_referees = false;
+      include.ignore_goalies = false;
+      check((*roles)->RunTrial("archived roles", include).ok(), "Archived inference supplies person roles");
+      hm::recording::Statement remove(db.get(), "UPDATE config_events SET artifact_contents='{}' WHERE event_id=999");
+      remove.Execute();
+      roles = ReplaySession::Prepare(options);
+      check(roles.ok(), roles.status().ToString());
+      check(
+          !(*roles)->RunTrial("unknown roles", include).ok(),
+          "Unknown class identities cannot silently change filters");
+      check(
+          (*roles)->RunTrial("historical filtering", DsPlayTrackerRuntimeTuning{}).ok(),
+          "Unknown roles retain historical replay when overrides are unchecked");
     }
     DsPlayTrackerRuntimeTuning filtered;
     filtered.ignore_largest_bbox_count = 2;

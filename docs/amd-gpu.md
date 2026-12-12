@@ -83,6 +83,9 @@ that option or advertise selectable browser routes. Jetson cross-build
 success likewise does not qualify Jetson surface-array input or runtime encoding.
 
 Camera Experiments retain the existing NVIDIA decoder/stitch/crop preview path.
+Their Program/Stitched tabs share that path and frozen calibration; they do not
+introduce an AMD video implementation. Referee/goalie trial filtering and saved
+overrides use the portable replay kernel and control catalog.
 The headless `camera-experiment` adapter now uses that same worker with a bounded
 held NVMM sample and `WebPreviewTarget`; it does not add an AMD replay decoder or
 HIP/VA browser target. Qt and authenticated Chromium qualification cover NVIDIA

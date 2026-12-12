@@ -49,6 +49,7 @@
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QSlider>
 #include <QtWidgets/QSplitter>
+#include <QtWidgets/QTabBar>
 #include <QtWidgets/QTabWidget>
 #include <QtWidgets/QVBoxLayout>
 
@@ -626,6 +627,7 @@ struct CameraExperimentDialog::Impl {
   bool preview_loading{false};
   std::optional<int> closing_result;
   ExperimentVideoTarget* video{nullptr};
+  QTabBar* preview_tabs{nullptr};
   QSplitter* splitter{nullptr};
   QWidget* right_panel{nullptr};
   QWidget* plot_panel{nullptr};
@@ -762,6 +764,7 @@ struct CameraExperimentDialog::Impl {
     previous->setEnabled(!active && prepared && !playing);
     next->setEnabled(!active && prepared && !playing);
     realtime->setEnabled(editable);
+    preview_tabs->setEnabled(!active);
     draw_players->setEnabled(!active);
     draw_play->setEnabled(!active && can_trial);
     draw_rink->setEnabled(!active && prepared && bool(rink_mask));
@@ -828,6 +831,7 @@ struct CameraExperimentDialog::Impl {
     enabled->setObjectName("experimentOverride_" + QString::fromLatin1(spec.id));
     auto* value = new QDoubleSpinBox();
     value->setObjectName("experimentValue_" + QString::fromLatin1(spec.id));
+    value->setMaximumWidth(110);
     value->setRange(spec.minimum / static_cast<double>(spec.divisor), spec.maximum / static_cast<double>(spec.divisor));
     value->setDecimals(spec.divisor == 1 ? 0 : spec.divisor == 10 ? 1 : 2);
     if (std::string(spec.id) == "Oversized_Player_Percent") {
@@ -835,7 +839,6 @@ struct CameraExperimentDialog::Impl {
       // clamping a copied value before it becomes an enabled trial override.
       value->setDecimals(std::numeric_limits<double>::max_digits10);
       value->setRange(0, std::numeric_limits<double>::max());
-      value->setMaximumWidth(180);
     }
     value->setSingleStep(1.0 / spec.divisor);
     // Prefer the resolved double over the spec's int, so a canonical value
@@ -907,7 +910,8 @@ struct CameraExperimentDialog::Impl {
       if (!control.enabled->isChecked())
         continue;
       const std::string key = control.spec.runtime_key;
-      if (key == "cancel-stop-on-opposite-dir" || key == "ignore-oversized-bboxes")
+      if (key == "cancel-stop-on-opposite-dir" || key == "ignore-oversized-bboxes" || key == "ignore-referees" ||
+          key == "ignore-goalies")
         values[key] = control.value->value() != 0;
       else if (control.spec.divisor == 1 && key != "oversized-bbox-percent")
         values[key] = static_cast<int>(control.value->value());
@@ -972,11 +976,11 @@ struct CameraExperimentDialog::Impl {
     snapshot["rink"] = 0;
     for (const char* option : {"anticipate", "goals", "zoom"})
       snapshot.erase(option);
-    work =
-        std::async(std::launch::async, [options, token, media, raw, playback_ms, initial_tuning, revision, snapshot]() mutable {
+    work = std::async(
+        std::launch::async, [options, token, media, raw, playback_ms, initial_tuning, revision, snapshot]() mutable {
           WorkResult result;
           result.tuning_revision = revision;
-      result.tuning_state = snapshot;
+          result.tuning_state = snapshot;
           try {
             const qint64 recorded_origin = CameraExperimentRecordingSourceOrigin(options).value_or(playback_ms);
             options.start_seconds += (playback_ms - recorded_origin) / 1000.0;
@@ -1089,27 +1093,28 @@ struct CameraExperimentDialog::Impl {
         update_live ? "Updating camera framing…" : "Restoring the same starting state and calculating this trial…");
     const auto revision = tuning_revision;
     const auto snapshot = tuning_state();
-    work = std::async(std::launch::async, [prepared, parameters, token, name, rink_setup, update_live, revision, snapshot]() {
-      WorkResult result;
-      result.live_update = update_live;
-      result.tuning_revision = revision;
-      result.tuning_state = snapshot;
-      if (rink_setup) {
-        auto native = prepared->RunTrial(name + " · native", parameters, token.get());
-        if (!native.ok()) {
-          result.error = native.status().ToString();
+    work = std::async(
+        std::launch::async, [prepared, parameters, token, name, rink_setup, update_live, revision, snapshot]() {
+          WorkResult result;
+          result.live_update = update_live;
+          result.tuning_revision = revision;
+          result.tuning_state = snapshot;
+          if (rink_setup) {
+            auto native = prepared->RunTrial(name + " · native", parameters, token.get());
+            if (!native.ok()) {
+              result.error = native.status().ToString();
+              return result;
+            }
+            result.native_trial = std::move(*native);
+          }
+          auto trial = prepared->RunTrial(
+              rink_setup ? name + " · rink-aware" : name, parameters, token.get(), rink_setup ? &*rink_setup : nullptr);
+          if (trial.ok())
+            result.trial = std::move(*trial);
+          else
+            result.error = trial.status().ToString();
           return result;
-        }
-        result.native_trial = std::move(*native);
-      }
-      auto trial = prepared->RunTrial(
-          rink_setup ? name + " · rink-aware" : name, parameters, token.get(), rink_setup ? &*rink_setup : nullptr);
-      if (trial.ok())
-        result.trial = std::move(*trial);
-      else
-        result.error = trial.status().ToString();
-      return result;
-    });
+        });
   }
 
   bool confirm_preview_source() {
@@ -1159,6 +1164,7 @@ struct CameraExperimentDialog::Impl {
     const auto end = session->end_pts_ns();
     const auto window = video->winId(); // QWidget access stays on Qt's thread.
     const bool reopen = !preview_open;
+    const bool stitched = preview_tabs->currentIndex() == 1;
     const bool repeat = loop->isChecked();
     const bool normal_speed = realtime->isChecked();
     const bool players = draw_players->isChecked(), play_drawing = draw_play->isChecked();
@@ -1171,6 +1177,7 @@ struct CameraExperimentDialog::Impl {
                     end,
                     window,
                     reopen,
+                    stitched,
                     repeat,
                     normal_speed,
                     play_video,
@@ -1188,7 +1195,9 @@ struct CameraExperimentDialog::Impl {
               frames->front().edge_rotation_left,
               frames->front().edge_rotation_right,
               error,
-              mask))
+              mask,
+              {},
+              stitched))
         return false;
       engine.SetOverlays(players, play_drawing, rink);
       engine.SetLoop(repeat);
@@ -1670,7 +1679,9 @@ CameraExperimentDialog::CameraExperimentDialog(
   left_layout->setContentsMargins(0, 0, 8, 0);
   s.video = new ExperimentVideoTarget(left);
   s.video->setObjectName("experimentVideoTarget");
-  auto* video_frame = new QGroupBox("Program preview");
+  // The tabs select one GPU output; the controls and native surface stay in
+  // place so switching never duplicates drafts or reallocates Qt windows.
+  auto* video_frame = new QWidget();
   auto* video_layout = new QVBoxLayout(video_frame);
   auto* preview_header = new QHBoxLayout();
   s.draw_players = new QCheckBox("Player boxes");
@@ -1705,6 +1716,12 @@ CameraExperimentDialog::CameraExperimentDialog(
   s.focus_button = new PreviewFocusButton(video_frame);
   s.focus_button->setObjectName("maximizeCameraExperimentPreviewButton");
   preview_header->addWidget(s.focus_button);
+  s.preview_tabs = new QTabBar(video_frame);
+  s.preview_tabs->setObjectName("experimentPreviewTabs");
+  s.preview_tabs->addTab(tab_icon("Program"), "Program");
+  s.preview_tabs->addTab(tab_icon("Stitched"), "Stitched");
+  s.preview_tabs->setExpanding(false);
+  video_layout->addWidget(s.preview_tabs);
   video_layout->addLayout(preview_header);
   video_layout->addWidget(s.video, 1);
   left_layout->addWidget(video_frame, 1);
@@ -1849,7 +1866,10 @@ CameraExperimentDialog::CameraExperimentDialog(
   };
   control_tab("Tracking", tracking_control_specs(defaults));
   control_tab("Motion", motion_control_specs(defaults));
-  control_tab("Players", player_control_specs(defaults));
+  auto player_controls = role_filter_control_specs(defaults);
+  const auto size_filters = player_control_specs(defaults);
+  player_controls.insert(player_controls.end(), size_filters.begin(), size_filters.end());
+  control_tab("Players", player_controls);
   auto* rink_tab = new QWidget();
   auto* rink_layout = new QVBoxLayout(rink_tab);
   s.rink_aware = new QCheckBox("Experimental rink-aware framing");
@@ -2074,6 +2094,16 @@ CameraExperimentDialog::CameraExperimentDialog(
     }
   });
   connect(s.stop_preview, &QPushButton::clicked, this, [this]() { impl_->close_preview(); });
+  connect(s.preview_tabs, &QTabBar::currentChanged, this, [this](int tab) {
+    auto& state = *impl_;
+    if (!state.preview_open)
+      return;
+    state.frame_ready = false;
+    state.preview_loading = true;
+    state.preview.Submit(
+        [stitched = tab == 1](auto& engine, auto* error) { return engine.SetStitched(stitched, error); });
+    state.update_controls();
+  });
   s.video->toggleFocus = [&s]() { s.set_preview_focus(!s.preview_focused); };
   s.video->requestRedraw = [&s]() { s.preview.RequestRedraw(); };
   s.plot->selectFrame = [&s](std::size_t index) {
@@ -2088,16 +2118,14 @@ CameraExperimentDialog::CameraExperimentDialog(
   connect(s.save, &QPushButton::clicked, this, [this]() {
     auto& state = *impl_;
     const int index = state.comparison->currentIndex() - 2;
-    if (!state.session || state.source_dirty || state.work.valid() ||
-        state.tuning_pending() || !state.uncropped->isChecked() || index < 0 ||
-        static_cast<std::size_t>(index) >= state.trials.size())
+    if (!state.session || state.source_dirty || state.work.valid() || state.tuning_pending() ||
+        !state.uncropped->isChecked() || index < 0 || static_cast<std::size_t>(index) >= state.trials.size())
       return;
     const QString path =
         QFileDialog::getSaveFileName(this, "Save camera experiment", "camera-trial.yaml", "YAML (*.yaml)");
     if (path.isEmpty())
       return;
-    if (state.work.valid() || state.tuning_pending() ||
-        index != state.comparison->currentIndex() - 2)
+    if (state.work.valid() || state.tuning_pending() || index != state.comparison->currentIndex() - 2)
       return;
     const auto media = state.media_binding();
     if (media.video_origin_pts_ns > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {

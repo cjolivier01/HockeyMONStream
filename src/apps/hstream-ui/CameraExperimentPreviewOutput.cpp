@@ -40,7 +40,7 @@ class NativeOutput final : public CameraExperimentPreviewOutput {
         settings.rink,
         nullptr);
     hm::gpu_preview::configure_recorded_rink_mask(sink_, settings.rink_mask);
-    hm::gpu_preview::set_source_geometry(sink_, 1280, 720);
+    hm::gpu_preview::set_source_geometry(sink_, settings.width, settings.height);
     return sink_;
   }
   void SetGeneration(std::uint64_t generation) override {

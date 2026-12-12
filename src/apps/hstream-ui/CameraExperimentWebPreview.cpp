@@ -468,7 +468,18 @@ class WebOutput final : public CameraExperimentPreviewOutput {
         batch && batch->frame_meta_list ? static_cast<const NvDsFrameMeta*>(batch->frame_meta_list->data) : nullptr;
     const auto flags = layers_.load();
     auto scene = hm::gpu_preview::BuildPreviewOverlayScene(
-        metadata, {"program", 1280, 720, 1280, 720, bool(flags & 1u), bool(flags & 2u), 0, 0}, commands_, nullptr);
+        metadata,
+        {"program",
+         output.video.width,
+         output.video.height,
+         output.video.width,
+         output.video.height,
+         bool(flags & 1u),
+         bool(flags & 2u),
+         0,
+         0},
+        commands_,
+        nullptr);
     std::shared_ptr<const hm::gpu_preview::RinkMaskImage> mask;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -508,7 +519,7 @@ class WebOutput final : public CameraExperimentPreviewOutput {
         {pixels, output.pitch, output.video.width, output.video.height},
         scene,
         commands_,
-        {"program", 1280, 720, bool(flags & 4u)},
+        {"program", output.video.width, output.video.height, bool(flags & 4u)},
         output.stream);
     return painted.status == hm::gpu_preview::PreviewPaintStatus::kOk ||
         painted.status == hm::gpu_preview::PreviewPaintStatus::kOverlaySuppressed;

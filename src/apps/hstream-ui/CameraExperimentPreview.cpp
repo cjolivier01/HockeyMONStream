@@ -107,6 +107,8 @@ struct CameraExperimentPreview::Impl {
   hm::playtracker_replay::MediaBinding media;
   unsigned canvas_width{0};
   unsigned canvas_height{0};
+  bool stitched{false};
+  unsigned output_width{1280}, output_height{720};
   std::shared_ptr<const std::vector<Frame>> frames;
   std::uint64_t end_pts_ns{0};
   std::uint64_t generation{0};
@@ -353,9 +355,9 @@ struct CameraExperimentPreview::Impl {
       g_object_set(
           self->cropper,
           "fixed-edge-rotation-angle-left",
-          static_cast<double>(self->frames->at(*index).edge_rotation_left),
+          self->stitched ? 0.0 : static_cast<double>(self->frames->at(*index).edge_rotation_left),
           "fixed-edge-rotation-angle-right",
-          static_cast<double>(self->frames->at(*index).edge_rotation_right),
+          self->stitched ? 0.0 : static_cast<double>(self->frames->at(*index).edge_rotation_right),
           nullptr);
       const auto& overlay = self->frames->at(*index).overlays;
       if (overlay && !hm::preview_overlay::add_prepared_overlay_snapshot_meta(frame, *overlay)) {
@@ -405,7 +407,8 @@ bool CameraExperimentPreview::Open(
     double right_rotation,
     std::string* error,
     std::shared_ptr<const hm::gpu_preview::RinkMaskImage> rink_mask,
-    std::shared_ptr<CameraExperimentPreviewOutput> output) {
+    std::shared_ptr<CameraExperimentPreviewOutput> output,
+    bool stitched) {
   Close();
   if (!canvas_width || !canvas_height || !media.width || !media.height || (!window_id && !output) ||
       media.video_origin_pts_ns > G_MAXINT64 || media.telemetry_origin_pts_ns > G_MAXINT64)
@@ -423,6 +426,14 @@ bool CameraExperimentPreview::Open(
   s.media = media;
   s.canvas_width = canvas_width;
   s.canvas_height = canvas_height;
+  s.stitched = stitched;
+  if (stitched) {
+    // Fit the full panorama inside the same bounded preview budget. Keep its
+    // aspect ratio; the native renderer and web transport supply letterboxing.
+    const double scale = std::min(1280.0 / canvas_width, 720.0 / canvas_height);
+    s.output_width = std::max(2U, static_cast<unsigned>(canvas_width * scale) & ~1U);
+    s.output_height = std::max(2U, static_cast<unsigned>(canvas_height * scale) & ~1U);
+  }
   s.window_id = window_id;
   s.left_rotation = left_rotation;
   s.right_rotation = right_rotation;
@@ -446,7 +457,9 @@ bool CameraExperimentPreview::Impl::build_graph(std::string* error) {
        s.draw_players.load(),
        s.draw_play.load(),
        s.draw_rink.load(),
-       s.rink_mask},
+       s.rink_mask,
+       s.output_width,
+       s.output_height},
       error);
   std::vector<GstElement*> elements{s.converter, capsfilter, s.cropper, s.sink};
   if (!media.stitching)
@@ -483,19 +496,20 @@ bool CameraExperimentPreview::Impl::build_graph(std::string* error) {
       "plugin-type",
       "playcropper",
       "output-width",
-      1280U,
+      s.output_width,
       "output-height",
-      720U,
+      s.output_height,
       "num-batch-buffers",
       1U,
       "num-output-buffers",
       2U,
       "plugin-private-config",
-      "show-scoreboard=0;show=0;no-crop=0;transform-object-meta=0",
+      stitched ? "show-scoreboard=0;show=0;no-crop=1;transform-object-meta=0"
+               : "show-scoreboard=0;show=0;no-crop=0;transform-object-meta=0",
       "fixed-edge-rotation-angle-left",
-      left_rotation,
+      stitched ? 0.0 : left_rotation,
       "fixed-edge-rotation-angle-right",
-      right_rotation,
+      stitched ? 0.0 : right_rotation,
       nullptr);
   if (media.stitching && !media.stitching->high_bit_depth) {
     // Match production: grade 8-bit sources once, after the camera crop.
@@ -565,6 +579,34 @@ bool CameraExperimentPreview::UpdateTrajectory(std::shared_ptr<const std::vector
   // Re-present the current sample through the existing generation fence. Old
   // queued crops must not acknowledge the new trajectory, even at range end.
   return Seek(current, playing, error);
+}
+
+bool CameraExperimentPreview::SetStitched(bool stitched, std::string* error) {
+  auto& s = *impl_;
+  if (s.stitched == stitched)
+    return true;
+  if (s.rebuilding.valid() || s.seeking)
+    return fail(error, "Wait for the selected frame before switching previews.");
+  if (!s.frames || s.frames->empty())
+    return fail(error, "Prepare a camera trajectory before switching previews.");
+  const auto media = s.media;
+  const auto frames = s.frames;
+  const auto mask = s.rink_mask;
+  const auto output = s.output;
+  const auto width = s.canvas_width, height = s.canvas_height;
+  const auto window = s.window_id, end = s.end_pts_ns;
+  const auto left = s.left_rotation, right = s.right_rotation;
+  const auto current = s.presented.value_or(s.target);
+  const bool playing = s.playing, loop = s.loop, realtime = s.realtime;
+  const bool players = s.draw_players, play = s.draw_play, rink = s.draw_rink;
+  // Retire old surfaces before changing caps. Open never recalibrates: raw
+  // inputs load only the prepared stitching maps, archives reuse their binding.
+  if (!Open(media, width, height, window, left, right, error, mask, output, stitched))
+    return false;
+  SetLoop(loop);
+  SetRealtime(realtime);
+  SetOverlays(players, play, rink);
+  return SetTrajectory(frames, end, error, playing, current);
 }
 
 bool CameraExperimentPreview::Seek(std::size_t index, bool play, std::string* error) {
