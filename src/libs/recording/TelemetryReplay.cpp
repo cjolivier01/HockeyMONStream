@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "hstream/src/libs/media/StereoFramePlan.h"
 #include "hstream/src/libs/recording/Database.h"
 
 namespace hm::recording {
@@ -38,9 +39,9 @@ void Same(const YAML::Node& recorded, const YAML::Node& current, const std::stri
   Require(YAML::Dump(before) == YAML::Dump(after), "recorded " + path + " differs from this run");
 }
 uint64_t Origin(const YAML::Node& archive) {
-  if (const auto origin = At(archive, "launch.first-sample-time-ns"); origin.IsDefined())
-    return origin.as<uint64_t>();
   if (const auto origin = At(archive, "launch.start-time-ns"); origin.IsDefined())
+    return origin.as<uint64_t>();
+  if (const auto origin = At(archive, "launch.first-sample-time-ns"); origin.IsDefined())
     return origin.as<uint64_t>();
   // Legacy UI archives carry both a saved playback start and the exact command.
   // Only an explicitly recorded zero start is unambiguous without a time parser.
@@ -135,8 +136,24 @@ struct TelemetryReplay::Impl {
   uint32_t width = 0, height = 0;
   int fps_n = 0, fps_d = 0;
   std::optional<uint64_t> end_pts;
+  int source_n[2]{}, source_d[2]{};
+  double left_offset_frames = 0;
   std::unique_ptr<Statement> frame, detections, tracks;
   std::optional<std::pair<uint64_t, ReplaySample>> cached;
+
+  uint64_t FrameAt(uint64_t ns, int n, int d) const {
+    if (int64_t(source_n[0]) * source_d[1] != int64_t(source_n[1]) * source_d[0]) {
+      // Mixed-rate pairing starts its rational clock at the first native frame
+      // after trim, then advances by an integer stride on each camera.
+      return FrameAtOrAfter(ns, n, d);
+    }
+    // Equal-rate pairing retains fractional synchronization. Use the exact
+    // source planner: rounding the synchronized timestamp alone can select the
+    // adjacent frame at a sub-frame seek or clip boundary.
+    const auto plan = hm::media::PlanStereoFrames(double(ns) / 1000000000, left_offset_frames, 0, n, d);
+    Require(plan.ok(), plan.status().ToString());
+    return plan->left_frame;
+  }
 
   void Open() {
     db.Validate();
@@ -205,6 +222,20 @@ struct TelemetryReplay::Impl {
     for (const auto* key :
          {"stitching.input_start_times", "stitching.input_cameras", "stitching.post_stitch_rotate_degrees"})
       Same(recorded, request.configuration, key);
+    for (int camera = 0; camera < 2; ++camera) {
+      const auto path = "pipeline.source" + std::to_string(camera);
+      source_n[camera] = At(recorded, path + ".camera-fps-n").as<int>(0);
+      source_d[camera] = At(recorded, path + ".camera-fps-d").as<int>(0);
+    }
+    const auto left_ns = At(recorded, "pipeline.hmstitcher.left-frame-offset-ns").as<uint64_t>();
+    auto offset = At(recorded, "game.stitching.frame_offsets.left");
+    if (!offset.IsDefined() || offset.IsNull())
+      offset = At(recorded, "stitching.frame_offsets.left");
+    Require(
+        !left_ns || (offset.IsScalar() && source_n[0] > 0 && source_d[0] > 0 && source_n[1] > 0 && source_d[1] > 0),
+        "recording lacks the source clock needed for fractional synchronization");
+    if (offset.IsScalar())
+      left_offset_frames = offset.as<double>();
     if (request.selection.mode == ReplayMode::kTracks)
       Same(recorded, request.configuration, "ice_boundaries", true);
     // The selected class vocabulary must retain its recorded meaning even though
@@ -365,15 +396,20 @@ absl::Status TelemetryReplay::ConfigureClock(int n, int d, uint32_t width, uint3
   try {
     auto& p = *impl_;
     Require(n > 0 && d > 0 && width == p.width && height == p.height, "current frame rate/canvas is incompatible");
-    const auto before = FrameAtOrAfter(p.origin, n, d), after = FrameAtOrAfter(p.request.start_ns, n, d);
-    const auto detector_start = FrameAtOrAfter(p.detector_origin, n, d);
+    if (p.source_n[0] > 0 && p.source_d[0] > 0 && p.source_n[1] > 0 && p.source_d[1] > 0) {
+      const int slower = int64_t(p.source_n[0]) * p.source_d[1] <= int64_t(p.source_n[1]) * p.source_d[0] ? 0 : 1;
+      Require(
+          int64_t(p.source_n[slower]) * d == int64_t(n) * p.source_d[slower], "recorded source rate is incompatible");
+    }
+    const auto before = p.FrameAt(p.origin, n, d), after = p.FrameAt(p.request.start_ns, n, d);
+    const auto detector_start = p.FrameAt(p.detector_origin, n, d);
     Require(before >= detector_start, "detector origin follows the recording");
     p.detector_phase = (before - detector_start) % (p.interval + 1);
     Require(after >= before, "requested playback starts before the recording");
     p.offset = after - before;
     Require(p.offset < p.count, "requested playback starts after the recording");
     if (p.request.end_ns) {
-      const auto end_frame = FrameAtOrAfter(*p.request.end_ns, n, d);
+      const auto end_frame = p.FrameAt(*p.request.end_ns, n, d);
       Require(end_frame > after && end_frame <= before + p.count, "recording does not cover the requested end");
       p.end_pts = static_cast<uint64_t>((static_cast<unsigned __int128>(end_frame - after) * d * 1000000000) / n);
     }
@@ -392,6 +428,10 @@ absl::Status TelemetryReplay::ConfigureClock(int n, int d, uint32_t width, uint3
 std::optional<uint64_t> TelemetryReplay::end_pts_ns() const {
   std::lock_guard<std::mutex> lock(impl_->mutex);
   return impl_->end_pts;
+}
+std::optional<uint64_t> TelemetryReplay::end_time_ns() const {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  return impl_->request.end_ns;
 }
 absl::StatusOr<ReplaySample> TelemetryReplay::Read(uint64_t pts_ns) {
   std::lock_guard<std::mutex> lock(impl_->mutex);

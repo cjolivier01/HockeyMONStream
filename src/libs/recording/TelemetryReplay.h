@@ -59,6 +59,7 @@ class TelemetryReplay {
   ~TelemetryReplay();
   absl::Status LimitEnd(uint64_t source_end_ns);
   absl::Status ConfigureClock(int fps_n, int fps_d, uint32_t width, uint32_t height);
+  std::optional<uint64_t> end_time_ns() const;
   // First rebased frame PTS outside the requested range, after ConfigureClock.
   std::optional<uint64_t> end_pts_ns() const;
   absl::StatusOr<ReplaySample> Read(uint64_t pts_ns);

@@ -19,7 +19,7 @@ cc_library(
     hdrs = ["TelemetryReplay.h"],
     include_prefix = "hstream/src/libs/recording",
     visibility = ["//visibility:public"],
-    deps = [":recording", "@yaml-cpp", "@com_google_absl//absl/status:statusor"],
+    deps = [":recording", "//src/libs/media:stereo_frame_plan", "@yaml-cpp", "@com_google_absl//absl/status:statusor"],
 )
 
 cc_test(

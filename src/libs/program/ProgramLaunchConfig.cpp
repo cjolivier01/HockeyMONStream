@@ -124,24 +124,33 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     const float representative = 0.5f * (angle->first + angle->second);
     for (auto box : result.camera["live-boxes"])
       box["arena-angle-from-vertical"] = std::to_string(representative);
-    const auto inference_file = Reference(result.configuration, roots, "pipeline.primary-gie.config-file");
-    if (!inference_file.ok())
-      return inference_file.status();
-    result.inference_file = fs::canonical(*inference_file);
-    result.inference_text = ReadText(result.inference_file);
-    result.inference = YAML::Load(result.inference_text);
-    const auto tiling =
-        detection::ReadTileInferenceSettings(result.configuration.values["pipeline"]["primary-gie"]["tiled-inference"]);
-    if (!tiling.ok())
-      return tiling.status();
-    result.tiling = *tiling;
-    if (result.tiling && Rank(result.configuration.ranks, "pipeline.primary-gie.batch-size") >= 1 &&
-        result.configuration.values["pipeline"]["primary-gie"]["batch-size"].as<int>() != 2)
-      return absl::InvalidArgumentError("Two-tile inference requires primary-gie.batch-size=2");
-    if (result.inference["person-roles"])
-      result.camera["person-roles"] = YAML::Clone(result.inference["person-roles"]);
-    if (!result.inference.IsMap() || !result.inference["property"].IsMap())
-      return absl::InvalidArgumentError("Program requires an inference YAML property map");
+    const auto reuse = recording::ReadReplaySelection(result.configuration.values);
+    if (!reuse.ok())
+      return reuse.status();
+    if (reuse->mode == recording::ReplayMode::kOff) {
+      const auto inference_file = Reference(result.configuration, roots, "pipeline.primary-gie.config-file");
+      if (!inference_file.ok())
+        return inference_file.status();
+      result.inference_file = fs::canonical(*inference_file);
+      result.inference_text = ReadText(result.inference_file);
+      result.inference = YAML::Load(result.inference_text);
+      const auto tiling = detection::ReadTileInferenceSettings(
+          result.configuration.values["pipeline"]["primary-gie"]["tiled-inference"]);
+      if (!tiling.ok())
+        return tiling.status();
+      result.tiling = *tiling;
+      if (result.tiling && Rank(result.configuration.ranks, "pipeline.primary-gie.batch-size") >= 1 &&
+          result.configuration.values["pipeline"]["primary-gie"]["batch-size"].as<int>() != 2)
+        return absl::InvalidArgumentError("Two-tile inference requires primary-gie.batch-size=2");
+      if (result.inference["person-roles"])
+        result.camera["person-roles"] = YAML::Clone(result.inference["person-roles"]);
+      if (!result.inference.IsMap() || !result.inference["property"].IsMap())
+        return absl::InvalidArgumentError("Program requires an inference YAML property map");
+    } else {
+      // Replay supplies the archived detector vocabulary after source and
+      // calibration validation. None of the current detector assets are used.
+      result.inference = YAML::Node(YAML::NodeType::Map);
+    }
     std::map<std::string, std::vector<std::string>> chapter_names;
     for (size_t index = 0; index < 2; ++index) {
       const std::string name = index ? "right" : "left";

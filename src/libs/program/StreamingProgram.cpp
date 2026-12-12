@@ -1556,6 +1556,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // The rates count from here, as the default runner's do: the preparation is not part of them.
   r.reset_rates();
   const char* reason = "source-eos";
+  const auto replay_end = launch.telemetry_replay ? launch.telemetry_replay->end_time_ns() : std::nullopt;
   for (;;) {
     // A run with nothing left to play ends, and takes no further command: a
     // pause now would hold a run that has finished. Only a run whose last
@@ -1582,8 +1583,15 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     // A seek may have moved the run, to the recording's end among other
     // places. Leave both camera pads active until the mux has delivered its
     // last pair.
-    if (!Take(r.reader.Peek()))
+    const auto next_pair = Take(r.reader.Peek());
+    if (!next_pair)
       break;
+    // Replay's end is exclusive. Never submit the first pair outside it: the
+    // replacement element drops that pair, so it cannot count toward settled().
+    if (replay_end && next_pair->time >= *replay_end) {
+      reason = "end-boundary";
+      break;
+    }
     auto next = source->PushNext(&timing);
     {
       std::lock_guard lock(mutex);

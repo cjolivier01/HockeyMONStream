@@ -472,15 +472,16 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     YAML::Node references;
     references["resolved"] = YAML::Clone(launch.configuration.values);
     references["resolved"]["pipeline"]["ds-playtracker"]["config-file"] = launch.camera_file.string();
-    references["resolved"]["pipeline"]["primary-gie"]["config-file"] = launch.inference_file.string();
+    if (!launch.inference_file.empty())
+      references["resolved"]["pipeline"]["primary-gie"]["config-file"] = launch.inference_file.string();
     references["app"]["config-file"] = launch.application_file.string();
     referenced_files = Take(SnapshotTelemetryConfigFiles(
         references, {launch.application_file.parent_path(), std::filesystem::current_path()}));
     hm::program::UseLaunchTexts(
         referenced_files,
-        {{launch.application_file, launch.application_text},
-         {launch.camera_file, launch.camera_text},
-         {launch.inference_file, launch.inference_text}});
+        {{launch.application_file, launch.application_text}, {launch.camera_file, launch.camera_text}});
+    if (!launch.inference_file.empty())
+      hm::program::UseLaunchTexts(referenced_files, {{launch.inference_file, launch.inference_text}});
   }
 #endif
   {
@@ -868,6 +869,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (rink_framing)
       record.rink_camera_directory = launch.game;
     auto archive = hm::program::ProgramRunConfiguration(launch.configuration, launch.saved_game, record);
+    for (size_t camera = 0; camera < 2; ++camera) {
+      const auto& info = source->video_info(camera);
+      auto settings = archive["resolved"]["pipeline"]["source" + std::to_string(camera)];
+      settings["camera-fps-n"] = info.fps_n;
+      settings["camera-fps-d"] = info.fps_d;
+    }
     archive["source-files"] = Take(hm::recording::SnapshotReplaySources(archive["resolved"], launch.game));
     if (launch.telemetry_replay) {
       archive["launch"]["detector-origin-time-ns"] = launch.telemetry_replay->detector_origin_ns();
@@ -1388,7 +1395,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   if (!service_control())
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
   // A queued startup seek may land exactly at EOS and leave no input pair.
+  const auto replay_end = launch.telemetry_replay ? launch.telemetry_replay->end_time_ns() : std::nullopt;
   while (pair) {
+    if (replay_end && pair->time >= *replay_end) {
+      clip_reason = "end-boundary";
+      break;
+    }
     const auto completed = Take(processor->Process(
         pair->sequence,
         pair->cameras[0].sample.get(),

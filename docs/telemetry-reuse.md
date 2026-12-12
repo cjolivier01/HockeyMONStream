@@ -14,6 +14,7 @@ browsing to another database. The browser selects a completed result belonging t
 the same project. Save Preset retains the selection; Reset restores the baseline.
 The selection is locked during playback. Seeking is disabled: choose Playback
 start before launching a new run.
+Replay selections belong to a game and are unavailable in the global Defaults editor.
 
 The browser freezes the artifact, camera selection and file identity at admission,
 charges the private copy to the run's storage reservation, and verifies the copy
@@ -47,6 +48,8 @@ on each frame. Track reuse also requires the original mask bytes and rink-filter
 settings. Detection reuse permits a different completed mask/filter configuration.
 Private game directory names and playlist aliases may differ between runs when
 they resolve to the same ordered immutable files.
+Equal-rate cameras retain their fractional synchronization when mapping playback
+starts and ends; mixed-rate cameras use the rebased slower frame clock.
 
 New captures archive canonical camera paths, file sizes and nanosecond change and
 modification times, plus the detector's class configuration and label text. Inputs

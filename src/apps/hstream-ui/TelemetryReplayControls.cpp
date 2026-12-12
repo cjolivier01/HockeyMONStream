@@ -91,7 +91,8 @@ void TelemetryReplayControls::loadConfig(const YAML::Node& effective, const QStr
   loading_ = true;
   database_->clear();
   std::vector<std::pair<uint64_t, QString>> recordings;
-  for (const auto& name : QDir(game).entryList({"*.db", "*.sqlite", "*.sqlite3"}, QDir::Files)) {
+  for (const auto& name :
+       game.isEmpty() ? QStringList() : QDir(game).entryList({"*.db", "*.sqlite", "*.sqlite3"}, QDir::Files)) {
     try {
       const auto generation = hm::recording::TelemetryDatabaseGeneration(name.toStdString());
       if (generation)

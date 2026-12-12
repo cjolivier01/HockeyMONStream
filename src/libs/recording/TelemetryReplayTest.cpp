@@ -35,6 +35,7 @@ int main(int argc, char** argv) {
     auto replay = Take(TelemetryReplay::Open(request));
     Check(replay->ConfigureClock(10, 1, 160, 90));
     Check(replay->end_pts_ns() == 400000000, "exclusive end on the rebased frame clock");
+    Check(replay->end_time_ns() == 1400000000, "producer sees the effective absolute range end");
     const auto first = Take(replay->Read(0));
     Check(
         first.inferred && first.detections.size() == 1 && first.tracks.at(0).id == UINT64_MAX - 1,
@@ -110,6 +111,38 @@ int main(int argc, char** argv) {
     Check(
         !Take(replay->Read(0)).inferred && Take(replay->Read(100000000)).inferred,
         "recaptured subrange retains original detector phase");
+    replay.reset();
+    auto fractional = YAML::Clone(config);
+    fractional["game"]["stitching"]["frame_offsets"]["left"] = 2.5;
+    fractional["pipeline"]["hmstitcher"]["left-frame-offset-ns"] = 250000000;
+    for (const auto* source : {"source0", "source1"}) {
+      fractional["pipeline"][source]["camera-fps-n"] = 10;
+      fractional["pipeline"][source]["camera-fps-d"] = 1;
+    }
+    Fixture(root / "fractional.db", fractional);
+    request.selection.database = "fractional.db";
+    request.configuration.reset(fractional);
+    request.start_ns = 1010000000;
+    request.end_ns = 1400000000;
+    replay = Take(TelemetryReplay::Open(request));
+    Check(replay->ConfigureClock(10, 1, 160, 90));
+    Check(Take(replay->Read(0)).sample_id == 1, "fractional trim keeps the same first frame for a sub-frame seek");
+    request.start_ns = 1060000000;
+    replay = Take(TelemetryReplay::Open(request));
+    Check(replay->ConfigureClock(10, 1, 160, 90));
+    Check(
+        Take(replay->Read(0)).sample_id == 2 && replay->end_pts_ns() == 300000000,
+        "fractional trim advances only after the actual source frame boundary");
+    replay.reset();
+    fractional["pipeline"]["source0"]["camera-fps-n"] = 20;
+    fractional["pipeline"]["hmstitcher"]["left-frame-offset-ns"] = 125000000;
+    Fixture(root / "mixed.db", fractional);
+    request.selection.database = "mixed.db";
+    request.configuration.reset(fractional);
+    request.start_ns = 1010000000;
+    replay = Take(TelemetryReplay::Open(request));
+    Check(replay->ConfigureClock(10, 1, 160, 90));
+    Check(Take(replay->Read(0)).sample_id == 2, "mixed-rate pairing uses its rebased slower rational clock");
     replay.reset();
     std::filesystem::remove_all(root);
     std::cout << "Telemetry replay checks passed\n";

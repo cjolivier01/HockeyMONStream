@@ -12015,7 +12015,8 @@ void HStreamWindow::loadDetectorPrecision(const YAML::Node& config) {
     return;
   if (telemetry_replay_controls_)
     telemetry_replay_controls_->loadConfig(
-        merge_yaml_maps(baseline_config_, config), gameDirectory(game_id_edit_->text().trimmed()));
+        editing_defaults_ ? baseline_config_ : merge_yaml_maps(baseline_config_, config),
+        editing_defaults_ ? QString() : gameDirectory(game_id_edit_->text().trimmed()));
   if (tiled_detection_check_) {
     const auto resolved = merge_yaml_maps(baseline_config_, config);
     const int enabled = resolved["pipeline"]["primary-gie"]["tiled-inference"]["enable"].as<int>();
@@ -19893,7 +19894,8 @@ void HStreamWindow::updateRunControls() {
     tiled_detection_check_->setEnabled(
         !historical_observations && !backend_.isHockeyMon() && !external_operation && !running && !finalizing);
   if (telemetry_replay_controls_)
-    telemetry_replay_controls_->setEnabled(!backend_.isHockeyMon() && !external_operation && !running && !finalizing);
+    telemetry_replay_controls_->setEnabled(
+        !editing_defaults_ && !backend_.isHockeyMon() && !external_operation && !running && !finalizing);
   if (ownership_notice_) {
     ownership_notice_->setText(ownership_notice);
     ownership_notice_->setVisible(!ownership_notice.isEmpty());
@@ -20505,6 +20507,7 @@ bool HStreamWindow::saveDefaultsPreset() {
   remove_yaml_path(config, {"hstream_ui", "job"});
   remove_yaml_path(config, {"hstream_ui", "generated_runtime_keys"});
   remove_yaml_path(config, {"hstream_ui", "generated_runtime_values"});
+  remove_yaml_path(config, {"telemetry", "reuse"});
   YAML::Node reference = merge_yaml_maps(baseline_config_, defaults_template_);
   config = preset_difference(config, reference);
   const auto status = hm::stitching::publish_named_file(*path, YAML::Dump(config) + "\n");
@@ -22513,7 +22516,7 @@ bool HStreamWindow::applySavedControlConfig(
     }
   }
   const auto previous_mask_time = hm::stitching::read_rink_mask_frame_time(merge_yaml_maps(baseline_config_, config));
-  if (!backend_.isHockeyMon() && telemetry_replay_controls_)
+  if (!editing_defaults_ && !backend_.isHockeyMon() && telemetry_replay_controls_)
     telemetry_replay_controls_->applyChanges(config);
   if (!backend_.isHockeyMon() && tiled_detection_check_ && tiled_detection_check_->isChecked() != saved_tiled_detection_)
     config["pipeline"]["primary-gie"]["tiled-inference"]["enable"] = tiled_detection_check_->isChecked() ? 1 : 0;
