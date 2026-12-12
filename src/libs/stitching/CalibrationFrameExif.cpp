@@ -27,6 +27,9 @@ namespace hm::stitching {
 namespace {
 // Only request useful EXIF counterparts and timing. In particular, do not retain
 // the millions of gyro/accelerometer samples in long action-camera recordings.
+// GoproFrameDocument.cpp writes what ExifTool prints for this list from a GoPro
+// chapter, and gopro_frame_metadata_test asks ExifTool for a copy of it
+// (kRequested): a tag added here has to be added in both.
 const char* const kTags[] = {
     "Make",
     "Model",

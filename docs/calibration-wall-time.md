@@ -140,6 +140,15 @@ within a few seconds of the NFS figures.
   on the UI thread, then runs `nona` on the full-size stills for a 1600 pixel
   preview. The crop dialog also keeps Accept disabled until a CPU run of two
   models finishes (8.8 s), even for a manual crop.
+- **A metadata read without ExifTool, not used yet.**
+  `frame_exif::ReadGoproRangeMetadata` reads a GoPro chapter's camera fields
+  and the telemetry of the frames asked for from the chapter's own metadata
+  track, and gives the tags ExifTool's `-ee` read gives. For one frame of an
+  11 GB chapter on NFS it takes 6 to 12 ms with the file's pages not cached
+  and 0.5 to 0.8 ms with them cached. The stills are still tagged from
+  ExifTool's read: `CalibrationFrameExifWriter` does not call the reader, and
+  no calibration prints its `frame-exif-native` record.
+  `docs/calibration-frame-exif.md` says what it takes and how it was compared.
 
 ## What runs more than once
 

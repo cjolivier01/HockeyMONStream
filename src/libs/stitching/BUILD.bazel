@@ -919,13 +919,15 @@ cc_library(
 
 cc_library(
     name = "calibration_frame_exif",
-    srcs = ["CalibrationFrameExif.cpp"],
+    srcs = ["CalibrationFrameExif.cpp", "GoproFrameMetadata.cpp"],
     data = ["@exiftool//:runtime"],
-    hdrs = ["CalibrationFrameExif.h"],
+    hdrs = ["CalibrationFrameExif.h", "GoproFrameMetadata.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
+        ":gopro_frame_document",
         "//src/libs/common:process",
+        "//src/libs/common:step_timing",
         "@bazel_tools//tools/cpp/runfiles",
         "@yaml-cpp",
         "@com_google_absl//absl/status:status",
@@ -941,6 +943,37 @@ cc_test(
         "//src/libs/common:process",
         "@bazel_tools//tools/cpp/runfiles",
         "@yaml-cpp",
+    ],
+)
+
+# What ExifTool prints for the frames of a GoPro chapter, written without ExifTool. It sits below
+# :calibration_frame_exif, whose GoproFrameMetadata.cpp parses it, so that the frame EXIF writer can use the reader.
+cc_library(
+    name = "gopro_frame_document",
+    srcs = ["GoproFrameDocument.cpp"],
+    hdrs = ["GoproFrameDocument.h"],
+    # The numbers must come out as ExifTool's do: separate IEEE operations, never a fused multiply-add.
+    copts = ["-ffp-contract=off"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:private"],
+    deps = [
+        "@com_google_absl//absl/status:status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# Compares the reader with the pinned ExifTool, which :calibration_frame_exif carries; needs perl on PATH. It reads
+# tens of thousands of frames one at a time: about 20 to 25 s on a desktop, 70 to 90 s on the Jetson and four minutes
+# under ASan and UBSan. A busy desktop has taken 67 s and a busy Jetson 163 s.
+cc_test(
+    name = "gopro_frame_metadata_test",
+    timeout = "long",
+    srcs = ["GoproFrameMetadataTest.cpp"],
+    deps = [
+        ":calibration_frame_exif",
+        ":gopro_frame_document",
+        "//src/libs/common:process",
+        "@bazel_tools//tools/cpp/runfiles",
     ],
 )
 
