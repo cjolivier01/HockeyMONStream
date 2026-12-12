@@ -220,7 +220,7 @@ git_repository(
 ################################ HockeyMON Sub-Modules ################################
 git_repository(
     name = "hm-cupano",
-    commit = "733936a44eb994b2c6b4a7a08e0787d05570f569",
+    commit = "3a325c49ec77aa815a694d3501e3798d825f18a7",
     patch_args = ["-p1"],
     patches = ["//third_party/patches:hm_cupano_cuda_boundary.patch"],
     repo_mapping = {"@local_rocm": "@hstream_rocm"},
