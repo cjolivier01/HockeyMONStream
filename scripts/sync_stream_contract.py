@@ -72,11 +72,7 @@ ROUNDED_EXPERIMENT_CONTROLS = frozenset(
 
 def experiment_control_ids(specs):
     """All Program play-tracking overrides, mirroring ExperimentControlIds()."""
-    return {
-        identifier
-        for identifier, spec in specs.items()
-        if spec["runtime_key"]
-    }
+    return {identifier for identifier, spec in specs.items() if spec["runtime_key"]}
 
 
 def valid_experiment_control(spec, value):
@@ -980,6 +976,12 @@ def generate(root, *, native_revision=None, include_revision=True):
         minimum=0,
         maximum=1,
     )
+    add(
+        "stitching.minimize_blend",
+        "Stitching and cameras",
+        label="Minimize blend (next run)",
+    )
+    fields[-1].update(qt_control_id="minimizeBlendCheck", qt_order=6)
     add("stitching.max_blend_levels", "Stitching and cameras", minimum=1, maximum=16)
     add("stitching.projection_framing.auto_fov", "Projection")
     add(

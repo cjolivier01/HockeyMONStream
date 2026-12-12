@@ -94,6 +94,7 @@ const std::set<QString>& control_roots() {
       "stitching.rink_mask_frame_time_default",
       "stitching.blend_mode",
       "stitching.blend_feather_fraction",
+      "stitching.minimize_blend",
       "stitching.dtype",
       "rink.camera.fixed_edge_rotation_angle",
       "hstream_ui.stitching_calibration.control_points",
@@ -345,6 +346,7 @@ void remove_native_aliases(YAML::Node config, const QJsonObject& before, const Q
   const bool rotation = changed("stitching", "post_stitch_rotate_degrees");
   const bool blend_mode = changed("stitching", "blend_mode");
   const bool blend_feather = changed("stitching", "blend_feather_fraction");
+  const bool minimize_blend = changed("stitching", "minimize_blend");
   const auto old_camera = before.value("rink").toObject().value("camera").toObject();
   const auto new_camera = desired.value("rink").toObject().value("camera").toObject();
   const bool angles = old_camera.value("fixed_edge_rotation_angle") != new_camera.value("fixed_edge_rotation_angle");
@@ -371,11 +373,14 @@ void remove_native_aliases(YAML::Node config, const QJsonObject& before, const Q
             "fixed_edge_rotation_angle_right",
             "blend-mode",
             "blend_mode",
+            "minimize-blend",
+            "minimize_blend",
             "blend-feather-fraction",
             "blend_feather_fraction"})
         if ((width && std::string(key).find("width") != std::string::npos) ||
             (rotation && std::string(key).rfind("post", 0) == 0) ||
             (angles && std::string(key).rfind("fixed", 0) == 0) ||
+            (minimize_blend && (std::string(key) == "minimize-blend" || std::string(key) == "minimize_blend")) ||
             (blend_mode && (std::string(key) == "blend-mode" || std::string(key) == "blend_mode")) ||
             (blend_feather &&
              (std::string(key) == "blend-feather-fraction" || std::string(key) == "blend_feather_fraction")))

@@ -168,6 +168,7 @@ absl::StatusOr<StitchingExperimentFrameInspection> InspectStitchingExperimentFra
 struct StitchingExperimentBlend {
   std::string mode;
   std::optional<double> feather_fraction;
+  std::optional<bool> minimize_blend;
 };
 
 // Builds the exact config document published by selection. Exposed so the

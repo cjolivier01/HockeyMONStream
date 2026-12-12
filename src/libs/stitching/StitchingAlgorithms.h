@@ -57,6 +57,10 @@ absl::Status WriteBlendSettings(
     const std::string& mode,
     const std::optional<double>& feather_fraction = std::nullopt);
 
+// Required baseline value; later layers override earlier ones, with the native key winning ties.
+absl::StatusOr<bool> ResolveMinimizeBlend(const std::vector<YAML::Node>& layers);
+absl::Status WriteMinimizeBlend(YAML::Node config, bool enabled);
+
 enum class StitchProjection {
   kRectilinear,
   kCylindrical,

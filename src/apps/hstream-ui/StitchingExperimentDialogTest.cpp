@@ -4020,7 +4020,7 @@ void exercise_blend_preview(const QString& game, const QString& root) {
       game + "/_hockeymon/config.yaml",
       "game:\n  videos:\n    left: [left.mp4]\n    right: [right.mp4]\n"
       "stitching: {blend_mode: laplacian, blend_feather_fraction: 0.05}\n"
-      "pipeline: {hmstitcher: {private-properties: {blend_mode: Alpha, blend_feather_fraction: 0.2}}}\n");
+      "pipeline: {hmstitcher: {minimize-blend: 1, private-properties: {blend_mode: Alpha, blend_feather_fraction: 0.2}}}\n");
   const QString captured = root + "/blend-preview-args";
   const QString runner = root + "/blend-runner.sh";
   write(
@@ -4040,6 +4040,8 @@ void exercise_blend_preview(const QString& game, const QString& root) {
       game, runner, root, root + "/_hockeymon/config.yaml", environment, 100, 1, "00:00:00");
   dialog.show();
 
+  auto* minimize = widget<QCheckBox>(dialog, "stitchExperimentMinimizeBlend");
+  require(minimize->isChecked(), "Preview must inherit the main config's native minimize blend override");
   auto* blend = widget<QComboBox>(dialog, "stitchExperimentBlendMode");
   auto* feather = widget<QDoubleSpinBox>(dialog, "stitchExperimentBlendFeather");
   auto* feather_row = widget<QWidget>(dialog, "stitchExperimentBlendFeatherRow");
@@ -4081,6 +4083,7 @@ void exercise_blend_preview(const QString& game, const QString& root) {
   require(
       laplacian_args.contains("--options=stitching.blend_mode=laplacian"),
       "The preview must carry the selected seam blend");
+  require(laplacian_args.contains("stitching.minimize_blend=true"), "Preview must carry inherited minimize blend");
   require(!laplacian_args.contains("blend_feather_fraction"), "A mode without a width must not send one");
   // The calibration is unchanged by any of this, which is the point of offering blend here.
   require(laplacian_args.contains("--stitching-calibration-only"), "The preview must stay a stitching-only graph");
@@ -4088,8 +4091,10 @@ void exercise_blend_preview(const QString& game, const QString& root) {
 
   blend->setCurrentIndex(blend->findData("alpha"));
   feather->setValue(0.3);
+  minimize->setChecked(false);
   passage->setTime(QTime(0, 1, 3));
   const QString alpha_args = preview_arguments();
+  require(alpha_args.contains("stitching.minimize_blend=false"), "Preview can disable inherited minimize blend");
   require(alpha_args.contains("--start-time=00:01:03"), "Play must use an explicit nonzero passage start");
   require(
       alpha_args.contains("--options=stitching.blend_mode=alpha,stitching.blend_feather_fraction=0.3"),

@@ -873,6 +873,10 @@ QJsonObject experiments(const Request& request, QJsonArray& artifacts) {
       blend = StitchingExperimentBlend{mode.toStdString(), std::nullopt};
       if (object.contains("feather_fraction"))
         blend->feather_fraction = Number(object, "feather_fraction", 0, 1, 0);
+      if (object.contains("minimize_blend")) {
+        require(object.value("minimize_blend").isBool(), "Experiment minimize blend must be boolean");
+        blend->minimize_blend = object.value("minimize_blend").toBool();
+      }
     }
     check(PromoteStitchingExperiment(saved, request.game, blend));
     return {
