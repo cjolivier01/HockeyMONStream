@@ -16,14 +16,22 @@ so shared checkouts can retain their desktop and Jetson builds.
 Detection, tracking, crop, overlays, audio, display and encoding are disabled.
 The runner checks the enabled stages and rejects an unexpected graph.
 
-Terminal output groups each repetition by seam and finishes with minimize
-off/on columns and their percentage difference. Headings and results use color
-only on a terminal; `NO_COLOR` or `TERM=dumb` disables it. Redirected output and
-saved reports contain no color escapes. In `make` help, this target and the
-`run-*` targets appear under **Actions** rather than **Apps**.
+On a terminal, Rich displays a live dashboard with overall progress, the
+current seam and repetition, warmup/measuring status, live FPS, elapsed times,
+and each case's completed runs. Video progress and ETA appear when the native
+runtime reports them. Completed results remain in the scrollback. The final
+table shows minimize off/on side by side with their percentage difference,
+followed by bottleneck evidence. Display refreshes are capped at twice per
+second on the log reader thread; they do not change the FPS samples.
+`NO_COLOR` or `TERM=dumb` disables colors and animation. Redirected output uses
+plain progress lines and tables; logs and saved reports contain no color
+escapes. In `make` help, this target and the `run-*` targets appear under
+**Actions** rather than **Apps**.
 
-Install Python 3, PyYAML and `ffprobe` alongside the normal build/runtime
-prerequisites. The game lives under `~/Videos`, or `$HM_GAME_DIR`. Save its
+Install Python 3, PyYAML, Rich and `ffprobe` or `gst-discoverer-1.0` alongside the normal
+build/runtime prerequisites. GStreamer is the fallback for Jetson FFmpeg builds
+whose metadata probe selects an unavailable desktop decoder. Probing happens
+before timing. The game lives under `~/Videos`, or `$HM_GAME_DIR`. Save its
 Stitching Calibration first: the benchmark requires existing maps, seam and
 canvas provenance. It keeps the saved panorama size, compute precision, blend
 levels, feather width and normal user/game configuration layers. It changes
@@ -34,9 +42,11 @@ saved Playback start. Runs are sequential, with the case order reversed in
 alternate repetitions. The first five wall seconds after the first positive
 FPS sample and the last sample are excluded. At least three steady samples
 must remain. A fast machine or a short clip may need a longer video interval.
-Zero-FPS samples after startup remain in the measured window, so stalls lower
-the reported throughput. SIGINT, SIGTERM and SIGHUP retire the active run and
-retain its failed result before the benchmark exits.
+Zero-FPS samples after startup or gaps longer than two sample intervals make a
+window invalid. Native instantaneous FPS already spans a stall on recovery;
+averaging those values would mismeasure throughput. Inspect CPU/I/O contention,
+or increase `--perf-interval` for very slow sources. SIGINT, SIGTERM and SIGHUP
+retire the active run and retain its failed result before the benchmark exits.
 A slow machine may take substantially longer than 60 wall seconds per case.
 
 ```sh

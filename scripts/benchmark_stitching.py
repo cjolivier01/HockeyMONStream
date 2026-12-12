@@ -25,6 +25,13 @@ import threading
 import time
 
 import yaml
+from rich import box
+from rich.console import Console as RichConsole, Group
+from rich.live import Live
+from rich.panel import Panel
+from rich.progress import BarColumn, Progress, TextColumn
+from rich.table import Table
+from rich.text import Text
 
 REPO = Path(__file__).resolve().parents[1]
 MODES = ("laplacian", "alpha", "gpu-hard-seam")
@@ -69,47 +76,174 @@ def cancellation_handlers():
             signal.signal(number, handler)
 
 
+def duration(seconds):
+    minutes, seconds = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
+
+
 class Console:
     def __init__(self, stream=None):
         self.stream = stream if stream is not None else sys.stdout
         self.color = self.stream.isatty() and "NO_COLOR" not in os.environ and os.environ.get("TERM") != "dumb"
-        self.round = self.mode = None
-
-    def styled(self, text, color):
-        return f"\033[{color}m{text}\033[0m" if self.color else text
+        self.console = RichConsole(file=self.stream, force_terminal=self.color, force_jupyter=False,
+                                   color_system="auto" if self.color else None, no_color=not self.color,
+                                   markup=False, highlight=False, width=None if self.color else 110)
+        self.round = self.mode = self.live = self.current = None
+        self.rows = {}
+        self.completed = self.total = 0
+        self.suite_started = time.monotonic()
+        self.last_refresh = 0
 
     def write(self, text="", color=None):
-        print(self.styled(text, color) if color else text, file=self.stream, flush=True)
+        styles = {"1;36": "bold cyan", "1": "bold", "32": "green", "1;32": "bold green",
+                  "33": "yellow", "1;31": "bold red"}
+        self.console.print(Text(text, style=styles.get(color, "")))
+
+    @contextmanager
+    def watch(self, args):
+        self.rows = {case.name: {"case": case, "done": 0, "fps": None, "seconds": 0, "status": "queued"}
+                     for case in cases()}
+        self.total = len(self.rows) * args.repetitions
+        self.completed, self.repetitions, self.warmup = 0, args.repetitions, args.warmup
+        self.suite_started = time.monotonic()
+        self.title = f"Stitching benchmark · {args.game_id} · {platform.node()}"
+        self.write(f"\n{self.title}", "1;36")
+        self.write(f"{args.repetitions} repetitions · {args.seconds} video seconds per case · {args.warmup:g}s warmup")
+        # Manual refresh stays on the reader thread and is capped at 2 Hz. No
+        # rendering thread competes with the workload or survives cancellation.
+        if self.color:
+            self.live = Live(self.render(), console=self.console, auto_refresh=False, transient=True)
+            self.live.start(refresh=True)
+        try:
+            yield
+        finally:
+            if self.live:
+                self.live.stop()
+                self.live = None
+            self.write(f"\nCompleted {self.completed}/{self.total} runs in {duration(time.monotonic() - self.suite_started)}")
 
     def case(self, case, repetition, repetitions):
+        self.current = case
+        self.case_started = time.monotonic()
+        self.first_frame = self.rate = self.video_percent = self.eta = None
+        self.phase = "Starting / loading calibration"
+        if case.name in self.rows:
+            self.rows[case.name]["status"] = "running"
         if repetition != self.round:
-            self.write(f"\nRound {repetition} of {repetitions}", "1;36")
+            if not self.live:
+                self.write(f"\nRound {repetition} of {repetitions}", "1;36")
             self.round, self.mode = repetition, None
         if case.mode != self.mode:
-            self.write(f"  {mode_title(case.mode)}", "1")
+            if not self.live:
+                self.write(f"  {mode_title(case.mode)}", "1")
             self.mode = case.mode
-        self.write("    Measuring source/decode baseline..." if case.mode == "decode" else
-                   f"    Measuring minimize blend {'on' if case.minimize else 'off'}...")
+        if not self.live:
+            self.write("    Measuring source/decode baseline..." if case.mode == "decode" else
+                       f"    Measuring minimize blend {'on' if case.minimize else 'off'}...")
+        self.tick(force=True)
+
+    def sample(self, fps, line, elapsed):
+        self.rate = min(fps)
+        if self.first_frame is None and all(value > 0 for value in fps):
+            self.first_frame = elapsed
+        if self.first_frame is not None:
+            remaining = max(0, getattr(self, "warmup", 0) - (elapsed - self.first_frame))
+            self.phase = f"Warmup · {remaining:.0f}s left" if remaining else "Measuring steady throughput"
+        if not self.rate:
+            self.phase = "Waiting for frames" if self.first_frame is None else "No frames in latest sample"
+        match = re.search(r"\| \[[=\-]+\] ([\d.]+)%", line)
+        if match:
+            self.video_percent = min(100, max(0, float(match[1])))
+        match = re.search(r"\| ETA ([\d:]+)", line)
+        if match:
+            self.eta = match[1]
+
+    def tick(self, force=False):
+        now = time.monotonic()
+        if self.live and (force or now - self.last_refresh >= 0.5):
+            self.live.update(self.render(), refresh=True)
+            self.last_refresh = now
+
+    def finish(self, result):
+        row = self.rows.get(result["case"])
+        if row is not None:
+            row["seconds"] += result["wall_seconds"]
+            row["status"] = "done" if result["valid"] else "failed"
+            if result["valid"]:
+                row["done"] += 1
+                row["fps"] = result["fps"]
+                self.completed += 1
+        self.current = None
+        self.tick(force=True)
+        label = mode_title(result["mode"])
+        if result["mode"] != "decode":
+            label += f" · minimize {'on' if result['minimize_blend'] else 'off'}"
+        detail = f"{result['fps']:.2f} FPS" if result["valid"] else result.get("error", "failed")
+        self.write(f"  {'✓' if result['valid'] else '✗'} Round {result['repetition']} · {label}: "
+                   f"{detail} · {duration(result['wall_seconds'])}", "32" if result["valid"] else "1;31")
+
+    def render(self):
+        progress = Progress(TextColumn("{task.description}"), BarColumn(bar_width=None),
+                            TextColumn("{task.fields[detail]}"), console=self.console, expand=True)
+        progress.add_task("Suite", total=self.total, completed=self.completed,
+                          detail=f"{self.completed}/{self.total} runs · {duration(time.monotonic() - self.suite_started)}")
+        status = Text("Preparing next run", style="dim")
+        if self.current:
+            label = mode_title(self.current.mode)
+            if self.current.mode != "decode":
+                label += f" · minimize {'on' if self.current.minimize else 'off'}"
+            status = Text(f"Round {self.round}/{self.repetitions} · {label}\n", style="bold cyan")
+            status.append(self.phase, style="yellow")
+            rate = f" · {self.rate:.2f} FPS" if self.rate is not None else ""
+            status.append(f"{rate} · elapsed {duration(time.monotonic() - self.case_started)}", style="")
+            detail = f"{self.video_percent:.1f}%" if self.video_percent is not None else "starting"
+            if self.eta:
+                detail += f" · ETA {self.eta}"
+            progress.add_task("Video", total=100 if self.video_percent is not None else None,
+                              completed=self.video_percent or 0, detail=detail)
+        table = Table(box=box.SIMPLE, expand=True, padding=(0, 1))
+        for title, justify in (("Case", "left"), ("Blend min.", "left"), ("Runs", "right"),
+                               ("Last FPS", "right"), ("Time", "right"), ("Status", "left")):
+            table.add_column(title, justify=justify)
+        for row in self.rows.values():
+            case = row["case"]
+            state = row["status"]
+            seconds = row["seconds"] + (time.monotonic() - self.case_started if self.current == case else 0)
+            style = {"running": "bold cyan", "done": "green", "failed": "bold red", "queued": "dim"}[state]
+            table.add_row(mode_title(case.mode), "—" if case.mode == "decode" else "on" if case.minimize else "off",
+                          f"{row['done']}/{self.repetitions}", f"{row['fps']:.2f}" if row["fps"] is not None else "—",
+                          duration(seconds), Text(state, style=style))
+        return Panel(Group(status, progress, table), title=Text("Stitching Calibration", style="bold cyan"),
+                     border_style="cyan", subtitle="Ctrl+C stops the active run and saves diagnostics")
 
     def summary(self, summary, report):
-        self.write("\nStitching results", "1;36")
-        self.write("  " + f"{'Seam':<15}{'Minimize off':>16}{'Minimize on':>16}{'On vs off':>13}", "1")
+        table = Table(title="Stitching results · mean FPS", box=box.ROUNDED, header_style="bold cyan")
+        table.add_column("Seam")
+        for name in ("Minimize off", "Minimize on", "On vs off"):
+            table.add_column(name, justify="right")
         for mode in MODES:
             off = summary.get(Case(mode, False).name)
             on = summary.get(Case(mode, True).name)
             def rate(row):
-                return f"{row['fps']:.2f} FPS" if row else "—"
-            change = f"{100 * (on['fps'] / off['fps'] - 1):+.1f}%" if off and on and off['fps'] else "—"
-            self.write("  " + f"{mode_title(mode):<15}{rate(off):>16}{rate(on):>16}{change:>13}")
+                return f"{row['fps']:.2f}" if row else "—"
+            change = 100 * (on["fps"] / off["fps"] - 1) if off and on and off["fps"] else None
+            delta = Text(f"{change:+.1f}%", style="green" if change >= 0 else "yellow") if change is not None else Text("—")
+            table.add_row(mode_title(mode), rate(off), rate(on), delta)
+        self.console.print(table)
         if "decode" in summary:
-            self.write(f"\n  Source/decode baseline: {summary['decode']['fps']:.2f} FPS per camera", "1;32")
-        self.write("\nBottleneck evidence", "1;36")
+            self.write(f"Source/decode baseline: {summary['decode']['fps']:.2f} FPS per camera", "1;32")
+        evidence = Table(title="Bottleneck evidence", box=box.SIMPLE, header_style="bold cyan")
+        evidence.add_column("Seam", no_wrap=True)
+        evidence.add_column("Blend min.")
+        evidence.add_column("Evidence", style="yellow")
         for mode in MODES:
             for minimize in (False, True):
                 row = summary.get(Case(mode, minimize).name)
                 if row:
-                    self.write(f"  {mode_title(mode)}, minimize {'on' if minimize else 'off'}: {row['bottleneck']}", "33")
-        self.write(f"\nReport: {report}", "1;36")
+                    evidence.add_row(mode_title(mode), "on" if minimize else "off", row["bottleneck"])
+        self.console.print(evidence)
+        self.write(f"Report: {report}", "1;36")
 
 
 def mode_title(mode):
@@ -146,9 +280,9 @@ def fingerprints(directory, patterns):
             for p in sorted({p for pattern in patterns for p in directory.glob(pattern) if p.is_file()})}
 
 
-def query(command, timeout=10):
+def query(command, timeout=10, env=None):
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=env)
         return result.stdout.strip() if result.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -161,6 +295,7 @@ def build_runtime(args):
     runtime = root / "runtimes" / key
     runtime.mkdir(parents=True, exist_ok=True)
     flags = ["--config=opt"]
+    flags += [f"--color={'yes' if CONSOLE.color else 'no'}", f"--curses={'yes' if CONSOLE.color else 'no'}"]
     if Path("/etc/nv_tegra_release").exists():
         flags.append("--config=jetson")
     elif platform.machine() in ("aarch64", "arm64"):
@@ -256,12 +391,44 @@ def video_info(path):
     output = query(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                     "stream=codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate:stream_side_data=side_data_type,rotation,displaymatrix",
                     "-of", "json", str(path)], 60)
-    if output is None:
-        raise ValueError(f"ffprobe failed: {path}")
-    streams = json.loads(output).get("streams", [])
-    if not streams:
-        raise ValueError(f"No video stream: {path}")
-    return streams[0]
+    if output:
+        try:
+            streams = json.loads(output).get("streams", [])
+            if streams:
+                return dict(streams[0], metadata_probe="ffprobe")
+        except json.JSONDecodeError:
+            pass
+    # Some Jetson FFmpeg packages select a desktop CUVID decoder even for
+    # header inspection. GStreamer's discovery tool uses the installed native
+    # decoder. This happens before any timed run and never invokes analytics.
+    check_cancelled()
+    output = query(["gst-discoverer-1.0", "-v", path.as_uri()], 60, dict(os.environ, LC_ALL="C"))
+    if output:
+        return discoverer_info(output)
+    raise ValueError(f"Video metadata probe failed: {path}; install a working ffprobe or gst-discoverer-1.0")
+
+
+def discoverer_info(text):
+    match = re.search(r"^\s*video #\d+: ([^\n]+)\n(.*?)(?=^\s*(?:video|audio|unknown|container) #|\Z)", text, re.M | re.S)
+    if not match:
+        raise ValueError("GStreamer discovery did not report a video stream")
+    caps, block = match.groups()
+    values = {}
+    for key, title in (("width", "Width"), ("height", "Height"), ("r_frame_rate", "Frame rate")):
+        value = re.search(rf"^\s*{title}:\s*(\d+(?:/\d+)?)\s*$", block, re.M)
+        if not value:
+            raise ValueError(f"GStreamer discovery omitted {title}")
+        values[key] = value[1] if key == "r_frame_rate" else int(value[1])
+    media_type = caps.split(",", 1)[0]
+    values.update(codec_name={"video/x-h265": "hevc", "video/x-h264": "h264"}.get(media_type, media_type),
+                  metadata_probe="gst-discoverer-1.0", caps=caps)
+    orientation = re.search(r"image orientation:\s*(\S+)", block)
+    if orientation:
+        angle = re.fullmatch(r"(?:flip-)?rotate-(0|90|180|270)", orientation[1])
+        if not angle:
+            raise ValueError(f"Unsupported video orientation: {orientation[1]}")
+        values["side_data_list"] = [{"rotation": int(angle[1])}]
+    return values
 
 
 def display_size(fmt):
@@ -306,7 +473,7 @@ def command(args, case, overlay):
               "--enable-sinks=FAKE", f"--time-limit={args.seconds}", f"--gpu-id={args.gpu_id}",
               "--options=playback.realtime=false", "--options=telemetry.enabled=false",
               "--options=pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0",
-              "--options=pipeline.application.enable-perf-measurement=1,pipeline.application.perf-measurement-interval-sec=1",
+              f"--options=pipeline.application.enable-perf-measurement=1,pipeline.application.perf-measurement-interval-sec={args.perf_interval}",
               "--options=pipeline.hmstitcher.show=0"]
     if args.start_time is not None:
         result.append(f"--start-time={args.start_time}")
@@ -330,9 +497,22 @@ def steady_samples(samples, warmup):
     if first is None:
         return []
     start = samples[first]["elapsed"] + warmup
-    # Only startup zeros are discarded. Zeros inside the window represent
-    # decoder/I/O stalls and must remain part of the throughput measurement.
+    # Keep mid-window zeros so the validator rejects interrupted measurements.
+    # Native FPS after a stall already spans that gap; averaging the zero too
+    # would count the stall twice, while dropping it would hide the interruption.
     return [r for r in samples[first:-1] if r["elapsed"] >= start]
+
+
+def measured_rates(steady, columns, interval):
+    if len(steady) < 3:
+        raise ValueError("Fewer than three steady FPS samples; use a longer clip or reduce --warmup")
+    if any(len(r["fps"]) != columns for r in steady):
+        raise ValueError(f"Expected {columns} FPS columns")
+    if any(not math.isfinite(v) or v <= 0 for r in steady for v in r["fps"]):
+        raise ValueError("Stalled FPS window: native rates span the gap and cannot be averaged; inspect the log or increase --perf-interval")
+    if any(b["elapsed"] - a["elapsed"] > 2 * interval for a, b in zip(steady, steady[1:])):
+        raise ValueError("Sampling gap in FPS window; inspect CPU/I/O contention before comparing throughput")
+    return [statistics.mean(r["fps"][i] for r in steady) for i in range(columns)]
 
 
 def validate_log(text, case):
@@ -449,6 +629,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
                 pending = b""
                 while selector.get_map():
                     check_cancelled()
+                    CONSOLE.tick()
                     if time.monotonic() - began > args.timeout:
                         raise ValueError(f"Run exceeded {args.timeout:g} seconds of wall time")
                     for key, _ in selector.select(timeout=0.25):
@@ -465,6 +646,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
                             fps = parse_perf(line)
                             if fps:
                                 result["samples"].append({"elapsed": elapsed, "fps": fps})
+                                CONSOLE.sample(fps, line, elapsed)
                         log.flush()
                         events.flush()
             result["returncode"] = process.wait(timeout=30)
@@ -474,13 +656,9 @@ def run_case(args, case, repetition, env, overlay, calibration):
         text = (out / "stdout.log").read_text()
         validate_log(text, case)
         steady = steady_samples(result["samples"], args.warmup)
-        if len(steady) < 3:
-            raise ValueError("Fewer than three steady FPS samples; increase --seconds or reduce --warmup")
         columns = 2 if case.mode == "decode" else 1
-        if any(len(r["fps"]) != columns for r in steady):
-            raise ValueError(f"Expected {columns} FPS columns")
         result["steady_samples"] = steady
-        result["fps_per_source"] = [statistics.mean(r["fps"][i] for r in steady) for i in range(columns)]
+        result["fps_per_source"] = measured_rates(steady, columns, args.perf_interval)
         result["fps"] = min(result["fps_per_source"])
         low, high = began + steady[0]["elapsed"], began + steady[-1]["elapsed"]
         hardware = [r for r in telemetry.samples if low <= r["timestamp"] <= high]
@@ -501,9 +679,9 @@ def run_case(args, case, repetition, env, overlay, calibration):
         telemetry.close()
         result["wall_seconds"] = time.monotonic() - began
         (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+        CONSOLE.finish(result)
     if error is not None:
         raise error
-    CONSOLE.write(f"    Result: {result['fps']:.2f} FPS", "32")
     return result
 
 
@@ -579,13 +757,14 @@ def main(argv=None):
     parser.add_argument("--seconds", type=int, default=60, help="video seconds per case (default: 60)")
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--warmup", type=float, default=5, help="wall seconds discarded after first output")
+    parser.add_argument("--perf-interval", type=int, default=1, help="FPS sampling interval; increase for very slow sources")
     parser.add_argument("--timeout", type=float, default=3600, help="maximum wall seconds per run")
     parser.add_argument("--start-time", help="HH:MM:SS[.mmm]; otherwise inherit the game's playback start")
     parser.add_argument("--gpu-id", type=int, default=0)
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.game_id):
         parser.error("GAME_ID must be a single game directory name")
-    if args.seconds < 1 or args.repetitions < 1 or not 0 <= args.warmup < args.timeout or args.gpu_id < 0:
+    if args.seconds < 1 or args.repetitions < 1 or args.perf_interval < 1 or not 0 <= args.warmup < args.timeout or args.gpu_id < 0:
         parser.error("seconds/repetitions/timeout must be positive, warmup below timeout, and GPU ID nonnegative")
     if args.build and args.runner:
         parser.error("Use either --build or --runner")
@@ -636,24 +815,23 @@ def main(argv=None):
     (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
     calibration = fingerprints(args.game / "_hockeymon", CALIBRATION_PATTERNS)
     runs = []
-    CONSOLE.write(f"\nStitching benchmark · {args.game_id} · {platform.node()}", "1;36")
-    CONSOLE.write(f"{args.repetitions} repetitions · {args.seconds} video seconds per case · {args.warmup:g}s warmup")
     try:
-        for repetition in range(1, args.repetitions + 1):
-            order = cases() if repetition % 2 else list(reversed(cases()))
-            for case in order:
-                check_cancelled()
-                if {str(p): digest(p) for p in configs if p.is_file()} != metadata["config_hashes"]:
-                    raise ValueError("Configuration changed during the benchmark; rerun with stable settings")
-                if {p: digest(Path(p)) for p in runtime_files} != runtime_files:
-                    raise ValueError("Runtime build changed during the benchmark")
-                runs.append(run_case(args, case, repetition, env, overlay, calibration))
-                if {p: digest(Path(p)) for p in runtime_files} != runtime_files:
-                    raise ValueError("Runtime build changed during the benchmark")
-                write_report(args, runs, metadata)
-        if {str(p): digest(p) for p in configs if p.is_file()} != metadata["config_hashes"]:
-            raise ValueError("Configuration changed during the benchmark; rerun with stable settings")
-        metadata["status"] = "complete"
+        with CONSOLE.watch(args):
+            for repetition in range(1, args.repetitions + 1):
+                order = cases() if repetition % 2 else list(reversed(cases()))
+                for case in order:
+                    check_cancelled()
+                    if {str(p): digest(p) for p in configs if p.is_file()} != metadata["config_hashes"]:
+                        raise ValueError("Configuration changed during the benchmark; rerun with stable settings")
+                    if {p: digest(Path(p)) for p in runtime_files} != runtime_files:
+                        raise ValueError("Runtime build changed during the benchmark")
+                    runs.append(run_case(args, case, repetition, env, overlay, calibration))
+                    if {p: digest(Path(p)) for p in runtime_files} != runtime_files:
+                        raise ValueError("Runtime build changed during the benchmark")
+                    write_report(args, runs, metadata)
+            if {str(p): digest(p) for p in configs if p.is_file()} != metadata["config_hashes"]:
+                raise ValueError("Configuration changed during the benchmark; rerun with stable settings")
+            metadata["status"] = "complete"
     except BaseException as error:
         metadata["status"] = "failed"
         metadata["error"] = str(error) or type(error).__name__

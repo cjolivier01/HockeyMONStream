@@ -30,7 +30,13 @@ class BenchmarkTest(unittest.TestCase):
         samples = [{'elapsed': i, 'fps': [fps]} for i, fps in enumerate((0, 60, 60, 60, 0, 0, 20, 60, 60, 60))]
         measured = bench.steady_samples(samples, 0)
         self.assertEqual(len(measured), 8)
-        self.assertEqual(sum(r['fps'][0] for r in measured) / len(measured), 40)
+        # Native rates after a zero span the stall. Neither excluding the zero
+        # nor averaging it with the recovery rate reconstructs wall throughput.
+        native = [{'elapsed': i, 'fps': [rate]} for i, rate in enumerate((60, 0, 30, 60))]
+        with self.assertRaisesRegex(ValueError, 'Stalled FPS window'):
+            bench.measured_rates(native, 1, 1)
+        with self.assertRaisesRegex(ValueError, 'Sampling gap'):
+            bench.measured_rates([{'elapsed': i, 'fps': [60]} for i in (1, 2, 6, 7)], 1, 1)
 
     def test_rotated_and_reflected_source_geometry(self):
         fmt = {'width': 3840, 'height': 2160, 'r_frame_rate': '30/1', 'side_data_list': [{'rotation': -90}]}
@@ -42,6 +48,25 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(bench.display_size(fmt), (2160, 3840))
         fmt['side_data_list'] = [{'rotation': 180}]
         self.assertEqual(bench.display_size(fmt), (3840, 2160))
+
+    def test_jetson_discovery_fallback(self):
+        discovery = '''
+Missing plugins
+ (metadata decoder)
+  video #1: video/x-h265, width=(int)3840, height=(int)2160
+    Tags:
+      image orientation: rotate-90
+    Width: 3840
+    Height: 2160
+    Frame rate: 60000/1001
+  audio #2: audio/mpeg
+    Width: 99
+'''
+        with mock.patch.object(bench, 'query', side_effect=[None, discovery]):
+            info = bench.video_info(Path('/private/game/left.mp4'))
+        self.assertEqual(info['metadata_probe'], 'gst-discoverer-1.0')
+        self.assertEqual(info['r_frame_rate'], '60000/1001')
+        self.assertEqual(bench.display_size(info), (2160, 3840))
 
     def test_terminal_grouping_and_plain_redirects(self):
         class Terminal(io.StringIO):
@@ -61,6 +86,63 @@ class BenchmarkTest(unittest.TestCase):
             self.assertIn('blend on', text)
         with mock.patch.dict(os.environ, {'NO_COLOR': '', 'TERM': 'xterm'}):
             self.assertFalse(bench.Console(Terminal()).color)
+
+    def test_build_obeys_color_policy(self):
+        for color in (False, True):
+            with self.subTest(color=color), tempfile.TemporaryDirectory() as directory:
+                args = SimpleNamespace(build_root=Path(directory), bazel='bazelisk')
+                process = SimpleNamespace(returncode=0, poll=lambda: 0)
+                with mock.patch.object(bench.CONSOLE, 'color', color), \
+                     mock.patch.object(bench.subprocess, 'Popen', return_value=process) as launch, \
+                     mock.patch.object(bench, 'stop_group'), mock.patch.object(bench.shutil, 'copy2'):
+                    bench.build_runtime(args)
+                argv = launch.call_args.args[0]
+                self.assertIn('--color=' + ('yes' if color else 'no'), argv)
+                self.assertIn('--curses=' + ('yes' if color else 'no'), argv)
+
+    @mock.patch.dict(os.environ, {'TERM': 'xterm'}, clear=True)
+    def test_live_progress_and_failure_restore_terminal(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        stream = Terminal()
+        args = SimpleNamespace(game_id='example', repetitions=2, seconds=60, warmup=5)
+        with mock.patch.dict(os.environ, {'TERM': 'xterm'}, clear=True):
+            console = bench.Console(stream)
+        with self.assertRaisesRegex(ValueError, 'fixture failure'):
+            with console.watch(args):
+                console.case(bench.Case('alpha'), 1, 2)
+                console.sample([60], '**PERF: 60.00 (60.00) | ETA 00:00:30 | [====----] 50.0%', 10)
+                console.tick(force=True)
+                console.sample([61], '**PERF: 61.00 (60.00)', 16)
+                console.tick(force=True)
+                console.finish({'case': 'alpha-minimize-off', 'mode': 'alpha', 'minimize_blend': False,
+                                'repetition': 1, 'wall_seconds': 40, 'fps': 60.5, 'valid': True})
+                console.case(bench.Case('alpha', True), 1, 2)
+                console.finish({'case': 'alpha-minimize-on', 'mode': 'alpha', 'minimize_blend': True,
+                                'repetition': 1, 'wall_seconds': 3, 'valid': False, 'error': 'fixture failure'})
+                raise ValueError('fixture failure')
+        text = stream.getvalue()
+        for label in ('Warmup', 'Measuring steady throughput', '50.0%', '00:00:30', '60.50', 'failed', '1/14'):
+            self.assertIn(label, text)
+        self.assertIsNone(console.live)
+        self.assertIn('\033[?25h', text)  # Cursor restored even when the suite raises.
+
+    def test_redirected_suite_and_summary_never_animate(self):
+        args = SimpleNamespace(game_id='example', repetitions=1, seconds=60, warmup=5)
+        stream = io.StringIO()
+        with mock.patch.dict(os.environ, {'TERM': 'xterm', 'FORCE_COLOR': '1', 'CLICOLOR_FORCE': '1'}):
+            console = bench.Console(stream)
+            with console.watch(args):
+                console.case(bench.Case('alpha'), 1, 1)
+                console.tick(force=True)
+            console.summary({'decode': {'fps': 100}, 'alpha-minimize-off': {'fps': 60, 'bottleneck': 'GPU limited'},
+                             'alpha-minimize-on': {'fps': 75, 'bottleneck': 'GPU limited'}}, Path('/tmp/report.md'))
+        text = stream.getvalue()
+        self.assertNotIn('\033', text)
+        for label in ('Minimize off', 'Minimize on', '+25.0%', 'GPU limited', 'Completed 0/7'):
+            self.assertIn(label, text)
 
     def test_unknown_counters_are_not_decoder_proof(self):
         self.assertIn('not established', bench.bottleneck(99, 100, {}))
@@ -120,7 +202,7 @@ class BenchmarkTest(unittest.TestCase):
         game = root / 'game'
         (game / '_hockeymon').mkdir(parents=True)
         args = SimpleNamespace(output=root, runner=runner, game_id='game', game=game, seconds=2,
-                               gpu_id=0, start_time=None, repetitions=1, timeout=timeout, warmup=0)
+                               gpu_id=0, start_time=None, repetitions=1, timeout=timeout, warmup=0, perf_interval=1)
         return args
 
     def test_runner_records_valid_measurement(self):
