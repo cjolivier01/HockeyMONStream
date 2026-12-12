@@ -14,6 +14,12 @@ MIGraphX batch for the two crops. An AMD desktop can submit a batch Program
 job to an eligible NVIDIA worker. AMD compute-side Program jobs and the
 hardware WebRTC archive branch still need qualification.
 
+`make benchmark-stitching` currently measures NVIDIA desktop/SBSA and Jetson
+Stitching Calibration playback. The AMD Program CLI requires stitching and
+analytics, so it cannot yet run either this six-case stitching-only matrix or
+its stitching-disabled source baseline. The runner rejects that unsupported
+CLI. See [stitching benchmark](stitching-benchmark.md).
+
 The saved-game graph fixture connects mixed-camera decode and stitching,
 saved rink filtering, tracking, camera policy and crop. It checks flushing
 seeks and a fitted, watermarked archive, including HEVC Main 10. The opt-in

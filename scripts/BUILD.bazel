@@ -231,6 +231,14 @@ py_test(
 )
 
 py_test(
+    name = "benchmark_stitching_test",
+    size = "small",
+    srcs = ["benchmark_stitching.py", "benchmark_stitching_test.py"],
+    imports = ["."],
+    main = "benchmark_stitching_test.py",
+)
+
+py_test(
     name = "compare_panorama_detections_test",
     size = "small",
     srcs = [
