@@ -26,21 +26,60 @@ UI_LOG = """\
 00:01:40.000 GPU preview ready channel=stitched generation=3
 """
 
+# A desktop run log of a Program run whose calibration only lacked its rink mask.
+MASK_ONLY_RUN_LOG = """\
+07:30:46.000 archive job log: /output/game/runs/1/telemetry.hstream-run-ui-1.log
+07:30:48.000 pipeline command /opt/hstream/bin/hstream-cli -g game
+07:31:04.000 HSTREAM_CALIBRATION stage=rink-mask status=started message=Preparing the rink mask from 00:59:59
+07:31:14.000 HSTREAM_CALIBRATION stage=rink-mask status=started message=Looking for the ice surface
+07:31:52.000 HSTREAM_CALIBRATION stage=rink-mask status=complete message=Rink mask is ready
+07:31:54.000 HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching calibration is complete
+07:32:05.000 HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted
+07:32:06.000 GPU preview ready channel=program generation=2
+"""
+
+# The desktop's diagnostics log of one session: ten idle minutes, a calibration
+# that is stopped before its first frame, then a second Play.
+SESSION_LOG = """\
+1797100000000 tid=10 qt HStream diagnostics: /state/hstream/diagnostics/run-1-hstream-ui-a
+1797100001000 tid=10 ui-log 10:00:01.000 game selected game
+1797100600000 tid=10 ui-log 10:10:00.000 cleaning stitching calibration artifacts in /games/game
+1797100600100 tid=10 ui-log 10:10:00.100 stitching calibration clean command /opt/hstream/bin/hstream-cli -g game --clean
+1797100602100 tid=10 ui-log 10:10:02.100 stitching calibration clean complete; removed 9 calibration state key(s)
+1797100602600 tid=10 ui-log 10:10:02.600 stitching calibration clean command /opt/hstream/bin/hstream-cli -g game --clean-from-control-points
+1797100603600 tid=10 ui-log 10:10:03.600 pipeline command /opt/hstream/bin/hstream-cli -g game
+1797100611600 tid=10 runner-output 10:10:11.600 HSTREAM_CALIBRATION stage=input status=complete message=Retained
+1797100612000 tid=10 runner-output 10:10:12.000 HSTREAM_CALIBRATION stage=features status=started message=Looking
+1797100614000 tid=10 runner-output 10:10:14.000 HSTREAM_TIMING scope=calibration step=feature-load ms=1500.0 detail=pair 0
+1797100622000 tid=10 runner-output 10:10:22.000 HSTREAM_CALIBRATION stage=features status=complete message=Found
+1797100630000 tid=10 ui-log 10:10:30.000 playback seek failed because the pipeline command could not be written
+1797100631000 tid=10 ui-log 10:10:31.000 pipeline finished exit=0 status=normal
+1797100700000 tid=10 ui-log 10:11:40.000 archive job log: /output/game/runs/2/telemetry.hstream-run-ui-2.log
+1797100701000 tid=10 ui-log 10:11:41.000 pipeline command /opt/hstream/bin/hstream-cli -g game
+1797100710000 tid=10 runner-output 10:11:50.000 HSTREAM_TIMING scope=stitcher step=load-validate ms=7000.0
+1797100711000 tid=10 runner-output 10:11:51.000 HSTREAM_CALIBRATION stage=calibration status=complete message=Complete
+1797100712000 tid=10 ui-log 10:11:52.000 GPU preview ready channel=stitched generation=2
+"""
+
 
 class TimelineTest(unittest.TestCase):
     def test_line_formats(self):
         self.assertEqual(timeline.parse_line("12:09:21.057 HSTREAM_X a=1"), (12 * 3600 + 9 * 60 + 21.057, "HSTREAM_X a=1"))
-        # The desktop's diagnostics log: a runner line keeps the run log's own stamp in front of the text.
+        # The desktop's diagnostics log and a capture of a desktop log: the UI's own stamp is not the message.
         self.assertEqual(
             timeline.parse_line(
                 "1797091644392 tid=877077 runner-output 08:35:59.026 HSTREAM_CALIBRATION stage=input status=started"
             ),
-            (1797091644.392, "08:35:59.026 HSTREAM_CALIBRATION stage=input status=started"),
+            (1797091644.392, "HSTREAM_CALIBRATION stage=input status=started"),
         )
-        # A capture of a desktop log keeps only the text behind the UI's own stamp.
         self.assertEqual(
             timeline.parse_line("1797093359.026 +   12.559 08:35:59.026 HSTREAM_CALIBRATION stage=input status=complete"),
             (1797093359.026, "HSTREAM_CALIBRATION stage=input status=complete"),
+        )
+        # hstream-cli's own diagnostics log has no such stamp.
+        self.assertEqual(
+            timeline.parse_line("1797091644392 tid=877077 stdout HSTREAM_CALIBRATION stage=input status=started"),
+            (1797091644.392, "HSTREAM_CALIBRATION stage=input status=started"),
         )
         self.assertEqual(timeline.parse_line("1797092175.469 +   46.150 plain text"), (1797092175.469, "plain text"))
         self.assertIsNone(timeline.parse_line("no timestamp here"))
@@ -48,7 +87,8 @@ class TimelineTest(unittest.TestCase):
         self.assertIsNone(timeline.parse_line("1797092175 plain text"))
 
     def test_phases_cross_midnight_and_separate_dialogs(self):
-        events = timeline.read_events(UI_LOG.splitlines())
+        events, notes = timeline.read_log(UI_LOG.splitlines())
+        self.assertEqual(notes, [])
         phases = timeline.build_phases(events)
         by_name = {phase["name"]: phase for phase in phases}
         self.assertAlmostEqual(by_name["clean helper process"]["seconds"], 3.0)
@@ -97,7 +137,10 @@ class TimelineTest(unittest.TestCase):
             "1797095177.250 HSTREAM_CALIBRATION stage=canvas status=started message=Building",
             "1797095230.250 HSTREAM_CALIBRATION stage=canvas status=complete message=Ready",
         ]
-        events = timeline.read_events(lines)
+        # A capture of the CLI has no line that opens a run: it is one, from its first line.
+        events, notes = timeline.read_log(lines)
+        self.assertEqual(notes, [])
+        self.assertEqual(len(events), len(lines))
         phases = timeline.build_phases(events)
         self.assertEqual(
             [phase["name"] for phase in phases if phase["seconds"] >= timeline.MINIMUM_PHASE_SECONDS],
@@ -109,22 +152,98 @@ class TimelineTest(unittest.TestCase):
                 "maps, seam, panorama, publication",
             ],
         )
-        self.assertFalse(timeline.incomplete(events))
 
     def test_cli_diagnostics_log_is_called_out(self):
-        # hstream-cli's own events.log: the stitcher's records, none of the library's.
+        # hstream-cli's own events.log: the stitcher's and the application's records, none of the library's.
+        # A Program run's has the mask records too, so only the layout of its lines tells it apart.
         lines = [
             "1797091644392 tid=877077 stdout HSTREAM_CALIBRATION stage=input status=complete message=Captured",
+            "1797091700000 tid=876804 stdout HSTREAM_CALIBRATION stage=rink-mask status=started message=Preparing",
+            "1797091750000 tid=876804 stdout HSTREAM_CALIBRATION stage=rink-mask status=complete message=Ready",
             "1797091757000 tid=877077 stdout HSTREAM_CALIBRATION stage=calibration status=complete message=Done",
             "1797091757600 tid=876804 stdout HSTREAM_CALIBRATION stage=playback-restart status=complete message=Restarted",
         ]
-        events = timeline.read_events(lines)
-        self.assertTrue(timeline.incomplete(events))
-        text = timeline.render(timeline.build_phases(events), timeline.collect_steps(events), False, True)
-        self.assertTrue(text.startswith("This log reports a finished calibration but none of its feature or canvas"))
+        events, notes = timeline.read_log(lines)
+        self.assertEqual(notes, [timeline.CLI_EVENTS_NOTE])
+        text = timeline.render(timeline.build_phases(events), timeline.collect_steps(events), False, notes)
+        self.assertTrue(text.startswith("This is hstream-cli's own diagnostics events.log"))
+        self.assertIn("up to calibration complete", text)
+        # One line of that layout is enough: the clean helper's log is a single stderr line.
+        _, notes = timeline.read_log(["1797099951767 tid=1166240 stderr HStream diagnostics: /var/tmp/run-1"])
+        self.assertEqual(notes, [timeline.CLI_EVENTS_NOTE])
+
+    def test_mask_only_run_is_not_called_out(self):
+        # A finished calibration without a feature or canvas record is what a mask-only Program run prints.
+        events, notes = timeline.read_log(MASK_ONLY_RUN_LOG.splitlines())
+        self.assertEqual(notes, [])
+        phases = timeline.build_phases(events)
+        self.assertEqual(
+            [phase["name"] for phase in phases],
+            [
+                "clean helper process",
+                "load stitcher, tear down, configure mask pass",
+                "mask graph to its frame",
+                "mask input capture, rink model, publication",
+                "up to calibration complete",
+                "tear down and rebuild for playback",
+                "first Program frame",
+            ],
+        )
+        # The run log opens at Play, so what the UI does before it starts the pipeline is counted.
+        self.assertAlmostEqual(phases[0]["seconds"], 2.0)
+        self.assertAlmostEqual(phases[-1]["end"], 80.0)
+        # The same records in a capture of the CLI and in the desktop's own diagnostics log are not called out either.
+        capture = [f"1797100000.000 {line[13:]}" for line in MASK_ONLY_RUN_LOG.splitlines()[2:]]
+        self.assertEqual(timeline.read_log(capture)[1], [])
+        session = [f"1797100000000 tid=10 runner-output {line}" for line in MASK_ONLY_RUN_LOG.splitlines()]
+        self.assertEqual(timeline.read_log(session)[1], [])
+
+    def test_session_log_starts_at_its_run_and_reports_the_others(self):
+        events, notes = timeline.read_log(SESSION_LOG.splitlines())
+        self.assertEqual(notes, [timeline.SEVERAL_RUNS_NOTE.format(count=2)])
+        self.assertIn("holds 2 runs and only the first is shown", notes[0])
+        # The clock starts at the first clean command, not at the session's first line ten minutes earlier.
+        self.assertTrue(events[0][1].startswith("stitching calibration clean command "))
+        phases = timeline.build_phases(events)
+        self.assertEqual(
+            [(phase["name"], round(phase["seconds"], 3)) for phase in phases],
+            [
+                ("UI before the clean helper", 0.0),
+                ("clean helper process", 3.5),  # Clean, then Play: both helpers
+                ("start to captured or retained frames", 8.0),
+                ("write and tag calibration stills", 0.4),
+                ("load stills and match features", 10.0),
+            ],
+        )
+        self.assertAlmostEqual(phases[-1]["end"], 21.9, places=3)
+        # Nothing of the second run is joined to the first: neither its boundaries nor its timed steps.
+        steps = timeline.collect_steps(events)
+        self.assertEqual([step["step"] for step in steps], ["feature-load"])
+        self.assertAlmostEqual(steps[0]["start"], 12.4, places=3)
+        text = timeline.render(phases, steps, False, notes)
+        self.assertIn("machine time 21.9 s, dialogs 0.0 s, total 21.9 s", text)
+        self.assertNotIn("first stitched frame", text)
+        self.assertNotIn("up to calibration complete", text)
+
+    def test_runs_are_split_at_the_lines_that_open_them(self):
+        events = timeline.read_events(SESSION_LOG.splitlines())
+        runs = timeline.split_runs(events)
+        self.assertEqual(len(runs), 2)
+        # A message that only mentions the pipeline command opens nothing.
+        self.assertEqual(runs[0][-1][1], "pipeline finished exit=0 status=normal")
+        self.assertTrue(runs[1][0][1].startswith("archive job log: "))
+        self.assertEqual(len(runs[0]) + len(runs[1]), len(events) - 3)  # the session's lines before its first run
+        # A second Play without a run log of its own starts at its pipeline command.
+        again = events + [(events[-1][0] + 60.0, "pipeline command /opt/hstream/bin/hstream-cli -g game")]
+        self.assertEqual([len(run) for run in timeline.split_runs(again)], [len(runs[0]), len(runs[1]), 1])
+        # A Clean after a run belongs to the next one.
+        cleaned = events + [(events[-1][0] + 60.0, "stitching calibration clean command /opt/hstream/bin/hstream-cli")]
+        self.assertEqual(len(timeline.split_runs(cleaned)), 3)
+        self.assertEqual(timeline.split_runs([]), [[]])
 
     def test_empty_log(self):
         self.assertEqual(timeline.render([], [], False), "No calibration records found.")
+        self.assertEqual(timeline.read_log([]), ([], []))
 
 
 if __name__ == "__main__":
