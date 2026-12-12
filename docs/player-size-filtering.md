@@ -4,7 +4,7 @@ Program Controls → Tracking provides three controls:
 
 - **Ignore largest players (0 = off)** excludes the configured number of largest tracked bounding-box areas. The default is 1; enter 0 to disable it.
 - **Ignore oversized players** enables the additional percentage filter. It defaults to unchecked.
-- **Larger than other players' average (%)** sets the percentage above the average area of the other players. The default, 100%, excludes areas strictly greater than twice that average.
+- **Larger than other players' average** sets the percentage above the average area of the other players. The default, 100%, excludes areas strictly greater than twice that average.
 
 Changes apply live and Save Preset stores them for the game. These filters select players before both play framing and breakaway detection; they apply independently of the fast/follower motion tuning checkboxes.
 
