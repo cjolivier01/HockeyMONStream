@@ -125,9 +125,39 @@ sample and Play/Pause state; a brief GPU graph refresh presents the new view.
 The panorama's saved calibration is reused. Controls that could recalibrate it
 are omitted.
 
+Each parameter is the control the main window builds for the same id, over the
+same stored domain: a slider for a range, a check box for an on/off setting, a
+whole-number box for the ignored-player count and a decimal box for the
+oversized-player percentage. The override check box carries the label; the
+widget beside it is the value. `src/libs/tracking/CameraControlSpecs.h` holds
+that choice once, with how to read the stored number and a plain-language
+description both surfaces show on hover, and `sync_stream_contract.py` carries
+it to the browser. A slider reads its position in those units — `1.46x`, `50%`,
+`12 frames` — and labels its two ends with bare numbers, the way tick marks
+are bare, so a breakaway group share sitting at its 50% minimum reads `50%`
+between a `50` and a `100` rather than as half of a 0-100 scale. Labels
+therefore carry no `x10`/`x100` suffix.
+
+Units have to fit the narrowest panel. Carrying one at both ends pushed this
+dialog's Motion tab into a horizontal scrollbar that hid the reading and the
+maximum of 11 of its 13 rows — the very misreading above. `control_rows_fit`
+in `camera_experiment_dialog_test` now fails when any tab scrolls sideways or
+any reading or maximum lands outside it.
+
+Frame counts and pixel speeds are reference units, not this recording's:
+`ScaleCameraMotion` converts them once from the reference rink and frame rate
+in `rink.camera.motion_reference`, so a time-to-destination of 12 frames is 24
+on a 59.94 fps source. The readout shows the configured number, and each
+control's hover text says the runner converts it. Two ratios convert as well,
+because they are per-frame: the overshoot speed ratio by `pow(v, 1/f)` and the
+breakaway catch-up gain by `1/f`. The fractions that describe a proportion
+rather than a rate — group share, edge bias, speed-limit scale, frame scale,
+zoom aggressiveness, the oversized percentage and the ignored count — are
+dimensionless and are not converted. See `docs/camera-motion-scaling.md`.
+
 The Players tab includes **Ignore referees for play tracking** and **Ignore
 goalies for play tracking**, with the main Program controls' values. Enable an
-override and set it to 1 to exclude that role, or 0 to include it. Unchecking the
+override and tick its value to exclude that role, or untick it to include it. Unchecking the
 override retains the recording's original filtering. Apply, trial isolation and
 Save behave like the other play-tracking controls. These filters change camera
 framing; excluded people remain visible in the diagnostic player drawing.

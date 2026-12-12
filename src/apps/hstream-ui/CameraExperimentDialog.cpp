@@ -11,6 +11,7 @@
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
+#include "src/apps/hstream-ui/CameraPercentSpinBox.h"
 #include "src/apps/hstream-ui/CameraExperimentPreviewWorker.h"
 #include "src/apps/hstream-ui/CameraExperimentSource.h"
 #include "src/apps/hstream-ui/CameraExperimentTime.h"
@@ -40,6 +41,7 @@
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QFormLayout>
+#include <QtWidgets/QGridLayout>
 #include <QtWidgets/QGroupBox>
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLabel>
@@ -48,6 +50,7 @@
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QSlider>
+#include <QtWidgets/QSpinBox>
 #include <QtWidgets/QSplitter>
 #include <QtWidgets/QTabBar>
 #include <QtWidgets/QTabWidget>
@@ -70,6 +73,14 @@
 
 namespace {
 namespace replay = hm::playtracker_replay;
+
+// Matches the main window's slider endpoints, which read the two ends of the
+// range in the same units as the value above them.
+QLabel* endpoint_label() {
+  auto* label = new QLabel();
+  label->setStyleSheet("color: #98a2b3; font-size: 10px;");
+  return label;
+}
 
 absl::Status inventory_export(const QString& game, const QString& path) {
   if (game.isEmpty())
@@ -539,10 +550,66 @@ std::pair<unsigned, unsigned> probe_media(const QString& path, std::string* erro
 } // namespace
 
 struct CameraExperimentDialog::Impl {
+  // One overridable parameter. The widget matches the main window's control
+  // for the same id, through the shared presentation table, so a value is
+  // read and edited the same way in both places. Exactly one of the four
+  // editors is built; `field` is whatever the override check box enables.
   struct Control {
     CameraSliderSpec spec;
-    QCheckBox* enabled;
-    QDoubleSpinBox* value;
+    const CameraControlPresentation* presentation{nullptr};
+    QCheckBox* enabled{nullptr};
+    QWidget* field{nullptr};
+    QSlider* slider{nullptr};
+    QCheckBox* toggle{nullptr};
+    QSpinBox* count{nullptr};
+    QDoubleSpinBox* percent{nullptr};
+    QLabel* reading{nullptr};
+    QLabel* lowest{nullptr};
+    QLabel* highest{nullptr};
+
+    // The slider's value and its two endpoints, in the units a person reads.
+    void refresh() const {
+      if (!slider)
+        return;
+      reading->setText(QString::fromStdString(FormatCameraControlValue(*presentation, slider->value())));
+      // Bare numbers at the ends; the reading above them carries the unit.
+      lowest->setText(QString::fromStdString(FormatCameraControlValue(*presentation, slider->minimum(), false)));
+      highest->setText(QString::fromStdString(FormatCameraControlValue(*presentation, slider->maximum(), false)));
+    }
+
+    // The stored domain, as CameraSliderSpec and the main window's widgets
+    // use it: a frame scale is 100..400 here.
+    double stored() const {
+      if (slider)
+        return slider->value();
+      if (toggle)
+        return toggle->isChecked() ? 1 : 0;
+      if (count)
+        return count->value();
+      return percent->value();
+    }
+
+    // Runtime units, which is what the tuning document carries.
+    double value() const {
+      return stored() / spec.divisor;
+    }
+
+    void set_stored(double value) {
+      if (slider) {
+        const int rounded = static_cast<int>(std::llround(value));
+        // A control loaded from the main window can sit outside the shared
+        // presentation range; widen rather than silently clamp it.
+        slider->setRange(std::min(slider->minimum(), rounded), std::max(slider->maximum(), rounded));
+        slider->setValue(rounded);
+        refresh();
+      } else if (toggle) {
+        toggle->setChecked(value != 0);
+      } else if (count) {
+        count->setValue(static_cast<int>(std::llround(value)));
+      } else {
+        percent->setValue(value);
+      }
+    }
   };
   struct WorkResult {
     bool live_update{false};
@@ -825,52 +892,124 @@ struct CameraExperimentDialog::Impl {
   void add_control(QFormLayout* layout, const CameraSliderSpec& spec) {
     if (!spec.runtime_key)
       return;
-    QString label = QString::fromLatin1(spec.label);
-    label.replace(" x100", "").replace(" x10", "");
-    auto* enabled = new QCheckBox(label);
-    enabled->setObjectName("experimentOverride_" + QString::fromLatin1(spec.id));
-    auto* value = new QDoubleSpinBox();
-    value->setObjectName("experimentValue_" + QString::fromLatin1(spec.id));
-    value->setMaximumWidth(110);
-    value->setRange(spec.minimum / static_cast<double>(spec.divisor), spec.maximum / static_cast<double>(spec.divisor));
-    value->setDecimals(spec.divisor == 1 ? 0 : spec.divisor == 10 ? 1 : 2);
-    if (std::string(spec.id) == "Oversized_Player_Percent") {
-      // Match the main UI's native percentage domain without rounding or
-      // clamping a copied value before it becomes an enabled trial override.
-      value->setDecimals(std::numeric_limits<double>::max_digits10);
-      value->setRange(0, std::numeric_limits<double>::max());
+    const QString identifier = QString::fromLatin1(spec.id);
+    const CameraControlPresentation& presentation = CameraControlPresentationFor(spec.id);
+    auto* enabled = new QCheckBox(QString::fromLatin1(spec.label));
+    enabled->setObjectName("experimentOverride_" + identifier);
+
+    Control control{spec, &presentation, enabled};
+    switch (presentation.widget) {
+      case CameraControlWidget::kToggle: {
+        control.toggle = new QCheckBox();
+        control.field = control.toggle;
+        const auto follow_state = [toggle = control.toggle](bool on) { toggle->setText(on ? "On" : "Off"); };
+        follow_state(false);
+        QObject::connect(control.toggle, &QCheckBox::toggled, control.toggle, follow_state);
+        break;
+      }
+      case CameraControlWidget::kCount: {
+        control.count = new QSpinBox();
+        control.count->setRange(0, std::numeric_limits<int>::max());
+        // Keyboard tracking stays on, unlike the main window's own spin box.
+        // Apply is gated on the edit being visible here, and with tracking
+        // off Qt holds value() at the old number until Return or focus-out,
+        // so a typed digit would grey Apply and leave Save pointing at a
+        // trial computed from the number the reader can no longer see.
+        control.count->setSuffix(QString::fromLatin1(presentation.unit));
+        control.field = control.count;
+        break;
+      }
+      case CameraControlWidget::kPercent: {
+        control.percent = new CameraPercentSpinBox();
+        // The main window's own percentage field holds an unrounded canonical
+        // value; copying one into a trial override must not clamp it.
+        control.percent->setDecimals(std::numeric_limits<double>::max_digits10);
+        control.percent->setRange(0, std::numeric_limits<double>::max());
+        // Keyboard tracking stays on here too; see the count above.
+        control.percent->setSuffix(QString::fromLatin1(presentation.unit));
+        // Narrower than the main window's 180: this panel is narrower, and
+        // the field holds max_digits10 decimals it will never need.
+        control.percent->setMaximumWidth(110);
+        control.field = control.percent;
+        break;
+      }
+      case CameraControlWidget::kSlider: {
+        control.slider = new QSlider(Qt::Horizontal);
+        control.slider->setRange(spec.minimum, spec.maximum);
+        control.reading = new QLabel();
+        control.reading->setObjectName("experimentReading_" + identifier);
+        control.reading->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        control.lowest = endpoint_label();
+        control.lowest->setObjectName("experimentMinimum_" + identifier);
+        control.highest = endpoint_label();
+        control.highest->setObjectName("experimentMaximum_" + identifier);
+        // The main window's row: the reading above, the two endpoints beside
+        // the slider, so a range that starts at 50% is not read as a value
+        // sitting halfway along a 0-100 scale.
+        auto* row = new QWidget();
+        auto* grid = new QGridLayout(row);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setVerticalSpacing(0);
+        grid->addWidget(control.reading, 0, 0, 1, 3);
+        grid->addWidget(control.lowest, 1, 0);
+        grid->addWidget(control.slider, 1, 1);
+        grid->addWidget(control.highest, 1, 2, Qt::AlignRight);
+        grid->setColumnStretch(1, 1);
+        control.field = row;
+        break;
+      }
     }
-    value->setSingleStep(1.0 / spec.divisor);
+    const QString widget_name = "experimentValue_" + identifier;
+    if (control.slider)
+      control.slider->setObjectName(widget_name);
+    else
+      control.field->setObjectName(widget_name);
+
     // Prefer the resolved double over the spec's int, so a canonical value
     // that is not whole reaches this widget the way it reaches the main
     // window's own percentage field and the published contract.
     const auto resolved = resolved_defaults.find(spec.id);
-    value->setValue(
-        (resolved != resolved_defaults.end() ? resolved->second : spec.default_value) /
-        static_cast<double>(spec.divisor));
-    value->setEnabled(false);
-    value->setToolTip(
-        "Enable this override to change it at the selected start frame. Unchecked controls retain recorded values.");
-    QObject::connect(enabled, &QCheckBox::toggled, value, &QWidget::setEnabled);
-    const auto initial = initial_controls.find(QString::fromLatin1(spec.id));
+    control.set_stored(resolved != resolved_defaults.end() ? resolved->second : spec.default_value);
+    const auto initial = initial_controls.find(identifier);
     if (initial != initial_controls.end()) {
-      const double copied = initial->second / spec.divisor;
-      // Loaded main-window controls can extend beyond the presentation ranges.
-      value->setRange(std::min(value->minimum(), copied), std::max(value->maximum(), copied));
-      value->setValue(copied);
+      control.set_stored(initial->second);
       enabled->setChecked(true);
     }
-    layout->addRow(enabled, value);
-    controls.push_back({spec, enabled, value});
+    control.field->setEnabled(enabled->isChecked());
+    control.refresh();
+
+    const QString help = QString::fromLatin1(presentation.description) +
+        " Enable this override to change it at the selected start frame; unchecked controls retain their recorded "
+        "value.";
+    for (QWidget* widget : {static_cast<QWidget*>(enabled), control.field}) {
+      widget->setToolTip(help);
+      widget->setWhatsThis(help);
+      widget->setAccessibleDescription(help);
+    }
+
+    layout->addRow(enabled, control.field);
+    controls.push_back(control);
+    QObject::connect(enabled, &QCheckBox::toggled, control.field, &QWidget::setEnabled);
     QObject::connect(enabled, &QCheckBox::toggled, dialog, [this]() { schedule_tuning(); });
-    QObject::connect(value, &QDoubleSpinBox::valueChanged, dialog, [this]() { schedule_tuning(); });
+    const auto edited = [this, control]() {
+      control.refresh();
+      schedule_tuning();
+    };
+    if (control.slider)
+      QObject::connect(control.slider, &QSlider::valueChanged, dialog, edited);
+    else if (control.toggle)
+      QObject::connect(control.toggle, &QCheckBox::toggled, dialog, edited);
+    else if (control.count)
+      QObject::connect(control.count, &QSpinBox::valueChanged, dialog, edited);
+    else
+      QObject::connect(control.percent, &QDoubleSpinBox::valueChanged, dialog, edited);
   }
 
   std::map<std::string, double> tuning_state() const {
     std::map<std::string, double> state;
     for (const auto& control : controls)
       if (control.enabled->isChecked())
-        state[control.spec.id] = control.value->value();
+        state[control.spec.id] = control.value();
     state["fast"] = fast && fast->isChecked();
     state["follower"] = follower && follower->isChecked();
     state["rink"] = rink_aware && rink_aware->isChecked();
@@ -912,11 +1051,11 @@ struct CameraExperimentDialog::Impl {
       const std::string key = control.spec.runtime_key;
       if (key == "cancel-stop-on-opposite-dir" || key == "ignore-oversized-bboxes" || key == "ignore-referees" ||
           key == "ignore-goalies")
-        values[key] = control.value->value() != 0;
+        values[key] = control.value() != 0;
       else if (control.spec.divisor == 1 && key != "oversized-bbox-percent")
-        values[key] = static_cast<int>(control.value->value());
+        values[key] = static_cast<int>(control.value());
       else
-        values[key] = control.value->value();
+        values[key] = control.value();
     }
     // The same parser/validation used by live Program changes handles all
     // experiment values and their runtime units.
@@ -1823,6 +1962,16 @@ CameraExperimentDialog::CameraExperimentDialog(
   s.follower = new QCheckBox("Program / follower box");
   s.follower->setObjectName("experimentFollowerBox");
   s.follower->setChecked(preferences["apply_to_follower_box"].as<bool>());
+
+  // These two have no runtime key, so add_control never sees them; they still
+  // explain themselves the way the main window's own check boxes do.
+  for (const auto& [target, id] :
+       {std::pair{s.fast, "Apply_To_Fast_Box"}, std::pair{s.follower, "Apply_To_Follower_Box"}}) {
+    const QString description = QString::fromLatin1(CameraControlPresentationFor(id).description);
+    target->setToolTip(description);
+    target->setWhatsThis(description);
+    target->setAccessibleDescription(description);
+  }
 
   if (const auto value = camera_controls.find("Apply_To_Fast_Box"); value != camera_controls.end())
     s.fast->setChecked(value->second != 0);

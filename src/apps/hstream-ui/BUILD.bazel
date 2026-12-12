@@ -558,7 +558,7 @@ cc_library(
     name = "camera_experiment_dialog",
     tags = ["nvidia-only"],
     srcs = ["CameraExperimentDialog.cpp"],
-    hdrs = ["CameraExperimentDialog.h", "CameraExperimentTime.h", "CameraControlSpecs.h"],
+    hdrs = ["CameraExperimentDialog.h", "CameraExperimentTime.h", "CameraControlSpecs.h", "CameraPercentSpinBox.h"],
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     visibility = ["//visibility:public"],
@@ -1049,7 +1049,7 @@ cc_test(
 cc_library(
     name = "hstream_window",
     srcs = ["ProgramJobDialog.cpp", "HStreamWindow.cpp", "Int8PreparationDialog.cpp", "RinkFramingControls.cpp"],
-    hdrs = ["ProgramJobDialog.h", "HStreamWindow.h", "Int8PreparationDialog.h", "RinkFramingControls.h", "CameraControlSpecs.h"],
+    hdrs = ["ProgramJobDialog.h", "HStreamWindow.h", "Int8PreparationDialog.h", "RinkFramingControls.h", "CameraControlSpecs.h", "CameraPercentSpinBox.h"],
     copts = COMMON_COPTS,
     linkopts = ["-lxcb"],
     target_compatible_with = QT_UI_COMPATIBILITY,

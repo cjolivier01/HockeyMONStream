@@ -1,4 +1,5 @@
 #include "src/apps/hstream-ui/HStreamWindow.h"
+#include "src/apps/hstream-ui/CameraControlSpecs.h"
 #include "src/apps/hstream-ui/FreshCalibrationEvidence.h"
 #include "src/apps/hstream-ui/SupervisedProcess.h"
 
@@ -13155,7 +13156,7 @@ bool test_camera_controls(HStreamWindow* window) {
          "min_considered_group_velocity",
          "min-considered-group-velocity",
          6.2,
-         "A skater counts toward a breakaway"},
+         "How fast a skater has to travel"},
         {"Breakaway_Edge_Bias_x100",
          0,
          100,
@@ -13164,7 +13165,7 @@ bool test_camera_controls(HStreamWindow* window) {
          "edge_bias",
          "breakaway-edge-bias",
          0.62,
-         "Where the breakaway target sits"},
+         "During a breakaway, where the camera aims"},
         {"Breakaway_Group_Share_x100",
          50,
          100,
@@ -13173,7 +13174,7 @@ bool test_camera_controls(HStreamWindow* window) {
          "group_ratio_threshold",
          "group-ratio-threshold",
          0.62,
-         "Share of the tracked skaters"},
+         "How many of the skaters on screen"},
         {"Breakaway_Catch_Up_Gain_x100",
          0,
          300,
@@ -13182,7 +13183,7 @@ bool test_camera_controls(HStreamWindow* window) {
          "group_velocity_speed_ratio",
          "group-velocity-speed-ratio",
          0.0,
-         "How much of the group's speed"},
+         "How hard the camera accelerates to catch a breakaway"},
         {"Breakaway_Speed_Limit_Scale_x10",
          0,
          100,
@@ -13191,7 +13192,7 @@ bool test_camera_controls(HStreamWindow* window) {
          "scale_speed_constraints",
          "scale-speed-constraints",
          2.5,
-         "Multiplies the play region's speed"},
+         "How far the camera's speed and acceleration limits are relaxed"},
         {"Breakaway_Nonstop_Frames",
          0,
          120,
@@ -13200,7 +13201,7 @@ bool test_camera_controls(HStreamWindow* window) {
          "nonstop_delay_count",
          "nonstop-delay-count",
          7.0,
-         "Frames after a breakaway is seen"},
+         "Once a breakaway is spotted"},
     };
     const auto breakaway_slider = [window](const BreakawaySlider& control) {
       const std::string name = std::string("cameraSlider_") + control.id;
@@ -23220,18 +23221,165 @@ bool test_camera_experiment_initial_controls(HStreamWindow* window) {
   count->setValue(1);
   launch->click();
   auto* dialog = window->findChild<QDialog*>("cameraExperimentDialog");
-  auto* value = require_child<QDoubleSpinBox>(window, "experimentValue_Ignore_Largest_Count");
+  auto* value = require_child<QSpinBox>(window, "experimentValue_Ignore_Largest_Count");
   auto* enabled = require_child<QCheckBox>(window, "experimentOverride_Ignore_Largest_Count");
   const bool copied = dialog && value && enabled && value->value() == 1 && enabled->isChecked();
   if (value)
     value->setValue(3);
   const bool independent = count->value() == 1;
+
+  // Both surfaces build the same widget over the same stored domain for an
+  // id, and name the same units, so a value is read and edited the same way
+  // wherever it appears.
+  bool same_widgets = dialog != nullptr;
+  QString mismatch;
+  const auto unused = [](const QString&) { return 0; };
+  std::vector<CameraSliderSpec> shared = tracking_control_specs(unused);
+  for (const auto& group :
+       {motion_control_specs(unused), role_filter_control_specs(unused), player_control_specs(unused)})
+    shared.insert(shared.end(), group.begin(), group.end());
+  for (const CameraSliderSpec& spec : shared) {
+    if (!dialog)
+      continue;
+    const QString id = QString::fromLatin1(spec.id);
+    // The two target selectors have no runtime key, so the dialog builds them
+    // by hand above its tabs rather than through add_control. They still owe
+    // the reader the same explanation the Program check box gives.
+    if (!spec.runtime_key) {
+      const QString selector = id == "Apply_To_Fast_Box" ? "experimentFastBox" : "experimentFollowerBox";
+      auto* experiment_target = dialog->findChild<QCheckBox*>(selector);
+      auto* program_target = window->findChild<QCheckBox*>("cameraCheck_" + id);
+      const QString description = QString::fromLatin1(CameraControlPresentationFor(spec.id).description);
+      if (!experiment_target || !program_target || !experiment_target->toolTip().startsWith(description) ||
+          !program_target->toolTip().startsWith(description)) {
+        same_widgets = false;
+        mismatch = id + " needs the shared help on both target selectors";
+        break;
+      }
+      continue;
+    }
+    const CameraControlPresentation& presentation = CameraControlPresentationFor(spec.id);
+    auto* program_slider = window->findChild<QSlider*>("cameraSlider_" + id);
+    auto* experiment_slider = dialog->findChild<QSlider*>("experimentValue_" + id);
+    const bool program_toggle = window->findChild<QCheckBox*>("cameraCheck_" + id) != nullptr;
+    const bool experiment_toggle = dialog->findChild<QCheckBox*>("experimentValue_" + id) != nullptr;
+    const bool slider = presentation.widget == CameraControlWidget::kSlider;
+    QString reason;
+    const auto differs = [&reason](bool condition, const char* what) {
+      if (!condition && reason.isEmpty())
+        reason = what;
+    };
+    switch (presentation.widget) {
+      case CameraControlWidget::kSlider:
+        differs(program_slider && experiment_slider, "both are sliders");
+        if (program_slider && experiment_slider) {
+          // Both cover the shared presentation domain. Neither range is
+          // compared exactly: a saved value outside it widens a slider, and
+          // the Program one keeps that width after the value returns.
+          differs(
+              program_slider->minimum() <= spec.minimum && program_slider->maximum() >= spec.maximum,
+              "a Program slider over the shared domain");
+          differs(
+              experiment_slider->minimum() <= spec.minimum && experiment_slider->maximum() >= spec.maximum,
+              "an experiment slider over the shared domain");
+          // QAbstractSlider clamps on setValue and setRange, so asserting
+          // the value lies inside the range proves nothing. What matters is
+          // that the dialog opened on the Program control's current value.
+          differs(
+              experiment_slider->value() == program_slider->value(),
+              "an experiment slider opening on the Program value");
+        }
+        break;
+      case CameraControlWidget::kToggle:
+        differs(program_toggle && experiment_toggle, "both are check boxes");
+        break;
+      case CameraControlWidget::kCount: {
+        auto* experiment_count = dialog->findChild<QSpinBox*>("experimentValue_" + id);
+        differs(window->findChild<QSpinBox*>("cameraSpin_" + id) && experiment_count, "both are whole-number boxes");
+        // Apply here is gated on the edit being visible, so this editor has
+        // to report a typed digit rather than hold it until Return.
+        differs(!experiment_count || experiment_count->keyboardTracking(), "a count that reports what is typed");
+        break;
+      }
+      case CameraControlWidget::kPercent: {
+        auto* experiment_percent = dialog->findChild<QDoubleSpinBox*>("experimentValue_" + id);
+        differs(
+            window->findChild<QDoubleSpinBox*>("cameraSpin_" + id) && experiment_percent, "both are decimal boxes");
+        differs(!experiment_percent || experiment_percent->keyboardTracking(), "a percentage that reports typing");
+        // Printed without a tail of zeroes, so the "%" is not pushed out of
+        // the field and the row shows its unit somewhere.
+        differs(
+            !experiment_percent ||
+                (!experiment_percent->text().contains("00000") &&
+                 experiment_percent->text().endsWith(QString::fromLatin1(presentation.unit))),
+            "a percentage short enough to show its unit");
+        break;
+      }
+    }
+    // The reading and the two endpoints name their units in the Program row,
+    // so a range starting at 50% is not read as a value halfway
+    // along a 0-100 scale.
+    if (reason.isEmpty() && slider) {
+      auto* reading = window->findChild<QLabel*>("cameraValue_" + id);
+      auto* lowest = window->findChild<QLabel*>("cameraMinimum_" + id);
+      auto* highest = window->findChild<QLabel*>("cameraMaximum_" + id);
+      differs(reading && lowest && highest, "a reading and two endpoint labels");
+      if (reading && lowest && highest) {
+        const auto reads = [&](QLabel* label, int value, bool with_unit) {
+          return label->text() == QString::fromStdString(FormatCameraControlValue(presentation, value, with_unit));
+        };
+        // The reading names the unit; the endpoints are bare, so a long unit
+        // cannot squeeze the slider out of a narrow panel.
+        differs(reads(reading, program_slider->value(), true), "a reading in its own units");
+        differs(reads(lowest, program_slider->minimum(), false), "a bare minimum");
+        differs(reads(highest, program_slider->maximum(), false), "a bare maximum");
+      }
+      // The dialog's own row reads the same way over its own range.
+      auto* experiment_reading = dialog->findChild<QLabel*>("experimentReading_" + id);
+      auto* experiment_lowest = dialog->findChild<QLabel*>("experimentMinimum_" + id);
+      auto* experiment_highest = dialog->findChild<QLabel*>("experimentMaximum_" + id);
+      differs(
+          experiment_reading && experiment_lowest && experiment_highest,
+          "a reading and two endpoint labels in the experiment row");
+      if (experiment_reading && experiment_lowest && experiment_highest) {
+        const auto reads_experiment = [&](QLabel* label, int value, bool with_unit) {
+          return label->text() == QString::fromStdString(FormatCameraControlValue(presentation, value, with_unit));
+        };
+        differs(
+            reads_experiment(experiment_reading, experiment_slider->value(), true), "an experiment reading in units");
+        differs(reads_experiment(experiment_lowest, experiment_slider->minimum(), false), "a bare experiment minimum");
+        differs(reads_experiment(experiment_highest, experiment_slider->maximum(), false), "a bare experiment maximum");
+      }
+    }
+    // The same plain-language explanation on hover in both places.
+    if (reason.isEmpty()) {
+      auto* experiment_override = dialog->findChild<QCheckBox*>("experimentOverride_" + id);
+      const QString program_name = program_slider ? "cameraSlider_" + id
+          : program_toggle                        ? "cameraCheck_" + id
+                                                  : "cameraSpin_" + id;
+      auto* program_control = window->findChild<QWidget*>(program_name);
+      const QString description = QString::fromLatin1(presentation.description);
+      differs(program_control && program_control->toolTip().startsWith(description), "the shared Program help");
+      differs(
+          experiment_override && experiment_override->toolTip().startsWith(description),
+          "the shared experiment help");
+    }
+    if (!reason.isEmpty()) {
+      same_widgets = false;
+      mismatch = id + " needs " + reason;
+      break;
+    }
+  }
   if (dialog)
     dialog->reject();
   count->setValue(saved);
   return expect(
-      copied && independent,
-      "Camera experiments must start with the current main controls and keep their edits independent");
+             copied && independent,
+             "Camera experiments must start with the current main controls and keep their edits independent") &&
+      expect(
+             same_widgets,
+             ("Camera experiments must use the Program control's widget, domain, units and help: " + mismatch)
+                 .toStdString());
 }
 
 bool test_stitching_still() {

@@ -183,17 +183,17 @@ during playback. The others apply at the next Play.
 | `rink.camera.sticky_size_ratio_to_frame_width` | none | Freeze zone radius | No |
 | `rink.camera.unsticky_translation_size_ratio` | none | Release zone radius | No |
 | `rink.camera.sticky_translation_gaussian_mult` | none | Cap on the freeze zone, with maximum speed X | No |
-| `rink.camera.time_to_dest_speed_limit_frames` | Time-to-destination speed limit frames | Length of the orange arrow | Yes |
+| `rink.camera.time_to_dest_speed_limit_frames` | Time-to-destination speed limit | Length of the orange arrow | Yes |
 | `rink.camera.motion_overrides.max_speed_x/y`, `max_accel_x/y` | Max speed and accel overrides | Orange arrow stopping short of the target; freeze zone cap | Yes |
 | `dynamic-acceleration-scaling` (native element property) | none; it can be set on the running element | Shoulders of the tent and its bar | Yes |
-| `rink.camera.stop_on_dir_change_delay` | Stop direction-change delay frames | Number of brake ticks, on the boxes the control is applied to | Yes |
-| `rink.camera.breakaway_detection.overshoot_stop_delay_count` | Overshoot stop-delay frames | Number of brake ticks on the play region | Yes |
+| `rink.camera.stop_on_dir_change_delay` | Stop direction-change delay | Number of brake ticks, on the boxes the control is applied to | Yes |
+| `rink.camera.breakaway_detection.overshoot_stop_delay_count` | Overshoot stop-delay | Number of brake ticks on the play region | Yes |
 | `rink.camera.breakaway_detection.min_considered_group_velocity` | Breakaway skater speed | Which skater arrows are pink | Yes |
 | `rink.camera.breakaway_detection.group_ratio_threshold` | Breakaway group share | Position of the notches | Yes |
 | `rink.camera.breakaway_detection.edge_bias` | Breakaway edge bias | Where the pink target sits between the middle of the group and its leading skater. No mark of its own | Yes |
 | `rink.camera.breakaway_detection.group_velocity_speed_ratio` | Breakaway catch-up gain | How fast the play region speeds up while it trails a breakaway's leading skater | Yes |
 | `rink.camera.breakaway_detection.scale_speed_constraints` | Breakaway speed-limit scale | How fast the play region may then move. No mark of its own | Yes |
-| `rink.camera.breakaway_detection.nonstop_delay_count` | Breakaway nonstop frames | How long the play region stays pink | Yes |
+| `rink.camera.breakaway_detection.nonstop_delay_count` | Breakaway nonstop window | How long the play region stays pink | Yes |
 
 The six breakaway detection controls are on the Motion tab and in Camera
 Experiments. A group share of 100 means a breakaway is never declared. With the
