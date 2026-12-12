@@ -35,7 +35,7 @@ class PlayerAnalyticsControls : public QWidget {
   // Does not access files; callers validate before launching a Program run.
   QStringList arguments() const;
   // Bounded enabled-only manifest/config checks; no engine/ONNX bytes or CUDA.
-  QString validateForRun();
+  QString validateForRun(bool recorded_tracks = false, bool recorded_detections = false);
   // Selected drawing layers as a player_analytics::kDraw* bitmask. Drawing is
   // the only part of this widget a running pipeline can honour: it picks among
   // results the models already produced and starts nothing.
@@ -64,7 +64,7 @@ class PlayerAnalyticsControls : public QWidget {
   bool changed(const Field& field) const;
   void changed(size_t index);
   YAML::Node effectiveConfig() const;
-  QString validation(bool inspect_files) const;
+  QString validation(bool inspect_files, bool recorded_tracks = false, bool recorded_detections = false) const;
   QString selectedModel(const QString& key) const;
   static bool isDrawingField(const QString& key);
   void updateStatus();

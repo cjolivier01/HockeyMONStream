@@ -11964,7 +11964,9 @@ void HStreamWindow::loadPlayerAnalyticsConfig(const YAML::Node& config) {
 bool HStreamWindow::validatePlayerAnalyticsForRun() {
   if (isCalibrationRun() || !player_analytics_controls_)
     return true;
-  const QString error = player_analytics_controls_->validateForRun();
+  const QString error = player_analytics_controls_->validateForRun(
+      telemetry_replay_controls_ && telemetry_replay_controls_->usesRecordedTracks(),
+      telemetry_replay_controls_ && telemetry_replay_controls_->active());
   if (error.isEmpty())
     return true;
   appendLog("Player analytics prerequisites: " + error);

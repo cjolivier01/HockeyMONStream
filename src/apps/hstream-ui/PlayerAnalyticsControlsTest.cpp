@@ -491,6 +491,8 @@ void ReId(const QString& root) {
   Write(config, "ReID: {modelEngineFile: reid.engine}\n");
   Control<QLineEdit>(widget, "playerReidConfig")->setText("reid.yaml");
   Require(widget.validateForRun().contains("modelEngineFile"), "Missing ReID engine not reported");
+  Require(widget.validateForRun(true).isEmpty(), "Historical tracks required an unused ReID engine");
+  Require(!widget.validateForRun(false, true).isEmpty(), "Historical detections bypassed a live ReID prerequisite");
   Write(QDir(root).filePath("reid.engine"), "not read by UI");
   Require(
       widget.validateForRun().isEmpty() &&

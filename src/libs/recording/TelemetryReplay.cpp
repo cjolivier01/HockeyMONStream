@@ -134,6 +134,7 @@ struct TelemetryReplay::Impl {
   uint64_t origin = 0, first_pts = 0, last_pts = 0, count = 0, interval = 0, offset = 0;
   uint32_t width = 0, height = 0;
   int fps_n = 0, fps_d = 0;
+  std::optional<uint64_t> end_pts;
   std::unique_ptr<Statement> frame, detections, tracks;
   std::optional<std::pair<uint64_t, ReplaySample>> cached;
 
@@ -142,10 +143,9 @@ struct TelemetryReplay::Impl {
     db.Exec("BEGIN");
     Statement runs(
         db.get(),
-        "SELECT run_id,sample_count,strftime('%s',started_utc),producer FROM runs WHERE completed=1 AND game_id=? AND (?='' OR run_id=?)");
-    runs.Bind(1, request.game_id);
+        "SELECT run_id,sample_count,strftime('%s',started_utc),producer FROM runs WHERE completed=1 AND (?='' OR run_id=?)");
+    runs.Bind(1, request.selection.run_id);
     runs.Bind(2, request.selection.run_id);
-    runs.Bind(3, request.selection.run_id);
     Require(runs.Next(), "database has no completed matching run");
     run = runs.Text(0);
     count = runs.Int(1);
@@ -199,7 +199,6 @@ struct TelemetryReplay::Impl {
     Require(!generation.empty(), "recording has no stitching generation");
     for (const auto* key :
          {"rink.stitched_output_generation",
-          "game.videos",
           "pipeline.hmstitcher.left-frame-offset-ns",
           "pipeline.hmstitcher.right-frame-offset-ns"})
       Same(recorded, request.configuration, key, true);
@@ -373,9 +372,11 @@ absl::Status TelemetryReplay::ConfigureClock(int n, int d, uint32_t width, uint3
     Require(after >= before, "requested playback starts before the recording");
     p.offset = after - before;
     Require(p.offset < p.count, "requested playback starts after the recording");
-    if (p.request.end_ns)
-      Require(
-          FrameAtOrAfter(*p.request.end_ns, n, d) <= before + p.count, "recording does not cover the requested end");
+    if (p.request.end_ns) {
+      const auto end_frame = FrameAtOrAfter(*p.request.end_ns, n, d);
+      Require(end_frame > after && end_frame <= before + p.count, "recording does not cover the requested end");
+      p.end_pts = static_cast<uint64_t>((static_cast<unsigned __int128>(end_frame - after) * d * 1000000000) / n);
+    }
     const long double span = static_cast<long double>(p.count - 1) * d * 1000000000 / n;
     Require(
         std::abs(static_cast<long double>(p.last_pts - p.first_pts) - span) <= 2,
@@ -387,6 +388,10 @@ absl::Status TelemetryReplay::ConfigureClock(int n, int d, uint32_t width, uint3
   } catch (const std::exception& error) {
     return absl::FailedPreconditionError(error.what());
   }
+}
+std::optional<uint64_t> TelemetryReplay::end_pts_ns() const {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  return impl_->end_pts;
 }
 absl::StatusOr<ReplaySample> TelemetryReplay::Read(uint64_t pts_ns) {
   std::lock_guard<std::mutex> lock(impl_->mutex);

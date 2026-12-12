@@ -34,6 +34,7 @@ int main(int argc, char** argv) {
     ReplayRequest request{Take(ReadReplaySelection(config)), root, "game", config, 1000000000, 1400000000};
     auto replay = Take(TelemetryReplay::Open(request));
     Check(replay->ConfigureClock(10, 1, 160, 90));
+    Check(replay->end_pts_ns() == 400000000, "exclusive end on the rebased frame clock");
     const auto first = Take(replay->Read(0));
     Check(
         first.inferred && first.detections.size() == 1 && first.tracks.at(0).id == UINT64_MAX - 1,
@@ -49,6 +50,18 @@ int main(int argc, char** argv) {
     replay = Take(TelemetryReplay::Open(request));
     Check(replay->ConfigureClock(10, 1, 160, 90));
     Check(Take(replay->Read(0)).sample_id == 3, "nonzero playback start maps to recorded frame");
+    Check(replay->end_pts_ns() == 200000000, "nonzero start retains exclusive end");
+    // Browser runs have different absolute game IDs and stage aliases to the
+    // same immutable uploads. Canonical ordered source identities authorize reuse.
+    std::filesystem::create_directory(root / "aliases");
+    request.game_id = "another-run/game";
+    request.configuration.reset(YAML::Clone(config));
+    for (const auto* role : {"left", "right"}) {
+      const auto video = std::string(role) + ".mp4";
+      std::filesystem::create_symlink(root / video, root / "aliases" / video);
+      request.configuration["game"]["videos"][role][0] = "aliases/" + video;
+    }
+    Check(TelemetryReplay::Open(request).ok(), "renamed game and staged aliases preserve source identity");
     request.configuration.reset(YAML::Clone(config));
     request.configuration["rink"]["stitched_output_generation"] = "changed";
     Check(!TelemetryReplay::Open(request).ok(), "changed calibration fails");

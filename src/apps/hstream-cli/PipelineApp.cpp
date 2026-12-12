@@ -8341,6 +8341,11 @@ void PipelineApplication::position_initial_sources_if_ready(AppCtx* app_ctx) {
 void PipelineApplication::handle_bus_message(AppCtx* app_ctx, GstMessage* message) {
   if (app_ctx && message && GST_MESSAGE_TYPE(message) == GST_MESSAGE_APPLICATION) {
     const GstStructure* structure = gst_message_get_structure(message);
+    if (app_ctx->telemetry_replay && structure &&
+        gst_structure_has_name(structure, "hstream-telemetry-range-complete")) {
+      request_timed_run_stop();
+      return;
+    }
     if (structure && gst_structure_has_name(structure, "hstream-uri-playlist-initial-seek-ready")) {
       position_initial_sources_if_ready(app_ctx);
       return;

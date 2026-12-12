@@ -82,6 +82,22 @@ int main(int argc, char** argv) {
       Check(object->object_id == UINT64_MAX - 1 && object->rect_params.left == 5.5f, "uint64 ID and canvas scaling");
       gst_buffer_unref(buffer);
     }
+    auto* end = Frame(400000000, mask);
+    auto* bus = gst_bus_new();
+    gst_element_set_bus(detection, bus);
+    Check(
+        Process(detection, end) == GST_BASE_TRANSFORM_FLOW_DROPPED, "selected end stops before a missing observation");
+    auto* message = gst_bus_pop_filtered(bus, GST_MESSAGE_APPLICATION);
+    Check(
+        message && gst_structure_has_name(gst_message_get_structure(message), "hstream-telemetry-range-complete"),
+        "selected end requests supervised pipeline drain");
+    gst_message_unref(message);
+    Check(
+        Process(detection, end) == GST_BASE_TRANSFORM_FLOW_DROPPED && !gst_bus_have_pending(bus),
+        "queued buffers cannot repeat the completion notification");
+    gst_element_set_bus(detection, nullptr);
+    gst_object_unref(bus);
+    gst_buffer_unref(end);
     auto* wrong_geometry = Frame(0, mask, "changed");
     Check(Process(detection, wrong_geometry) == GST_FLOW_ERROR, "changed producer geometry fails");
     gst_buffer_unref(wrong_geometry);

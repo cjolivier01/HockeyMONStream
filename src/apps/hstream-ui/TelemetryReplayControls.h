@@ -17,6 +17,7 @@ class TelemetryReplayControls : public QWidget {
   void markSaved();
   bool isDirty() const;
   bool active() const;
+  bool usesRecordedTracks() const;
   QString validateForRun() const;
   QStringList arguments() const;
   void applyChanges(YAML::Node& destination) const;

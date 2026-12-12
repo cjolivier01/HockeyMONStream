@@ -40,11 +40,13 @@ Experiments retains its separate metadata replay workflow.
 ## Compatibility
 
 The reader opens one read-only SQLite transaction over a completed native run.
-It checks the game, ordered source playlists, synchronization offsets, camera
+It checks the ordered canonical source files, synchronization offsets, camera
 starts/flips, stitching generation, canvas, rational frame clock and requested
 range. The replacement element checks the actual producer's stitching generation
 on each frame. Track reuse also requires the original mask bytes and rink-filter
 settings. Detection reuse permits a different completed mask/filter configuration.
+Private game directory names and playlist aliases may differ between runs when
+they resolve to the same ordered immutable files.
 
 New captures archive canonical camera paths, file sizes and nanosecond change and
 modification times, plus the detector's class configuration and label text. Inputs
@@ -60,6 +62,7 @@ replay carries its original detector origin and class configuration forward.
 The requested end/duration must fit inside the capture. With no end limit, the
 capture must cover the remaining synchronized source video. Coverage is checked
 when the actual frame clock is negotiated, before observations enter Program.
+Queued video stops at that exclusive end before requesting another observation.
 
 There is no fallback to another recording or to live models. A missing frame,
 changed file, incompatible calibration, unknown observed class, incomplete

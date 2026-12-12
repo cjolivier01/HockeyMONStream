@@ -20,6 +20,7 @@ struct State {
   int component_id;
   GstVideoInfo caps{};
   bool clock_ready = false;
+  bool end_sent = false;
   cv::Mat checked_mask;
 
   absl::Status Process(GstBuffer* buffer) {
@@ -43,6 +44,10 @@ struct State {
         return status;
       clock_ready = true;
     }
+    // The outer time-limit stop drains queued video asynchronously. End this
+    // replacement stage at the selected boundary before reading another row.
+    if (const auto end = recording->end_pts_ns(); end && frame->buf_pts >= *end)
+      return absl::OutOfRangeError("Historical telemetry range complete");
     const auto sample = recording->Read(frame->buf_pts);
     if (!sample.ok())
       return sample.status();
@@ -143,6 +148,7 @@ void hm_telemetry_replay_class_init(HmTelemetryReplayClass* klass) {
       return FALSE;
     }
     self->state->clock_ready = false;
+    self->state->end_sent = false;
     self->state->checked_mask.release();
     return TRUE;
   };
@@ -163,6 +169,18 @@ void hm_telemetry_replay_class_init(HmTelemetryReplayClass* klass) {
       const auto status = self->state->Process(buffer);
       if (status.ok())
         return GST_FLOW_OK;
+      if (absl::IsOutOfRange(status)) {
+        if (!self->state->end_sent) {
+          self->state->end_sent = true;
+          gst_element_post_message(
+              GST_ELEMENT(self),
+              gst_message_new_application(
+                  GST_OBJECT(self), gst_structure_new_empty("hstream-telemetry-range-complete")));
+        }
+        // Keep accepting the source's ordered EOS while the application drains
+        // every branch. An early EOS here would strand audio/preview branches.
+        return GST_BASE_TRANSFORM_FLOW_DROPPED;
+      }
       GST_ELEMENT_ERROR(self, STREAM, FAILED, ("%s", status.ToString().c_str()), (nullptr));
     } catch (const std::exception& error) {
       GST_ELEMENT_ERROR(self, STREAM, FAILED, ("%s", error.what()), (nullptr));

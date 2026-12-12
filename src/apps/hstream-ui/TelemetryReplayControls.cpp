@@ -119,6 +119,9 @@ bool TelemetryReplayControls::isDirty() const {
 bool TelemetryReplayControls::active() const {
   return values()[0] != "off";
 }
+bool TelemetryReplayControls::usesRecordedTracks() const {
+  return mode_->currentData().toString() == "tracks";
+}
 QString TelemetryReplayControls::validateForRun() const {
   if (!active())
     return {};

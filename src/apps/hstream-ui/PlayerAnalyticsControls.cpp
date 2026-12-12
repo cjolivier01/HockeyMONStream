@@ -583,7 +583,7 @@ QString PlayerAnalyticsControls::selectedModel(const QString& key) const {
       return value(field).toString();
   return {};
 }
-QString PlayerAnalyticsControls::validation(bool inspect_files) const {
+QString PlayerAnalyticsControls::validation(bool inspect_files, bool recorded_tracks, bool recorded_detections) const {
   try {
     for (const auto& field : fields_)
       if (field.kind == Kind::kFlag && !field.valid && !changed(field))
@@ -598,13 +598,14 @@ QString PlayerAnalyticsControls::validation(bool inspect_files) const {
     const auto parsed = pa::ParseConfig(Get(effective, "pipeline.player-analytics"));
     if (!parsed.ok())
       return QString::fromUtf8(parsed.status().message().data(), parsed.status().message().size());
-    const bool reid = Flag(Get(effective, "pipeline.tracker.reid-enable"));
+    const bool reid = !recorded_tracks && Flag(Get(effective, "pipeline.tracker.reid-enable"));
     const auto gpu = Get(effective, "pipeline.player-analytics.gpu-id");
     if (parsed->enabled() && gpu.IsDefined() && gpu.as<int>() < 0)
       return "Player analytics GPU ID must be nonnegative.";
-    if ((parsed->enabled() || reid) && !Flag(Get(effective, "pipeline.tracker.enable")))
+    if (!recorded_tracks && (parsed->enabled() || reid) && !Flag(Get(effective, "pipeline.tracker.enable")))
       return "Player analytics and the ReID extension require pipeline.tracker.enable=1.";
-    if (parsed->enabled() && !Flag(Get(effective, "pipeline.primary-gie.enable")))
+    if (!recorded_tracks && !recorded_detections && parsed->enabled() &&
+        !Flag(Get(effective, "pipeline.primary-gie.enable")))
       return "Player analytics require pipeline.primary-gie.enable=1.";
     if (parsed->jersey.enabled && parsed->jersey_roi_mode == pa::JerseyRoiMode::kPose && parsed->maximum_due_rois < 2)
       return "Pose-guided jersey recognition requires max-due-rois >= 2.";
@@ -713,9 +714,11 @@ void PlayerAnalyticsControls::setLiveDrawingOnly(bool live) {
   updateStatus();
 }
 
-QString PlayerAnalyticsControls::validateForRun() {
-  const auto error = validation(true);
-  if (error.isEmpty())
+QString PlayerAnalyticsControls::validateForRun(bool recorded_tracks, bool recorded_detections) {
+  const auto error = validation(true, recorded_tracks, recorded_detections);
+  if (error.isEmpty() && recorded_tracks)
+    status_->setText("Historical telemetry supplies player tracks; ReID is not required.");
+  else if (error.isEmpty())
     updateStatus();
   else
     status_->setText(error);
