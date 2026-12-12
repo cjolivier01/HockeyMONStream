@@ -201,7 +201,7 @@ class PinnedArchive {
     path_ = fs::path("/proc") / std::to_string(::getpid()) / "fd" / std::to_string(pinned_.handle());
   }
   QJsonObject Identity() const {
-    struct stat info {};
+    struct stat info{};
     require(::fstat(pinned_.handle(), &info) == 0 && S_ISREG(info.st_mode), "Archive is not a regular file");
     const QJsonObject actual{
         {"dev", QString::number(info.st_dev)},
@@ -1118,11 +1118,17 @@ QJsonObject replay(const Request& request) {
       tracker["hstream-runtime-tuning"][spec.runtime_key] = value;
     }
   }
-  for (const auto* key : {"ignore-largest-bbox-count", "ignore-oversized-bboxes", "oversized-bbox-percent"}) {
+  for (const auto* key :
+       {"ignore-largest-bbox-count",
+        "ignore-oversized-bboxes",
+        "oversized-bbox-percent",
+        "ignore-referees",
+        "ignore-goalies"}) {
     allowed.insert(key);
     if (!tuning.contains(key))
       continue;
-    if (std::string(key) == "ignore-oversized-bboxes") {
+    if (std::string(key) == "ignore-oversized-bboxes" || std::string(key) == "ignore-referees" ||
+        std::string(key) == "ignore-goalies") {
       require(tuning.value(key).isBool(), "Expected boolean detection tuning field");
       tracker["hstream-runtime-tuning"][key] = tuning.value(key).toBool();
     } else if (std::string(key) == "ignore-largest-bbox-count") {

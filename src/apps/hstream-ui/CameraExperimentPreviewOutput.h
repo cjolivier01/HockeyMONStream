@@ -19,6 +19,7 @@ class CameraExperimentPreviewOutput {
     bool realtime, asynchronous;
     bool players, play, rink;
     std::shared_ptr<const hm::gpu_preview::RinkMaskImage> rink_mask;
+    unsigned width{1280}, height{720};
   };
   virtual ~CameraExperimentPreviewOutput() = default;
   // Returns an unparented sink. The source graph owns the element reference.

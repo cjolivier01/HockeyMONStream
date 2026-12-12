@@ -310,3 +310,15 @@ the next reader can recompute it.
 Verify against the source before editing. Several statements that seemed
 obvious turned out to be wrong when checked, including which box receives the
 breakaway command and which axis governs a shrink.
+
+## Replay role filters
+
+Camera Experiments exposes the same referee and goalie exclusions as Program.
+They operate before clustering and affect both camera boxes, independently of
+the fast/follower motion-target switches. A trial starts from the historical
+checkpoint, uses the archived detector role map and the pre-filter track rows,
+and applies role inclusion from its chosen boundary. Its drawing retains the
+excluded people. It never reruns detection or recalibrates the panorama.
+Unchecked overrides retain the historical filtered policy inputs; unidentified
+roles cannot be guessed from current detector files. See
+[camera experiments](camera-experiments.md#preview-tabs-and-play-tracking-controls).

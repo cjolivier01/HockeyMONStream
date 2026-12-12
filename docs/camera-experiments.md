@@ -115,6 +115,31 @@ Staged playlist aliases do not replace archived synchronization offsets. An
 existing launch event over 16 MiB fails preparation instead of falling back to
 current configuration.
 
+## Preview tabs and play-tracking controls
+
+**Program** shows the selected trial's camera crop. **Stitched** shows the full
+prepared panorama, letterboxed at its original aspect ratio. Both tabs use one
+set of Tracking, Motion, Players and Rink framing controls, the same selected
+trial and the same timeline and transport. Switching preserves the inspected
+sample and Play/Pause state; a brief GPU graph refresh presents the new view.
+The panorama's saved calibration is reused. Controls that could recalibrate it
+are omitted.
+
+The Players tab includes **Ignore referees for play tracking** and **Ignore
+goalies for play tracking**, with the main Program controls' values. Enable an
+override and set it to 1 to exclude that role, or 0 to include it. Unchecking the
+override retains the recording's original filtering. Apply, trial isolation and
+Save behave like the other play-tracking controls. These filters change camera
+framing; excluded people remain visible in the diagnostic player drawing.
+
+Role trials read pre-filter observations and the selected detector's role map
+from the recording's archived configuration text, never today's detector files.
+This lets a trial include people excluded when the recording was made. A
+recording with unidentified non-player classes or missing original tracks cannot
+support these overrides; preparation still works, and a trial reports that the
+two overrides must be unchecked. A person-only recording cannot distinguish
+referees or goalies, so these settings cannot reclassify its observations.
+
 ## Try a camera change
 
 1. Click **Camera experiments** in the HStream window.

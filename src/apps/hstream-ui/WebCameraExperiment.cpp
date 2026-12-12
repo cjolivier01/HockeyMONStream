@@ -89,6 +89,8 @@ void command_fields(const QJsonObject& command, const QString& action) {
     add({"loop"});
   else if (action == "realtime")
     add({"realtime"});
+  else if (action == "preview")
+    add({"stitched"});
   else if (action == "overlays")
     add({"players", "play", "rink"});
   else if (action == "play")
@@ -140,11 +142,17 @@ DsPlayTrackerRuntimeTuning tuning(const QJsonObject& payload) {
       values[spec.runtime_key] = parsed;
     }
   }
-  for (const auto* key : {"ignore-largest-bbox-count", "ignore-oversized-bboxes", "oversized-bbox-percent"}) {
+  for (const auto* key :
+       {"ignore-largest-bbox-count",
+        "ignore-oversized-bboxes",
+        "oversized-bbox-percent",
+        "ignore-referees",
+        "ignore-goalies"}) {
     allowed.insert(key);
     if (!overrides.contains(key))
       continue;
-    if (std::string(key) == "ignore-oversized-bboxes")
+    if (std::string(key) == "ignore-oversized-bboxes" || std::string(key) == "ignore-referees" ||
+        std::string(key) == "ignore-goalies")
       values[key] = boolean(overrides, key);
     else if (std::string(key) == "ignore-largest-bbox-count")
       values[key] = static_cast<int>(index(overrides, key, std::numeric_limits<int>::max()));
@@ -570,6 +578,7 @@ QJsonObject RunCameraExperiment(
   // Allocate the encoder and signaling listener only when playback first opens.
   std::shared_ptr<CameraExperimentPreviewOutput> output;
   std::size_t inspected_frame = 0;
+  bool stitched = false;
   CameraExperimentPreviewWorker preview;
   std::vector<replay::TrialResult> trials;
   std::map<std::size_t, QJsonObject> saved_trials;
@@ -633,7 +642,7 @@ QJsonObject RunCameraExperiment(
     const bool open = !preview_open;
     preview_open = true;
     preview.Submit([=](CameraExperimentPreview& target, std::string* failure) {
-      if (open && !target.Open(media, session->width(), session->height(), 0, 0, 0, failure, mask, output))
+      if (open && !target.Open(media, session->width(), session->height(), 0, 0, 0, failure, mask, output, stitched))
         return false;
       target.SetLoop(loop);
       target.SetRealtime(realtime);
@@ -672,6 +681,7 @@ QJsonObject RunCameraExperiment(
          {"open", state.open},
          {"frame", state.frame ? QJsonValue(int(*state.frame)) : QJsonValue(int(inspected_frame))},
          {"view", int(view)},
+         {"stitched", stitched},
          {"operation", QString::number(output ? output->PresentationOperation() : 0)},
          {"error", QString::fromStdString(state.error)},
          {"loop", loop},
@@ -855,6 +865,10 @@ QJsonObject RunCameraExperiment(
             const auto frame = preview_open && !state.playing ? state.frame.value_or(inspected_frame) : 0;
             view = index(command, "view", trials.size() + (options.recompute ? 1 : 0));
             seek(std::min(frame, selected_frames()->size() - 1), false, true);
+          } else if (action == "preview") {
+            stitched = boolean(command, "stitched");
+            if (preview_open)
+              preview.Submit([=](auto& target, auto* failure) { return target.SetStitched(stitched, failure); });
           } else if (action == "overlays") {
             require(
                 options.recompute || !boolean(command, "play"),

@@ -34,6 +34,7 @@
 #include <QtWidgets/QScrollBar>
 #include <QtWidgets/QSizeGrip>
 #include <QtWidgets/QSlider>
+#include <QtWidgets/QTabBar>
 #include <QtWidgets/QTabWidget>
 #include <QtWidgets/QToolButton>
 
@@ -174,6 +175,39 @@ bool live_tuning_preview(const QStringList& args) {
     std::cerr << error.toStdString() << '\n';
     return false;
   }
+  auto* preview_tabs = widget<QTabBar>(dialog, "experimentPreviewTabs");
+  auto* video = widget<QWidget>(dialog, "experimentVideoTarget");
+  const auto target = video->winId();
+  const QImage program_capture(QDir(args[4]).filePath("camera-live-scale.png"));
+  const double capture_scale = double(program_capture.width()) / dialog.width();
+  const QPoint video_origin = video->mapTo(&dialog, QPoint());
+  const QRect video_rect(
+      qRound(video_origin.x() * capture_scale),
+      qRound(video_origin.y() * capture_scale),
+      qRound(video->width() * capture_scale),
+      qRound(video->height() * capture_scale));
+  const QImage program = program_capture.copy(video_rect);
+  preview_tabs->setCurrentIndex(1);
+  if (!wait_until([&] { return screenshot->isEnabled(); }) || timeline->value() != held || play->text() == "Pause" ||
+      video->winId() != target || scale->value() != 1.05 || views->count() != paused_views + 1)
+    return false;
+  const auto stitched_path = QDir(args[4]).filePath("camera-stitched.png");
+  if (!dialog.captureScreenshot(stitched_path, &error) || QImage(stitched_path).copy(video_rect) == program)
+    return false;
+  preview_tabs->setCurrentIndex(0);
+  if (!wait_until([&] { return screenshot->isEnabled(); }) || timeline->value() != held || play->text() == "Pause")
+    return false;
+  const auto restored_path = QDir(args[4]).filePath("camera-program-restored.png");
+  if (!dialog.captureScreenshot(restored_path, &error) || QImage(restored_path).copy(video_rect) != program)
+    return false;
+  play->click();
+  if (!wait_until([&] { return timeline->value() > held && preview_tabs->isEnabled(); }))
+    return false;
+  const int switching_frame = timeline->value();
+  preview_tabs->setCurrentIndex(1);
+  if (!wait_until([&] { return screenshot->isEnabled(); }) || play->text() != "Pause" ||
+      timeline->value() < switching_frame)
+    return false;
   // A pending edit must never reopen a preview after Stop.
   scale->setValue(1.2);
   widget<QPushButton>(dialog, "experimentStopPreview")->click();
@@ -843,6 +877,19 @@ bool smoke() {
       !widget<QCheckBox>(seeded, "experimentFastBox")->isChecked() ||
       widget<QCheckBox>(seeded, "experimentFollowerBox")->isChecked())
     return false;
+  CameraExperimentDialog roles({}, nullptr, {{"Ignore_Referees", 1}, {"Ignore_Goalies", 0}});
+  auto* preview_tabs = widget<QTabBar>(roles, "experimentPreviewTabs");
+  if (preview_tabs->count() != 2 || preview_tabs->tabText(0) != "Program" || preview_tabs->tabText(1) != "Stitched" ||
+      preview_tabs->tabIcon(0).isNull() || preview_tabs->tabIcon(1).isNull())
+    return false;
+  for (int tab : {1, 0}) {
+    preview_tabs->setCurrentIndex(tab);
+    for (const auto& [id, expected] : std::map<QString, double>{{"Ignore_Referees", 1}, {"Ignore_Goalies", 0}}) {
+      if (!roles.findChild<QCheckBox*>("experimentOverride_" + id)->isChecked() ||
+          roles.findChild<QDoubleSpinBox*>("experimentValue_" + id)->value() != expected)
+        return false;
+    }
+  }
   CameraExperimentDialog small_percentage({}, nullptr, {{"Oversized_Player_Percent", 0.004}});
   if (widget<QDoubleSpinBox>(small_percentage, "experimentValue_Oversized_Player_Percent")->value() != 0.004)
     return false;
@@ -1267,7 +1314,10 @@ QJsonObject camera_control_snapshot(CameraExperimentDialog& dialog) {
   QJsonArray controls;
   const auto unused = [](const char*) { return 0; };
   for (const auto& group :
-       {tracking_control_specs(unused), motion_control_specs(unused), player_control_specs(unused)}) {
+       {tracking_control_specs(unused),
+        motion_control_specs(unused),
+        role_filter_control_specs(unused),
+        player_control_specs(unused)}) {
     for (const auto& spec : group) {
       if (!spec.runtime_key)
         continue;
@@ -2332,6 +2382,14 @@ int main(int argc, char** argv) {
   QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
   QApplication app(argc, argv);
   try {
+    if (app.arguments().size() == 3 && app.arguments()[1] == "--layout-screenshot") {
+      CameraExperimentDialog dialog({}, nullptr, {{"Ignore_Referees", 1}, {"Ignore_Goalies", 1}});
+      dialog.show();
+      auto* tabs = widget<QTabWidget>(dialog, "experimentControlTabs");
+      tabs->setCurrentIndex(2);
+      QCoreApplication::processEvents();
+      return dialog.grab().save(app.arguments()[2]) ? 0 : 1;
+    }
     if (app.arguments().contains("--capture-driver-test"))
       return camera_capture_test::tests() ? 0 : 1;
     if (app.arguments().contains("--live-tuning"))

@@ -170,9 +170,7 @@ void CheckCameraExperimentDefaults(const YAML::Node& baseline, const hm::trackin
       !baseline["camera_experiments"]["controls"].IsDefined(),
       "camera_experiments.controls is back; the dialog resolves from the canonical keys instead");
   for (const auto& [id, value] : *resolved)
-    Check(
-        value == canonical.at(id),
-        ("A camera experiment default did not follow its canonical value: " + id).c_str());
+    Check(value == canonical.at(id), ("A camera experiment default did not follow its canonical value: " + id).c_str());
 
   // Resolution is live, not a copy made once: a canonical change moves the
   // dialog's starting value with it, through the scale its slider shows.
@@ -189,13 +187,21 @@ void CheckCameraExperimentDefaults(const YAML::Node& baseline, const hm::trackin
           followed->at("Stop_Direction_Change_Delay_Frames") == 11 && followed->at("Follower_Box_Scale_x100") == 180,
       "Camera experiment defaults did not follow the canonical values they resolve from");
 
-  // The dialog shows Program's controls, not its role filters.
-  const auto shown = resolved->size();
-  Check(
-      shown == 23 && resolved->count("Follower_Box_Scale_x100") && resolved->count("Breakaway_Edge_Bias_x100") &&
-          !resolved->count("Ignore_Referees") &&
-          !resolved->count("Ignore_Goalies"),
-      "The set of controls Camera Experiments resolves changed");
+  // Every Program control that changes play tracking must be available in
+  // experiments. Target selectors live above the override tabs.
+  const auto specs = hm::tracking::PlaytrackerControlSpecs(canonical);
+  Check(specs.ok(), "Program control catalog unavailable");
+  for (const auto& spec : *specs)
+    if (spec.runtime_key)
+      Check(resolved->count(spec.id) == 1, "Program play-tracking control missing from experiments");
+  for (const bool excluded : {false, true}) {
+    configured["rink"]["tracking"]["cam_ignore_referees"] = excluded;
+    configured["rink"]["tracking"]["cam_ignore_goalies"] = excluded;
+    const auto roles = hm::tracking::ReadCameraExperimentControlDefaults(configured);
+    Check(
+        roles.ok() && roles->at("Ignore_Referees") == excluded && roles->at("Ignore_Goalies") == excluded,
+        "Experiment role filters did not inherit Program defaults");
+  }
 
   // A canonical value its slider cannot show stops the dialog rather than
   // being clamped into range. ReadPlaytrackerControlValues rejects these
@@ -217,9 +223,7 @@ void CheckCameraExperimentDefaults(const YAML::Node& baseline, const hm::trackin
   auto whole = YAML::Clone(baseline);
   whole["rink"]["camera"]["motion_overrides"]["max_speed_x"] = 1.5;
   const auto scaled = hm::tracking::ReadCameraExperimentControlDefaults(whole);
-  Check(
-      scaled.ok() && scaled->at("Max_Speed_X_x10") == 15,
-      "A whole motion override did not reach its slider units");
+  Check(scaled.ok() && scaled->at("Max_Speed_X_x10") == 15, "A whole motion override did not reach its slider units");
   auto missing = YAML::Clone(baseline);
   missing["rink"]["camera"].remove("zoom_in_aggressiveness");
   Check(

@@ -30,11 +30,12 @@ YAML::Node NativeValue(const CameraSliderSpec& spec, double value) {
 
 // The parameter overrides the Camera Experiments dialog offers: Program's
 // tracking, motion and player groups. Its two target selectors are checkboxes
-// above those tabs and have no runtime key, and the role filters are Program's.
+// above those tabs and have no runtime key.
 std::vector<std::string> ExperimentControlIds() {
   const auto ignored = [](const char*) { return 0; };
   auto specs = tracking_control_specs(ignored);
-  for (const auto& group : {motion_control_specs(ignored), player_control_specs(ignored)})
+  for (const auto& group :
+       {motion_control_specs(ignored), role_filter_control_specs(ignored), player_control_specs(ignored)})
     specs.insert(specs.end(), group.begin(), group.end());
   std::vector<std::string> ids;
   for (const auto& spec : specs)

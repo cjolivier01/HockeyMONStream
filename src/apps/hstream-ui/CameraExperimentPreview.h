@@ -41,7 +41,8 @@ class CameraExperimentPreview {
       double right_rotation,
       std::string* error,
       std::shared_ptr<const hm::gpu_preview::RinkMaskImage> rink_mask = {},
-      std::shared_ptr<CameraExperimentPreviewOutput> output = {});
+      std::shared_ptr<CameraExperimentPreviewOutput> output = {},
+      bool stitched = false);
   bool SetTrajectory(
       std::shared_ptr<const std::vector<Frame>> frames,
       std::uint64_t end_pts_ns,
@@ -52,6 +53,9 @@ class CameraExperimentPreview {
   // Replace framing for the same samples without restarting a playing graph.
   // A paused preview refreshes the currently inspected frame and stays paused.
   bool UpdateTrajectory(std::shared_ptr<const std::vector<Frame>> frames, std::string* error);
+  // Switch the GPU presentation at the same sample, preserving Play/Pause.
+  // Both views reuse the frozen calibration and selected trajectory.
+  bool SetStitched(bool stitched, std::string* error);
   void Pause();
   // Resume the retained graph and presentation operation without seeking.
   bool Resume(std::string* error);

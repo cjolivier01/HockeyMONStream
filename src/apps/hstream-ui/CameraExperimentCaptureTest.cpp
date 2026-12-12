@@ -71,7 +71,11 @@ QSet<QString> control_ids() {
   // Values are unused: only the shared catalog's identifiers are inspected.
   const auto unused = [](const char*) { return 0; };
   QSet<QString> ids;
-  for (const auto& group : {tracking_control_specs(unused), motion_control_specs(unused), player_control_specs(unused)})
+  for (const auto& group :
+       {tracking_control_specs(unused),
+        motion_control_specs(unused),
+        role_filter_control_specs(unused),
+        player_control_specs(unused)})
     for (const auto& spec : group)
       ids.insert(QString::fromLatin1(spec.id));
   return ids;

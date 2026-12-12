@@ -48,6 +48,8 @@ EXPERIMENT_CAMERA_KEYS = {
     "Max_Accel_Y_x10": "rink.camera.motion_overrides.max_accel_y",
     "Ignore_Largest_Count": "rink.tracking.cam_ignore_largest_count",
     "Ignore_Oversized_Players": "rink.tracking.cam_ignore_oversized",
+    "Ignore_Referees": "rink.tracking.cam_ignore_referees",
+    "Ignore_Goalies": "rink.tracking.cam_ignore_goalies",
     "Oversized_Player_Percent": "rink.tracking.cam_oversized_percent",
 }
 
@@ -69,16 +71,11 @@ ROUNDED_EXPERIMENT_CONTROLS = frozenset(
 
 
 def experiment_control_ids(specs):
-    """The controls Camera Experiments shows, mirroring ExperimentControlIds().
-
-    Every spec with a runtime key except Qt's two role filters, which belong
-    to Program.
-    """
+    """All Program play-tracking overrides, mirroring ExperimentControlIds()."""
     return {
         identifier
         for identifier, spec in specs.items()
         if spec["runtime_key"]
-        and identifier not in {"Ignore_Referees", "Ignore_Goalies"}
     }
 
 
@@ -485,6 +482,10 @@ def qt_layout(root):
         raise ValueError("Every native workspace tab must name its shared action icon.")
     return {
         "main_tabs": main,
+        "camera_experiment_previews": re.findall(
+            r's\.preview_tabs->addTab\(tab_icon\("[^"\n]+"\), "([^"\n]+)"\);',
+            (root / "src/apps/hstream-ui/CameraExperimentDialog.cpp").read_text(),
+        ),
         "stage_tabs": {"program": program, "stitched": stitched},
         "camera_tabs": {
             "controls": ["Optics", "Input"],
