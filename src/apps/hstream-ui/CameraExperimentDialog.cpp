@@ -11,6 +11,7 @@
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
+#include "src/apps/hstream-ui/CameraPercentSpinBox.h"
 #include "src/apps/hstream-ui/CameraExperimentPreviewWorker.h"
 #include "src/apps/hstream-ui/CameraExperimentSource.h"
 #include "src/apps/hstream-ui/CameraExperimentTime.h"
@@ -919,7 +920,7 @@ struct CameraExperimentDialog::Impl {
         break;
       }
       case CameraControlWidget::kPercent: {
-        control.percent = new QDoubleSpinBox();
+        control.percent = new CameraPercentSpinBox();
         // The main window's own percentage field holds an unrounded canonical
         // value; copying one into a trial override must not clamp it.
         control.percent->setDecimals(std::numeric_limits<double>::max_digits10);

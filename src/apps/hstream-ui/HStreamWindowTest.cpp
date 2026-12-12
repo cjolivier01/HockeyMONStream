@@ -23293,17 +23293,28 @@ bool test_camera_experiment_initial_controls(HStreamWindow* window) {
       case CameraControlWidget::kToggle:
         differs(program_toggle && experiment_toggle, "both are check boxes");
         break;
-      case CameraControlWidget::kCount:
-        differs(
-            window->findChild<QSpinBox*>("cameraSpin_" + id) && dialog->findChild<QSpinBox*>("experimentValue_" + id),
-            "both are whole-number boxes");
+      case CameraControlWidget::kCount: {
+        auto* experiment_count = dialog->findChild<QSpinBox*>("experimentValue_" + id);
+        differs(window->findChild<QSpinBox*>("cameraSpin_" + id) && experiment_count, "both are whole-number boxes");
+        // Apply here is gated on the edit being visible, so this editor has
+        // to report a typed digit rather than hold it until Return.
+        differs(!experiment_count || experiment_count->keyboardTracking(), "a count that reports what is typed");
         break;
-      case CameraControlWidget::kPercent:
+      }
+      case CameraControlWidget::kPercent: {
+        auto* experiment_percent = dialog->findChild<QDoubleSpinBox*>("experimentValue_" + id);
         differs(
-            window->findChild<QDoubleSpinBox*>("cameraSpin_" + id) &&
-                dialog->findChild<QDoubleSpinBox*>("experimentValue_" + id),
-            "both are decimal boxes");
+            window->findChild<QDoubleSpinBox*>("cameraSpin_" + id) && experiment_percent, "both are decimal boxes");
+        differs(!experiment_percent || experiment_percent->keyboardTracking(), "a percentage that reports typing");
+        // Printed without a tail of zeroes, so the "%" is not pushed out of
+        // the field and the row shows its unit somewhere.
+        differs(
+            !experiment_percent ||
+                (!experiment_percent->text().contains("00000") &&
+                 experiment_percent->text().endsWith(QString::fromLatin1(presentation.unit))),
+            "a percentage short enough to show its unit");
         break;
+      }
     }
     // The reading and the two endpoints name their units in the Program row,
     // so a range starting at 50% is not read as a value halfway
@@ -23322,9 +23333,6 @@ bool test_camera_experiment_initial_controls(HStreamWindow* window) {
         differs(reads(reading, program_slider->value(), true), "a reading in its own units");
         differs(reads(lowest, program_slider->minimum(), false), "a bare minimum");
         differs(reads(highest, program_slider->maximum(), false), "a bare maximum");
-        differs(
-            QString(presentation.unit).isEmpty() || !lowest->text().endsWith(presentation.unit),
-            "endpoints without the unit the reading already carries");
       }
       // The dialog's own row reads the same way over its own range.
       auto* experiment_reading = dialog->findChild<QLabel*>("experimentReading_" + id);

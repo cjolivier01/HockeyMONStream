@@ -24,6 +24,7 @@
 #include "src/apps/hstream-ui/BackendPreview.h"
 #include "src/apps/hstream-ui/CameraChapterWarning.h"
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
+#include "src/apps/hstream-ui/CameraPercentSpinBox.h"
 #include "src/apps/hstream-ui/ClusterPreferences.h"
 #include "src/apps/hstream-ui/ExperimentTaskRuntime.h"
 #include "src/apps/hstream-ui/LogTextEdit.h"
@@ -264,14 +265,6 @@ void set_native_child_geometry(QWidget* child, const QRect& geometry) {
       window->setGeometry(QRect(child->mapTo(parent, QPoint()), child->size()));
   }
 }
-
-// Keep fractional percentages without displaying a long tail of zeroes.
-class CameraDoubleSpinBox : public QDoubleSpinBox {
- protected:
-  QString textFromValue(double value) const override {
-    return locale().toString(value, 'g', std::numeric_limits<double>::max_digits10);
-  }
-};
 
 double nonnegative_percentage(const YAML::Node& node) {
   const double value = node.as<double>();
@@ -25885,7 +25878,7 @@ QDoubleSpinBox* HStreamWindow::addCameraDoubleSpinBox(
   row->setContentsMargins(0, 0, 0, 0);
   auto* name = new QLabel(label);
   name->setObjectName("cameraLabel_" + id);
-  auto* spin = new CameraDoubleSpinBox();
+  auto* spin = new CameraPercentSpinBox();
   spin->setObjectName("cameraSpin_" + id);
   spin->setDecimals(std::numeric_limits<double>::max_digits10);
   spin->setRange(0, std::numeric_limits<double>::max());
