@@ -798,10 +798,14 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
                                        : std::make_pair(
                                              source_config.cameras[output.camera].display_width,
                                              source_config.cameras[output.camera].display_height);
+      const auto expected = r.preview->resolution
+          ? Take(
+                hm::preview::NativePreviewSize(*r.preview->resolution, size.first, size.second, amd.output_pool_frames))
+          : std::pair<unsigned, unsigned>(
+                Take(FittedPreviewSize(size.first, size.second, r.program.width, r.program.height)));
       Require(
-          Take(FittedPreviewSize(size.first, size.second, r.program.width, r.program.height)) ==
-              std::make_pair(output.width, output.height),
-          "A preview's size is not its picture fitted to the Program picture");
+          expected == std::make_pair(unsigned(output.width), unsigned(output.height)),
+          "A preview's size does not match its native picture and desktop budget");
       if (rink_map)
         rink_map->preview_channel = "stitched";
       // The branch holds one picture behind a queue of one, as each Program
@@ -819,7 +823,9 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
               gst_pad_link(picture.get(), taken.get()) == GST_PAD_LINK_OK,
           "Cannot link the preview of " + output.name);
       const auto filter = output.interpolation ? Take(playcropper::VaArchiveFilter(*output.interpolation))
-                                               : gpu::RgbResizeFilter::kArea;
+          : r.preview->resolution
+          ? Take(playcropper::VaArchiveFilter(static_cast<ArchiveInterpolation>(r.preview->resolution->interpolation)))
+          : gpu::RgbResizeFilter::kArea;
       owned.push_back(Take(
           whole_panorama ? VaProgramBridge::CreateStitchedPreview(handoff, sink, filter, canvas, completed, rink_map)
                          : VaProgramBridge::CreateCameraPreview(handoff, sink, filter, completed)));
@@ -849,7 +855,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       continue;
     }
     const auto filter = output.interpolation ? Take(playcropper::VaArchiveFilter(*output.interpolation))
-                                             : gpu::RgbResizeFilter::kNearest;
+        : preview && r.preview->resolution
+        ? Take(playcropper::VaArchiveFilter(static_cast<ArchiveInterpolation>(r.preview->resolution->interpolation)))
+        : preview ? gpu::RgbResizeFilter::kArea
+                  : gpu::RgbResizeFilter::kNearest;
     owned.push_back(
         Take(VaProgramBridge::Create(handoffs[program_output++], sink, filter, std::move(audio), completed, rink_map)));
     bridges.push_back(owned.back().get());

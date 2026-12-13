@@ -35,6 +35,7 @@ HSTREAM_CLI_RUNTIME_DATA = [
 ]
 
 HSTREAM_CLI_DEPS = [
+    "//src/apps/apps-common:native_preview_resolution",
     "//src/gst-plugins/gst-telemetry-replay:telemetry_replay",
     "//src/libs/program:archive_interpolation",
     "//src/libs/program:blend_settings",
@@ -216,6 +217,7 @@ filegroup(
 )
 
 HSTREAM_AMD_CLI_DEPS = [
+    "//src/libs/common:preview_resolution",
     "//src/libs/recording:telemetry_replay", "//src/libs/program:run_configuration",
     "@com_google_absl//absl/cleanup", ":amd_pipeline_options", ":amd_progress_screen", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
     "//src/libs/program:hip_detector_config",

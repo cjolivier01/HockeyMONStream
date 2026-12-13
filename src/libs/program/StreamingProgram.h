@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "hstream/src/libs/common/PreviewResolution.h"
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 #include "hstream/src/libs/pipeline_controller/GstPropertyService.h"
 #include "hstream/src/libs/program/ArchiveInterpolation.h"
@@ -83,6 +84,7 @@ struct StreamingPreview {
   uintptr_t stitched_window = 0;
   // The same for each camera's preview, read where an output is that one.
   std::array<uintptr_t, 2> camera_windows{};
+  std::optional<hm::preview::DesktopResolution> resolution;
 };
 
 // A run that records the play tracker's DriveGPT database.

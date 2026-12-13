@@ -1,7 +1,8 @@
-// These two come before Xlib.h, which defines Status, Bool, None and Success
+// These come before Xlib.h, which defines Status, Bool, None and Success
 // as macros. Keep the blank line: .clang-format ranks <*.h> first, so without
 // a block break a whole-file format hoists Xlib above them, past the #undef.
 #include "hstream/src/libs/common/OutputLabel.h"
+#include "hstream/src/libs/common/PreviewResolution.h"
 #include "hstream/src/libs/scoreboard/CameraClock.h"
 
 #include <X11/Xlib.h>
@@ -785,6 +786,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             std::move(channels),
             args.preview_active,
             preview_rink_map};
+        preview->resolution = Take(hm::preview::ReadDesktopResolution(launch.configuration.values));
       }
       outputs.push_back(
           {name,
@@ -796,12 +798,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            -1,
            std::nullopt});
       if (name == "RENDER" && args.preview_windows.count("stitched")) {
-        // The desktop's Stitched channel shows the saved panorama, fitted
-        // inside the Program picture's size.
+        // The desktop retains the panorama's original pixels within its own
+        // GPU budget; Program/archive dimensions do not cap this branch.
         const auto canvas = Take(hm::stitching::stitching_canvas_size(launch.game.string()));
         const auto fit = Take(
-            hm::program::FittedPreviewSize(
-                int(canvas.width), int(canvas.height), output_config.width, output_config.height));
+            hm::preview::NativePreviewSize(
+                *preview->resolution, canvas.width, canvas.height, launch.amd.output_pool_frames));
         outputs.push_back(
             {"RENDER:stitched",
              hm::program::VaProgramSinkKind::kPreview,
@@ -822,8 +824,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           continue;
         const auto& track = source->video_info(camera);
         const auto fit = Take(
-            hm::program::FittedPreviewSize(
-                track.displayWidth(), track.displayHeight(), output_config.width, output_config.height));
+            hm::preview::NativePreviewSize(
+                *preview->resolution, track.displayWidth(), track.displayHeight(), launch.amd.output_pool_frames));
         outputs.push_back(
             {"RENDER:" + channel,
              hm::program::VaProgramSinkKind::kPreview,

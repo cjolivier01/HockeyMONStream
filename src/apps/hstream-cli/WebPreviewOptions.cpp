@@ -188,6 +188,7 @@ absl::StatusOr<WebPreviewOptions> ReadWebPreviewOptions(const YAML::Node& resolv
     options.source_reference_width = reference->source_width;
     options.source_reference_height = reference->source_height;
 #define READ(key, low, high) options.key = PreviewUnsigned(node, #key, low, high)
+    READ(interpolation, 0, 4);
     READ(surface_pool_frames, 1, 8);
     // The hardware encoder retains input surfaces while filling its own
     // pipeline. Fewer conversion buffers can stall before the first output.

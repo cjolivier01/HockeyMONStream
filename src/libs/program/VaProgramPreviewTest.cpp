@@ -1,5 +1,6 @@
-#include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
+#include "hstream/src/libs/common/GlPreviewSampling.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
+#include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #include "hstream/src/libs/program/VaProgramOutput.h"
 
 #include <EGL/egl.h>
@@ -27,7 +28,9 @@ void Hip(hipError_t error) {
   Check(error == hipSuccess, hipGetErrorString(error));
 }
 void Inspect(GstGLContext* context, gpointer data) {
-  auto* memory = static_cast<GstGLMemory*>(data);
+  auto* sample = static_cast<GstSample*>(data);
+  Check(hm::preview::FilterGlPreview(context, sample), "GPU preview mipmap filtering failed");
+  auto* memory = reinterpret_cast<GstGLMemory*>(gst_buffer_peek_memory(gst_sample_get_buffer(sample), 0));
   auto* gl = context->gl_vtable;
   Check(memory->tex_target == GST_GL_TEXTURE_TARGET_2D, "expected 2D preview texture");
   GLuint framebuffer{};
@@ -115,7 +118,7 @@ static int Exercise(bool ten_bit) {
   auto* memory = gst_buffer_peek_memory(gst_sample_get_buffer(sample), 0);
   Check(gst_is_gl_memory(memory), "preview unexpectedly returned system memory");
   auto* glmemory = reinterpret_cast<GstGLMemory*>(memory);
-  gst_gl_context_thread_add(glmemory->mem.context, Inspect, glmemory);
+  gst_gl_context_thread_add(glmemory->mem.context, Inspect, sample);
   gst_sample_unref(sample);
   auto* bus = gst_element_get_bus(pipeline);
   auto* message = gst_bus_timed_pop_filtered(

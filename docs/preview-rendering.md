@@ -1,0 +1,80 @@
+# Preview rendering and resolution
+
+Native desktop video keeps the available Program, panorama or camera pixels.
+`desktop_preview` in `configs/baseline.yaml` owns the dimension bounds,
+interpolation and GPU storage budget. It is independent of archive and network
+encoder geometry. The shipped bounds are 16384 per axis and 512 MiB per route.
+The budget estimates aligned RGBA converter/output buffers plus two frame
+sizes for the GL texture and mip levels. Producer/decoder surfaces are separate;
+this is not a limit on the whole application's GPU memory.
+
+With two output buffers, 7680×4320 fits unchanged. A 11052×1878 panorama also
+fits unchanged. Larger pictures are reduced evenly, without upscaling, until
+the dimensions and estimated storage fit. Native NVIDIA preview logs show both
+source and texture dimensions as `HSTREAM_PREVIEW_RESOLUTION`. A small pane
+still has fewer screen pixels, but maximizing no longer enlarges a 720p/900p
+intermediate image.
+
+The NVIDIA sink consumes NVMM RGBA, writes its GL texture through CUDA interop,
+and draws with GPU mipmap filtering when the window is smaller than the texture.
+The original texture level is used at 1:1 and when enlarging. Converter reduction
+uses GPU Super sampling by default. The AMD renderer imports VA DMABufs into GL,
+converts to a preview-owned RGBA texture, and applies the same mipmap filtering.
+Its bounded side branches use area averaging by default. No steady-state video
+readback or CPU image conversion was added. Explicit diagnostic screenshots
+still read back one bounded window image.
+
+Main Program/Stitched/source tabs and Stitching Experiments use this path.
+Idle original-camera previews retain native pixels too. Camera Experiments
+uses the available panorama/archive height for its Program crop and the media's
+own dimensions for Stitched. A previously scaled archive cannot restore missing
+source detail. Highlights archive playback uses the native decoder dimensions;
+authored Highlights reserves its six output buffers and four input conversion
+buffers before choosing a preview size. AMD streaming previews account for the
+configured VA output pool. These larger pools can require reduction sooner.
+
+Saved stitching stills and editing thumbnails are separate, bounded image
+workflows. Their existing size limits are unchanged. AMD Camera Experiments,
+Highlights and browser hardware preview retain the qualification gaps described
+in [amd-gpu.md](amd-gpu.md).
+
+## Network outputs
+
+Browser/WebRTC previews keep their own `web_preview` defaults: 1600×900,
+30 fps and 8 Mbps. Native and browser admission cap them at 3840×2160, with
+a separate 256 MiB allocation budget. Their GPU reduction now uses Super
+sampling. Camera Experiments and Highlights fit the configured browser bounds
+instead of imposing another 1280×720 intermediate. Desktop dimensions never
+become encoder dimensions. RTSP, RTMP and archive outputs retain their existing
+route settings and encoder capability checks. Overlay reference dimensions
+remain independent of desktop texture density.
+
+## Validation
+
+On an RTX 5090, three paired 40-second recorded-video runs used the same private
+copy of `caha-empire`, its 11052×1878 calibration and the Stitched channel in a
+1600×900 window. Detection, tracking, telemetry and audio were disabled to isolate
+decode, stitching and preview. The median final reported average was 164.81 fps
+before and 164.14 fps after (0.4% lower). These are unpaced runs; they do not
+establish identical performance for every inference model or concurrent job.
+
+The synthetic GPU benchmark compares the former nearest-sampled 1600×900
+intermediate with a native 7680×4320 texture at 1600×900 and 3840×2160 windows.
+A one-pixel checkerboard becomes uniform gray under reduction instead of aliasing.
+Nsight Systems recorded one 132.71 MB fixture upload and no CUDA device-to-host
+copies; preview texture writes stayed on the GPU. Diagnostic GL screenshot
+readback is outside the steady-state measurements.
+
+Reproduce the isolated check with
+`//src/apps/apps-common:preview_quality_benchmark` and arguments
+`native 7680 4320 1600 /tmp/native.ppm` or
+`legacy 7680 4320 1600 /tmp/legacy.ppm`, on an X11 display with GPU interop.
+The native policy, encoder bounds, browser route admission, CUDA renderer and
+VA/GL import tests cover the independent limits and GPU paths. x86_64, native
+Jetson Qt/CLI and ROCm Qt/CLI builds are checked separately. Jetson runtime and
+AMD end-to-end throughput are not inferred from the NVIDIA measurements.
+
+On `ripper`, VA NV12/P010 texture import/filtering and Program sink lifecycle
+tests pass. The idle-camera container test cannot establish its preroll timeline
+in the headless Xvfb/surfaceless setup; the unchanged baseline fails identically.
+A real AMD desktop session remains necessary for that UI playback check.

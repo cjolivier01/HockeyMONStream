@@ -140,7 +140,7 @@ bool render(State& state, GstBuffer* input, Surface& output) {
     NvBufSurfTransformParams transform{};
     transform.transform_flag = NVBUFSURF_TRANSFORM_CROP_SRC | NVBUFSURF_TRANSFORM_CROP_DST |
         NVBUFSURF_TRANSFORM_FILTER | NVBUFSURF_TRANSFORM_ALLOW_ODD_CROP;
-    transform.transform_filter = NvBufSurfTransformInter_Bilinear;
+    transform.transform_filter = static_cast<NvBufSurfTransform_Inter>(state.config.interpolation);
     transform.src_rect = &source_rect;
     transform.dst_rect = &destination_rect;
     // Fit first, then clear bars and normalize owned video alpha in one GPU
@@ -332,8 +332,8 @@ void gst_hm_preview_gpu_surface_init(GstHmPreviewGpuSurface* self) {
 
 namespace hm::preview {
 GstElement* gpu_surface_create(const char* name, const GpuSurfaceConfig& config, SurfacePainter painter) {
-  if (!config.width || !config.height || config.width > 8192 || config.height > 8192 || !config.rate_numerator ||
-      !config.rate_denominator || config.rate_denominator > 1000000 ||
+  if (config.interpolation < 0 || config.interpolation > 4 || !config.width || !config.height || config.width > 8192 ||
+      config.height > 8192 || !config.rate_numerator || !config.rate_denominator || config.rate_denominator > 1000000 ||
       double(config.rate_numerator) / config.rate_denominator > 120 || !config.pool_frames || config.pool_frames > 64)
     return nullptr;
   auto* self = reinterpret_cast<GstHmPreviewGpuSurface*>(
