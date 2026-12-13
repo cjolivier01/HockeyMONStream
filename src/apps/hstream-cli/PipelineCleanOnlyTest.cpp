@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <sys/wait.h>
@@ -29,13 +30,16 @@ int main(int argc, char** argv) {
                        const char* runtime_invalidation_id,
                        const fs::path* leading_config = nullptr,
                        bool append_calibration_config = true,
-                       bool unrelated_working_directory = false) {
+                       bool unrelated_working_directory = false,
+                       const std::vector<std::pair<const char*, std::string>>& environment = {}) {
     const pid_t child = ::fork();
     if (child == 0) {
       if (!output_capture.empty() && !std::freopen(output_capture.c_str(), "w", stdout))
         _exit(125);
       if (unrelated_working_directory && ::chdir(root.c_str()) != 0)
         _exit(126);
+      for (const auto& [name, value] : environment)
+        ::setenv(name, value.c_str(), 1);
       ::setenv("HOME", (root / "home").c_str(), 1);
       ::setenv("HM_GAME_DIR", (root / "games").c_str(), 1);
       ::setenv("HM_CONFIG_ROOT", (root / "config-root").c_str(), 1);
@@ -191,6 +195,37 @@ int main(int argc, char** argv) {
       << "pipeline:\n  ds-playtracker:\n    config-file: missing-playtracker-sidecar.yaml\n";
   const bool missing_tracker_ignored = run_clean("missing-tracker-clean-only-test", {"--clean"}, nullptr) &&
       !fs::exists(missing_tracker_game / "_hockeymon/seam_file.png");
+
+  // A launcher that gives a run its own runtime cache names the directory of
+  // the plugin registry to use. The registry is written there, none in the run.
+  const fs::path run_cache = root / "run" / "runtime";
+  const fs::path named_registry = root / "user" / "gstreamer-1.0";
+  std::ofstream(full_game / "_hockeymon/seam_file.png") << "generated artifact\n";
+  bool named_registry_used =
+      run_clean(
+          "clean-only-test",
+          {"--clean"},
+          nullptr,
+          nullptr,
+          /*append_calibration_config=*/true,
+          /*unrelated_working_directory=*/false,
+          {{"HSTREAM_RUNTIME_CACHE_DIR", run_cache.string()}, {"HSTREAM_GST_REGISTRY_DIR", named_registry.string()}}) &&
+      !fs::exists(full_game / "_hockeymon/seam_file.png") && fs::is_directory(run_cache) &&
+      !fs::exists(run_cache / "gstreamer-1.0") && fs::is_directory(named_registry);
+  if (named_registry_used) {
+    bool written = false;
+    for (const auto& entry : fs::directory_iterator(named_registry)) {
+      const std::string name = entry.path().filename().string();
+      written |= name.rfind("registry.hstream.", 0) == 0 && entry.path().extension() == ".bin" &&
+          entry.is_regular_file() && entry.file_size() > 0;
+    }
+    named_registry_used = written;
+  }
+  if (!named_registry_used) {
+    std::cerr << "FAIL: hstream-cli must keep its plugin registry in the directory its launcher names\n";
+    fs::remove_all(root);
+    return 1;
+  }
 
   const bool no_asset_download = !fs::exists(root / "home" / ".hstream" / "models");
   fs::remove_all(root);

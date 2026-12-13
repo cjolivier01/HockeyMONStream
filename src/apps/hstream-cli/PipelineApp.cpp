@@ -1050,7 +1050,7 @@ absl::Status configure_pipeline_runtime_environment(const char* argv0) {
     setenv("HM_PACKAGED_NATIVE_MODEL_DIR", packaged_native_models.c_str(), 1);
   }
   std::error_code ec;
-  fs::path registry_dir = *cache_root / "gstreamer-1.0";
+  fs::path registry_dir = hm::pipeline_internal::select_registry_directory(*cache_root);
   fs::create_directories(registry_dir, ec);
   if (ec) {
     if (const char* home = std::getenv("HOME"); home && *home) {

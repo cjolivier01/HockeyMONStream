@@ -3885,7 +3885,17 @@ bool test_path_preferences() {
     mode->setCurrentIndex(mode->findData("stitch-calibration"));
     activate(window->findChild<QPushButton*>("startPipelineButton"));
     const bool started = QTest::qWaitFor([&] { return window->pipelineStateText() == "PLAYING"; }, 5000);
-    const bool correct = HStreamWindowTestAccess::pipelineEnvironmentValue(window, "HM_GAME_DIR") == root;
+    bool correct = HStreamWindowTestAccess::pipelineEnvironmentValue(window, "HM_GAME_DIR") == root;
+    // An ordinary launch keeps its registry in its own runtime cache and names no other.
+    correct =
+        correct && HStreamWindowTestAccess::pipelineEnvironmentValue(window, "HSTREAM_GST_REGISTRY_DIR").isEmpty();
+#ifndef HSTREAM_USE_HIP
+    correct = correct &&
+        HStreamWindowTestAccess::pipelineEnvironmentValue(window, "GST_REGISTRY")
+            .startsWith(
+                HStreamWindowTestAccess::pipelineEnvironmentValue(window, "HSTREAM_RUNTIME_CACHE_DIR") +
+                "/gstreamer-1.0/registry.hstream.");
+#endif
     auto* root_button = window->findChild<QPushButton*>("browseGameRootButton");
     const bool locked = !root_button->isEnabled();
     activate(window->findChild<QPushButton*>("stopPipelineButton"));
@@ -19192,6 +19202,21 @@ bool test_telemetry_only_admission() {
                   QStringList{"--options=hstream_ui.job.capture_telemetry=true"} &&
               !YAML::LoadFile(config_path.toStdString())["hstream_ui"]["job"]["capture_telemetry"].as<bool>(),
           "Unsaved Program telemetry must override the saved Calibration opt-out and bind capture to this run") ||
+#ifndef HSTREAM_USE_HIP
+      !expect(
+          [&] {
+            // The run's own runtime cache is new. Its registry is the one the
+            // desktop's other launches keep, named for hstream-cli by directory.
+            const QString directory =
+                HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "HSTREAM_GST_REGISTRY_DIR");
+            return QDir(directory).isAbsolute() && QDir(directory).exists() &&
+                QDir(directory).dirName() == "gstreamer-1.0" &&
+                !directory.startsWith(QDir(work).absolutePath() + "/") &&
+                HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "GST_REGISTRY")
+                    .startsWith(directory + "/registry.hstream.");
+          }(),
+          "A managed run must stage in its run and share the desktop's plugin registry") ||
+#endif
       !expect(
           QFileInfo(log).isFile() && QFileInfo(log).absolutePath() == work &&
               !HStreamWindowTestAccess::publicationFailed(&window),

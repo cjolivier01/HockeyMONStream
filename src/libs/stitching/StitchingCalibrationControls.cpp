@@ -148,6 +148,9 @@ int RemoveManualStitchingCleanConfigKeys(YAML::Node& config) {
   if (!selected_frames.IsDefined() || selected_frames.IsNull()) {
     removed += remove({"stitching", "frame_offsets"}) ? 1 : 0;
     removed += remove({"game", "stitching", "frame_offsets"}) ? 1 : 0;
+    // Starting over also forgets what the camera roles were inferred from, so
+    // the next start infers them again instead of keeping them.
+    removed += remove({"game", "stitching", "source_identity"}) ? 1 : 0;
   }
   removed += remove({"stitching", "control_points"}) ? 1 : 0;
   removed += remove({"game", "stitching", "control_points"}) ? 1 : 0;

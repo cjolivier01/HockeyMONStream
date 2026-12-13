@@ -210,6 +210,12 @@ Clean click:
 | 95.34 | 0.29 | `calibration/completion` |
 | 95.63 | 3.19 | `calibration/restart` rebuild: `restart-pause` 0.01, `restart-destroy` 1.04, `restart-create` 2.00, `restart-preroll` 0.14 |
 
+The CLI start row is that run's. Since then a start whose sources are
+unchanged keeps the saved camera roles and offsets, so a Play that follows a
+Clean no longer loads the rink model or synchronizes: from its start to the
+retained frames the CLI took 2.0 s in a later run of this flow, and 6.0 and
+7.1 s in two runs of master beside it ("The start of the process").
+
 ### 3. Inside one solve
 
 A new game with `hstream-cli --stitching-calibration-only --enable-sinks=FAKE`,
@@ -995,6 +1001,160 @@ took 0.87 and 0.90 s against 0.87 and 0.86 s (checks 0.30 to 0.33 s, links
 with the change took 0.84 to 0.90 s. A busy host shows more here: either
 build took 1.0 to 1.2 s at a load average of 20, and 1.4 and 2.1 s were
 recorded when the maps had left the page cache and were read from disk.
+| Rink model session | 1 for camera roles unless the game's source record still vouches for them, 1 in the crop dialog (CPU), 1 for the mask | Never kept |
+
+## The start of the process
+
+Before its first frame a start reads GStreamer's plugin registry, decides
+which camera is Left, synchronizes the two and reads every chapter's format
+and bit depth. Each of these was done again by starts that had nothing new to
+find, and three changes stop that. The figures are from 2026-12-12 and 13 on
+`mini`, on private copies of caha-golden-bears, fourteen chapters. "Before" is
+master `e443e2b70`, built from `fdb78dbda`, which has the same code. "After"
+is the same tree with the changes. Other jobs shared the host throughout. The
+load beside a run is the one-minute average when it began, and several runs
+in a row are listed in order.
+
+**The plugin registry of a managed run.** A desktop run that writes an archive
+or telemetry stages its runtime inside the run. Its registry was created
+there, empty, so the first process of every such run scanned all 312 plugin
+files. The desktop now names the registry directory of its other launches to
+that process ([user-storage.md](user-storage.md#plugin-registries)). "First
+record" runs from the CLI's first line, `HStream diagnostics`, to its first
+startup record. The scanner's columns are how long the plugin scanner lived
+and the CPU time it used.
+
+| Launch | Load | First record | Scanner | Scanner CPU |
+| --- | --- | ---: | ---: | ---: |
+| Managed desktop run, before | 12.7, 11.7, 11.5 | 2.27, 2.02, 1.67 s | 2.2, 2.0, 1.6 s | 2.6, 2.5, 2.3 s |
+| Managed desktop run, after | 18.0, 26.6, 21.3 | 1.75, 0.47, 0.24 s | 1.6, 0.4, 0.1 s | 1.0, 0.4, 0.4 s |
+| The same in turns, before | 10.4, 12.0, 20.7 | 2.72, 1.93, 2.21 s | 2.7, 1.9, 2.2 s | 2.4, 2.3, 2.3 s |
+| The same in turns, after | 9.9, 16.5, 22.9 | 0.70, 0.15, 1.12 s | 0.6, 0.1, 1.0 s | 1.2, 0.1, 0.6 s |
+| CLI alone with a new runtime cache, before | 6.2, 8.1, 7.7 | 1.70, 1.81, 3.32 s | 1.7, 1.8, 3.3 s | 2.3, 2.2, 2.4 s |
+| The same with the directory named, after | 8.9, 7.7, 11.3 | 0.19, 0.18, 0.41 s | 0.1, 0.1, 0.2 s | 0.3, 0.1, 0.3 s |
+
+The kernel starts the process before that first line: exec, dynamic linking
+and the re-exec, which are the same before and after. Counted from there, the
+six runs that took turns reached their first record after 2.94, 2.17 and
+2.53 s before and 1.00, 0.41 and 1.60 s after.
+
+A whole scan is 2.2 to 2.6 CPU-seconds, so its wall time follows the load.
+What a source build has left to scan is the five plugins it stages again for
+each launch, 0.1 to 0.4 CPU-seconds. The first managed run of each "after" row
+used more, 1.0 and 1.2 CPU-seconds. The `vaapi` plugin names `DISPLAY` among
+the things it depends on, and GStreamer scans such a plugin again when the
+variable differs from the last writer's; a probe on a copy of the registry
+showed that. It fits both runs, each the first under its Xvfb display after
+launches under another or none, but what they scanned was not logged. A
+desktop session launches all its runs with one `DISPLAY`, and the runs in
+turns were each given one X display number for that reason. The last of them
+still scanned for 0.6 CPU-seconds, at a load of 23, and what it scanned was
+not looked into: other checkouts on this host launch the same build
+configuration and share the registry file. With GStreamer's plugin loading
+log on, the CLI of a managed run loaded the same sixteen plugin files before
+and after; its scanner loaded 312 files before and the five staged ones
+after.
+
+**Camera roles and offsets.** Clean, then Play, as in timeline 2. A Play that
+followed a Clean loaded the rink model, decoded a frame from each camera and
+synchronized again, whatever the game had saved. With
+`game.stitching.source_identity`
+([camera-source-starts.md](camera-source-starts.md#what-saved-roles-were-inferred-from))
+a start whose sources are unchanged keeps the saved roles and offsets. The
+stage is the time between the CLI's `stitching` and `models` breadcrumbs:
+
+| Start | Load | Roles | Synchronization | Stage |
+| --- | --- | ---: | ---: | ---: |
+| Before | 4.4, 8.6, 3.5, 5.1 | inferred | audio | 3.62, 3.47, 3.52, 4.75 s |
+| After, no record yet | 5.8, 10.2, 23.6, 11.4 | 3.04, 2.69, 4.39, 3.34 s | 0.15, 0.51, 1.10, 0.16 s | 3.38, 3.44, 5.74, 3.67 s |
+| After, the next Clean and Play | 11.5, 6.8, 26.9, 6.5, 6.7 | 18, 20, 66, 35, 26 ms | none | 0.19, 0.30, 0.40, 0.25, 0.18 s |
+
+The last two runs of the first row and the last of each other row are one
+batch: two Clean and Play in a row on master, then two with the change, each
+pair on its own copy. Master inferred and synchronized in both of its runs.
+With the change the first run did and wrote the record, and the second kept
+the roles and the offsets `1.062687` and `0` and left the record as it was.
+`scripts/calibration_timeline.py` puts "start to captured or retained frames"
+at 6.0 and 7.1 s for master's two runs, and at 6.3 and 2.0 s with the change.
+The `roles` figures of the first two runs in the second and third rows leave
+out the search for the game's recordings, which the record counts since.
+
+A new game does the work of the second row once: 2.50, 2.95, 3.83 and 2.76 s
+for the roles and 0.47, 0.14, 0.52 and 0.48 s to synchronize, at loads of 7.4,
+5.9, 6.7 and 6.0. A second start of the third of those games kept them in
+18 ms. Its resolved pipeline configuration is the first start's.
+
+The test's Clean keeps the game's frame selection, so the record stays. A
+Clean with no selection to keep removes it with the offsets, and the next
+start does the work of the second row. The runs that kept their results for
+comparison, three before and eight after, have one hash each for the Hugin
+project, the coordinate maps, both stills and the canvas provenance. The
+remapped images, the seam and the panorama differ between any two runs, two
+of one build included.
+
+**Source bit depth.** With the stitcher's precision on `auto`, every
+configuration pass asked GStreamer's discoverer for each chapter's bit depth,
+and the discoverer builds a decoder to answer. The depth is in the track
+header that `ReadCameraTrackFormat` already reads for the frame size and
+rate, and a chapter's header is now read once per process. Master prints no
+record of this step, so "before" here is the changed tree made to ask the
+discoverer about every chapter, as master does:
+
+| Run | Load | `source-format` | `bit-depth` | Decoders built to decide |
+| --- | --- | ---: | ---: | ---: |
+| New game, one pass, before | 16.5, 10.1, 13.8 | 54, 134, 129 ms | 1331, 1303, 1362 ms | 14 |
+| New game, one pass, after | 10.0, 6.9, 13.2, 5.9, 7.4, 6.7 | 122, 46, 103, 43, 42, 121 ms | 0.1 ms | 0 |
+| One game in turns, before | 14.7, 14.7, 15.5 | 68, 58, 61 ms | 1404, 1407, 1374 ms | 14 |
+| One game in turns, after | 15.8, 14.7, 15.5 | 159, 61, 55 ms | 0.2, 0.1, 0.1 ms | 0 |
+| Program mode, three passes, before | 8.7 | 122 + 360 + 101 ms | 1337 + 2549 + 1357 ms | 42 |
+| Program mode, three passes, after | 4.4 | 139 + 0.1 + 0.1 ms | 0.1 + 0.1 + 0.1 ms | 0 |
+
+The decision line and the resolved pipeline configuration are the same before
+and after. A new game calibrated from the command line reached its frames in
+5.9 s on master, with fourteen decoders opened before the precision was
+decided, and in 4.9 s with the change, with none. A game whose precision is
+saved as on or off never asked: caha-golden-bears as its owner left it is one,
+so the desktop runs above print `detail=forced`. Only the configurator
+changed. Camera Experiments decides the precision of its original-camera
+graph by itself and still asks the discoverer about every chapter.
+
+The header's depth is taken for H.264 and HEVC only, which is what the
+cameras record, and only where FFmpeg has a decoder of its own for the codec.
+Any other recording is put to the discoverer as before. The Jetson's FFmpeg
+has no HEVC or H.264 decoder of its own and its header names a hardware
+wrapper's 8-bit output for a 10-bit chapter, so there the discoverer answers
+every time and nothing is saved.
+
+`configurator_rink_mask_precision_test --compare-source-bit-depth FILE...`
+prints both answers for each file and fails if any differ. It was run over
+every video file under `~/Videos`, 1,463 after links to one file are counted
+once, at loads of 5 to 12. The two agree on 1,401: 1,148 HEVC files, 405 of
+them 10-bit, and 253 H.264 files. All 185 chapters in `camN` directories are
+among them. For 34 files of other codecs the header states no depth and the
+discoverer says 8 bits. Neither reads 27. The one difference is an 8-bit HEVC
+clip, not a camera chapter, for which the discoverer has no answer: it gives
+up at its three-second limit, three times of three when asked again by
+itself.
+
+A source the discoverer gives up on counts as unknown, and one unknown source
+turns the automatic choice off. For a recording the discoverer never reads
+the two now differ: an 8-bit one leaves the choice off either way, as that
+clip does, and a 10-bit one would turn it on where it used to stay off. None
+of the 405 10-bit files is one. The tool's discoverer uses software decoders.
+In an earlier pass over part of the files, 1,061 paths three directories
+deep, at loads of 19 to 59, it gave up on 13 more that it reads on a quieter
+host, five of them 10-bit GoPro chapters, while the header's answers stayed
+the same. The application's discoverer plugs the hardware decoder and was not
+put under that load.
+
+The four steps have records under `scope=startup`. `roles` says where Left
+and Right came from: `inferred`, `reused` for saved roles the start keeps,
+`explicit` for the operator's, or `named` for recordings that name their side.
+It runs from the saved selection to the settled roles, so it holds the search
+for the game's recordings as well as the record's check or the inference.
+`sync` has the method that ran, or `reused`. `source-format` has no detail.
+`bit-depth` has `header`, `probed N` for the chapters the discoverer was asked
+about, or `forced`.
 
 ## Timing records
 
@@ -1087,6 +1247,11 @@ configured prints `load-source-check` alone: every from-scratch log has one
 such record before the solve. Process start to the first frame, pipeline
 teardown and rebuild, the mask pass and the dialogs' own work have phase
 boundaries only.
+(`stitcher/load-validate`, `load-masks`, `load-verify`, `load-gpu`), and four
+steps of the start (`startup/roles`, `sync`, `source-format`, `bit-depth`; see
+"The start of the process"). The rest of process start to the first frame,
+pipeline teardown and rebuild, the mask pass and the dialogs' own work have
+phase boundaries only.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
 of each step; `--steps` lists every record in time order. Under a dialog's row
@@ -1403,6 +1568,21 @@ Play would then run on a game that was never cleaned. If Play opens the
 ownership dialog, the case closes it and fails instead of blocking in the
 click.
 
+"The start of the process" uses the same runs. Run the desktop script twice
+on one copy without restoring its state: the first start writes the game's
+source record, and the second prints `HSTREAM_TIMING scope=startup step=roles`
+with `detail=reused`. The CLI's own `breadcrumbs.log`, in its directory under
+`$out/diagnostics`, stamps `process started` and each `startup` stage in epoch
+milliseconds: the first of them after `process started` is the first startup
+record, and `stitching` to `models` is the stage the roles and offsets are
+settled in. A managed run is the same script without the completion and
+clean variables, with `HSTREAM_UI_E2E_OUTPUTS=archive-stitched`,
+`HSTREAM_UI_E2E_RECORD_MS=1500` and `HSTREAM_UI_E2E_VISUAL_VERIFIER` naming
+the built `hstream_ui_visual_verifier`. The header and the discoverer are
+compared by
+`bazel-bin/src/apps/hstream-cli/configurator_rink_mask_precision_test --compare-source-bit-depth FILE...`,
+which only reads.
+
 ## Target
 
 A full stitching calibration as close to 5 s as possible. The interval is the
@@ -1417,6 +1597,8 @@ dialogs. What each step has to become:
 | Stills: download, encode what is kept, tag | 2.3 s | 1.5 s |
 | Match features | 0.7 s | 1.0 s |
 | Hugin project, optimizer, projection | 1.1 s | 0.5 s |
+| `hstream-cli --clean` helper process | 1.0 to 3.2 s | 0, removed |
+| Process start to the captured frames | 2.0 to 13.0 s | 2.0 s |
 | Stills: download, encode what is kept, tag | 39.8 s | 1.5 s |
 | Match features | 6.2 s | 1.0 s |
 | Hugin project, optimizer, projection | 0.4 s | 0.5 s |
@@ -1484,3 +1666,10 @@ timeline 2 and 3.2 s in timeline 1. Play's own cleanup in the desktop's
 process took 0.03 to 0.05 s in ten runs of timeline 2's flow, where the Clean
 before it had left nothing to delete. The Clean click's cleanup, 0.13 to
 0.57 s in those runs, comes before Play and is outside the interval.
+comes before Play), and the rebuild took 3.3 s in timeline 2 and 14.9 s for
+the playback graph in timeline 1. The process reached its frames in 13.0 s in
+timeline 1, and in 2.0 s in the later Clean and Play under timeline 2's table,
+whose roles and offsets were kept and whose stills were retained. A new game
+took 4.9 s with the source bit depth read from the track header, 5.9 s on
+master beside it and 5.2 s in timeline 3. The mask pass is the range given
+under "What the time is spent on".

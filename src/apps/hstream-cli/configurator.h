@@ -6,6 +6,7 @@
 #include "yaml-cpp/yaml.h"
 
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -17,12 +18,14 @@
 #include "hstream/src/libs/common/pipeline_utils.h"
 #include "hstream/src/libs/stitching/CalibrationFailure.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
+#include "hstream/src/libs/stitching/RinkSegmentation.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 
 struct NvDsConfig;
 struct NvDsPipeline;
 
 namespace hm {
+class ScopedStepTimer;
 namespace stitching {
 struct StitchingBackendChoices;
 }
@@ -64,6 +67,28 @@ bool refresh_generated_camera_roles(
     const YAML::Node& config,
     const ExplicitStitchingVideoSelection& selection,
     const stitching::VideosDict& discovered);
+// Whether the saved generated Left/Right roles were inferred from exactly the
+// sources the game has now, and its saved offsets are the ones synchronization
+// then gave, by its game.stitching.source_identity record. A game without a
+// record, or whose record no longer matches, is not current: it behaves as it
+// did before the record existed. `rink_model` is the name the record gives
+// the model; a start with no name for it has no record.
+bool saved_camera_roles_are_current(
+    const YAML::Node& config,
+    const ExplicitStitchingVideoSelection& selection,
+    const stitching::VideosDict& discovered,
+    const std::filesystem::path& game_dir,
+    const std::string& rink_model);
+// What gather_stitching_videos decides: whether saved generated roles, and the
+// offsets saved with them, are dropped and inferred again. They are when they
+// would expire (refresh_generated_camera_roles) and no record vouches for them
+// (saved_camera_roles_are_current).
+bool generated_camera_roles_expired(
+    const YAML::Node& config,
+    const ExplicitStitchingVideoSelection& selection,
+    const stitching::VideosDict& discovered,
+    const std::filesystem::path& game_dir,
+    const std::string& rink_model);
 absl::Status validate_mixed_explicit_auto_playlists(
     bool left_is_explicit,
     bool right_is_explicit,
@@ -297,10 +322,14 @@ class Configurator {
   absl::Status configure_archive_codecs(YAML::Node& pipeline) const;
   absl::Status configure_encode_file_outputs(YAML::Node& pipeline, const std::vector<std::string>& source_video_paths)
       const;
+  // `timing`, where given, is the caller's record of this step. Its detail
+  // says how the precision was decided: forced, header, or probed N for the N
+  // chapters the discoverer was asked about. No record when no stitcher runs.
   absl::Status configure_source_bit_depth(
       YAML::Node& pipeline,
       const std::vector<std::optional<std::string>>& source_video_paths,
-      bool stitching_calibration_only);
+      bool stitching_calibration_only,
+      hm::ScopedStepTimer* timing = nullptr);
   absl::Status configure_stitching_calibration_archive_name(YAML::Node& pipeline);
   void log_enabled_bins(const YAML::Node& pipeline) const;
 
@@ -345,6 +374,10 @@ class Configurator {
   std::map<std::string, int> playtracker_runtime_lock_fds_;
 
   bool set_stream_offsets_{false};
+  // Test seam. Where set, it stands in for the rink model when
+  // gather_stitching_videos infers camera roles, so that a test can take a
+  // start through an inference without the model.
+  std::function<absl::StatusOr<stitching::RinkProfile>(const cv::Mat&)> infer_rink_for_test_;
 };
 
 template <typename T_ENUM>

@@ -134,6 +134,10 @@ absl::StatusOr<std::string> classify_rink_orientation(const cv::Mat& binary_mask
       ", right edge sum=" + std::to_string(scores->right));
 }
 
+// A game's source record (SourceIdentity.h) keeps the roles saved here while
+// its sources are unchanged. A change to what is inferred from the same
+// recordings, the frame read, its orientation, the rink mask made of it or how
+// that mask names a side, has to raise kVersion in SourceIdentity.cpp.
 absl::Status configure_game_orientation(
     const std::string& game_dir_string,
     const std::function<absl::StatusOr<RinkProfile>(const cv::Mat&)>& infer_rink,
