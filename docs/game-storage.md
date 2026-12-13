@@ -68,6 +68,78 @@ If an explicitly configured working directory resolves inside the game,
 `ConfineWorkDirectory` places it under `_hockeymon/work/` instead. This also
 applies when an output-root plus game ID resolves back to the game itself.
 
+## Stitcher load snapshots
+
+A game on a filesystem whose metadata cannot stand in for file content (NFS,
+SMB, FUSE, FAT, exFAT) is loaded from a private copy of its stitching
+artifacts: the stitcher decodes the copy, the copy is hashed, and the
+published files are hashed again afterwards. That copy is not game state.
+`stitching/LoadSnapshotScratch` puts it on local disk, in
+`hstream-stitch-load-<uid>/snapshot-XXXXXX` under the first of these that
+qualifies:
+
+1. `HSTREAM_RUNTIME_CACHE_DIR`, the launch's runtime cache: the directory a
+   supervisor gave the run, or the one the desktop or the NVIDIA `hstream-cli`
+   chose for the launch and exported (`select_runtime_cache_root` in
+   `PipelineApp.cpp`). An ordinary launch chooses `~/.hstream`
+   (`docs/user-storage.md`), which qualifies when the home is on local disk.
+   The AMD `hstream-cli` exports none, so it has this candidate only when its
+   launcher set it.
+2. `TMPDIR`, which a batch system points at storage on the node.
+3. `/var/tmp`.
+
+A managed run, one with `HSTREAM_JOB_MANAGED_RUNTIME=1`, is offered the first
+alone. Every job script that `hstream-job` exports and every task the workflow
+executor starts is one. Its supervisor owns that directory and removes it with
+the run, so a run that is killed leaves nothing elsewhere on the host. Such a
+run usually has that directory on the shared storage that holds the game,
+where it does not qualify, and then keeps the copy in the game. A run the
+desktop starts itself is not managed in this sense, with or without an
+archive.
+
+A candidate qualifies when it is an existing absolute directory on a local,
+disk-backed filesystem that keeps timestamps to the nanosecond, its per-user
+directory belongs to the user with no access for anyone else, and the snapshot
+fits in half of the space that is free there. The filesystems above are left
+out for the reason the game needs a copy; tmpfs and ramfs are left out because
+a snapshot of a gigabyte or more would be memory the host cannot reclaim. The
+timestamps matter because the copies carry their sources' modification times
+and the load compares them with those of the two stills, which it reads in the
+game: on scratch that rounds to whole seconds (ext3, ext4 with 128-byte
+inodes) a project would look older than a still written earlier in the same
+second, and a sound calibration would load as not configured.
+
+When no candidate qualifies the copy is made in the game, as
+`_hockeymon/hstream-control-mask-snapshot-XXXXXX`. It is made there too when a
+copy on scratch fails while it is written, for instance against a quota that
+free space does not show; the load says so in one line on stderr. A copy that
+a killed run left in the game is removed by the next load of that game. That
+directory is also where a game on a trusted filesystem keeps the links to its
+pinned files. `HSTREAM_STITCH_LOAD_SNAPSHOT_IN_GAME=1` forces the in-game copy
+for diagnosis.
+
+The snapshot is removed when the load releases it; the empty per-user
+directory stays. Each snapshot holds an exclusive `flock` on its own directory
+until then, and creating one first removes every sibling whose lock can be
+taken: those are snapshots of processes that died. Nothing on scratch is
+synced, journalled or listed in `manifest.json`. A load whose snapshot is on
+scratch refreshes the inventory only when it removed a snapshot that a killed
+load had left in the game. The per-user directory's own lock is taken under
+the artifact lock, and nothing is waited for while it is held: the siblings'
+locks and the new snapshot's are only tried. It is itself waited for one
+second at most, after which the candidate is passed over.
+
+A load never reflinks. A copy on scratch reads each published file once; a
+copy in the game reads and writes files of 16 MiB or less and hands larger
+ones to `copy_file_range`, which on NFS is a copy made by the server. A
+reflink of a file written moments earlier can block for seconds there, so
+neither place depends on how old the artifacts are. In both places
+`left.png` and `right.png` are links to the pinned files, removed once the
+snapshot has been checked: the stitcher does not read them, they are not part
+of the generation's identity, and the dependency check needs their timestamps
+only. A snapshot kept on a filesystem without symbolic links holds copies of
+the two instead.
+
 ## Inventory
 
 `manifest.json` is UTF-8 JSON with `schema_version: 1`,

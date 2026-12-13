@@ -15,6 +15,16 @@ separate local mount. `XDG_CACHE_HOME` does not redirect these HStream defaults.
 | `gstva-*`, `migraphx-core-*` | Private AMD runtimes, selected against the installed SDK |
 | `gstreamer-1.0` | Host-specific plugin registries |
 | `gst-plugin-path`, `runtime-lib-path` | Per-launch native library staging |
+| `hstream-stitch-load-<uid>` | Private copies of a game's stitching artifacts, each for the seconds one stitcher load lasts |
+
+The last row is not persistent. An ordinary launch uses `~/.hstream` as its
+runtime cache, and the stitcher loads a game on NFS, SMB or FUSE from a private
+copy that it puts under the launch's runtime cache when that is on local disk
+(`docs/game-storage.md`). A copy is as large as the game's stitch maps, 1.3 GB
+for an uncropped 8K pair, and is removed when the load releases it; one left
+by a killed process is removed by that user's next such load on the host. The
+empty directory stays. A home on a shared filesystem never holds one: the copy
+then goes to `TMPDIR` or `/var/tmp`.
 
 Native library staging includes the host identity and process ID so simultaneous
 launches on different hosts cannot replace one another's files. Managed jobs keep

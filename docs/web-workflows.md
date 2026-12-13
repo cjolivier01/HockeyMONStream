@@ -58,7 +58,10 @@ then reads existing `~/.hstream/hstream.yaml` and
 `~/.config/hstream-ui/defaults.yaml` with their usual precedence, but does not
 create a missing first-run preferences file or its directory. NVIDIA and AMD
 readers use the same policy. Managed jobs own their private runtime scratch;
-execution-host preferences remain owned by the operator.
+execution-host preferences remain owned by the operator. The marker also keeps
+the private copy that a stitcher load makes of a game on shared storage inside
+that scratch or inside the game, never elsewhere on the node; see
+`docs/game-storage.md`.
 
 This also keeps a managed sample from changing preference-file identities used
 by the web service's validated deployment signature. The readiness probes keep
