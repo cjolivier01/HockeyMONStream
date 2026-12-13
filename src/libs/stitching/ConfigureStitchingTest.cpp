@@ -5,6 +5,7 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
+#include "hstream/src/libs/stitching/TransactionState.h"
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -12,6 +13,7 @@
 #include <yaml-cpp/yaml.h>
 #include "cupano/pano/controlMasks.h"
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -19,10 +21,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -2678,7 +2683,8 @@ bool expect_validation_copy_offload_outcomes(const fs::path& tmpdir) {
     fs::remove_all(dir);
     if (!write_valid_stitching_artifacts(dir))
       return false;
-    if (std::string(outcome) == "partial") {
+    {
+      // Only a file above kMaximumCopiedSnapshotBytes is offered to copy_file_range.
       std::ofstream output(saved_state(dir) / "mapping_0000.tif", std::ios::binary | std::ios::app);
       const std::string padding(1024 * 1024, 'x');
       for (int index = 0; index < 32; ++index)
@@ -2703,6 +2709,99 @@ bool expect_validation_copy_offload_outcomes(const fs::path& tmpdir) {
                 << std::endl;
       return false;
     }
+  }
+  return true;
+}
+
+// Runs `body` with this process's stdout going to `file` and returns what it wrote.
+std::string capture_stdout(const fs::path& file, const std::function<void()>& body) {
+  std::cout.flush();
+  std::fflush(stdout);
+  const int saved = ::dup(STDOUT_FILENO);
+  const int capture = ::open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (saved < 0 || capture < 0 || ::dup2(capture, STDOUT_FILENO) < 0)
+    return {};
+  ::close(capture);
+  body();
+  std::cout.flush();
+  std::fflush(stdout);
+  ::dup2(saved, STDOUT_FILENO);
+  ::close(saved);
+  std::ifstream input(file, std::ios::binary);
+  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+size_t count_timing_records(const std::string& output, const std::string& step) {
+  const std::string record = "HSTREAM_TIMING scope=stitcher step=" + step + " ms=";
+  size_t count = 0;
+  for (size_t at = output.find(record); at != std::string::npos; at = output.find(record, at + record.size()))
+    ++count;
+  return count;
+}
+
+// A stable load snapshot copies every artifact at or below
+// kMaximumCopiedSnapshotBytes and asks for a reflink only for a larger one. A
+// load also reports its parts as timing records.
+bool expect_load_snapshot_size_rule_and_timing_records(const fs::path& tmpdir) {
+  using hm::stitching::snapshot_reflink_requests_for_testing;
+  const fs::path dir = tmpdir / "load_snapshot_size_rule";
+  fs::remove_all(dir);
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+
+  absl::StatusOr<hm::stitching::LockedStitchingArtifacts> load = absl::UnknownError("not started");
+  uint64_t before = snapshot_reflink_requests_for_testing();
+  const std::string reliable_records = capture_stdout(
+      dir / "reliable-records.txt", [&] { load = hm::stitching::lock_stitching_artifacts_for_load(dir.string()); });
+  const bool reliable_loaded = load.ok() && load->artifact_lock && load->load_snapshot &&
+      load->load_snapshot->verify().ok() && snapshot_reflink_requests_for_testing() == before;
+  load = absl::UnknownError("released");
+
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  before = snapshot_reflink_requests_for_testing();
+  const std::string stable_records = capture_stdout(
+      dir / "stable-records.txt", [&] { load = hm::stitching::lock_stitching_artifacts_for_load(dir.string()); });
+  const uint64_t small_requests = snapshot_reflink_requests_for_testing() - before;
+  const bool small_loaded = load.ok() && load->artifact_lock && load->load_snapshot &&
+      !fs::is_symlink(load->load_snapshot->directory() / "seam_file.png") && load->load_snapshot->verify().ok();
+  load = absl::UnknownError("released");
+
+  {
+    std::ofstream output(saved_state(dir) / "mapping_0000.tif", std::ios::binary | std::ios::app);
+    const std::string padding(1024 * 1024, 'x');
+    for (uint64_t written = 0; written < hm::stitching::kMaximumCopiedSnapshotBytes; written += padding.size())
+      output.write(padding.data(), padding.size());
+    if (!output.good())
+      return false;
+  }
+  before = snapshot_reflink_requests_for_testing();
+  load = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+  const uint64_t large_requests = snapshot_reflink_requests_for_testing() - before;
+  const bool large_loaded = load.ok() && load->artifact_lock && load->load_snapshot &&
+      fs::file_size(load->load_snapshot->directory() / "mapping_0000.tif") ==
+          fs::file_size(saved_state(dir) / "mapping_0000.tif") &&
+      load->load_snapshot->verify().ok();
+  load = absl::UnknownError("released");
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+
+  if (!reliable_loaded || !small_loaded || small_requests != 0 || !large_loaded || large_requests != 1) {
+    std::cerr << "a stable load snapshot must copy small artifacts and reflink only large ones: small requests="
+              << small_requests << " large requests=" << large_requests << " loaded=" << reliable_loaded << small_loaded
+              << large_loaded << std::endl;
+    return false;
+  }
+  const bool reliable_parts = count_timing_records(reliable_records, "load-source-check") == 1 &&
+      count_timing_records(reliable_records, "load-snapshot") == 1 &&
+      count_timing_records(reliable_records, "load-snapshot-check") == 0 &&
+      count_timing_records(reliable_records, "load-identity") == 0;
+  const bool stable_parts = count_timing_records(stable_records, "load-source-check") == 1 &&
+      count_timing_records(stable_records, "load-snapshot") == 1 &&
+      count_timing_records(stable_records, "load-snapshot-check") == 1 &&
+      count_timing_records(stable_records, "load-identity") == 1;
+  if (!reliable_parts || !stable_parts) {
+    std::cerr << "a load must report each of its parts once:\n" << reliable_records << "---\n" << stable_records
+              << std::endl;
+    return false;
   }
   return true;
 }
@@ -3101,6 +3200,10 @@ int main() {
 
   if (!expect_validation_copy_offload_outcomes(tmpdir)) {
     finish(tmpdir, 46);
+  }
+
+  if (!expect_load_snapshot_size_rule_and_timing_records(tmpdir)) {
+    finish(tmpdir, 58);
   }
 
   if (!expect_cleared_player_plan_invalidates_geometry(tmpdir))

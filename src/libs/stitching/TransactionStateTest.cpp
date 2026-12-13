@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <string>
 #include <thread>
 
 #include <unistd.h>
@@ -183,6 +185,66 @@ bool exercise_busy_nfs_entry(const fs::path& root, bool nested) {
   return ok;
 }
 
+std::string file_bytes(const fs::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+// A rollback copy at or below kMaximumCopiedSnapshotBytes never asks for a
+// reflink, which a server may hold back for seconds on a file it has just been
+// given; a larger one asks once and is copied where the filesystem has none.
+bool exercise_rollback_copy_size_rule(const fs::path& root) {
+  const fs::path directory = root / "rollback-size-rule";
+  fs::create_directory(directory);
+  const auto write_fixture = [](const fs::path& path, uint64_t size) {
+    {
+      std::ofstream(path, std::ios::binary) << "saved configuration\n";
+    }
+    fs::resize_file(path, size);
+    fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read);
+    fs::last_write_time(path, fs::file_time_type::clock::now() - std::chrono::hours(1));
+  };
+  const auto copy_matches = [](const fs::path& source, const fs::path& copy) {
+    std::error_code error;
+    return fs::is_regular_file(copy, error) && file_bytes(copy) == file_bytes(source) &&
+        fs::status(copy).permissions() == fs::status(source).permissions() &&
+        fs::last_write_time(copy) == fs::last_write_time(source);
+  };
+  bool ok = true;
+  const fs::path small = directory / "config.yaml";
+  write_fixture(small, 4096);
+  const fs::path at_limit = directory / "seam_file.png";
+  write_fixture(at_limit, hm::stitching::kMaximumCopiedSnapshotBytes);
+  uint64_t before = hm::stitching::snapshot_reflink_requests_for_testing();
+  const auto small_copy =
+      hm::stitching::snapshot_regular_file_for_rollback(small, directory / "previous-config.yaml", false, 64 << 20);
+  const auto limit_copy =
+      hm::stitching::snapshot_regular_file_for_rollback(at_limit, directory / "previous-seam.png", false, 64 << 20);
+  ok &= expect(
+      small_copy.ok() && limit_copy.ok() && hm::stitching::snapshot_reflink_requests_for_testing() == before,
+      "a rollback copy at or below the size limit must not ask for a reflink");
+  ok &= expect(
+      copy_matches(small, directory / "previous-config.yaml") &&
+          copy_matches(at_limit, directory / "previous-seam.png"),
+      "a copied rollback file must keep its bytes, mode and modification time");
+
+  const fs::path large = directory / "mapping_0000.tif";
+  write_fixture(large, hm::stitching::kMaximumCopiedSnapshotBytes + 1);
+  before = hm::stitching::snapshot_reflink_requests_for_testing();
+  const auto large_copy =
+      hm::stitching::snapshot_regular_file_for_rollback(large, directory / "previous-mapping.tif", false, 64 << 20);
+  ok &= expect(
+      large_copy.ok() && hm::stitching::snapshot_reflink_requests_for_testing() == before + 1,
+      "a rollback copy above the size limit must ask for a reflink exactly once");
+  ok &= expect(
+      copy_matches(large, directory / "previous-mapping.tif"),
+      "a large rollback file must keep its bytes, mode and modification time with or without a reflink");
+  if (!ok)
+    std::cerr << "size rule statuses: " << small_copy << "; " << limit_copy << "; " << large_copy << '\n';
+  fs::remove_all(directory);
+  return ok;
+}
+
 } // namespace
 
 int main() {
@@ -270,6 +332,7 @@ int main() {
   ok &= exercise_directory_removal_retry(root, "exhausted");
   ok &= exercise_busy_nfs_entry(root, false);
   ok &= exercise_busy_nfs_entry(root, true);
+  ok &= exercise_rollback_copy_size_rule(root);
 
   const fs::path invalid = root / ".hstream-rink-recovery-pending";
   fs::remove(invalid);

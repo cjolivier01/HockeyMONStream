@@ -663,9 +663,8 @@ absl::Status StitcherPriv::ensure_stitcher() {
 
   // Validate artifacts and normalize the seam in one pass before hm-cupano
   // loading so stale native-over-cap maps are regenerated instead of resized here.
-  hm::ScopedStepTimer validate_timer("stitcher", "load-validate");
+  // The call reports its own parts as timing records.
   auto artifacts = hm::stitching::lock_stitching_artifacts_for_load(config_file_, max_output_width_);
-  validate_timer.Stop();
   if (!artifacts.ok()) {
     return artifacts.status();
   }

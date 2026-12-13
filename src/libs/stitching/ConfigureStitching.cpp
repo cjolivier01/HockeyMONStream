@@ -59,11 +59,9 @@
 #include <vector>
 
 #include <fcntl.h>
-#include <linux/fs.h>
 #include <opencv2/opencv.hpp>
 #include <openssl/evp.h>
 #include <sys/file.h>
-#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <tiffio.h>
 #include <unistd.h>
@@ -946,8 +944,11 @@ absl::Status expose_regular_snapshot_artifact(PinnedLoadArtifact* artifact, cons
     const char* value = std::getenv("HM_TEST_STITCH_DISABLE_VALIDATION_CLONE");
     return value != nullptr && std::string(value) == "1";
   }();
-  bool copied = !disable_clone && ::ioctl(destination_descriptor, FICLONE, artifact->descriptor) == 0;
-  if (!copied) {
+  // A small file is copied below, with neither a reflink nor a server-side
+  // copy: see kMaximumCopiedSnapshotBytes.
+  const bool offload = static_cast<uint64_t>(artifact->metadata.st_size) > kMaximumCopiedSnapshotBytes;
+  bool copied = offload && !disable_clone && reflink_snapshot_file(destination_descriptor, artifact->descriptor);
+  if (!copied && offload) {
     off_t source_offset = 0;
     off_t destination_offset = 0;
     uint64_t remaining = static_cast<uint64_t>(artifact->metadata.st_size);
@@ -2491,6 +2492,17 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
     const std::optional<ValidatedStitchingArtifacts>& previously_validated,
     bool validate_generation_content,
     bool create_load_snapshot) {
+  // A load reports where its time goes in records that tile this call:
+  // load-source-check (the artifact lock and the checks on the published
+  // files), load-snapshot, and for a stable snapshot load-snapshot-check and
+  // load-identity. Declared first, so the last one ends after the locals below.
+  std::optional<hm::ScopedStepTimer> load_step;
+  const auto begin_load_step = [&](const char* step) {
+    load_step.reset();
+    if (create_load_snapshot)
+      load_step.emplace("stitcher", step);
+  };
+  begin_load_step("load-source-check");
   std::error_code directory_error;
   if (!fs::is_directory(game_dir, directory_error) || directory_error)
     return LockedStitchingArtifacts{};
@@ -2579,6 +2591,7 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
     return absl::AbortedError("Stitch artifacts changed after their content was validated");
   std::unique_ptr<StitchingArtifactLoadSnapshot> load_snapshot;
   if (create_load_snapshot) {
+    begin_load_step("load-snapshot");
     CreatedStitchingArtifactSnapshot created_snapshot;
     HM_ASSIGN_OR_RETURN(created_snapshot, create_stitching_artifact_snapshot(game_dir, stable_load_snapshot));
     std::unique_ptr<StitchingArtifactLoadSnapshot> snapshot = std::move(created_snapshot.snapshot);
@@ -2588,6 +2601,7 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
           "HM_TEST_STITCH_STABLE_VALIDATION_DELAY_MS",
           "HM_TEST_STITCH_STABLE_VALIDATION_MARKER",
           "HM_TEST_STITCH_STABLE_VALIDATION_RELEASE"));
+      begin_load_step("load-snapshot-check");
       bool snapshot_configured = false;
       CanvasSize snapshot_canvas;
       HM_ASSIGN_OR_RETURN(
@@ -2602,6 +2616,7 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
               &source_sizes));
       if (!snapshot_configured)
         return LockedStitchingArtifacts{};
+      begin_load_step("load-identity");
       auto snapshot_identity = stitch_artifact_content_identity_locked(snapshot->directory());
       if (!snapshot_identity.ok() && absl::IsFailedPrecondition(snapshot_identity.status())) {
         std::string current_generation_id;

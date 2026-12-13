@@ -838,6 +838,7 @@ CONFIGURE_STITCHING_TEST_DEPS = [
   ":canvas_constraint_check",
   ":player_frame_selection",
   ":stitching",
+  ":transaction_state",
   "//src/libs/common:baseline_config",
   "@opencv_linux//:opencv",
 ]

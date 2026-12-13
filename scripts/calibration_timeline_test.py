@@ -56,7 +56,7 @@ SESSION_LOG = """\
 1797100631000 tid=10 ui-log 10:10:31.000 pipeline finished exit=0 status=normal
 1797100700000 tid=10 ui-log 10:11:40.000 archive job log: /output/game/runs/2/telemetry.hstream-run-ui-2.log
 1797100701000 tid=10 ui-log 10:11:41.000 pipeline command /opt/hstream/bin/hstream-cli -g game
-1797100710000 tid=10 runner-output 10:11:50.000 HSTREAM_TIMING scope=stitcher step=load-validate ms=7000.0
+1797100710000 tid=10 runner-output 10:11:50.000 HSTREAM_TIMING scope=stitcher step=load-snapshot ms=7000.0
 1797100711000 tid=10 runner-output 10:11:51.000 HSTREAM_CALIBRATION stage=calibration status=complete message=Complete
 1797100712000 tid=10 ui-log 10:11:52.000 GPU preview ready channel=stitched generation=2
 """
