@@ -20,6 +20,7 @@
 #include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QLineEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QToolButton>
 
@@ -1328,6 +1329,8 @@ int main(int argc, char** argv) {
     ProjectionCropDialog dialog(staging.path(), typed, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
     dialog.show();
     auto* top = dialog.findChild<QDoubleSpinBox*>("projectionCropTop");
+    auto* bottom = dialog.findChild<QDoubleSpinBox*>("projectionCropBottom");
+    auto* blend = dialog.findChild<QCheckBox*>("projectionCropBlendPreview");
     auto* canvas = static_cast<ProjectionCropCanvas*>(dialog.findChild<QWidget*>("projectionCropCanvas"));
     const auto shows = [](QDoubleSpinBox* field, double trim) {
       return field->text() == field->textFromValue(trim) + " %";
@@ -1368,6 +1371,46 @@ int main(int argc, char** argv) {
     ok &= expect(
         top->text() == "7 %" && top->value() == 7 && dialog.framing().crop[2] == 0.07,
         "The trim written over the refused number is selected, and the digit typed next replaces it");
+    // Any redraw writes that trim, not only one that changes the rectangle.
+    // To leave a refused 60 in the field again, the bottom edge goes back to
+    // 90 % of the height first; then 60 is typed and 5 over it, the edge comes
+    // up to 30 %, and undo brings the 60 back. A blended rerender then starts,
+    // with the rectangle as it is.
+    const auto refuse_60 = [&]() {
+      top->selectAll();
+      QTest::keyClicks(top, "60");
+      top->selectAll();
+      QTest::keyClicks(top, "5");
+      drag_edge(canvas, 0.9, 0.3);
+      QTest::keyClick(top, Qt::Key_Z, Qt::ControlModifier);
+      return top->hasFocus() && top->text() == "60 %" && refuses_its_text(top) && top->value() == 5 &&
+          dialog.framing().crop[2] == 0.05 && std::abs(dialog.framing().crop[3] - 0.3) < 0.01;
+    };
+    drag_edge(canvas, 0.4, 0.9);
+    ok &= expect(refuse_60(), "Undo leaves a 60 the field refuses in it again, over a trim of 5 %");
+    blend->setChecked(true);
+    ok &= expect(
+        !blend->isEnabled() && top->hasFocus() && shows(top, 5) && dialog.framing().crop[2] == 0.05,
+        "A render that starts writes the trim over the refused number too, with the rectangle unchanged");
+    ok &= expect(waitUntil([&]() { return blend->isEnabled(); }), "The blended rerender ends");
+    // The number can fit again by the time of the redraw, when the redraw is
+    // the opposite edge moving back far enough in one move. The field's
+    // validator accepts the number then, but the field never took it: its
+    // value is still the trim, and it would take the number at Return or when
+    // the focus leaves it, as a trim the preview never showed. The trim is
+    // written over that number as well.
+    drag_edge(canvas, 0.3, 0.9);
+    ok &= expect(refuse_60(), "Undo leaves a refused 60 in the field once more");
+    drag_edge(canvas, 0.3, 0.9);
+    ok &= expect(
+        top->hasFocus() && shows(top, 5) && top->value() == 5 && dialog.framing().crop[2] == 0.05 &&
+            std::abs(dialog.framing().crop[3] - 0.9) < 0.01 && std::abs(top->maximum() - 89.99) < 1,
+        "The trim is written over a refused number that fits again because the opposite edge moved back");
+    bottom->setFocus();
+    ok &= expect(
+        bottom->hasFocus() && shows(top, 5) && top->value() == 5 && dialog.framing().crop[2] == 0.05,
+        "The focus leaving the field afterwards leaves the trim what it was");
+    top->setFocus();
     // An emptied field shows no number, and stays as it was left. That holds
     // where the field's validator refuses an empty field as well: with Top at
     // 0 % and the bottom edge dragged up to the top of the picture, where it
@@ -1375,13 +1418,130 @@ int main(int argc, char** argv) {
     top->selectAll();
     QTest::keyClicks(top, "0");
     ok &= expect(empty_field(top), "The Top trim, 0 % now, is emptied before the bottom edge is dragged up to it");
-    drag_edge(canvas, 0.4, -0.2);
+    drag_edge(canvas, 0.9, -0.2);
     ok &= expect(
         top->hasFocus() && top->text() == " %" && refuses_its_text(top) && top->maximum() == 0 &&
             dialog.framing().crop[2] == 0 && dialog.framing().crop[3] < 0.001,
         "A field emptied to retype it stays empty when the opposite edge leaves it a single value");
     dialog.close();
     ok &= expect(held->finish(), "The estimate of the dialog undone in has ended");
+  }
+  {
+    // Redo brings a number back as undo does. Top is 5 %, 60 is typed over it
+    // and undone, the bottom edge is dragged up to 30 % of the height, and
+    // redo puts the 60 into the field, which refuses it. The bottom edge then
+    // goes back to 90 % in one move, where the 60 would fit again, and Return
+    // follows: the field shows its trim by then, and the prompt is answered
+    // with the rectangle the preview showed, not with a Top trim of 60 %.
+    auto typed = uncropped;
+    typed.crop = {0, 1, 0.05, 0.90};
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install();
+    held->release();
+    ProjectionCropDialog dialog(staging.path(), typed, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    auto* top = dialog.findChild<QDoubleSpinBox*>("projectionCropTop");
+    auto* canvas = static_cast<ProjectionCropCanvas*>(dialog.findChild<QWidget*>("projectionCropCanvas"));
+    const auto shows = [](QDoubleSpinBox* field, double trim) {
+      return field->text() == field->textFromValue(trim) + " %";
+    };
+    ok &= expect(QTest::qWaitForWindowActive(&dialog), active_window);
+    ok &= expect(
+        waitUntil([&]() { return dialog.findChild<QCheckBox*>("projectionCropBlendPreview")->isEnabled(); }),
+        "The preview of the dialog to redo in is drawn, and its estimate has ended");
+    top->setFocus();
+    top->selectAll();
+    QTest::keyClicks(top, "60");
+    QTest::keyClick(top, Qt::Key_Z, Qt::ControlModifier);
+    drag_edge(canvas, 0.9, 0.3);
+    ok &= expect(
+        top->hasFocus() && shows(top, 5) && dialog.framing().crop[2] == 0.05 &&
+            std::abs(dialog.framing().crop[3] - 0.3) < 0.01,
+        "60 is typed over a Top trim of 5 % and undone, and the bottom edge is dragged up past where 60 % is");
+    QTest::keyClick(top, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    QString redone = top->text();
+    int cursor = 0;
+    ok &= expect(
+        top->hasFocus() && redone == "60 %" && top->validate(redone, cursor) == QValidator::Invalid &&
+            top->value() == 5 && dialog.framing().crop[2] == 0.05,
+        "Redo brings back the 60 that is above the field's maximum by now: the field shows it and refuses it, and "
+        "the trim stays 5 %");
+    drag_edge(canvas, 0.3, 0.9);
+    ok &= expect(
+        top->hasFocus() && shows(top, 5) && top->value() == 5 && dialog.framing().crop[2] == 0.05 &&
+            std::abs(dialog.framing().crop[3] - 0.9) < 0.01,
+        "The trim is written over the number redo brought back as well, when the opposite edge lets it fit again");
+    QTest::keyClick(top, Qt::Key_Return);
+    ok &= expect(
+        dialog.result() == QDialog::Accepted && dialog.framing().crop[2] == 0.05 &&
+            std::abs(dialog.framing().crop[3] - 0.9) < 0.01,
+        "Return then answers with the trim the preview showed, not with the number the field had refused");
+    ok &= expect(held->finish(), "The estimate of the dialog redone in has ended");
+  }
+  {
+    // None of this touches a number that is being typed. While one is typed,
+    // every text the field accepts is its value already, so the field does
+    // not show a number it does not hold; a sign or a decimal point alone is
+    // no number yet. Each of these texts is typed into the emptied Top field
+    // of a 20 % trim while the first render runs, and is as it was typed, the
+    // cursor included, when the render has ended, when the estimate has, and
+    // when a blended rerender has started and has ended.
+    struct Typed {
+      QString text;
+      double trim;
+    };
+    const QString point = QLocale().decimalPoint();
+    for (const Typed& entry :
+         {Typed{"", 20},
+          Typed{point, 20},
+          Typed{"-", 20},
+          Typed{"+", 20},
+          Typed{"1", 1},
+          Typed{"12" + point, 12},
+          Typed{"0", 0},
+          Typed{"7" + point + "5", 7.5}}) {
+      auto typed = uncropped;
+      typed.crop = {0.05, 0.95, 0.20, 0.90};
+      QTemporaryDir staging;
+      QFile::remove(render_gate);
+      ok &= stage(staging) && write(bin.filePath("nona"), gated_nona_script, true);
+      const auto held = HeldEstimate::install();
+      ProjectionCropDialog dialog(staging.path(), typed, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+      dialog.show();
+      auto* top = dialog.findChild<QDoubleSpinBox*>("projectionCropTop");
+      auto* edit = top->findChild<QLineEdit*>();
+      auto* status = dialog.findChild<QLabel*>("projectionCropStatus");
+      auto* blend = dialog.findChild<QCheckBox*>("projectionCropBlendPreview");
+      const auto as_typed = [&]() {
+        return top->hasFocus() && top->text() == entry.text + " %" && edit->cursorPosition() == entry.text.size() &&
+            !edit->hasSelectedText() && top->value() == entry.trim && dialog.framing().crop[2] == entry.trim / 100;
+      };
+      bool kept = expect(QTest::qWaitForWindowActive(&dialog), active_window);
+      kept &= expect(
+          waitUntil([&]() { return status->text().contains("remapping crop preview"); }) && empty_field(top),
+          "The Top trim is emptied while the first render runs, to type into it");
+      QTest::keyClicks(top, entry.text);
+      kept &= expect(as_typed(), "What is typed stands in the field, and where it is a number it is the trim");
+      kept &= write(render_gate, "go");
+      kept &= expect(
+          waitUntil([&]() { return held->is(&HeldEstimate::started); }) && as_typed(),
+          "The end of the render leaves what was typed as it was typed, the cursor included");
+      held->release();
+      kept &= expect(
+          waitUntil([&]() { return blend->isEnabled(); }) && as_typed(),
+          "The end of the estimate leaves what was typed as it was typed, the cursor included");
+      blend->setChecked(true);
+      kept &= expect(!blend->isEnabled() && as_typed(), "So does a blended rerender that starts");
+      kept &= expect(waitUntil([&]() { return blend->isEnabled(); }) && as_typed(), "And the end of that rerender");
+      if (!kept)
+        std::cerr << "  typed into the Top field: '" << entry.text.toStdString() << "'\n";
+      ok &= kept;
+      dialog.close();
+      ok &= expect(held->finish(), "The estimate of the dialog typed in has ended");
+      ok &= write(bin.filePath("nona"), nona_script, true);
+      QFile::remove(render_gate);
+    }
   }
   {
     framing.auto_crop = true;

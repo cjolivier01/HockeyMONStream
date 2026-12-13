@@ -66,16 +66,27 @@ bool showsTrim(const QDoubleSpinBox& field, double trim) {
   return field.textFromValue(field.value()) == field.textFromValue(std::clamp(trim, field.minimum(), field.maximum()));
 }
 
-// Whether a trim field shows a number its validator refuses, and so not the
-// value it holds. Undo brings back a number without regard to the field's
+// Whether a trim field shows a number it has refused, and so not the value it
+// holds. Undo and redo bring back a number without regard to the field's
 // range, and one that is above the maximum by now stays in the field while
 // its value stays what it was. An emptied field shows no number. The
 // validator refuses it too once the opposite edge leaves the field a single
 // value, and it is still a field about to be typed in.
 bool showsRefusedNumber(const QDoubleSpinBox& field) {
+  if (field.cleanText().isEmpty())
+    return false;
   QString text = field.text();
   int cursor = 0;
-  return !field.cleanText().isEmpty() && field.validate(text, cursor) == QValidator::Invalid;
+  const QValidator::State state = field.validate(text, cursor);
+  // A refused number fits again once the opposite edge has moved back far
+  // enough. The validator accepts it then, but the field never took it: its
+  // value is still the trim, and it would take the number at Return or when
+  // the focus leaves it, as a trim the preview never showed. A number being
+  // typed is not such a number: it is the field's value from the moment the
+  // field accepts it.
+  return state == QValidator::Invalid ||
+      (state == QValidator::Acceptable &&
+       field.textFromValue(field.valueFromText(field.text())) != field.textFromValue(field.value()));
 }
 
 // How long a dialog that is going away waits for a running estimate to finish
@@ -632,11 +643,11 @@ void ProjectionCropDialog::syncControls() {
     // value that does change is written into a focused field too: the
     // estimate's rectangle replacing an untouched one, and a drag on the
     // preview, which does not take the keyboard focus. So is the trim over a
-    // number the field refuses, which undo can leave in it. That trim is then
-    // selected, as Return selects the value it has written: setValue() keeps
-    // the length of the field's selection, the number undo brought back comes
-    // back selected, and over a shorter trim that selection reaches into the
-    // suffix, where the field refuses what is typed over it.
+    // number the field has refused, which undo or redo can leave in it. That
+    // trim is then selected, as Return selects the value it has written:
+    // setValue() keeps the length of the field's selection, the number undo
+    // brought back comes back selected, and over a shorter trim that selection
+    // reaches into the suffix, where the field refuses what is typed over it.
     const bool refused = edges_[index]->hasFocus() && showsRefusedNumber(*edges_[index]);
     if (!edges_[index]->hasFocus() || refused || !showsTrim(*edges_[index], trim))
       edges_[index]->setValue(trim);
