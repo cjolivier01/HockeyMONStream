@@ -2285,19 +2285,22 @@ absl::StatusOr<PanoramaSeam> ComputePanoramaSeam(
     if (stopped.load())
       return Cancelled();
     // The path spends as few rows outside the overlap as it can: it enters at the overlap's first
-    // row and leaves at its last. Where the overlap ends inside the canvas and that row is not
-    // where the two outlines cross, the camera boundary runs along an image edge from there to the
-    // crossing. This search has no better seam for such a layout, so the layout is declined.
+    // row and leaves at its last. Nothing draws it to the point of that row where the two outlines
+    // cross, so the camera boundary runs along an image edge from where the path ends to the
+    // crossing: a few pixels where the outlines cross steeply, up to the length of the row where
+    // one of them runs nearly level, and far more where the overlap ends inside the canvas
+    // somewhere else. This search has no better seam for such a layout, so the layout is declined.
     const CameraBoundary boundary = camera_boundary(maps, cameras, seam.labels, 2 * layout.scale);
     seam.boundary_pixels = boundary.inside + boundary.on_edge;
     seam.edge_pixels = boundary.on_edge;
     timer.set_detail(
         "boundary " + std::to_string(seam.boundary_pixels) + " px, " + std::to_string(seam.edge_pixels) +
         " on an image edge");
-    if (seam.edge_pixels * 100 > seam.boundary_pixels * kMaximumSeamEdgePercent)
+    if (seam.edge_pixels > kMaximumSeamEdgePixels ||
+        seam.edge_pixels * 100 > seam.boundary_pixels * kMaximumSeamEdgePercent)
       return Declined(
-          "the cameras are not side by side on the panorama: the seam would follow a camera's image edge for " +
-          std::to_string(seam.edge_pixels) + " of " + std::to_string(seam.boundary_pixels) + " pixels");
+          "the seam would follow a camera's image edge for " + std::to_string(seam.edge_pixels) + " of " +
+          std::to_string(seam.boundary_pixels) + " pixels");
   } catch (const std::bad_alloc&) {
     return absl::ResourceExhaustedError("Unable to allocate the panorama seam");
   } catch (const std::exception& error) {
