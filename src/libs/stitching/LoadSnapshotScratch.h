@@ -71,6 +71,12 @@ inline constexpr char kLoadSnapshotInGameVariable[] = "HSTREAM_STITCH_LOAD_SNAPS
 // is held: the siblings' locks and the new directory's are only tried. It is
 // itself waited for one second at most, and a candidate whose lock cannot be
 // had in that time is passed over.
+//
+// Before a candidate is chosen, the same cleanup runs in the per-user
+// directory of every candidate that has one, so that a copy left under
+// /var/tmp is not kept by later loads that all find room under TMPDIR. There
+// the per-user directory's lock is only tried, never waited for, and no
+// directory is created. A managed run looks at its runtime directory alone.
 class LoadSnapshotScratch {
  public:
   static std::vector<std::filesystem::path> Candidates();

@@ -309,6 +309,65 @@ int main() {
     ok &= expect(this_host && !fs::exists(owned), "this host's next load must remove the snapshot its dead owner left");
   }
 
+  // What a dead process left under one candidate is removed by the next load,
+  // whichever candidate that load uses for its own copy. Nothing is created
+  // under a candidate that holds nothing, and a per-user directory whose lock
+  // is held is left to its holder without waiting.
+  {
+    const fs::path first = root / "sweep-first";
+    const fs::path later = root / "sweep-later";
+    const fs::path unused = root / "sweep-unused";
+    for (const fs::path& directory : {first, later, unused})
+      fs::create_directory(directory);
+    fs::path abandoned;
+    const pid_t dead = start_owner(later, &abandoned);
+    fs::path alive;
+    const pid_t living = start_owner(later, &alive);
+    ok &= expect(dead > 0 && living > 0 && fs::is_directory(abandoned) && fs::is_directory(alive), "owners must start");
+    if (dead > 0) {
+      ::kill(dead, SIGKILL);
+      ::waitpid(dead, nullptr, 0);
+    }
+    auto chosen = LoadSnapshotScratch::Create(1, {first, later, unused});
+    ok &= expect(
+        chosen && chosen->directory().parent_path() == user_root(first),
+        "the first candidate must still be the one that is used");
+    ok &= expect(
+        !fs::exists(abandoned), "a load must remove a dead owner's snapshot under a candidate it does not use itself");
+    ok &= expect(
+        fs::is_regular_file(alive / "mapping_0000.tif"), "a living owner's snapshot under another candidate must stay");
+    ok &= expect(!fs::exists(user_root(unused)), "nothing is created under a candidate that is only looked at");
+    chosen.reset();
+
+    fs::path second_abandoned;
+    const pid_t second_dead = start_owner(later, &second_abandoned);
+    if (second_dead > 0) {
+      ::kill(second_dead, SIGKILL);
+      ::waitpid(second_dead, nullptr, 0);
+    }
+    const pid_t holder = start_lock_holder(later);
+    ok &= expect(second_dead > 0 && holder > 0, "a process must hold the lock of the candidate that is only looked at");
+    const auto started = std::chrono::steady_clock::now();
+    auto during = LoadSnapshotScratch::Create(1, {first, later});
+    const auto took = std::chrono::steady_clock::now() - started;
+    // The candidate that is used waits a second for a held lock. One that is
+    // only looked at must not: a second's wait would show here.
+    ok &= expect(
+        during && fs::is_directory(second_abandoned) && took < std::chrono::milliseconds(900),
+        "a held lock under another candidate must be left alone and not waited for");
+    during.reset();
+    for (const pid_t process : {holder, living}) {
+      if (process > 0) {
+        ::kill(process, SIGKILL);
+        ::waitpid(process, nullptr, 0);
+      }
+    }
+    auto after = LoadSnapshotScratch::Create(1, {first, later});
+    ok &= expect(
+        after && !fs::exists(second_abandoned) && !fs::exists(alive),
+        "once the lock is free the next load must remove what the dead owners left");
+  }
+
   // A per-user directory whose lock another process keeps is waited for briefly, then passed over.
   {
     const fs::path busy = root / "busy";

@@ -171,6 +171,24 @@ void remove_abandoned_snapshots(int root) {
   }
 }
 
+// Removes the snapshots that dead processes left in `candidate`'s per-user
+// directory, when there is one and it is this user's alone. A load that puts
+// its copy under another candidate would otherwise never come back for them.
+// Nothing is created, and nothing is waited for: a directory whose lock is
+// held is being looked after by its holder.
+void sweep_candidate(const fs::path& candidate, const std::string& user_directory) {
+  std::error_code error;
+  if (!candidate.is_absolute() || !fs::is_directory(candidate, error) || error || !on_local_disk(candidate))
+    return;
+  Descriptor root{::open((candidate / user_directory).c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)};
+  struct stat owner{};
+  if (root.value < 0 || ::fstat(root.value, &owner) != 0 || owner.st_uid != expected_owner() ||
+      (owner.st_mode & 0077) != 0 || ::flock(root.value, LOCK_EX | LOCK_NB) != 0) {
+    return;
+  }
+  remove_abandoned_snapshots(root.value);
+}
+
 } // namespace
 
 std::vector<fs::path> LoadSnapshotScratch::Candidates() {
@@ -206,6 +224,10 @@ std::unique_ptr<LoadSnapshotScratch> LoadSnapshotScratch::Create(
   const std::string user_directory = UserDirectoryName();
   if (user_directory.empty())
     return nullptr;
+  // What dead processes left goes first, under every candidate: this load's
+  // own copy may never be put where theirs was.
+  for (const fs::path& candidate : candidates)
+    sweep_candidate(candidate, user_directory);
   for (const fs::path& candidate : candidates) {
     std::error_code error;
     if (!candidate.is_absolute() || !fs::is_directory(candidate, error) || error || !on_local_disk(candidate))
