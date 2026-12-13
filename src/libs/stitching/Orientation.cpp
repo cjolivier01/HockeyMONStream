@@ -33,13 +33,18 @@ absl::StatusOr<cv::Mat> orientation_internal::read_orientation_frame(
     const std::string& file,
     double start_seconds,
     media::DisplayTransform display) {
-  // One frame is read here. FFmpeg's decoders default to a thread for each
-  // core, each on a frame of its own, and so decode that many frames on every
-  // core to return the first, while the rink model's session is being
-  // created. One thread decodes the same frame sooner and leaves the cores
-  // alone. The setting is FFmpeg's; a file its backend does not open is
-  // opened as before.
-  cv::VideoCapture capture(file, cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, 1});
+  // One frame is returned, while the rink model's session is being created.
+  // FFmpeg's decoders default to a thread for each core, each on a frame of
+  // its own. Where the frame is the file's first, they decode that many
+  // frames on every core to return it, and one thread returns it sooner. A
+  // camera start is reached by decoding forward from a keyframe before it,
+  // dozens of frames in these recordings: there one thread is the slowest
+  // choice, and four return the frame sooner than the default does beside
+  // the other camera's read (docs/calibration-wall-time.md has the figures).
+  // The frame is the same whatever the count. The setting is FFmpeg's; a
+  // file its backend does not open is opened as before.
+  const int decoder_threads = start_seconds > 0 ? 4 : 1;
+  cv::VideoCapture capture(file, cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, decoder_threads});
   if (!capture.isOpened())
     capture.open(file);
   if (!capture.isOpened())

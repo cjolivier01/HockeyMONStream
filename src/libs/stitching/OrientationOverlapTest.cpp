@@ -1,6 +1,7 @@
 #include "hstream/src/libs/stitching/Orientation.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -18,10 +19,11 @@
 #include <yaml-cpp/yaml.h>
 
 // The session, the frames and the inferences of a start that infers the
-// cameras' sides: that the frames are read while the session is created, what
-// is reported when one of them fails, and what a cancelled start leaves. The
-// recordings are Motion JPEG files OpenCV writes itself, so the test needs no
-// ffmpeg and runs wherever the library builds.
+// cameras' sides: that the frames are read while the session is created,
+// which frame a camera start selects, what is reported when one of them
+// fails, and what a cancelled start leaves. The recordings are Motion JPEG
+// files OpenCV writes itself, so the test needs no ffmpeg and runs wherever
+// the library builds.
 
 namespace fs = std::filesystem;
 
@@ -38,16 +40,25 @@ void touch(const fs::path& path) {
   std::ofstream(path).put('\0');
 }
 
-// A short black recording.
+// A short recording of 25 frames a second, each frame one grey a step
+// brighter than the one before, so that a frame says which one it is.
+constexpr double kClipFps = 25.0;
+constexpr int kFirstGrey = 40, kGreyStep = 40;
+
 bool write_clip(const fs::path& path) {
   cv::VideoWriter writer(
-      path.string(), cv::CAP_OPENCV_MJPEG, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), 25.0, cv::Size(64, 48));
+      path.string(), cv::CAP_OPENCV_MJPEG, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), kClipFps, cv::Size(64, 48));
   if (!writer.isOpened())
     return false;
   for (int frame = 0; frame < 5; ++frame)
-    writer.write(cv::Mat(48, 64, CV_8UC3, cv::Scalar(0, 0, 0)));
+    writer.write(cv::Mat(48, 64, CV_8UC3, cv::Scalar::all(kFirstGrey + kGreyStep * frame)));
   writer.release();
   return fs::exists(path) && fs::file_size(path) > 0;
+}
+
+// Which of a clip's frames an image is.
+int clip_frame(const cv::Mat& image) {
+  return static_cast<int>(std::lround((cv::mean(image)[0] - kFirstGrey) / kGreyStep));
 }
 
 using hm::stitching::RinkOrientationInference;
@@ -113,6 +124,8 @@ struct Session {
   // Dies with the inference: whoever still holds the session holds this.
   std::shared_ptr<int> alive = std::make_shared<int>(0);
   std::vector<std::thread::id> inferred_on;
+  // Which of its clip's frames each inference was shown.
+  std::vector<int> frames_shown;
   absl::Status inference_fails;
 
   RinkOrientationInference inference() {
@@ -120,6 +133,7 @@ struct Session {
       inferred_on.push_back(std::this_thread::get_id());
       if (image.empty())
         return absl::InternalError("Missing game-camera frame");
+      frames_shown.push_back(clip_frame(image));
       if (!inference_fails.ok())
         return inference_fails;
       RinkProfile profile;
@@ -173,6 +187,8 @@ bool test_session_and_frames_overlap(const fs::path& root) {
         "the frames are inferred one after the other on the calling thread");
     ok &= expect(session.released(), "the session is released when the roles are saved");
     ok &= expect(startup_records(capture, "roles-infer") == 2, "each inference is timed once");
+    ok &= expect(
+        session.frames_shown == std::vector<int>{0, 0}, "a camera without a start is inferred from its first frame");
     if (roles_saved(game)) {
       const auto saved = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
       ok &= expect(
@@ -237,6 +253,56 @@ bool test_session_and_frames_overlap(const fs::path& root) {
     ok &= expect(as_in_turn, failure.name);
     if (!as_in_turn)
       std::cerr << status << " after " << session.inferred_on.size() << " inferences\n";
+  }
+  {
+    // Each camera's frame is the one at its source start: the fourth frame
+    // of the first camera here and the second of the other.
+    const auto game = two_camera_game(root, "source-starts", clip, true, true);
+    Session session;
+    const auto status = configure_game_orientation(
+        game.string(),
+        [&]() -> absl::StatusOr<RinkOrientationInference> { return session.inference(); },
+        {},
+        {},
+        {{"cam1/clip.avi", 3 / kClipFps}, {"cam2/clip.avi", 1 / kClipFps}});
+    ok &= expect(status.ok() && roles_saved(game), "cameras with source starts are given their sides");
+    if (!status.ok())
+      std::cerr << status << '\n';
+    const bool at_the_starts = session.frames_shown == std::vector<int>{3, 1};
+    ok &= expect(at_the_starts, "a camera is inferred from the frame at its source start");
+    if (!at_the_starts)
+      for (const int frame : session.frames_shown)
+        std::cerr << "inferred from frame " << frame << '\n';
+  }
+  {
+    // A start that names no camera's first chapter ends the function before
+    // any frame is read, and after a session that failed, as it did when the
+    // session was created before the starts were looked at.
+    const auto game = two_camera_game(root, "stray-start", clip, true, true);
+    const hm::stitching::CameraSourceStarts stray{{"cam1/other.avi", 3 / kClipFps}};
+    Session session;
+    const auto status = with_stdout_in(capture, [&] {
+      return configure_game_orientation(
+          game.string(),
+          [&]() -> absl::StatusOr<RinkOrientationInference> { return session.inference(); },
+          {},
+          {},
+          stray);
+    });
+    ok &= expect(
+        absl::IsInvalidArgument(status) && std::string(status.message()).find("cam1/other.avi") != std::string::npos,
+        "a start that names no camera's first chapter is refused");
+    ok &= expect(
+        session.inferred_on.empty() && startup_records(capture, "roles-decode") == 0 && !roles_saved(game) &&
+            session.released(),
+        "a refused start map reads no frame, infers nothing and saves nothing");
+    const auto without_session = configure_game_orientation(
+        game.string(),
+        []() -> absl::StatusOr<RinkOrientationInference> { return absl::UnavailableError("no rink model"); },
+        {},
+        {},
+        stray);
+    ok &= expect(absl::IsUnavailable(without_session), "a session that failed is reported before a refused start map");
   }
   {
     // One camera has no other to be Left or Right of.

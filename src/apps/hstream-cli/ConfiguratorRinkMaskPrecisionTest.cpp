@@ -536,9 +536,10 @@ int main(int argc, char** argv) {
         // What the start's timing records say of its roles and of its
         // synchronization, for a start that got as far as both.
         std::string roles_from, synchronized_by;
-        // How many times the start read a camera's audio to synchronize, and
-        // how many times it read the chapters' track formats ahead of their pass.
-        int audio_reads{0}, formats_ahead{0};
+        // How many times the start read a camera's audio to synchronize, how
+        // many times it read the chapters' track formats ahead of their pass,
+        // and how many frames it read to infer from.
+        int audio_reads{0}, formats_ahead{0}, frames_read{0};
         std::string text() const {
           return YAML::Dump(roles) + "\n" + YAML::Dump(offsets) + "\n" + YAML::Dump(record);
         }
@@ -553,6 +554,7 @@ int main(int argc, char** argv) {
             standard_output_of(root, [&] { saved.status = configurator.complete_configuration(false); });
         saved.audio_reads = startup_records(output, "sync-audio");
         saved.formats_ahead = startup_records(output, "source-format-ahead");
+        saved.frames_read = startup_records(output, "roles-decode");
         if (saved.status.ok()) {
           saved.roles_from = startup_detail(output, "roles");
           saved.synchronized_by = startup_detail(output, "sync");
@@ -800,6 +802,32 @@ int main(int argc, char** argv) {
                 !silent.offsets.IsDefined() && !silent.record.IsDefined(),
             "silent cameras keep their inferred roles and report Left's missing sound: " + silent.status.ToString() +
                 " " + silent.text());
+      }
+
+      // Cameras with a source start are inferred and synchronized from it.
+      // Half a second is one frame of these recordings: the audio read ahead
+      // of the roles is the audio after each start, so each camera is read
+      // once, and the saved offsets are the first game's with the start added.
+      fixture(root / "starts", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const fs::path config_path = root / "starts/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        for (const auto& name : names)
+          config["stitching"]["input_start_times"][name] = 0.5;
+        std::ofstream(config_path) << config << '\n';
+        const int inferred = inferences;
+        const Saved starts = start("starts");
+        require(starts.status);
+        require(
+            inferences == inferred + 2 && starts.frames_read == 2 && starts.audio_reads == 2 &&
+                starts.formats_ahead == 1,
+            "cameras with source starts are read ahead once each: " + std::to_string(starts.frames_read) + " frames, " +
+                std::to_string(starts.audio_reads) + " audio reads");
+        require(
+            starts.roles["left"].as<std::vector<std::string>>() == std::vector<std::string>{names[0]} &&
+                std::abs(starts.offsets["left"].as<double>() - 2) < 0.05 && starts.offsets["right"].as<double>() == 1 &&
+                ParseSourceIdentity(starts.record).has_value(),
+            "cameras with source starts keep their sides, and their offsets hold the starts: " + starts.text());
       }
 
       // Recordings that name their side are not inferred: no session, and the
