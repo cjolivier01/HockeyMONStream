@@ -2553,18 +2553,42 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
         continue;
       }
       std::error_code link_error;
+      // HM_TEST_STITCH_SNAPSHOT_LINK_RESULT stands in for a filesystem that
+      // has no symbolic links (unsupported), or that stores one and then does
+      // not follow it to the pinned file (dangling, misdirected).
       const char* test_link = std::getenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT");
-      if (test_link != nullptr && std::string_view(test_link) == "unsupported") {
+      const std::string_view test_result = test_link != nullptr ? test_link : "";
+      if (test_result == "unsupported") {
         link_error = std::make_error_code(std::errc::operation_not_supported);
       } else {
-        fs::create_symlink(fs::path("/proc/self/fd") / std::to_string(artifact.descriptor), destination, link_error);
+        fs::path target = fs::path("/proc/self/fd") / std::to_string(artifact.descriptor);
+        if (test_result == "dangling")
+          target = "hstream-test-no-such-file";
+        else if (test_result == "misdirected")
+          target = ".";
+        fs::create_symlink(target, destination, link_error);
+      }
+      if (!link_error && stable_validation_snapshot) {
+        // A link that was stored is not yet one that leads to the pin: a mount
+        // with nosymfollow refuses to follow it, and a network filesystem
+        // that resolves links itself takes it somewhere else. The dependency
+        // check would then find the still missing and the load would report
+        // a sound generation as not configured.
+        struct stat through{};
+        if (::stat(destination.c_str(), &through) != 0 || through.st_dev != artifact.metadata.st_dev ||
+            through.st_ino != artifact.metadata.st_ino) {
+          std::error_code ignored;
+          fs::remove(destination, ignored);
+          link_error = std::make_error_code(std::errc::no_link);
+        }
       }
       if (!link_error)
         continue;
       if (!stable_validation_snapshot)
         return absl::InternalError("Unable to expose pinned control-mask artifact: " + link_error.message());
-      // A stable snapshot on a filesystem without symbolic links holds a copy
-      // of the still, as it did before the stills were linked.
+      // A stable snapshot on a filesystem without symbolic links, or with
+      // links that do not lead to the pins, holds a copy of the still, as it
+      // did before the stills were linked.
       HM_RETURN_IF_ERROR(expose_regular_snapshot_artifact(&artifact, destination, local_scratch));
     }
     return absl::OkStatus();

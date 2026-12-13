@@ -3292,44 +3292,50 @@ bool expect_failed_scratch_copy_falls_back_to_the_game(const fs::path& tmpdir) {
 }
 
 // A stable snapshot kept on a filesystem without symbolic links holds copies
-// of the two stills, as it did before it linked them to their pins.
+// of the two stills, as it did before it linked them to their pins. So does
+// one on a filesystem that stores the link and then does not lead it to the
+// pinned file: one that cannot be followed, or that ends somewhere else.
 bool expect_stable_snapshot_copies_stills_without_symlinks(const fs::path& tmpdir) {
   const fs::path dir = tmpdir / "stable_snapshot_without_symlinks";
-  fs::remove_all(dir);
-  if (!write_valid_stitching_artifacts(dir))
-    return false;
-  ::setenv(hm::stitching::kLoadSnapshotInGameVariable, "1", 1);
-  ::setenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT", "unsupported", 1);
-  bool paused = false;
-  bool copied = false;
-  auto load = load_paused_at(
-      dir,
-      "STABLE_VALIDATION",
-      [&] {
-        const auto snapshots = snapshot_directories(saved_state(dir), "hstream-control-mask-snapshot-");
-        copied = snapshots.size() == 1 && fs::is_regular_file(fs::symlink_status(snapshots[0] / "left.png")) &&
-            fs::is_regular_file(fs::symlink_status(snapshots[0] / "right.png")) &&
-            read_file_bytes(snapshots[0] / "left.png") == "left" &&
-            read_file_bytes(snapshots[0] / "right.png") == "right";
-      },
-      &paused);
-  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
-  const bool loaded = load.ok() && load->artifact_lock && load->load_snapshot && load->load_snapshot->verify().ok() &&
-      !fs::exists(fs::symlink_status(load->load_snapshot->directory() / "left.png"));
-  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
-  const absl::Status status = load.status();
-  load = absl::UnknownError("released");
-  // The links of a trusted filesystem have no such substitute.
-  auto pinned = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
-  const bool pinned_refused = absl::IsInternal(pinned.status());
-  pinned = absl::UnknownError("released");
-  ::unsetenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT");
-  ::unsetenv(hm::stitching::kLoadSnapshotInGameVariable);
-  if (!paused || !copied || !loaded || !pinned_refused) {
-    std::cerr << "a stable snapshot must copy the stills where they cannot be linked: paused=" << paused
-              << " copied=" << copied << " loaded=" << loaded << " pinned_refused=" << pinned_refused
-              << " status=" << status << std::endl;
-    return false;
+  for (const char* link_result : {"unsupported", "dangling", "misdirected"}) {
+    fs::remove_all(dir);
+    if (!write_valid_stitching_artifacts(dir))
+      return false;
+    ::setenv(hm::stitching::kLoadSnapshotInGameVariable, "1", 1);
+    ::setenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT", link_result, 1);
+    bool paused = false;
+    bool copied = false;
+    auto load = load_paused_at(
+        dir,
+        "STABLE_VALIDATION",
+        [&] {
+          const auto snapshots = snapshot_directories(saved_state(dir), "hstream-control-mask-snapshot-");
+          copied = snapshots.size() == 1 && fs::is_regular_file(fs::symlink_status(snapshots[0] / "left.png")) &&
+              fs::is_regular_file(fs::symlink_status(snapshots[0] / "right.png")) &&
+              read_file_bytes(snapshots[0] / "left.png") == "left" &&
+              read_file_bytes(snapshots[0] / "right.png") == "right";
+        },
+        &paused);
+    ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+    const bool loaded = load.ok() && load->artifact_lock && load->load_snapshot && load->load_snapshot->verify().ok() &&
+        !fs::exists(fs::symlink_status(load->load_snapshot->directory() / "left.png"));
+    ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+    const absl::Status status = load.status();
+    load = absl::UnknownError("released");
+    // The links of a trusted filesystem have no such substitute.
+    bool pinned_refused = true;
+    if (std::string(link_result) == "unsupported") {
+      auto pinned = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+      pinned_refused = absl::IsInternal(pinned.status());
+    }
+    ::unsetenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT");
+    ::unsetenv(hm::stitching::kLoadSnapshotInGameVariable);
+    if (!paused || !copied || !loaded || !pinned_refused) {
+      std::cerr << "a stable snapshot must copy the stills where they cannot be linked to their pins (" << link_result
+                << "): paused=" << paused << " copied=" << copied << " loaded=" << loaded
+                << " pinned_refused=" << pinned_refused << " status=" << status << std::endl;
+      return false;
+    }
   }
   return true;
 }
