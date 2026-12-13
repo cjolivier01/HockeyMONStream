@@ -1,6 +1,8 @@
 #pragma once
 
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/status/statusor.h"
@@ -50,9 +52,42 @@ absl::StatusOr<CameraRecordingWindow> CameraRecordingWindowAt(
     double start_seconds,
     double duration_seconds);
 
+// How much of a camera, from its source start, synchronization looks at.
+inline constexpr double kSynchronizationWindowSeconds = 35;
+
+// What audio synchronization reads of the cameras, begun before anyone knows
+// which of them is Left: each camera's window is located and its audio read on
+// a thread of its own. synchronize_by_audio takes a read that is of the very
+// window and length it is about to read, and reads whatever is not here. What
+// it returns, and what it reports when a camera cannot be read, is the same
+// either way. One owner uses it, from one thread, and the destructor waits
+// for the reads.
+class SynchronizationAudioAhead {
+ public:
+  SynchronizationAudioAhead();
+  ~SynchronizationAudioAhead();
+  SynchronizationAudioAhead(const SynchronizationAudioAhead&) = delete;
+  SynchronizationAudioAhead& operator=(const SynchronizationAudioAhead&) = delete;
+
+  // Begins reading one camera, given as calculate_stitching_synchronization
+  // is given it: its chapters and its source start.
+  void Begin(std::vector<std::string> files, double start_seconds);
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+  friend absl::StatusOr<std::pair<double, double>> synchronize_by_audio(
+      const CameraRecordingWindow& left,
+      const CameraRecordingWindow& right,
+      SynchronizationAudioAhead* ahead);
+};
+
 // Returns the residual skip in seconds after each independently positioned
-// window. The caller converts it using each camera's own frame rate.
+// window. The caller converts it using each camera's own frame rate. Left's
+// audio is read first and Right's at Left's sample rate, or each is taken from
+// `ahead` with the outcome of reading them so.
 absl::StatusOr<std::pair<double, double>> synchronize_by_audio(
     const CameraRecordingWindow& left,
-    const CameraRecordingWindow& right);
+    const CameraRecordingWindow& right,
+    SynchronizationAudioAhead* ahead = nullptr);
 } // namespace hm::stitching

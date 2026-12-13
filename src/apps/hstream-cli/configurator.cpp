@@ -6968,9 +6968,25 @@ absl::Status Configurator::gather_stitching_videos(
 
   // What each recording is before the inference reads a frame of it.
   std::vector<stitching::SourceIdentityChapter> sources_read;
+  // The cameras' audio for synchronization, read while their roles are inferred.
+  stitching::SynchronizationAudioAhead audio_ahead;
   if (left_files.empty() && right_files.empty() && !videos.count("left") && !videos.count("right")) {
     roles_timer.set_detail("inferred");
-    sources_read = stitching::BindSourceChapters(game_dir, camera_playlists(videos));
+    const auto cameras = camera_playlists(videos);
+    sources_read = stitching::BindSourceChapters(game_dir, cameras);
+    // Two cameras whose roles are inferred are synchronized next, unless the
+    // game holds offsets for them. What audio synchronization reads of a
+    // camera does not depend on its side, so both are read meanwhile.
+    if (sync_method == stitching::SynchronizationMethod::kAudio && cameras.size() == 2 &&
+        (force || !has_node(config_, "game.stitching.frame_offsets.left", /*non_null=*/true) ||
+         !has_node(config_, "game.stitching.frame_offsets.right", /*non_null=*/true))) {
+      for (const auto& playlist : cameras) {
+        std::vector<std::string> paths;
+        for (const auto& file : playlist)
+          paths.push_back(file_maybe_in_game_dir(file));
+        audio_ahead.Begin(std::move(paths), stitching::CameraSourceStart(source_starts, game_dir, playlist.front()));
+      }
+    }
     stitching::CameraFrameFlips flips;
     HM_ASSIGN_OR_RETURN(
         flips, stitching::ReadCameraFrameFlips(get_node(config_, "stitching.input_cameras").value_or(YAML::Node())));
@@ -7038,7 +7054,8 @@ absl::Status Configurator::gather_stitching_videos(
               right_paths,
               {stitching::CameraSourceStart(source_starts, game_dir, left_files.front()),
                stitching::CameraSourceStart(source_starts, game_dir, right_files.front())},
-              sync_method));
+              sync_method,
+              &audio_ahead));
       private_config_["game"]["stitching"]["input_start_times"] = stitching::WriteCameraSourceStarts(source_starts);
       config_["game"]["stitching"]["input_start_times"] = stitching::WriteCameraSourceStarts(source_starts);
       offsets["left"] = std::to_string(sync.video1_frame_offset);

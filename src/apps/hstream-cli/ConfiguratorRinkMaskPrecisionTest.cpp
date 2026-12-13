@@ -536,6 +536,8 @@ int main(int argc, char** argv) {
         // What the start's timing records say of its roles and of its
         // synchronization, for a start that got as far as both.
         std::string roles_from, synchronized_by;
+        // How many times the start read a camera's audio to synchronize.
+        int audio_reads{0};
         std::string text() const {
           return YAML::Dump(roles) + "\n" + YAML::Dump(offsets) + "\n" + YAML::Dump(record);
         }
@@ -548,6 +550,7 @@ int main(int argc, char** argv) {
         Saved saved;
         const std::string output =
             standard_output_of(root, [&] { saved.status = configurator.complete_configuration(false); });
+        saved.audio_reads = startup_records(output, "sync-audio");
         if (saved.status.ok()) {
           saved.roles_from = startup_detail(output, "roles");
           saved.synchronized_by = startup_detail(output, "sync");
@@ -584,18 +587,19 @@ int main(int argc, char** argv) {
 
       fixture(root / "roles", baseline.values, black, "rgba8", "auto", false, names, white);
       // No record yet: the start infers, synchronizes and writes one. While
-      // its session is being created it reads both cameras' frames: here the
-      // session comes only once it has seen both read, so a start that waited
-      // for the session first would never get it.
+      // its session is being created it reads both cameras' frames and both
+      // cameras' audio: here the session comes only once it has seen all four
+      // read, so a start that waited for the session first would never get it.
       while_creating = [&]() -> absl::Status {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         for (;;) {
           std::ifstream stream(root / "captured-stdout.txt", std::ios::binary);
           const std::string written((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-          if (startup_records(written, "roles-decode") == 2)
+          if (startup_records(written, "roles-decode") == 2 && startup_records(written, "sync-audio") == 2)
             return absl::OkStatus();
           if (std::chrono::steady_clock::now() > deadline)
-            return absl::DeadlineExceededError("The frames were not read while the session was being created");
+            return absl::DeadlineExceededError(
+                "The frames and the audio were not read while the session was being created");
           std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
       };
@@ -604,6 +608,7 @@ int main(int argc, char** argv) {
       require(first.status);
       require(sessions == 1, "a start that infers creates one session");
       require(inferences == 2, "a camN game without a record infers a role for each camera");
+      require(first.audio_reads == 2, "each camera's audio is read once, before its role is known");
       require(
           first.roles["left"].as<std::vector<std::string>>() == std::vector<std::string>{names[0]} &&
               first.roles["right"].as<std::vector<std::string>>() == std::vector<std::string>{names[1]},
@@ -628,7 +633,8 @@ int main(int argc, char** argv) {
       require(
           inferences == 2 && second.text() == first.text(),
           "a camN game whose record is current keeps its roles, offsets and record: " + second.text());
-      require(sessions == 1, "a start that keeps its roles creates no session");
+      require(
+          sessions == 1 && second.audio_reads == 0, "a start that keeps both creates no session and reads no audio");
       require(
           second.roles_from == "reused" && second.synchronized_by == "reused",
           "the second start's records say it kept both: " + second.roles_from + ", " + second.synchronized_by);
@@ -646,6 +652,7 @@ int main(int argc, char** argv) {
         require(
             inferences == 2 && cleaned.text() == first.text(),
             "a game whose offsets were removed keeps its roles and record and synchronizes again: " + cleaned.text());
+        require(sessions == 1 && cleaned.audio_reads == 2, "kept roles are synchronized from one read of each camera");
         require(
             cleaned.roles_from == "reused" && cleaned.synchronized_by == "audio",
             "its records say the roles were kept and the cameras synchronized: " + cleaned.roles_from + ", " +
@@ -746,7 +753,7 @@ int main(int argc, char** argv) {
       }
 
       // A start whose session cannot be created says so and keeps no roles,
-      // whatever it read of the cameras' frames meanwhile.
+      // whatever it read of the cameras meanwhile.
       fixture(root / "no-session", baseline.values, black, "rgba8", "auto", false, names, white);
       {
         const int inferred = inferences, created = sessions;
@@ -759,6 +766,55 @@ int main(int argc, char** argv) {
                 !no_session.offsets.IsDefined() && !no_session.record.IsDefined(),
             "a start without a session reports the session and saves nothing: " + no_session.status.ToString() + " " +
                 no_session.text());
+      }
+
+      // Cameras without sound cannot be synchronized. The roles are inferred
+      // and saved first, as they were when the audio was read after them, and
+      // the camera named is Left, the first to be read in turn, although the
+      // other was found first.
+      const fs::path white_mute = root / "white-mute.mp4", black_mute = root / "black-mute.mp4";
+      for (bool dark : {false, true}) {
+        const std::string command =
+            "ffmpeg -nostdin -loglevel error -f lavfi -i color=" + std::string(dark ? "black" : "white") +
+            ":s=64x64:r=2 -t 4 -threads 1 -c:v libx265 -x265-params pools=1:frame-threads=1:log-level=error "
+            "-pix_fmt yuv420p " +
+            (dark ? black_mute : white_mute).string();
+        require(std::system(command.c_str()) == 0, "encode silent camera fixture");
+      }
+      fixture(root / "silent", baseline.values, black_mute, "rgba8", "auto", false, names, white_mute);
+      {
+        const int inferred = inferences;
+        const Saved silent = start("silent");
+        require(
+            absl::IsFailedPrecondition(silent.status) &&
+                silent.status.message() ==
+                    "Synchronization requires video and audio tracks: " + (root / "silent" / names[0]).string() &&
+                inferences == inferred + 2 && silent.roles.IsDefined() &&
+                silent.roles["left"].as<std::vector<std::string>>() == std::vector<std::string>{names[0]} &&
+                !silent.offsets.IsDefined() && !silent.record.IsDefined(),
+            "silent cameras keep their inferred roles and report Left's missing sound: " + silent.status.ToString() +
+                " " + silent.text());
+      }
+
+      // Recordings that name their side are not inferred: no session, and the
+      // offsets of the same two recordings, from one read of each.
+      fixture(root / "named", baseline.values, black, "rgba8", "auto", false, {"left.mp4", "right.mp4"}, white);
+      {
+        const fs::path config_path = root / "named/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["game"].remove("videos");
+        config["game"]["stitching"].remove("frame_offsets");
+        std::ofstream(config_path) << config << '\n';
+        const int inferred = inferences, created = sessions;
+        const Saved named = start("named");
+        require(named.status);
+        require(
+            inferences == inferred && sessions == created && named.roles_from == "named" &&
+                named.synchronized_by == "audio" && named.audio_reads == 2 && !named.record.IsDefined() &&
+                named.offsets["left"].as<std::string>() == first.offsets["left"].as<std::string>() &&
+                named.offsets["right"].as<std::string>() == first.offsets["right"].as<std::string>(),
+            "recordings that name their side are synchronized without a session: " + named.roles_from + ", " +
+                named.synchronized_by + " " + named.text());
       }
       ::unsetenv("HM_NATIVE_MODEL_DIR");
       std::cout << "PASS: camera roles through inference, record, reuse and expiry\n";

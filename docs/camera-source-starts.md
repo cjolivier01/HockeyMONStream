@@ -144,32 +144,43 @@ does for its sources, and never reads a recording's content. A game moved or
 copied with its timestamps keeps its record, and so does a copy made of hard
 links, because neither the game's location nor an inode is in it.
 
-## A start that infers
+## A start that infers and synchronizes
 
-A game with nothing saved infers its roles, and the parts of that which do not
-need each other do not wait for each other. While the rink model's session is
-created, each camera's frame is read on a thread of its own. Once the session
+A game with nothing saved infers its roles and synchronizes its cameras in one
+start, and the parts that do not need each other do not wait for each other.
+While the rink model's session is created, each camera's frame is read on a
+thread of its own, and so is each camera's audio for synchronization, which
+is the same audio whichever camera turns out to be Left. Once the session
 exists the two frames are inferred one after the other and the roles are
-saved.
+saved, and the audio already read is correlated with Left's first. A start
+that keeps its roles and synchronizes again has nothing to read ahead of: it
+reads Left's audio and then Right's, as before.
 
 The frame is the one at the camera's source start, read with one decoder
 thread. FFmpeg's decoders default to a thread for each core, each working on
 a frame of its own, so they decode that many frames to return the first; one
 thread returns the same frame sooner and leaves the cores to the session.
 
-The start returns and saves what doing these in turn gave: the session, then
-each camera's frame and its inference before the next camera's. Whatever fails
-first in that order is what is reported, whichever thread met its failure
-first, and a start that fails there saves no roles.
+The start returns and saves what doing these in turn gave: the session, each
+camera's frame and its inference before the next camera's, then Left's audio
+and Right's. Whatever fails first in that order is what is reported, whichever
+thread met its failure first, and nothing is saved that the same failure left
+unsaved before: a start whose session cannot be created saves no roles, and
+one whose cameras cannot be synchronized keeps the roles it inferred. Audio
+read ahead is taken only where it is of the very window and length
+synchronization is about to read; a camera whose audio is not is read again.
+That happens when one camera has less than fifteen seconds left after its
+start, which shortens what is read of both. With `sync_method` `imu` or `auto`
+nothing is read ahead.
 
-Every return waits for frames that are being read; they are not interrupted,
-and no thread outlives the start. `common/RunAhead` starts each of them and
-its future waits for it. The session is created and used on the thread that
-called. hstream-cli installs its interrupt handler when its first pipeline
-exists, so a Stop or a signal during a first start ends the process and its
-threads at once. What it leaves is what a start interrupted there always
-left: no roles before they are saved, the roles without offsets after, and
-the game owned by the ended process
+Every return waits for frames and audio that are being read; neither is
+interrupted, and no thread outlives the start. `common/RunAhead`
+starts each of them and its future waits for it. The session is created and
+used on the thread that called. hstream-cli installs its interrupt handler
+when its first pipeline exists, so a Stop or a signal during a first start
+ends the process and its threads at once. What it leaves is what a start
+interrupted there always left: no roles before they are saved, the roles
+without offsets after, and the game owned by the ended process
 ([ownership-recovery.md](ownership-recovery.md)).
 
 ## Seeking and backends

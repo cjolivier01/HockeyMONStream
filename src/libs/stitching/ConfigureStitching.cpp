@@ -3242,10 +3242,11 @@ absl::StatusOr<Synchronization> calculate_stitching_synchronization(
     const std::vector<std::string>& left,
     const std::vector<std::string>& right,
     const std::array<double, 2>& source_starts,
-    SynchronizationMethod method) {
+    SynchronizationMethod method,
+    SynchronizationAudioAhead* audio_ahead) {
   CameraRecordingWindow a, b;
-  HM_ASSIGN_OR_RETURN(a, CameraRecordingWindowAt(left, source_starts[0], 35));
-  HM_ASSIGN_OR_RETURN(b, CameraRecordingWindowAt(right, source_starts[1], 35));
+  HM_ASSIGN_OR_RETURN(a, CameraRecordingWindowAt(left, source_starts[0], kSynchronizationWindowSeconds));
+  HM_ASSIGN_OR_RETURN(b, CameraRecordingWindowAt(right, source_starts[1], kSynchronizationWindowSeconds));
   auto effective = [&](const std::pair<double, double>& residual) {
     return Synchronization{(source_starts[0] + residual.first) * a.fps, (source_starts[1] + residual.second) * b.fps};
   };
@@ -3276,7 +3277,7 @@ absl::StatusOr<Synchronization> calculate_stitching_synchronization(
     std::cerr << "IMU synchronization unavailable: " << residual.status() << "; falling back to audio" << std::endl;
   }
   std::pair<double, double> residual;
-  HM_ASSIGN_OR_RETURN(residual, synchronize_by_audio(a, b));
+  HM_ASSIGN_OR_RETURN(residual, synchronize_by_audio(a, b, audio_ahead));
   return effective(residual);
 }
 

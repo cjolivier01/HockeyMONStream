@@ -51,6 +51,8 @@ absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
     const std::function<bool()>& cancelled = {},
     cv::Mat* ice_mask = nullptr);
 
+class SynchronizationAudioAhead;
+
 struct Synchronization {
   // Actual frame number
   double video1_frame_offset{0};
@@ -158,11 +160,14 @@ absl::StatusOr<Synchronization> calculate_stitching_synchronization(
     SynchronizationMethod method = SynchronizationMethod::kAudio);
 
 // Effective offsets include each source trim plus synchronization's residual.
+// Audio a caller began to read before it knew the cameras' sides
+// (Synchronization.h) is taken from `audio_ahead`.
 absl::StatusOr<Synchronization> calculate_stitching_synchronization(
     const std::vector<std::string>& left,
     const std::vector<std::string>& right,
     const std::array<double, 2>& source_starts,
-    SynchronizationMethod method);
+    SynchronizationMethod method,
+    SynchronizationAudioAhead* audio_ahead = nullptr);
 
 absl::StatusOr<bool> is_stitching_configured(const std::string& game_dir, size_t max_output_width = 0);
 

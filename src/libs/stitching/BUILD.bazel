@@ -983,6 +983,16 @@ cc_test(
   ),
 )
 
+# The same code on every backend: its recordings are muxed by the test.
+cc_test(
+  name = "synchronization_ahead_test",
+  srcs = ["SynchronizationAheadTest.cpp"],
+  deps = [
+    ":stitching_core",
+    "@opencv_linux//:opencv",
+  ],
+)
+
 cc_library(
   name = "correlation",
   srcs = [
