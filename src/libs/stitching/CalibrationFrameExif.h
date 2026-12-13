@@ -61,8 +61,10 @@ std::vector<std::string> StillWriteArguments(const Tags& tags, const std::filesy
 // The line the writer prints on stderr, once for a chapter, when the chapter goes to ExifTool because the native
 // reader ended in an error status and not because it declined the file. The line ends with a newline. It gives the
 // status's message and not its code: a line with "DATA_LOSS:" or another code and a colon is what
-// stitching/CalibrationFailure reports as the cause of a calibration that fails later, and "failed" or a code is
-// what the desktop log paints as an error. calibration_failure_test holds the line to the first of the two.
+// stitching/CalibrationFailure reports as the cause of a calibration that fails later, and the desktop log paints
+// a line as an error when it holds "error", "failed", "failure", "fatal" or most of the code names as a word, in
+// either case (classify_log_message in hstream-ui/AnsiLogFormat.cpp). calibration_failure_test holds the line to
+// the first of the two.
 std::string NativeReadFailureNotice(const std::filesystem::path& video, const absl::Status& status);
 } // namespace frame_exif
 
