@@ -82,6 +82,11 @@ constexpr char kCompactSoftware[] = "hstream panorama render 2";
 constexpr int kMapDeflateLevel = 6;
 // Threads that fill and compress the strips of one coordinate map. Four maps are written at once.
 constexpr int kMapWorkers = 2;
+// Threads that compose the strips of the panorama. The classic form writes two RGBA remaps on
+// four threads each beside it; the compact form has none, and the panorama, which the render
+// ends with, takes those threads.
+constexpr int kClassicPanoramaWorkers = 4;
+constexpr int kCompactPanoramaWorkers = 8;
 constexpr const char* kOutputs[] = {
     "mapping_0000.tif",
     "mapping_0000_x.tif",
@@ -2051,7 +2056,7 @@ absl::Status render_artifacts(
     image.samples = 4;
     image.bits = bits;
     image.position = maps.canvas.tl();
-    image.workers = 4;
+    image.workers = compact ? std::min(kCompactPanoramaWorkers, machine_threads()) : kClassicPanoramaWorkers;
     image.software = software;
     const Composer* const rows_of = &*composer;
     image.fill = [rows_of, bits](int first, int rows, uint8_t* out) {
