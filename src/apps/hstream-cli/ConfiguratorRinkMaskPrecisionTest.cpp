@@ -830,6 +830,38 @@ int main(int argc, char** argv) {
             "cameras with source starts keep their sides, and their offsets hold the starts: " + starts.text());
       }
 
+      // A third camera leaves no side to give, so the start fails at its
+      // inference, as it did. Nothing of such a game is read ahead: each
+      // frame at its camera's turn, no audio and no track format.
+      fixture(root / "three", baseline.values, black, "rgba8", "auto", false, names, white);
+      fs::create_directories(root / "three/cam3");
+      fs::copy_file(white, root / "three/cam3/GX010003.MP4");
+      {
+        const int inferred = inferences;
+        int read_ahead = -1;
+        while_creating = [&]() -> absl::Status {
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+          std::ifstream stream(root / "captured-stdout.txt", std::ios::binary);
+          const std::string written((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+          read_ahead = startup_records(written, "roles-decode") + startup_records(written, "sync-audio") +
+              startup_records(written, "source-format-ahead");
+          return absl::OkStatus();
+        };
+        const Saved three = start("three");
+        while_creating = nullptr;
+        require(
+            absl::IsFailedPrecondition(three.status) &&
+                three.status.message() == "Multiple cameras classified as right" && inferences == inferred + 3 &&
+                !three.roles.IsDefined() && !three.offsets.IsDefined() && !three.record.IsDefined(),
+            "a third camera is refused at its inference and nothing is saved: " + three.status.ToString() + " " +
+                three.text());
+        require(
+            read_ahead == 0 && three.frames_read == 3 && three.audio_reads == 0 && three.formats_ahead == 0,
+            "three cameras are read in turn and nothing of them ahead: " + std::to_string(read_ahead) + " ahead, " +
+                std::to_string(three.frames_read) + " frames, " + std::to_string(three.audio_reads) + " audio reads, " +
+                std::to_string(three.formats_ahead) + " format passes");
+      }
+
       // Recordings that name their side are not inferred: no session, and the
       // offsets of the same two recordings, from one read of each.
       fixture(root / "named", baseline.values, black, "rgba8", "auto", false, {"left.mp4", "right.mp4"}, white);

@@ -190,9 +190,11 @@ absl::Status configure_game_orientation(
     const CameraFrameFlips& flips,
     const YAML::Node* effective_config) {
   const fs::path game_dir(game_dir_string);
-  // Each camera's frame is read on a thread of its own while this thread
-  // creates the session. The futures wait for their work when they go, so no
-  // return leaves a thread behind.
+  // Each camera's frame. Those of a game with two cameras are read on threads
+  // of their own while this thread creates the session; their futures wait
+  // for the work when they go, so no return leaves a thread behind. Any other
+  // number of cameras cannot be given sides, and each of them is read only
+  // when its turn asks for its frame.
   std::map<std::string, std::future<absl::StatusOr<cv::Mat>>> frames;
   // What ends the function before its first inference, if anything does. The
   // session used to exist before any of this was looked at, so it is still
@@ -214,14 +216,18 @@ absl::Status configure_game_orientation(
       if (camera != "stitched" && !chapters.empty())
         first_chapters.push_back(chapters.begin()->second);
     before_inference = ValidateCameraSourceStarts(source_starts, game_dir, first_chapters);
+    // A game folder can hold any number of recordings, and the inferences end
+    // at the third camera at the latest: only a pair is read ahead of them.
+    const bool read_ahead = first_chapters.size() == 2;
     // A frame's work keeps its own copy of the camera: the discovered ones
     // go before the futures do.
     for (const auto& [camera, chapters] : *videos) {
       if (!before_inference.ok() || camera == "stitched" || chapters.empty())
         continue;
-      frames[camera] = hm::RunAhead([&game_dir, &source_starts, &flips, camera = camera, chapters = chapters] {
+      auto read = [&game_dir, &source_starts, &flips, camera = camera, chapters = chapters] {
         return read_camera_orientation_frame(game_dir, camera, chapters, source_starts, flips);
-      });
+      };
+      frames[camera] = read_ahead ? hm::RunAhead(std::move(read)) : std::async(std::launch::deferred, std::move(read));
     }
   }
   RinkOrientationInference infer_rink;

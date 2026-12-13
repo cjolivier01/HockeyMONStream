@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -19,11 +20,11 @@
 #include <yaml-cpp/yaml.h>
 
 // The session, the frames and the inferences of a start that infers the
-// cameras' sides: that the frames are read while the session is created,
-// which frame a camera start selects, what is reported when one of them
-// fails, and what a cancelled start leaves. The recordings are Motion JPEG
-// files OpenCV writes itself, so the test needs no ffmpeg and runs wherever
-// the library builds.
+// cameras' sides: that the frames of a pair of cameras are read while the
+// session is created and those of any other number in turn, which frame a
+// camera start selects, what is reported when one of them fails, and what a
+// cancelled start leaves. The recordings are Motion JPEG files OpenCV writes
+// itself, so the test needs no ffmpeg and runs wherever the library builds.
 
 namespace fs = std::filesystem;
 
@@ -95,18 +96,22 @@ int startup_records(const fs::path& capture, const std::string& step) {
   return count;
 }
 
-// Two cameras in camN directories. One that is not readable holds no video.
-fs::path two_camera_game(const fs::path& root, const std::string& name, const fs::path& clip, bool first, bool second) {
+// Cameras in camN directories, one for each entry. One that is not readable holds no video.
+fs::path camera_game(const fs::path& root, const std::string& name, const fs::path& clip, std::vector<bool> readable) {
   const auto game = root / name;
-  for (int camera = 1; camera <= 2; ++camera) {
+  for (size_t camera = 1; camera <= readable.size(); ++camera) {
     const auto file = game / ("cam" + std::to_string(camera)) / "clip.avi";
     fs::create_directories(file.parent_path());
-    if (camera == 1 ? first : second)
+    if (readable[camera - 1])
       fs::copy_file(clip, file);
     else
       touch(file);
   }
   return game;
+}
+
+fs::path two_camera_game(const fs::path& root, const std::string& name, const fs::path& clip, bool first, bool second) {
+  return camera_game(root, name, clip, {first, second});
 }
 
 bool roles_saved(const fs::path& game) {
@@ -118,19 +123,24 @@ bool roles_saved(const fs::path& game) {
 }
 
 // What a session's inference finds: the rink at the right edge of the first
-// frame it is shown and at the left edge of the second, which makes the first
-// camera Left and the second Right.
+// frame it is shown and at the left edge of every later one, which makes the
+// first camera Left and the second Right, and leaves no side for a third.
 struct Session {
   // Dies with the inference: whoever still holds the session holds this.
   std::shared_ptr<int> alive = std::make_shared<int>(0);
   std::vector<std::thread::id> inferred_on;
   // Which of its clip's frames each inference was shown.
   std::vector<int> frames_shown;
+  // Where set: how many frames the start had read when each inference began.
+  std::function<int()> frames_read;
+  std::vector<int> frames_read_before;
   absl::Status inference_fails;
 
   RinkOrientationInference inference() {
     return [this, held = alive](const cv::Mat& image) -> absl::StatusOr<RinkProfile> {
       inferred_on.push_back(std::this_thread::get_id());
+      if (frames_read)
+        frames_read_before.push_back(frames_read());
       if (image.empty())
         return absl::InternalError("Missing game-camera frame");
       frames_shown.push_back(clip_frame(image));
@@ -305,17 +315,55 @@ bool test_session_and_frames_overlap(const fs::path& root) {
     ok &= expect(absl::IsUnavailable(without_session), "a session that failed is reported before a refused start map");
   }
   {
-    // One camera has no other to be Left or Right of.
+    // One camera has no other to be Left or Right of. Its frame is read at
+    // its turn, after the session: only a pair is read ahead.
     const auto game = root / "one-camera";
     fs::create_directories(game / "cam1");
     fs::copy_file(clip, game / "cam1/clip.avi");
     Session session;
-    const auto status = configure_game_orientation(
-        game.string(), [&]() -> absl::StatusOr<RinkOrientationInference> { return session.inference(); });
+    int read_ahead = -1;
+    const auto status = with_stdout_in(capture, [&] {
+      return configure_game_orientation(game.string(), [&]() -> absl::StatusOr<RinkOrientationInference> {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        read_ahead = startup_records(capture, "roles-decode");
+        return session.inference();
+      });
+    });
     ok &= expect(
         absl::IsFailedPrecondition(status) && session.inferred_on.size() == 1 && !roles_saved(game) &&
             session.released(),
         "one camera alone is inferred and cannot be given a side");
+    ok &= expect(
+        read_ahead == 0 && startup_records(capture, "roles-decode") == 1,
+        "one camera's frame is read once, after the session");
+  }
+  {
+    // More cameras than two cannot be given sides: the third inference ends
+    // the function. Each frame is read at its camera's turn, one at a time,
+    // and the fourth camera's is never read.
+    const auto game = camera_game(root, "four-cameras", clip, {true, true, true, true});
+    Session session;
+    session.frames_read = [&] { return startup_records(capture, "roles-decode"); };
+    int read_ahead = -1;
+    const auto status = with_stdout_in(capture, [&] {
+      return configure_game_orientation(game.string(), [&]() -> absl::StatusOr<RinkOrientationInference> {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        read_ahead = startup_records(capture, "roles-decode");
+        return session.inference();
+      });
+    });
+    ok &= expect(
+        absl::IsFailedPrecondition(status) && status.message() == "Multiple cameras classified as right" &&
+            !roles_saved(game) && session.released(),
+        "a third camera is refused when its side is taken");
+    if (!absl::IsFailedPrecondition(status))
+      std::cerr << status << '\n';
+    ok &= expect(read_ahead == 0, "no frame of more than two cameras is read ahead of the session");
+    ok &= expect(
+        session.frames_read_before == std::vector<int>{1, 2, 3},
+        "each of more than two cameras is read at its turn, just before it is inferred");
+    ok &= expect(
+        startup_records(capture, "roles-decode") == 3, "no frame is read after the inference that ends the function");
   }
   {
     // A game that cannot be searched yields to a session that failed, as it

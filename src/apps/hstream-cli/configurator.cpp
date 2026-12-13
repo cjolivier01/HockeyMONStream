@@ -6978,10 +6978,14 @@ absl::Status Configurator::gather_stitching_videos(
     roles_timer.set_detail("inferred");
     const auto cameras = camera_playlists(videos);
     sources_read = stitching::BindSourceChapters(game_dir, cameras);
+    // Only a pair of cameras can be given roles, and only a pair is read
+    // ahead of them: a folder of any other number of recordings fails at the
+    // inference, and nothing more of it is read than the inference reads.
+    const bool read_ahead = cameras.size() == 2;
     // Two cameras whose roles are inferred are synchronized next, unless the
     // game holds offsets for them. What audio synchronization reads of a
     // camera does not depend on its side, so both are read meanwhile.
-    if (sync_method == stitching::SynchronizationMethod::kAudio && cameras.size() == 2 &&
+    if (read_ahead && sync_method == stitching::SynchronizationMethod::kAudio &&
         (force || !has_node(config_, "game.stitching.frame_offsets.left", /*non_null=*/true) ||
          !has_node(config_, "game.stitching.frame_offsets.right", /*non_null=*/true))) {
       for (const auto& playlist : cameras) {
@@ -6991,18 +6995,20 @@ absl::Status Configurator::gather_stitching_videos(
         audio_ahead.Begin(std::move(paths), stitching::CameraSourceStart(source_starts, game_dir, playlist.front()));
       }
     }
-    // The start reads every chapter's track format next, and a chapter read
-    // once is remembered for the process (ReadCameraTrackFormat). Whatever a
-    // chapter's read fails on is found again, and reported, by that pass.
-    std::vector<std::string> chapters;
-    for (const auto& playlist : cameras)
-      for (const auto& file : playlist)
-        chapters.push_back(file_maybe_in_game_dir(file));
-    formats_ahead = hm::RunAhead([chapters = std::move(chapters)] {
-      hm::ScopedStepTimer timer("startup", "source-format-ahead");
-      for (const auto& chapter : chapters)
-        (void)stitching::ReadCameraTrackFormat(chapter);
-    });
+    if (read_ahead) {
+      // The start reads every chapter's track format next, and a chapter read
+      // once is remembered for the process (ReadCameraTrackFormat). Whatever a
+      // chapter's read fails on is found again, and reported, by that pass.
+      std::vector<std::string> chapters;
+      for (const auto& playlist : cameras)
+        for (const auto& file : playlist)
+          chapters.push_back(file_maybe_in_game_dir(file));
+      formats_ahead = hm::RunAhead([chapters = std::move(chapters)] {
+        hm::ScopedStepTimer timer("startup", "source-format-ahead");
+        for (const auto& chapter : chapters)
+          (void)stitching::ReadCameraTrackFormat(chapter);
+      });
+    }
     stitching::CameraFrameFlips flips;
     HM_ASSIGN_OR_RETURN(
         flips, stitching::ReadCameraFrameFlips(get_node(config_, "stitching.input_cameras").value_or(YAML::Node())));
