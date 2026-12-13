@@ -82,6 +82,15 @@ bool keeps_nanoseconds(int directory) {
       stored.st_mtim.tv_sec == current.st_mtim.tv_sec && stored.st_mtim.tv_nsec == kProbeNanoseconds;
 }
 
+// The user a per-user directory has to belong to. HM_TEST_STITCH_SCRATCH_OWNER
+// names another user, whom a test cannot become: with it a directory this
+// user made is one that somebody else owns.
+uid_t expected_owner() {
+  if (const char* test = std::getenv("HM_TEST_STITCH_SCRATCH_OWNER"); test != nullptr && *test != '\0')
+    return static_cast<uid_t>(std::strtoul(test, nullptr, 10));
+  return ::geteuid();
+}
+
 bool lock_root(int descriptor) {
   for (int attempt = 0; attempt < kRootLockAttempts; ++attempt) {
     if (::flock(descriptor, LOCK_EX | LOCK_NB) == 0)
@@ -170,7 +179,7 @@ std::unique_ptr<LoadSnapshotScratch> LoadSnapshotScratch::Create(
     // a real directory that this user owns and nobody else can enter.
     Descriptor root_descriptor{::open(root.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)};
     struct stat owner{};
-    if (root_descriptor.value < 0 || ::fstat(root_descriptor.value, &owner) != 0 || owner.st_uid != ::geteuid() ||
+    if (root_descriptor.value < 0 || ::fstat(root_descriptor.value, &owner) != 0 || owner.st_uid != expected_owner() ||
         (owner.st_mode & 0077) != 0 || !lock_root(root_descriptor.value)) {
       continue;
     }

@@ -206,6 +206,28 @@ int main() {
         "a refused candidate must give way to the next one");
   }
 
+  // A per-user directory that belongs to somebody else is not used, even when
+  // nobody else can enter it. The test cannot make one, so it names another
+  // user as the one the directory has to belong to.
+  {
+    const fs::path foreign = root / "foreign";
+    fs::create_directory(foreign);
+    ok &= expect(LoadSnapshotScratch::Create(1, {foreign}) != nullptr, "the candidate must work for its owner");
+    struct stat made{};
+    ok &= expect(
+        ::stat(user_root(foreign).c_str(), &made) == 0 && made.st_uid == ::geteuid() && (made.st_mode & 07777) == 0700,
+        "the per-user directory must be this user's alone before the owner is changed");
+    ::setenv("HM_TEST_STITCH_SCRATCH_OWNER", std::to_string(::geteuid() + 1).c_str(), 1);
+    const bool refused = LoadSnapshotScratch::Create(1, {foreign}) == nullptr;
+    ::unsetenv("HM_TEST_STITCH_SCRATCH_OWNER");
+    ok &= expect(
+        refused && snapshot_count(foreign) == 0,
+        "a per-user directory that another user owns must be refused and left empty");
+    ok &= expect(
+        LoadSnapshotScratch::Create(1, {foreign}) != nullptr,
+        "the same directory must be accepted again by the user who owns it");
+  }
+
   // Memory-backed filesystems are refused and left as they were.
   if (filesystem_type("/dev/shm") == 0x01021994UL) {
     const bool existed = fs::exists(user_root("/dev/shm"));
