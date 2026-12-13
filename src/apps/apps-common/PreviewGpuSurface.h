@@ -33,6 +33,7 @@ struct GpuSurfaceConfig {
   std::uint32_t rate_numerator{0}, rate_denominator{0};
   std::uint32_t pool_frames{0};
   std::uint32_t gpu_id{0};
+  int interpolation{-1}; // Required resolved NvBufSurfTransform filter (0..4).
 };
 
 // One stream, fixed output geometry/cadence, bounded GPU surface pool. Exhausted

@@ -19,9 +19,17 @@ class CameraExperimentPreviewOutput {
     bool realtime, asynchronous;
     bool players, play, rink;
     std::shared_ptr<const hm::gpu_preview::RinkMaskImage> rink_mask;
-    unsigned width{1280}, height{720};
+    unsigned width{0}, height{0};
   };
   virtual ~CameraExperimentPreviewOutput() = default;
+  // Resolve before allocating the crop pool. Desktop retains native pixels;
+  // encoded targets fit their own independently configured transport bounds.
+  virtual bool ResolveSize(
+      unsigned width,
+      unsigned height,
+      unsigned* output_width,
+      unsigned* output_height,
+      std::string* error) = 0;
   // Returns an unparented sink. The source graph owns the element reference.
   virtual GstElement* CreateSink(const Settings& settings, std::string* error) = 0;
   // Optional raw PCM sink for original-camera playback. Camera trajectory
