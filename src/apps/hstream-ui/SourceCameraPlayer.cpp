@@ -208,10 +208,22 @@ struct SourceCameraPlayer::Impl {
 #ifdef HSTREAM_USE_HIP
     decoder = gst_element_factory_make(hevc ? "vah265dec" : "vah264dec", nullptr);
     // VA exports DMABufs directly to EGL/GL. Never negotiate system-memory video.
-    auto* convert = output
-        ? gst_element_factory_make("identity", nullptr)
-        : gst_parse_bin_from_description(
-              "capsfilter caps=\"video/x-raw(memory:DMABuf)\" ! glupload ! glcolorconvert", TRUE, nullptr);
+    GstElement* convert = nullptr;
+    if (output) {
+      convert = gst_element_factory_make("identity", nullptr);
+    } else {
+      const auto limits = hm::preview::LoadDesktopResolution();
+      if (limits.ok()) {
+        const auto made = hm::preview::CreateVaCameraPreviewConverter(
+            *limits, item.track.width, item.track.height, item.track.display.transpose);
+        if (made.ok())
+          convert = *made;
+        else
+          fail(QString::fromStdString(made.status().ToString()));
+      } else {
+        fail(QString::fromStdString(limits.status().ToString()));
+      }
+    }
     sink = output ? nullptr : gst_element_factory_make("glimagesink", nullptr);
     auto* caps = gst_caps_from_string(
         output ? "video/x-raw(memory:DMABuf)" : "video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D");

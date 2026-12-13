@@ -44,6 +44,13 @@ int main() {
   }
   Check(!hm::preview::NativePreviewSize(*limits, 0, 4320, 2).ok(), "Invalid source admitted");
   Check(!hm::preview::NativePreviewSize(*limits, 1, 4320, 2).ok(), "One-pixel source was enlarged");
+  auto configured = YAML::Clone(baseline->values);
+  configured["desktop_preview"]["max_width"] = 1920;
+  configured["desktop_preview"]["max_height"] = 1080;
+  const auto bounded = hm::preview::ReadDesktopResolution(configured);
+  Check(bounded.ok(), "Could not read desktop override");
+  const auto program = hm::preview::NativePreviewSize(*bounded, 3840, 2160, 8);
+  Check(program.ok() && *program == std::make_pair(1920U, 1080U), "Program ignored desktop override");
   auto missing = YAML::Clone(baseline->values);
   missing["desktop_preview"].remove("max_gpu_bytes");
   Check(!hm::preview::ReadDesktopResolution(missing).ok(), "Missing bound silently defaulted");

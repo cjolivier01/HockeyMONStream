@@ -11,6 +11,12 @@ namespace hm::preview {
 // Desktop limits only. Network encoders retain their own dimensions and bounds.
 // The budget includes converter frames and two frame equivalents for the GL
 // texture/mip pyramid. Producer/decoder surfaces belong to their existing pools.
+struct PreviewReferenceGeometry {
+  unsigned program_width, program_height, source_width, source_height;
+};
+// Overlay sizes are independent of desktop textures and encoded dimensions.
+absl::StatusOr<PreviewReferenceGeometry> ReadPreviewReferenceGeometry(const YAML::Node& config);
+
 struct DesktopResolution {
   unsigned max_width, max_height;
   uint64_t max_gpu_bytes;

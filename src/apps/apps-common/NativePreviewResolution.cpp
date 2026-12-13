@@ -15,7 +15,7 @@ struct Resolution {
     gst_object_unref(filter);
   }
 };
-GstPadProbeReturn SourceCaps(GstPad*, GstPadProbeInfo* info, gpointer data) noexcept {
+GstPadProbeReturn SourceCaps(GstPad* pad, GstPadProbeInfo* info, gpointer data) noexcept {
   auto& state = *static_cast<Resolution*>(data);
   auto* event = GST_PAD_PROBE_INFO_EVENT(info);
   if (GST_EVENT_TYPE(event) != GST_EVENT_CAPS)
@@ -32,6 +32,15 @@ GstPadProbeReturn SourceCaps(GstPad*, GstPadProbeInfo* info, gpointer data) noex
         state.limits, state.transpose ? height : width, state.transpose ? width : height, state.pool_frames);
     if (!size.ok())
       throw std::runtime_error(size.status().ToString());
+    // GPU Super cannot handle identity/upscale, and the converter applies
+    // rotation during its resize. Bilinear preserves original pixels at 1:1.
+    const int interpolation = state.limits.interpolation == 3 &&
+            (state.transpose || size->first >= unsigned(width) || size->second >= unsigned(height))
+        ? 1
+        : state.limits.interpolation;
+    auto* converter = gst_pad_get_parent_element(pad);
+    g_object_set(converter, "interpolation-method", interpolation, nullptr);
+    gst_object_unref(converter);
     // Setting caps sends RECONFIGURE upstream and may repeat this CAPS event.
     // Reapplying the same constraint would keep negotiation restarting forever.
     if (*size == state.current_size)
@@ -89,7 +98,13 @@ bool ConfigureNativePreviewResolution(
   auto* caps = gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA");
   g_object_set(capsfilter, "caps", caps, nullptr);
   gst_caps_unref(caps);
-  g_object_set(converter, "interpolation-method", limits.interpolation, "output-buffers", pool_frames, nullptr);
+  g_object_set(
+      converter,
+      "interpolation-method",
+      limits.interpolation == 3 ? 1 : limits.interpolation,
+      "output-buffers",
+      pool_frames,
+      nullptr);
   const auto probe =
       gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, SourceCaps, state.get(), [](gpointer data) {
         delete static_cast<Resolution*>(data);

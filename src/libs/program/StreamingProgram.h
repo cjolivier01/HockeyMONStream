@@ -85,6 +85,7 @@ struct StreamingPreview {
   // The same for each camera's preview, read where an output is that one.
   std::array<uintptr_t, 2> camera_windows{};
   std::optional<hm::preview::DesktopResolution> resolution;
+  std::optional<std::pair<unsigned, unsigned>> overlay_reference;
 };
 
 // A run that records the play tracker's DriveGPT database.

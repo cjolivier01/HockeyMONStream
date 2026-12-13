@@ -756,6 +756,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
                                  : r.preview->window,
         preview ? r.preview->gl_context : nullptr,
         std::nullopt};
+    if (preview)
+      sink.overlay_reference = r.preview->overlay_reference;
     // An output that writes nothing still reads and takes the recorded track,
     // so a run without archives finds the audio faults a run with them would.
     // The Stitched preview and a camera's have none: the Program preview

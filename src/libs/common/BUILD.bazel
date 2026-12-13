@@ -905,5 +905,5 @@ cc_library(
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     target_compatible_with = AMD_ONLY,
-    deps = ["@mesa_interop//:gstreamer_gl"],
+    deps = [":preview_resolution", "@mesa_interop//:gstreamer_gl"],
 )

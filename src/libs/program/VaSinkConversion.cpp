@@ -44,7 +44,10 @@ absl::Status VaArchiveWatermark::Draw(const YuvOutput& output, hipStream_t strea
     return absl::InvalidArgumentError("Stitched archive watermark requires NV12 or P010");
   if (output.width != width_ || output.height != height_) {
     draw_display::analytics::CommandList commands;
-    if (!draw_display::AppendWatermark(&commands, output.width, output.height))
+    const float scale = reference_ && reference_->first && reference_->second
+        ? std::min(float(output.width) / reference_->first, float(output.height) / reference_->second)
+        : 1.0F;
+    if (!draw_display::AppendWatermark(&commands, output.width, output.height, scale))
       return absl::ResourceExhaustedError("Stitched archive watermark command capacity exhausted");
     commands_ = std::move(commands);
     width_ = output.width;

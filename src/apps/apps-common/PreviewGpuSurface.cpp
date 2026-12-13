@@ -141,6 +141,10 @@ bool render(State& state, GstBuffer* input, Surface& output) {
     transform.transform_flag = NVBUFSURF_TRANSFORM_CROP_SRC | NVBUFSURF_TRANSFORM_CROP_DST |
         NVBUFSURF_TRANSFORM_FILTER | NVBUFSURF_TRANSFORM_ALLOW_ODD_CROP;
     transform.transform_filter = static_cast<NvBufSurfTransform_Inter>(state.config.interpolation);
+    // NPP Super rejects identity/upscale and reductions with an unchanged axis.
+    // Same-size experiment frames and small cameras must still be renderable.
+    if (state.config.interpolation == NvBufSurfTransformInter_Algo2 && (width >= in.width || height >= in.height))
+      transform.transform_filter = NvBufSurfTransformInter_Bilinear;
     transform.src_rect = &source_rect;
     transform.dst_rect = &destination_rect;
     // Fit first, then clear bars and normalize owned video alpha in one GPU

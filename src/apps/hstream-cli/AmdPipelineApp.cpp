@@ -787,12 +787,19 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             args.preview_active,
             preview_rink_map};
         preview->resolution = Take(hm::preview::ReadDesktopResolution(launch.configuration.values));
+        const auto reference = Take(hm::preview::ReadPreviewReferenceGeometry(launch.configuration.values));
+        preview->overlay_reference = std::make_pair(reference.program_width, reference.program_height);
       }
+      const auto dimensions = name == "RENDER"
+          ? Take(
+                hm::preview::NativePreviewSize(
+                    *preview->resolution, output_config.width, output_config.height, launch.amd.output_pool_frames))
+          : std::make_pair(unsigned(output_config.width), unsigned(output_config.height));
       outputs.push_back(
           {name,
            name == "RENDER" ? hm::program::VaProgramSinkKind::kPreview : hm::program::VaProgramSinkKind::kDiscard,
-           output_config.width,
-           output_config.height,
+           int(dimensions.first),
+           int(dimensions.second),
            0,
            0,
            -1,
@@ -807,8 +814,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         outputs.push_back(
             {"RENDER:stitched",
              hm::program::VaProgramSinkKind::kPreview,
-             fit.first,
-             fit.second,
+             int(fit.first),
+             int(fit.second),
              0,
              0,
              -1,
@@ -829,8 +836,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         outputs.push_back(
             {"RENDER:" + channel,
              hm::program::VaProgramSinkKind::kPreview,
-             fit.first,
-             fit.second,
+             int(fit.first),
+             int(fit.second),
              0,
              0,
              -1,
@@ -1113,6 +1120,13 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         : name == "RENDER" ? hm::program::VaProgramSinkKind::kPreview
                            : hm::program::VaProgramSinkKind::kDiscard;
     auto settings = archives.count(name) ? archives.at(name).output : output_config;
+    if (kind == hm::program::VaProgramSinkKind::kPreview) {
+      const auto limits = Take(hm::preview::ReadDesktopResolution(launch.configuration.values));
+      const auto size =
+          Take(hm::preview::NativePreviewSize(limits, settings.width, settings.height, launch.amd.output_pool_frames));
+      settings.width = size.first;
+      settings.height = size.second;
+    }
     auto info = output_info;
     Require(
         gst_video_info_set_format(

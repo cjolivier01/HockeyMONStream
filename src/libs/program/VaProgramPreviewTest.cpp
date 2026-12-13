@@ -40,7 +40,14 @@ void Inspect(GstGLContext* context, gpointer data) {
   Check(gl->CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE, "preview framebuffer incomplete");
   // Four test-only bytes from a synthetic frame after actual GL upload/conversion.
   unsigned char pixel[4]{};
-  gl->ReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+  gl->ReadPixels(
+      GST_VIDEO_INFO_WIDTH(&memory->info) / 2,
+      GST_VIDEO_INFO_HEIGHT(&memory->info) / 2,
+      1,
+      1,
+      GL_RGBA,
+      GL_UNSIGNED_BYTE,
+      pixel);
   Check(gl->GetError() == GL_NO_ERROR, "preview GL read failed");
   Check(pixel[0] > 220 && pixel[1] < 20 && pixel[2] < 20, "GL preview color mismatch");
   std::cout << "VA/HIP Program preview rendered on " << gl->GetString(GL_RENDERER) << '\n';
@@ -49,7 +56,7 @@ void Inspect(GstGLContext* context, gpointer data) {
   gl->Finish();
 }
 } // namespace
-static int Exercise(bool ten_bit) {
+static int Exercise(bool ten_bit, bool bounded) {
   Hip(hipSetDevice(0));
   char pci[32]{};
   Hip(hipDeviceGetPCIBusId(pci, sizeof(pci), 0));
@@ -77,17 +84,26 @@ static int Exercise(bool ten_bit) {
   auto created = hm::gpu::VaOutputPool::Create(0, info, 2);
   Check(created.ok(), created.status().ToString());
   auto pool = std::move(*created);
-  GError* error{};
-  auto* pipeline = gst_parse_launch(
-      "appsrc name=input format=time ! glupload ! glcolorconvert ! "
-      "video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D ! appsink name=result sync=false",
-      &error);
-  Check(pipeline && !error, error ? error->message : "GL pipeline creation failed");
+  auto* pipeline = gst_pipeline_new("va-preview-test");
+  auto* input = gst_element_factory_make("appsrc", "input");
+  auto* result = gst_element_factory_make("appsink", "result");
+  auto* filter = gst_element_factory_make("capsfilter", "rgba");
+  const hm::preview::DesktopResolution limits{bounded ? 64U : 128U, bounded ? 32U : 64U, 1024 * 1024, 3};
+  auto converted = hm::preview::CreateVaCameraPreviewConverter(limits, 128, 64, false);
+  Check(converted.ok(), converted.status().ToString());
+  auto* converter = *converted;
+  auto* rgba = gst_caps_from_string("video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D");
+  g_object_set(filter, "caps", rgba, nullptr);
+  gst_caps_unref(rgba);
+  g_object_set(input, "format", GST_FORMAT_TIME, nullptr);
+  g_object_set(result, "sync", FALSE, nullptr);
+  gst_bin_add_many(GST_BIN(pipeline), input, converter, filter, result, nullptr);
+  Check(gst_element_link_many(input, converter, filter, result, nullptr), "GL pipeline link failed");
+  gst_object_ref(input);
+  gst_object_ref(result);
   gst_element_set_context(pipeline, context);
   gst_context_unref(context);
   pool->SetDisplayContext(pipeline);
-  auto* input = gst_bin_get_by_name(GST_BIN(pipeline), "input");
-  auto* result = gst_bin_get_by_name(GST_BIN(pipeline), "result");
   gst_app_src_set_caps(GST_APP_SRC(input), pool->caps());
   Check(gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE, "GL pipeline startup failed");
   hipStream_t stream{};
@@ -118,6 +134,10 @@ static int Exercise(bool ten_bit) {
   auto* memory = gst_buffer_peek_memory(gst_sample_get_buffer(sample), 0);
   Check(gst_is_gl_memory(memory), "preview unexpectedly returned system memory");
   auto* glmemory = reinterpret_cast<GstGLMemory*>(memory);
+  Check(
+      GST_VIDEO_INFO_WIDTH(&glmemory->info) == int(limits.max_width) &&
+          GST_VIDEO_INFO_HEIGHT(&glmemory->info) == int(limits.max_height),
+      "Camera desktop bounds were ignored");
   gst_gl_context_thread_add(glmemory->mem.context, Inspect, sample);
   gst_sample_unref(sample);
   auto* bus = gst_element_get_bus(pipeline);
@@ -147,5 +167,5 @@ int main(int argc, char** argv) {
   g_setenv("GST_GL_PLATFORM", "egl", TRUE);
   g_setenv("GST_GL_API", "gles2", TRUE);
   gst_init(&argc, &argv);
-  return hm::gpu::va_import_testing::UnderEachMode([&] { return Exercise(ten_bit); });
+  return hm::gpu::va_import_testing::UnderEachMode([&] { return Exercise(ten_bit, false) || Exercise(ten_bit, true); });
 }

@@ -156,6 +156,7 @@ cc_library(
     hdrs = ["WebPreviewOptions.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//src/libs/common:preview_resolution",
         "//src/libs/program:rotation_controls",
         "//src/libs/tracking:playtracker_runtime_controls",
         "//src/apps/apps-common:preview_route_owner",

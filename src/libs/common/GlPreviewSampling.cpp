@@ -3,6 +3,33 @@
 #include <gst/gl/gstglfuncs.h>
 
 namespace hm::preview {
+absl::StatusOr<GstElement*> CreateVaCameraPreviewConverter(
+    const DesktopResolution& limits,
+    unsigned width,
+    unsigned height,
+    bool transpose) {
+  const auto size = NativePreviewSize(limits, transpose ? height : width, transpose ? width : height, 2);
+  if (!size.ok())
+    return size.status();
+  const unsigned output_width = transpose ? size->second : size->first;
+  const unsigned output_height = transpose ? size->first : size->second;
+  std::string graph;
+  if (output_width != width || output_height != height)
+    graph = std::string("vapostproc scale-method=") + (limits.interpolation == 0 ? "fast" : "hq") + " ! ";
+  graph += "capsfilter caps=\"video/x-raw(memory:DMABuf),width=" + std::to_string(output_width) +
+      ",height=" + std::to_string(output_height) + "\" ! glupload ! glcolorconvert";
+  GError* error{};
+  auto* result = gst_parse_bin_from_description(graph.c_str(), TRUE, &error);
+  if (error || !result) {
+    const auto status = absl::UnavailableError(error ? error->message : "Could not create VA camera converter");
+    g_clear_error(&error);
+    if (result)
+      gst_object_unref(result);
+    return status;
+  }
+  return result;
+}
+
 bool FilterGlPreview(GstGLContext* context, GstSample* sample) {
   auto* buffer = sample ? gst_sample_get_buffer(sample) : nullptr;
   if (!context || !buffer || gst_buffer_n_memory(buffer) != 1) {

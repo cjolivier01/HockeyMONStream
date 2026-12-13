@@ -123,30 +123,6 @@ std::string WebPreviewRinkMapFailureReason(absl::StatusCode code) {
   }
 }
 
-absl::StatusOr<PreviewReferenceGeometry> ReadPreviewReferenceGeometry(const YAML::Node& resolved) {
-  try {
-    const auto node = resolved["preview_reference"];
-    if (!node || !node.IsMap())
-      return absl::InvalidArgumentError("Missing resolved preview_reference configuration");
-    PreviewReferenceGeometry geometry{};
-    const auto read = [&](const char* key, unsigned maximum, unsigned* output) {
-      if (!node[key] || !node[key].IsScalar())
-        throw std::runtime_error(std::string("Missing preview_reference.") + key);
-      const auto value = node[key].as<uint64_t>();
-      if (value < 2 || value > maximum || value % 2)
-        throw std::runtime_error(std::string("Out-of-range preview_reference.") + key);
-      *output = static_cast<unsigned>(value);
-    };
-    read("program_width", 3840, &geometry.program_width);
-    read("program_height", 2160, &geometry.program_height);
-    read("source_width", 3840, &geometry.source_width);
-    read("source_height", 2160, &geometry.source_height);
-    return geometry;
-  } catch (const std::exception& exception) {
-    return absl::InvalidArgumentError(std::string("Invalid preview reference geometry: ") + exception.what());
-  }
-}
-
 absl::StatusOr<WebPreviewVideoOptions> ReadWebPreviewVideoOptions(const YAML::Node& node) {
   if (!node || !node.IsMap())
     return absl::InvalidArgumentError("Missing resolved web_preview configuration");

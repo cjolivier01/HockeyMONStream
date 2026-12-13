@@ -7,6 +7,7 @@
 
 #include <yaml-cpp/yaml.h>
 #include "absl/status/statusor.h"
+#include "hstream/src/libs/common/PreviewResolution.h"
 
 #include <cstdint>
 #include <mutex>
@@ -14,13 +15,6 @@
 #include <string>
 
 namespace hm::preview {
-
-struct PreviewReferenceGeometry {
-  unsigned program_width, program_height, source_width, source_height;
-};
-// Stable browser overlay coordinates. Desktop native texture dimensions and
-// browser transport resolution are separate output constraints.
-absl::StatusOr<PreviewReferenceGeometry> ReadPreviewReferenceGeometry(const YAML::Node& resolved);
 
 // All settings come from the resolved canonical baseline/overlay. This type
 // deliberately has no usable defaults and is shared with the CPU admission test.

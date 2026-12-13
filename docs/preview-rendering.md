@@ -18,9 +18,12 @@ intermediate image.
 The NVIDIA sink consumes NVMM RGBA, writes its GL texture through CUDA interop,
 and draws with GPU mipmap filtering when the window is smaller than the texture.
 The original texture level is used at 1:1 and when enlarging. Converter reduction
-uses GPU Super sampling by default. The AMD renderer imports VA DMABufs into GL,
+uses GPU Super sampling for strict reductions. Identity, enlargement and
+rotated native conversion use bilinear, avoiding unsupported Super transforms. The AMD renderer imports VA DMABufs into GL,
 converts to a preview-owned RGBA texture, and applies the same mipmap filtering.
-Its bounded side branches use area averaging by default. No steady-state video
+Its bounded side branches use area averaging by default. Idle camera reduction
+uses VA postprocessing before GL conversion, so a full-size RGBA intermediate
+is not allocated when the configured preview is smaller. No steady-state video
 readback or CPU image conversion was added. Explicit diagnostic screenshots
 still read back one bounded window image.
 
