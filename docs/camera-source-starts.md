@@ -177,6 +177,10 @@ then the slowest way there. Such a read uses four threads. The frame's bytes
 are the same whatever the count.
 [calibration-wall-time.md](calibration-wall-time.md) has the figures.
 
+The count is a setting OpenCV has from 4.7. A build against an older one,
+Ubuntu 24.04's 4.6 among them, has no way to set it: every frame is then read
+with FFmpeg's default count, still on a thread of its own beside the session.
+
 The start returns and saves what doing these in turn gave: the session, each
 camera's frame and its inference before the next camera's, then Left's audio
 and Right's. Whatever fails first in that order is what is reported, whichever

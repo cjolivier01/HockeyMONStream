@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include <opencv2/core/version.hpp>
 #include <opencv2/videoio.hpp>
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
@@ -42,11 +43,17 @@ absl::StatusOr<cv::Mat> orientation_internal::read_orientation_frame(
   // choice, and four return the frame sooner than the default does beside
   // the other camera's read (docs/calibration-wall-time.md has the figures).
   // The frame is the same whatever the count. The setting is FFmpeg's; a
-  // file its backend does not open is opened as before.
+  // file its backend does not open is opened as before. OpenCV has the
+  // setting from 4.7: an older one, Ubuntu 24.04's 4.6 among them, reads
+  // with FFmpeg's default count.
+#if CV_VERSION_MAJOR > 4 || (CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7)
   const int decoder_threads = start_seconds > 0 ? 4 : 1;
   cv::VideoCapture capture(file, cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, decoder_threads});
   if (!capture.isOpened())
     capture.open(file);
+#else
+  cv::VideoCapture capture(file);
+#endif
   if (!capture.isOpened())
     return absl::NotFoundError("Failed to open orientation video: " + file);
   // Apply the same display matrix and subsequent manual corrections as the GPU decoder.
