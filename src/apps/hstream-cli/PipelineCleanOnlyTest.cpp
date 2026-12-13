@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -21,6 +22,8 @@ int main(int argc, char** argv) {
   }
   const fs::path root(pattern);
   const fs::path executable = fs::absolute(argv[1]);
+  // Where the next run's standard output goes, when a case reads it.
+  fs::path output_capture;
   auto run_clean = [&](const char* game_id,
                        const std::vector<const char*>& clean_flags,
                        const char* runtime_invalidation_id,
@@ -29,6 +32,8 @@ int main(int argc, char** argv) {
                        bool unrelated_working_directory = false) {
     const pid_t child = ::fork();
     if (child == 0) {
+      if (!output_capture.empty() && !std::freopen(output_capture.c_str(), "w", stdout))
+        _exit(125);
       if (unrelated_working_directory && ::chdir(root.c_str()) != 0)
         _exit(126);
       ::setenv("HOME", (root / "home").c_str(), 1);
@@ -69,8 +74,20 @@ int main(int argc, char** argv) {
   fs::copy_file(argv[3], root / "config-root" / "baseline.yaml");
   fs::create_directories(full_game / "_hockeymon");
   std::ofstream(full_game / "_hockeymon/seam_file.png") << "generated artifact\n";
+  output_capture = root / "full-clean.stdout";
   const bool full_clean_ok =
       run_clean("clean-only-test", {"--clean"}, nullptr) && !fs::exists(full_game / "_hockeymon/seam_file.png");
+  // The time around the solve is reported by any launch, not only the desktop's:
+  // the start of the process, the stage that ends when the cleanup begins, and the cleanup.
+  std::ifstream full_clean_input(output_capture);
+  const std::string full_clean_output(
+      (std::istreambuf_iterator<char>(full_clean_input)), std::istreambuf_iterator<char>());
+  output_capture.clear();
+  const bool timing_reported =
+      full_clean_output.find("HSTREAM_TIMING scope=startup step=process ms=") != std::string::npos &&
+      full_clean_output.find("HSTREAM_TIMING scope=startup step=runtime-init ms=") != std::string::npos &&
+      full_clean_output.find("HSTREAM_TIMING scope=calibration step=invalidate ms=") != std::string::npos &&
+      full_clean_output.find(" detail=all\n") != std::string::npos;
 
   std::ofstream(full_game / "_hockeymon/seam_file.png") << "generated artifact\n";
   const bool default_config_from_executable = run_clean(
@@ -182,6 +199,10 @@ int main(int argc, char** argv) {
       !incomplete_subconfig_skipped || !configure_only_clean_ok || !one_pass_clean_ok || !malformed_camera_ignored ||
       !missing_tracker_ignored || !no_asset_download) {
     std::cerr << "FAIL: clean-only modes must respect dependency boundaries without downloading pretrained models\n";
+    return 1;
+  }
+  if (!timing_reported) {
+    std::cerr << "FAIL: a clean-only run must print its startup and invalidation timing records\n" << full_clean_output;
     return 1;
   }
   return 0;

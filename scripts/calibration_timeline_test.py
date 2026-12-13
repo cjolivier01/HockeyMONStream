@@ -62,6 +62,45 @@ SESSION_LOG = """\
 """
 
 
+# A desktop that invalidates in process: Clean, then Play, then the CLI's
+# startup and restart records.
+IN_PROCESS_LOG = """\
+10:00:00.000 cleaning stitching calibration artifacts in /games/game
+10:00:00.010 stitching calibration invalidation manual
+10:00:00.250 HSTREAM_TIMING scope=calibration step=invalidate ms=240.0 detail=manual 14 files
+10:00:00.290 stitching calibration clean complete; removed 9 calibration state key(s)
+10:00:00.480 loaded 1 saved camera controls
+10:00:00.700 stitching calibration required: saved calibration status=missing
+10:00:00.900 rebuilding stitching from the retained frame selection and synchronization
+10:00:00.910 stitching calibration invalidation control-points owner=83407d25
+10:00:00.960 HSTREAM_TIMING scope=calibration step=invalidate ms=50.0 detail=control-points 0 files
+10:00:01.010 pipeline command /opt/hstream/bin/hstream-cli -g game
+10:00:01.300 HSTREAM_TIMING scope=startup step=process ms=250.0
+10:00:01.450 HSTREAM_TIMING scope=startup step=runtime-init ms=150.0
+10:00:01.550 HSTREAM_TIMING scope=startup step=assets ms=100.0
+10:00:01.650 HSTREAM_TIMING scope=startup step=configuration ms=100.0
+10:00:01.700 HSTREAM_TIMING scope=startup step=roles ms=20.0 detail=reused
+10:00:01.900 HSTREAM_TIMING scope=startup step=sync ms=200.0 detail=audio
+10:00:02.000 HSTREAM_TIMING scope=startup step=stitching ms=350.0
+10:00:02.100 HSTREAM_TIMING scope=startup step=pipeline ms=100.0
+10:00:02.600 HSTREAM_TIMING scope=startup step=video ms=500.0
+10:00:02.610 HSTREAM_TIMING scope=startup step=decoding ms=10.0
+10:00:03.010 HSTREAM_TIMING scope=startup step=first-batch ms=400.0
+10:00:03.010 HSTREAM_CALIBRATION stage=input status=complete message=Retained calibration frames are ready
+10:00:20.010 HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching calibration is complete
+10:00:20.300 HSTREAM_TIMING scope=calibration step=completion ms=290.0
+10:00:20.310 HSTREAM_TIMING scope=calibration step=restart-pause ms=10.0
+10:00:21.350 HSTREAM_TIMING scope=calibration step=restart-destroy ms=1040.0
+10:00:23.150 HSTREAM_TIMING scope=calibration step=restart-create ms=1800.0
+10:00:23.320 HSTREAM_TIMING scope=calibration step=restart-preroll ms=170.0
+10:00:23.320 HSTREAM_TIMING scope=calibration step=restart ms=3310.0 detail=rebuild
+10:00:23.320 HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted
+10:00:23.730 GPU preview ready channel=stitched generation=2
+10:05:00.000 stitching calibration invalidation manual
+10:05:00.200 HSTREAM_TIMING scope=calibration step=invalidate ms=200.0 detail=manual 14 files
+"""
+
+
 class TimelineTest(unittest.TestCase):
     def test_line_formats(self):
         self.assertEqual(timeline.parse_line("12:09:21.057 HSTREAM_X a=1"), (12 * 3600 + 9 * 60 + 21.057, "HSTREAM_X a=1"))
@@ -91,7 +130,8 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(notes, [])
         phases = timeline.build_phases(events)
         by_name = {phase["name"]: phase for phase in phases}
-        self.assertAlmostEqual(by_name["clean helper process"]["seconds"], 3.0)
+        # This Play's first line is its cleanup's: the helper's command line.
+        self.assertAlmostEqual(by_name["Play's cleanup and launch"]["seconds"], 3.0)
         self.assertAlmostEqual(by_name["start to captured or retained frames"]["seconds"], 10.0)
         self.assertAlmostEqual(by_name["write and tag calibration stills"]["seconds"], 7.0)
         self.assertAlmostEqual(by_name["projection"]["seconds"], 0.48)
@@ -120,7 +160,7 @@ class TimelineTest(unittest.TestCase):
         self.assertAlmostEqual(totals[("calibration", "frame-write")]["seconds"], 2.5)
         self.assertAlmostEqual(totals[("calibration", "frame-write")]["longest"], 1.5)
         text = timeline.render(timeline.build_phases(events), steps, True)
-        self.assertIn("machine time 54.0 s, dialogs 50.0 s, total 104.0 s", text)
+        self.assertIn("machine time 54.0 s, operator 50.0 s, total 104.0 s", text)
         self.assertIn("calibration/frame-write left.png", text)
         self.assertNotIn(" \n", text)
         # Bookkeeping between two records is counted but not listed.
@@ -180,7 +220,7 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(
             [phase["name"] for phase in phases],
             [
-                "clean helper process",
+                "Play up to the pipeline launch",  # nothing was invalidated
                 "load stitcher, tear down, configure mask pass",
                 "mask graph to its frame",
                 "mask input capture, rink model, publication",
@@ -200,19 +240,27 @@ class TimelineTest(unittest.TestCase):
 
     def test_session_log_starts_at_its_run_and_reports_the_others(self):
         events, notes = timeline.read_log(SESSION_LOG.splitlines())
-        self.assertEqual(notes, [timeline.SEVERAL_RUNS_NOTE.format(count=2)])
-        self.assertIn("holds 2 runs and only the first is shown", notes[0])
+        # Where each run opens, by line and by the desktop's own clock.
+        self.assertEqual(
+            notes,
+            [
+                "This log holds 2 runs and run 1 is shown. Read another with --run N:",
+                "  run 1: line 4, 10:10:00.100",
+                "  run 2: line 14, 10:11:40.000",
+            ],
+        )
         # The clock starts at the first clean command, not at the session's first line ten minutes earlier.
         self.assertTrue(events[0][1].startswith("stitching calibration clean command "))
         phases = timeline.build_phases(events)
         self.assertEqual(
-            [(phase["name"], round(phase["seconds"], 3)) for phase in phases],
+            [(phase["name"], round(phase["seconds"], 3), phase["wait"]) for phase in phases],
             [
-                ("UI before the clean helper", 0.0),
-                ("clean helper process", 3.5),  # Clean, then Play: both helpers
-                ("start to captured or retained frames", 8.0),
-                ("write and tag calibration stills", 0.4),
-                ("load stills and match features", 10.0),
+                ("Clean Stitching", 2.0, False),  # the Clean click, up to its last line
+                ("between Clean and Play", 0.5, True),  # the operator's
+                ("Play's cleanup and launch", 1.0, False),
+                ("start to captured or retained frames", 8.0, False),
+                ("write and tag calibration stills", 0.4, False),
+                ("load stills and match features", 10.0, False),
             ],
         )
         self.assertAlmostEqual(phases[-1]["end"], 21.9, places=3)
@@ -221,9 +269,117 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual([step["step"] for step in steps], ["feature-load"])
         self.assertAlmostEqual(steps[0]["start"], 12.4, places=3)
         text = timeline.render(phases, steps, False, notes)
-        self.assertIn("machine time 21.9 s, dialogs 0.0 s, total 21.9 s", text)
+        # The pause between Clean and Play is not machine time.
+        self.assertIn("machine time 21.4 s, operator 0.5 s, total 21.9 s", text)
+        self.assertRegex(text, r"0\.5  between Clean and Play\s+\(operator\)")
         self.assertNotIn("first stitched frame", text)
         self.assertNotIn("up to calibration complete", text)
+        # The second run, by number.
+        events, notes = timeline.read_log(SESSION_LOG.splitlines(), run=2)
+        self.assertEqual(notes[0], "This log holds 2 runs and run 2 is shown. Read another with --run N:")
+        self.assertTrue(events[0][1].startswith("archive job log: "))
+        self.assertEqual(
+            [(phase["name"], round(phase["seconds"], 3)) for phase in timeline.build_phases(events)],
+            [
+                ("Play up to the pipeline launch", 1.0),
+                ("up to calibration complete", 10.0),
+                ("first stitched frame", 1.0),
+            ],
+        )
+        self.assertEqual([step["step"] for step in timeline.collect_steps(events)], ["load-validate"])
+        with self.assertRaisesRegex(ValueError, "holds 2 runs; there is no run 3"):
+            timeline.read_log(SESSION_LOG.splitlines(), run=3)
+        with self.assertRaisesRegex(ValueError, "holds 1 run; there is no run 0"):
+            timeline.read_log(UI_LOG.splitlines(), run=0)
+
+    def test_in_process_invalidation_bounds_a_run_and_startup_steps_are_listed(self):
+        events, notes = timeline.read_log(IN_PROCESS_LOG.splitlines())
+        # The Clean five minutes later is another run.
+        self.assertEqual(notes[0], timeline.SEVERAL_RUNS_NOTE.format(count=2, shown=1))
+        self.assertEqual(notes[1:], ["  run 1: line 2, 10:00:00.010", "  run 2: line 32, 10:05:00.000"])
+        # The clock starts where the desktop begins to invalidate, as it did at the helper's command line.
+        self.assertEqual(events[0][1], "stitching calibration invalidation manual")
+        phases = timeline.build_phases(events)
+        self.assertEqual(
+            [(phase["name"], round(phase["seconds"], 3), phase["wait"]) for phase in phases],
+            [
+                ("Clean Stitching", 0.28, False),
+                # Up to the first line Play logs, which here is not one that opens a run.
+                ("between Clean and Play", 0.41, True),
+                ("Play before its cleanup", 0.21, False),
+                ("Play's cleanup and launch", 0.1, False),
+                ("start to captured or retained frames", 2.0, False),
+                ("up to calibration complete", 17.0, False),
+                ("tear down and rebuild for playback", 3.31, False),
+                ("first stitched frame", 0.41, False),
+            ],
+        )
+        steps = timeline.collect_steps(events)
+        totals = timeline.summarize_steps(steps)
+        self.assertEqual(totals[("calibration", "invalidate")]["count"], 2)
+        self.assertAlmostEqual(totals[("calibration", "invalidate")]["seconds"], 0.29)
+        self.assertAlmostEqual(totals[("startup", "first-batch")]["seconds"], 0.4)
+        self.assertAlmostEqual(totals[("calibration", "restart")]["seconds"], 3.31)
+        # A record's time in the log is its end: the process began 0.04 s after the launch.
+        process = next(step for step in steps if step["step"] == "process")
+        self.assertAlmostEqual(process["start"], 1.04, places=3)
+        text = timeline.render(phases, steps, True, notes)
+        for line in (
+            "startup/process",
+            "startup/runtime-init",
+            "startup/roles reused",
+            "startup/sync audio",
+            "startup/first-batch",
+            "calibration/invalidate manual 14 files",
+            "calibration/invalidate control-points 0 files",
+            "calibration/restart-destroy",
+            "calibration/restart rebuild",
+        ):
+            self.assertIn(line, text)
+        self.assertIn("machine time 23.3 s, operator 0.4 s, total 23.7 s", text)
+        self.assertIn("    0.00      0.24  calibration/invalidate manual 14 files", text)
+
+    def test_a_helper_log_reads_like_an_in_process_one(self):
+        # A desktop that ran `hstream-cli --clean` printed the helper's command line where the invalidation line is.
+        helper = [
+            "10:00:00.000 archive job log: /output/game/runs/1/telemetry.hstream-run-ui-1.log",
+            "10:00:00.200 stitching calibration clean command /opt/hstream/bin/hstream-cli -g game --clean",
+            "10:00:03.400 pipeline command /opt/hstream/bin/hstream-cli -g game",
+        ]
+        in_process = [
+            "10:00:00.000 archive job log: /output/game/runs/1/telemetry.hstream-run-ui-1.log",
+            "10:00:00.200 stitching calibration invalidation all owner=83407d25",
+            "10:00:00.250 HSTREAM_TIMING scope=calibration step=invalidate ms=50.0 detail=all 14 files",
+            "10:00:00.300 pipeline command /opt/hstream/bin/hstream-cli -g game",
+        ]
+        for lines, cleanup in ((helper, 3.2), (in_process, 0.1)):
+            phases = timeline.build_phases(timeline.read_log(lines)[0])
+            self.assertEqual(
+                [(phase["name"], round(phase["seconds"], 3)) for phase in phases],
+                [("Play before its cleanup", 0.2), ("Play's cleanup and launch", cleanup)],
+            )
+        # A Clean with no Play after it, and two Cleans before one Play.
+        clean = [
+            "10:00:00.000 stitching calibration invalidation manual",
+            "10:00:00.300 stitching calibration clean complete; removed 9 calibration state key(s)",
+        ]
+        phases = timeline.build_phases(timeline.read_log(clean)[0])
+        self.assertEqual([(phase["name"], round(phase["seconds"], 3)) for phase in phases], [("Clean Stitching", 0.3)])
+        twice = clean + [
+            "10:00:10.000 stitching calibration invalidation manual",
+            "10:00:10.200 stitching calibration clean complete; removed 0 calibration state key(s)",
+            "10:00:15.200 pipeline command /opt/hstream/bin/hstream-cli -g game",
+        ]
+        phases = timeline.build_phases(timeline.read_log(twice)[0])
+        self.assertEqual(
+            [(phase["name"], round(phase["seconds"], 3), phase["wait"]) for phase in phases],
+            [
+                ("Clean Stitching", 0.3, False),
+                ("between Clean and Play", 9.7, True),  # the second Clean opens what could be a Play
+                ("Clean Stitching", 0.2, False),
+                ("between Clean and Play", 5.0, True),  # a Play that logged nothing before its pipeline command
+            ],
+        )
 
     def test_runs_are_split_at_the_lines_that_open_them(self):
         events = timeline.read_events(SESSION_LOG.splitlines())
@@ -239,6 +395,11 @@ class TimelineTest(unittest.TestCase):
         # A Clean after a run belongs to the next one.
         cleaned = events + [(events[-1][0] + 60.0, "stitching calibration clean command /opt/hstream/bin/hstream-cli")]
         self.assertEqual(len(timeline.split_runs(cleaned)), 3)
+        invalidated = events + [(events[-1][0] + 60.0, "stitching calibration invalidation manual")]
+        self.assertEqual(len(timeline.split_runs(invalidated)), 3)
+        # The desktop's report of a failed invalidation opens nothing.
+        failed = events + [(events[-1][0] + 60.0, "stitching calibration could not be invalidated: INTERNAL: no")]
+        self.assertEqual(len(timeline.split_runs(failed)), 2)
         self.assertEqual(timeline.split_runs([]), [[]])
 
     def test_empty_log(self):

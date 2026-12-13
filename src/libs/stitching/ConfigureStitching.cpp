@@ -6330,12 +6330,14 @@ absl::Status configure_orientation(
   fs::path model_path;
   HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
   std::unique_ptr<RinkSegmentation> model;
+  hm::ScopedStepTimer model_timer("startup", "roles-model");
   HM_ASSIGN_OR_RETURN(model, RinkSegmentation::Create(model_path.string(), [] {
                         report_calibration_progress(
                             "orientation",
                             "started",
                             "GPU memory exhausted; finding the rink for camera orientation on CPU (may take longer)");
                       }));
+  model_timer.Stop();
   return configure_game_orientation(
       game_dir,
       [&](const cv::Mat& image) {

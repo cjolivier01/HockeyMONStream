@@ -1153,7 +1153,9 @@ absl::Status StitcherPriv::initialize_calibration_frame_selection() {
   if (!required_cache.empty() && required_cache != plan.fingerprint)
     return absl::FailedPreconditionError("Selected-frame input cache reference differs from the frame plan");
   std::optional<stitching::PlayerFrameInputSet> cached;
+  hm::ScopedStepTimer retained_timer("calibration", "retained-frames");
   HM_ASSIGN_OR_RETURN(cached, stitching::LoadPlayerFrameInputs(config_file_, plan));
+  retained_timer.Stop();
   if (!cached && !required_cache.empty())
     return absl::FailedPreconditionError("The selected frame inputs were previously retained but are now missing");
   captured_frame_selection_fingerprint_ = plan.fingerprint;

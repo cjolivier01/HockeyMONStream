@@ -24,6 +24,21 @@ bool expect(bool condition, const std::string& message) {
 } // namespace
 
 int main() {
+  // This process is seconds old at most, and its age grows with the clock.
+  using namespace std::chrono_literals;
+  const auto age = hm::TimeSinceProcessStart();
+  std::this_thread::sleep_for(30ms);
+  const auto later = hm::TimeSinceProcessStart();
+  if (!expect(age > 0ms && age < 120s, "the age of a process that has just started") ||
+      !expect(later - age >= 25ms && later - age < 60s, "the age must advance with the clock"))
+    return 1;
+  // The text a process writes into a log of its own is the record that reaches stdout.
+  if (!expect(
+          hm::StepTimingRecord("calibration", "invalidate", 240340us, "manual 14 files") ==
+              "HSTREAM_TIMING scope=calibration step=invalidate ms=240.3 detail=manual 14 files",
+          "the record as text"))
+    return 1;
+
   int output[2];
   if (::pipe(output) != 0)
     return 1;

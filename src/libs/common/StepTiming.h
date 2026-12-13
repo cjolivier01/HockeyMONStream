@@ -26,6 +26,20 @@ void ReportStepTiming(
     std::chrono::steady_clock::duration elapsed,
     std::string_view detail = {});
 
+// The same record as text, without a line ending, for a process whose log is
+// not its stdout: the desktop writes its own steps into its run log with it.
+std::string StepTimingRecord(
+    std::string_view scope,
+    std::string_view step,
+    std::chrono::steady_clock::duration elapsed,
+    std::string_view detail = {});
+
+// How long ago the kernel started this process: exec, dynamic linking and
+// whatever main() ran before it asks. A re-exec keeps the process, so the time
+// before it counts. The kernel counts the start in clock ticks, 10 ms. Zero
+// where /proc cannot say.
+std::chrono::steady_clock::duration TimeSinceProcessStart();
+
 // Reports the time from construction to Stop() or destruction, once.
 class ScopedStepTimer {
  public:

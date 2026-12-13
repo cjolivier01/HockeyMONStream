@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print where a stitching calibration spent its time, from one run's log.
 
-Usage: scripts/calibration_timeline.py LOG [--steps]
+Usage: scripts/calibration_timeline.py LOG [--steps] [--run N]
 
 LOG is one of:
 - a desktop run log (`HH:MM:SS.mmm text`), as written under
@@ -16,20 +16,28 @@ passes GLib's print handler, which leaves out most stage records, the dialog
 records and every HSTREAM_TIMING record. Its lines are filed under `stdout`
 and `stderr`; the tool knows it by that and says so.
 
-A log is read as one run. The desktop opens a run with an `archive job log:`,
-`stitching calibration clean command` or `pipeline command` line, and the
+A log is read as one run. The desktop opens a run with an `archive job log:`
+line, the line that opens a cleanup or a `pipeline command` line, and the
 clock starts at the first of them: what a session logged before it is the
-operator's. Clean and the Play that follows are one run. The next such line
-after the run's pipeline command opens another run, which is not read: the
-desktop's `events.log` covers a whole session, and the tool says how many runs
-a log holds when it shows only the first. A log without these lines, such as a
+operator's. A cleanup opens with `stitching calibration invalidation`, or
+with `stitching calibration clean command` in the log of an older desktop,
+which ran `hstream-cli --clean` for it; both read the same way. Clean and the
+Play that follows are one run. The next such line after the run's pipeline
+command opens another run: the desktop's `events.log` covers a whole session.
+The tool shows the first run, lists where each one opens when there are
+several, and reads another with --run N. A log without these lines, such as a
 capture of the CLI, is one run from its first line.
 
-The phases come from the records the applications already print. Time between
-a dialog becoming ready and its answer is shown but left out of the machine
-total: it is the operator's, plus whatever the dialog itself computes.
-`HSTREAM_TIMING` records (docs/calibration-wall-time.md) are summed per step
-and listed with --steps.
+The phases come from the records the applications already print. Before the
+pipeline command they are the desktop's: Clean Stitching up to its
+`stitching calibration clean complete`, then Play. What lies between that line
+and the first line of Play is the operator's and is left out of the machine
+total, as is the time between a dialog becoming ready and its answer, with
+whatever the dialog itself computes. The first line of Play is a line that
+opens a run, or one of the two a Play logs before it cleans. A Clean reloads
+the controls after its last line, about 0.2 s that this counts as the
+operator's. `HSTREAM_TIMING` records (docs/calibration-wall-time.md) are
+summed per step and listed with --steps.
 
 Offline tooling. Nothing here enters calibration or playback.
 """
@@ -39,18 +47,25 @@ import sys
 from collections import OrderedDict
 
 # The desktop's own lines for a run. They begin the message: other messages
-# mention "the pipeline command" further in.
-CLEAN_COMMAND = r"^stitching calibration clean command "
+# mention "the pipeline command" further in. A desktop that cleans a stale
+# calibration in its own process says `invalidation`; an older one, which ran
+# `hstream-cli --clean` for it, logged that helper's command line.
+CLEANUP_PATTERN = r"^stitching calibration (?:clean command|invalidation) "
 PIPELINE_COMMAND = r"^pipeline command "
-RUN_START = re.compile("|".join((r"^archive job log: ", CLEAN_COMMAND, PIPELINE_COMMAND)))
+RUN_START = re.compile("|".join((r"^archive job log: ", CLEANUP_PATTERN, PIPELINE_COMMAND)))
 LAUNCH = re.compile(PIPELINE_COMMAND)
+CLEANUP = re.compile(CLEANUP_PATTERN)
+CLEAN_COMPLETE = re.compile(r"^stitching calibration clean complete")
+# The first line of a Play that follows a Clean: one that opens a run, or one
+# of the two a Play logs before it reaches its cleanup.
+PLAY_BEGINS = re.compile(
+    "|".join((RUN_START.pattern, r"^pipeline start waiting ", r"^stitching calibration required: "))
+)
 # (pattern, name of the phase that this record ENDS, operator wait)
 # A phase runs from the previous boundary that appeared to the record that
 # matches, so its name describes what precedes the record whichever earlier
 # records the run printed.
 BOUNDARIES = [
-    (CLEAN_COMMAND, "UI before the clean helper", False),
-    (PIPELINE_COMMAND, "clean helper process", False),
     (r"HSTREAM_CALIBRATION stage=input status=complete", "start to captured or retained frames", False),
     (r"HSTREAM_CALIBRATION stage=features status=started", "write and tag calibration stills", False),
     (r"HSTREAM_CALIBRATION stage=features status=complete", "load stills and match features", False),
@@ -84,10 +99,8 @@ CLI_EVENTS_NOTE = (
     "This is hstream-cli's own diagnostics events.log: it lacks most stage records, the dialog records and every "
     "HSTREAM_TIMING record. Use the desktop run log, the desktop's events.log or a capture of the CLI's stdout."
 )
-SEVERAL_RUNS_NOTE = (
-    "This log holds {count} runs and only the first is shown. To read another, cut the log at the line that opens "
-    "it: the first archive job log, clean command or pipeline command line after the previous run's pipeline command."
-)
+SEVERAL_RUNS_NOTE = "This log holds {count} runs and run {shown} is shown. Read another with --run N:"
+RUN_LINE = "  run {number}: line {line}, {time}"
 # Phases shorter than this are bookkeeping between two records, not work.
 MINIMUM_PHASE_SECONDS = 0.05
 
@@ -114,11 +127,12 @@ def parse_line(line):
     return None
 
 
-def read_events(lines):
+def read_events(lines, numbers=None):
+    """The (seconds, message) of each stamped line. `numbers` receives their 1-based line numbers."""
     events = []
     day = 0.0
     previous = None
-    for line in lines:
+    for number, line in enumerate(lines, 1):
         parsed = parse_line(line)
         if not parsed:
             continue
@@ -128,6 +142,8 @@ def read_events(lines):
         seconds += day if CLOCK.match(line) else 0.0
         previous = seconds
         events.append((seconds, text.strip()))
+        if numbers is not None:
+            numbers.append(number)
     return events
 
 
@@ -145,26 +161,72 @@ def split_runs(events):
     return runs or [list(events)]
 
 
-def read_log(lines):
-    """Returns the events of the run that is shown and what the reader has to know about the log."""
+def read_log(lines, run=1):
+    """Returns the events of run `run`, counted from one, and what the reader has to know about the log."""
     lines = list(lines)
-    runs = split_runs(read_events(lines))
+    numbers = []
+    events = read_events(lines, numbers)
+    runs = split_runs(events)
+    if not 1 <= run <= len(runs):
+        raise ValueError(f"The log holds {len(runs)} run{'' if len(runs) == 1 else 's'}; there is no run {run}.")
     notes = []
     if any(CLI_EVENT.match(line) for line in lines):
         notes.append(CLI_EVENTS_NOTE)
     if len(runs) > 1:
-        notes.append(SEVERAL_RUNS_NOTE.format(count=len(runs)))
-    return runs[0], notes
+        notes.append(SEVERAL_RUNS_NOTE.format(count=len(runs), shown=run))
+        opening = len(events) - sum(len(events_of_run) for events_of_run in runs)
+        for number, events_of_run in enumerate(runs, 1):
+            # The desktop's own clock where the line has one, as a reader of the log sees it.
+            stamp = re.search(r"\d\d:\d\d:\d\d\.\d{3}", lines[numbers[opening] - 1])
+            time = stamp.group(0) if stamp else f"{events_of_run[0][0]:.3f}"
+            notes.append(RUN_LINE.format(number=number, line=numbers[opening], time=time))
+            opening += len(events_of_run)
+    return runs[run - 1], notes
+
+
+def desktop_phases(events):
+    """The desktop's phases up to the pipeline command, and how many events they cover.
+
+    Clean Stitching runs to its `clean complete` line. What follows, up to the first line of Play, is the operator's.
+    Play runs to its pipeline command, split at the line that opens its cleanup when it logs anything before that.
+    """
+    phases = []
+    start = events[0][0] if events else 0.0
+    last = start
+    after_clean = False  # a Clean has returned and Play has not begun
+    cleanup_open = False  # a cleanup has begun since the last boundary
+
+    def end_phase(name, seconds, wait=False):
+        nonlocal last
+        phases.append({"name": name, "start": last - start, "end": seconds, "seconds": seconds - last, "wait": wait})
+        last = seconds
+
+    for index, (seconds, text) in enumerate(events):
+        if LAUNCH.search(text):
+            if after_clean:  # a Play that logged nothing before its pipeline command
+                end_phase("between Clean and Play", seconds, wait=True)
+            else:
+                end_phase("Play's cleanup and launch" if cleanup_open else "Play up to the pipeline launch", seconds)
+            return phases, index + 1
+        if CLEAN_COMPLETE.search(text):
+            end_phase("Clean Stitching", seconds)
+            after_clean, cleanup_open = True, False
+        elif after_clean and PLAY_BEGINS.search(text):
+            end_phase("between Clean and Play", seconds, wait=True)
+            after_clean, cleanup_open = False, bool(CLEANUP.search(text))
+        elif CLEANUP.search(text):
+            if index:
+                end_phase("Play before its cleanup", seconds)
+            cleanup_open = True
+    return phases, len(events) if phases else 0
 
 
 def build_phases(events):
     """One entry per boundary record that appears, in log order."""
-    phases = []
-    start = None
+    phases, covered = desktop_phases(events)
+    start = events[0][0] if events else None
     used = set()
-    for seconds, text in events:
-        if start is None:
-            start = seconds
+    for seconds, text in events[covered:]:
         for index, (pattern, name, wait) in enumerate(BOUNDARIES):
             if index in used or not pattern.search(text):
                 continue
@@ -222,7 +284,7 @@ def render(phases, steps, show_steps, notes=()):
                 continue
             mark = "  (operator)" if phase["wait"] else ""
             out.append(f"{phase['start']:8.1f}  {phase['seconds']:8.1f}  {phase['name']:<{width}}{mark}".rstrip())
-        out.append(f"machine time {machine:.1f} s, dialogs {waited:.1f} s, total {machine + waited:.1f} s")
+        out.append(f"machine time {machine:.1f} s, operator {waited:.1f} s, total {machine + waited:.1f} s")
     if steps:
         out.append("")
         out.append(f"{'count':>5}  {'total':>8}  {'longest':>8}  step")
@@ -233,7 +295,9 @@ def render(phases, steps, show_steps, notes=()):
             out.append(f"{'at':>8}  {'took':>8}  step")
             for step in sorted(steps, key=lambda item: item["start"]):
                 detail = f" {step['detail']}" if step["detail"] else ""
-                out.append(f"{step['start']:8.2f}  {step['seconds']:8.2f}  {step['scope']}/{step['step']}{detail}")
+                # A step that opens the run starts at zero, give or take a rounding error: no "-0.00".
+                at = round(step["start"], 2) + 0.0
+                out.append(f"{at:8.2f}  {step['seconds']:8.2f}  {step['scope']}/{step['step']}{detail}")
     return "\n".join(out)
 
 
@@ -241,9 +305,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("log")
     parser.add_argument("--steps", action="store_true", help="list every HSTREAM_TIMING record in time order")
+    parser.add_argument("--run", type=int, default=1, metavar="N", help="read the Nth run of a log that holds several")
     args = parser.parse_args(argv)
     with open(args.log, errors="replace") as source:
-        events, notes = read_log(source)
+        try:
+            events, notes = read_log(source, args.run)
+        except ValueError as error:
+            parser.error(str(error))
     print(render(build_phases(events), collect_steps(events), args.steps, notes))
     return 0
 
