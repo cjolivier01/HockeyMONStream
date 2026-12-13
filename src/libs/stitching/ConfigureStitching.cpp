@@ -4024,8 +4024,10 @@ absl::Status create_control_points(
     ready.set_value(std::move(pair));
     return ready.get_future();
   };
-  // The stills of the pair with the most matches so far: the pair the solve
-  // reads first. Any other pair an attempt needs is downloaded again.
+  // The frames of one pair, kept in memory: while pairs are matched, those of
+  // the pair with the most matches so far, which the solve reads first; then
+  // those of the pair a solve attempt reads, for its renderer. Any other pair
+  // an attempt needs is downloaded again.
   std::optional<std::pair<size_t, std::array<cv::Mat, 2>>> kept_stills;
   size_t kept_match_count = 0;
   // Stills that exist are decoded and matched off this thread. Frames whose
@@ -4146,7 +4148,9 @@ absl::Status create_control_points(
     frame_match_counts[index] = frame_matches.accepted.size();
     ++matched_frame_pairs;
     accepted_match_count += frame_matches.accepted.size();
-    if (!still_written[index] && frame_matches.accepted.size() > kept_match_count) {
+    // A pair whose frames are in memory: its stills are not written yet, or
+    // were written from frames that the matcher took afterwards.
+    if (!pair.stills[0].empty() && frame_matches.accepted.size() > kept_match_count) {
       kept_match_count = frame_matches.accepted.size();
       kept_stills.emplace(index, std::move(pair.stills));
     }
@@ -4211,6 +4215,9 @@ absl::Status create_control_points(
   // all, into the generation it publishes. Write and tag them here unless a
   // plan, an inspection or an earlier candidate already did.
   const auto prepare_stills = [&](size_t index) -> absl::Status {
+    // Another pair's frames are of no further use.
+    if (kept_stills && kept_stills->first != index)
+      kept_stills.reset();
     if (still_written[index] && still_tagged[index])
       return absl::OkStatus();
     // scripts/calibration_timeline.py ends the stills' phase at Hugin's own
@@ -4219,12 +4226,13 @@ absl::Status create_control_points(
     report_calibration_progress(
         "optimizer", "started", "Saving the camera frames and capture metadata the panorama optimizer reads");
     if (!still_written[index]) {
-      std::array<cv::Mat, 2> stills;
-      if (kept_stills && kept_stills->first == index)
-        stills = std::move(kept_stills->second);
-      kept_stills.reset();
-      if (stills[0].empty())
-        HM_ASSIGN_OR_RETURN(stills, read_stills(index));
+      if (!kept_stills) {
+        std::array<cv::Mat, 2> frames;
+        HM_ASSIGN_OR_RETURN(frames, read_stills(index));
+        kept_stills.emplace(index, std::move(frames));
+      }
+      // They stay kept once their stills are written: the attempt's renderer takes them.
+      const std::array<cv::Mat, 2>& stills = kept_stills->second;
       auto right = run_ahead(
           [&stills, &input_files, index] { return write_calibration_still(stills[1], input_files[index].second); });
       const absl::Status left_status = write_calibration_still(stills[0], input_files[index].first);
@@ -4327,6 +4335,8 @@ absl::Status create_control_points(
       };
     }
     HM_RETURN_IF_ERROR(prepare_stills(candidate.index));
+    if (kept_stills && kept_stills->first == candidate.index)
+      candidate_options.image_pixels = kept_stills->second;
     absl::Status configure_status = HuginProject::Configure(
         game_dir, input_files[candidate.index].first, input_files[candidate.index].second, selected, candidate_options);
     if (configure_status.ok()) {

@@ -3688,14 +3688,17 @@ std::string one_line(std::string text) {
 }
 
 // Maps, their RGBA remaps, the seam and the panorama in one pass. A declined project is left
-// without any of them for nona and enblend.
-absl::Status render_natively(const fs::path& staging, const std::function<bool()>& is_cancelled) {
+// without any of them for nona and enblend. The stills come from the caller's memory where it
+// holds them, and from their files otherwise.
+absl::Status render_natively(const fs::path& staging, const HuginProject::Options& options) {
+  const auto& is_cancelled = options.is_cancelled;
   auto pano_trafo = executable("HM_PANO_TRAFO", "pano_trafo");
   if (!pano_trafo.ok())
     return PanoramaRenderDeclined(std::string(pano_trafo.status().message()));
   remove_mapping_outputs(staging);
   PanoramaArtifactOptions render;
   render.transform = PanoTrafoTransform(*pano_trafo, staging / "autooptimiser_out.pto", is_cancelled);
+  render.stills = options.image_pixels;
   render.is_cancelled = is_cancelled;
   HM_RETURN_IF_ERROR(RenderPanoramaArtifacts(staging, render));
   return fsync_stitch_path(staging, true);
@@ -3801,7 +3804,7 @@ absl::Status render_staged_project(
         HM_ASSIGN_OR_RETURN(crop, read_content_crop(staging));
       rendered_natively = false;
       if (native) {
-        status = render_natively(staging, options.is_cancelled);
+        status = render_natively(staging, options);
         if (status.ok()) {
           rendered_natively = true;
         } else if (absl::IsCancelled(status)) {

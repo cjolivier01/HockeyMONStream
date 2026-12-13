@@ -135,6 +135,11 @@ class HuginProject {
     // The caller can reuse saved geometry and apply operator paint before the
     // crop is installed. Called with the stitch artifact lock already held.
     std::function<absl::StatusOr<PanoramaCropContent>(const std::filesystem::path&, const cv::Mat&)> analyze_crop;
+    // The pixels of left_image and right_image, from a solve that still holds
+    // the frames it encoded them from: each as cv::imwrite was given it, 8-bit
+    // BGR or BGRA or 16-bit BGR. The in-process renderer takes them instead of
+    // decoding the two files. Left empty, it decodes the files.
+    std::array<cv::Mat, 2> image_pixels;
     // Polled from several threads at once while the maps, seam and panorama are rendered: by the
     // in-process renderer's workers and writers, and for nona's two processes. It must be safe
     // to call concurrently.

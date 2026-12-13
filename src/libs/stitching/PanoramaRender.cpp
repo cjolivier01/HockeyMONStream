@@ -1800,6 +1800,18 @@ absl::StatusOr<PngHeader> read_png_header(const fs::path& path) {
   return header;
 }
 
+// The size and depth of a still: of the image a caller handed over, or from its file's header.
+absl::StatusOr<PngHeader> still_header(const cv::Mat& handed, const fs::path& path) {
+  if (handed.empty())
+    return read_png_header(path);
+  if (handed.type() != CV_8UC3 && handed.type() != CV_8UC4 && handed.type() != CV_16UC3)
+    return Declined(path.filename().string() + " was handed over as an image no still is encoded from");
+  PngHeader header;
+  header.size = handed.size();
+  header.bits = handed.depth() == CV_8U ? 8 : 16;
+  return header;
+}
+
 void remove_outputs(const fs::path& directory) {
   for (const char* name : kOutputs) {
     std::error_code ignored;
@@ -1830,7 +1842,7 @@ absl::Status render_artifacts(
   const std::array<fs::path, 2> still_paths{directory / "left.png", directory / "right.png"};
   int bits = 0;
   for (size_t camera = 0; camera < 2; ++camera) {
-    auto header = read_png_header(still_paths[camera]);
+    auto header = still_header(options.stills[camera], still_paths[camera]);
     if (!header.ok())
       return header.status();
     if (header->size != geometry.sources[camera])
@@ -1840,13 +1852,23 @@ absl::Status render_artifacts(
     bits = header->bits;
   }
 
-  // The stills decode while the maps are made; nothing else needs them until the seam.
+  // The stills decode while the maps are made; nothing else needs them until the seam. A still
+  // that was handed over is not decoded and prints no record. It becomes what cv::imread gives for
+  // its PNG: the same BGR samples, without an alpha channel.
   std::array<cv::Mat, 2> stills;
   std::array<std::future<absl::Status>, 2> decoded;
   const auto decode = [&](size_t camera) -> absl::Status {
-    hm::ScopedStepTimer timer("calibration", "render-decode", still_paths[camera].filename().string());
+    const cv::Mat& handed = options.stills[camera];
+    std::optional<hm::ScopedStepTimer> timer;
+    if (handed.empty())
+      timer.emplace("calibration", "render-decode", still_paths[camera].filename().string());
     try {
-      stills[camera] = cv::imread(still_paths[camera].string(), cv::IMREAD_COLOR | cv::IMREAD_ANYDEPTH);
+      if (handed.empty())
+        stills[camera] = cv::imread(still_paths[camera].string(), cv::IMREAD_COLOR | cv::IMREAD_ANYDEPTH);
+      else if (handed.channels() == 4)
+        cv::cvtColor(handed, stills[camera], cv::COLOR_BGRA2BGR);
+      else
+        stills[camera] = handed;
     } catch (const cv::Exception& error) {
       return Declined(still_paths[camera].filename().string() + " cannot be decoded: " + error.what());
     }

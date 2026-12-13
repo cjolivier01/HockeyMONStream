@@ -694,7 +694,7 @@ cc_library(
 cc_binary(
   name = "panorama-render",
   srcs = ["PanoramaRenderMain.cpp"],
-  deps = [":canvas_constraint_check", ":hugin_project", ":panorama_render"],
+  deps = [":canvas_constraint_check", ":hugin_project", ":panorama_render", "@opencv_linux//:opencv"],
 )
 
 cc_binary(

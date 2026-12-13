@@ -36,6 +36,7 @@
 #include <iostream>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <set>
 #include <sstream>
@@ -471,6 +472,83 @@ struct Fixture {
     return game;
   }
 };
+
+// Tools that carry a solve to publication, for as long as this lives: an
+// optimizer that accepts the alignment, a pano_modify that sets the projection
+// it is asked for, and a pano_trafo that is the geometry of the test's two
+// cameras on their scene, the right camera 480 columns right of the left one.
+// The solve then renders in process and publishes.
+class PublishingTools {
+ public:
+  explicit PublishingTools(const fs::path& directory) {
+    fs::create_directories(directory);
+    write_tool(
+        directory / "optimizer",
+        "awk '/^p / { sub(/w[0-9]+/, \"w1440\") } { print }' hm_project.pto > autooptimiser_out.pto\n"
+        "echo 'after 1 iteration(s): 1.0 units'\n");
+    write_tool(
+        directory / "pano-modify",
+        "for argument in \"$@\"; do case \"$argument\" in\n"
+        "  --output=*) output=${argument#--output=} ;;\n"
+        "  --projection=*) projection=${argument#--projection=} ;;\n"
+        "  --projection-parameter=*) parameters=${argument#--projection-parameter=} ;;\n"
+        "  -*) ;;\n"
+        "  *) input=$argument ;;\n"
+        "esac; done\n"
+        "awk -v projection=\"$projection\" -v parameters=\"$parameters\" '/^p / { sub(/f[0-9]+/, \"f\" projection); "
+        "$0 = $0 \" P\\\"\" parameters \"\\\"\" } { print }' \"$input\" > \"$output\"\n");
+    write_tool(
+        directory / "pano-trafo",
+        "test \"$1\" = -r\nLC_ALL=C awk -v camera=\"$3\" '{ printf \"%.6f %.6f\\n\", $1 - 480 * camera, $2 }'\n");
+    for (const auto& [variable, tool] :
+         {std::pair<const char*, const char*>{"HM_AUTOOPTIMISER", "optimizer"},
+          {"HM_PANO_MODIFY", "pano-modify"},
+          {"HM_PANO_TRAFO", "pano-trafo"}}) {
+      const char* previous = std::getenv(variable);
+      previous_.emplace_back(variable, previous ? std::optional<std::string>(previous) : std::nullopt);
+      ::setenv(variable, (directory / tool).c_str(), 1);
+    }
+  }
+  ~PublishingTools() {
+    for (const auto& [variable, value] : previous_) {
+      if (value)
+        ::setenv(variable.c_str(), value->c_str(), 1);
+      else
+        ::unsetenv(variable.c_str());
+    }
+  }
+
+ private:
+  static void write_tool(const fs::path& path, const std::string& body) {
+    write_file(path, "#!/bin/sh\nset -e\n" + body);
+    ::chmod(path.c_str(), 0700);
+  }
+  std::vector<std::pair<std::string, std::optional<std::string>>> previous_;
+};
+
+// The generation a solve publishes: the two stills, both projects, the maps, the seam and the panorama.
+const char* const kPublished[] = {
+    "left.png",
+    "right.png",
+    "hm_project.pto",
+    "autooptimiser_out.pto",
+    "mapping_0000.tif",
+    "mapping_0000_x.tif",
+    "mapping_0000_y.tif",
+    "mapping_0001.tif",
+    "mapping_0001_x.tif",
+    "mapping_0001_y.tif",
+    "seam_file.png",
+    "panorama.tif",
+};
+
+void require_same_generation(const fs::path& first, const fs::path& second, const std::string& what) {
+  for (const char* name : kPublished) {
+    const std::string bytes = read_file(first / "_hockeymon" / name);
+    require(!bytes.empty(), what + ": " + name + " was not published");
+    require(bytes == read_file(second / "_hockeymon" / name), what + ": " + name + " differs");
+  }
+}
 
 size_t pair_of(const cv::Mat& still, const std::vector<Pair>& pairs, size_t camera) {
   for (size_t index = 0; index < pairs.size(); ++index)
@@ -1239,6 +1317,46 @@ void test_failures_and_cancellation(Fixture& fixture, const std::vector<Pair>& p
   }
 }
 
+// A solve carried to publication. Matched from memory, it still holds the two
+// frames its stills were encoded from, and its renderer takes those: no still
+// is decoded for the render. The generation is the one the same frames publish
+// through the writers and the files, byte for byte, for 16-bit frames and for
+// 8-bit frames with their alpha channel.
+void test_render_takes_the_frames_the_solve_holds(Fixture& fixture, const std::vector<Pair>& pairs, int bits) {
+  PublishingTools tools(fixture.root / ("publishing-tools-" + std::to_string(bits)));
+  const std::string depth = std::to_string(bits) + "-bit";
+  const fs::path held = fixture.make_game("render-held-" + depth, kGopro);
+  const fs::path decoded = fixture.make_game("render-decoded-" + depth, kGopro);
+  for (const fs::path& game : {held, decoded}) {
+    Calls calls;
+    const bool from_memory = game == held;
+    CapturedStdout capture(fixture.root / (game.filename().string() + ".stdout"));
+    const auto status = configure_stitching(
+        game.string(),
+        make_inputs(
+            pairs,
+            calls,
+            from_memory ? kEveryPair : std::set<size_t>{},
+            {game / "left.mp4", game / "right.mp4"},
+            from_memory ? std::set<size_t>{} : kEveryPair));
+    const std::string output = capture.take();
+    check(status);
+    require(
+        count_records(output, "step=render-native") == 1,
+        depth + ": the solve must render in process, " + (from_memory ? "from memory" : "from the files"));
+    require(
+        count_records(output, "step=render-decode") == (from_memory ? 0u : 2u),
+        from_memory ? depth + ": a solve that holds its frames must not decode their stills for the render"
+                    : depth + ": a solve from files decodes both stills for the render");
+    require(scratch_removed(game), "The scratch stills must not outlive calibration");
+  }
+  require_same_generation(decoded, held, depth + " frames handed to the renderer");
+  if (fixture.tags(kGopro))
+    require(
+        read_file(held / "_hockeymon/left.png").find("eXIf") != std::string::npos,
+        "The published still must carry its EXIF");
+}
+
 // What create_control_points relies on when it matches AKAZE pairs on their own threads.
 void test_akaze_matches_the_same_on_any_thread(const std::vector<Pair>& pairs) {
   const auto matcher = take(
@@ -1338,6 +1456,8 @@ int main() {
     test_metadata_read_stops_before_the_scratch_directory_goes(fixture, three);
     test_cancellation_stops_the_wait_for_metadata(fixture, three);
     test_failures_and_cancellation(fixture, three);
+    test_render_takes_the_frames_the_solve_holds(fixture, three, 16);
+    test_render_takes_the_frames_the_solve_holds(fixture, make_pairs(CV_8UC4, 3), 8);
     std::cout << "Calibration stills are read, matched, written and kept as each flow needs"
               << (fixture.camera_chapter.empty() ? "; their EXIF was NOT checked: perl is not on PATH" : "")
               << (::geteuid() == 0 ? "; a still that cannot be encoded was NOT checked: root writes anywhere" : "")
