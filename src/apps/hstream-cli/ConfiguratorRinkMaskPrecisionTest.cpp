@@ -882,6 +882,72 @@ int main(int argc, char** argv) {
             "recordings that name their side are synchronized without a session: " + named.roles_from + ", " +
                 named.synchronized_by + " " + named.text());
       }
+
+      // Only audio synchronization reads the cameras ahead of their roles. A
+      // start that tries the gyroscopes first reads the frames and the track
+      // formats meanwhile and no audio. Its session fails here, so nothing
+      // reads any afterwards either: whatever audio was read was read ahead.
+      fixture(root / "gyroscopes", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const fs::path config_path = root / "gyroscopes/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["stitching"]["sync_method"] = "auto";
+        std::ofstream(config_path) << config << '\n';
+        while_creating = [] { return absl::UnavailableError("no rink session"); };
+        const Saved gyroscopes = start("gyroscopes");
+        while_creating = nullptr;
+        require(
+            absl::IsUnavailable(gyroscopes.status) && gyroscopes.frames_read == 2 && gyroscopes.formats_ahead == 1 &&
+                gyroscopes.audio_reads == 0,
+            "a start that tries the gyroscopes reads no audio ahead: " + gyroscopes.status.ToString() + ", " +
+                std::to_string(gyroscopes.frames_read) + " frames, " + std::to_string(gyroscopes.formats_ahead) +
+                " format passes, " + std::to_string(gyroscopes.audio_reads) + " audio reads");
+      }
+
+      // A game that keeps its offsets is not synchronized again, so the audio
+      // nobody would take is not read: the roles are inferred from the frames
+      // and the offsets stay as they were.
+      fixture(root / "kept-offsets", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const fs::path config_path = root / "kept-offsets/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["game"].remove("videos");
+        std::ofstream(config_path) << config << '\n';
+        const int inferred = inferences;
+        const Saved kept = start("kept-offsets");
+        require(kept.status);
+        require(
+            inferences == inferred + 2 && kept.roles_from == "inferred" && kept.synchronized_by == "reused" &&
+                kept.frames_read == 2 && kept.formats_ahead == 1 && kept.audio_reads == 0 &&
+                kept.offsets["left"].as<double>() == 0 && kept.offsets["right"].as<double>() == 0,
+            "a game that keeps its offsets infers its roles and reads no audio: " + kept.roles_from + ", " +
+                kept.synchronized_by + ", " + std::to_string(kept.audio_reads) + " audio reads " + kept.text());
+      }
+
+      // One camera has no other to be Left or Right of. The start fails once
+      // its frame is inferred, as it did, and nothing of it is read ahead: no
+      // audio and no track format, and its frame at its turn.
+      fixture(root / "alone", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        fs::remove_all(root / "alone" / fs::path(names[1]).parent_path());
+        const fs::path config_path = root / "alone/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["game"].remove("videos");
+        config["game"]["stitching"].remove("frame_offsets");
+        std::ofstream(config_path) << config << '\n';
+        const int inferred = inferences;
+        const Saved alone = start("alone");
+        require(
+            absl::IsFailedPrecondition(alone.status) &&
+                alone.status.message() == "Native orientation did not identify exactly one left and one right camera" &&
+                inferences == inferred + 1 && !alone.roles.IsDefined(),
+            "one camera alone is inferred and cannot be given a side: " + alone.status.ToString() + " " + alone.text());
+        require(
+            alone.frames_read == 1 && alone.audio_reads == 0 && alone.formats_ahead == 0,
+            "nothing of one camera is read ahead: " + std::to_string(alone.frames_read) + " frames, " +
+                std::to_string(alone.audio_reads) + " audio reads, " + std::to_string(alone.formats_ahead) +
+                " format passes");
+      }
       ::unsetenv("HM_NATIVE_MODEL_DIR");
       std::cout << "PASS: camera roles through inference, record, reuse and expiry\n";
     }

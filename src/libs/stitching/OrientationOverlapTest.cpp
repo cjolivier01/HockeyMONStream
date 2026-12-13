@@ -1,5 +1,7 @@
 #include "hstream/src/libs/stitching/Orientation.h"
 
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -23,8 +25,10 @@
 // cameras' sides: that the frames of a pair of cameras are read while the
 // session is created and those of any other number in turn, which frame a
 // camera start selects, what is reported when one of them fails, and what a
-// cancelled start leaves. The recordings are Motion JPEG files OpenCV writes
-// itself, so the test needs no ffmpeg and runs wherever the library builds.
+// cancelled start leaves. The last case is the start the applications run,
+// which creates the model's session itself. The recordings are Motion JPEG
+// files OpenCV writes itself, so the test needs no ffmpeg and runs wherever
+// the library builds.
 
 namespace fs = std::filesystem;
 
@@ -445,6 +449,29 @@ bool test_session_and_frames_overlap(const fs::path& root) {
         {},
         [] { return true; });
     ok &= expect(absl::IsUnavailable(status), "a session that failed is reported before the cancellation");
+  }
+  {
+    // The start the applications run creates the rink model's session
+    // itself, and does so while the frames are read. Here the model is a file
+    // that is none, so the session fails without a GPU or the model: both
+    // frames were read by then, which a start that created its session before
+    // it began to read them would not have done, and nothing is saved.
+    const auto game = two_camera_game(root, "no-model", clip, true, true);
+    const auto no_model = root / "no-model.onnx";
+    std::ofstream(no_model) << "not a model";
+    ::setenv("HM_RINK_ONNX_MODEL", no_model.c_str(), 1);
+    const auto status =
+        with_stdout_in(capture, [&] { return hm::stitching::configure_orientation(game.string(), {}, {}, {}, {}); });
+    ::unsetenv("HM_RINK_ONNX_MODEL");
+    const bool session_failed = absl::IsInternal(status) &&
+        std::string(status.message()).find("Failed to load ONNX model") != std::string::npos;
+    ok &= expect(session_failed, "a file that is no model fails the session of the applications' start");
+    if (!session_failed)
+      std::cerr << status << '\n';
+    ok &= expect(
+        startup_records(capture, "roles-decode") == 2,
+        "the applications' start reads both frames while it creates its session");
+    ok &= expect(!roles_saved(game), "a start whose session cannot be created saves no roles");
   }
   return ok;
 }
