@@ -95,8 +95,10 @@ bool IsPanoramaRenderDeclined(const absl::Status& status);
 
 // Maps for both cameras. Declines when the transform is not smooth enough for
 // the grid, when pixels Hugin cannot transform touch a camera's image, when
-// exact evaluations at sampled pixels disagree with the interpolation, or when
-// a camera covers nothing.
+// exact evaluations at sampled pixels disagree with the interpolation, when a
+// camera covers nothing or more pixels than an image may have, and when the
+// crop needs more than 2,097,152 grid nodes a camera. The crop itself may be
+// larger than an image: the maps are sized by what each camera covers.
 absl::StatusOr<PanoramaMaps> ComputePanoramaMaps(
     const PanoramaGeometry& geometry,
     const PanoramaTransform& transform,

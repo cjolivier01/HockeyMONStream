@@ -106,17 +106,24 @@ would render these views; this search does not find one.
 
 The renderer declines a project instead of approximating it: one with masks, source crops or a disabled image, two
 cameras whose placements do not overlap or are not side by side, a seam that would follow an image edge as above, a
-project whose crop is larger than 268,435,456 pixels or whose canvas is wider or taller than 2^30, a canvas whose
-uncompressed still would pass the artifact size limit, and any transform it cannot interpolate to within 0.02 source
-pixels. All but two of these are found before a file exists. A still that does not decode and the seam's image edges
-are found once the first mapping files are being written, and what was written is removed: a declined render leaves
-none of the eight files. The renderer measures the interpolation on the grid itself and at 4096 sampled pixels, the
-coverage boundary and the cells next to a region Hugin cannot transform, each evaluated exactly. The 0.02 is a bound,
-not what the reference projects reach: a project accepted near it could differ from `nona` in a few percent of its
-coordinates, each still by one pixel. On the reference rig the interpolation check excludes rectilinear, orthographic,
-Thoby, Albers conic, biplane and triplane; the sixteen other projections the UI offers render in process at a
-3840-pixel output width. At full size the pixel bound takes one more: stereographic with an automatic canvas asks for
-17756x17753 on this rig, and that project is declined before the grid is evaluated.
+project whose canvas is wider or taller than 2^30 or whose crop needs more than 2,097,152 grid nodes a camera, a camera
+whose image covers more than 268,435,456 panorama pixels, a placement or canvas the validators below would refuse (more
+than 65,536 pixels a side or 268,435,456 pixels, or 2 GiB less 1 MiB uncompressed), and any transform it cannot
+interpolate to within 0.02 source pixels. All but two of these are found before a file exists. A still that does not
+decode and the seam's image edges are found once the first mapping files are being written, and what was written is
+removed: a declined render leaves none of the eight files. The renderer measures the interpolation on the grid itself
+and at 4096 sampled pixels, the coverage boundary and the cells next to a region Hugin cannot transform, each evaluated
+exactly. The 0.02 is a bound, not what the reference projects reach: a project accepted near it could differ from
+`nona` in a few percent of its coordinates, each still by one pixel. On the reference rig the interpolation check
+excludes rectilinear, orthographic, Thoby, Albers conic, biplane and triplane; the sixteen other projections the UI
+offers render in process at a 3840-pixel output width.
+
+The size of a project's crop is not a reason to decline. The crop is the whole canvas when a project has none, and an
+automatic canvas is larger than what the cameras cover. The maps are sized by each camera's coverage; only the grid
+grows with the crop, up to the node bound, which is the 16-pixel grid of about 536 million pixels. The reference rig
+leveled at (0, -34, 4.3) with an automatic field of view and canvas, a leveled view without a crop, asks for
+22421x15219 and publishes 21471x11612; stereographic at full size asks for 17756x17753 and its cameras cover
+15867x7863. Both render in process, and `docs/calibration-wall-time.md` compares them with `nona`.
 
 For a declined project calibration prints `Native stitch render declined (reason); rendering with nona and enblend` and
 runs the two tools: `nona` as one process a camera, which halves its time, and `enblend` with `OMP_WAIT_POLICY=passive`

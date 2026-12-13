@@ -52,6 +52,15 @@ constexpr int kMaximumGridStep = 16;
 constexpr double kMaximumCoordinate = 1.0e6;
 // The grid reaches a few nodes past the crop, and every panorama coordinate is an int.
 constexpr int kMaximumCanvasDimension = 1 << 30;
+// Transform evaluations a camera: the 16-pixel grid of a crop of about 536 million pixels, twice
+// what an image may have. A project's crop is its whole canvas when it has none, and an automatic
+// canvas holds more than the cameras cover: the reference pair leveled at (0, -34, 4.3) asks for
+// 22422x15220, which is 1,341,775 nodes that pano_trafo answers in 1.5 s, and its cameras cover
+// 21471x11613 of it.
+constexpr int64_t kMaximumGridNodes = int64_t{1} << 21;
+// What the artifact validators and the live stitcher's loaders accept of a decoded image.
+constexpr int kMaximumImageSide = 65536;
+constexpr int64_t kMaximumImagePixels = int64_t{256} * 1024 * 1024;
 constexpr size_t kGuardSamples = 4096;
 constexpr int kMaximumSeamScale = 8;
 // The cameras' low-frequency difference is blended on a lattice of pixels kMaximumSeamScale apart,
@@ -668,6 +677,11 @@ absl::Status interpolate_maps(CameraWork* work, const std::function<bool()>& is_
   hm::ScopedStepTimer timer("calibration", "render-maps");
   if (work->area.empty())
     return Declined("camera " + std::to_string(work->camera) + " covers no panorama pixel");
+  // The maps are allocated for this rectangle, and the camera's placement lies inside it.
+  if (static_cast<int64_t>(work->area.width) * work->area.height > kMaximumImagePixels)
+    return Declined(
+        "camera " + std::to_string(work->camera) + " would cover " + size_text(work->area.width, work->area.height) +
+        " panorama pixels, more than an image may have");
   try {
     work->x.create(work->area.size(), CV_16UC1);
     work->y.create(work->area.size(), CV_16UC1);
@@ -1855,20 +1869,25 @@ absl::Status render_artifacts(
       return computed.status();
     maps = std::move(*computed);
   }
+  // What is published must pass the validators that read it back: the sides and pixels of an
+  // image, and the bytes of an uncompressed TIFF with its header.
+  const int64_t pixel_bytes = 4 * bits / 8;
+  const int64_t limit = static_cast<int64_t>(maximum_stitch_artifact_bytes("panorama.tif")) - 1024 * 1024;
+  for (const cv::Rect& rectangle : {maps.cameras[0].rectangle, maps.cameras[1].rectangle, maps.canvas}) {
+    const int64_t pixels = static_cast<int64_t>(rectangle.width) * rectangle.height;
+    if (rectangle.width > kMaximumImageSide || rectangle.height > kMaximumImageSide || pixels > kMaximumImagePixels ||
+        pixels * pixel_bytes > limit)
+      return Declined(
+          "an uncompressed " + size_text(rectangle.width, rectangle.height) +
+          " image exceeds the artifact size limits");
+  }
   {
-    // This and the size check below are the last reasons to decline before a file exists. A still
-    // that does not decode and a seam that would follow an image edge are found once the first
-    // writers have started, and RenderPanoramaArtifacts removes what they wrote.
+    // These are the last reasons to decline before a file exists. A still that does not decode
+    // and a seam that would follow an image edge are found once the first writers have started,
+    // and RenderPanoramaArtifacts removes what they wrote.
     auto layout = seam_layout(maps);
     if (!layout.ok())
       return layout.status();
-  }
-  const int pixel_bytes = 4 * bits / 8;
-  const uint64_t limit = maximum_stitch_artifact_bytes("panorama.tif") - 1024 * 1024;
-  for (const cv::Rect& rectangle : {maps.cameras[0].rectangle, maps.cameras[1].rectangle, maps.canvas}) {
-    if (static_cast<uint64_t>(rectangle.area()) * static_cast<uint64_t>(pixel_bytes) > limit)
-      return Declined(
-          "an uncompressed " + size_text(rectangle.width, rectangle.height) + " image exceeds the artifact size limit");
   }
   total->set_detail(
       "canvas " + size_text(maps.canvas.width, maps.canvas.height) + "+" + std::to_string(maps.canvas.x) + "+" +
@@ -2103,9 +2122,6 @@ absl::StatusOr<PanoramaGeometry> ReadPanoramaGeometry(const std::string& pto) {
     geometry.crop = whole;
   if ((geometry.crop & whole) != geometry.crop)
     return Declined("the project's crop lies outside its canvas");
-  if (static_cast<uint64_t>(geometry.crop.width) * static_cast<uint64_t>(geometry.crop.height) >
-      256ULL * 1024ULL * 1024ULL)
-    return Declined("the panorama is larger than a decoded image may be");
   return geometry;
 }
 
@@ -2126,6 +2142,11 @@ absl::StatusOr<PanoramaMaps> ComputePanoramaMaps(
   const int step = grid_step(crop);
   const int nx = (crop.width - 1) / step + 4;
   const int ny = (crop.height - 1) / step + 4;
+  // The crop bounds the grid, not the maps: those are sized by what each camera covers.
+  if (static_cast<int64_t>(nx) * ny > kMaximumGridNodes)
+    return Declined(
+        "a " + size_text(crop.width, crop.height) + " panorama needs " + std::to_string(static_cast<int64_t>(nx) * ny) +
+        " transform evaluations a camera, more than " + std::to_string(kMaximumGridNodes));
   std::array<CameraWork, 2> work;
   try {
     const std::vector<cv::Point> nodes = grid_nodes(crop, step, nx, ny);

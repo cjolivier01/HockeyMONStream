@@ -313,10 +313,36 @@ through `HuginProject::Configure` at a 3840 pixel width and compared with
 camera and the same covered pixels. Rectilinear, orthographic, Thoby, Albers
 conic, biplane and triplane are declined by the interpolation check and
 rendered by the two tools; the first three miss the 0.02 pixel bound by less
-than a factor of two, and a finer grid would admit them. At full size
-stereographic is declined too: with an automatic canvas its project asks for
-17756x17753 pixels, more than the 268,435,456 the renderer accepts for a
-project's crop.
+than a factor of two, and a finer grid would admit them.
+
+An automatic canvas can be larger than the 268,435,456 pixels an image may
+have while the cameras cover less, and the renderer bounds what it computes
+and publishes, not the project's crop. Two such projects at full size:
+
+- A leveled view without a crop: the reference leveling (0, -34, 4.3) with an
+  automatic field of view and canvas, solved through `HuginProject::Configure`
+  on local disk without a width cap. The project asks for 22421x15219 and the
+  cameras cover 21471x11612. One run each way: in process `render-native`
+  3.7 s, `canvas-validate` 1.5 s, publication 1.7 s and 7.4 s for the whole
+  solve; with `HM_STITCH_RENDERER=hugin` 53.0 s of `nona`, 38.6 s of
+  `enblend` and 97.9 s for the solve, which published 21549x11607. Against
+  `nona`'s published maps 33 and 33 of 81.5 and 92.5 million coordinates
+  differ, each by one pixel, and inside nona's rectangles the covered pixels
+  are the same. Those rectangles leave out 20 and 611 pixels at one corner of
+  each camera's image; `pano_trafo` puts all of them inside the image, on the
+  source pixel the renderer's map holds. `panorama.tif` is 1.99 GB, under the
+  2 GiB a TIFF artifact may have. The solving process peaked at 2.0 GiB
+  resident with the render in process, and enblend's own process at 10.6 GiB
+  on the reference path.
+- Stereographic with an automatic canvas asks for 17756x17753 and the cameras
+  cover 15867x7863. `panorama-render` took 3.3 s for it in one run and peaked
+  at 1.3 GiB; 21 and 17 of 50.8 and 50.4 million coordinates differ from
+  `nona`'s, each by one pixel, with the same covered pixels.
+
+The same view rolled further, (0, -34, 12), asks for 25032x17168 and its
+cameras cover 21929x13252, more than an image may have, so it is declined by
+size. At a quarter of that size it is declined by its seam, with 770 of 4200
+boundary pixels on an image edge.
 
 ### Against the live stitcher
 

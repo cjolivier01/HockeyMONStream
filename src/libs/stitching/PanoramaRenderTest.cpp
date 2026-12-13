@@ -217,6 +217,48 @@ bool maps_tests(stitching::PanoramaMaps* scene_maps) {
   ok &= expect(
       absl::IsInvalidArgument(stitching::ComputePanoramaMaps(distant, transform_of(scene)).status()),
       "a crop the grid would carry past the largest int must be refused");
+
+  // A project's crop is its whole canvas when it has none, and an automatic canvas is far larger
+  // than what the cameras cover. The crop sizes the grid; the maps are sized by the cameras.
+  stitching::PanoramaGeometry wide = scene_geometry();
+  wide.crop = cv::Rect(kCrop.x, kCrop.y, 24000, 16000);
+  const auto within = stitching::ComputePanoramaMaps(wide, transform_of(scene));
+  ok &= expect(
+      within.ok() && within->grid_step == 16 && within->canvas.width > kCrop.width && within->canvas.area() < 5000000,
+      "a crop of 384 megapixels must render the cameras it holds: " + within.status().ToString());
+  if (within.ok()) {
+    for (int camera = 0; camera < 2; ++camera) {
+      const MapComparison compared = compare_with_exact(
+          within->cameras[static_cast<size_t>(camera)], scene, camera, kCrop, kSources[static_cast<size_t>(camera)]);
+      ok &= expect(
+          compared.differing <= 2 && compared.largest <= 1 && compared.coverage <= 2,
+          "maps in a large crop must equal the rounded exact transform");
+    }
+  }
+  // More grid nodes than the renderer evaluates: declined before the transform is asked anything.
+  std::atomic<int> asked{0};
+  stitching::PanoramaGeometry vast = scene_geometry();
+  vast.crop = cv::Rect(0, 0, 40000, 30000);
+  auto status =
+      stitching::ComputePanoramaMaps(vast, [&](int, const std::vector<cv::Point>&, std::vector<cv::Point2d>*) {
+        ++asked;
+        return absl::InternalError("not reached");
+      }).status();
+  ok &= expect(
+      declined(status, "transform evaluations") && asked == 0,
+      "a crop whose grid is larger than the renderer evaluates must be declined before the transform runs");
+  // A camera that covers more pixels than an image may have: declined before its maps are allocated.
+  stitching::PanoramaGeometry covered = scene_geometry();
+  covered.crop = cv::Rect(0, 0, 45000, 9000);
+  covered.sources = {cv::Size(40000, 8000), cv::Size(40000, 8000)};
+  status =
+      stitching::ComputePanoramaMaps(covered, transform_of([](int camera, const cv::Point& panorama) {
+                                       return cv::Point2d(panorama.x - 100.0 - 4000.0 * camera, panorama.y - 100.0);
+                                     }))
+          .status();
+  ok &= expect(
+      declined(status, "more than an image may have"),
+      "a camera covering 320 megapixels must be declined: " + status.ToString());
   *scene_maps = *maps;
   return ok;
 }
@@ -1027,6 +1069,29 @@ bool artifact_failure_tests(const fs::path& root) {
       stitching::ReadPanoramaGeometry("p f2 w3000 h1500 v360\ni w640 h480 f0 v50 n\"a\"\ni w640 h480 f0 v50 n\"b\"\n");
   ok &= expect(
       uncropped.ok() && uncropped->crop == cv::Rect(0, 0, 3000, 1500), "a project without a crop uses its canvas");
+  // The reference rig's leveled automatic canvas, 341 megapixels: its size is no reason to decline.
+  const auto leveled = stitching::ReadPanoramaGeometry(
+      "p f19 w22422 h15220 v233  k0 E10.2793 R0 P\"100 0 0\" n\"TIFF_m c:LZW r:CROP\"\n"
+      "i w7680 h4320 f3 v125.1 n\"left.png\"\ni w7680 h4320 f3 v=0 n\"right.png\"\n");
+  ok &= expect(
+      leveled.ok() && leveled->crop == cv::Rect(0, 0, 22422, 15220),
+      "a canvas larger than an image may be must still be read: " + leveled.status().ToString());
+
+  // What would be published is bounded instead. Two strips side by side make a canvas 79000 pixels
+  // wide, which no validator or loader accepts, and nothing is written for it.
+  directory = root / "too-wide";
+  fs::create_directories(directory);
+  std::ofstream(directory / "autooptimiser_out.pto")
+      << "p f2 w80000 h100 v360\ni w40000 h100 f0 v50 n\"left.png\"\ni w40000 h100 f0 v50 n\"right.png\"\n";
+  for (const char* name : {"left.png", "right.png"})
+    cv::imwrite((directory / name).string(), cv::Mat(100, 40000, CV_8UC3, cv::Scalar(90, 100, 110)));
+  stitching::PanoramaArtifactOptions strips;
+  strips.transform = transform_of([](int camera, const cv::Point& panorama) {
+    return cv::Point2d(panorama.x - 10.0 - 39000.0 * camera, panorama.y);
+  });
+  ok &= expect(
+      declined(stitching::RenderPanoramaArtifacts(directory, strips), "artifact size limits") && no_outputs(directory),
+      "a canvas wider than an artifact may be must be declined and leave no artifact");
   // A crop at the far end of a canvas as wide as an int: the grid's padding would overflow.
   ok &= expect(
       declined(
