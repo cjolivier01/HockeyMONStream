@@ -719,6 +719,18 @@ std::vector<std::string> ChapterReadArguments(const std::filesystem::path& video
   return arguments;
 }
 
+std::vector<std::string> StillWriteArguments(const Tags& tags, const std::filesystem::path& png) {
+  // ExifTool rewrites PNG chunks without re-encoding IDAT. Its temporary
+  // file is renamed on success; -overwrite_original suppresses a backup.
+  // Without -fast it checks the CRC of every chunk in Perl, five seconds
+  // for an 8K still; for a still the file it writes is the same either way.
+  std::vector<std::string> arguments{"-overwrite_original", "-fast", "-n"};
+  for (const auto& [name, value] : tags)
+    arguments.push_back("-EXIF:" + name + "=" + value);
+  arguments.insert(arguments.end(), {"--", std::filesystem::absolute(png).string()});
+  return arguments;
+}
+
 std::string NativeReadFailureNotice(const std::filesystem::path& video, const absl::Status& status) {
   return "Camera metadata of " + video.filename().string() + " could not be read from the chapter's own track (" +
       std::string(status.message()) + "); ExifTool reads the chapter instead\n";
@@ -887,15 +899,8 @@ std::vector<absl::Status> CalibrationFrameExifWriter::WriteAll(
       [&](size_t position) {
         const size_t i = writes[position];
         hm::ScopedStepTimer timer("calibration", "frame-exif-write", frames[i].first.filename().string());
-        // ExifTool rewrites PNG chunks without re-encoding IDAT. Its temporary
-        // file is renamed on success; -overwrite_original suppresses a backup.
-        // Without -fast it checks the CRC of every chunk in Perl, five seconds
-        // for an 8K still; the file it writes is the same either way.
-        std::vector<std::string> arguments{"-overwrite_original", "-fast", "-n"};
-        for (const auto& [name, value] : tags[i])
-          arguments.push_back("-EXIF:" + name + "=" + value);
-        arguments.insert(arguments.end(), {"--", std::filesystem::absolute(frames[i].first).string()});
-        const auto written = exiftool(std::move(arguments), [this] { return Cancelled(); });
+        const auto written =
+            exiftool(frame_exif::StillWriteArguments(tags[i], frames[i].first), [this] { return Cancelled(); });
         return written.ok() ? absl::OkStatus() : written.status();
       },
       [&](size_t position, absl::Status status) { statuses[writes[position]] = std::move(status); });

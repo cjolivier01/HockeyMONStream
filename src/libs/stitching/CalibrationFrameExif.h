@@ -54,6 +54,10 @@ Tags ForFrame(const Metadata& metadata, double seconds);
 // tags asked for and the file. The writer reads with them a chapter that the native reader does not take, and
 // gopro_frame_metadata_test compares the native reader with that same read.
 std::vector<std::string> ChapterReadArguments(const std::filesystem::path& video);
+// What follows the program and `-config ""` when ExifTool writes a frame's tags into its PNG. `-fast` is among
+// them: ExifTool then copies each chunk as it reads it, without checking its CRC. calibration_frame_exif_test holds
+// the file the writer makes with these arguments to the one ExifTool makes from them without `-fast`.
+std::vector<std::string> StillWriteArguments(const Tags& tags, const std::filesystem::path& png);
 // The line the writer prints on stderr, once for a chapter, when the chapter goes to ExifTool because the native
 // reader ended in an error status and not because it declined the file. The line ends with a newline. It gives the
 // status's message and not its code: a line with "DATA_LOSS:" or another code and a colon is what
