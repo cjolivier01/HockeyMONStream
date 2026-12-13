@@ -739,8 +739,9 @@ absl::Status StitcherPriv::ensure_stitcher() {
     if (cross_checked)
       masks_timer.set_detail("rendered images and files");
     masks_timer.Stop();
-    // Only the cross-check of handed-over images against the published files fails this way.
-    if (absl::IsDataLoss(masks_status))
+    // Only the cross-check of handed-over images against the published files fails these ways:
+    // the two differ, or its switch has a value that is neither 0 nor 1.
+    if (absl::IsDataLoss(masks_status) || absl::IsInvalidArgument(masks_status))
       return masks_status;
     const bool loaded = masks_status.ok();
     if (loaded && artifacts->load_snapshot) {

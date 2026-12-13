@@ -1839,3 +1839,9 @@ Four environment variables, all diagnostic, none a `configs/baseline.yaml` key:
 | `HM_STITCH_VALIDATE_STAGED_FILES=1` | the staged maps and seam are decoded as well and have to equal the images; `canvas-validate` took 0.92 and 1.36 s with it, 0.79 to 0.89 s on a quiet host |
 | `HM_STITCH_HANDOFF=0` | no images are kept: the first load reads the files like every other |
 | `HM_STITCH_VERIFY_HANDOFF=1` | the load that takes the images also decodes the published files and fails unless the masks are equal; `load-masks` took 0.54 and 0.43 s with it, 0.36 to 0.38 s on a quiet host |
+
+The format is `compact` or `classic`, and the other three are `0` or `1`; unset
+or empty is the default. Any other value fails a calibration or a reframe
+before it renders in process. The three switches used to read every value but
+their one as unset, so that a comparison run started with `=true` passed
+without comparing.

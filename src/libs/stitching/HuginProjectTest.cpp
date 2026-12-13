@@ -1015,6 +1015,58 @@ bool test_native_renderer(
   }
   ::unsetenv("HM_STITCH_ARTIFACT_FORMAT");
 
+  // The three switches that act on what follows a native render are 0 or 1. Any other value
+  // fails the calibration before it renders, where it used to be read as unset and let a run
+  // that was meant to compare pass without comparing. Every tool is the forbidden one here: a
+  // render that began would have run pano_trafo.
+  ::setenv("HM_PANO_TRAFO", forbidden.c_str(), 1);
+  for (const char* name : {"HM_STITCH_VALIDATE_STAGED_FILES", "HM_STITCH_HANDOFF", "HM_STITCH_VERIFY_HANDOFF"}) {
+    ::setenv(name, "true", 1);
+    const fs::path refused_game = root / (std::string("native-refused-") + name);
+    fs::create_directories(refused_game);
+    const auto refused = configure_asking(refused_game, options);
+    ::unsetenv(name);
+    const std::string message =
+        std::string("a value of ") + name + " that is neither 0 nor 1 must fail the calibration before it renders";
+    ok &= expect(
+        absl::IsInvalidArgument(refused) && refused.message().find(name) != std::string_view::npos &&
+            !fs::exists(forbidden_ran) && !fs::exists(saved_state(refused_game) / "mapping_0000.tif"),
+        message.c_str());
+  }
+  ::setenv("HM_PANO_TRAFO", pano_trafo.c_str(), 1);
+  // The switch itself: the caller's default when unset or empty, 0 and 1, and nothing else.
+  {
+    const char* const name = "HM_STITCH_TEST_SWITCH";
+    const auto value = [&](const char* text, bool unset) {
+      if (text == nullptr)
+        ::unsetenv(name);
+      else
+        ::setenv(name, text, 1);
+      return HuginProject::DiagnosticSwitch(name, unset);
+    };
+    bool defaults = true;
+    for (const char* text : {static_cast<const char*>(nullptr), ""})
+      for (const bool unset : {false, true}) {
+        const auto read = value(text, unset);
+        defaults = defaults && read.ok() && *read == unset;
+      }
+    bool spelled = true;
+    for (const bool unset : {false, true}) {
+      const auto off = value("0", unset), on = value("1", unset);
+      spelled = spelled && off.ok() && !*off && on.ok() && *on;
+    }
+    bool refused = true;
+    for (const char* text : {"true", "yes", "01", " 1", "2", "on"}) {
+      const auto read = value(text, false);
+      refused = refused && absl::IsInvalidArgument(read.status()) &&
+          read.status().message().find(name) != std::string_view::npos;
+    }
+    ::unsetenv(name);
+    ok &= expect(defaults, "an unset or empty diagnostic switch must be the caller's default");
+    ok &= expect(spelled, "a diagnostic switch must read 0 as off and 1 as on, whatever the default");
+    ok &= expect(refused, "a diagnostic switch must refuse every other value and name the variable");
+  }
+
   // A renderer that declines hands the same staging directory to nona and enblend.
   ::setenv("HM_NONA", working_nona.c_str(), 1);
   ::setenv("HM_ENBLEND", working_enblend.c_str(), 1);
@@ -1941,6 +1993,28 @@ bool test_staged_render_validation(const std::filesystem::path& root) {
     status = HuginProject::ValidateStagedRender(directory, &rendered);
     ok &= expect(status.ok(), "without the switch the staged files are not decoded");
   }
+
+  // The switch is 0 or 1. 0 is the default spelled out. Any other value is an error while there
+  // are images to validate, not a validation without the decode that was asked for. A generation
+  // that is validated from its files never reads it.
+  if (!expect(stage_render(directory, &rendered), "the staged render fixture must render again"))
+    return false;
+  ::setenv("HM_STITCH_VALIDATE_STAGED_FILES", "0", 1);
+  decodes = HuginProject::SeamDecodesForTesting();
+  status = HuginProject::ValidateStagedRender(directory, &rendered);
+  ok &= expect(
+      status.ok() && rendered.has_value() && HuginProject::SeamDecodesForTesting() == decodes,
+      "the staged-file switch at 0 must validate on the images alone");
+  ::setenv("HM_STITCH_VALIDATE_STAGED_FILES", "yes", 1);
+  status = HuginProject::ValidateStagedRender(directory, &rendered);
+  ok &= expect(
+      absl::IsInvalidArgument(status) &&
+          status.message().find("HM_STITCH_VALIDATE_STAGED_FILES") != std::string_view::npos,
+      "the staged-file switch must refuse a value that is neither 0 nor 1");
+  none.reset();
+  status = HuginProject::ValidateStagedRender(directory, &none);
+  ok &= expect(status.ok(), "a generation validated from its files must not read the staged-file switch");
+  ::unsetenv("HM_STITCH_VALIDATE_STAGED_FILES");
   return ok;
 }
 

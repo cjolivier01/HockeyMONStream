@@ -1614,10 +1614,10 @@ absl::Status write_crop_seam(const fs::path& path, bool keep_enblend_weights, co
 
 // HM_STITCH_VALIDATE_STAGED_FILES=1 in the environment: a staged in-process render is checked by
 // decoding its files as well, as every staged generation was before the renderer handed over its
-// images, and the decoded files have to equal those images. A diagnostic switch.
-bool staged_file_validation_requested() {
-  const char* const value = std::getenv("HM_STITCH_VALIDATE_STAGED_FILES");
-  return value != nullptr && std::strcmp(value, "1") == 0;
+// images, and the decoded files have to equal those images. A diagnostic switch: 0 or 1, and any
+// other value is an error (HuginProject::DiagnosticSwitch).
+absl::StatusOr<bool> staged_file_validation_requested() {
+  return HuginProject::DiagnosticSwitch("HM_STITCH_VALIDATE_STAGED_FILES", false);
 }
 
 // Whether `rendered` is what the staged mapping files describe: the two rectangles on the canvas
@@ -1697,7 +1697,10 @@ absl::Status validate_staged_artifacts(
   if (rendered != nullptr && rendered->has_value() && !rendered_matches_staged(**rendered, first, second, *canvas))
     rendered->reset();
   const PanoramaRendered* const images = rendered != nullptr && rendered->has_value() ? &**rendered : nullptr;
-  const bool decode_files = images == nullptr || staged_file_validation_requested();
+  // Without the images the files are all there is to read. With them, the switch asks for both.
+  bool decode_files = images == nullptr;
+  if (!decode_files)
+    HM_ASSIGN_OR_RETURN(decode_files, staged_file_validation_requested());
   status = validate_remaps(
       directory,
       0,
@@ -4046,8 +4049,13 @@ absl::Status render_staged_project(
     HM_ASSIGN_OR_RETURN(native, native_stitch_renderer());
     // The renderer asks the environment for the form of its files. An unknown form is an error
     // here, where it would otherwise look like a failed render and hand the project to nona.
-    if (native)
+    // So is an unknown value of a switch that acts on what follows a native render: read as
+    // unset, it would let a run that was meant to compare pass without comparing.
+    if (native) {
       HM_RETURN_IF_ERROR(PanoramaArtifactFormatFromEnvironment().status());
+      for (const char* name : {"HM_STITCH_VALIDATE_STAGED_FILES", "HM_STITCH_HANDOFF", "HM_STITCH_VERIFY_HANDOFF"})
+        HM_RETURN_IF_ERROR(HuginProject::DiagnosticSwitch(name, false).status());
+    }
     // A content crop pads its canvas with margins no camera covers and can leave a camera out.
     // nona and enblend keep that case.
     native = native && !content_crop;
@@ -4363,9 +4371,9 @@ absl::Status render_staged_project(
         staging, options.max_canvas_dimension, options.max_output_width, content_crop, options.is_cancelled, &rendered);
     // What the coordinate pairs and the seam labels were read from.
     timer.set_detail(
-        !rendered                                ? "files"
-            : staged_file_validation_requested() ? "rendered images and files"
-                                                 : "rendered images");
+        !rendered                                                ? "files"
+            : staged_file_validation_requested().value_or(false) ? "rendered images and files"
+                                                                 : "rendered images");
   }
   if (!status.ok())
     return status;
@@ -4376,6 +4384,17 @@ absl::Status render_staged_project(
 }
 
 } // namespace
+
+absl::StatusOr<bool> HuginProject::DiagnosticSwitch(const char* name, bool unset) {
+  const char* const value = std::getenv(name);
+  if (value == nullptr || *value == '\0')
+    return unset;
+  if (std::strcmp(value, "0") == 0)
+    return false;
+  if (std::strcmp(value, "1") == 0)
+    return true;
+  return absl::InvalidArgumentError(std::string(name) + " must be 0 or 1");
+}
 
 HuginProject::RenderedImagesRequest::RenderedImagesRequest() {
   ++rendered_images_requests;
@@ -4390,8 +4409,9 @@ void HuginProject::OfferRenderedImages(
     const std::string& fingerprint,
     PanoramaRendered images) {
   withdraw_rendered_images();
-  const char* const handoff = std::getenv("HM_STITCH_HANDOFF");
-  if (generation_id.empty() || fingerprint.empty() || (handoff != nullptr && std::strcmp(handoff, "0") == 0))
+  // Configure and Reframe have refused an unknown value before they rendered. Here it keeps
+  // nothing, so that the load reads the files.
+  if (generation_id.empty() || fingerprint.empty() || !DiagnosticSwitch("HM_STITCH_HANDOFF", true).value_or(false))
     return;
   auto kept = std::make_shared<const PanoramaRendered>(std::move(images));
   RenderedOffer& offer = rendered_offer();

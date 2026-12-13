@@ -699,9 +699,11 @@ cc_library(
   linkopts = ["-pthread"],
   visibility = ["//visibility:public"],
   deps = [
+    ":hugin_project",
     ":panorama_render",
     ":stitching_core",
     "//src/libs/common:game_storage",
+    "//src/libs/common:status_macros",
     "@hm-cupano//src/pano:canvas",
     "@opencv_linux//:opencv",
     "@com_google_absl//absl/status:status",

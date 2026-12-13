@@ -36,7 +36,9 @@ bool FillControlMasks(const PanoramaRendered& rendered, int max_output_width, hm
 // well, under the artifact lock the caller still holds, and DataLoss is
 // returned unless they give the same maps, seam and positions. `cross_checked`
 // receives whether that comparison was made, whatever it found, so that a
-// caller's log can say which loads were compared with the files.
+// caller's log can say which loads were compared with the files. The switch
+// is 0 or 1: a load that was handed the images refuses any other value with
+// InvalidArgument and leaves the images where they are.
 absl::Status LoadControlMasks(
     LockedStitchingArtifacts* artifacts,
     const std::string& game_directory,

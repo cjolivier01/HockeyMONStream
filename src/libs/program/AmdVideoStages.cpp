@@ -156,9 +156,12 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
     Status(ValidateLockedProgramCalibration(config.game_directory, config.calibration, *artifacts.artifact_lock));
     pano::ControlMasks masks;
     const absl::Status loaded = stitching::LoadControlMasks(&artifacts, config.game_directory, 0, &masks);
+    // The hand-over's cross-check reports its own failures: a difference, or a switch value it refuses.
     Require(
         loaded.ok(),
-        absl::IsDataLoss(loaded) ? loaded : absl::FailedPreconditionError("Cannot load pinned Program control masks"));
+        absl::IsDataLoss(loaded) || absl::IsInvalidArgument(loaded)
+            ? loaded
+            : absl::FailedPreconditionError("Cannot load pinned Program control masks"));
     Status(artifacts.load_snapshot->verify());
     Require(
         masks.canvas_width() == artifacts.canvas_size.width && masks.canvas_height() == artifacts.canvas_size.height,

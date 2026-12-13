@@ -203,7 +203,14 @@ reader of the load API (`lock_stitching_artifacts_for_load`: the export, the ove
 `nona` and `enblend` rendered load from the files as before. `HM_STITCH_HANDOFF=0` in the environment keeps no
 images, so that the first load reads the files too, and `HM_STITCH_VERIFY_HANDOFF=1` makes the load that takes the
 images also decode the published files and fail with a data-loss status unless they give the same maps, seam and
-positions.
+positions. The stitcher's `load-masks` record then reads `rendered images and files`, as `canvas-validate` does under
+`HM_STITCH_VALIDATE_STAGED_FILES=1`, so a log shows whether a run compared.
+
+These three switches are `0` or `1`, and unset or empty is the default: `HM_STITCH_VALIDATE_STAGED_FILES` and
+`HM_STITCH_VERIFY_HANDOFF` off, `HM_STITCH_HANDOFF` on. Any other value fails a calibration or a reframe before it
+renders in process, as an unknown `HM_STITCH_ARTIFACT_FORMAT` does: read as unset, a mistyped comparison run would
+pass without having compared anything. A process that renders with `nona` and `enblend`, and a load from the files,
+never read them.
 
 A render that fails without declining takes the same path, after `Native stitch render failed (status); rendering with
 nona and enblend`. The renderer is new and the two tools are the reference, so an error inside it (an exception,

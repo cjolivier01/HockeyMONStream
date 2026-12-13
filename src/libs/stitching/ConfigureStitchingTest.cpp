@@ -3946,6 +3946,21 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
   ::unsetenv("HM_STITCH_HANDOFF");
   if (kept || !loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok())
     return fail("HM_STITCH_HANDOFF=0 must make the stitcher's load read the files", loaded);
+  // 1 is the default spelled out. Configure and Reframe refuse any other value before they
+  // render; an offer made under one keeps nothing, so that the load reads the files.
+  ::setenv("HM_STITCH_HANDOFF", "1", 1);
+  offer();
+  const bool kept_at_one = offered();
+  ::setenv("HM_STITCH_HANDOFF", "off", 1);
+  offer();
+  const bool kept_at_other = offered();
+  ::unsetenv("HM_STITCH_HANDOFF");
+  HuginProject::WithdrawRenderedImages();
+  if (!kept_at_one || kept_at_other) {
+    std::cerr << "HM_STITCH_HANDOFF must keep an offer at 1 and none at a value it does not know: kept at 1="
+              << kept_at_one << " kept at another value=" << kept_at_other << std::endl;
+    return false;
+  }
 
   // HM_STITCH_VERIFY_HANDOFF=1 holds the images to the published files as the masks are filled.
   if (!publish())

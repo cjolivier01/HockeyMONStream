@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <cstdlib>
-#include <cstring>
 #include <functional>
 #include <limits>
 #include <system_error>
@@ -14,6 +12,8 @@
 #include <opencv2/core.hpp>
 
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/stitching/HuginProject.h"
 
 namespace hm::stitching {
 namespace {
@@ -160,12 +160,15 @@ absl::Status LoadControlMasks(
       return absl::NotFoundError("Could not load control masks from " + directory);
     return absl::OkStatus();
   }
+  // The switch is read before the images are taken: a value that is neither 0 nor 1 is an
+  // error, not a run that passes without having compared.
+  bool verify = false;
+  HM_ASSIGN_OR_RETURN(verify, HuginProject::DiagnosticSwitch("HM_STITCH_VERIFY_HANDOFF", false));
   // One load gets the images, and they are as large as the masks they fill.
   const std::shared_ptr<const PanoramaRendered> rendered = std::move(artifacts->rendered);
   if (!FillControlMasks(*rendered, max_output_width, masks))
     return absl::NotFoundError("Could not fill control masks from the rendered images of " + game_directory);
-  const char* const verify = std::getenv("HM_STITCH_VERIFY_HANDOFF");
-  if (verify != nullptr && std::strcmp(verify, "1") == 0) {
+  if (verify) {
     if (cross_checked != nullptr)
       *cross_checked = true;
     hm::pano::ControlMasks published;

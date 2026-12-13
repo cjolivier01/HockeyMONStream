@@ -288,6 +288,16 @@ class HuginProject {
       std::optional<PanoramaRendered>* rendered,
       const std::function<bool()>& is_cancelled = {});
 
+  // HM_STITCH_VALIDATE_STAGED_FILES, HM_STITCH_HANDOFF and
+  // HM_STITCH_VERIFY_HANDOFF are diagnostic switches in the environment: "0"
+  // or "1", and `unset` when the variable is unset or empty. Any other value
+  // is an InvalidArgument error that names the variable, so that a comparison
+  // run with a mistyped value fails instead of passing without having
+  // compared anything. Configure and Reframe refuse such a value of any of
+  // the three before a native render, as they refuse an unknown
+  // HM_STITCH_ARTIFACT_FORMAT.
+  static absl::StatusOr<bool> DiagnosticSwitch(const char* name, bool unset);
+
   // Asks Configure and Reframe, called on this thread while the object lives,
   // to offer the images of the render they publish (OfferRenderedImages
   // below). The stitcher holds one around its own configure and reframe calls,

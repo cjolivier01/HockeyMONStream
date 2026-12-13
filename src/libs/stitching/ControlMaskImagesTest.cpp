@@ -10,6 +10,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -325,6 +326,25 @@ bool load_control_masks(const fs::path& root) {
   artifacts.rendered = rendered;
   status = stitching::LoadControlMasks(&artifacts, game.string(), 0, &masks, &cross_checked);
   ok &= expect(status.ok() && !cross_checked, "without the cross-check the published files are not read");
+
+  // The switch is 0 or 1. 0 is the default spelled out. Any other value is refused before the
+  // images are taken, where it used to be read as unset; a load from the files never reads it.
+  ::setenv("HM_STITCH_VERIFY_HANDOFF", "0", 1);
+  artifacts.rendered = rendered;
+  cross_checked = true;
+  status = stitching::LoadControlMasks(&artifacts, game.string(), 0, &masks, &cross_checked);
+  ok &= expect(status.ok() && !cross_checked, "the cross-check switch at 0 must not read the published files");
+  ::setenv("HM_STITCH_VERIFY_HANDOFF", "true", 1);
+  artifacts.rendered = rendered;
+  status = stitching::LoadControlMasks(&artifacts, game.string(), 0, &masks, &cross_checked);
+  ok &= expect(
+      absl::IsInvalidArgument(status) && status.message().find("HM_STITCH_VERIFY_HANDOFF") != std::string_view::npos &&
+          artifacts.rendered == rendered && !cross_checked,
+      "the cross-check switch must refuse a value that is neither 0 nor 1 and leave the images: " + status.ToString());
+  artifacts.rendered.reset();
+  status = stitching::LoadControlMasks(&artifacts, state.string(), 0, &masks, &cross_checked);
+  ok &= expect(status.ok(), "a load from the files must not read the cross-check switch");
+  ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
   return ok;
 }
 
