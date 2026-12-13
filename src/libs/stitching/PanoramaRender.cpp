@@ -420,8 +420,11 @@ struct Grid {
   std::vector<double> y;
   std::vector<uint8_t> valid;
   // How far the node is from the cubic through its neighbours at twice the step, in source pixels:
-  // the interpolation error of a grid twice as coarse, and an upper bound for this one. Negative
-  // where a neighbour is missing.
+  // the interpolation error of a grid twice as coarse. For a smooth transform that is about
+  // sixteen times this grid's own error. It does not bound the error where the slope jumps
+  // between two nodes: a crease halfway between them is interpolated 1.5 times as far off as the
+  // largest residual among the cell's nodes. The exactly evaluated samples are the guard there.
+  // Negative where a neighbour is missing.
   std::vector<float> error;
 
   size_t at(int column, int row) const {

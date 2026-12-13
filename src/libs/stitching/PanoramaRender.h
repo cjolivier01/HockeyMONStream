@@ -30,20 +30,29 @@ namespace hm::stitching {
 using PanoramaTransform =
     std::function<absl::Status(int camera, const std::vector<cv::Point>& panorama, std::vector<cv::Point2d>* source)>;
 
-// The transform of a Hugin project, evaluated by one `pano_trafo -r` process a call.
+// The transform of a Hugin project, evaluated by one `pano_trafo -r` process a
+// call. `is_cancelled` is polled while each process runs, from both cameras'
+// threads at once, so it must be safe to call concurrently.
 PanoramaTransform PanoTrafoTransform(
     std::string executable,
     std::filesystem::path project,
     std::function<bool()> is_cancelled = {});
 
-// Interpolated source coordinates may differ from Hugin's by this many source
-// pixels before rounding. Measured on the 8K general-panini projects the
-// difference is below 0.001 px, at the optical centre, where the lens
-// polynomial has a discontinuous second derivative. The bound is what the
-// renderer enforces, not what it reaches: a project accepted close to it could
-// round a few percent of its coordinates, those within the error of a half
-// pixel, to the neighbouring source pixel. The few dozen differing coordinates
-// of the reference projects are a measurement of those projects.
+// How far interpolated source coordinates may be from Hugin's, in source
+// pixels before rounding, where the renderer measures it: at every grid node
+// near an image, against the cubic through its neighbours at twice the step,
+// and at about 8,000 exactly evaluated pixels a camera. For a smooth transform
+// the node residual is some sixteen times the interpolation error, so the
+// error is far below this. Where the slope of the transform jumps between two
+// nodes the residual is no bound: a crease halfway between them puts the
+// interpolation 1.5 times the largest residual off, up to 0.03 px in a project
+// that passes, unless a sampled pixel lies on it. Measured on the 8K
+// general-panini projects the difference is below 0.001 px, at the optical
+// centre, where the lens polynomial has a discontinuous second derivative. A
+// project accepted close to the limit could round a few percent of its
+// coordinates, those within the error of a half pixel, to the neighbouring
+// source pixel. The few dozen differing coordinates of the reference projects
+// are a measurement of those projects.
 inline constexpr double kMaximumMapError = 0.02;
 
 struct PanoramaGeometry {
@@ -93,6 +102,9 @@ struct PanoramaSeam {
 absl::Status PanoramaRenderDeclined(std::string reason);
 bool IsPanoramaRenderDeclined(const absl::Status& status);
 
+// The three steps below poll `is_cancelled` from their worker threads, several
+// at once, so it must be safe to call concurrently.
+//
 // Maps for both cameras. Declines when the transform is not smooth enough for
 // the grid, when pixels Hugin cannot transform touch a camera's image, when
 // exact evaluations at sampled pixels disagree with the interpolation, when a
@@ -148,6 +160,8 @@ absl::StatusOr<cv::Mat> ComposePanorama(
 
 struct PanoramaArtifactOptions {
   PanoramaTransform transform;
+  // Polled from many threads at once: the workers that interpolate, find the seam and fill the
+  // strips, and the file writers. It must be safe to call concurrently.
   std::function<bool()> is_cancelled;
 };
 
