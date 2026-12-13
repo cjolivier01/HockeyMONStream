@@ -1,0 +1,184 @@
+#include "hstream/src/libs/stitching/LoadSnapshotScratch.h"
+
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+
+#include <atomic>
+#include <cerrno>
+#include <cstdlib>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/vfs.h>
+#include <unistd.h>
+
+namespace hm::stitching {
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr unsigned long kTmpfsSuperMagic = 0x01021994UL;
+constexpr unsigned long kRamfsSuperMagic = 0x858458f6UL;
+constexpr char kSnapshotPrefix[] = "snapshot-";
+// A per-user directory holds one entry per load in progress, plus what dead
+// processes left. Cleanup looks at this many and leaves the rest for later.
+constexpr size_t kMaximumInspectedEntries = 1024;
+// The per-user directory's lock is held for the moment it takes to create one
+// snapshot directory and remove abandoned ones. It is taken under a game's
+// artifact lock, so it is waited for one second at most: a holder that is
+// stopped must not hold up every load of this user on this host.
+constexpr int kRootLockAttempts = 50;
+constexpr useconds_t kRootLockRetryMicroseconds = 20'000;
+
+std::atomic<uint64_t> last_requested_bytes{0};
+
+struct Descriptor {
+  int value{-1};
+  ~Descriptor() {
+    if (value >= 0)
+      ::close(value);
+  }
+};
+
+bool on_local_disk(const fs::path& directory) {
+  struct statfs filesystem{};
+  if (stitch_filesystem_class_has_unreliable_metadata(directory) || ::statfs(directory.c_str(), &filesystem) != 0)
+    return false;
+  const auto type = static_cast<unsigned long>(filesystem.f_type);
+  return type != kTmpfsSuperMagic && type != kRamfsSuperMagic;
+}
+
+bool has_room(const fs::path& directory, uint64_t bytes) {
+  struct statvfs space{};
+  if (::statvfs(directory.c_str(), &space) != 0)
+    return false;
+  return bytes <= static_cast<uint64_t>(space.f_bavail) * space.f_frsize / 2;
+}
+
+bool lock_root(int descriptor) {
+  for (int attempt = 0; attempt < kRootLockAttempts; ++attempt) {
+    if (::flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+      return true;
+    if (errno != EWOULDBLOCK && errno != EINTR)
+      return false;
+    ::usleep(kRootLockRetryMicroseconds);
+  }
+  return false;
+}
+
+std::vector<std::string> entry_names(int directory, bool snapshots_only) {
+  std::vector<std::string> names;
+  // Listed through a descriptor of its own, closed on exec. A copy of
+  // `directory` would share the lock that descriptor holds, and a child
+  // process started during the listing would keep that lock.
+  const int iterator_descriptor = ::openat(directory, ".", O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+  DIR* iterator = iterator_descriptor < 0 ? nullptr : ::fdopendir(iterator_descriptor);
+  if (iterator == nullptr) {
+    if (iterator_descriptor >= 0)
+      ::close(iterator_descriptor);
+    return names;
+  }
+  while (names.size() < kMaximumInspectedEntries) {
+    const dirent* entry = ::readdir(iterator);
+    if (entry == nullptr)
+      break;
+    const std::string name(entry->d_name);
+    if (name == "." || name == ".." || (snapshots_only && name.rfind(kSnapshotPrefix, 0) != 0))
+      continue;
+    names.push_back(name);
+  }
+  ::closedir(iterator);
+  return names;
+}
+
+// A snapshot directory is flat: the artifacts of one load and nothing else.
+void remove_snapshot_files(int directory) {
+  for (const std::string& name : entry_names(directory, /*snapshots_only=*/false))
+    ::unlinkat(directory, name.c_str(), 0);
+}
+
+void remove_abandoned_snapshots(int root) {
+  for (const std::string& name : entry_names(root, /*snapshots_only=*/true)) {
+    Descriptor snapshot{::openat(root, name.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)};
+    if (snapshot.value < 0 || ::flock(snapshot.value, LOCK_EX | LOCK_NB) != 0)
+      continue;
+    remove_snapshot_files(snapshot.value);
+    ::unlinkat(root, name.c_str(), AT_REMOVEDIR);
+  }
+}
+
+} // namespace
+
+std::vector<fs::path> LoadSnapshotScratch::Candidates() {
+  std::vector<fs::path> candidates;
+  const auto add_environment_candidate = [&candidates](const char* variable) {
+    if (const char* value = std::getenv(variable); value != nullptr && *value != '\0')
+      candidates.emplace_back(value);
+  };
+  add_environment_candidate("HSTREAM_RUNTIME_CACHE_DIR");
+  // A managed run's supervisor owns the run's scratch and removes that one
+  // directory with the run. Nothing of such a run goes anywhere else on the
+  // host, where a run that is killed would leave it.
+  if (const char* managed = std::getenv("HSTREAM_JOB_MANAGED_RUNTIME");
+      managed != nullptr && std::string_view(managed) == "1") {
+    return candidates;
+  }
+  add_environment_candidate("TMPDIR");
+  candidates.emplace_back("/var/tmp");
+  return candidates;
+}
+
+std::unique_ptr<LoadSnapshotScratch> LoadSnapshotScratch::Create(
+    uint64_t bytes,
+    const std::vector<fs::path>& candidates) {
+  last_requested_bytes.store(bytes, std::memory_order_relaxed);
+  for (const fs::path& candidate : candidates) {
+    std::error_code error;
+    if (!candidate.is_absolute() || !fs::is_directory(candidate, error) || error || !on_local_disk(candidate))
+      continue;
+    const fs::path root = candidate / ("hstream-stitch-load-" + std::to_string(::geteuid()));
+    if (::mkdir(root.c_str(), 0700) != 0 && errno != EEXIST)
+      continue;
+    // A shared candidate such as /var/tmp is writable by everyone: accept only
+    // a real directory that this user owns and nobody else can enter.
+    Descriptor root_descriptor{::open(root.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)};
+    struct stat owner{};
+    if (root_descriptor.value < 0 || ::fstat(root_descriptor.value, &owner) != 0 || owner.st_uid != ::geteuid() ||
+        (owner.st_mode & 0077) != 0 || !lock_root(root_descriptor.value)) {
+      continue;
+    }
+    // Room is judged after the cleanup, which may be what makes it.
+    remove_abandoned_snapshots(root_descriptor.value);
+    if (!on_local_disk(root) || !has_room(root, bytes))
+      continue;
+    std::string pattern = (root / (std::string(kSnapshotPrefix) + "XXXXXX")).string();
+    if (::mkdtemp(pattern.data()) == nullptr)
+      continue;
+    const int descriptor = ::open(pattern.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+    if (descriptor < 0 || ::flock(descriptor, LOCK_EX | LOCK_NB) != 0) {
+      if (descriptor >= 0)
+        ::close(descriptor);
+      ::rmdir(pattern.c_str());
+      continue;
+    }
+    return std::unique_ptr<LoadSnapshotScratch>(new LoadSnapshotScratch(std::move(pattern), descriptor));
+  }
+  return nullptr;
+}
+
+uint64_t LoadSnapshotScratch::LastRequestedBytesForTesting() {
+  return last_requested_bytes.load(std::memory_order_relaxed);
+}
+
+LoadSnapshotScratch::~LoadSnapshotScratch() {
+  remove_snapshot_files(descriptor_);
+  ::rmdir(directory_.c_str());
+  ::close(descriptor_);
+}
+
+} // namespace hm::stitching

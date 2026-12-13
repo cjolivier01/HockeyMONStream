@@ -1485,21 +1485,7 @@ bool stitch_filesystem_has_unreliable_metadata(const fs::path& game_dir) {
       value != nullptr && std::string(value) == "1") {
     return true;
   }
-  struct statfs filesystem{};
-  if (::statfs(game_dir.c_str(), &filesystem) != 0)
-    return true;
-  switch (static_cast<unsigned long>(filesystem.f_type)) {
-    case kFuseSuperMagic:
-    case kMsDosSuperMagic:
-    case kExFatSuperMagic:
-    case kNfsSuperMagic:
-    case kSmbSuperMagic:
-    case kCifsSuperMagic:
-    case kSmb2SuperMagic:
-      return true;
-    default:
-      return false;
-  }
+  return stitch_filesystem_class_has_unreliable_metadata(game_dir);
 }
 
 std::string content_scoped_stitch_generation_id(const std::string& fingerprint) {
@@ -2625,6 +2611,24 @@ absl::StatusOr<std::string> stitch_artifact_revision_locked(const fs::path& game
 bool stitch_artifact_metadata_is_reliable(const fs::path& game) {
   const fs::path game_dir = hm::game_storage::StateDirectory(game);
   return !stitch_filesystem_has_unreliable_metadata(game_dir);
+}
+
+bool stitch_filesystem_class_has_unreliable_metadata(const fs::path& directory) {
+  struct statfs filesystem{};
+  if (::statfs(directory.c_str(), &filesystem) != 0)
+    return true;
+  switch (static_cast<unsigned long>(filesystem.f_type)) {
+    case kFuseSuperMagic:
+    case kMsDosSuperMagic:
+    case kExFatSuperMagic:
+    case kNfsSuperMagic:
+    case kSmbSuperMagic:
+    case kCifsSuperMagic:
+    case kSmb2SuperMagic:
+      return true;
+    default:
+      return false;
+  }
 }
 
 absl::StatusOr<CanvasConstraintCompatibility> check_canvas_constraint_locked_impl(

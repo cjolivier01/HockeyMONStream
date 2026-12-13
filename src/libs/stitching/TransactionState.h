@@ -125,16 +125,20 @@ absl::Status remove_owned_directory(
 // 16 ms to flush. The files that are written moments before they are
 // snapshotted are all far below this size: the Hugin projects, the seam, the
 // provenance and generation files, the crop mask, config.yaml and the rink
-// masks. A larger file keeps its reflink, which takes 29 ms for 440 MB once
-// the server has committed it, 20 s after the write in the same measurement.
+// masks. A larger rollback copy keeps its reflink, which takes 29 ms for
+// 440 MB once the server has committed it, 20 s after the write in the same
+// measurement. A load snapshot asks for none at any size: its large files are
+// read once into local scratch, or copied by the server when kept in the game.
 inline constexpr uint64_t kMaximumCopiedSnapshotBytes = 16ULL * 1024ULL * 1024ULL;
 
 // Asks the filesystem to reflink the whole of `source` into the empty
-// `destination`. False, with errno set, when it did not. Callers apply the
-// size rule above first.
+// `destination`. False, with errno set, when it did not. Every reflink that
+// snapshot code asks for goes through this function, which counts them: a
+// rollback copy calls it after applying the size rule above, and a load
+// snapshot never calls it.
 bool reflink_snapshot_file(int destination, int source);
 // How many reflinks this process has asked for through the function above.
-// Tests hold the size rule with it.
+// Tests hold both rules with it, so a reflink made any other way escapes them.
 uint64_t snapshot_reflink_requests_for_testing();
 
 // Snapshots one opened regular file into a rollback directory without following

@@ -1,0 +1,87 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <utility>
+#include <vector>
+
+namespace hm::stitching {
+
+// Set to 1 to keep a stable load snapshot inside the game's private state
+// whatever scratch the host has. A diagnostic switch, not configuration.
+inline constexpr char kLoadSnapshotInGameVariable[] = "HSTREAM_STITCH_LOAD_SNAPSHOT_IN_GAME";
+
+// One private directory on local disk for the artifacts that one stitcher load
+// decodes, removed with the object.
+//
+// A game on a filesystem whose metadata cannot be trusted is loaded from a
+// private copy of its artifacts (docs/game-storage.md). Beside the artifacts,
+// that copy is written to the server and read back from it, and making it
+// there can wait on the server. On local disk the copy costs one read of the
+// source and its hash comes from memory.
+//
+// The directory is `hstream-stitch-load-<uid>/snapshot-XXXXXX` under the first
+// candidate that qualifies:
+//   1. $HSTREAM_RUNTIME_CACHE_DIR, the launch's runtime cache: the directory a
+//      supervisor gave the run, or the one the desktop or the NVIDIA
+//      hstream-cli chose for the launch and exported
+//      (select_runtime_cache_root in PipelineApp.cpp). The AMD hstream-cli
+//      exports none, and has this candidate only when its launcher set it;
+//   2. $TMPDIR, the scratch the environment names, which a batch system points
+//      at storage on the node;
+//   3. /var/tmp.
+// A managed run (HSTREAM_JOB_MANAGED_RUNTIME=1) is offered the first alone.
+// Its supervisor owns that directory and removes it with the run, so a run
+// that is killed leaves nothing elsewhere on the host. Where that directory
+// is on shared storage it does not qualify, and the copy stays in the game.
+//
+// A candidate qualifies when it is an existing absolute directory on a local,
+// disk-backed filesystem, its per-user directory is this user's alone, and
+// the snapshot fits in half of the space that is free there. Network and FUSE
+// filesystems are left out for the reason the game needs a copy at all.
+// tmpfs and ramfs are left out because a snapshot of a gigabyte and more
+// would be memory that cannot be reclaimed, and after a crash would stay so.
+//
+// Nothing is synced: the copy needs no durability, and a snapshot that is
+// removed within seconds normally never reaches the disk.
+//
+// Each directory holds an exclusive flock on itself until its owner releases
+// it or dies. Creating one first removes every sibling whose lock can be
+// taken, which is a directory left by a process that died. Creation and that
+// cleanup run under an flock on the per-user directory, so a new directory is
+// never seen without its owner's lock. Nothing is waited for while that lock
+// is held: the siblings' locks and the new directory's are only tried. It is
+// itself waited for one second at most, and a candidate whose lock cannot be
+// had in that time is passed over.
+class LoadSnapshotScratch {
+ public:
+  static std::vector<std::filesystem::path> Candidates();
+
+  // Null when no candidate qualifies; the caller keeps its copy in the game.
+  // `bytes` is the size of what the caller is about to copy.
+  static std::unique_ptr<LoadSnapshotScratch> Create(
+      uint64_t bytes,
+      const std::vector<std::filesystem::path>& candidates = Candidates());
+
+  // The `bytes` of this process's latest Create call. Tests only: nothing else
+  // shows that a load asks for the size of what it copies.
+  static uint64_t LastRequestedBytesForTesting();
+
+  ~LoadSnapshotScratch();
+  LoadSnapshotScratch(const LoadSnapshotScratch&) = delete;
+  LoadSnapshotScratch& operator=(const LoadSnapshotScratch&) = delete;
+
+  const std::filesystem::path& directory() const {
+    return directory_;
+  }
+
+ private:
+  LoadSnapshotScratch(std::filesystem::path directory, int descriptor)
+      : directory_(std::move(directory)), descriptor_(descriptor) {}
+
+  std::filesystem::path directory_;
+  int descriptor_;
+};
+
+} // namespace hm::stitching

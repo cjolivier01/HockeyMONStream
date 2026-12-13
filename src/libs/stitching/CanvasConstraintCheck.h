@@ -215,6 +215,12 @@ absl::StatusOr<std::string> stitch_artifact_revision_locked(const std::filesyste
 // metadata snapshot reuse. Content validation does not depend on this result.
 bool stitch_artifact_metadata_is_reliable(const std::filesystem::path& game_dir);
 
+// True for a directory on a filesystem whose metadata cannot stand in for
+// file content: NFS, SMB, FUSE, FAT and exFAT, or one that cannot be asked.
+// This is the filesystem half of the answer above, for a literal directory
+// and without the test override.
+bool stitch_filesystem_class_has_unreliable_metadata(const std::filesystem::path& directory);
+
 // Attempts the artifact lock without waiting. A missing lock means another
 // generation owns the artifacts, so callers must fail closed without blocking
 // an interactive UI.
