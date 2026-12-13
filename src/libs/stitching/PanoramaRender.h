@@ -18,9 +18,11 @@
 // The geometry is Hugin's own. The renderer asks `pano_trafo -r` for the
 // panorama-to-image transform on a coarse grid of panorama pixels, interpolates
 // it per pixel and rounds exactly as nona does, so the maps equal nona's except
-// where a coordinate lies within the interpolation error of a half pixel. It
-// never guesses: a project it cannot reproduce to within kMaximumMapError is
-// declined and the caller renders it with nona and enblend instead.
+// where a coordinate lies within the interpolation error of a half pixel. A
+// project whose interpolation misses kMaximumMapError where the renderer
+// measures it is declined, and the caller renders it with nona and enblend
+// instead. The comment at kMaximumMapError says where that is, and what the
+// limit does not bound.
 namespace hm::stitching {
 
 // Source pixel of one camera for each integer panorama pixel, as `pano_trafo
@@ -138,21 +140,22 @@ absl::StatusOr<PanoramaMaps> ComputePanoramaMaps(
 // cameras or with one camera above the other, it follows the edge much
 // further.
 //
-// Both bounds come from renders of the reference pair, each view framed as a
-// calibration frames it, with an automatic field of view and canvas. The
-// default framing, the baseline rink profiles, the reference leveling
-// (0, -34, 4.3) and the saved, cropped calibration have 0 to 4 such pixels at
-// full size, and over 208 renders at canvas sizes from 6.25% up at most 13,
-// with 6 or fewer in 202. The rolled views looked at have them in one run at a
-// tip of the overlap. Seen at twice full size, runs of 11 to 44 pixels where
-// the picture is plain and of 15 and 20 across a beam show at most a faint
-// step, runs of 36, 56 and 77 across the beam a small one, and runs of 107 and
-// 150 pixels, the default view rolled by 7 and by 7.5 degrees, cut a post off
-// along a straight line. The share is the smaller bound where the boundary has
-// fewer than 800 pixels, and 16 pixels are a larger part of the picture. Views
-// a tenth of a degree apart can land on either side of the bounds. A declined
-// one costs the time of nona and enblend. Drawing the path to the crossing of
-// the two outlines would let those views render here; this search does not.
+// The pixel bound was chosen, and the share kept, from renders of the
+// reference pair, each view framed as a calibration frames it, with an
+// automatic field of view and canvas. The default framing, the baseline rink
+// profiles, the reference leveling (0, -34, 4.3) and the saved, cropped
+// calibration have 0 to 4 such pixels at full size, and over 208 renders at
+// canvas sizes from 6.25% up at most 13, with 6 or fewer in 202. The rolled
+// views looked at have them in one run at a tip of the overlap. Seen at twice
+// full size, runs of 11 to 44 pixels where the picture is plain and of 15 and
+// 20 across a beam show at most a faint step, runs of 36, 56 and 77 across the
+// beam a small one, and runs of 107 and 150 pixels, the default view rolled by
+// 7 and by 7.5 degrees, cut a post off along a straight line. The share is the
+// smaller bound where the boundary has fewer than 800 pixels, and 16 pixels
+// are a larger part of the picture. Views a tenth of a degree apart can land
+// on either side of the bounds. A declined one costs the time of nona and
+// enblend. Drawing the path to the crossing of the two outlines would let
+// those views render here; this search does not.
 inline constexpr int kMaximumSeamEdgePixels = 16;
 inline constexpr int kMaximumSeamEdgePercent = 2;
 
