@@ -26,18 +26,89 @@ Remove the guessed one-pass `hmstitcher` dimensions. Let the first input batch d
 Fresh calibration defaults to NONA (`stitching.mapping_backend: nona`) and General Panini
 (`stitching.projection: general-panini`), with `stitching.run_autooptimizer: true` for NONA's required alignment pass.
 It selects the backend and projection before mapping TIFF generation. With
-`nona`, Hugin optimizes the camera alignment, converts the unpublished PTO directly to the selected output projection,
-generates both camera remap sets in one mapping phase, and runs `enblend` once. The existing bounds-safety logic may
-rerender that same selected projection at a smaller scale when TIFF placement rounding exceeds the canvas; it does not
-create or consume an intermediate stitched video frame. The normal downstream rink inference therefore sees the final
-projected stitch; calibration no longer creates an ordinary panorama for a separate first rink detection or performs a
-second projection/remap/stitch stage.
+`nona`, Hugin optimizes the camera alignment and converts the unpublished PTO directly to the selected output
+projection. One mapping phase then writes both camera remap sets, the seam and the panorama still:
+`stitching/PanoramaRender` in the calibration process, or `nona` and one `enblend` run where that renderer does not
+apply ([Map artifacts and their two renderers](#map-artifacts-and-their-two-renderers)). The existing bounds-safety
+logic may rerender that same selected projection at a smaller scale when TIFF placement rounding exceeds the canvas; it
+does not create or consume an intermediate stitched video frame. The normal downstream rink inference therefore sees
+the final projected stitch; calibration no longer creates an ordinary panorama for a separate first rink detection or
+performs a second projection/remap/stitch stage.
 
-Enblend's TIFF seam is normalized to the runtime mapping canvas before publication. TIFF position rationals can
-read back just below an integer pixel, so the runtime's truncated canvas can be one pixel smaller than enblend's
-rounded canvas. Normalization clips at most one excess right/bottom mask pixel and preserves every retained pixel;
-larger excesses and invalid offsets still fail. This is separate from an enblend execution failure and does not need
-a multiblend or hard-seam fallback. The same normalization serves NVIDIA, AMD, desktop and native web calibration.
+On the `nona` and `enblend` path, enblend's TIFF seam is normalized to the runtime mapping canvas before publication.
+TIFF position rationals can read back just below an integer pixel, so the runtime's truncated canvas can be one pixel
+smaller than enblend's rounded canvas. Normalization clips at most one excess right/bottom mask pixel and preserves
+every retained pixel; larger excesses and invalid offsets still fail. This is separate from an enblend execution
+failure and does not need a multiblend or hard-seam fallback. The same normalization serves NVIDIA, AMD, desktop and
+native web calibration. `PanoramaRender` writes integer placements and a seam the size of the canvas, so the same check
+finds nothing to clip there.
+
+### Map artifacts and their two renderers
+
+A NONA-backend generation publishes, for camera `N` of 0 and 1:
+
+| File | Content |
+| --- | --- |
+| `mapping_000N_x.tif`, `mapping_000N_y.tif` | One 16-bit sample a pixel: the source column and row that pixel copies, 65535 where the camera does not cover it. |
+| `mapping_000N.tif` | The camera's still through those maps, RGBA in the still's depth. Its TIFF position and resolution tags place the camera in the panorama, and they are what calibration and the stitcher read; only `enblend` reads its pixels. |
+| `seam_file.png` | 8-bit, the size of the canvas, the union of the two placements: 0 where camera 0 is used and 255 where camera 1 is. |
+| `panorama.tif` | The blended still on that canvas, RGBA. Nothing at run time reads it; it is the picture a person checks a calibration with. |
+
+`stitching/PanoramaRender` renders all of them in one pass, and it is the renderer a calibration uses unless told
+otherwise; `docs/calibration-wall-time.md` holds its timings. It takes the geometry from Hugin: `pano_trafo -r`
+evaluates the project's panorama-to-image transform at a grid of panorama pixels, 16 apart on an 8K canvas and closer
+on a small one, a cubic interpolates between the nodes in double precision, and the coordinate is rounded half up and
+kept when it is a source pixel, which is nona's rule. Against `nona` on the two 8K projects in
+`docs/calibration-wall-time.md`, 10 to 24 coordinates in 22 to 48 million differ in each map, all by one pixel, and the
+covered pixels are the same set. Its files are uncompressed classic TIFFs with a resolution of one pixel a unit, so a
+placement reads back as the exact integer; `nona` writes the remap as BigTIFF with its position in inches at 150 pixels
+an inch, 38.9067 for pixel 5836.
+
+The eight files are written at once, on threads of their own, except the seam: `seam_file.png` is written when the six
+mapping files are complete and synced. HockeyMON's Python blender takes a `mapping_000N.tif` newer than the seam for a
+stale seam and builds its own, and written side by side the seam could come out a few milliseconds older. `nona` and
+`enblend` give the same order because `enblend` runs last.
+
+Two things differ from `nona` by design:
+
+- A camera's placement is the bounding box of the pixels it maps. `nona` places a camera by its own estimate of the
+  image's outline, which can include columns no pixel maps, so the same project can give a different canvas:
+  16526x5418 at +598 where `nona` gave 16673x5418 at +592, with identical maps where both have pixels. A crop that
+  both cameras fill gives the same canvas. `nona`'s estimate can also leave out pixels the transform puts inside the
+  source image, which the renderer maps: 5 pixels of one camera in one of four reduced, rotated projects of the
+  reference pair, and none on the two 8K projects. A pixel the renderer maps outside `nona`'s rectangle is therefore
+  no defect; one that differs inside it would be.
+- The panorama holds the cameras' pixels as recorded. `nona` multiplies each camera by its EXIF exposure difference
+  (0.978 and 1.021 on the reference pair) before `enblend` sees it; the live stitcher applies no per-camera exposure,
+  and neither does the renderer. Within about 500 pixels of the seam it blends the cameras' low-frequency difference,
+  and detail finer than that cross-fades over 4 pixels each side; everywhere else the panorama is a copy of the camera
+  pixels, as the live picture is beyond the 2048 pixels hm-cupano's blend reaches. On the cropped reference project
+  83.9% of the panorama's pixels equal the live stitcher's picture of the same maps and seam; enblend's panorama had
+  2.0%.
+
+The seam runs once from the top of the canvas to the bottom, through the columns both placements share, along the
+smallest difference between the two stills after a per-channel gain is taken out for the comparison only. A pixel one
+camera alone covers keeps that camera whichever side of the seam it is on.
+
+The renderer declines a project instead of approximating it, before it writes a file: one with masks, source crops or
+a disabled image, two cameras that do not overlap side by side, a project whose crop is larger than 268,435,456
+pixels or whose canvas is wider or taller than 2^30, a canvas whose uncompressed still would pass the artifact size
+limit, and any transform it cannot interpolate to within 0.02 source pixels. It measures that on the grid itself and
+at 4096 sampled pixels, the coverage boundary and the cells next to a region Hugin cannot transform, each evaluated
+exactly. The 0.02 is a bound, not what the reference projects reach: a project accepted near it could differ from
+`nona` in a few percent of its coordinates, each still by one pixel. On the reference rig the interpolation check
+excludes rectilinear, orthographic, Thoby, Albers conic, biplane and triplane; the sixteen other projections the UI
+offers render in process at a 3840-pixel output width. At full size the pixel bound takes one more: stereographic with
+an automatic canvas asks for 17756x17753 on this rig, and that project is declined before the grid is evaluated.
+
+For a declined project calibration prints `Native stitch render declined (reason); rendering with nona and enblend` and
+runs the two tools: `nona` as one process a camera, which halves its time, and `enblend` with `OMP_WAIT_POLICY=passive`
+unless the process was started with a policy of its own, because its OpenMP threads otherwise spin while they wait. The
+reason is one line; what a failing `pano_trafo` printed is cut to its first. Auto Crop always takes that path, with
+`nona` as a single process, because its canvas carries margins no camera covers and can leave one camera out. So does a
+process started with `HM_STITCH_RENDERER=hugin`. That environment variable is how the two renderers are selected until
+a renderer setting with a control in the desktop and the browser exists, which is a change of its own; any other value
+than `native` or `hugin` fails the render. Both paths go through the same validation, provenance and publication.
 
 Stitching image validation permits up to 65,536 pixels per dimension and 268,435,456 total pixels. These bounds are
 shared by calibration, artifact reload, and the patched `hm-cupano` control-mask loaders. Explicit output-width
