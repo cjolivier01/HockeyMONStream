@@ -126,13 +126,15 @@ absl::Status remove_owned_directory(
 // snapshotted are all below this size: the Hugin projects, the seam, the
 // provenance and generation files, the crop mask, config.yaml, the rink
 // masks, and the coordinate maps and placement files of an in-process render,
-// which are compressed (docs/game-storage.md). Those maps are 8.8 and 3.6 MB
-// each for a 10000x5418 camera rectangle, and grow with it: the limit leaves
-// room for a rectangle seven times that size. A larger rollback copy keeps its
-// reflink, which takes 29 ms for 440 MB once the server has committed it, 20 s
-// after the write in the same measurement. A load snapshot asks for none at
-// any size: its large files are read once into local scratch, or copied by
-// the server when kept in the game.
+// which are compressed (docs/game-storage.md). Such a map is 8.8 MB for a
+// camera rectangle of 54 megapixels and 39.6 MB for one of 153, the largest
+// measured, in a leveled view without a crop; a rectangle near the 268
+// megapixels an image may have could still pass the limit, and is then
+// reflinked as every map was. A larger rollback copy keeps its reflink, which
+// takes 29 ms for 440 MB once the server has committed it, 20 s after the
+// write in the same measurement. A load snapshot asks for none at any size:
+// its large files are read once into local scratch, or copied by the server
+// when kept in the game.
 inline constexpr uint64_t kMaximumCopiedSnapshotBytes = 64ULL * 1024ULL * 1024ULL;
 
 // Asks the filesystem to reflink the whole of `source` into the empty

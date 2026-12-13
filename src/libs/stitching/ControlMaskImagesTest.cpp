@@ -318,9 +318,62 @@ bool load_control_masks(const fs::path& root) {
   return ok;
 }
 
+// Off by default. With HSTREAM_TEST_CONTROL_MASKS_PROJECT, a directory that holds a real project
+// (autooptimiser_out.pto, left.png and right.png), the project is rendered into copies under
+// HSTREAM_TEST_CONTROL_MASKS_SCRATCH in both forms, through Hugin's pano_trafo (HM_PANO_TRAFO, or
+// /usr/bin/pano_trafo). The masks filled from each render's images have to equal hm-cupano's
+// load of that render's files, and the two forms' masks each other:
+// docs/calibration-wall-time.md has the two 8K projects.
+bool run_project_probe(const fs::path& project, const fs::path& scratch) {
+  bool ok = true;
+  const char* const tool = std::getenv("HM_PANO_TRAFO");
+  const std::string pano_trafo = tool != nullptr && *tool != '\0' ? tool : "/usr/bin/pano_trafo";
+  hm::pano::ControlMasks first;
+  for (const auto format : {stitching::PanoramaArtifactFormat::kClassic, stitching::PanoramaArtifactFormat::kCompact}) {
+    const std::string form = format == stitching::PanoramaArtifactFormat::kCompact ? "compact" : "classic";
+    const fs::path directory = scratch / ("control-masks-probe-" + form);
+    std::error_code error;
+    fs::remove_all(directory, error);
+    fs::create_directories(directory);
+    for (const char* name : {"autooptimiser_out.pto", "left.png", "right.png"})
+      fs::copy_file(project / name, directory / name, error);
+    stitching::PanoramaRendered rendered;
+    stitching::PanoramaArtifactOptions options;
+    options.transform = stitching::PanoTrafoTransform(pano_trafo, directory / "autooptimiser_out.pto");
+    options.format = format;
+    options.rendered = &rendered;
+    const absl::Status status = stitching::RenderPanoramaArtifacts(directory, options);
+    if (!expect(status.ok(), form + ": the project must render: " + status.ToString()))
+      return false;
+    hm::pano::ControlMasks loaded, filled;
+    ok &= expect(loaded.load(directory.string(), 0), form + ": hm-cupano must load the files");
+    ok &= expect(stitching::FillControlMasks(rendered, 0, &filled), form + ": the images must fill the masks");
+    ok &= expect(same_masks(filled, loaded), form + ": the filled masks must equal the loaded ones");
+    if (format == stitching::PanoramaArtifactFormat::kClassic)
+      first = loaded;
+    else
+      ok &= expect(same_masks(loaded, first), "the compact files must load as the classic ones do");
+    uint64_t bytes = 0;
+    for (const auto& entry : fs::directory_iterator(directory))
+      if (entry.path().filename().string().rfind("mapping_", 0) == 0 || entry.path().filename() == "seam_file.png")
+        bytes += entry.file_size();
+    std::cout << form << ": canvas " << loaded.canvas_width() << "x" << loaded.canvas_height() << ", cameras at ("
+              << loaded.positions[0].xpos << ", " << loaded.positions[0].ypos << ") and (" << loaded.positions[1].xpos
+              << ", " << loaded.positions[1].ypos << "), " << bytes << " bytes in the seven load files\n";
+    fs::remove_all(directory, error);
+  }
+  return ok;
+}
+
 } // namespace
 
 int main() {
+  if (const char* project = std::getenv("HSTREAM_TEST_CONTROL_MASKS_PROJECT")) {
+    const char* scratch = std::getenv("HSTREAM_TEST_CONTROL_MASKS_SCRATCH");
+    const bool ok = run_project_probe(project, scratch != nullptr ? fs::path(scratch) : fs::temp_directory_path());
+    std::cout << (ok ? "control masks probe passed\n" : "control masks probe FAILED\n");
+    return ok ? 0 : 1;
+  }
   char pattern[] = "/tmp/control-mask-images-test-XXXXXX";
   const char* created = ::mkdtemp(pattern);
   if (created == nullptr) {
