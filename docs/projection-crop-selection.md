@@ -32,6 +32,12 @@ after opening the dialog. If the estimate is still being calculated, it replaces
 ready.
 Black corners can remain when retaining the full ice and scoreboard. The rectangle shows the retained area.
 
+A trim you are typing in stays as you typed it. The editor writes a number into that field only when the trim itself
+changes: when the estimate replaces the untouched rectangle, or when you drag the rectangle on the preview, which
+leaves the keyboard in the field. A render or an estimate that ends in the meantime does not put the old number back
+into a field you have emptied. The number gets its four decimals, and an emptied field its trim again, when you leave
+the field.
+
 During setup, **Use crop** is available from the moment the dialog opens. It waits for neither the preview nor the
 estimate: Manual saves the rectangle shown, Full canvas the whole canvas, and Auto only its choice, which calibration
 turns into a rectangle. The one exception is that untouched Manual rectangle taken from Auto before the estimate is
