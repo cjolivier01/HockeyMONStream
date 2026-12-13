@@ -43,7 +43,7 @@ Outside setup, in **Adjust crop…** and in the crop review before playback, **U
 as the browser's saved editor does: while the preview is being rendered, a blended rerender included, and while the
 estimate runs. It is available until the render starts, and again once the render has failed or the estimate has
 ended. The line under the trims names an untouched rectangle that Auto is about to replace there too. Editing it
-keeps your rectangle, and **Use crop** still comes back only when the estimate has ended.
+keeps your rectangle. **Use crop** still waits for the render and the estimate.
 
 Answering or cancelling stops a render and cancels an estimate that is still running. Neither waits for a model that
 is still loading. A dialog that goes away does wait, once and for at most two seconds, while a running estimate reads
