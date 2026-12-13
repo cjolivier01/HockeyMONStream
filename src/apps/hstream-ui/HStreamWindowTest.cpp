@@ -906,6 +906,21 @@ for line in sys.stdin:
   static void recheckRinkMap(HStreamWindow* window) {
     window->rink_framing_controls_->checkMap(true);
   }
+  // Takes the game's admission for the window and keeps it as a camera tab
+  // that plays its recording does: no pipeline runs, and Clean Stitching stays
+  // enabled. False while the admission's lock is busy.
+  static bool holdAdmissionAsCameraTab(HStreamWindow* window) {
+    if (!window->operation_token_.empty() || !window->beginGameOperation("pipeline"))
+      return false;
+    window->source_camera_index_ = 0;
+    return true;
+  }
+  // The camera stops: the window gives the admission back.
+  static bool releaseCameraTabAdmission(HStreamWindow* window) {
+    window->source_camera_index_ = -1;
+    window->releaseGameOperationIfStopped();
+    return window->operation_token_.empty();
+  }
   static void advancePipelineGeneration(HStreamWindow* window) {
     ++window->pipeline_run_generation_;
   }
@@ -12884,6 +12899,50 @@ bool test_clean_stitching_calibration(HStreamWindow* window) {
             window->logText().count("stitching calibration clean complete") == cleans_completed + 1 &&
                 !fs::exists(game_dir / "_hockeymon/s.png"),
             "Clean Stitching must work again once what it could not delete is gone"))
+      return false;
+  }
+  {
+    // Clean Stitching under an admission the window already holds, here as a
+    // camera tab holds one while it plays. Another desktop asks that owner to
+    // stop, as its ownership dialog does, and Clean is clicked before this
+    // window has polled. The cleanup must be refused and delete nothing.
+    const std::array<const char*, 2> artifacts{"hm_project.pto", "seam_file.png"};
+    const auto artifacts_present = [&] {
+      return std::all_of(artifacts.begin(), artifacts.end(), [&](const char* name) {
+        return fs::exists(game_dir / "_hockeymon" / name);
+      });
+    };
+    for (const char* name : artifacts)
+      std::ofstream(game_dir / "_hockeymon" / name) << "manual clean fixture\n";
+    if (!expect(
+            QTest::qWaitFor([&] { return HStreamWindowTestAccess::holdAdmissionAsCameraTab(window); }, 30000),
+            "The window must be able to take the game's admission"))
+      return false;
+    bool stop_requested = false;
+    if (auto admission = hm::game_operation::Lock::Acquire(game_dir); admission.ok()) {
+      const auto owner = (*admission)->Read();
+      stop_requested =
+          owner.ok() && owner->has_value() && (*admission)->RequestCancel((**owner).token, (**owner).revision).ok();
+    }
+    const int cleans_completed = window->logText().count("stitching calibration clean complete");
+    const int refusals = window->logText().count("Game operation cancelled; working outputs retained");
+    activate(clean_stitching);
+    const QString log = window->logText();
+    const bool refused = stop_requested &&
+        log.count("Game operation cancelled; working outputs retained") == refusals + 1 &&
+        log.count("stitching calibration clean complete") == cleans_completed && artifacts_present() &&
+        !log.mid(log.lastIndexOf("stitching calibration invalidation manual")).contains("step=invalidate ");
+    const bool released = HStreamWindowTestAccess::releaseCameraTabAdmission(window);
+    if (!expect(
+            refused,
+            "Clean Stitching under an admission that was asked to stop must be refused before it deletes anything") ||
+        !expect(released, "The window must give the admission back once its camera tab has stopped"))
+      return false;
+    activate(clean_stitching);
+    if (!expect(
+            window->logText().count("stitching calibration clean complete") == cleans_completed + 1 &&
+                !artifacts_present(),
+            "Clean Stitching must work again under an admission of its own"))
       return false;
   }
   game_id->setText(original_game_id);
