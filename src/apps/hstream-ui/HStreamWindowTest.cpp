@@ -1825,6 +1825,11 @@ for line in sys.stdin:
     return !window->pipeline_process_ || window->pipeline_process_->state() == QProcess::NotRunning;
   }
 
+  // The game whose admission Play inspects and then claims.
+  static std::string playGame(HStreamWindow* window) {
+    return window->gameDirectory(window->game_id_edit_->text().trimmed()).toStdString();
+  }
+
   static void refreshRunControls(HStreamWindow* window) {
     window->updateRunControls();
   }
@@ -2612,7 +2617,31 @@ T* require_child(HStreamWindow* window, const char* name) {
   return child;
 }
 
+// The window polls the game's admission and does not wait for its lock. A poll
+// that finds the lock taken, or an owner, shows the game as locked until the
+// next poll: "BUSY: game locked", Review ownership where Play was, and Create /
+// Load, Save and most controls disabled. One of the window's own background
+// readers can hold the lock at that moment, so the state can be wrong for a
+// poll interval, and a click made then does nothing or opens the ownership
+// dialog. Where the admission can be inspected and has no owner, this waits
+// for the poll that says so.
+void await_admission_poll(QAbstractButton* button) {
+  auto* window = dynamic_cast<HStreamWindow*>(button->window());
+  if (!window || !window->pipelineStateText().startsWith("BUSY:"))
+    return;
+  if (const auto owner = hm::game_operation::Inspect(HStreamWindowTestAccess::playGame(window));
+      !owner.ok() || owner->has_value())
+    return;
+  QElapsedTimer waited;
+  waited.start();
+  const bool polled = QTest::qWaitFor([window] { return !window->pipelineStateText().startsWith("BUSY:"); }, 10000);
+  std::cerr << "The window showed a game locked that nothing owns; waited " << waited.elapsed()
+            << " ms for its next poll before clicking " << button->objectName().toStdString()
+            << (polled ? "" : ", and it still shows the game locked") << '\n';
+}
+
 void activate(QAbstractButton* button, bool confirm_stop = true) {
+  await_admission_poll(button);
   // Ordinary fixture Stop clicks choose the safe default. Tests that inspect
   // publication consent install their own handler and opt out explicitly.
   QTimer stop_confirmation;
@@ -2643,22 +2672,50 @@ void activate(QAbstractButton* button, bool confirm_stop = true) {
   }
 }
 
-// Clicks Play. Play opens a modal ownership dialog when the game's admission
-// is held, even for the instant one of the window's own background readers
-// takes its lock, and nothing here answers that dialog: the click would block
-// until the suite's time limit. Closes the dialog instead and fails the case.
+// Clicks Play. Play inspects the game's admission and then claims it, and
+// waits for its lock neither time. Where it cannot inspect the admission, or
+// finds an owner, it opens a modal ownership dialog, and nothing here answers
+// that dialog: the click would block until the suite's time limit. It opens
+// the same dialog while the window's last poll found the lock taken (see
+// await_admission_poll). Where the claim finds the lock taken, it logs "Game
+// admission is busy" and starts nothing. The window's own work holds the
+// admission for moments at a time: loading a game runs short owned operations,
+// and a save restarts background readers that take the admission's lock. So
+// this waits until the window's poll shows Play and the admission can be
+// inspected and has no owner, and only then clicks. A reader can still take
+// the lock after the wait. That click started nothing: this closes the dialog,
+// if one opened, and clicks again. An admission that stays busy fails the case.
 bool play(HStreamWindow* window, QAbstractButton* start) {
-  bool admission_busy = false;
-  QTimer ownership;
-  QObject::connect(&ownership, &QTimer::timeout, window, [window, &admission_busy] {
-    if (auto* dialog = window->findChild<QDialog*>("gameOwnershipDialog"); dialog && dialog->isVisible()) {
-      admission_busy = true;
-      dialog->reject();
-    }
-  });
-  ownership.start(100);
-  activate(start);
-  return expect(!admission_busy, "The game's admission was busy when Play was clicked");
+  const std::string game = HStreamWindowTestAccess::playGame(window);
+  const auto admission_free = [window, &game] {
+    if (HStreamWindowTestAccess::reviewingOwnership(window))
+      return false;
+    const auto owner = hm::game_operation::Inspect(game);
+    return owner.ok() && !owner->has_value();
+  };
+  const QString lock_taken = "Game admission is busy";
+  for (int attempt = 0; attempt < 5 && QTest::qWaitFor(admission_free, 30000); ++attempt) {
+    bool dialog_opened = false;
+    QTimer ownership;
+    QObject::connect(&ownership, &QTimer::timeout, window, [window, &dialog_opened] {
+      if (auto* dialog = window->findChild<QDialog*>("gameOwnershipDialog"); dialog && dialog->isVisible()) {
+        dialog_opened = true;
+        dialog->reject();
+      }
+    });
+    ownership.start(100);
+    const auto locks_taken = window->logText().count(lock_taken);
+    activate(start);
+    // A click that logged a taken lock and has a run starting all the same is left alone.
+    const bool starting =
+        !HStreamWindowTestAccess::pipelineRetired(window) || HStreamWindowTestAccess::pipelineStartPending(window);
+    if (!dialog_opened && (starting || window->logText().count(lock_taken) == locks_taken))
+      return true;
+    std::cerr << "Play found the game's admission busy and "
+              << (dialog_opened ? "opened the ownership dialog" : "claimed nothing") << "; click " << attempt + 1
+              << " started nothing\n";
+  }
+  return expect(false, "The game's admission stayed busy when Play was clicked");
 }
 
 // Runs `open`, which blocks inside the crop editor's exec(), and hands the
