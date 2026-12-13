@@ -208,7 +208,7 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(timeline.timed_in_dialog(rows["scoreboard dialog"], steps), [])
         text = timeline.render(phases, steps, False).splitlines()
         leveling = next(index for index, line in enumerate(text) if "leveling dialog" in line)
-        self.assertEqual(text[leveling], "    10.0      10.3  leveling dialog             (operator)")
+        self.assertEqual(text[leveling], "    10.0      10.3  leveling dialog                 (operator)")
         self.assertEqual(
             text[leveling + 1],
             "               3.1    timed: leveling-open 0.40, leveling-preview 2.50, leveling-accept 0.10, "
@@ -219,7 +219,7 @@ class TimelineTest(unittest.TestCase):
         # A dialog without records, and every row that is not a dialog, gets no such line.
         self.assertEqual(sum(1 for line in text if "timed:" in line), 2)
         # The totals do not change: the rows stay the operator's, as the last line says.
-        self.assertIn("machine time 49.2 s, dialogs 40.8 s, total 90.0 s", text)
+        self.assertIn("machine time 49.2 s, operator 40.8 s, total 90.0 s", text)
         self.assertFalse(any(line != line.rstrip() for line in text))
 
     def test_runs_without_dialogs_name_the_projection_step(self):
@@ -341,7 +341,7 @@ class TimelineTest(unittest.TestCase):
                 ("first stitched frame", 1.0),
             ],
         )
-        self.assertEqual([step["step"] for step in timeline.collect_steps(events)], ["load-validate"])
+        self.assertEqual([step["step"] for step in timeline.collect_steps(events)], ["load-snapshot"])
         with self.assertRaisesRegex(ValueError, "holds 2 runs; there is no run 3"):
             timeline.read_log(SESSION_LOG.splitlines(), run=3)
         with self.assertRaisesRegex(ValueError, "holds 1 run; there is no run 0"):
