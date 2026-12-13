@@ -2468,6 +2468,19 @@ CPU reference sampler wraps end-relative samples to the frozen Playback start.
 Fresh automatic AMD calibration remains unavailable; this does not add an AMD
 pipeline calibration path or change saved calibration validation.
 
+`create_control_points` is shared, and so is what it does with calibration
+stills on both backends: it reads the frames' metadata ahead of the stills,
+from a GoPro chapter itself and with ExifTool from any other, tags only the
+stills a solve attempt reads or a plan or inspection keeps, passes ExifTool
+`-fast`, and decodes stills that are files ahead of the matcher.
+`calibration_stills_test`, `calibration_frame_exif_test` and
+`gopro_frame_metadata_test` pass under `--config=rocm` on `rocky`. Matching
+from memory needs a producer that
+gives `CalibrationFrameInput` its image readers. Only `ConfigureStitchingNv`
+does, for NVIDIA surfaces; an AMD capture producer would supply readers of
+its own frames the same way. There is none yet: fresh automatic AMD
+calibration remains unavailable.
+
 Canonical control configuration now resolves `video_out.tone` and `playback`
 instead of independent AMD tone/start/pacing defaults. Legacy AMD keys normalize
 within their original layer, and the shared camera mapper consumes

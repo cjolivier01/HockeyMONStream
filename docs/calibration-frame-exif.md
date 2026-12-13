@@ -1,9 +1,17 @@
 # Calibration frame EXIF
 
-Calibration input PNGs (`left.png`, `right.png`, and additional sampled pairs)
-retain camera metadata when their source recording contains GoPro GPMF or
-Insta360 metadata. This applies to both one-pass and configure-only calibration.
-The selected calibration pair keeps its EXIF when published to the game directory.
+Calibration stills retain camera metadata when their source recording contains
+GoPro GPMF or Insta360 metadata. This applies to both one-pass and
+configure-only calibration. The selected calibration pair keeps its EXIF when
+published to the game directory as `left.png` and `right.png`.
+
+A still is tagged just before a Hugin attempt reads it: the pair that ends up
+published, and any pair an earlier, rejected attempt read. With a selected-frame
+plan or match inspection every still is tagged before it is retained or
+published. Any other still stays untagged. A frame that came through an image
+reader is then never a file (`docs/calibration-wall-time.md`); a still a writer
+made, as for an end-relative sample, stays in the scratch directory without
+EXIF and is deleted with it. Calibration used to tag every sampled still.
 
 Available fields include camera make/model/serial, firmware, lens identity,
 focal length/aperture, exposure time, ISO, exposure compensation, white balance,
@@ -30,19 +38,110 @@ ExifTool 13.50 is downloaded with a pinned SHA-256 by Bazel. Debian packages
 ExifTool versions supplied by Ubuntu 22.04/24.04. No separate ExifTool install is
 needed for a Bazel build; Perl must be available on PATH.
 
-Metadata is read once per chapter per calibration operation, with a 90-second
-subprocess timeout and a 64 MiB extracted-metadata limit. Only EXIF-related tags
-and timing are retained. PNG writing changes metadata chunks without decoding
-or recompressing the pixels, and adds no GPU readback. Live sources and ordinary
-videos without recognized camera metadata are unchanged. Missing or malformed
-metadata logs a warning and leaves the calibration PNG usable; cancellation
-still cancels calibration.
+A frame's metadata comes from one of two readers. A frame of a GoPro chapter
+is read from the chapter's own metadata track, without ExifTool:
+`CalibrationFrameExifWriter` asks `frame_exif::ReadGoproRangeMetadata` (below)
+for that one frame, which takes milliseconds, and keeps the frame's tags under
+its chapter and time. They answer for that frame and for no other. A chapter
+that reader does not take (another camera, a remuxed file, a layout it was not
+compared on) is read whole by ExifTool, once per chapter per calibration
+operation and two chapters at a time, with a 90-second subprocess timeout and
+a 64 MiB extracted-metadata limit. Only EXIF-related tags and timing are
+retained, and what was read serves every still of that chapter. Once a chapter
+has gone to ExifTool, its other frames are not asked of the native reader.
+
+ExifTool's read walks the chapter's telemetry from end to end in Perl on one
+core. For an 11 GB chapter whose pages are in the cache it takes 7 to 10 s,
+and 9 to 13 s beside a solve. For a chapter that has not been read recently it
+waits for the data: eight such chapters, three at a time on a busy host, took
+9.8 to 108.5 s, and the last of them would have run into the 90-second limit,
+which leaves the chapter's stills untagged. The native read of a frame takes
+under a millisecond when the file's pages are cached, 0.3 to 1.0 ms in the
+solve timed in `docs/calibration-wall-time.md`, and 6 to 17 ms when they are
+not: 6 to 12 ms on the reader alone after the pages were dropped, 15 and 17 ms
+for the first read of each chapter from a new process on a busy host.
+
+The native reader's answer for a frame is what ExifTool's read gives for it,
+tag for tag and character for character, so a still's bytes do not depend on
+which reader tagged it. The two differ only where ExifTool gives nothing: it
+stops for a whole chapter on a fault in any sample, and at 90 seconds, where
+the native reader looks only at the samples the frame can fall into (see
+below) and tags the still. Every error status of the native reader sends the
+chapter to ExifTool, as a decline does. No status fails the tagging by itself:
+an error says nothing of what ExifTool would give, and ExifTool's read of the
+same file is what tagged the frame before the reader existed. Asking it keeps
+the tags where it can read what the reader could not, and gives its own
+failure, with the warning below, where it cannot. A range that is not one
+cannot reach the reader: the writer has already refused such a frame.
+`HSTREAM_FRAME_EXIF_READER=exiftool` in the process environment leaves every
+chapter to ExifTool. It is for the tests that compare the two readers and for
+finding which of them a difference comes from; it is not a setting, nothing
+saves it, and no configuration names it.
+
+When the frames come from at most two chapters, one of each camera,
+`CalibrationFrameExifWriter::ReadAhead` reads them on another thread from when
+calibration starts: the frames from their chapters, and with ExifTool a
+chapter that needs it, so that such a read runs beside everything that
+precedes the first tagged still, which waits for it. Frames from more
+chapters, as end-relative samples are, are read ahead only when every still is
+tagged. Otherwise a still's two frames are read when it is tagged, so a solve
+whose chapters go to ExifTool reads those of the pair it publishes and not,
+two at a time, those of every sample. Frames whose timestamp is known only
+once a writer has decoded them (end-relative stills) decide this after their
+writers. A frame that was read ahead under another time than its still's is
+read again when the still is tagged.
+
+PNG writing changes metadata chunks without decoding or recompressing the
+pixels, and adds no GPU readback. The write passes `-fast`: without it ExifTool
+checks the CRC of every PNG chunk in Perl, 5 seconds for an 8K still against
+0.25 for the tool run by hand and 0.4 to 1.0 inside calibration. The file it
+writes is the same byte for byte, for a still written by OpenCV and for one
+written by FFmpeg: the original with one `eXIf` chunk ahead of its image
+data. The EXIF is complete before Hugin copies a still: `pto_gen` reads it,
+and the review dialogs fingerprint the copy.
+
+Live sources and ordinary videos without recognized camera metadata are
+unchanged. Missing or malformed metadata logs a warning and leaves the
+calibration PNG usable; cancellation still cancels calibration, and stops a
+read that is still running. So does leaving calibration for any other reason.
+A chapter whose turn comes after either gets no ExifTool process.
+
+The reads are stopped, and their processes gone, before calibration removes
+its scratch directory. ExifTool starts with every descriptor its parent has
+open at that moment, among them a still that another thread is encoding or
+decoding, and keeps it until it exits. NFS cannot remove a directory around a
+file that a process holds. With the stills removed first, a solve that failed
+while such a read was running left its scratch directory behind: the still
+became a `.nfs` file until ExifTool was stopped, and nothing removed the
+emptied `hstream-calibration-input-*` directory afterwards.
+
+`calibration_frame_exif_test` covers the writer: both readers, a still tagged
+from a GoPro chapter with and without `HSTREAM_FRAME_EXIF_READER=exiftool`
+that has to come out the same byte for byte, a frame read ahead that is not
+read again, a frame that was not read ahead and gets its own tags, and a write
+that waits for the read started ahead of it instead of starting another.
+`calibration_stills_test` covers calibration's use of it: with a chapter that
+carries camera metadata, each still has the EXIF of its own frame when Hugin
+reads it, in the reader and the writer path, and so has every still a plan
+retains or an inspection publishes. With GoPro chapters a solve starts no
+ExifTool read, and hands Hugin the files the ExifTool path hands it. It also
+holds the order above, with a script in perl's place that never finishes and
+reports whether the scratch directory was still there when it was stopped,
+and that a cancellation ends a solve that waits for such a read. Both tests
+write their chapters themselves, so neither needs ffmpeg or footage:
+`TestCameraChapter.h` has the boxes of one second of video and an Insta360
+trailer, which ExifTool has to read, and `TestGoproChapter.h` the GoPro
+recordings that `gopro_frame_metadata_test` compares the two readers on. They
+need perl, which runs ExifTool: without it the first fails, and the second
+says in its last line that no EXIF was checked. Run as root, the second cannot
+make a still unwritable and says that as well.
 
 Run the metadata and transport tests with:
 
 ```sh
 bazelisk test --config=opt --cpu=k8 \
   //src/libs/stitching:calibration_frame_exif_test \
+  //src/libs/stitching:calibration_stills_test \
   //src/libs/common:decoded_frame_sequence_meta_test \
   //src/libs/common:decoded_frame_sequence_meta_validation_test \
   //src/libs/common:decoded_frame_sequence_meta_dso_test \
@@ -65,8 +164,9 @@ source file, not the synchronized pipeline timestamp.
 `frame_exif::ReadGoproRangeMetadata(video, first_seconds, last_seconds)` in
 `GoproFrameMetadata.*` reads a GoPro chapter's camera fields, and the telemetry
 of the frames from `first_seconds` to `last_seconds`, without ExifTool.
-`CalibrationFrameExifWriter` does not call it yet: the ExifTool read above is
-still the one in use.
+`CalibrationFrameExifWriter` calls it for each frame it tags, with that frame's
+time as both ends of the range, and goes to ExifTool for the chapter when it
+returns nothing or an error.
 
 Its result is a `GoproRangeMetadata`, on purpose not the `Metadata` the writer
 keeps one of per chapter. ExifTool's `Metadata` covers its whole chapter; this
@@ -80,8 +180,9 @@ samples of the range, are private: `gopro_frame_metadata_test` reaches them
 through a friend type it defines, to compare them with ExifTool's, and no
 other caller can build a `Metadata` from a range. A writer that keeps a result
 reads again when `ForFrame` gives nothing. A read for one frame takes
-milliseconds, so the simple use is one read per frame, or one for frames that
-lie together. A range of minutes reads every packet in it.
+milliseconds, so the simple use is one read per frame, which is what the
+writer does: it keeps the frame's tags and nothing else of the result. A range
+of minutes reads every packet in it.
 
 The reader itself is `ReadGoproFrameDocument` in `GoproFrameDocument.*`. It
 writes the part of ExifTool's JSON that `Parse` reads, with the keys ExifTool
@@ -328,11 +429,21 @@ compared, on 1331899 frames, and 14 declined. Of 3000 damaged ones the reader
 still took 2121, which agreed on 4586265 frames, and declined 879. ExifTool
 read every recording the reader took.
 
+Those comparisons were made before the reader looked at the video sample
+description. With that rule in, the fourteen chapters of the one game were
+compared again the same way, without a difference: 20 frame times, every
+sample, 4000 single-frame reads and 30 ranges each. A read of the frame at
+0.5 s took the same 594 of the 1169 camera files and gave the same tags.
+`--random 200 51` compared 198 recordings on 274726 frames and `--damaged 500
+11` the 350 the reader still took on 750865 frames, without a difference and
+without a recording that ExifTool stopped on.
+
 The same day, 34 further recordings were built with fixtures that are not kept
 in the test, most of them to vary what the reader does not check: other orders
 of `moov`'s children and of the GPS streams, several exposure, ISO and GPS
 streams in a packet, telemetry outside a stream, several `mdat` atoms, a second
 `tkhd` and an edit list in the GPMF track, flags on its sample tables, other
 atoms in the video sample description. The reader took all 34 and agreed with
-ExifTool on 40312 single-frame reads. The samples of one differ, the recording
-with the `JPEG` atom described above.
+ExifTool on 40312 single-frame reads. The samples of one differed, the
+recording with the `JPEG` atom described above; the reader declines it now, as
+it does the others that put another atom into the video sample description.

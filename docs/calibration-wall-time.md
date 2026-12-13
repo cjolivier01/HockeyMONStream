@@ -18,6 +18,26 @@ while other jobs used some of the CPU.
 
 ## Three timelines
 
+Timelines 1 and 2 were taken before the stills path changed (timeline 3). Their
+rows for writing, tagging and reloading the stills are what that change removed
+from a solve that captures its frames. A solve from retained PNGs, as in
+timeline 2, now decodes them four pairs at a time. That flow has not been run
+again in the desktop. A CPU harness around `configure_stitching`, with eight
+retained 8K stills on NFS and the page cache dropped, spent 3.1 and 3.2 s in
+two runs where timeline 2 has 9.9 s: 0.8 s decoding, 0.7 s in AKAZE, and
+1.7 s on the inspection images and the published match inputs, one pair after
+another.
+
+That harness is not in the repository, so its three figures here cannot be
+repeated from a checkout: this one, the cost of retaining a plan's stills and
+the harness memory peaks below. It was a scratch program that called
+`configure_stitching` with copies of two real 8K stills, as image readers or
+as a retained plan, with scripts in place of Hugin's tools so that it stopped
+at the first solve attempt, and printed the timing records and its own
+resident size. The time to encode eight stills at once, under "Stills are
+written when something reads them", came from another scratch benchmark and
+cannot be repeated from a checkout either.
+
 ### 1. A new game, played in Program mode
 
 Two desktop runs, of 2026-12-05 and 2026-12-11, read from the UI run logs in
@@ -89,7 +109,7 @@ An earlier run of the same flow on a quieter host took `nona` 16.5 s and
 
 A new game with `hstream-cli --stitching-calibration-only --enable-sinks=FAKE`,
 default framing (uncropped 16673x5418 canvas, no dialogs), game on NFS. These
-are the `HSTREAM_TIMING` records described below.
+are the `HSTREAM_TIMING` records described below. At `2d24e2302`:
 
 | At | Took | Step |
 | ---: | ---: | --- |
@@ -104,23 +124,92 @@ are the `HSTREAM_TIMING` records described below.
 | 109.4 s | 8.4 s | Load the stitcher: validation with snapshot 5.9 s, masks 0.4 s, verification 1.9 s, GPU 0.1 s |
 
 The same run on local disk loads the stitcher in 0.9 s; everything else is
-within a few seconds of the NFS figures.
+within a few seconds of the NFS figures. `enblend` took between 10 and 30 s
+over nine runs with the same stills and control points.
+
+The first four rows are the 46.0 s from the captured frames to Hugin's first
+tool; a run of the same command just before the stills path changed took
+46.9 s there. They now take 3.0 s, in each of two runs, and the solve
+publishes the same bytes: `left.png`, `right.png`, `hm_project.pto` and
+`autooptimiser_out.pto` have the SHA-256 of the earlier run's. Counted from
+the captured frames:
+
+| At | Took | Step |
+| ---: | ---: | --- |
+| 0.0 s | 8 ms | Read the configuration. The eight frames' metadata is read from their two chapters on another thread, 0.3 to 1.0 ms a frame |
+| 0.0 s | 0.35 s | Eight GPU downloads, 41 to 45 ms each |
+| 0.4 s | 0.7 s | AKAZE on the four pairs at once (0.29 s for a pair on its own) |
+| 1.1 s | 1.2 s | Encode the representative pair's two PNGs, side by side |
+| 2.3 s | 0.7 s | Tag the two PNGs, side by side |
+
+The two chapters are GoPro's, so each frame's metadata comes from its chapter
+(`frame-exif-native`) and nothing waits for ExifTool. A chapter the native
+reader does not take is read by ExifTool beside the same steps, and the first
+tagged still waits for that read: with both chapters forced through ExifTool
+(`HSTREAM_FRAME_EXIF_READER=exiftool`) the same run took 9.9 s here, with
+the read at 9.1 and 9.2 s. Earlier runs of that path took 9.7 to 10.5 s
+undisturbed and 13.9 to 22.6 s on a busier host, everything but the wait
+being 3.1 to 4.2 s. Both paths publish the same bytes.
 
 ## What the time is spent on
 
-- **ExifTool, about 30 s.** Each PNG rewrite takes 5 to 6 s because ExifTool
-  checks every chunk's CRC in Perl; `-fast` gives the same bytes in 0.3 s. The
-  `-ee` read parses a whole chapter's telemetry to tag one frame.
-- **Six stills nobody keeps.** The four pairs are consecutive frames, 50 ms of
-  video: nothing sets `calibration-sample-span-ns`. All eight are encoded,
-  tagged, read back and decoded for a matcher that shrinks them to 1920 pixels
-  of 8-bit gray. Only the best pair goes on to Hugin; the rest are deleted.
-  AKAZE itself is 0.29 s a pair.
+- **Frame metadata: milliseconds from a GoPro chapter.**
+  `frame_exif::ReadGoproRangeMetadata` reads one frame's metadata from the
+  chapter's own metadata track and gives the tags ExifTool's read gives. The
+  eight frames of timeline 3 took 0.3 to 1.0 ms each, on another thread
+  while the frames were downloaded. `docs/calibration-frame-exif.md` says what
+  the reader takes and how it was compared.
+- **ExifTool's metadata read, for every other chapter: 7 to 10 s cached, up
+  to minutes not.** The `-ee` read parses a whole chapter's telemetry to tag
+  one frame. It is one thread of Perl: 7.6 s of CPU for 30 MB read from the
+  11 GB file on an idle core. For frames from one chapter of each camera it
+  starts with calibration and runs beside the downloads, the matching and the
+  encode. It is slower beside them than alone: 9.0 s of wall time and 8.4 s
+  of CPU for each chapter's process in the quietest run, against 7.7 s and
+  7.6 s when nothing else ran, and 21.5 s of wall time in the run taken while
+  the host was busiest. A chapter that has not been read recently makes it
+  wait for the data, which is what a first calibration meets: eight such
+  chapters, read three at a time while other jobs ran, took 9.8, 11.0, 21.1,
+  24.6, 34.9, 62.9, 72.8 and 108.5 s. The writer stops a read at 90 s and
+  leaves that chapter's stills untagged. Frames from more chapters, as
+  end-relative samples are, are read ahead only when every still is tagged:
+  a plain solve reads the two chapters of the pair it publishes once that
+  pair is known. With four samples from four chapter pairs that ExifTool
+  read, writing and tagging the solve's stills took 12.1 s that way, and
+  46.6 s when all eight chapters were read. With the native reader that step
+  takes 0.6 s: two reads of under a millisecond and the tag. The eight seeked
+  stills of such a run take 31 to 40 s to write, which nothing here changes.
+- **ExifTool's PNG rewrite, 0.6 s.** It took 5 to 6 s a still because ExifTool
+  checked every chunk's CRC in Perl. With `-fast` it writes the same bytes in
+  0.25 s run by hand and in 0.4 to 1.0 s inside calibration, on local disk as
+  on NFS.
+- **Stills are written when something reads them.** The four pairs are
+  consecutive frames, 50 ms of video: nothing sets
+  `calibration-sample-span-ns`. The matcher, which shrinks a frame to 1920
+  pixels of 8-bit gray, takes them from memory, and only the pair a Hugin
+  attempt reads is encoded and tagged. A selected-frame plan or match
+  inspection keeps every still: those are encoded on up to eight threads
+  (eight at once took 1.4 s on local disk in a benchmark, one took 1.0 s) and
+  tagged two at a time, and the matcher takes the frames that were downloaded
+  for them. A larger set is matched from its stills, decoded four pairs at a
+  time, as retained and writer-made stills are.
+- **Host memory, 2.2 GiB above the idle pipeline while pairs are matched.**
+  At most eight frames are in memory: 1.6 GB of 16-bit frames, or 1.1 GB of
+  8-bit frames with their alpha channel and 0.8 GB of the matcher's copies
+  without it. The four matchers that run beside each other allocate on top of
+  that. `hstream-cli`'s resident size went from 4.1 GiB with the frames
+  captured to 6.3 GiB during matching; the whole run peaked at 5.25 GiB
+  before. In the CPU harness the peak was 2.8 GiB above the process before
+  calibration for a plain solve and 3.0 GiB with every still kept or retained.
+- **Retaining a plan's stills, 6 to 20 s.** `PublishPlayerFrameInputs` copies,
+  hashes, decodes for a thumbnail and syncs the eight stills one after
+  another. In the CPU harness that took 6 s on local disk and 20 s on NFS,
+  after 1.8 s for the downloads and encodes.
 - **`nona`, 16 to 32 s.** About 11 s of every run is one thread writing the
   coordinate maps. The remapped RGBA pixels, two thirds of the bytes, are read
   by `enblend` only: the stitcher reads the placement tags, the maps and the
   seam.
-- **`enblend`, 15 to 25 s.** Nearly all of it is OpenMP threads spinning
+- **`enblend`, 10 to 30 s.** Nearly all of it is OpenMP threads spinning
   while they wait. With `OMP_WAIT_POLICY=passive` in its environment the same
   cropped render takes 4.3 s instead of 15.6 s (7.8 CPU-seconds instead of
   177) and writes the same seam mask for the same inputs. `nona` does not
@@ -140,23 +229,18 @@ within a few seconds of the NFS figures.
   on the UI thread, then runs `nona` on the full-size stills for a 1600 pixel
   preview. The crop dialog also keeps Accept disabled until a CPU run of two
   models finishes (8.8 s), even for a manual crop.
-- **A metadata read without ExifTool, not used yet.**
-  `frame_exif::ReadGoproRangeMetadata` reads a GoPro chapter's camera fields
-  and the telemetry of the frames asked for from the chapter's own metadata
-  track, and gives the tags ExifTool's `-ee` read gives. For one frame of an
-  11 GB chapter on NFS it takes 6 to 12 ms with the file's pages not cached
-  and 0.5 to 0.8 ms with them cached. The stills are still tagged from
-  ExifTool's read: `CalibrationFrameExifWriter` does not call the reader, and
-  no calibration prints its `frame-exif-native` record.
-  `docs/calibration-frame-exif.md` says what it takes and how it was compared.
 
 ## What runs more than once
 
 | Work | Times | Why |
 | --- | ---: | --- |
 | Full `nona` and `enblend` | 1 per solve, 1 more per saved leveling or crop edit | The dialogs inside a solve come before the render. An edit saved afterwards is a reframe: maps, seam and panorama are built again and the rink mask and scoreboard are invalidated. Leveling and crop saved separately are two reframes. |
-| PNG encode, ExifTool rewrite, PNG decode | 8 each | Four pairs, six of the eight discarded |
-| Decode of `left.png` and `right.png` | 2 in the matcher, 2 per `nona` run, 2 per dialog | Every tool starts from the files |
+| PNG encode | 2 for each pair a solve attempt reads; 8 with a plan or match inspection, and for a writer-made set | A reader's frame becomes a file when an attempt reads it or something keeps it. Writers make their files before matching |
+| ExifTool rewrite | 2 for each pair a solve attempt reads; 8 with a plan or match inspection | A still is tagged before an attempt reads it or before it is kept. The rest stay untagged |
+| Read of a frame's metadata from its GoPro chapter | 8 when the frames come from one chapter of each camera or every still is tagged; otherwise 2 for each pair a solve attempt reads | Milliseconds each. A frame is read once |
+| ExifTool read of a chapter | None for a GoPro chapter the native reader takes. For any other: 2 for frames from one chapter of each camera; otherwise 2 for each pair a solve attempt reads, or every chapter with a plan or match inspection | Only a tagged still needs its chapter |
+| GPU download of a calibration frame | 8, and 2 more for each fallback pair that is tried | Only the frames of the pair with the most matches stay in memory for their stills |
+| Decode of `left.png` and `right.png` | 2 per `nona` run, 2 per dialog; 8 in the matcher for retained or writer-made stills | Every tool starts from the files |
 | SHA-256 of the 624 MB generation | 6 per solve, 17 with the mask and playback passes, 8 per reframe | NFS only |
 | Stitcher load with snapshot | 2 in calibration mode, 3 in Program mode | One per pipeline |
 | Pipeline build and configuration | 2 in calibration mode, 3 in Program mode | Alignment, mask, playback |
@@ -177,13 +261,19 @@ readers anchor `HSTREAM_CALIBRATION stage=` and do not match them. The failure
 synthesis keeps any line that names enblend or autooptimiser, which a tool's
 timing does, so `stitching/CalibrationFailure` drops `HSTREAM_TIMING` lines by
 name; a new reader that filters on text has to do the same. Timed today: each
-calibration still written (`frame-write`), EXIF tagging (`frame-exif`), each
-pair's reload and match (`feature-load`, `feature-match`), every Hugin tool
-(`tool`), staged-map validation (`canvas-validate`), publication
-(`publish-prepare`, `publish-commit`) and the four parts of a stitcher load
-(`stitcher/load-validate`, `load-masks`, `load-verify`, `load-gpu`). Process
-start to the first frame, pipeline teardown and rebuild, the mask pass and the
-dialogs' own work have phase boundaries only.
+calibration frame downloaded (`frame-download`), each still encoded
+(`frame-encode`) or produced by a writer (`frame-write`), each frame's
+metadata read from its chapter (`frame-exif-native`, which says why when it
+leaves the chapter to ExifTool), each chapter ExifTool reads
+(`frame-exif-read`), each still tagged (`frame-exif-write`),
+each pair decoded from files (`feature-load`) and matched (`feature-match`),
+every Hugin tool (`tool`), staged-map validation (`canvas-validate`),
+publication (`publish-prepare`, `publish-commit`) and the four parts of a
+stitcher load (`stitcher/load-validate`, `load-masks`, `load-verify`,
+`load-gpu`). Records from worker threads overlap: an ExifTool read ends long
+after the steps it ran beside. Process start to the first frame, pipeline
+teardown and rebuild, the mask pass and the dialogs' own work have phase
+boundaries only.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
 of each step; `--steps` lists every record in time order. It reads a desktop
@@ -196,7 +286,12 @@ tool knows it by that and says so. A finished calibration without a feature
 or canvas record is no sign of one: a Program run that only makes its rink
 mask prints just that. Operator time in the leveling, crop and scoreboard
 dialogs is shown and kept out of the machine total, together with whatever
-the dialog computes in that interval.
+the dialog computes in that interval. The stills appear in three phases:
+"write and tag calibration stills" before matching, which is where a plan, an
+inspection or a writer puts every still; "load stills and match features";
+and "write and tag the solve's stills", the pair written after matching for
+Hugin. The optimizer stage reports that last one as started before Hugin's
+own start.
 
 A log is read as one run. The desktop opens a run with an `archive job log:`,
 `stitching calibration clean command` or `pipeline command` line, and the
@@ -246,6 +341,11 @@ HSTREAM_DIAGNOSTICS_DIR=$out/diagnostics \
   > $out/cli.log
 scripts/calibration_timeline.py $out/cli.log --steps
 ```
+
+The game's chapters are GoPro's, so the run reads its frames' metadata from
+them. With `HSTREAM_FRAME_EXIF_READER=exiftool` in the environment it reads
+both chapters with ExifTool instead, which is what a chapter the native reader
+does not take costs.
 
 Timeline 2 is the desktop on the copy with the saved state. A saved
 configuration holds absolute paths, so the copy is bound over the game's own
@@ -311,8 +411,8 @@ dialogs. What each step has to become:
 | --- | ---: | ---: |
 | `hstream-cli --clean` helper process | 1.0 to 3.2 s | 0, removed |
 | Process start to the captured frames | 5.2 to 13.0 s | 2.0 s |
-| Stills: download, encode what is kept, tag | 39.8 s | 1.5 s |
-| Match features | 6.2 s | 1.0 s |
+| Stills: download, encode what is kept, tag | 2.3 s | 1.5 s |
+| Match features | 0.7 s | 1.0 s |
 | Hugin project, optimizer, projection | 1.1 s | 0.5 s |
 | Leveling dialog's own work | 7.1 s | 0.5 s |
 | Crop dialog's own work | 15.2 s | 0.5 s |
