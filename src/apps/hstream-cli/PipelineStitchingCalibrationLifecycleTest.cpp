@@ -1032,6 +1032,14 @@ int main(int argc, char** argv) {
             capture_bands(timed.output()) > 1 &&
                 retained_input_is_the_snapshot(game, frame["input_id"].as<std::string>("")),
             "The retained input, captured in several bands, must hold the frame the mask was made from");
+        // The forced profile's session is a stand-in, created the way the
+        // model's is: started beside the capture and taken for inference, so
+        // no session is created that does not run one.
+        ok &= expect(
+            timed.output().find("step=rink-session-wait ") != std::string::npos &&
+                count_occurrences(timed.output(), "step=rink-session ", 0, timed.output().size()) ==
+                    count_occurrences(timed.output(), "step=rink-infer ", 0, timed.output().size()),
+            "Mask preparation must take the session it started beside the capture");
         const std::string restart_event = "HSTREAM_CALIBRATION stage=playback-restart status=complete";
         const size_t restart = timed.output().find(restart_event);
         ok &= expect(
@@ -1094,6 +1102,50 @@ int main(int argc, char** argv) {
         "Cancellation must not publish a replacement mask or alter alignment");
     if (!ok) {
       cancelled.DumpOutput("cancelled mask");
+      std::cerr << "fixture retained at " << root << '\n';
+      return 1;
+    }
+    // A Stop while the session is still being created, five seconds here, and
+    // the mask is waiting for it. The stitcher gives its frame up without the
+    // session: its worker reports the cancellation before the creation ends.
+    // The process then waits for the creation where it destroys the stitcher,
+    // and exits.
+    ::setenv("HM_TEST_RINK_SESSION_DELAY_MS", "5000", 1);
+    PipelineProcess creating;
+    int creating_exit = -1;
+    ok &= expect(
+        creating.Start(
+            argv[1], pipeline_config, game_root, plugin_directory, "timed-mask", 128, false, "00:00:59.900", 1),
+        "Mask preparation with a slow session must start");
+    ::unsetenv("HM_TEST_RINK_SESSION_DELAY_MS");
+    ok &= expect(
+        creating.WaitFor("step=mask-readback ", 0, kCalibrationTimeout),
+        "The slow-session fixture must reach the frame its mask is made from");
+    ok &= expect(
+        creating.Interrupt() && creating.WaitForExit(&creating_exit),
+        "A Stop during the session's creation must stop the pipeline");
+    {
+      // The stitcher prints the status twice and its worker once more when the
+      // frame has returned: all three come before the creation's own record.
+      const std::string cancellation = "Rink-mask calibration cancelled before inference";
+      const std::string& output = creating.output();
+      const size_t session = output.find("step=rink-session ");
+      ok &= expect(
+          session != std::string::npos && count_occurrences(output, cancellation, 0, output.size()) == 3 &&
+              count_occurrences(output, cancellation, 0, session) == 3,
+          "A Stop during the session's creation must end the stitcher's frame before the creation ends");
+      ok &= expect(
+          output.find("step=rink-infer ") == std::string::npos &&
+              output.find("stage=playback-restart status=complete") == std::string::npos,
+          "A Stop during the session's creation must not run inference or restart playback");
+    }
+    config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    ok &= expect(
+        config["rink"]["mask_frame"]["selection"].as<std::string>() == "00:00:05" &&
+            config["rink"]["stitched_output_generation"].as<std::string>() == first_generation,
+        "A Stop during the session's creation must not publish a mask or alter alignment");
+    if (!ok) {
+      creating.DumpOutput("mask stopped during session creation");
       std::cerr << "fixture retained at " << root << '\n';
       return 1;
     }

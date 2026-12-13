@@ -11,8 +11,10 @@
 #include "hstream/src/libs/stitching/RinkSegmentation.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <cstring>
 #include <filesystem>
@@ -21,6 +23,9 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1653,18 +1658,180 @@ int main() {
         }
       }
       {
-        // The model's session may be started before the call. The forced
-        // profile has no model, so nothing is started and the mask is the same.
         const auto mask_bytes = [&] {
           std::ifstream stream(saved_state(timed) / "rink_mask_0.png", std::ios::binary);
           return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
         };
         const std::string first_mask = mask_bytes();
+        // The model's session may be created ahead of the call, on another
+        // thread. A creator of the test's stands in for the model: it counts
+        // its sessions, and a creation can be held until the test lets it go.
+        struct SessionProbe {
+          std::mutex mutex;
+          std::condition_variable changed;
+          bool hold{false};
+          int started{0};
+          int running{0};
+          int most_running{0};
+          int sessions{0};
+          int inferences{0};
+          std::thread::id creating_thread;
+          std::thread::id releasing_thread;
+        } probe;
+        struct Session {
+          explicit Session(SessionProbe& counted) : probe(counted) {}
+          ~Session() {
+            std::lock_guard<std::mutex> lock(probe.mutex);
+            --probe.sessions;
+            probe.releasing_thread = std::this_thread::get_id();
+            probe.changed.notify_all();
+          }
+          SessionProbe& probe;
+        };
+        const RinkModelPrewarm::Creator create = [&probe]() -> absl::StatusOr<RinkInference> {
+          std::unique_lock<std::mutex> lock(probe.mutex);
+          ++probe.started;
+          probe.most_running = std::max(probe.most_running, ++probe.running);
+          probe.creating_thread = std::this_thread::get_id();
+          probe.changed.notify_all();
+          // A test that fails to let a creation go fails on what it expects
+          // next, half a minute later, instead of never ending.
+          probe.changed.wait_for(lock, std::chrono::seconds(30), [&] { return !probe.hold; });
+          ++probe.sessions;
+          --probe.running;
+          probe.changed.notify_all();
+          // A rink no other profile of this test draws: columns 8 to 15, rows 6 to 17.
+          return RinkInference(
+              [session = std::make_shared<Session>(probe)](
+                  const cv::Mat& image, const std::function<bool()>&) -> absl::StatusOr<RinkProfile> {
+                {
+                  std::lock_guard<std::mutex> counting(session->probe.mutex);
+                  ++session->probe.inferences;
+                }
+                const cv::Rect rink(8, 6, 8, 12);
+                RinkProfile found;
+                found.masks.push_back(cv::Mat::zeros(image.rows, image.cols, CV_8U));
+                found.masks[0](rink).setTo(255);
+                found.combined_mask = found.masks[0].clone();
+                found.centroid = cv::Point2d(rink.x + rink.width / 2.0, rink.y + rink.height / 2.0);
+                found.combined_bbox = cv::Rect2d(rink.x, rink.y, rink.width, rink.height);
+                found.scores.push_back(1.0f);
+                return found;
+              });
+        };
+        const auto probed = [&probe](int SessionProbe::* count) {
+          std::lock_guard<std::mutex> lock(probe.mutex);
+          return probe.*count;
+        };
+        const auto probed_thread = [&probe](std::thread::id SessionProbe::* thread) {
+          std::lock_guard<std::mutex> lock(probe.mutex);
+          return probe.*thread;
+        };
+        {
+          // Created ahead, taken, used for one inference and released before
+          // the mask is published.
+          RinkModelPrewarm prewarmed(create);
+          prewarmed.Start();
+          const bool pending = prewarmed.pending();
+          const auto made =
+              create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, &prewarmed);
+          const cv::Mat mask = cv::imread((saved_state(timed) / "rink_mask_0.png").string(), cv::IMREAD_GRAYSCALE);
+          ok &= expect(
+              made.ok() && pending && !prewarmed.pending() && probed(&SessionProbe::started) == 1 &&
+                  probed(&SessionProbe::inferences) == 1 && probed(&SessionProbe::sessions) == 0 &&
+                  probed_thread(&SessionProbe::creating_thread) != std::this_thread::get_id() && !mask.empty() &&
+                  mask.at<uint8_t>(12, 10) == 255 && mask.at<uint8_t>(12, 20) == 0,
+              "a session created ahead must be taken, used for the mask and released");
+        }
+        {
+          // A Stop while the session is still being created. The mask attempt
+          // ends at once, giving the session up does not wait for it, and the
+          // thread that creates it is the one that drops it.
+          {
+            std::lock_guard<std::mutex> lock(probe.mutex);
+            probe.hold = true;
+          }
+          // The Stop comes once the frame was read and the attempt has waited
+          // for the session for a while: the wait is what sees it.
+          std::optional<std::chrono::steady_clock::time_point> read;
+          const auto held_reader = [&]() -> absl::StatusOr<cv::Mat> {
+            read = std::chrono::steady_clock::now();
+            return reader();
+          };
+          const auto stop_while_waiting = [&] {
+            return read && std::chrono::steady_clock::now() - *read > std::chrono::milliseconds(50);
+          };
+          {
+            RinkModelPrewarm prewarmed(create);
+            prewarmed.Start();
+            {
+              std::unique_lock<std::mutex> lock(probe.mutex);
+              probe.changed.wait(lock, [&] { return probe.running == 1; });
+            }
+            const auto stopped = create_field_mask(
+                timed.string(), held_reader, *output, {}, stop_while_waiting, {}, description.frame, &prewarmed);
+            ok &= expect(
+                absl::IsCancelled(stopped) && prewarmed.pending() && probed(&SessionProbe::running) == 1,
+                "a Stop while the session is being created must end the mask attempt without waiting for it");
+            prewarmed.Discard();
+            ok &= expect(
+                !prewarmed.pending() && probed(&SessionProbe::running) == 1,
+                "giving a session up must not wait for its creation");
+            // The creation that is still running serves the next attempt:
+            // there are never two.
+            prewarmed.Start();
+            ok &= expect(
+                prewarmed.pending() && probed(&SessionProbe::started) == 2 && probed(&SessionProbe::running) == 1,
+                "a creation still running must be adopted, not waited for or joined by a second one");
+            prewarmed.Discard();
+            {
+              std::lock_guard<std::mutex> lock(probe.mutex);
+              probe.hold = false;
+            }
+            probe.changed.notify_all();
+          }
+          ok &= expect(
+              probed(&SessionProbe::started) == 2 && probed(&SessionProbe::sessions) == 0 &&
+                  probed(&SessionProbe::inferences) == 1 &&
+                  probed_thread(&SessionProbe::releasing_thread) == probed_thread(&SessionProbe::creating_thread) &&
+                  probed_thread(&SessionProbe::creating_thread) != std::this_thread::get_id(),
+              "a session given up during its creation must be dropped by the thread that created it");
+          // One given up after its creation goes too, with the call or as soon
+          // as its thread has it, while the prewarm lives on. The next attempt
+          // gets a session of its own.
+          RinkModelPrewarm prewarmed(create);
+          prewarmed.Start();
+          const auto reached = [&probe](int started, int sessions) {
+            std::unique_lock<std::mutex> lock(probe.mutex);
+            return probe.changed.wait_for(lock, std::chrono::seconds(30), [&] {
+              return probe.started == started && probe.running == 0 && probe.sessions == sessions;
+            });
+          };
+          const bool created = reached(3, 1);
+          prewarmed.Discard();
+          ok &= expect(
+              created && reached(3, 0) && !prewarmed.pending(),
+              "a session given up after its creation must be dropped while the prewarm lives on");
+          prewarmed.Start();
+          auto taken = prewarmed.Take();
+          ok &= expect(
+              taken.ok() && reached(4, 1) && !prewarmed.pending() &&
+                  absl::IsFailedPrecondition(prewarmed.Take().status()),
+              "a Start after a session was given up must create one more, to be taken once");
+          taken = absl::CancelledError("released");
+          ok &= expect(
+              reached(4, 0) && probed(&SessionProbe::most_running) == 1,
+              "the creations of one prewarm must never run together");
+        }
+        ok &= expect(probed(&SessionProbe::sessions) == 0, "a session nobody took must not outlive its prewarm");
+        // The forced profile's session is a stand-in created the same way, and
+        // publishes the forced mask again.
         {
           RinkModelPrewarm prewarmed;
+          prewarmed.Start();
           ok &= expect(
               create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, &prewarmed).ok() &&
-                  !first_mask.empty() && mask_bytes() == first_mask,
+                  !prewarmed.pending() && !first_mask.empty() && mask_bytes() == first_mask,
               "a mask made with a prewarmed model handle must publish the same mask");
         }
         // A session that cannot be created fails the mask the same way whether
@@ -1675,10 +1842,12 @@ int main() {
         absl::Status ahead;
         {
           RinkModelPrewarm prewarmed;
+          prewarmed.Start();
           ahead = create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, &prewarmed);
         }
         {
           RinkModelPrewarm never_taken;
+          never_taken.Start();
         }
         ::unsetenv("HM_RINK_ONNX_MODEL");
         ::setenv("HM_TEST_RINK_FORCE_PROFILE", "1", 1);

@@ -2709,17 +2709,28 @@ absl::Status StitcherPriv::GenerateOutput(
           // A reload after a live rotation creates it afterwards, as it always
           // did: an attempt there can end before inference, when a newer
           // authorization owns publication.
-          std::optional<stitching::RinkModelPrewarm> rink_model;
+          // However this attempt ends, it does not wait for a session it did
+          // not use: a Stop during the capture is answered when the capture
+          // returns. The thread creating the session drops it, and a later
+          // attempt adopts that creation or the stitcher's destruction waits
+          // for it.
+          const struct DiscardUnusedRinkModel {
+            stitching::RinkModelPrewarm& model;
+            ~DiscardUnusedRinkModel() {
+              model.Discard();
+            }
+          } discard_unused_rink_model{rink_model_};
           if (requested_time != "auto") {
             if (mask_preparation_) {
               // What inference allocates on the GPU still comes before the
               // session, as when they were made in turn: a GPU without room for
-              // all of it keeps these and runs the model on the CPU.
+              // all of it keeps these and runs the model on the CPU. A creation
+              // adopted from an earlier attempt began after the same allocations.
               if (stitcher_rgb10_fp16_)
                 HM_RETURN_IF_ERROR(use_mask_canvas());
               else if (rotates_stitched_output(applied_post_stitch_rotation))
                 HM_RETURN_IF_ERROR(ensure_rotation_scratch(field_mask_surface, canvas->width(), canvas->height()));
-              rink_model.emplace();
+              rink_model_.Start();
             }
             stitching::RinkMaskInputLimits limits;
             if (mask_input_limits_) {
@@ -2854,7 +2865,7 @@ absl::Status StitcherPriv::GenerateOutput(
               [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
               output_authorization_id,
               frame,
-              rink_model ? &*rink_model : nullptr);
+              &rink_model_);
           std::cout << "Rink-mask inference/publication: elapsed-ms="
                     << std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now() - inference_started)

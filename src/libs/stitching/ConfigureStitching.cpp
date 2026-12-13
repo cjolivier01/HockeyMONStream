@@ -39,7 +39,6 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
-#include <future>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -6227,33 +6226,126 @@ absl::Status review_saved_field_mask(
 }
 
 namespace {
-absl::StatusOr<std::unique_ptr<RinkSegmentation>> create_rink_mask_model() {
+absl::StatusOr<RinkInference> create_rink_mask_model() {
   hm::ScopedStepTimer timer("calibration", "rink-session");
+  if (forced_test_rink_profile_enabled()) {
+    // Tests have no model. Their session draws the forced profile and takes as
+    // long to create as a test asks; like the model's, that is not interrupted.
+    if (const char* delay = std::getenv("HM_TEST_RINK_SESSION_DELAY_MS"))
+      std::this_thread::sleep_for(std::chrono::milliseconds(std::clamp(std::strtol(delay, nullptr, 10), 0L, 10'000L)));
+    return RinkInference([](const cv::Mat& image, const std::function<bool()>&) -> absl::StatusOr<RinkProfile> {
+      return make_forced_test_rink_profile(image);
+    });
+  }
   fs::path model_path;
   HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
-  return RinkSegmentation::Create(model_path.string(), [] {
-    report_calibration_progress(
-        "rink-mask", "started", "GPU memory exhausted; finding the ice surface on CPU (may take longer)");
+  std::unique_ptr<RinkSegmentation> model;
+  HM_ASSIGN_OR_RETURN(
+      model, RinkSegmentation::Create(model_path.string(), [] {
+        report_calibration_progress(
+            "rink-mask", "started", "GPU memory exhausted; finding the ice surface on CPU (may take longer)");
+      }));
+  return RinkInference([model = std::shared_ptr<RinkSegmentation>(std::move(model))](
+                           const cv::Mat& image, const std::function<bool()>& is_cancelled) {
+    return model->Infer(image, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled);
   });
 }
 } // namespace
 
 struct RinkModelPrewarm::Impl {
-  std::future<absl::StatusOr<std::unique_ptr<RinkSegmentation>>> model;
+  explicit Impl(Creator creator) : create(std::move(creator)) {}
+
+  const Creator create;
+  // The owner's alone. It ends once `creating` is false.
+  std::thread thread;
+  // Shared with `thread`, under `mutex`.
+  std::mutex mutex;
+  std::condition_variable changed;
+  // `thread` has yet to hand over what it creates.
+  bool creating{false};
+  // From Start until the session is taken or discarded.
+  bool wanted{false};
+  std::optional<absl::StatusOr<RinkInference>> created;
 };
 
-RinkModelPrewarm::RinkModelPrewarm() : impl_(std::make_unique<Impl>()) {
-  if (forced_test_rink_profile_enabled())
-    return;
+RinkModelPrewarm::RinkModelPrewarm() : RinkModelPrewarm(create_rink_mask_model) {}
+
+RinkModelPrewarm::RinkModelPrewarm(Creator create) : impl_(std::make_unique<Impl>(std::move(create))) {}
+
+RinkModelPrewarm::~RinkModelPrewarm() {
+  Discard();
+  if (impl_->thread.joinable())
+    impl_->thread.join();
+}
+
+void RinkModelPrewarm::Start() {
+  {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->wanted = true;
+    if (impl_->creating || impl_->created)
+      return;
+    impl_->creating = true;
+  }
+  // The thread of an earlier creation has handed over and is at its end: it
+  // is dropping a session nobody wanted, or has nothing left to do.
+  if (impl_->thread.joinable())
+    impl_->thread.join();
   try {
-    impl_->model = std::async(std::launch::async, create_rink_mask_model);
+    impl_->thread = std::thread([impl = impl_.get()] {
+      absl::StatusOr<RinkInference> session = absl::UnknownError("The rink model's session was not created");
+      try {
+        session = impl->create();
+      } catch (const std::exception& error) {
+        session = absl::InternalError(std::string("Unable to create the rink model's session: ") + error.what());
+      }
+      {
+        std::lock_guard<std::mutex> lock(impl->mutex);
+        impl->creating = false;
+        if (impl->wanted)
+          impl->created = std::move(session);
+      }
+      impl->changed.notify_all();
+      // A session nobody wants any more goes here, with `session`.
+    });
   } catch (const std::system_error&) {
-    // No thread to spare: create_field_mask creates the session itself.
+    // No thread to spare: nothing is pending, and create_field_mask creates
+    // the session itself.
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->creating = false;
+    impl_->wanted = false;
   }
 }
 
-// A future from std::async waits for its thread, then drops a session nobody took.
-RinkModelPrewarm::~RinkModelPrewarm() = default;
+bool RinkModelPrewarm::pending() const {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  return impl_->wanted;
+}
+
+absl::StatusOr<RinkInference> RinkModelPrewarm::Take(const std::function<bool()>& is_cancelled) {
+  for (;;) {
+    {
+      std::unique_lock<std::mutex> lock(impl_->mutex);
+      if (!impl_->wanted)
+        return absl::FailedPreconditionError("No rink model session is pending");
+      if (impl_->changed.wait_for(lock, std::chrono::milliseconds(10), [&] { return impl_->created.has_value(); })) {
+        absl::StatusOr<RinkInference> session = std::move(*impl_->created);
+        impl_->created.reset();
+        impl_->wanted = false;
+        return session;
+      }
+    }
+    if (is_cancelled && is_cancelled())
+      return absl::CancelledError("Rink-mask calibration cancelled before inference");
+  }
+}
+
+void RinkModelPrewarm::Discard() {
+  std::optional<absl::StatusOr<RinkInference>> dropped;
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->wanted = false;
+  dropped.swap(impl_->created);
+  // `dropped` was declared first: it goes after the lock is released.
+}
 
 absl::StatusOr<cv::Mat> field_mask_inference_image(const cv::Mat& frame) {
   if (frame.empty())
@@ -6368,22 +6460,20 @@ absl::Status create_field_mask(
   // The pre-crop review combines every ice layer to find the bounds. Keep the
   // selected playback frame's individual masks and apply only the brush edits.
   RinkProfile profile;
-  if (forced_test_rink_profile_enabled()) {
-    profile = make_forced_test_rink_profile(stitched);
-  } else {
-    std::unique_ptr<RinkSegmentation> model;
-    if (prewarmed_model && prewarmed_model->impl_->model.valid()) {
+  {
+    RinkInference infer;
+    if (prewarmed_model && prewarmed_model->pending()) {
       hm::ScopedStepTimer timer("calibration", "rink-session-wait");
-      HM_ASSIGN_OR_RETURN(model, prewarmed_model->impl_->model.get());
+      HM_ASSIGN_OR_RETURN(infer, prewarmed_model->Take(is_cancelled));
     } else {
-      HM_ASSIGN_OR_RETURN(model, create_rink_mask_model());
+      HM_ASSIGN_OR_RETURN(infer, create_rink_mask_model());
     }
     {
       hm::ScopedStepTimer timer("calibration", "rink-infer");
-      HM_ASSIGN_OR_RETURN(profile, model->Infer(stitched, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled));
+      HM_ASSIGN_OR_RETURN(profile, infer(stitched, is_cancelled));
     }
     hm::ScopedStepTimer timer("calibration", "rink-session-release");
-    model.reset();
+    infer = nullptr;
   }
   apply_panorama_crop_brush(panorama_crop_brush_output(root, stitched.size(), rotation), profile);
   cv::Mat brush_edits;
