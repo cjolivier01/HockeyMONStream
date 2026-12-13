@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
@@ -792,7 +793,9 @@ struct OpenedTiff {
 
 // `settle` flushes the file first, which a published artifact on a shared
 // filesystem needs. A private copy made by this call does not, and on local
-// scratch it would send the whole copy to disk.
+// scratch a flush would write the whole copy to the disk and wait for it.
+// Without one the copy is written only as far as background writeback gets
+// before the snapshot is removed.
 absl::StatusOr<std::unique_ptr<OpenedTiff>> open_bounded_tiff(
     const fs::path& path,
     uint64_t maximum_bytes,
@@ -950,6 +953,15 @@ absl::StatusOr<PinnedLoadArtifact> pin_stitch_snapshot_artifact(const fs::path& 
   return PinnedLoadArtifact(name, descriptor, metadata);
 }
 
+std::atomic<uint64_t> snapshot_destination_resets{0};
+
+// Empties a snapshot copy so that it can be written again from the start.
+// Every such reset goes through here, where a test can count them.
+bool reset_snapshot_destination(int descriptor) {
+  snapshot_destination_resets.fetch_add(1, std::memory_order_relaxed);
+  return ::ftruncate(descriptor, 0) == 0 && ::lseek(descriptor, 0, SEEK_SET) == 0;
+}
+
 // Copies one pinned artifact into a private snapshot directory. `local_scratch`
 // says the directory is LoadSnapshotScratch's rather than the game's own.
 absl::Status expose_regular_snapshot_artifact(
@@ -1017,7 +1029,13 @@ absl::Status expose_regular_snapshot_artifact(
     copied = remaining == 0;
   }
   if (!copied) {
-    if (::ftruncate(destination_descriptor, 0) != 0 || ::lseek(destination_descriptor, 0, SEEK_SET) != 0)
+    // Only a copy that the filesystem was asked to make can have left bytes
+    // in the destination. Without one the file was created above and is
+    // empty, and it must not be truncated: ext4 takes a truncate to nothing
+    // followed by writes for a file that is being replaced, and at close()
+    // allocates its blocks and starts writing them out (auto_da_alloc). Every
+    // copy on local scratch would go to the disk inside its close().
+    if (offload && !reset_snapshot_destination(destination_descriptor))
       return absl::InternalError("Unable to prepare private stitch validation snapshot copy");
     std::vector<unsigned char> buffer(1024 * 1024);
     uint64_t offset = 0;
@@ -1050,7 +1068,9 @@ absl::Status expose_regular_snapshot_artifact(
   // Preserve timestamps only after the copy's data writes have reached the
   // filesystem; delayed NFS writes would otherwise overwrite the saved mtime.
   // Local scratch sets the time when it is written and keeps nothing after
-  // the load, so it is not synced: that would send the whole copy to disk.
+  // the load, so it is not synced: a sync would write the whole copy to the
+  // disk and wait for it. Left alone, the copy stays in memory and is dropped
+  // with the snapshot, apart from what background writeback reaches first.
   if (!local_scratch && ::fsync(destination_descriptor) != 0)
     return absl::InternalError("Unable to flush stitch validation snapshot artifact");
   const timespec times[2] = {artifact->metadata.st_atim, artifact->metadata.st_mtim};
@@ -2359,13 +2379,12 @@ static absl::StatusOr<bool> validate_stitching_artifacts_locked(
     return provenance.status();
   }
   if (source_sizes) {
-    std::optional<StitchSourceSizes> sizes = *provenance ? (*provenance)->source_sizes : std::nullopt;
-    // A private copy links the two stills instead of holding them, and its
-    // caller has already read their sizes from the published files.
-    if (!sizes && !private_copy)
-      sizes = HuginProject::ReadSourceImageSizes(artifact_dir);
-    if (sizes || !private_copy)
-      *source_sizes = sizes;
+    *source_sizes = *provenance ? (*provenance)->source_sizes : std::nullopt;
+    // A private copy links the two stills instead of holding them. For a
+    // generation that records no sizes its caller reads them through the
+    // pins those links lead to.
+    if (!*source_sizes && !private_copy)
+      *source_sizes = HuginProject::ReadSourceImageSizes(artifact_dir);
   }
   const auto compatibility = check_canvas_provenance_compatibility(
       *provenance, canvas_size, max_output_width, live_stitch_max_canvas_dimension());
@@ -2461,6 +2480,9 @@ struct StitchingArtifactLoadSnapshot::Impl {
       refresh_manifest_after_cleanup(source_directory);
   }
   std::unique_ptr<LoadSnapshotScratch> scratch;
+  // Why a stable copy is in the game and not on scratch, for the load's
+  // timing record.
+  std::string in_game_reason;
   bool removed_stale_snapshots{false};
   fs::path directory;
   fs::path source_directory;
@@ -2508,6 +2530,52 @@ struct CreatedStitchingArtifactSnapshot {
   std::unique_ptr<StitchingArtifactLoadSnapshot> snapshot;
   StitchingArtifactLoadSnapshot::Impl* impl;
 };
+
+// Gives one copy in a snapshot a wrong byte and puts its times back, as a
+// page that is wrong in this host's cache would have it. Tests only.
+absl::Status corrupt_test_snapshot_copy(const fs::path& path) {
+  const int descriptor = ::open(path.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+  struct stat metadata{};
+  unsigned char byte = 0;
+  bool corrupted = descriptor >= 0 && ::fstat(descriptor, &metadata) == 0 && metadata.st_size > 0 &&
+      ::pread(descriptor, &byte, 1, metadata.st_size / 2) == 1;
+  byte ^= 0x5a;
+  const timespec times[2] = {metadata.st_atim, metadata.st_mtim};
+  corrupted =
+      corrupted && ::pwrite(descriptor, &byte, 1, metadata.st_size / 2) == 1 && ::futimens(descriptor, times) == 0;
+  if (descriptor >= 0)
+    ::close(descriptor);
+  return corrupted ? absl::OkStatus()
+                   : absl::InternalError("Unable to corrupt the test snapshot copy: " + path.string());
+}
+
+// Makes a stable snapshot's copies again from the published files, after
+// dropping this host's cached pages of them. The first copy and both hashes of
+// a load come from one reading of the published files through the page cache,
+// so a page that is wrong there is wrong in all three. With the cached pages
+// gone, the next read asks the filesystem again: on NFS, the server. Dropping
+// them is advice the kernel may not follow, for a page that is mapped or
+// still being written, so this is a second reading and not a proof.
+absl::Status read_stable_snapshot_again(StitchingArtifactLoadSnapshot::Impl* snapshot) {
+  for (const PinnedLoadArtifact& artifact : snapshot->artifacts)
+    (void)::posix_fadvise(artifact.descriptor, 0, 0, POSIX_FADV_DONTNEED);
+  HM_RETURN_IF_ERROR(wait_at_test_stitch_phase(
+      "HM_TEST_STITCH_REREAD_DELAY_MS", "HM_TEST_STITCH_REREAD_MARKER", "HM_TEST_STITCH_REREAD_RELEASE"));
+  const bool local_scratch = snapshot->scratch != nullptr;
+  for (PinnedLoadArtifact& artifact : snapshot->artifacts) {
+    const fs::path destination = snapshot->directory / artifact.name;
+    std::error_code error;
+    // A still that is a link to its pin holds no bytes of its own.
+    if (!fs::is_regular_file(fs::symlink_status(destination, error)) || error)
+      continue;
+    fs::remove(destination, error);
+    if (error)
+      return absl::InternalError("Unable to replace a private stitch validation snapshot copy: " + error.message());
+    HM_RETURN_IF_ERROR(expose_regular_snapshot_artifact(&artifact, destination, local_scratch));
+  }
+  return verify_pinned_load_artifacts(
+      hm::game_storage::StateDirectory(snapshot->source_directory), snapshot->artifacts);
+}
 
 absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snapshot(
     const fs::path& game_dir,
@@ -2572,18 +2640,42 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
         continue;
       }
       std::error_code link_error;
+      // HM_TEST_STITCH_SNAPSHOT_LINK_RESULT stands in for a filesystem that
+      // has no symbolic links (unsupported), or that stores one and then does
+      // not follow it to the pinned file (dangling, misdirected).
       const char* test_link = std::getenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT");
-      if (test_link != nullptr && std::string_view(test_link) == "unsupported") {
+      const std::string_view test_result = test_link != nullptr ? test_link : "";
+      if (test_result == "unsupported") {
         link_error = std::make_error_code(std::errc::operation_not_supported);
       } else {
-        fs::create_symlink(fs::path("/proc/self/fd") / std::to_string(artifact.descriptor), destination, link_error);
+        fs::path target = fs::path("/proc/self/fd") / std::to_string(artifact.descriptor);
+        if (test_result == "dangling")
+          target = "hstream-test-no-such-file";
+        else if (test_result == "misdirected")
+          target = ".";
+        fs::create_symlink(target, destination, link_error);
+      }
+      if (!link_error && stable_validation_snapshot) {
+        // A link that was stored is not yet one that leads to the pin: a mount
+        // with nosymfollow refuses to follow it, and a network filesystem
+        // that resolves links itself takes it somewhere else. The dependency
+        // check would then find the still missing and the load would report
+        // a sound generation as not configured.
+        struct stat through{};
+        if (::stat(destination.c_str(), &through) != 0 || through.st_dev != artifact.metadata.st_dev ||
+            through.st_ino != artifact.metadata.st_ino) {
+          std::error_code ignored;
+          fs::remove(destination, ignored);
+          link_error = std::make_error_code(std::errc::no_link);
+        }
       }
       if (!link_error)
         continue;
       if (!stable_validation_snapshot)
         return absl::InternalError("Unable to expose pinned control-mask artifact: " + link_error.message());
-      // A stable snapshot on a filesystem without symbolic links holds a copy
-      // of the still, as it did before the stills were linked.
+      // A stable snapshot on a filesystem without symbolic links, or with
+      // links that do not lead to the pins, holds a copy of the still, as it
+      // did before the stills were linked.
       HM_RETURN_IF_ERROR(expose_regular_snapshot_artifact(&artifact, destination, local_scratch));
     }
     return absl::OkStatus();
@@ -2592,9 +2684,13 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
   // A stable snapshot is a copy, and belongs on local disk when the host has
   // room for it. The symlink snapshot of a trusted filesystem stays in the game.
   std::unique_ptr<Impl> snapshot_impl;
+  std::string in_game_reason;
   const char* in_game = std::getenv(kLoadSnapshotInGameVariable);
-  if (stable_validation_snapshot && (in_game == nullptr || std::string_view(in_game) != "1")) {
-    if (auto scratch = LoadSnapshotScratch::Create(snapshot_bytes)) {
+  if (stable_validation_snapshot && in_game != nullptr && std::string_view(in_game) == "1") {
+    in_game_reason = "kept there by the diagnostic switch";
+  } else if (stable_validation_snapshot) {
+    if (auto scratch =
+            LoadSnapshotScratch::Create(snapshot_bytes, LoadSnapshotScratch::Candidates(), &in_game_reason)) {
       snapshot_impl = std::make_unique<Impl>(scratch->directory(), game_dir);
       snapshot_impl->scratch = std::move(scratch);
       snapshot_impl->removed_stale_snapshots = removed_stale_snapshots;
@@ -2620,10 +2716,18 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
               << "); making it in the game" << std::endl;
     snapshot_impl.reset();
     HM_ASSIGN_OR_RETURN(snapshot_impl, create_in_game());
+    in_game_reason = "the copy on local scratch failed";
     exposed = expose_artifacts(*snapshot_impl);
   }
   HM_RETURN_IF_ERROR(exposed);
+  // HM_TEST_STITCH_CORRUPT_FIRST_SNAPSHOT_COPY names an artifact whose first
+  // copy gets one wrong byte. A copy made again later is left whole.
+  if (const char* corrupt = std::getenv("HM_TEST_STITCH_CORRUPT_FIRST_SNAPSHOT_COPY");
+      corrupt != nullptr && stable_validation_snapshot) {
+    HM_RETURN_IF_ERROR(corrupt_test_snapshot_copy(snapshot_impl->directory / corrupt));
+  }
   Impl* snapshot_impl_ptr = snapshot_impl.get();
+  snapshot_impl_ptr->in_game_reason = std::move(in_game_reason);
   snapshot_impl_ptr->artifacts = std::move(artifacts);
   auto snapshot = std::make_unique<StitchingArtifactLoadSnapshot>(std::move(snapshot_impl));
   HM_RETURN_IF_ERROR(
@@ -2763,33 +2867,76 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
     HM_ASSIGN_OR_RETURN(created_snapshot, create_stitching_artifact_snapshot(game_dir, stable_load_snapshot));
     std::unique_ptr<StitchingArtifactLoadSnapshot> snapshot = std::move(created_snapshot.snapshot);
     StitchingArtifactLoadSnapshot::Impl* snapshot_impl = created_snapshot.impl;
+    // The record says where the snapshot is, and for a copy kept in the game
+    // why scratch was not used. Nothing else in a log does.
     load_step->set_detail(
-        snapshot_impl->scratch     ? "copy on local scratch"
-            : stable_load_snapshot ? "copy in the game"
-                                   : "pinned files");
+        snapshot_impl->scratch     ? std::string("copy on local scratch")
+            : stable_load_snapshot ? "copy in the game: " + snapshot_impl->in_game_reason
+                                   : std::string("pinned files"));
     if (stable_load_snapshot) {
       HM_RETURN_IF_ERROR(wait_at_test_stitch_phase(
           "HM_TEST_STITCH_STABLE_VALIDATION_DELAY_MS",
           "HM_TEST_STITCH_STABLE_VALIDATION_MARKER",
           "HM_TEST_STITCH_STABLE_VALIDATION_RELEASE"));
-      begin_load_step("load-snapshot-check");
       bool snapshot_configured = false;
       CanvasSize snapshot_canvas;
-      HM_ASSIGN_OR_RETURN(
-          snapshot_configured,
-          validate_stitching_artifacts_locked(
-              snapshot->directory(),
-              game_dir,
-              max_output_width,
-              validate_generation_content ? SeamValidationMode::kContent : SeamValidationMode::kLayoutOnly,
-              **artifact_lock,
-              &snapshot_canvas,
-              &source_sizes,
-              /*private_copy=*/true));
-      if (!snapshot_configured)
-        return LockedStitchingArtifacts{};
-      begin_load_step("load-identity");
-      auto snapshot_identity = stitch_artifact_content_identity_locked(snapshot->directory());
+      absl::StatusOr<StitchArtifactContentIdentity> snapshot_identity = absl::UnknownError("not read");
+      bool read_again = false;
+      for (;;) {
+        begin_load_step("load-snapshot-check");
+        HM_ASSIGN_OR_RETURN(
+            snapshot_configured,
+            validate_stitching_artifacts_locked(
+                snapshot->directory(),
+                game_dir,
+                max_output_width,
+                validate_generation_content ? SeamValidationMode::kContent : SeamValidationMode::kLayoutOnly,
+                **artifact_lock,
+                &snapshot_canvas,
+                &source_sizes,
+                /*private_copy=*/true));
+        if (!snapshot_configured)
+          return LockedStitchingArtifacts{};
+        begin_load_step("load-identity");
+        snapshot_identity = stitch_artifact_content_identity_locked(snapshot->directory());
+        if (read_again || snapshot_identity.ok() || !absl::IsFailedPrecondition(snapshot_identity.status()) ||
+            !stitch_generation_identity_records_contents(snapshot->directory())) {
+          break;
+        }
+        // The copy does not have the contents its version-3 identity records.
+        // Either the published files changed without their identity, which
+        // the code below settles by giving them a new generation, or this
+        // host read them wrong: the copy, its hash and the later hash of the
+        // published files all come from the same cached pages. Giving a
+        // sound generation a new identity from a wrong page would unbind its
+        // rink mask and scoreboard and write the wrong fingerprint beside the
+        // artifacts. So the published files are read once more from the
+        // filesystem, and checked and hashed again, before that conclusion.
+        begin_load_step("load-snapshot");
+        load_step->set_detail(snapshot_impl->scratch ? "second copy on local scratch" : "second copy in the game");
+        HM_RETURN_IF_ERROR(read_stable_snapshot_again(snapshot_impl));
+        read_again = true;
+      }
+      if (read_again && snapshot_identity.ok()) {
+        // No status code in this line: see the notice about scratch above.
+        std::cerr << "Stitcher load: the first copy of the stitching artifacts did not have the contents their "
+                     "identity records, and a second read of the published files did. This host's first reading "
+                     "of them was wrong."
+                  << std::endl;
+      }
+      if (!source_sizes) {
+        // The generation records no source sizes. They come from the headers
+        // of the two stills this load pinned, which are the files its
+        // dependency check read, not from whatever the paths named earlier.
+        const auto pinned_still = [&](const char* name) {
+          for (const PinnedLoadArtifact& artifact : snapshot_impl->artifacts) {
+            if (artifact.name == name)
+              return artifact.descriptor;
+          }
+          return -1;
+        };
+        source_sizes = HuginProject::ReadSourceImageSizes(pinned_still("left.png"), pinned_still("right.png"));
+      }
       if (!snapshot_identity.ok() && absl::IsFailedPrecondition(snapshot_identity.status())) {
         std::string current_generation_id;
         HM_ASSIGN_OR_RETURN(current_generation_id, HuginProject::GenerationId(game_dir, **artifact_lock));
@@ -2858,6 +3005,10 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_load(
       std::nullopt,
       /*validate_generation_content=*/true,
       /*create_load_snapshot=*/true);
+}
+
+uint64_t stitch_snapshot_destination_resets_for_testing() {
+  return snapshot_destination_resets.load(std::memory_order_relaxed);
 }
 
 absl::StatusOr<LockedStitchingArtifacts> lock_preflight_stitching_artifacts(

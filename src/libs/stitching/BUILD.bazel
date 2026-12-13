@@ -364,6 +364,7 @@ cc_library(
   srcs = ["LoadSnapshotScratch.cpp"],
   hdrs = ["LoadSnapshotScratch.h"],
   include_prefix = INCLUDE_PREFIX,
+  linkopts = ["-lcrypto"],
   deps = [":canvas_constraint_check"],
 )
 
