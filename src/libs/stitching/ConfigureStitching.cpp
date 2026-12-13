@@ -280,6 +280,13 @@ struct StitchSnapshotArtifactSpec {
   bool required;
 };
 
+// The two stills are not loaded and are not part of the generation's identity.
+// A stable snapshot needs them for the dependency check alone, which reads
+// their timestamps: it links them to their pins instead of copying 170 MB.
+bool is_linked_snapshot_still(const std::string& name) {
+  return name == "left.png" || name == "right.png";
+}
+
 constexpr std::array<StitchSnapshotArtifactSpec, 14> kStitchValidationSnapshotArtifacts = {{
     {"left.png", true},
     {"right.png", true},
@@ -2062,6 +2069,9 @@ enum class SeamValidationMode {
   kLayoutOnly,
   kContent,
   kNormalize,
+  // For the published files of a load that then checks the seam's pixels on
+  // its private copy: normalize a seam whose layout needs it, decode no other.
+  kNormalizeLayout,
 };
 
 struct ConfiguredStitchAlgorithms {
@@ -2307,9 +2317,13 @@ static absl::StatusOr<bool> validate_stitching_artifacts_locked(
     return provenance.status();
   }
   if (source_sizes) {
-    *source_sizes = *provenance ? (*provenance)->source_sizes : std::nullopt;
-    if (!*source_sizes)
-      *source_sizes = HuginProject::ReadSourceImageSizes(artifact_dir);
+    std::optional<StitchSourceSizes> sizes = *provenance ? (*provenance)->source_sizes : std::nullopt;
+    // A private copy links the two stills instead of holding them, and its
+    // caller has already read their sizes from the published files.
+    if (!sizes && !private_copy)
+      sizes = HuginProject::ReadSourceImageSizes(artifact_dir);
+    if (sizes || !private_copy)
+      *source_sizes = sizes;
   }
   const auto compatibility = check_canvas_provenance_compatibility(
       *provenance, canvas_size, max_output_width, live_stitch_max_canvas_dimension());
@@ -2360,6 +2374,10 @@ static absl::StatusOr<bool> validate_stitching_artifacts_locked(
           static_cast<int>(canvas_size.width),
           static_cast<int>(canvas_size.height),
           1.0);
+      break;
+    case SeamValidationMode::kNormalizeLayout:
+      seam_status = HuginProject::NormalizeSeamLayout(
+          seam_path, static_cast<int>(canvas_size.width), static_cast<int>(canvas_size.height));
       break;
   }
   if (absl::IsFailedPrecondition(seam_status)) {
@@ -2465,7 +2483,8 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
         return absl::OkStatus();
       return artifact.status();
     }
-    snapshot_bytes += static_cast<uint64_t>(artifact->metadata.st_size);
+    if (!is_linked_snapshot_still(name))
+      snapshot_bytes += static_cast<uint64_t>(artifact->metadata.st_size);
     artifacts.push_back(std::move(*artifact));
     return absl::OkStatus();
   };
@@ -2506,14 +2525,24 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
     const bool local_scratch = snapshot.scratch != nullptr;
     for (PinnedLoadArtifact& artifact : artifacts) {
       const fs::path destination = snapshot.directory / artifact.name;
-      if (stable_validation_snapshot) {
+      if (stable_validation_snapshot && !is_linked_snapshot_still(artifact.name)) {
         HM_RETURN_IF_ERROR(expose_regular_snapshot_artifact(&artifact, destination, local_scratch));
         continue;
       }
       std::error_code link_error;
-      fs::create_symlink(fs::path("/proc/self/fd") / std::to_string(artifact.descriptor), destination, link_error);
-      if (link_error)
+      const char* test_link = std::getenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT");
+      if (test_link != nullptr && std::string_view(test_link) == "unsupported") {
+        link_error = std::make_error_code(std::errc::operation_not_supported);
+      } else {
+        fs::create_symlink(fs::path("/proc/self/fd") / std::to_string(artifact.descriptor), destination, link_error);
+      }
+      if (!link_error)
+        continue;
+      if (!stable_validation_snapshot)
         return absl::InternalError("Unable to expose pinned control-mask artifact: " + link_error.message());
+      // A stable snapshot on a filesystem without symbolic links holds a copy
+      // of the still, as it did before the stills were linked.
+      HM_RETURN_IF_ERROR(expose_regular_snapshot_artifact(&artifact, destination, local_scratch));
     }
     return absl::OkStatus();
   };
@@ -2561,6 +2590,13 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
 }
 
 void retain_control_mask_load_artifacts(StitchingArtifactLoadSnapshot::Impl* snapshot) {
+  // The links to the stills go with their pins: a descriptor number is reused.
+  for (const PinnedLoadArtifact& artifact : snapshot->artifacts) {
+    if (is_linked_snapshot_still(artifact.name)) {
+      std::error_code ignored;
+      fs::remove(snapshot->directory / artifact.name, ignored);
+    }
+  }
   snapshot->artifacts.erase(
       std::remove_if(
           snapshot->artifacts.begin(),
@@ -2626,6 +2662,13 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
   CanvasSize canvas_size;
   std::optional<StitchSourceSizes> source_sizes;
   std::string validated_bindings;
+  const bool stable_load_snapshot = create_load_snapshot && !metadata_is_reliable;
+  // A stable snapshot gets the seam's content check below, on the bytes that
+  // are loaded. Decoding the published seam for the same check first would
+  // only repeat it, so that pass does what the snapshot cannot: normalize.
+  const SeamValidationMode source_seam_validation = !validate_generation_content ? SeamValidationMode::kLayoutOnly
+      : stable_load_snapshot                                                     ? SeamValidationMode::kNormalizeLayout
+                                                                                 : SeamValidationMode::kNormalize;
   for (int attempt = 0; attempt < 2; ++attempt) {
     auto bindings_before_validation = stitch_artifact_binding_revision_locked(game_dir);
     if (!bindings_before_validation.ok()) {
@@ -2640,7 +2683,7 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
             hm::game_storage::StateDirectory(game_dir).string(),
             game_dir,
             max_output_width,
-            validate_generation_content ? SeamValidationMode::kNormalize : SeamValidationMode::kLayoutOnly,
+            source_seam_validation,
             **artifact_lock,
             &canvas_size,
             &source_sizes));
@@ -2660,7 +2703,6 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
       "HM_TEST_STITCH_POST_VALIDATION_MARKER",
       "HM_TEST_STITCH_POST_VALIDATION_RELEASE"));
   std::string generation_id;
-  const bool stable_load_snapshot = create_load_snapshot && !metadata_is_reliable;
   if (!stable_load_snapshot && validate_generation_content) {
     HM_ASSIGN_OR_RETURN(generation_id, HuginProject::GenerationId(game_dir, **artifact_lock));
   } else if (!stable_load_snapshot) {

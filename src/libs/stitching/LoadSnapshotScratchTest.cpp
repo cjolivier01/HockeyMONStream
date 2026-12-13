@@ -134,9 +134,10 @@ int main() {
     fs::remove_all(pattern, error);
   }
   if (root.empty()) {
-    // Nothing below can be shown on a host without local disk for tests: say
-    // so instead of reporting a pass.
-    std::cerr << "FAILED: none of TEST_TMPDIR, TMPDIR and /var/tmp is on local disk\n";
+    // Nothing below can be shown on a host without such a directory: say so
+    // instead of reporting a pass.
+    std::cerr << "FAILED: none of TEST_TMPDIR, TMPDIR and /var/tmp can hold snapshot scratch, which is local disk "
+                 "that keeps nanosecond timestamps\n";
     return 1;
   }
   const fs::path candidate = root / "runtime";
@@ -213,6 +214,20 @@ int main() {
         "tmpfs must be refused as snapshot scratch");
   } else {
     std::cout << "note: /dev/shm is not tmpfs here; the tmpfs refusal was not exercised\n";
+  }
+
+  // Scratch that rounds timestamps is refused: the copies carry their sources'
+  // modification times, which the load compares with the stills' in the game.
+  {
+    ::setenv("HM_TEST_STITCH_SCRATCH_TIMESTAMPS", "seconds", 1);
+    const bool refused = LoadSnapshotScratch::Create(1, {candidate}) == nullptr;
+    ::unsetenv("HM_TEST_STITCH_SCRATCH_TIMESTAMPS");
+    ok &= expect(
+        refused && snapshot_count(candidate) == 0,
+        "scratch that keeps whole-second timestamps must be refused and left empty");
+    ok &= expect(
+        LoadSnapshotScratch::Create(1, {candidate}) != nullptr,
+        "the same scratch must be accepted when it gives back the nanoseconds it was given");
   }
 
   // A snapshot whose owner is alive survives another load; one whose owner died is removed by the next.

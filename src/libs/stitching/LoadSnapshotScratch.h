@@ -37,11 +37,16 @@ inline constexpr char kLoadSnapshotInGameVariable[] = "HSTREAM_STITCH_LOAD_SNAPS
 // is on shared storage it does not qualify, and the copy stays in the game.
 //
 // A candidate qualifies when it is an existing absolute directory on a local,
-// disk-backed filesystem, its per-user directory is this user's alone, and
-// the snapshot fits in half of the space that is free there. Network and FUSE
-// filesystems are left out for the reason the game needs a copy at all.
-// tmpfs and ramfs are left out because a snapshot of a gigabyte and more
-// would be memory that cannot be reclaimed, and after a crash would stay so.
+// disk-backed filesystem that keeps timestamps to the nanosecond, its per-user
+// directory is this user's alone, and the snapshot fits in half of the space
+// that is free there. Network and FUSE filesystems are left out for the reason
+// the game needs a copy at all. tmpfs and ramfs are left out because a
+// snapshot of a gigabyte and more would be memory that cannot be reclaimed,
+// and after a crash would stay so. The timestamps matter because the copies
+// carry their sources' modification times, and the load compares them with
+// the two stills' times as the game's filesystem keeps them: on scratch that
+// rounds to whole seconds (ext3, ext4 with 128-byte inodes) a project would
+// look older than a still written earlier in the same second.
 //
 // Nothing is synced: the copy needs no durability, and a snapshot that is
 // removed within seconds normally never reaches the disk.

@@ -60,6 +60,28 @@ bool has_room(const fs::path& directory, uint64_t bytes) {
   return bytes <= static_cast<uint64_t>(space.f_bavail) * space.f_frsize / 2;
 }
 
+// Whether `directory` gives back the nanoseconds of a modification time it is
+// given. The copies in a snapshot carry their sources' times, and the load's
+// dependency check compares them with the times of the two stills, which it
+// reads through links to the game. A filesystem that rounds them (whole
+// seconds on ext3 and on ext4 with 128-byte inodes) would make a project look
+// older than a still written earlier in the same second, and a sound
+// generation would load as not configured.
+bool keeps_nanoseconds(int directory) {
+  // HM_TEST_STITCH_SCRATCH_TIMESTAMPS=seconds stands in for such a filesystem,
+  // which a test cannot make without mounting one.
+  const char* test = std::getenv("HM_TEST_STITCH_SCRATCH_TIMESTAMPS");
+  const bool rounded = test != nullptr && std::string_view(test) == "seconds";
+  struct stat current{};
+  if (::fstat(directory, &current) != 0)
+    return false;
+  constexpr long kProbeNanoseconds = 999'999'999;
+  const timespec probe[2] = {{0, UTIME_OMIT}, {current.st_mtim.tv_sec, rounded ? 0 : kProbeNanoseconds}};
+  struct stat stored{};
+  return ::futimens(directory, probe) == 0 && ::fstat(directory, &stored) == 0 &&
+      stored.st_mtim.tv_sec == current.st_mtim.tv_sec && stored.st_mtim.tv_nsec == kProbeNanoseconds;
+}
+
 bool lock_root(int descriptor) {
   for (int attempt = 0; attempt < kRootLockAttempts; ++attempt) {
     if (::flock(descriptor, LOCK_EX | LOCK_NB) == 0)
@@ -160,7 +182,7 @@ std::unique_ptr<LoadSnapshotScratch> LoadSnapshotScratch::Create(
     if (::mkdtemp(pattern.data()) == nullptr)
       continue;
     const int descriptor = ::open(pattern.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
-    if (descriptor < 0 || ::flock(descriptor, LOCK_EX | LOCK_NB) != 0) {
+    if (descriptor < 0 || ::flock(descriptor, LOCK_EX | LOCK_NB) != 0 || !keeps_nanoseconds(descriptor)) {
       if (descriptor >= 0)
         ::close(descriptor);
       ::rmdir(pattern.c_str());

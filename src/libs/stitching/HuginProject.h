@@ -243,6 +243,13 @@ class HuginProject {
       int effective_canvas_width,
       int effective_canvas_height,
       double scale);
+  // ValidateAndNormalizeSeam for a seam whose layout needs it: an offset, or a
+  // size other than the canvas. A seam that already fills the canvas is left
+  // undecoded, for a caller that checks its pixels with
+  // ValidateSeamForConfiguredArtifacts on the private copy it loads.
+  static absl::Status NormalizeSeamLayout(const std::filesystem::path& seam_path, int canvas_width, int canvas_height);
+  // How many seams this process has decoded to check them. Tests only.
+  static uint64_t SeamDecodesForTesting();
   static absl::Status ValidateSeamLayout(
       const std::filesystem::path& seam_path,
       int native_canvas_width,

@@ -2860,7 +2860,7 @@ bool expect_load_never_reflinks_and_reports_its_parts(const fs::path& tmpdir) {
             fs::file_size(saved_state(dir) / "mapping_0000.tif") &&
         load->load_snapshot->verify().ok();
     if (loaded && !in_game) {
-      // The snapshot holds a copy of every artifact.
+      // The snapshot holds every artifact but the two stills, which were links.
       scratch_bytes_requested = hm::stitching::LoadSnapshotScratch::LastRequestedBytesForTesting();
       scratch_bytes_held = snapshot_file_bytes(load->load_snapshot->directory());
     }
@@ -2943,7 +2943,8 @@ absl::StatusOr<hm::stitching::LockedStitchingArtifacts> load_paused_at(
 // they do for a copy kept in the game.
 bool expect_stable_snapshot_uses_local_scratch(const fs::path& tmpdir) {
   if (!hm::stitching::LoadSnapshotScratch::Create(1, {g_scratch_candidate})) {
-    std::cerr << "this test's scratch directory " << g_scratch_candidate << " must be on local disk" << std::endl;
+    std::cerr << "this test's scratch directory " << g_scratch_candidate
+              << " must be on local disk that keeps nanosecond timestamps" << std::endl;
     return false;
   }
   const fs::path dir = tmpdir / "stable_snapshot_local_scratch";
@@ -3249,6 +3250,49 @@ bool expect_failed_scratch_copy_falls_back_to_the_game(const fs::path& tmpdir) {
   return true;
 }
 
+// A stable snapshot kept on a filesystem without symbolic links holds copies
+// of the two stills, as it did before it linked them to their pins.
+bool expect_stable_snapshot_copies_stills_without_symlinks(const fs::path& tmpdir) {
+  const fs::path dir = tmpdir / "stable_snapshot_without_symlinks";
+  fs::remove_all(dir);
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  ::setenv(hm::stitching::kLoadSnapshotInGameVariable, "1", 1);
+  ::setenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT", "unsupported", 1);
+  bool paused = false;
+  bool copied = false;
+  auto load = load_paused_at(
+      dir,
+      "STABLE_VALIDATION",
+      [&] {
+        const auto snapshots = snapshot_directories(saved_state(dir), "hstream-control-mask-snapshot-");
+        copied = snapshots.size() == 1 && fs::is_regular_file(fs::symlink_status(snapshots[0] / "left.png")) &&
+            fs::is_regular_file(fs::symlink_status(snapshots[0] / "right.png")) &&
+            read_file_bytes(snapshots[0] / "left.png") == "left" &&
+            read_file_bytes(snapshots[0] / "right.png") == "right";
+      },
+      &paused);
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  const bool loaded = load.ok() && load->artifact_lock && load->load_snapshot && load->load_snapshot->verify().ok() &&
+      !fs::exists(fs::symlink_status(load->load_snapshot->directory() / "left.png"));
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  const absl::Status status = load.status();
+  load = absl::UnknownError("released");
+  // The links of a trusted filesystem have no such substitute.
+  auto pinned = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+  const bool pinned_refused = absl::IsInternal(pinned.status());
+  pinned = absl::UnknownError("released");
+  ::unsetenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT");
+  ::unsetenv(hm::stitching::kLoadSnapshotInGameVariable);
+  if (!paused || !copied || !loaded || !pinned_refused) {
+    std::cerr << "a stable snapshot must copy the stills where they cannot be linked: paused=" << paused
+              << " copied=" << copied << " loaded=" << loaded << " pinned_refused=" << pinned_refused
+              << " status=" << status << std::endl;
+    return false;
+  }
+  return true;
+}
+
 bool expect_unreliable_load_refreshes_legacy_identity_revision(const fs::path& tmpdir) {
   const fs::path dir = tmpdir / "unreliable_legacy_identity_revision";
   fs::remove_all(dir);
@@ -3397,6 +3441,141 @@ bool expect_rink_leveling_response_reader_is_bounded(const fs::path& tmpdir) {
   const auto elapsed = std::chrono::steady_clock::now() - before;
   if (!absl::IsFailedPrecondition(fifo.status()) || elapsed > std::chrono::seconds(1)) {
     std::cerr << "FIFO rink leveling response was not rejected promptly: " << fifo.status() << std::endl;
+    return false;
+  }
+  return true;
+}
+
+// A stable load checks the seam's pixels once, on the copy it loads, and
+// normalizes a seam that needs it in the game first. It links the two stills
+// to their pins instead of copying them, and the dependency check still reads
+// their timestamps.
+bool expect_stable_load_decodes_seam_once_and_links_stills(const fs::path& tmpdir) {
+  using hm::stitching::HuginProject;
+  const fs::path dir = tmpdir / "stable_load_seam_and_stills";
+  const auto stable_load = [&] {
+    ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+    auto load = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+    ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+    return load;
+  };
+  const auto verified = [](absl::StatusOr<hm::stitching::LockedStitchingArtifacts>& load) {
+    ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+    const bool ok = load.ok() && load->artifact_lock && load->load_snapshot && load->load_snapshot->verify().ok();
+    ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+    return ok;
+  };
+
+  // A seam that fills the canvas: one decode, on the snapshot.
+  fs::remove_all(dir);
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  uint64_t before = HuginProject::SeamDecodesForTesting();
+  auto load = stable_load();
+  const uint64_t fitted_decodes = HuginProject::SeamDecodesForTesting() - before;
+  const bool fitted_loaded = verified(load);
+  const bool stills_not_kept = fitted_loaded &&
+      !fs::exists(fs::symlink_status(load->load_snapshot->directory() / "left.png")) &&
+      !fs::exists(fs::symlink_status(load->load_snapshot->directory() / "right.png")) &&
+      fs::is_regular_file(fs::symlink_status(load->load_snapshot->directory() / "seam_file.png"));
+  load = absl::UnknownError("released");
+  if (!fitted_loaded || fitted_decodes != 1 || !stills_not_kept) {
+    std::cerr << "a stable load must decode a fitted seam once and keep no copy of the stills: decodes="
+              << fitted_decodes << " loaded=" << fitted_loaded << " stills_not_kept=" << stills_not_kept << std::endl;
+    return false;
+  }
+
+  // The stills are linked to their pins while the snapshot is checked.
+  bool paused = false;
+  bool linked = false;
+  load = load_paused_at(
+      dir,
+      "STABLE_VALIDATION",
+      [&] {
+        const auto snapshots = snapshot_directories(scratch_snapshot_root(), "snapshot-");
+        linked = snapshots.size() == 1 && fs::is_symlink(snapshots[0] / "left.png") &&
+            fs::is_symlink(snapshots[0] / "right.png") && read_file_bytes(snapshots[0] / "left.png") == "left";
+      },
+      &paused);
+  const bool linked_load = load.ok() && load->artifact_lock && load->load_snapshot;
+  load = absl::UnknownError("released");
+  if (!paused || !linked || !linked_load) {
+    std::cerr << "a stable snapshot must link the stills to their pinned files: " << load.status() << std::endl;
+    return false;
+  }
+
+  // A seam with an offset is normalized in the game, then checked once on the snapshot.
+  cv::Mat cropped(30, 150, CV_8U, cv::Scalar(0));
+  cropped.colRange(75, cropped.cols).setTo(255);
+  if (!cv::imwrite((saved_state(dir) / "seam_file.png").string(), cropped) ||
+      !add_png_pixel_offset(saved_state(dir) / "seam_file.png", 5, 1)) {
+    return false;
+  }
+  before = HuginProject::SeamDecodesForTesting();
+  load = stable_load();
+  const uint64_t normalized_decodes = HuginProject::SeamDecodesForTesting() - before;
+  const cv::Mat published = cv::imread((saved_state(dir) / "seam_file.png").string(), cv::IMREAD_GRAYSCALE);
+  const cv::Mat loaded = load.ok() && load->load_snapshot
+      ? cv::imread((load->load_snapshot->directory() / "seam_file.png").string(), cv::IMREAD_GRAYSCALE)
+      : cv::Mat();
+  const bool normalized_loaded = verified(load);
+  load = absl::UnknownError("released");
+  // The normalization decodes the cropped seam and the one it wrote; the snapshot check is the third.
+  if (!normalized_loaded || published.size() != cv::Size(160, 32) || loaded.size() != cv::Size(160, 32) ||
+      normalized_decodes != 3) {
+    std::cerr << "a stable load must normalize a cropped seam in the game and load the normalized one: decodes="
+              << normalized_decodes << " published=" << published.size() << " loaded=" << loaded.size() << std::endl;
+    return false;
+  }
+
+  // A seam that fills the canvas but cannot be used is found on the snapshot: not configured.
+  for (const char* defect : {"uniform", "corrupt"}) {
+    if (!write_valid_stitching_artifacts(dir))
+      return false;
+    const fs::path seam = saved_state(dir) / "seam_file.png";
+    const bool damaged = std::string(defect) == "uniform"
+        ? cv::imwrite(seam.string(), cv::Mat(32, 160, CV_8U, cv::Scalar(255)))
+        : corrupt_png_idat_with_valid_crc(seam);
+    load = stable_load();
+    if (!damaged || !load.ok() || load->artifact_lock || load->load_snapshot ||
+        !snapshot_directories(scratch_snapshot_root(), "snapshot-").empty()) {
+      std::cerr << "a stable load must report a " << defect
+                << " seam as not configured and keep no snapshot: " << load.status() << std::endl;
+      return false;
+    }
+  }
+
+  // A still that became newer than the project after the published files were
+  // checked is seen through its pin: the generation is stale, not configured.
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  load = load_paused_at(
+      dir,
+      "POST_VALIDATION",
+      [&] { fs::last_write_time(saved_state(dir) / "left.png", fs::file_time_type::clock::now()); },
+      &paused);
+  if (!paused || !load.ok() || load->artifact_lock || load->load_snapshot) {
+    std::cerr << "a still newer than its project must make a stable load report not configured: " << load.status()
+              << std::endl;
+    return false;
+  }
+
+  // A still replaced while the snapshot is made fails the load.
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  std::error_code error;
+  load = load_paused_at(
+      dir,
+      "LOAD_SNAPSHOT",
+      [&] {
+        fs::copy_file(saved_state(dir) / "right.png", dir / "replacement-left.png", error);
+        if (!error)
+          fs::rename(dir / "replacement-left.png", saved_state(dir) / "left.png", error);
+      },
+      &paused);
+  if (!paused || error || !absl::IsAborted(load.status()) ||
+      !snapshot_directories(scratch_snapshot_root(), "snapshot-").empty()) {
+    std::cerr << "a still replaced while the snapshot is made must abort the load: " << load.status() << std::endl;
     return false;
   }
   return true;
@@ -3802,6 +3981,10 @@ int main() {
     finish(tmpdir, 59);
   }
 
+  if (!expect_stable_load_decodes_seam_once_and_links_stills(tmpdir)) {
+    finish(tmpdir, 61);
+  }
+
   if (!expect_scratch_load_forgets_an_abandoned_game_snapshot(tmpdir)) {
     finish(tmpdir, 62);
   }
@@ -3812,6 +3995,10 @@ int main() {
 
   if (!expect_failed_scratch_copy_falls_back_to_the_game(tmpdir)) {
     finish(tmpdir, 64);
+  }
+
+  if (!expect_stable_snapshot_copies_stills_without_symlinks(tmpdir)) {
+    finish(tmpdir, 65);
   }
 
   if (!expect_cleared_player_plan_invalidates_geometry(tmpdir))
