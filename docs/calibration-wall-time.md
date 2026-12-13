@@ -172,15 +172,16 @@ calibrated copy of caha-golden-bears with default framing (16673x5418 canvas,
 722 MB of half-float pixels), game on NFS, run with
 `hstream-cli --enable-sinks=FAKE -t=1`, so that the mask is the only thing
 missing; `HM_NO_SCOREBOARD=1` keeps such a run from waiting at the scoreboard
-dialog. Other jobs were using the host; a figure is the range of two or three
-runs, and every run published the same `rink_mask_0.png` and `s.png`, byte
-for byte.
+dialog. Other jobs were using the host; a figure is the range over at least
+three runs, and every run published the same `rink_mask_0.png` and `s.png`,
+byte for byte. The earlier column is master before the change, at `5349c064e`
+and at `e443e2b70`, whose mask code is the same.
 
 ### Capture
 
-| | At `5349c064e` | Now |
+| | Before | Now |
 | --- | ---: | ---: |
-| `Rink-mask input capture` in the pipeline, 16673x5418 (722 MB) | 7.0 to 7.2 s | 1.6 to 2.1 s |
+| `Rink-mask input capture` in the pipeline, 16673x5418 (722 MB) | 6.9 to 7.2 s | 1.6 to 2.1 s |
 | The store alone, 12050x3259 (314 MB), local disk | 2.5 s | 0.5 s |
 | The store alone, 12050x3259 (314 MB), NFS | 3.1 to 3.3 s | 0.5 s |
 
@@ -216,10 +217,10 @@ such a measurement: one thread compresses that input in 2.0 s, eight in
 
 ### The mask
 
-| | At `5349c064e` | Now |
+| | Before | Now |
 | --- | ---: | ---: |
-| `Rink-mask inference/publication`, 16673x5418 | 8.6 to 8.9 s | 4.0 to 4.5 s |
-| Mask frame to published mask | 15.6 to 16.0 s | 5.7 to 6.3 s |
+| `Rink-mask inference/publication`, 16673x5418 | 8.6 to 9.2 s | 4.0 to 4.5 s |
+| Mask frame to published mask | 15.6 to 16.1 s | 5.6 to 6.3 s |
 
 `create_field_mask` wrote the frame as a PNG into a scratch directory in the
 game and decoded it again to hand it to the model, and publication decoded
@@ -249,14 +250,14 @@ Inside 4.0 s: the generation identity 0.56 s; the GPU download and its
 conversion 0.2 s; inference 0.5 to 0.7 s; encoding and writing `s.png`,
 75 MB, 1.5 s, and the mask 0.1 s; and the check that binds the retained input
 to the mask, which hashes the input and the generation again, 0.9 s. Of the
-5.7 s from frame to mask, 2.0 s are those three identity checks, 1.5 s is
+5.6 s from frame to mask, 2.0 s are those three identity checks, 1.5 s is
 `s.png`, and 1.0 s is the capture's own compression and writes.
 
 ### Teardown
 
-| | At `5349c064e` | Now |
+| | Before | Now |
 | --- | ---: | ---: |
-| `App run successful` of one pass to the run's next record | 1.02 s | 0.02 to 0.03 s |
+| `App run successful` of one pass to the run's next record | 1.02 to 1.05 s | 0.02 to 0.03 s |
 | Last record of a run to the exit of the process | 1.3 s | 0.25 to 0.3 s |
 
 `destroy_pipeline` waited on a condition until one second after it had been
@@ -373,6 +374,29 @@ HSTREAM_DIAGNOSTICS_DIR=$out/diagnostics \
 scripts/calibration_timeline.py $out/cli.log --steps
 ```
 
+The mask pass is timed on the game that run calibrated. Its solve made no
+rink mask, so a Program run has that one thing to prepare before it plays, and
+`HM_NO_SCOREBOARD=1` keeps the run from waiting at the scoreboard dialog once
+it does. A game with its mask has no mask pass: keep the calibrated state and
+put it back before each repeat. The first run may also build the detector's
+TensorRT engine, which holds playback back and not the mask pass.
+
+```
+cp -rp $new/_hockeymon $HOME/calperf/calibrated
+out=/var/tmp/calperf/mask-1
+mkdir -p $out/output $out/diagnostics
+HM_NO_SCOREBOARD=1 HM_GAME_DIR=$HOME/calperf/new HM_OUTPUT_WORK_DIR=$out/output \
+HSTREAM_DIAGNOSTICS_DIR=$out/diagnostics \
+  ./run.sh --game-id=$game --enable-sinks=FAKE -t=1 |
+  python3 -c 'import sys, time; [sys.stdout.write(f"{time.time():.3f} {line}") for line in sys.stdin]' \
+  > $out/cli.log
+scripts/calibration_timeline.py $out/cli.log --steps
+rm -rf $new/_hockeymon && cp -rp $HOME/calperf/calibrated $new/_hockeymon
+```
+
+`//src/libs/stitching:rink_mask_input_store_benchmark` times the retained
+input's store alone, without a GPU, on the filesystem of its first argument.
+
 Timeline 2 is the desktop on the copy with the saved state. A saved
 configuration holds absolute paths, so the copy is bound over the game's own
 path in a private mount namespace, and an empty directory over the game's
@@ -446,7 +470,7 @@ dialogs. What each step has to become:
 | Validate, hash, publish | 1.5 s | 0.3 s |
 | Load the stitcher | 8.4 s | 0.5 s |
 | Tear down and rebuild after the solve | 3.3 to 14.9 s | 0, no rebuild |
-| Program mode: the timed mask pass | 22 to 28 s | 3.0 s |
+| Program mode: the timed mask pass | 15 to 17 s | 3.0 s |
 
 The budgets add up to 8.3 s in Stitching Calibration mode and 11.3 s in
 Program mode, not to 5 s. The table says where each step has to go. It does
@@ -455,12 +479,16 @@ Hugin, maps, publication, stitcher load) are 5.3 s of it.
 
 The budgets of the other six rows are provisional. Those steps have phase
 boundaries only, and each needs its own records before it can be held to a
-number.
+number. The mask pass has them for its capture and its mask, not for the
+graph and configuration in front of them.
 
 Today's column is not one run. The solve's rows are timeline 3's and the
 dialog rows timeline 2's. The ranges span the timelines: the helper at Play
 took 1.0 s in timeline 2 and 3.2 s in timeline 1 (the Clean click's own helper
 comes before Play), the process reached its frames in 5.2 s in
 timeline 3 and in 13.0 s in timeline 1, and the rebuild took 3.3 s in timeline
-2 and 14.9 s for the playback graph in timeline 1. The mask pass is the range
-given under "What the time is spent on".
+2 and 14.9 s for the playback graph in timeline 1, both with the second a
+teardown used to wait ([Teardown](#teardown)). The mask pass is the 9.7 to
+10.7 s timeline 1 took to tear down, configure and build its graph, and the
+5.6 to 6.3 s from the mask frame to the published mask on a 16673x5418 canvas
+([The mask pass](#the-mask-pass)). It was 22 to 28 s.
