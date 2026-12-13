@@ -126,7 +126,7 @@ class HuginProject {
     std::function<void()> alignment_complete;
     // Optional interactive boundary used by the desktop configuration flow.
     // It runs after alignment and an initial projection have succeeded, but
-    // before full-resolution Nona maps and the Enblend seam are generated.
+    // before the full-resolution maps, seam and panorama are rendered.
     // nullopt keeps the configured rotation; a value replaces it.
     LevelingSelectionCallback select_leveling;
     // Runs after leveling, before maps, against the final projected geometry.

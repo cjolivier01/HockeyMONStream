@@ -48,6 +48,14 @@ bool expect(bool condition, const char* message) {
   return condition;
 }
 
+// A fake nona's loop over the remap files it writes: one camera's three when asked with -i, as
+// calibration asks, otherwise all six. Two processes then never write the same file.
+const std::string kNonaFilesLoop =
+    "if [ \"${1:-}\" = -i ]; then files=\"mapping_000$2.tif mapping_000${2}_x.tif mapping_000${2}_y.tif\"; "
+    "else files='mapping_0000.tif mapping_0000_x.tif mapping_0000_y.tif mapping_0001.tif mapping_0001_x.tif "
+    "mapping_0001_y.tif'; fi\n"
+    "for file in $files; do ";
+
 bool write_tool(const std::filesystem::path& path, const std::string& body) {
   std::ofstream output(path);
   output << "#!/bin/sh\nset -eu\n" << body;
@@ -679,6 +687,143 @@ absl::StatusOr<YAML::Node> selected_frame_config(
   return config;
 }
 
+// The same Configure with the native renderer. The fake Hugin tools author the project, a fake
+// pano_trafo is its geometry, and nona and enblend stay out of it until the renderer declines.
+bool test_native_renderer(
+    const std::filesystem::path& root,
+    const std::vector<hm::stitching::FeatureMatch>& matches,
+    const hm::stitching::HuginProject::Options& hugin_options,
+    const std::filesystem::path& nona_invocations,
+    const std::filesystem::path& enblend_invocations) {
+  namespace fs = std::filesystem;
+  using hm::stitching::HuginProject;
+  bool ok = true;
+  const std::string working_nona = std::getenv("HM_NONA"), working_enblend = std::getenv("HM_ENBLEND");
+  const fs::path left = root / "private-inputs" / "left.png", right = root / "private-inputs" / "right.png";
+  const fs::path pano_trafo = root / "native-pano-trafo";
+  const fs::path forbidden = root / "native-forbidden-tool";
+  const fs::path forbidden_ran = root / "native-forbidden-tool.ran";
+  // Camera 0 shows panorama columns 5 to 68 of the 100x50 canvas and camera 1 columns 35 to 98.
+  ok &= expect(
+      write_tool(
+          pano_trafo,
+          "test \"$1\" = -r\n"
+          "LC_ALL=C awk -v camera=\"$3\" '{ printf \"%.6f %.6f\\n\", $1 - 5 - 30 * camera, 0.9 * $2 + 1 }'\n") &&
+          write_tool(forbidden, "touch '" + forbidden_ran.string() + "'\nexit 1\n"),
+      "native renderer tool fixtures must be created");
+  ::unsetenv("HM_STITCH_RENDERER");
+  ::setenv("HM_PANO_TRAFO", pano_trafo.c_str(), 1);
+  ::setenv("HM_NONA", forbidden.c_str(), 1);
+  ::setenv("HM_ENBLEND", forbidden.c_str(), 1);
+  HuginProject::Options options;
+  options.mapping_backend = hm::stitching::MappingBackend::kNona;
+  options.run_autooptimizer = true;
+  const fs::path game = root / "native-render-game";
+  fs::create_directories(game);
+  const auto rendered = HuginProject::Configure(game, left, right, matches, options);
+  if (!rendered.ok())
+    std::cerr << rendered << '\n';
+  ok &= expect(
+      rendered.ok() && !fs::exists(forbidden_ran),
+      "the native renderer must publish a calibration without running nona or enblend");
+  if (rendered.ok()) {
+    const fs::path state = saved_state(game);
+    auto lock = HuginProject::RecoverAndLock(game);
+    const auto provenance = lock.ok() ? HuginProject::ReadCanvasProvenance(game, **lock)
+                                      : absl::StatusOr<std::optional<HuginProject::CanvasProvenance>>(lock.status());
+    ok &= expect(
+        provenance.ok() && provenance->has_value() && (**provenance).canvas_width == 94 &&
+            (**provenance).canvas_height == 50 &&
+            (**provenance).mapping_backend == hm::stitching::MappingBackend::kNona,
+        "native maps must publish the union of the cameras' rectangles under the nona geometry");
+    for (int camera = 0; camera < 2; ++camera) {
+      const std::string prefix = "mapping_000" + std::to_string(camera);
+      TIFF* tiff = TIFFOpen((state / (prefix + ".tif")).c_str(), "r");
+      uint32_t width = 0, height = 0;
+      uint16_t samples = 0, bits = 0;
+      float xres = 0, yres = 0, x = -1, y = -1;
+      const bool tagged = tiff != nullptr && TIFFGetField(tiff, TIFFTAG_IMAGEWIDTH, &width) &&
+          TIFFGetField(tiff, TIFFTAG_IMAGELENGTH, &height) && TIFFGetField(tiff, TIFFTAG_XRESOLUTION, &xres) &&
+          TIFFGetField(tiff, TIFFTAG_YRESOLUTION, &yres) && TIFFGetField(tiff, TIFFTAG_XPOSITION, &x) &&
+          TIFFGetField(tiff, TIFFTAG_YPOSITION, &y) && TIFFGetField(tiff, TIFFTAG_SAMPLESPERPIXEL, &samples) &&
+          TIFFGetField(tiff, TIFFTAG_BITSPERSAMPLE, &bits);
+      if (tiff != nullptr)
+        TIFFClose(tiff);
+      ok &= expect(
+          tagged && width == 64 && height == 50 && x * xres == 5 + 30 * camera && y * yres == 0 && samples == 4 &&
+              bits == 8,
+          "a native RGBA remap must carry its camera's rectangle");
+      const cv::Mat columns = cv::imread((state / (prefix + "_x.tif")).string(), cv::IMREAD_UNCHANGED);
+      const cv::Mat rows = cv::imread((state / (prefix + "_y.tif")).string(), cv::IMREAD_UNCHANGED);
+      ok &= expect(
+          columns.type() == CV_16UC1 && columns.size() == cv::Size(64, 50) && columns.at<uint16_t>(10, 0) == 0 &&
+              columns.at<uint16_t>(10, 63) == 63 && rows.size() == columns.size() && rows.at<uint16_t>(10, 20) == 10 &&
+              rows.at<uint16_t>(49, 20) == 45,
+          "native coordinate maps must hold the rounded transform");
+    }
+    const cv::Mat seam = cv::imread((state / "seam_file.png").string(), cv::IMREAD_UNCHANGED);
+    const int right_pixels = seam.empty() ? 0 : cv::countNonZero(seam);
+    ok &= expect(
+        seam.type() == CV_8UC1 && seam.size() == cv::Size(94, 50) && right_pixels > 0 && right_pixels < 94 * 50 &&
+            cv::countNonZero(seam == 255) == right_pixels && seam.at<uint8_t>(25, 0) == 0 &&
+            seam.at<uint8_t>(25, 93) == 255,
+        "the native seam must be a two-valued full-canvas mask with camera 0 on the left");
+    const cv::Mat panorama = cv::imread((state / "panorama.tif").string(), cv::IMREAD_UNCHANGED);
+    ok &= expect(
+        panorama.type() == CV_8UC4 && panorama.size() == cv::Size(94, 50) &&
+            panorama.at<cv::Vec4b>(25, 0) == cv::Vec4b(11, 12, 13, 255) &&
+            panorama.at<cv::Vec4b>(25, 93) == cv::Vec4b(21, 22, 23, 255),
+        "the native panorama must show each camera's pixels on its own side");
+  }
+
+  // A renderer that declines hands the same staging directory to nona and enblend.
+  ::setenv("HM_NONA", working_nona.c_str(), 1);
+  ::setenv("HM_ENBLEND", working_enblend.c_str(), 1);
+  const fs::path failing_pano_trafo = root / "native-failing-pano-trafo";
+  ok &= expect(write_tool(failing_pano_trafo, "cat > /dev/null\nexit 4\n"), "failing pano_trafo must be created");
+  const auto count = [](const fs::path& path) {
+    const std::string runs = read_text_file(path);
+    return std::count(runs.begin(), runs.end(), '\n');
+  };
+  int fallback = 0;
+  for (const std::string& tool : {failing_pano_trafo.string(), (root / "native-missing-pano-trafo").string()}) {
+    ::setenv("HM_PANO_TRAFO", tool.c_str(), 1);
+    // The second fallback runs under a wait policy of the operator's own, which enblend keeps.
+    const std::string policy = fallback == 0 ? "passive" : "active";
+    if (fallback != 0)
+      ::setenv("OMP_WAIT_POLICY", policy.c_str(), 1);
+    const auto nona_before = count(nona_invocations), enblend_before = count(enblend_invocations);
+    const fs::path fallback_game = root / ("native-fallback-game-" + std::to_string(fallback++));
+    fs::create_directories(fallback_game);
+    const auto declined = HuginProject::Configure(fallback_game, left, right, matches, hugin_options);
+    ::unsetenv("OMP_WAIT_POLICY");
+    if (!declined.ok())
+      std::cerr << declined << '\n';
+    ok &= expect(
+        declined.ok() && count(nona_invocations) == nona_before + 2 &&
+            count(enblend_invocations) == enblend_before + 1 && fs::exists(saved_state(fallback_game) / "panorama.tif"),
+        "a declined native render must fall back to one nona pass and one enblend pass");
+    const std::string enblend_runs = read_text_file(enblend_invocations);
+    const std::string last_run = "run wait=" + policy + "\n";
+    ok &= expect(
+        enblend_runs.size() >= last_run.size() &&
+            enblend_runs.compare(enblend_runs.size() - last_run.size(), last_run.size(), last_run) == 0,
+        "enblend must get a passive wait policy unless the process was started with one");
+  }
+
+  ::setenv("HM_STITCH_RENDERER", "enblend", 1);
+  const fs::path invalid_game = root / "native-invalid-renderer-game";
+  fs::create_directories(invalid_game);
+  const auto invalid = HuginProject::Configure(invalid_game, left, right, matches, hugin_options);
+  ok &= expect(
+      absl::IsInvalidArgument(invalid) && invalid.message().find("HM_STITCH_RENDERER") != std::string_view::npos &&
+          !fs::exists(saved_state(invalid_game) / "mapping_0000.tif"),
+      "an unknown renderer must fail instead of choosing one");
+  ::setenv("HM_STITCH_RENDERER", "hugin", 1);
+  ::unsetenv("HM_PANO_TRAFO");
+  return ok;
+}
+
 bool test_owned_solve_publication(
     const std::filesystem::path& root,
     const std::vector<hm::stitching::FeatureMatch>& matches,
@@ -819,15 +964,24 @@ bool test_owned_solve_publication(
   return ok;
 }
 
-bool test_reframe_publication(const std::filesystem::path& root) {
+const char kReframePendingConfig[] =
+    "hstream_ui:\n  stitching_calibration:\n    invalidation_id: reframe-fixture\n    status: pending\n"
+    "    reframe: {version: 1}\n";
+
+hm::stitching::StitchInputCameras reframe_source_optics() {
+  return {{"left.mp4", {125.12, 70.36, {}}}, {"right.mp4", {97.07, 54.59, {}}}};
+}
+
+// Promotes the solved fixture into `game` as a generation a reframe can start from: its project
+// names the two 64x48 stills, its provenance carries a published rotation and both cameras'
+// prescriptions, and its config holds a pending reframe request. Returns the generation to name.
+std::optional<std::string> prepare_reframe_game(const std::filesystem::path& root, const std::filesystem::path& game) {
   namespace fs = std::filesystem;
   using hm::stitching::HuginProject;
-  bool ok = true;
-  const fs::path game = root / "reframe-game";
   fs::create_directory(game);
   auto promoted = HuginProject::PromoteArtifacts(root / "game", game);
   if (!expect(promoted.ok(), "reframe fixture must promote a complete version-10 generation"))
-    return false;
+    return std::nullopt;
   std::istringstream source_project(read_text_file(saved_state(game) / "autooptimiser_out.pto"));
   std::ofstream reframe_project(saved_state(game) / "autooptimiser_out.pto");
   std::string source_line;
@@ -843,26 +997,55 @@ bool test_reframe_publication(const std::filesystem::path& root) {
     const std::string key = "projection-rotation-" + std::to_string(index) + '=';
     const size_t start = provenance.find(key);
     if (!expect(start != std::string::npos, "reframe source must record its published rotation"))
-      return false;
+      return std::nullopt;
     provenance.replace(start, provenance.find('\n', start) - start, key + (index == 0 ? "10" : "0"));
   }
-  hm::stitching::StitchInputCameras source_optics{{"left.mp4", {125.12, 70.36, {}}}, {"right.mp4", {97.07, 54.59, {}}}};
   provenance.replace(0, std::string("version=22").size(), "version=24");
   provenance.insert(
       provenance.find("control-point-filtering="),
-      "input-cameras=" + SerializeStitchInputCameras(source_optics) + "\n");
+      "input-cameras=" + SerializeStitchInputCameras(reframe_source_optics()) + "\n");
   std::ofstream(saved_state(game) / "stitching_canvas_provenance") << provenance;
-  const std::string pending_config =
-      "hstream_ui:\n  stitching_calibration:\n    invalidation_id: reframe-fixture\n    status: pending\n"
-      "    reframe: {version: 1}\n";
-  std::ofstream(saved_state(game) / "config.yaml") << pending_config;
+  std::ofstream(saved_state(game) / "config.yaml") << kReframePendingConfig;
   auto lock = HuginProject::RecoverAndLock(game);
   if (!expect(lock.ok(), "reframe source must be locked"))
-    return false;
+    return std::nullopt;
   auto source_generation = HuginProject::GenerationId(game, **lock);
   lock->reset();
   if (!expect(source_generation.ok(), "reframe fixture must have a content-bound generation"))
+    return std::nullopt;
+  return *source_generation;
+}
+
+// pano_modify for a reframe: a projection gives the 100x50 General Panini canvas, a canvas size
+// replaces it, and a rotation turns both cameras.
+bool write_reframe_pano_modify(const std::filesystem::path& tool) {
+  return write_tool(
+      tool,
+      "projection=; canvas=; output=; input=; yaw=0\n"
+      "while test \"$#\" -gt 0; do case \"$1\" in --projection=*) projection=${1#*=} ;; --canvas=*) canvas=${1#*=} ;; "
+      "--output=*) output=${1#*=} ;; --rotate=*) rotation=${1#*=}; yaw=${rotation%%,*} ;; "
+      "--*) ;; -o) shift; output=$1 ;; *) input=$1 ;; esac; shift; done\n"
+      "if test -n \"$projection\"; then\n"
+      "  awk '/^p / { print \"p f19 w100 h50 v180 P\\\"100 0 0\\\"\"; next } {print}' \"$input\" > \"$output\"\n"
+      "elif test -n \"$canvas\"; then\n"
+      "  width=${canvas%x*}; height=${canvas#*x}\n"
+      "  awk -v width=$width -v height=$height '/^p / {sub(/w[0-9]+/, \"w\" width); "
+      "sub(/h[0-9]+/, \"h\" height)} {print}' \"$input\" > \"$output\"\n"
+      "else cp \"$input\" \"$output\"; fi\n"
+      "awk -v yaw=$yaw '/^i / {for (i=1;i<=NF;i++) if ($i ~ /^y[-+0-9.]+$/) $i=\"y\" (substr($i,2)+yaw)} "
+      "{print}' \"$output\" > .rotated.pto\nmv .rotated.pto \"$output\"\n");
+}
+
+bool test_reframe_publication(const std::filesystem::path& root) {
+  namespace fs = std::filesystem;
+  using hm::stitching::HuginProject;
+  bool ok = true;
+  const fs::path game = root / "reframe-game";
+  const auto source_generation = prepare_reframe_game(root, game);
+  if (!source_generation)
     return false;
+  const hm::stitching::StitchInputCameras source_optics = reframe_source_optics();
+  const std::string pending_config = kReframePendingConfig;
 
   std::map<std::string, std::vector<unsigned char>> original;
   for (const auto& name : hm::stitching::stitch_artifact_names()) {
@@ -881,30 +1064,11 @@ bool test_reframe_publication(const std::filesystem::path& root) {
   const std::string previous_optimizer = std::getenv("HM_AUTOOPTIMISER");
   const std::string previous_nona = std::getenv("HM_NONA");
   const fs::path tool = root / "reframe-pano-modify";
-  ok &= expect(
-      write_tool(
-          tool,
-          "projection=; canvas=; output=; input=; yaw=0\n"
-          "while test \"$#\" -gt 0; do case \"$1\" in --projection=*) projection=${1#*=} ;; --canvas=*) canvas=${1#*=} ;; "
-          "--output=*) output=${1#*=} ;; --rotate=*) rotation=${1#*=}; yaw=${rotation%%,*} ;; "
-          "--*) ;; -o) shift; output=$1 ;; *) input=$1 ;; esac; shift; done\n"
-          "if test -n \"$projection\"; then\n"
-          "  awk '/^p / { print \"p f19 w100 h50 v180 P\\\"100 0 0\\\"\"; next } {print}' \"$input\" > \"$output\"\n"
-          "elif test -n \"$canvas\"; then\n"
-          "  width=${canvas%x*}; height=${canvas#*x}\n"
-          "  awk -v width=$width -v height=$height '/^p / {sub(/w[0-9]+/, \"w\" width); "
-          "sub(/h[0-9]+/, \"h\" height)} {print}' \"$input\" > \"$output\"\n"
-          "else cp \"$input\" \"$output\"; fi\n"
-          "awk -v yaw=$yaw '/^i / {for (i=1;i<=NF;i++) if ($i ~ /^y[-+0-9.]+$/) $i=\"y\" (substr($i,2)+yaw)} "
-          "{print}' \"$output\" > .rotated.pto\nmv .rotated.pto \"$output\"\n"),
-      "reframe-only pano_modify fixture must be created");
+  ok &= expect(write_reframe_pano_modify(tool), "reframe-only pano_modify fixture must be created");
   const fs::path reframe_nona = root / "reframe-nona";
   ok &= expect(
       write_tool(
-          reframe_nona,
-          "for file in mapping_0000.tif mapping_0000_x.tif mapping_0000_y.tif mapping_0001.tif "
-          "mapping_0001_x.tif mapping_0001_y.tif; do cp '" +
-              (root / "fixtures").string() + "/'\"$file\" \"$file\"; done\n"),
+          reframe_nona, kNonaFilesLoop + "cp '" + (root / "fixtures").string() + "/'\"$file\" \"$file\"; done\n"),
       "reframe-only NONA fixture must be created");
   ::setenv("HM_PANO_MODIFY", tool.c_str(), 1);
   ::setenv("HM_NONA", reframe_nona.c_str(), 1);
@@ -1084,6 +1248,115 @@ bool test_reframe_publication(const std::filesystem::path& root) {
   return ok;
 }
 
+// The same reframe with the renderer a process gets by default. Reframe shares its render with a
+// solve; here it also runs under a canvas cap, which scales the project before the render, and
+// nona and enblend must stay out of it.
+bool test_native_reframe(const std::filesystem::path& root) {
+  namespace fs = std::filesystem;
+  using hm::stitching::HuginProject;
+  bool ok = true;
+  const fs::path game = root / "native-reframe-game";
+  const auto source_generation = prepare_reframe_game(root, game);
+  if (!source_generation)
+    return false;
+  const fs::path pano_modify = root / "native-reframe-pano-modify";
+  const fs::path pano_trafo = root / "native-reframe-pano-trafo";
+  const fs::path forbidden = root / "native-reframe-forbidden-tool";
+  const fs::path forbidden_ran = root / "native-reframe-forbidden-tool.ran";
+  // The geometry follows the project's canvas, as Hugin's does once a cap has scaled it: camera 0
+  // shows the left six tenths of the canvas and camera 1 the right six tenths, each as its whole
+  // 64x48 still.
+  ok &= expect(
+      write_reframe_pano_modify(pano_modify) &&
+          write_tool(
+              pano_trafo,
+              "test \"$1\" = -r\n"
+              "size=$(awk '/^p / { for (i = 1; i <= NF; i++) { if ($i ~ /^w[0-9]+$/) w = substr($i, 2); "
+              "if ($i ~ /^h[0-9]+$/) h = substr($i, 2) } } END { print w \" \" h }' \"$2\")\n"
+              "LC_ALL=C awk -v camera=\"$3\" -v size=\"$size\" 'BEGIN { split(size, canvas, \" \") } "
+              "{ printf \"%.6f %.6f\\n\", ($1 - 0.4 * canvas[1] * camera) * 64 / (0.6 * canvas[1]), "
+              "$2 * 48 / canvas[2] }'\n") &&
+          write_tool(forbidden, "touch '" + forbidden_ran.string() + "'\nexit 1\n"),
+      "native reframe tool fixtures must be created");
+  const std::string previous_pano = std::getenv("HM_PANO_MODIFY"), previous_pto = std::getenv("HM_PTO_GEN");
+  const std::string previous_optimizer = std::getenv("HM_AUTOOPTIMISER"), previous_nona = std::getenv("HM_NONA");
+  const std::string previous_enblend = std::getenv("HM_ENBLEND");
+  ::setenv("HM_PANO_MODIFY", pano_modify.c_str(), 1);
+  ::setenv("HM_PANO_TRAFO", pano_trafo.c_str(), 1);
+  for (const char* tool : {"HM_NONA", "HM_ENBLEND", "HM_PTO_GEN", "HM_AUTOOPTIMISER"})
+    ::setenv(tool, forbidden.c_str(), 1);
+  ::unsetenv("HM_STITCH_RENDERER");
+
+  HuginProject::ReframeOptions request;
+  request.expected_source_generation = *source_generation;
+  request.projection = hm::stitching::StitchProjection::kGeneralPanini;
+  request.projection_parameters = {100, 0, 0};
+  request.projection_framing.auto_canvas = true;
+  request.projection_framing.rotation_degrees = {25, 0, 0};
+  request.max_canvas_dimension = 64;
+  request.validate_source = [] { return absl::OkStatus(); };
+  request.build_config = [](const fs::path&,
+                            const hm::stitching::StitchProjectionFraming&) -> absl::StatusOr<std::string> {
+    return "hstream_ui:\n  stitching_calibration:\n    invalidation_id: reframe-fixture\n    status: complete\n"
+           "    rink_mask_status: pending\n";
+  };
+  const auto reframed = HuginProject::Reframe(game, request);
+  if (!reframed.ok())
+    std::cerr << reframed << '\n';
+  ok &= expect(
+      reframed.ok() && !fs::exists(forbidden_ran),
+      "a reframe must render its view natively, without nona, enblend or a new solve");
+  if (reframed.ok()) {
+    const fs::path state = saved_state(game);
+    const auto provenance = HuginProject::ReadCanvasProvenanceLocked(game);
+    // The cap scaled the 100x50 canvas to 63x32 before the render, and the cameras fill it.
+    ok &= expect(
+        provenance.ok() && provenance->has_value() && (**provenance).canvas_width == 63 &&
+            (**provenance).canvas_height == 32,
+        "a natively reframed view must publish the capped canvas its cameras cover");
+    const auto pose = HuginProject::ParseCameraPose(read_text_file(state / "autooptimiser_out.pto"), 0);
+    ok &= expect(pose.ok() && pose->yaw == 25, "a natively reframed view must carry the requested rotation");
+    TIFF* tiff = TIFFOpen((state / "mapping_0001.tif").c_str(), "r");
+    char* software = nullptr;
+    uint32_t width = 0;
+    float xres = 0, x = -1;
+    const bool tagged = tiff != nullptr && TIFFGetField(tiff, TIFFTAG_SOFTWARE, &software) && software != nullptr &&
+        std::string(software).rfind("hstream panorama render", 0) == 0 &&
+        TIFFGetField(tiff, TIFFTAG_IMAGEWIDTH, &width) && TIFFGetField(tiff, TIFFTAG_XRESOLUTION, &xres) &&
+        TIFFGetField(tiff, TIFFTAG_XPOSITION, &x);
+    if (tiff != nullptr)
+      TIFFClose(tiff);
+    ok &= expect(
+        tagged && width == 38 && x * xres == 25, "the published remap must be the renderer's, placed at its camera");
+    const cv::Mat seam = cv::imread((state / "seam_file.png").string(), cv::IMREAD_UNCHANGED);
+    ok &= expect(
+        seam.type() == CV_8UC1 && seam.size() == cv::Size(63, 32) && seam.at<uint8_t>(16, 0) == 0 &&
+            seam.at<uint8_t>(16, 62) == 255,
+        "the native seam of a reframed view must cover its canvas with camera 0 on the left");
+    // The fixture's stills are one colour each, whichever solve published them last.
+    const cv::Mat panorama = cv::imread((state / "panorama.tif").string(), cv::IMREAD_UNCHANGED);
+    const cv::Mat left = cv::imread((state / "left.png").string(), cv::IMREAD_COLOR);
+    const cv::Mat right = cv::imread((state / "right.png").string(), cv::IMREAD_COLOR);
+    const auto opaque = [](const cv::Mat& still) {
+      const cv::Vec3b colour = still.at<cv::Vec3b>(0, 0);
+      return cv::Vec4b(colour[0], colour[1], colour[2], 255);
+    };
+    ok &= expect(
+        panorama.type() == CV_8UC4 && panorama.size() == cv::Size(63, 32) && left.size() == cv::Size(64, 48) &&
+            right.size() == left.size() && opaque(left) != opaque(right) &&
+            panorama.at<cv::Vec4b>(16, 0) == opaque(left) && panorama.at<cv::Vec4b>(16, 62) == opaque(right),
+        "the native panorama of a reframed view must show each camera on its own side");
+  }
+  ::setenv("HM_PANO_MODIFY", previous_pano.c_str(), 1);
+  ::setenv("HM_PTO_GEN", previous_pto.c_str(), 1);
+  ::setenv("HM_AUTOOPTIMISER", previous_optimizer.c_str(), 1);
+  ::setenv("HM_NONA", previous_nona.c_str(), 1);
+  ::setenv("HM_ENBLEND", previous_enblend.c_str(), 1);
+  ::unsetenv("HM_PANO_TRAFO");
+  ::setenv("HM_STITCH_RENDERER", "hugin", 1);
+  return ok;
+}
+
 } // namespace
 
 bool test_readonly_source_promotion(const std::filesystem::path& root) {
@@ -1163,6 +1436,11 @@ int main(int argc, char** argv) {
   if (argc == 2 && std::string(argv[1]) == "--native-enblend-fixture")
     return write_native_enblend_fixture() ? 0 : 1;
   ::setenv("HM_TEST_FORCE_TRANSACTION_RECOVERY_SCAN", "1", 1);
+  // These cases drive nona and enblend through fake tools and check what the Hugin path makes
+  // of their output. The native renderer has its own test, PanoramaRenderTest.cpp.
+  ::setenv("HM_STITCH_RENDERER", "hugin", 1);
+  // The fake tools record the wait policy calibration gives them, not one this test inherited.
+  ::unsetenv("OMP_WAIT_POLICY");
   bool ok = true;
   const auto lens_project = [](const std::string& left, const std::string& right) {
     return "p f2 w3600 h1800 v360\ni w7680 h4320 f0 v140.814531700907 " + left +
@@ -1603,21 +1881,19 @@ int main(int argc, char** argv) {
   ok &= expect(
       write_tool(
           nona,
-          "printf '%s\\n' run >> '" + nona_invocations.string() +
+          "printf '%s\\n' \"run wait=${OMP_WAIT_POLICY:-none}\" >> '" + nona_invocations.string() +
               "'\n"
               "fixtures='" +
               fixtures.string() +
               "'\n"
               "if grep -q '^p .* w64 ' autooptimiser_out.pto; then fixtures='" +
-              rounding_overflow_fixtures.string() +
-              "'; fi\n"
-              "for file in mapping_0000.tif mapping_0000_x.tif mapping_0000_y.tif mapping_0001.tif "
-              "mapping_0001_x.tif mapping_0001_y.tif; do cp \"$fixtures/$file\" \"$file\"; done\n"),
+              rounding_overflow_fixtures.string() + "'; fi\n" + kNonaFilesLoop +
+              "cp \"$fixtures/$file\" \"$file\"; done\n"),
       "fake nona must be created");
   ok &= expect(
       write_tool(
           enblend,
-          "printf '%s\\n' run >> '" + enblend_invocations.string() +
+          "printf '%s\\n' \"run wait=${OMP_WAIT_POLICY:-none}\" >> '" + enblend_invocations.string() +
               "'\n"
               "cp '" +
               fixtures.string() +
@@ -1788,12 +2064,16 @@ int main(int argc, char** argv) {
         "General Panini conversion must preserve automatic geometry until the explicit max-dimension cap runs");
     const std::string nona_runs = read_text_file(nona_invocations);
     ok &= expect(
-        std::count(nona_runs.begin(), nona_runs.end(), '\n') == 1,
-        "Nona must render the selected projection exactly once");
+        std::count(nona_runs.begin(), nona_runs.end(), '\n') == 2,
+        "Nona must render the selected projection exactly once, with one process a camera");
     const std::string enblend_runs = read_text_file(enblend_invocations);
     ok &= expect(
         std::count(enblend_runs.begin(), enblend_runs.end(), '\n') == 1,
         "enblend must stitch the selected projection exactly once");
+    // enblend's OpenMP threads spin while they wait unless told otherwise; nona's do not.
+    ok &= expect(
+        enblend_runs == "run wait=passive\n" && nona_runs == "run wait=none\nrun wait=none\n",
+        "enblend, and only enblend, must be run with a passive OpenMP wait policy");
     const cv::Mat published_seam =
         cv::imread((saved_state(root / "game") / "seam_file.png").string(), cv::IMREAD_GRAYSCALE);
     cv::Mat expected_seam;
@@ -1810,6 +2090,8 @@ int main(int argc, char** argv) {
         !published_right.empty() && published_right.at<cv::Vec3b>(0, 0) == cv::Vec3b(21, 22, 23),
         "Hugin publication must atomically install its private right input");
   }
+
+  ok &= test_native_renderer(root, ten_matches, options, nona_invocations, enblend_invocations);
 
   // Explicit camera prescriptions must initialize relative poses before the
   // full fit, without handing lens-variable selection back to Hugin -a.
@@ -1945,7 +2227,7 @@ int main(int argc, char** argv) {
           leveling_selection_provenance->projection_framing->crop == std::array<double, 4>{0.1, 0.9, 0.2, 0.8} &&
           leveling_projection_runs.find("--rotate=0,-35,3") != std::string::npos &&
           leveling_projection_runs.find("--rotate=12,-30,1.5") != std::string::npos &&
-          std::count(leveling_nona_runs.begin(), leveling_nona_runs.end(), '\n') == 1 &&
+          std::count(leveling_nona_runs.begin(), leveling_nona_runs.end(), '\n') == 2 &&
           std::count(leveling_enblend_runs.begin(), leveling_enblend_runs.end(), '\n') == 1 &&
           leveling_started < leveling_complete && leveling_complete < canvas_started &&
           canvas_started != leveling_progress.end(),
@@ -2068,6 +2350,7 @@ int main(int argc, char** argv) {
   ok &= test_readonly_source_promotion(root);
   ok &= test_partial_publication_rollback(root, root / "game");
   ok &= test_reframe_publication(root);
+  ok &= test_native_reframe(root);
 
   const std::string config_before_failed_selection = read_text_file(saved_state(promoted_game) / "config.yaml");
   const std::string generation_before_failed_selection = promoted_generation.ok() ? *promoted_generation : "";
@@ -2323,7 +2606,7 @@ int main(int argc, char** argv) {
   const std::string width_headroom_nona_runs = read_text_file(nona_invocations);
   ok &= expect(
       std::count(width_headroom_nona_runs.begin(), width_headroom_nona_runs.end(), '\n') ==
-          width_headroom_nona_before + 1,
+          width_headroom_nona_before + 2,
       "width-cap placement headroom must avoid repeating expensive Nona map generation");
 
   const fs::path rounded_canvas_game = root / "nona-rounded-canvas-game";
@@ -2371,10 +2654,8 @@ int main(int argc, char** argv) {
           "fixtures='" + retry_capped_fixtures.string() +
               "'\n"
               "if grep -q ' w100 ' autooptimiser_out.pto; then fixtures='" +
-              retry_native_fixtures.string() +
-              "'; fi\n"
-              "for file in mapping_0000.tif mapping_0000_x.tif mapping_0000_y.tif mapping_0001.tif "
-              "mapping_0001_x.tif mapping_0001_y.tif; do cp \"$fixtures/$file\" \"$file\"; done\n") &&
+              retry_native_fixtures.string() + "'; fi\n" + kNonaFilesLoop +
+              "cp \"$fixtures/$file\" \"$file\"; done\n") &&
           write_tool(
               enblend,
               "cp '" + retry_capped_fixtures.string() +
@@ -2403,11 +2684,7 @@ int main(int argc, char** argv) {
     retry_lock->reset();
   }
   ok &= expect(
-      write_tool(
-          nona,
-          "for file in mapping_0000.tif mapping_0000_x.tif mapping_0000_y.tif mapping_0001.tif "
-          "mapping_0001_x.tif mapping_0001_y.tif; do cp '" +
-              fixtures.string() + "/'$file \"$file\"; done\n") &&
+      write_tool(nona, kNonaFilesLoop + "cp '" + fixtures.string() + "/'$file \"$file\"; done\n") &&
           write_tool(
               enblend,
               "cp '" + fixtures.string() +
@@ -2423,11 +2700,7 @@ int main(int argc, char** argv) {
           write_spatial_tiff_tags(integer_overflow_fixtures / "mapping_0001.tif", 40, 32, 2147483648.0f, 1.0f) &&
           write_remap_pair(integer_overflow_fixtures, "mapping_0000", 40, 32) &&
           write_remap_pair(integer_overflow_fixtures, "mapping_0001", 40, 32) &&
-          write_tool(
-              nona,
-              "for file in mapping_0000.tif mapping_0000_x.tif mapping_0000_y.tif mapping_0001.tif "
-              "mapping_0001_x.tif mapping_0001_y.tif; do cp '" +
-                  integer_overflow_fixtures.string() + "/'$file \"$file\"; done\n"),
+          write_tool(nona, kNonaFilesLoop + "cp '" + integer_overflow_fixtures.string() + "/'$file \"$file\"; done\n"),
       "integer-overflow Nona fixtures must be created");
   const fs::path integer_overflow_game = root / "integer-overflow-game";
   fs::create_directories(integer_overflow_game);
@@ -2445,11 +2718,7 @@ int main(int argc, char** argv) {
       absl::IsResourceExhausted(integer_overflow_status),
       "a placement-derived canvas above integer dimensions must be fatal");
   ok &= expect(
-      write_tool(
-          nona,
-          "for file in mapping_0000.tif mapping_0000_x.tif mapping_0000_y.tif mapping_0001.tif "
-          "mapping_0001_x.tif mapping_0001_y.tif; do cp '" +
-              fixtures.string() + "/'$file \"$file\"; done\n"),
+      write_tool(nona, kNonaFilesLoop + "cp '" + fixtures.string() + "/'$file \"$file\"; done\n"),
       "working fake Nona must be restored after integer-overflow validation");
 
   const auto optimizer_args_size = fs::file_size(autooptimiser_args);
@@ -3110,12 +3379,7 @@ int main(int argc, char** argv) {
         "collapsed camera FOV or lens center must permit fallback before rendering and preserve published artifacts");
   }
   ::setenv("HM_AUTOOPTIMISER", autooptimiser.c_str(), 1);
-  ok &= expect(
-      write_tool(
-          nona,
-          "for file in mapping_0000.tif mapping_0000_x.tif mapping_0000_y.tif mapping_0001.tif "
-          "mapping_0001_x.tif mapping_0001_y.tif; do printf x > \"$file\"; done\n"),
-      "invalid fake nona must be created");
+  ok &= expect(write_tool(nona, kNonaFilesLoop + "printf x > \"$file\"; done\n"), "invalid fake nona must be created");
   const auto invalid = hm::stitching::HuginProject::Configure(root / "game", matches, options);
   ok &= expect(!invalid.ok(), "undecodable Hugin remaps must be rejected before publication");
   const auto preserved_project = [&]() {

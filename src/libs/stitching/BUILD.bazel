@@ -641,6 +641,7 @@ cc_library(
     ":game_config",
     ":homography_maps",
     ":panorama_crop",
+    ":panorama_render",
     ":video_lens_metadata",
     ":rink_leveling",
     ":transaction_state",

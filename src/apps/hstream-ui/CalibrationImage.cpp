@@ -240,8 +240,9 @@ QImage readCalibrationTiff(const QString& path, int maximum_dimension) {
   TIFFGetFieldDefaulted(file.get(), TIFFTAG_PHOTOMETRIC, &photometric);
   TIFFGetFieldDefaulted(file.get(), TIFFTAG_ORIENTATION, &orientation);
   TIFFGetFieldDefaulted(file.get(), TIFFTAG_SAMPLEFORMAT, &sample_format);
-  // Enblend writes stripped, contiguous RGB(A). Decode one row at a time so a
-  // native panorama never needs a full-size CPU bitmap or a Qt TIFF plugin.
+  // Both panorama renderers, PanoramaRender and enblend, write stripped,
+  // contiguous RGB(A). Decode one row at a time so a native panorama never needs
+  // a full-size CPU bitmap or a Qt TIFF plugin.
   if (!width || !height || width > kMaximumSourceDimension || height > kMaximumSourceDimension ||
       uint64_t(width) * height > kMaximumSourcePixels || TIFFIsTiled(file.get()) || (bits != 8 && bits != 16) ||
       (samples != 3 && samples != 4) || planar != PLANARCONFIG_CONTIG || photometric != PHOTOMETRIC_RGB ||
