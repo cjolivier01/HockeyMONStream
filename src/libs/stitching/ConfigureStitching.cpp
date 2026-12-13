@@ -4546,7 +4546,8 @@ absl::StatusOr<std::string> current_stitched_output_generation_id_locked(
 absl::Status validate_stitched_output_generation(
     const std::string& game_dir,
     const std::string& expected_output_generation,
-    const std::string& expected_invalidation_id) {
+    const std::string& expected_invalidation_id,
+    std::string* validated_hugin_generation) {
   if (game_dir.empty() || expected_output_generation.empty())
     return absl::InvalidArgumentError("A game directory and stitched-output generation are required");
 
@@ -4564,7 +4565,10 @@ absl::Status validate_stitched_output_generation(
   auto config = load_config_or_empty(hm::game_storage::StateDirectory(root) / "config.yaml");
   if (!config.ok())
     return config.status();
-  return validate_stitching_generation_owner(*config, expected_invalidation_id);
+  HM_RETURN_IF_ERROR(validate_stitching_generation_owner(*config, expected_invalidation_id));
+  if (validated_hugin_generation != nullptr)
+    *validated_hugin_generation = std::move(*hugin_generation);
+  return absl::OkStatus();
 }
 
 absl::StatusOr<std::string> configured_stitched_output_generation_id(
@@ -4741,7 +4745,8 @@ absl::Status visit_current_field_mask_impl(
     bool nonblocking = false,
     bool require_review = false,
     YAML::Node* validated_rink = nullptr,
-    const std::optional<std::string>& output_authorization = std::nullopt) {
+    const std::optional<std::string>& output_authorization = std::nullopt,
+    bool* legacy_label_kept = nullptr) {
   if (game_dir.empty()) {
     return absl::InvalidArgumentError("A game directory is required to load the field mask");
   }
@@ -4906,6 +4911,8 @@ absl::Status visit_current_field_mask_impl(
   if (migrate_legacy_generation && generation_content_validated) {
     (*config)["rink"]["stitched_output_generation"] = current_output_generation;
     HM_RETURN_IF_ERROR(publish_game_config(root, YAML::Dump(*config) + "\n"));
+  } else if (migrate_legacy_generation && legacy_label_kept != nullptr) {
+    *legacy_label_kept = true;
   }
   if (validated_rink)
     *validated_rink = YAML::Clone((*config)["rink"]);
@@ -4920,7 +4927,8 @@ absl::StatusOr<cv::Mat> load_field_mask_impl(
     const std::optional<double>& post_stitch_rotate_degrees = std::nullopt,
     const std::optional<ValidatedStitchingArtifacts>& previously_validated = std::nullopt,
     const std::optional<std::string>& loaded_hugin_generation = std::nullopt,
-    const std::optional<std::string>& output_authorization = std::nullopt) {
+    const std::optional<std::string>& output_authorization = std::nullopt,
+    bool* legacy_label_kept = nullptr) {
   cv::Mat mask;
   const absl::Status visit_status = visit_current_field_mask_impl(
       game_dir,
@@ -4967,7 +4975,8 @@ absl::StatusOr<cv::Mat> load_field_mask_impl(
       false,
       true,
       nullptr,
-      output_authorization);
+      output_authorization,
+      legacy_label_kept);
   if (!visit_status.ok())
     return visit_status;
   return mask;
@@ -5059,6 +5068,29 @@ bool is_field_mask_configured_for_loaded_generation(
   return load_field_mask_for_loaded_generation(
              game_dir, expected_output_generation, loaded_hugin_generation, expected_invalidation_id)
       .ok();
+}
+
+bool is_field_mask_configured_for_validated_generation(
+    const std::string& game_dir,
+    const std::string& expected_output_generation,
+    const std::string& validated_hugin_generation,
+    const std::string& expected_invalidation_id) {
+  bool legacy_label_kept = false;
+  const auto mask = load_field_mask_impl(
+      game_dir,
+      expected_output_generation,
+      expected_invalidation_id,
+      std::nullopt,
+      std::nullopt,
+      std::nullopt,
+      validated_hugin_generation,
+      std::nullopt,
+      &legacy_label_kept);
+  // A legacy label is rewritten only by a check that validates the artifacts
+  // under its own lock. That check runs for such a mask, as it always did here.
+  if (mask.ok() && legacy_label_kept)
+    return is_field_mask_configured(game_dir, expected_output_generation, expected_invalidation_id);
+  return mask.ok();
 }
 
 bool is_field_mask_configured_for_stitching_config(

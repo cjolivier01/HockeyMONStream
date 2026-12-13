@@ -251,10 +251,15 @@ absl::StatusOr<std::string> current_stitched_output_generation_id_locked(
 // Validates that a completion event describes the current Hugin artifacts and
 // calibration owner without requiring a downstream rink mask. The rotation in
 // the reported generation is the authoritative live hmstitcher value.
+// `validated_hugin_generation` receives the Hugin generation this call
+// resolved, for a caller that goes on to check the rink mask against it
+// (is_field_mask_configured_for_validated_generation) without reading the
+// artifacts a second time.
 absl::Status validate_stitched_output_generation(
     const std::string& game_dir,
     const std::string& expected_output_generation,
-    const std::string& expected_invalidation_id = {});
+    const std::string& expected_invalidation_id = {},
+    std::string* validated_hugin_generation = nullptr);
 
 // Validates the Hugin component embedded in a stitched-output generation when
 // the caller already holds the corresponding Hugin artifact lock.
@@ -284,6 +289,18 @@ bool is_field_mask_configured_for_loaded_generation(
     const std::string& game_dir,
     const std::string& expected_output_generation,
     const std::string& loaded_hugin_generation,
+    const std::string& expected_invalidation_id = {});
+
+// is_field_mask_configured for a caller that has just had
+// validate_stitched_output_generation resolve the Hugin generation from the
+// artifacts: the mask is checked against that generation, and the artifacts
+// are not read a second time. A mask still saved under a legacy generation
+// label is the exception. Only a check that validates the artifacts under its
+// own lock rewrites that label, so is_field_mask_configured runs for it.
+bool is_field_mask_configured_for_validated_generation(
+    const std::string& game_dir,
+    const std::string& expected_output_generation,
+    const std::string& validated_hugin_generation,
     const std::string& expected_invalidation_id = {});
 
 bool is_field_mask_configured_for_stitching_config(

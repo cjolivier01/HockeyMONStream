@@ -5358,13 +5358,11 @@ absl::Status Configurator::setup_stitcher_and_masks(
           auto lock = stitching::HuginProject::RecoverAndLock(game_dir);
           if (!lock.ok())
             return lock.status();
-          auto generation = stitching::HuginProject::GenerationId(game_dir, **lock);
-          if (!generation.ok())
-            return generation.status();
+          // One pass over the artifacts gives the generation and its fingerprint.
           stitching::StitchArtifactContentIdentity identity;
-          HM_ASSIGN_OR_RETURN(
-              identity, stitching::stitch_artifact_content_identity_locked(hm::game_storage::StateDirectory(game_dir)));
-          auto retained = stitching::LoadRinkMaskInputForConfig(game_dir, config_, *generation, identity.fingerprint);
+          HM_ASSIGN_OR_RETURN(identity, stitching::stitch_artifact_identity_locked(game_dir));
+          auto retained =
+              stitching::LoadRinkMaskInputForConfig(game_dir, config_, identity.generation_id, identity.fingerprint);
           if (retained.ok())
             retained_rink_mask_input_format_ = retained->description.format;
           if (!retained.ok()) {
