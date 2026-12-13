@@ -84,7 +84,10 @@ encoding run, the supervisor assigns its private `runtime/` directory before
 starting the CLI. Busy and completed retries create no runtime staging.
 The installed launcher passes managed-job arguments through unchanged and uses
 that private directory for its GStreamer registry, including when HOME is unset
-or unwritable. It recognizes an encoding job by its `--encode-job` argument and
+or unwritable. A run the desktop starts stages there as well, but keeps its
+registry with the desktop's other launches, which saves that run a scan of
+every plugin (`docs/user-storage.md`). The launcher recognizes an encoding job
+by its `--encode-job` argument and
 an interactive or runtime-only session by the `HSTREAM_JOB_MANAGED_RUNTIME` its
 script exports, so the installed package must be at least as new as the
 exporter that wrote the script. An older launcher ignores the marker and

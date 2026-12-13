@@ -376,7 +376,11 @@ camera files / live sources -> decode and batch -> hmstitcher
   Qt/CLI library staging and plugin registries distinguish compute hosts.
   Browser private homes bind only the shared model children through
   `stream/model_cache.py`. Managed runtime directories retain their explicit
-  operation ownership. See `docs/user-storage.md` for overrides and migration.
+  operation ownership. A managed desktop run still stages its libraries there,
+  and keeps its plugin registry with the desktop's other launches: the desktop
+  names that directory in `HSTREAM_GST_REGISTRY_DIR`, which `hstream-cli` uses
+  only when it is absolute and exists or can be created. See
+  `docs/user-storage.md` for overrides and migration.
 
 - `.bazelrc` selects native RTX 3060 Ti/4090/5090 code plus Turing PTX for other supported GPUs in source and desktop package builds. Jetson source/package builds use Orin PTX. Package checks enforce these payloads; V100/Volta is excluded. See `docs/cuda-targets.md` for driver/JIT compatibility and cache behavior.
 - `src/apps/hstream-ui/BUILD.bazel` keeps Qt targets optional on Jetson through `--config=jetson-qt`. Native and cross builds share the gate; cross builds use the sysroot's Qt headers/libraries. See `docs/jetson-cross-build.md`.
