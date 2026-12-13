@@ -43,6 +43,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -71,6 +72,7 @@
 #include "hstream/src/libs/common/KeyframeInterval.h"
 #include "hstream/src/libs/common/PlayTrackerConfigRoles.h"
 #include "hstream/src/libs/common/Process.h"
+#include "hstream/src/libs/common/RunAhead.h"
 #include "hstream/src/libs/common/Status.h"
 #include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/TensorRtGpuIdentity.h"
@@ -6970,6 +6972,8 @@ absl::Status Configurator::gather_stitching_videos(
   std::vector<stitching::SourceIdentityChapter> sources_read;
   // The cameras' audio for synchronization, read while their roles are inferred.
   stitching::SynchronizationAudioAhead audio_ahead;
+  // Every chapter's track format, read meanwhile too.
+  std::future<void> formats_ahead;
   if (left_files.empty() && right_files.empty() && !videos.count("left") && !videos.count("right")) {
     roles_timer.set_detail("inferred");
     const auto cameras = camera_playlists(videos);
@@ -6987,6 +6991,18 @@ absl::Status Configurator::gather_stitching_videos(
         audio_ahead.Begin(std::move(paths), stitching::CameraSourceStart(source_starts, game_dir, playlist.front()));
       }
     }
+    // The start reads every chapter's track format next, and a chapter read
+    // once is remembered for the process (ReadCameraTrackFormat). Whatever a
+    // chapter's read fails on is found again, and reported, by that pass.
+    std::vector<std::string> chapters;
+    for (const auto& playlist : cameras)
+      for (const auto& file : playlist)
+        chapters.push_back(file_maybe_in_game_dir(file));
+    formats_ahead = hm::RunAhead([chapters = std::move(chapters)] {
+      hm::ScopedStepTimer timer("startup", "source-format-ahead");
+      for (const auto& chapter : chapters)
+        (void)stitching::ReadCameraTrackFormat(chapter);
+    });
     stitching::CameraFrameFlips flips;
     HM_ASSIGN_OR_RETURN(
         flips, stitching::ReadCameraFrameFlips(get_node(config_, "stitching.input_cameras").value_or(YAML::Node())));

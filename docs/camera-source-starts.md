@@ -152,9 +152,12 @@ While the rink model's session is created, each camera's frame is read on a
 thread of its own, and so is each camera's audio for synchronization, which
 is the same audio whichever camera turns out to be Left. Once the session
 exists the two frames are inferred one after the other and the roles are
-saved, and the audio already read is correlated with Left's first. A start
-that keeps its roles and synchronizes again has nothing to read ahead of: it
-reads Left's audio and then Right's, as before.
+saved, and the audio already read is correlated with Left's first. Every
+chapter's track format, which the start reads next for the frame size and
+rate, is read on one more thread meanwhile; `ReadCameraTrackFormat` remembers
+a chapter, so the pass that follows opens none again. A start that keeps its
+roles and synchronizes again has nothing to read ahead of: it reads Left's
+audio and then Right's, and the formats in their pass, as before.
 
 The frame is the one at the camera's source start, read with one decoder
 thread. FFmpeg's decoders default to a thread for each core, each working on
@@ -173,8 +176,8 @@ That happens when one camera has less than fifteen seconds left after its
 start, which shortens what is read of both. With `sync_method` `imu` or `auto`
 nothing is read ahead.
 
-Every return waits for frames and audio that are being read; neither is
-interrupted, and no thread outlives the start. `common/RunAhead`
+Every return waits for frames, audio and formats that are being read; none of
+them is interrupted, and no thread outlives the start. `common/RunAhead`
 starts each of them and its future waits for it. The session is created and
 used on the thread that called. hstream-cli installs its interrupt handler
 when its first pipeline exists, so a Stop or a signal during a first start

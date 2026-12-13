@@ -536,8 +536,9 @@ int main(int argc, char** argv) {
         // What the start's timing records say of its roles and of its
         // synchronization, for a start that got as far as both.
         std::string roles_from, synchronized_by;
-        // How many times the start read a camera's audio to synchronize.
-        int audio_reads{0};
+        // How many times the start read a camera's audio to synchronize, and
+        // how many times it read the chapters' track formats ahead of their pass.
+        int audio_reads{0}, formats_ahead{0};
         std::string text() const {
           return YAML::Dump(roles) + "\n" + YAML::Dump(offsets) + "\n" + YAML::Dump(record);
         }
@@ -551,6 +552,7 @@ int main(int argc, char** argv) {
         const std::string output =
             standard_output_of(root, [&] { saved.status = configurator.complete_configuration(false); });
         saved.audio_reads = startup_records(output, "sync-audio");
+        saved.formats_ahead = startup_records(output, "source-format-ahead");
         if (saved.status.ok()) {
           saved.roles_from = startup_detail(output, "roles");
           saved.synchronized_by = startup_detail(output, "sync");
@@ -587,19 +589,21 @@ int main(int argc, char** argv) {
 
       fixture(root / "roles", baseline.values, black, "rgba8", "auto", false, names, white);
       // No record yet: the start infers, synchronizes and writes one. While
-      // its session is being created it reads both cameras' frames and both
-      // cameras' audio: here the session comes only once it has seen all four
-      // read, so a start that waited for the session first would never get it.
+      // its session is being created it reads both cameras' frames, both
+      // cameras' audio and every chapter's track format: here the session
+      // comes only once it has seen all of them read, so a start that waited
+      // for the session first would never get it.
       while_creating = [&]() -> absl::Status {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         for (;;) {
           std::ifstream stream(root / "captured-stdout.txt", std::ios::binary);
           const std::string written((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-          if (startup_records(written, "roles-decode") == 2 && startup_records(written, "sync-audio") == 2)
+          if (startup_records(written, "roles-decode") == 2 && startup_records(written, "sync-audio") == 2 &&
+              startup_records(written, "source-format-ahead") == 1)
             return absl::OkStatus();
           if (std::chrono::steady_clock::now() > deadline)
             return absl::DeadlineExceededError(
-                "The frames and the audio were not read while the session was being created");
+                "The frames, the audio and the track formats were not read while the session was being created");
           std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
       };
@@ -609,6 +613,7 @@ int main(int argc, char** argv) {
       require(sessions == 1, "a start that infers creates one session");
       require(inferences == 2, "a camN game without a record infers a role for each camera");
       require(first.audio_reads == 2, "each camera's audio is read once, before its role is known");
+      require(first.formats_ahead == 1, "the track formats are read ahead once");
       require(
           first.roles["left"].as<std::vector<std::string>>() == std::vector<std::string>{names[0]} &&
               first.roles["right"].as<std::vector<std::string>>() == std::vector<std::string>{names[1]},
@@ -634,7 +639,8 @@ int main(int argc, char** argv) {
           inferences == 2 && second.text() == first.text(),
           "a camN game whose record is current keeps its roles, offsets and record: " + second.text());
       require(
-          sessions == 1 && second.audio_reads == 0, "a start that keeps both creates no session and reads no audio");
+          sessions == 1 && second.audio_reads == 0 && second.formats_ahead == 0,
+          "a start that keeps both creates no session and reads nothing ahead");
       require(
           second.roles_from == "reused" && second.synchronized_by == "reused",
           "the second start's records say it kept both: " + second.roles_from + ", " + second.synchronized_by);
