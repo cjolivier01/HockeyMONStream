@@ -882,3 +882,28 @@ cc_test(
     srcs = ["OutputLabelTest.cpp"],
     deps = [":output_label"],
 )
+
+cc_library(
+    name = "preview_resolution",
+    srcs = ["PreviewResolution.cpp"],
+    hdrs = ["PreviewResolution.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [":baseline_config", ":user_config", "@yaml-cpp", "@com_google_absl//absl/status:statusor"],
+)
+
+cc_test(
+    name = "preview_resolution_test",
+    srcs = ["PreviewResolutionTest.cpp"],
+    deps = [":preview_resolution", ":baseline_config"],
+)
+
+cc_library(
+    name = "gl_preview_sampling",
+    srcs = ["GlPreviewSampling.cpp"],
+    hdrs = ["GlPreviewSampling.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":preview_resolution", "@mesa_interop//:gstreamer_gl"],
+)

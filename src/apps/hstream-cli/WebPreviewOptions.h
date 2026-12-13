@@ -7,6 +7,7 @@
 
 #include <yaml-cpp/yaml.h>
 #include "absl/status/statusor.h"
+#include "hstream/src/libs/common/PreviewResolution.h"
 
 #include <cstdint>
 #include <mutex>
@@ -14,13 +15,6 @@
 #include <string>
 
 namespace hm::preview {
-
-struct PreviewReferenceGeometry {
-  unsigned program_width, program_height, source_width, source_height;
-};
-// Qt render surfaces and browser overlay coordinates use the same resolved
-// geometry. A browser transport resolution is a separate output constraint.
-absl::StatusOr<PreviewReferenceGeometry> ReadPreviewReferenceGeometry(const YAML::Node& resolved);
 
 // All settings come from the resolved canonical baseline/overlay. This type
 // deliberately has no usable defaults and is shared with the CPU admission test.
@@ -31,7 +25,7 @@ struct WebPreviewVideoOptions {
 absl::StatusOr<WebPreviewVideoOptions> ReadWebPreviewVideoOptions(const YAML::Node& web_preview);
 
 struct WebPreviewOptions : WebPreviewVideoOptions {
-  unsigned surface_pool_frames, conversion_pool_frames, audio_bitrate;
+  unsigned surface_pool_frames, conversion_pool_frames, audio_bitrate, interpolation;
   unsigned encoder_tuning, rtp_payload;
   unsigned pending_events, presentation_history;
   unsigned poll_interval_ms, events_per_batch, queue_frames;
