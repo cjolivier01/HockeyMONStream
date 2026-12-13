@@ -1551,17 +1551,35 @@ The game on local disk:
 | base | 7.2 | 1.40 | 1.32 | 2.81 | | | 0.71 | 0.60 | 4.25 |
 | this change | 4.3 | 0.19 | 1.17 | 1.47 | 0.00 | 0.02 | 0.41 | 0.57 | 2.60 |
 
+A second batch the same way, begun with the host idle. On the NFS home:
+
+| Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 0.1 | 2.05 | 2.49 | 4.66 | | | 0.73 | 0.56 | 6.00 |
+| this change | 0.7 | 0.24 | 2.68 | 3.09 | 0.00 | 0.23 | 0.42 | 0.93 | 4.72 |
+| base | 1.0 | 1.99 | 2.69 | 4.79 | | | 0.65 | 1.02 | 6.53 |
+| this change | 3.3 | 0.20 | 2.70 | 3.09 | 0.00 | 0.22 | 0.65 | 0.56 | 4.57 |
+| base | 3.2 | 2.00 | 2.57 | 4.70 | | | 0.65 | 0.55 | 5.96 |
+| this change | 3.0 | 0.21 | 2.68 | 3.08 | 0.00 | 0.23 | 0.61 | 0.55 | 4.52 |
+
+and on local disk:
+
+| Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 3.2 | 1.42 | 1.47 | 2.99 | | | 0.41 | 0.58 | 4.21 |
+| this change | 3.5 | 0.21 | 1.35 | 1.68 | 0.00 | 0.02 | 0.41 | 0.58 | 2.90 |
+
 From the last match to `publish-commit` the solve takes 4.3 to 5.4 s on the
-NFS home where it took 6.2 to 6.4 s, and 2.6 to 3.0 s on local disk where it
-took 4.3 s. Two runs on local disk are left out of the table, one of each
-build: the disk stalled for ten seconds under the render's writes in both,
-10.5 s of `render-native` in the base's run and 15.1 s in this change's, while
-other jobs wrote to it.
+NFS home where it took 6.0 to 6.5 s, and 2.6 to 3.0 s on local disk where it
+took 4.2 to 4.3 s. Four runs on local disk are left out of the tables, two of
+each build: the disk stalled under the render's writes in them, 10.5 and
+5.3 s of `render-native` in the base's runs and 15.1 and 3.5 s in this
+change's.
 
 The whole run, by `scripts/calibration_timeline.py`, took 15.2 to 17.4 s on
-NFS where the base took 17.0 to 17.9 s, and 9.7 and 10.4 s on local disk where
-it took 11.4 and 11.8 s. The run's other parts move by more than this change
-saves: the process reached its frames in 5.2 to 6.5 s, and the stitcher
+NFS where the base took 16.9 to 19.3 s, and 9.7 to 10.4 s on local disk where
+it took 11.3 to 11.8 s. The run's other parts move by more than this change
+saves: the process reached its frames in 5.1 to 7.9 s, and the stitcher
 load's snapshot of an NFS game took 1.5 to 2.3 s in these runs and 6.5 and
 9.8 s in two base runs of an earlier batch.
 
@@ -1581,8 +1599,10 @@ render is done, was 0.00 s in every run.
 On NFS everything after the transforms waits for the wire. The render writes
 2.0 GB in 2.0 s, and the two encoders' output queues with it: `frame-encode`
 took 1.3 to 2.9 s where it takes 1.2 s by itself, and ExifTool, which rewrites
-each still, another 0.3 to 1.4 s where it takes 0.4 s. The attempt waited 0.19, 0.19 and 0.50 s for
-its stills in three of the five runs above and not at all in the other two.
+each still, another 0.3 to 1.4 s where it takes 0.4 s. The attempt waited
+0.19, 0.19 and 0.50 s for its stills in three of the five runs of the first
+batch, and not at all in the other two or in the second batch, where the
+stills were tagged 0.02 s before the render ended in all three runs.
 The stills cross the wire twice, 346 MB beside the render's 2.0 GB, where
 they crossed it three times before the copy became a link.
 
@@ -1619,11 +1639,11 @@ until they were encoded and its renderer then held the two decoded stills, so
 the amount during the render is the same. The eight-frame bound while pairs
 are matched is unchanged, and one pair's stills are on their way at a time.
 
-Resident size of `hstream-cli`, sampled every 20 ms: 5.42 GB before matching
-in every run. While the four pairs are matched it peaked at 6.70 to 7.65 GB
-in the base's runs and at 6.70 to 7.53 GB in this change's, and that is the
+Resident size of `hstream-cli`, sampled every 20 ms: 5.38 to 5.42 GB before
+matching. While the four pairs are matched it peaked at 6.67 to 7.65 GB in
+the base's runs and at 6.70 to 7.53 GB in this change's, and that is the
 run's peak in both. From the end of matching to the published generation it
-peaked at 5.92 to 6.05 GB in six base runs and at 6.00 to 6.08 GB in five of
+peaked at 5.85 to 6.05 GB in nine base runs and at 5.97 to 6.08 GB in ten of
 this change's. In the runs of either build whose matching had peaked above
 7.4 GB it stayed at 6.7 to 6.85 GB afterwards.
 
@@ -1654,8 +1674,8 @@ this change's. In the runs of either build whose matching had peaked above
   `configure_stitching_test` with scripted tools, and the stand-ins' project
   by the installed `pto_gen` and `autooptimiser` where they exist.
   `pipeline_stitching_calibration_lifecycle_test`, which interrupts solves of
-  a synthetic game with the real tools, passed in 116 s where the base passed
-  in 142 s.
+  a synthetic game with the real tools, passed in 115 and 116 s where the
+  base passed in 133 and 142 s.
 
 ### Tried and left out
 
