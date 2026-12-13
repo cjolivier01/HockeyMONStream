@@ -1552,6 +1552,16 @@ averages of 8 to 24: the bold row was 0.36, 0.71 and 0.57 s on NFS and 0.78,
 0.67 and 0.83 s on local disk, and the load alone 0.20 to 0.41 s and 0.29 to
 0.48 s.
 
+Over a whole run the process wrote 3.84 GB before and 1.26 GB after with the
+game on NFS, where the load's private copy on local scratch was 1.3 GB of the
+difference, and 2.54 and 1.26 GB with the game on local disk; from the server
+it read 2.3 to 2.8 GB before and 0.4 to 0.5 GB after. Keeping the images for
+the load does not show in its memory: `hstream-cli` peaked at 6.66 to 6.76 GB
+resident in the four base runs and at 6.71 to 6.92 GB in eight of the unit's
+ten, with 7.4 and 7.5 GB in the other two. That peak is not the hand-over's:
+one run of the base and two of the unit's first step alone, earlier the same
+night, reached 7.5 GB as well.
+
 The plan expected 0.13 s to publish and 0.26 s to load on NFS, and 0.19 and
 0.18 s on local disk. On NFS the table has 0.19 and 0.18 s to publish and 0.26
 and 0.23 s to load. On local disk publishing takes 0.41 and 0.51 s:
@@ -1598,20 +1608,25 @@ A predictor would save 19 MB and cost every load from the files 0.3 s.
 `panorama.tif` stays as it was: 16-bit RGBA in uncompressed strips, 716 MB for
 the reference canvas. Lossless Deflate (zlib level 1, horizontal predictor,
 173 MB) was measured against it with `panorama-render` on the reference
-project, three rounds on each filesystem at load averages of 18 to 30, as the
-time of the panorama's `render-write`:
+project, three rounds on each filesystem at load averages of 6.5 to 8.8, as
+the time of the panorama's `render-write`:
 
 | | Local disk | NFS |
 | --- | ---: | ---: |
-| Uncompressed, composed on 8 threads | 0.79, 0.91 s | 1.51, 1.05, 0.91 s |
-| Deflate on 8 threads | 1.34, 1.59 s | 1.39, 1.15, 1.03 s |
-| Deflate on 16 threads | 1.06, 0.88 s | 1.14, 1.10, 0.94 s |
+| Uncompressed, composed on 8 threads | 0.42, 0.50, 0.54 s | 0.85, 0.88, 0.87 s |
+| Deflate on 8 threads | 0.88, 0.78 s | 0.96, 0.79, 0.92 s |
+| Deflate on 16 threads | 0.65, 0.72 s | 0.79, 0.64, 0.80 s |
 
-The third local round ran into another job's writes and took 6.5, 4.0 and
-1.9 s in that order; it is left out. Compression does not make the render
-faster on NFS and makes it slower on local disk unless it takes all sixteen
-threads, so the panorama is not compressed. The price is 543 MB of disk a
-game. The uncompressed panorama's samples are the base's: the two files
+Another job's writes stalled the local disk during the second round of the two
+compressed forms, 2.6 and 2.4 s, which are left out. Compression makes the
+render 0.2 to 0.4 s slower on local disk on either thread count. On NFS it is
+the same on eight threads and 0.1 to 0.2 s faster on sixteen. An hour earlier,
+at load averages of 18 to 30, the uncompressed write took 0.79 and 0.91 s on
+local disk and 0.91 to 1.51 s on NFS, Deflate on eight threads 1.34 and 1.59 s
+and 1.03 to 1.39 s, and on sixteen 0.88 and 1.06 s and 0.94 to 1.14 s. The
+panorama is not compressed, because it would slow the render on local disk.
+The price is 543 MB of disk a game, and 0.1 to 0.2 s on NFS on a host with
+idle cores. The uncompressed panorama's samples are the base's: the two files
 differ in one byte of 716,304,660, the last digit of the TIFF software tag.
 With no RGBA remaps to write beside it, the panorama's strips are composed on
 eight threads instead of four.
@@ -1671,6 +1686,19 @@ and found them equal. The generation the base's CLI and this unit's CLI
 published for the same solve decode to the same four maps, the same seam
 labels and the same placements.
 
+The desktop did the same on a cropped view. Clean, then Play in Stitching
+Calibration mode, with the leveling and crop dialogs answered by the test
+driver and both switches on, game on NFS, load average 5 to 7: one render of
+the 12050x3258 canvas (`render-native` 1.42 s), `canvas-validate` 0.44 s on
+the images and the files, a first load of 0.32 s from the images with the
+published files decoded beside them (`load-masks` 0.22 s), and 0.30 s for the
+load of the pipeline rebuilt for playback, from the files. The run took 20.1 s
+from Clean to the first stitched frame, 14.3 s of it the machine's. The same
+in Program mode, at a load average of 10 to 12, took 31.9 s to the first
+Program frame, 26.0 s of it the machine's: the three loads took 0.32, 0.29
+and 0.28 s, the first from the images and compared with the files, and the
+timed mask pass published its mask over the compact generation.
+
 ### Who reads a compact generation
 
 Every reader found by searching for the artifact names, and how it was held
@@ -1684,12 +1712,12 @@ to a compact generation:
 | The timed rink-mask pass | a load from the files | the Program-mode run above |
 | `PlayerFrameOverlap.cpp`, an experiment's frame selection | placement tags, map scanlines | `HSTREAM_TEST_OVERLAP_GAME=<game> player_frame_overlap_test` printed the same canvas, mask and hash for a compact game and for the base's game |
 | `PlaybackRinkMap.cpp`, `RinkMapBackend.cpp`, the seam repair in `ConfigureStitching.cpp` | placement tags | the placement reader of the second row |
-| The saved-still preview, desktop and web (`StitchingStillImage.cpp`, `CalibrationImage.cpp`, `WebSavedCalibration.cpp`) | `s.png` or `panorama.tif`; the maps and the seam by `stat` only | `hstream-web-job` `calibration-still-read` on copies of a compact and of the base's game, marked complete by hand because a CLI run has no desktop owner: both previews are 2048x671 from `panorama.tif` and byte-identical |
-| The leveling and crop dialogs, the rink map, `StitchingReframe.cpp`, the web adapters | `autooptimiser_out.pto`, `hm_project.pto`, `left.png`, `right.png`, `stitching_canvas_provenance` | these five files are byte-identical in the two generations |
+| The saved-still preview, desktop and web (`StitchingStillImage.cpp`, `CalibrationImage.cpp`, `WebSavedCalibration.cpp`) | `s.png` or `panorama.tif`; the maps and the seam by `stat` only | `hstream-web-job` `calibration-still-read` on copies of a compact and of the base's game, marked complete by hand because a CLI run has no desktop owner: both previews are 2048x671 from `panorama.tif` and byte-identical. On the game the desktop run above calibrated it needed no marking and gave the 2048x553 still of the cropped view. |
+| The leveling and crop dialogs, the rink map, `StitchingReframe.cpp`, the web adapters | `autooptimiser_out.pto`, `hm_project.pto`, `left.png`, `right.png`, `stitching_canvas_provenance` | these five files are byte-identical in the two generations; the desktop run above went through both dialogs |
 | `RinkFramingControls.cpp`, `WebCalibrationControls.cpp` | names, for `stat` and existence | reading the code |
-| `hstream-calibration-export` | the load, then a byte copy with a SHA-256 of each file | the load is the second row's |
+| `hstream-calibration-export` | the load, then a byte copy with a SHA-256 of each file | run on the game the desktop's Program-mode run calibrated: it exported the 12050x3258 generation with its mask |
 | `scripts/benchmark_stitching.py` and the other scripts | TIFF tags through their own parser, byte copies, `panorama.tif` | reading the code; not run |
-| HockeyMON `hmlib/stitching`: `validate_artifact_generation`, `read_mapping_arrays`, `load_owner_seam_mask`, `read_mapping_canvas_size`, the same files at hstream's pin and in the checkout that ran | tags, maps, seam | run on a compact generation against the base's: the same canvas, positions, maps and seam |
+| HockeyMON `hmlib/stitching`: `load_native_calibration`, `validate_artifact_generation`, `read_mapping_arrays`, `load_owner_seam_mask`, `read_mapping_canvas_size`, the same files at hstream's pin and in the checkout that ran | tags, maps, seam, each file's SHA-256 | run on that export: the manifest verifies, and the maps and the seam equal a decode of the game's own files. Run on the reference generation against the base's as well: the same canvas, positions, maps and seam |
 | HockeyMON's Python blender, `blender2.make_seam_and_xor_masks` | **the camera pixels of `mapping_000N.tif`**, when it rebuilds a seam with `enblend` | not supported on a compact generation, see below |
 | HockeyMONWeb | names, upper byte bounds, copies, the sidecar | reading the code; it needs nothing |
 
@@ -1715,9 +1743,14 @@ and fingerprint, which is its own hash over the compact bytes. Its
 hm-cupano loader HockeyMON pins (`ffc0043`) loads the compact generation to
 the same masks.
 
-The five stitching tests of this unit pass on the Jetson, under ROCm and in
-the Ubuntu 24.04 package builder image with OpenCV 4.6.0, libtiff 4.5.1 and
-libpng 1.6.43.
+`control_mask_images_test`, `panorama_render_test`, `hugin_project_test`,
+`configure_stitching_test` and `transaction_state_test` pass on the Jetson,
+under ROCm, and in the Ubuntu 24.04 package builder image with OpenCV 4.6.0,
+libtiff 4.5.1 and libpng 1.6.43. That image predates the one that carries
+DeepStream, so the run installed the package at its start, as the image's own
+entry point does. On the Jetson four other tests of the stitching library
+fail as they do at the base. The stitcher element's `one_pass_stitcher_test`,
+which needs a GPU, passes on `mini`.
 
 ### Records and switches
 
