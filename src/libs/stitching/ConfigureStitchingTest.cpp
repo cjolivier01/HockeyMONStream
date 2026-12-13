@@ -3829,12 +3829,18 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
         locked->rendered == nullptr;
     const absl::Status verified = handed_over ? locked->load_snapshot->verify() : absl::UnknownError("no hand-over");
     const uint64_t verify_passes = hm::stitching::stitch_artifact_fingerprint_passes_for_testing() - passes;
+    // One call gets the images. A second one under the same lock has no snapshot of the files to
+    // read instead, and must not go looking for them in the working directory: it is refused,
+    // and the masks the first call filled stay as they are.
+    const absl::Status second =
+        filled ? LoadControlMasks(&*locked, dir.string(), 0, &masks) : absl::UnknownError("no hand-over");
+    const bool refused = absl::IsFailedPrecondition(second) && control_masks_match(masks, rendered);
     locked = absl::UnknownError("released");
-    if (!handed_over || !filled || !verified.ok() || verify_passes != (unreliable ? 1u : 0u)) {
+    if (!handed_over || !filled || !verified.ok() || verify_passes != (unreliable ? 1u : 0u) || !refused) {
       ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
       std::cerr << "the stitcher's first load after a render must take the renderer's images: unreliable=" << unreliable
                 << " handed_over=" << handed_over << " filled=" << filled << " verified=" << verified
-                << " passes during verify=" << verify_passes << std::endl;
+                << " passes during verify=" << verify_passes << " second call=" << second << std::endl;
       return false;
     }
     // One load gets them: the next one, as after a pipeline rebuild, reads the files.

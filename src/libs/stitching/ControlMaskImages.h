@@ -27,7 +27,9 @@ bool FillControlMasks(const PanoramaRendered& rendered, int max_output_width, hm
 // renderer's images they fill `masks` and are released; otherwise hm-cupano
 // decodes the load snapshot's files, or those of `game_directory` when the lock
 // made no snapshot. NotFound when the masks could not be made, which a caller
-// answers as it answers a failed ControlMasks::load.
+// answers as it answers a failed ControlMasks::load. One call gets the images:
+// a second one under the same lock has neither them nor a snapshot of the
+// files, and is refused with FailedPrecondition, `masks` untouched.
 //
 // HM_STITCH_VERIFY_HANDOFF=1 in the environment is the diagnostic cross-check
 // of the first case: the published files of `game_directory` are decoded as

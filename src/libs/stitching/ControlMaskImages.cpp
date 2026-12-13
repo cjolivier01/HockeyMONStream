@@ -145,6 +145,12 @@ absl::Status LoadControlMasks(
     int max_output_width,
     hm::pano::ControlMasks* masks) {
   if (artifacts->rendered == nullptr) {
+    // A lock that handed the images over made no snapshot of the files: its snapshot has no
+    // directory. Once a first call has taken the images there is nothing left to load from,
+    // and an empty directory would make hm-cupano read the process's working directory.
+    if (artifacts->load_snapshot && artifacts->load_snapshot->directory().empty())
+      return absl::FailedPreconditionError(
+          "The rendered images of " + game_directory + " were already taken from this lock");
     const std::string directory =
         artifacts->load_snapshot ? artifacts->load_snapshot->directory().string() : game_directory;
     if (!masks->load(directory, max_output_width))
