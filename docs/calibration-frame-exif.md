@@ -170,18 +170,20 @@ source file, not the synchronized pipeline timestamp.
 
 ## Stand-ins
 
-`pto_gen` takes the two stills as files, and reads little of them. Traced
+`pto_gen` takes the two stills as files, and uses little of them. Traced
 with `strace` on two 8K stills of 88 and 85 MB (Hugin 2025.0.1, Exiv2
 0.28.8), it reads the first 8191 bytes of each through libpng, which stops at
 the first image data, and then walks the file's chunks through Exiv2 for the
-EXIF, 4096 bytes at each chunk header and none of the image data between
-them: 10779 such reads for the larger still, and 0.03 to 0.06 s for the pair.
-What it writes into `hm_project.pto` of a still is its
-width and height, the exposure value (`Eev`) and the crop factor from its
-EXIF, and its name. `autooptimiser` opens the two files as well and reads
-their EXIF the same way; its project is the same with the stills beside it,
-with stand-ins, and without any file, when it also prints two `Exiv2: Error
-reading metadata` lines. `pano_modify` and `pano_trafo` open no image.
+EXIF: one read of 4096 bytes at each chunk header, 10,779 of them for the
+larger still. Half of the file passes through its buffer that way, and what
+it uses is the eight bytes that name each chunk. It takes 0.10 to 0.12 s
+over the pair on the NFS home inside calibration and 0.02 to 0.03 s over two
+stand-ins. What it writes into `hm_project.pto` of a still is its width and
+height, the exposure value (`Eev`) and the crop factor from its EXIF, and its
+name. `autooptimiser` opens the two files as well and walks them the same
+way; its project is the same with the stills beside it, with stand-ins, and
+without any file, when it also prints two `Exiv2: Error reading metadata`
+lines. `pano_modify` and `pano_trafo` open no image.
 
 A stand-in is therefore a PNG with the still's header and its EXIF and no
 pixels: the signature, the `IHDR` chunk that `cv::imwrite` gives the still
@@ -190,7 +192,7 @@ interlace), one `IDAT` chunk holding an empty zlib stream, because libpng
 wants image data to follow the header, and `IEND`. `write_still_stand_in` in
 `ConfigureStitching.cpp` writes those 65 bytes, and the ExifTool run that tags
 a still tags it: the same arguments give the same `eXIf` chunk, 420 bytes for
-a frame of the reference game, in 0.17 s where the 88 MB still takes 0.33 s.
+a frame of the reference game, in 0.18 s where the 88 MB still takes 0.37 s.
 For that pair `pto_gen` writes the same project, byte for byte, from the two
 stand-ins of 497 bytes and from the two stills.
 
