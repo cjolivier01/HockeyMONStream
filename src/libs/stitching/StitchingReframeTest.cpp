@@ -203,6 +203,103 @@ YAML::Node desired_view(const YAML::Node& before) {
   return desired;
 }
 
+// What the desktop's Clean, `hstream-cli --clean` and the browser's Clean all do
+// before they delete the alignment a pending view edit would have reused.
+bool test_explicit_clean_cancels_a_pending_view_edit(const fs::path& game) {
+  const auto config_path = saved_state(game) / "config.yaml";
+  const auto alignment = saved_state(game) / "autooptimiser_out.pto";
+  YAML::Node config;
+  auto state = config["hstream_ui"]["stitching_calibration"];
+  state["status"] = "pending";
+  state["stale_from"] = "canvas";
+  state["artifacts_invalidated"] = true; // a reframe deletes nothing, so its plan marks cleanup done
+  state["invalidation_id"] = "view-edit-owner";
+  state["reframe"] = "a pending view edit, valid or not";
+  config["stitching"]["projection"] = "general-panini";
+  require(publish_game_config(game, YAML::Dump(config) + "\n"));
+  write(alignment, "the alignment the edit would reuse\n");
+  const std::string saved = [&] {
+    std::ifstream input(config_path);
+    return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  }();
+  const auto read = [&] { return YAML::LoadFile(config_path.string()); };
+
+  bool ok = expect(
+      !clean_stitching_artifacts(game.string()).ok() && fs::exists(alignment),
+      "the cleanup alone refuses to delete the source of a pending view edit");
+  // A caller that read an older state cancels nothing and writes nothing.
+  YAML::Node older = YAML::Clone(state);
+  older["invalidation_id"] = "an-earlier-owner";
+  const auto stale = CancelStitchingReframeIntent(game, older);
+  std::ifstream after_stale_input(config_path);
+  const std::string after_stale((std::istreambuf_iterator<char>(after_stale_input)), std::istreambuf_iterator<char>());
+  ok &= expect(
+      absl::IsAborted(stale.status()) && after_stale == saved && HasStitchingReframeIntent(read()),
+      "a changed calibration state aborts the cancellation and leaves the edit pending");
+
+  const auto cancelled = CancelStitchingReframeIntent(game, read()["hstream_ui"]["stitching_calibration"]);
+  ok &= expect(cancelled.ok() && cancelled->has_value(), "the pending edit is cancelled for the state the caller read");
+  const YAML::Node published = read();
+  const auto published_state = published["hstream_ui"]["stitching_calibration"];
+  ok &= expect(
+      !HasStitchingReframeIntent(published) && !published_state["artifacts_invalidated"].as<bool>() &&
+          published_state["status"].as<std::string>() == "pending" &&
+          published_state["invalidation_id"].as<std::string>() == "view-edit-owner" &&
+          published["stitching"]["projection"].as<std::string>() == "general-panini",
+      "cancelling clears the edit and its cleanup mark and nothing else");
+  ok &= expect(
+      cancelled.ok() && cancelled->has_value() && YAML::Dump(**cancelled) == YAML::Dump(published),
+      "the caller gets the document that was published");
+  // The cleanup with the edit's own owner is no longer refused as already applied.
+  ok &= expect(
+      clean_stitching_artifacts(game.string(), "view-edit-owner").ok() && !fs::exists(alignment),
+      "after the cancellation the cleanup deletes the alignment");
+
+  // Nothing pending: nothing written, nothing returned.
+  std::ifstream before_idle_input(config_path);
+  const std::string before_idle((std::istreambuf_iterator<char>(before_idle_input)), std::istreambuf_iterator<char>());
+  const auto idle = CancelStitchingReframeIntent(game, read()["hstream_ui"]["stitching_calibration"]);
+  std::ifstream after_idle_input(config_path);
+  const std::string after_idle((std::istreambuf_iterator<char>(after_idle_input)), std::istreambuf_iterator<char>());
+  ok &=
+      expect(idle.ok() && !idle->has_value() && after_idle == before_idle, "without a pending edit nothing is written");
+  return ok;
+}
+
+// The desktop runs the cleanup in its own process, where an exception would
+// end the window. A saved configuration the cleanup cannot inspect is a failed
+// status, and it comes before anything is deleted.
+bool test_cleanup_reports_a_config_it_cannot_inspect(const fs::path& game) {
+  const auto config_path = saved_state(game) / "config.yaml";
+  const auto artifact = saved_state(game) / "seam_file.png";
+  write(artifact, "an artifact the cleanup deletes\n");
+  // A link to itself. Its status is an error, where a missing file's is not.
+  fs::create_symlink("config.yaml", config_path);
+  const auto names_config = [](const absl::Status& status) {
+    return !status.ok() && std::string(status.message()).find("config.yaml") != std::string::npos;
+  };
+  bool ok = true;
+  try {
+    size_t removed = 7;
+    ok &= expect(
+        names_config(clean_stitching_artifacts(game.string(), "", &removed)) && removed == 0 && fs::exists(artifact),
+        "a full cleanup reports the config it cannot inspect and deletes nothing");
+    ok &= expect(
+        names_config(clean_stitching_artifacts_from_control_points(game.string(), "an-owner")) && fs::exists(artifact),
+        "a cleanup from the control points reports the config it cannot inspect and deletes nothing");
+    ok &= expect(
+        names_config(is_stitching_invalidation_cleanup_applied(game.string(), "an-owner").status()),
+        "the check of an applied cleanup reports the config it cannot inspect");
+  } catch (const std::exception& error) {
+    ok = expect(false, std::string("the cleanup threw where it returns a status: ") + error.what());
+  }
+  fs::remove(config_path);
+  ok &= expect(
+      clean_stitching_artifacts(game.string()).ok() && !fs::exists(artifact),
+      "without the link the same cleanup deletes the artifact");
+  return ok;
+}
+
 bool test_serialized_intent(const fs::path& root) {
   auto before = fixture(root);
   before["game"]["videos"]["left"].push_back("1");
@@ -1190,6 +1287,8 @@ int main() {
             root / (std::string(legacy ? "legacy-auto" : "auto") + (camera_directories ? "-dirs" : "-root")),
             legacy,
             camera_directories);
+    ok &= test_explicit_clean_cancels_a_pending_view_edit(root / "explicit-clean");
+    ok &= test_cleanup_reports_a_config_it_cannot_inspect(root / "uninspectable-config");
     ok &= test_ownership_and_edits(root / "ownership");
     ok &= test_capture_guards(root / "capture");
     ok &= test_environment_canvas_limit(root / "environment");

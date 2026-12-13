@@ -807,9 +807,7 @@ struct HStreamWindowTestAccess {
     require(window.resolveInitialProgramSources(), "Resolved initial source ownership is admitted");
     bool initial_calibration_required = true;
     require(
-        window.prepareStitchingCalibrationRun(
-            "/must/not/clean-saved-pair", game_directory, {}, &initial_calibration_required) &&
-            !initial_calibration_required,
+        window.prepareStitchingCalibrationRun(&initial_calibration_required) && !initial_calibration_required,
         "Initial single-source override bypasses saved pair cleanup");
     QFile protected_config(config_path);
     require(protected_config.open(QIODevice::ReadOnly), "Read protected pair config");
@@ -823,8 +821,7 @@ struct HStreamWindowTestAccess {
     writeFile(config_path, "game:\n  videos:\n    source: [single.mp4]\n");
     bool calibration_required = true;
     require(
-        window.prepareStitchingCalibrationRun("/must/not/run-native", game_directory, {}, &calibration_required) &&
-            !calibration_required,
+        window.prepareStitchingCalibrationRun(&calibration_required) && !calibration_required,
         "Single-source HockeyMON playback never starts native stitching calibration");
     QFile single_source_config(config_path);
     require(single_source_config.open(QIODevice::ReadOnly), "Read single-source game");

@@ -682,6 +682,33 @@ void ClearStitchingReframeIntent(YAML::Node& config) {
     state.remove("reframe");
 }
 
+absl::StatusOr<std::optional<YAML::Node>> CancelStitchingReframeIntent(
+    const fs::path& directory,
+    const YAML::Node& expected_state) {
+  // The same artifact -> config order as publication and cleanup.
+  auto artifacts = HuginProject::RecoverAndLock(directory);
+  if (!artifacts.ok())
+    return artifacts.status();
+  auto transaction = GameConfigTransactionLock::Acquire(directory);
+  if (!transaction.ok())
+    return transaction.status();
+  try {
+    YAML::Node latest = YAML::LoadFile(hm::game_storage::StatePath(directory, "config.yaml").string());
+    if (YAML::Dump(calibration(latest)) != YAML::Dump(expected_state))
+      return absl::AbortedError("Calibration changed before explicit recalibration");
+    if (!HasStitchingReframeIntent(latest))
+      return std::nullopt;
+    ClearStitchingReframeIntent(latest);
+    // The edit's plan marked cleanup as done, because a reframe deletes
+    // nothing. The cleanup that follows has to be allowed to run.
+    latest["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = false;
+    HM_RETURN_IF_ERROR(publish_game_config(directory, YAML::Dump(latest) + "\n"));
+    return latest;
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError("Cannot cancel the pending view edit: " + std::string(error.what()));
+  }
+}
+
 absl::StatusOr<StitchingReframeIntent> ValidateStitchingReframeIntentLocked(
     const fs::path& directory,
     const YAML::Node& config) {

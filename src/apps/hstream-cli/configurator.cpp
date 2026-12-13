@@ -9818,26 +9818,15 @@ absl::Status Configurator::complete_configuration(
     HM_RETURN_IF_ERROR(reconcile_selected_frame_count_override(clean_expected_invalidation_id));
   if (has_stitching_cleanup_owner && (clean_requested || force) && stitching::HasStitchingReframeIntent(config_)) {
     // Explicit clean/force supersedes the view request. Clear it before any
-    // deletion under the same artifact -> config lock order as publication.
-    auto artifacts = stitching::HuginProject::RecoverAndLock(game_dir);
-    if (!artifacts.ok())
-      return artifacts.status();
-    auto transaction = stitching::GameConfigTransactionLock::Acquire(game_dir);
-    if (!transaction.ok())
-      return transaction.status();
-    try {
-      YAML::Node latest = YAML::LoadFile((hm::game_storage::StatePath(game_dir, "config.yaml")).string());
-      if (YAML::Dump(latest["hstream_ui"]["stitching_calibration"]) !=
-          YAML::Dump(private_config_["hstream_ui"]["stitching_calibration"]))
-        return absl::AbortedError("Calibration changed before explicit recalibration");
-      stitching::ClearStitchingReframeIntent(latest);
-      latest["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = false;
-      HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(latest) + "\n"));
-      config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(latest["hstream_ui"]["stitching_calibration"]);
-      private_config_ = YAML::Clone(latest);
-      persisted_private_config_ = YAML::Clone(latest);
-    } catch (const YAML::Exception& error) {
-      return absl::InvalidArgumentError("Cannot cancel the pending view edit: " + std::string(error.what()));
+    // deletion, as the desktop's and the browser's Clean do.
+    std::optional<YAML::Node> latest;
+    HM_ASSIGN_OR_RETURN(
+        latest,
+        stitching::CancelStitchingReframeIntent(game_dir, private_config_["hstream_ui"]["stitching_calibration"]));
+    if (latest) {
+      config_["hstream_ui"]["stitching_calibration"] = YAML::Clone((*latest)["hstream_ui"]["stitching_calibration"]);
+      private_config_ = YAML::Clone(*latest);
+      persisted_private_config_ = YAML::Clone(*latest);
     }
   }
   // Resolve desired optics before comparing with the saved solver snapshot.

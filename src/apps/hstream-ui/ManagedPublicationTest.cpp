@@ -102,10 +102,6 @@ struct HStreamWindowTestAccess {
     window.confirmStopPipeline();
     return checked_default && window.pipeline_process_->state() == QProcess::NotRunning;
   }
-  static bool clean(HStreamWindow& window, const fs::path& runner, const QProcessEnvironment& env) {
-    return window.runStitchingClean(
-        QString::fromStdString(runner.string()), QString::fromStdString(runner.parent_path().string()), env, false, {});
-  }
   static void publish(
       HStreamWindow& window,
       const fs::path& manifest,
@@ -228,20 +224,6 @@ int main(int argc, char** argv) {
         require(
             readFile(result) == (publish ? "q" : "interrupted"), "Only explicit consent may send a publishing stop");
       }
-    const auto clean_helper = path / "clean-helper.sh";
-    std::ofstream(clean_helper) << "#!/bin/sh\n"
-                                   "test -z \"${HSTREAM_JOB_MANIFEST+x}\" || exit 21\n"
-                                   "test -z \"${HSTREAM_ARCHIVE_RUN_ID+x}\" || exit 22\n"
-                                   "test \"$HSTREAM_RUNTIME_CACHE_DIR\" = \"$EXPECTED_RUNTIME_CACHE\" || exit 23\n";
-    fs::permissions(clean_helper, fs::perms::owner_all);
-    auto clean_env = QProcessEnvironment::systemEnvironment();
-    clean_env.insert("HSTREAM_JOB_MANIFEST", "/reserved/archive/run.yaml");
-    clean_env.insert("HSTREAM_ARCHIVE_RUN_ID", "reserved-archive-run");
-    clean_env.insert("HSTREAM_RUNTIME_CACHE_DIR", "/reserved/archive/runtime");
-    clean_env.insert("EXPECTED_RUNTIME_CACHE", "/reserved/archive/runtime");
-    require(
-        HStreamWindowTestAccess::clean(window, clean_helper, clean_env), "clean helper cannot close the archive run");
-    require(clean_env.contains("HSTREAM_JOB_MANIFEST"), "archive launch environment retains its manifest");
     for (const bool telemetry_only : {true, false}) {
       for (const std::string outcome : {"nonzero", "crash", "graceful-stop", "stop-without-publication"}) {
         const bool success = outcome == "graceful-stop";

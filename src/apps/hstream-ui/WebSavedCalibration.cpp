@@ -535,6 +535,13 @@ QJsonObject RunSavedCalibration(const Request& request, QJsonArray& artifacts, c
           request.payload.value("desired_controls").toObject());
       check(rink::publish_game_config(request.game, YAML::Dump(config) + "\n"));
     }
+    {
+      // An explicit Clean supersedes a pending view edit, as the desktop's and
+      // the CLI's do: the cleanup itself refuses to delete that edit's source.
+      const auto saved = YAML::Load(read_config());
+      if (rink::HasStitchingReframeIntent(saved))
+        take(rink::CancelStitchingReframeIntent(request.game, saved["hstream_ui"]["stitching_calibration"]));
+    }
     check(rink::clean_stitching_artifacts(request.game.string()));
     int removed = 0;
     {
