@@ -380,8 +380,10 @@ in 0.9 s; everything else is within a few seconds of the NFS figures.
   first, and every later Play loads once. Two things can still add seconds.
   When the host has to reclaim memory to make room for the load's own pages,
   it can give up the published files before the verification, which then
-  reads them from the server again: 5.4 and 7.2 s were recorded. And the copy
-  waits when the scratch disk stops taking writes. A managed run on shared
+  reads them from the server again: a load of 7.2 s was recorded that way. In
+  that load and in one of 5.4 s the copy itself also took 2.3 and 2.8 s where
+  it usually takes 1.5 s, while the host reclaimed; what waited there was not
+  traced. And the copy waits when the scratch disk stops taking writes. A managed run on shared
   storage keeps its copy in the game and takes 5.2 to 7.4 s.
 - **The mask pass, 22 to 28 s.** A second pipeline for one frame. The frame
   is copied to the host a row at a time into a one-row-per-strip Deflate TIFF
@@ -1102,7 +1104,10 @@ from the server again and took 3.0 s instead of 0.6 s; the copy took 2.3 s
 instead of 1.5 s. The hash of the copy took 0.64 s, close to its usual 0.57 s:
 most of the copy has not been written at that point, and a page that has not
 been written cannot be given up. In the 5.39 s one 1.7 million pages were
-reclaimed, the copy took 2.8 s and the two hashes 0.70 and 0.85 s. A load
+reclaimed, the copy took 2.8 s and the two hashes 0.70 and 0.85 s; that run
+sampled no server counters, so nothing shows a second fetch in it. In both
+loads the copy itself was slower than its usual 1.5 s, and what it waited for
+was not traced: it is a third effect beside the two named here. A load
 during which 0.9 million pages were reclaimed took 3.74 s, as long as loads
 during which none were. With the probe confined to 2.5 GB and to 1.5 GB
 (`systemd-run --user --scope -p MemoryMax=...`), eight loads took 4.4 to
