@@ -566,7 +566,8 @@ constexpr char kAcceptingOptimizer[] =
 
 // Tools that carry a solve to publication, for as long as this lives: an
 // optimizer that accepts the alignment, a pano_modify that sets the projection
-// it is asked for, and a pano_trafo that is the geometry of the test's two
+// it is asked for and leaves the project as it is when asked for anything
+// else, and a pano_trafo that is the geometry of the test's two
 // cameras on their scene, the right camera 480 columns right of the left one.
 // The solve then renders in process and publishes. `scripts` replaces a tool
 // or adds one, by the variable that names it; each finds a directory for its
@@ -579,13 +580,15 @@ class PublishingTools {
     scripts.emplace("HM_AUTOOPTIMISER", kAcceptingOptimizer);
     scripts.emplace(
         "HM_PANO_MODIFY",
-        "for argument in \"$@\"; do case \"$argument\" in\n"
-        "  --output=*) output=${argument#--output=} ;;\n"
-        "  --projection=*) projection=${argument#--projection=} ;;\n"
-        "  --projection-parameter=*) parameters=${argument#--projection-parameter=} ;;\n"
+        "projection=\nwhile [ \"$#\" -gt 0 ]; do case \"$1\" in\n"
+        "  --output=*) output=${1#--output=} ;;\n"
+        "  -o) shift; output=$1 ;;\n"
+        "  --projection=*) projection=${1#--projection=} ;;\n"
+        "  --projection-parameter=*) parameters=${1#--projection-parameter=} ;;\n"
         "  -*) ;;\n"
-        "  *) input=$argument ;;\n"
-        "esac; done\n"
+        "  *) input=$1 ;;\n"
+        "esac; shift; done\n"
+        "if [ -z \"$projection\" ]; then cp \"$input\" \"$output\"; exit 0; fi\n"
         "awk -v projection=\"$projection\" -v parameters=\"$parameters\" '/^p / { sub(/f[0-9]+/, \"f\" projection); "
         "$0 = $0 \" P\\\"\" parameters \"\\\"\" } { print }' \"$input\" > \"$output\"\n");
     scripts.emplace(
@@ -1764,8 +1767,9 @@ void answer_prompt(
 }
 
 // Whatever opens a still finds it complete, with its EXIF: the solve waits for
-// its stills before nona runs, whether nona was asked for or the renderer
-// declined, and before a leveling or a crop prompt is announced. The stills
+// its stills before nona runs, whether nona was asked for, the renderer
+// declined or Auto Crop wants its preview, before an OpenCV mapping backend
+// decodes them, and before a leveling or a crop prompt is announced. The stills
 // are slow to tag here, so a solve that did not wait would hand over the
 // stand-ins or an untagged still.
 void test_attempt_waits_for_its_stills_before_they_are_read(Fixture& fixture, const std::vector<Pair>& pairs) {
@@ -1783,41 +1787,96 @@ void test_attempt_waits_for_its_stills_before_they_are_read(Fixture& fixture, co
   require(tagged_as(left, frame_seconds(2, 0), true), "The reference still must carry the EXIF of its frame");
   TaggingExifTool exiftool(fixture.root / "readers-exiftool", "1", "");
 
-  // nona keeps what it finds and fails, which ends the solve where it is. It runs as one process
-  // a camera, both at once, so each keeps its own copies.
+  // nona keeps what it finds, by what it was asked for, and fails. Asked for the maps, that ends
+  // the solve where it is. It then runs as one process a camera, both at once, so each keeps its
+  // own copies. Asked for Auto Crop's preview, the solve goes on with the full canvas.
   const std::string nona =
-      "cp left.png \"$HM_TEST_TOOLS_LOG/$$.nona-left\"\n"
-      "cp right.png \"$HM_TEST_TOOLS_LOG/$$.nona-right\"\nexit 7\n";
-  for (const bool asked_for : {true, false}) {
-    const std::string name = asked_for ? "nona-asked-for" : "nona-after-decline";
+      "case \"$*\" in *crop-preview*) asked=preview ;; *) asked=maps ;; esac\n"
+      "cp left.png \"$HM_TEST_TOOLS_LOG/$$.$asked-left\"\n"
+      "cp right.png \"$HM_TEST_TOOLS_LOG/$$.$asked-right\"\nexit 7\n";
+  struct Nona {
+    const char* name;
+    bool asked_for;
+    bool crop_preview;
+  };
+  for (const Nona& test :
+       {Nona{"nona-asked-for", true, false},
+        Nona{"nona-after-decline", false, false},
+        Nona{"nona-crop-preview", false, true}}) {
+    const std::string name = test.name;
     std::map<std::string, std::string> scripts{{"HM_NONA", nona}};
-    if (!asked_for)
+    if (!test.asked_for && !test.crop_preview)
       scripts["HM_PANO_TRAFO"] = "cat > /dev/null\nexit 4\n";
     PublishingTools tools(fixture.root / (name + "-tools"), scripts);
     ScopedEnvironment renderer;
-    if (asked_for)
+    if (test.asked_for)
       renderer.Set("HM_STITCH_RENDERER", "hugin");
-    const fs::path game = fixture.make_game(name, kGopro);
+    YAML::Node config;
+    const fs::path game = fixture.make_game(name, kGopro, &config);
+    config["stitching"]["projection_framing"]["auto_crop"] = test.crop_preview;
+    write_file(game / "_hockeymon/config.yaml", YAML::Dump(config));
     const Solved solved = solve(fixture, game, pairs, true);
     require(
         absl::IsInternal(solved.status) && solved.status.message().find("exit code 7") != std::string::npos,
         name + ": the solve must end with nona's failure: " + solved.status.ToString());
+    // A content crop is nona's and enblend's, like a render that was asked of them.
     require(
-        (count_records(solved.output, "step=render-transform") == 0) == asked_for,
-        name + ": the renderer must run exactly when nona was not asked for");
-    size_t found = 0;
+        (count_records(solved.output, "step=render-transform") == 0) == (test.asked_for || test.crop_preview),
+        name + ": the renderer must run exactly when the maps are not nona's from the start");
+    size_t maps = 0, previews = 0;
     for (const auto& entry : fs::directory_iterator(tools.log)) {
       const std::string kept = entry.path().extension().string();
-      if (kept != ".nona-left" && kept != ".nona-right")
+      const bool is_left = kept == ".maps-left" || kept == ".preview-left";
+      if (!is_left && kept != ".maps-right" && kept != ".preview-right")
         continue;
-      ++found;
+      ++(kept.rfind(".maps", 0) == 0 ? maps : previews);
       require(
-          read_file(entry.path()) == (kept == ".nona-left" ? left : right),
-          name + ": nona must find the complete stills, with their EXIF");
+          read_file(entry.path()) == (is_left ? left : right),
+          name + ": nona must find the complete stills, with their EXIF, for " + kept.substr(1));
     }
-    require(found >= 2, name + ": nona must have run");
+    require(maps >= 2, name + ": nona must have run");
+    require(
+        previews == (test.crop_preview ? 2u : 0u) &&
+            (solved.log.find("Panorama crop preview unavailable") != std::string::npos) == test.crop_preview,
+        name + ": nona must be asked for a preview exactly when Auto Crop is on");
     require(!fs::exists(game / "_hockeymon/left.png"), name + ": nothing may be published");
     require(scratch_removed(game) && staging_removed(game), name + ": the solve must leave no scratch behind");
+  }
+
+  // An OpenCV mapping backend decodes both stills itself. enblend fails here, and the hard seam
+  // that is then allowed needs none, so the two solves publish everything but a panorama. What
+  // the solve from memory publishes is what the files publish.
+  {
+    PublishingTools tools(fixture.root / "opencv-backend-tools", {{"HM_ENBLEND", "exit 9\n"}});
+    ScopedEnvironment hard_seam{{"HM_ALLOW_HARD_SEAM_FALLBACK", "1"}};
+    std::array<fs::path, 2> games;
+    for (const bool from_memory : {false, true}) {
+      const std::string name = std::string("opencv-backend-") + (from_memory ? "memory" : "files");
+      YAML::Node config;
+      games[from_memory] = fixture.make_game(name, kGopro, &config);
+      config["stitching"]["mapping_backend"] = "opencv-magsac";
+      config["stitching"]["projection"] = "rectilinear";
+      write_file(games[from_memory] / "_hockeymon/config.yaml", YAML::Dump(config));
+      const Solved solved = solve(fixture, games[from_memory], pairs, from_memory);
+      check(solved.status);
+      require(
+          count_records(solved.output, "step=frame-await") == (from_memory ? 1u : 0u) &&
+              solved.log.find("did not serve") == std::string::npos,
+          name + ": only the solve from memory starts on stand-ins, and they must serve: " + solved.log);
+      require(scratch_removed(games[from_memory]) && staging_removed(games[from_memory]), name + ": scratch is left");
+    }
+    for (const char* file : kPublished) {
+      const std::string from_files = read_file(games[0] / "_hockeymon" / file);
+      require(
+          from_files.empty() == (std::string(file) == "panorama.tif"),
+          std::string("opencv-backend: the solve from files must publish all but a panorama: ") + file);
+      require(
+          from_files == read_file(games[1] / "_hockeymon" / file),
+          std::string("opencv-backend: ") + file + " differs between the files and memory");
+    }
+    require(
+        read_file(games[1] / "_hockeymon/left.png") == left && read_file(games[1] / "_hockeymon/right.png") == right,
+        "opencv-backend: the stills must be published complete, with their EXIF");
   }
 
   // The two prompts, each on its own and answered without a change.
