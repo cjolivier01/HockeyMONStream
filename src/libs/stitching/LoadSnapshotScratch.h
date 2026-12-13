@@ -48,8 +48,13 @@ inline constexpr char kLoadSnapshotInGameVariable[] = "HSTREAM_STITCH_LOAD_SNAPS
 // rounds to whole seconds (ext3, ext4 with 128-byte inodes) a project would
 // look older than a still written earlier in the same second.
 //
-// Nothing is synced: the copy needs no durability, and a snapshot that is
-// removed within seconds normally never reaches the disk.
+// Nothing is synced, and a copy is not truncated once it exists: ext4 takes a
+// truncate to nothing followed by writes for a file being replaced, and at
+// close() writes it out. The copy needs no durability. Its pages stay dirty in
+// memory and are dropped unwritten when the snapshot is removed a few seconds
+// later, except for what the kernel's background writeback has reached by
+// then, which close() does not wait for. docs/calibration-wall-time.md has
+// what was measured.
 //
 // Each directory holds an exclusive flock on itself until its owner releases
 // it or dies. Creating one first removes every sibling whose lock can be

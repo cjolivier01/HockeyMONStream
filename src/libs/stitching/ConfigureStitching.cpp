@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
@@ -777,7 +778,9 @@ struct OpenedTiff {
 
 // `settle` flushes the file first, which a published artifact on a shared
 // filesystem needs. A private copy made by this call does not, and on local
-// scratch it would send the whole copy to disk.
+// scratch a flush would write the whole copy to the disk and wait for it.
+// Without one the copy is written only as far as background writeback gets
+// before the snapshot is removed.
 absl::StatusOr<std::unique_ptr<OpenedTiff>> open_bounded_tiff(
     const fs::path& path,
     uint64_t maximum_bytes,
@@ -935,6 +938,15 @@ absl::StatusOr<PinnedLoadArtifact> pin_stitch_snapshot_artifact(const fs::path& 
   return PinnedLoadArtifact(name, descriptor, metadata);
 }
 
+std::atomic<uint64_t> snapshot_destination_resets{0};
+
+// Empties a snapshot copy so that it can be written again from the start.
+// Every such reset goes through here, where a test can count them.
+bool reset_snapshot_destination(int descriptor) {
+  snapshot_destination_resets.fetch_add(1, std::memory_order_relaxed);
+  return ::ftruncate(descriptor, 0) == 0 && ::lseek(descriptor, 0, SEEK_SET) == 0;
+}
+
 // Copies one pinned artifact into a private snapshot directory. `local_scratch`
 // says the directory is LoadSnapshotScratch's rather than the game's own.
 absl::Status expose_regular_snapshot_artifact(
@@ -1002,7 +1014,13 @@ absl::Status expose_regular_snapshot_artifact(
     copied = remaining == 0;
   }
   if (!copied) {
-    if (::ftruncate(destination_descriptor, 0) != 0 || ::lseek(destination_descriptor, 0, SEEK_SET) != 0)
+    // Only a copy that the filesystem was asked to make can have left bytes
+    // in the destination. Without one the file was created above and is
+    // empty, and it must not be truncated: ext4 takes a truncate to nothing
+    // followed by writes for a file that is being replaced, and at close()
+    // allocates its blocks and starts writing them out (auto_da_alloc). Every
+    // copy on local scratch would go to the disk inside its close().
+    if (offload && !reset_snapshot_destination(destination_descriptor))
       return absl::InternalError("Unable to prepare private stitch validation snapshot copy");
     std::vector<unsigned char> buffer(1024 * 1024);
     uint64_t offset = 0;
@@ -1035,7 +1053,9 @@ absl::Status expose_regular_snapshot_artifact(
   // Preserve timestamps only after the copy's data writes have reached the
   // filesystem; delayed NFS writes would otherwise overwrite the saved mtime.
   // Local scratch sets the time when it is written and keeps nothing after
-  // the load, so it is not synced: that would send the whole copy to disk.
+  // the load, so it is not synced: a sync would write the whole copy to the
+  // disk and wait for it. Left alone, the copy stays in memory and is dropped
+  // with the snapshot, apart from what background writeback reaches first.
   if (!local_scratch && ::fsync(destination_descriptor) != 0)
     return absl::InternalError("Unable to flush stitch validation snapshot artifact");
   const timespec times[2] = {artifact->metadata.st_atim, artifact->metadata.st_mtim};
@@ -2816,6 +2836,10 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_load(
       std::nullopt,
       /*validate_generation_content=*/true,
       /*create_load_snapshot=*/true);
+}
+
+uint64_t stitch_snapshot_destination_resets_for_testing() {
+  return snapshot_destination_resets.load(std::memory_order_relaxed);
 }
 
 absl::StatusOr<LockedStitchingArtifacts> lock_preflight_stitching_artifacts(

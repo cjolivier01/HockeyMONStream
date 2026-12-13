@@ -164,6 +164,13 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_load(
     const std::string& game_dir,
     size_t max_output_width = 0);
 
+// How many times a load snapshot in this process emptied a copy it had begun
+// in order to start it again. Tests only. That happens only after the
+// filesystem was asked to make the copy and did not finish it; a file that
+// was just created is never truncated (expose_regular_snapshot_artifact says
+// why).
+uint64_t stitch_snapshot_destination_resets_for_testing();
+
 // Performs metadata/header preflight for Configurator sizing and field-mask
 // planning. The plugin must still call lock_validated_stitching_artifacts
 // immediately before loading the mapping payloads.

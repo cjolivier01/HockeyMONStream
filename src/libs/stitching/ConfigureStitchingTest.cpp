@@ -2749,7 +2749,9 @@ bool expect_validation_copy_offload_outcomes(const fs::path& tmpdir) {
     ::setenv(hm::stitching::kLoadSnapshotInGameVariable, "1", 1);
     ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
     ::setenv("HM_TEST_STITCH_COPY_FILE_RANGE_RESULT", outcome, 1);
+    const uint64_t resets_before = hm::stitching::stitch_snapshot_destination_resets_for_testing();
     auto load = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+    const uint64_t resets = hm::stitching::stitch_snapshot_destination_resets_for_testing() - resets_before;
     const bool verified = load.ok() && load->artifact_lock && load->load_snapshot &&
         load->load_snapshot->directory().parent_path() == saved_state(dir) &&
         hm::stitching::fsync_stitch_path(load->load_snapshot->directory() / "mapping_0000.tif").ok() &&
@@ -2762,6 +2764,15 @@ bool expect_validation_copy_offload_outcomes(const fs::path& tmpdir) {
     if (!verified) {
       std::cerr << "validation snapshot copy outcome must remain loadable (" << outcome << "): " << load.status()
                 << std::endl;
+      return false;
+    }
+    // The one artifact that was offered to the filesystem is emptied and
+    // copied again when the filesystem refused or stopped, and at most then.
+    // No other file of the snapshot is truncated: each was just created.
+    if (std::string(outcome) == "partial" ? resets > 1 : resets != 1) {
+      std::cerr << "a snapshot copy must be emptied and started again once, for the artifact whose offload did not "
+                   "finish ("
+                << outcome << "): resets=" << resets << std::endl;
       return false;
     }
   }
@@ -2813,7 +2824,9 @@ size_t count_timing_records(const std::string& output, const std::string& step) 
 // A load never asks for a reflink, on local scratch or in the game, whatever
 // the size of an artifact: a reflink of a file written moments earlier can
 // block for seconds on NFS. It asks scratch for room for exactly what it
-// copies, and reports its parts as timing records.
+// copies, and reports its parts as timing records. A copy on scratch never
+// truncates the file it has just created: on ext4 that makes close() send the
+// file to the disk.
 bool expect_load_never_reflinks_and_reports_its_parts(const fs::path& tmpdir) {
   using hm::stitching::snapshot_reflink_requests_for_testing;
   const fs::path dir = tmpdir / "load_snapshot_never_reflinks";
@@ -2847,11 +2860,15 @@ bool expect_load_never_reflinks_and_reports_its_parts(const fs::path& tmpdir) {
   bool stable_placed = true;
   uint64_t scratch_bytes_requested = 0;
   uint64_t scratch_bytes_held = 0;
+  uint64_t scratch_resets = 0;
   for (const bool in_game : {false, true}) {
     if (in_game)
       ::setenv(hm::stitching::kLoadSnapshotInGameVariable, "1", 1);
+    const uint64_t resets_before = hm::stitching::stitch_snapshot_destination_resets_for_testing();
     const std::string records = capture_stdout(
         dir / "stable-records.txt", [&] { load = hm::stitching::lock_stitching_artifacts_for_load(dir.string()); });
+    if (!in_game)
+      scratch_resets = hm::stitching::stitch_snapshot_destination_resets_for_testing() - resets_before;
     const bool loaded = load.ok() && load->artifact_lock && load->load_snapshot;
     stable_placed =
         stable_placed && loaded && (load->load_snapshot->directory().parent_path() == saved_state(dir)) == in_game;
@@ -2884,6 +2901,11 @@ bool expect_load_never_reflinks_and_reports_its_parts(const fs::path& tmpdir) {
       scratch_bytes_requested != scratch_bytes_held) {
     std::cerr << "a load must ask scratch for room for the bytes it copies there: asked for " << scratch_bytes_requested
               << ", copied " << scratch_bytes_held << std::endl;
+    return false;
+  }
+  if (scratch_resets != 0) {
+    std::cerr << "a copy on local scratch must not truncate the file it has just created: " << scratch_resets
+              << " of its files were" << std::endl;
     return false;
   }
   const bool reliable_parts = count_timing_records(reliable_records, "load-source-check") == 1 &&
