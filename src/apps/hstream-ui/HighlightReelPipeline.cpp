@@ -17,6 +17,7 @@
 #include <vector>
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
+#include "hstream/src/libs/common/PreviewResolution.h"
 #include "src/apps/hstream-ui/HighlightMp4Audio.h"
 #include "src/apps/hstream-ui/HighlightScene.h"
 #include "src/apps/hstream-ui/HighlightWebPreview.h"
@@ -195,7 +196,7 @@ struct Input {
     const char* name = gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(f));
     return klass && g_strrstr(klass, "Decoder/Video") && g_strcmp0(name, "nvv4l2decoder") ? 2 : 0;
   }
-  Input(const QString& path, int w, int h, bool ten) {
+  Input(const QString& path, int w, int h, bool ten, int interpolation) {
     decoder = element(graph.value, "uridecodebin");
     video_queue = element(graph.value, "queue");
     GstElement *convert = element(graph.value, "nvvideoconvert"), *caps = element(graph.value, "capsfilter");
@@ -205,6 +206,8 @@ struct Input {
     gst_structure_remove_field(gst_caps_get_structure(vc, 0), "framerate");
     set_caps(caps, vc);
     g_object_set(convert, "output-buffers", 4, "nvbuf-memory-type", NVBUF_MEM_CUDA_DEVICE, nullptr);
+    if (interpolation >= 0)
+      g_object_set(convert, "compute-hw", 1, "interpolation-method", interpolation, nullptr);
     g_object_set(video_queue, "max-size-buffers", 4, "max-size-bytes", 0, "max-size-time", guint64(0), nullptr);
     g_object_set(
         video, "sync", FALSE, "async", TRUE, "max-buffers", 4, "drop", FALSE, "enable-last-sample", FALSE, nullptr);
@@ -265,6 +268,7 @@ struct HighlightReelPipeline::Impl {
   int width{0}, height{0}, fps_n{30}, fps_d{1};
   bool ten{false};
   std::vector<std::shared_ptr<Surface>> pool;
+  int preview_interpolation{-1};
   cudaStream_t stream{nullptr};
   ~Impl() {
     cancel = true;
@@ -714,7 +718,7 @@ struct HighlightReelPipeline::Impl {
       audio.join();
       return;
     }
-    Input in(request.archive_path, width, height, ten);
+    Input in(request.archive_path, width, height, ten, preview_interpolation);
     check(wait_input(in), "Archive decoder did not prepare its video stream");
     qint64 begin = item.start_ms - request.archive_offset_ms, end = item.end_ms - request.archive_offset_ms;
     if (request.inspect_game_ms >= 0) {
@@ -819,9 +823,20 @@ struct HighlightReelPipeline::Impl {
     try {
       cuda_check(cudaSetDevice(0));
       cuda_check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-      const auto size = (request.window_id || request.web_preview)
-          ? HighlightReelPipeline::PreviewSize(request.media)
-          : QSize(std::max(2, request.media.width & ~1), std::max(2, request.media.height & ~1));
+      preview_interpolation = -1;
+      QSize size(std::max(2, request.media.width & ~1), std::max(2, request.media.height & ~1));
+      if (request.window_id) {
+        const auto limits = hm::preview::LoadDesktopResolution();
+        check(limits.ok(), limits.status().ToString().c_str());
+        const auto native = hm::preview::NativePreviewSize(*limits, request.media.width, request.media.height, 10);
+        check(native.ok(), native.status().ToString().c_str());
+        size = QSize(native->first, native->second);
+        preview_interpolation = limits->interpolation;
+      } else if (request.web_preview) {
+        const auto& options = request.web_preview->options;
+        preview_interpolation = options.interpolation;
+        size = HighlightReelPipeline::PreviewSize(request.media, options.width, options.height);
+      }
       width = size.width();
       height = size.height();
       ten = !request.window_id && !request.web_preview && request.media.bit_depth > 8;
@@ -933,8 +948,8 @@ bool HighlightReelPipeline::PreviewAvailable() {
   gst_registry_scan_path(gst_registry_get(), "/opt/nvidia/deepstream/deepstream/lib/gst-plugins");
   return hm::gpu_preview::renderer_available() && hm::gpu_preview::register_elements();
 }
-QSize HighlightReelPipeline::PreviewSize(const ArchiveMediaInfo& media) {
-  const double scale = std::min({1.0, 1280.0 / media.width, 720.0 / media.height});
+QSize HighlightReelPipeline::PreviewSize(const ArchiveMediaInfo& media, unsigned max_width, unsigned max_height) {
+  const double scale = std::min({1.0, double(max_width) / media.width, double(max_height) / media.height});
   return {std::max(2, int(media.width * scale) & ~1), std::max(2, int(media.height * scale) & ~1)};
 }
 bool HighlightReelPipeline::Start(Request request, QString* error) {

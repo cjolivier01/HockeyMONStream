@@ -1,5 +1,11 @@
 # AMD GPU port
 
+Desktop preview sizing and GPU minification are documented in
+[preview rendering](preview-rendering.md). Program retains its produced output
+resolution; streaming Stitched/source previews now use their native geometry
+within the shared desktop budget. Idle cameras and Program use VA/GL mipmap
+filtering. The existing experiment and browser qualification gaps remain.
+
 Both AMD Program graphs support [historical telemetry replacement](telemetry-reuse.md).
 The streaming graph uses the same metadata element as NVIDIA; the legacy graph
 selects separate replay detector/tracker factories. This bypasses model work but
