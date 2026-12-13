@@ -37,7 +37,7 @@ unsigned long filesystem_type(const fs::path& directory) {
 }
 
 fs::path user_root(const fs::path& candidate) {
-  return candidate / ("hstream-stitch-load-" + std::to_string(::geteuid()));
+  return candidate / LoadSnapshotScratch::UserDirectoryName();
 }
 
 size_t snapshot_count(const fs::path& candidate) {
@@ -270,6 +270,43 @@ int main() {
     auto after = LoadSnapshotScratch::Create(1, {candidate});
     ok &= expect(after && !fs::exists(owned), "the next load must remove a dead owner's snapshot");
     ok &= expect(snapshot_count(candidate) == 1, "only the new snapshot remains");
+  }
+
+  // The per-user directory is this host's. Its name ends in the key that names
+  // the host, so a node never looks at what another node keeps on a filesystem
+  // both mount: where locks are local to a node, it could not tell a snapshot
+  // in use there from an abandoned one.
+  {
+    const std::string name = LoadSnapshotScratch::UserDirectoryName();
+    const std::string prefix = "hstream-stitch-load-" + std::to_string(::geteuid()) + "-";
+    const std::string key = name.size() > prefix.size() ? name.substr(prefix.size()) : std::string();
+    ok &= expect(
+        name.rfind(prefix, 0) == 0 && key.size() == 16 &&
+            key.find_first_not_of("0123456789abcdef") == std::string::npos,
+        "the per-user directory must be named by the user and by 16 hexadecimal digits for the host");
+    const fs::path shared = root / "shared";
+    fs::create_directory(shared);
+    fs::path owned;
+    const pid_t owner = start_owner(shared, &owned);
+    ok &= expect(owner > 0 && fs::path(owned).parent_path() == shared / name, "this host's owner must start");
+    if (owner > 0) {
+      ::kill(owner, SIGKILL);
+      ::waitpid(owner, nullptr, 0);
+    }
+    // The key is the first 16 digits of the SHA-256 of the host's name, the
+    // one a launch's library staging is named with.
+    ::setenv("HM_TEST_STITCH_SCRATCH_HOST", "example-host", 1);
+    const std::string other_name = LoadSnapshotScratch::UserDirectoryName();
+    auto other_host = LoadSnapshotScratch::Create(1, {shared});
+    const bool other_host_placed = other_host && other_host->directory().parent_path() == shared / other_name;
+    other_host.reset();
+    ::unsetenv("HM_TEST_STITCH_SCRATCH_HOST");
+    ok &= expect(other_name == prefix + "8f1f0466fc41bb15", "the host's key must be the start of its name's SHA-256");
+    ok &= expect(
+        other_host_placed && other_name != name && fs::is_regular_file(owned / "mapping_0000.tif"),
+        "a load on another host must use its own directory and leave this host's snapshot alone, abandoned or not");
+    auto this_host = LoadSnapshotScratch::Create(1, {shared});
+    ok &= expect(this_host && !fs::exists(owned), "this host's next load must remove the snapshot its dead owner left");
   }
 
   // A per-user directory whose lock another process keeps is waited for briefly, then passed over.

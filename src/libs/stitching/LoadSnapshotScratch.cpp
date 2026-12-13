@@ -11,6 +11,7 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <openssl/evp.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -24,6 +25,7 @@ namespace fs = std::filesystem;
 
 constexpr unsigned long kTmpfsSuperMagic = 0x01021994UL;
 constexpr unsigned long kRamfsSuperMagic = 0x858458f6UL;
+constexpr char kUserDirectoryPrefix[] = "hstream-stitch-load-";
 constexpr char kSnapshotPrefix[] = "snapshot-";
 // A per-user directory holds one entry per load in progress, plus what dead
 // processes left. Cleanup looks at this many and leaves the rest for later.
@@ -80,6 +82,32 @@ bool keeps_nanoseconds(int directory) {
   struct stat stored{};
   return ::futimens(directory, probe) == 0 && ::fstat(directory, &stored) == 0 &&
       stored.st_mtim.tv_sec == current.st_mtim.tv_sec && stored.st_mtim.tv_nsec == kProbeNanoseconds;
+}
+
+// The first 16 hexadecimal digits of the SHA-256 of the host's name, or
+// nothing when it cannot be computed. A launch's native library staging is
+// named with the same key (runtime_host_key in PipelineApp.cpp and
+// HStreamWindow.cpp, docs/user-storage.md). HM_TEST_STITCH_SCRATCH_HOST names
+// another host for a test, which runs on one.
+std::string host_key() {
+  std::string name;
+  if (const char* test = std::getenv("HM_TEST_STITCH_SCRATCH_HOST"); test != nullptr && *test != '\0') {
+    name = test;
+  } else {
+    char buffer[256] = {};
+    name = ::gethostname(buffer, sizeof(buffer) - 1) == 0 ? buffer : "localhost";
+  }
+  unsigned char digest[EVP_MAX_MD_SIZE];
+  unsigned int size = 0;
+  if (EVP_Digest(name.data(), name.size(), digest, &size, EVP_sha256(), nullptr) != 1 || size < 8)
+    return {};
+  constexpr char kDigits[] = "0123456789abcdef";
+  std::string key;
+  for (size_t index = 0; index < 8; ++index) {
+    key.push_back(kDigits[digest[index] >> 4]);
+    key.push_back(kDigits[digest[index] & 0x0f]);
+  }
+  return key;
 }
 
 // The user a per-user directory has to belong to. HM_TEST_STITCH_SCRATCH_OWNER
@@ -164,15 +192,25 @@ std::vector<fs::path> LoadSnapshotScratch::Candidates() {
   return candidates;
 }
 
+std::string LoadSnapshotScratch::UserDirectoryName() {
+  const std::string host = host_key();
+  return host.empty() ? std::string() : kUserDirectoryPrefix + std::to_string(::geteuid()) + "-" + host;
+}
+
 std::unique_ptr<LoadSnapshotScratch> LoadSnapshotScratch::Create(
     uint64_t bytes,
     const std::vector<fs::path>& candidates) {
   last_requested_bytes.store(bytes, std::memory_order_relaxed);
+  // Without a name for this host there is no directory that is this host's
+  // alone, and so no scratch.
+  const std::string user_directory = UserDirectoryName();
+  if (user_directory.empty())
+    return nullptr;
   for (const fs::path& candidate : candidates) {
     std::error_code error;
     if (!candidate.is_absolute() || !fs::is_directory(candidate, error) || error || !on_local_disk(candidate))
       continue;
-    const fs::path root = candidate / ("hstream-stitch-load-" + std::to_string(::geteuid()));
+    const fs::path root = candidate / user_directory;
     if (::mkdir(root.c_str(), 0700) != 0 && errno != EEXIST)
       continue;
     // A shared candidate such as /var/tmp is writable by everyone: accept only

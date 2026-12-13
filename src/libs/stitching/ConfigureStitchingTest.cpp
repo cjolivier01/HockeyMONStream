@@ -51,7 +51,7 @@ std::filesystem::path saved_state(const std::filesystem::path& game) {
 std::filesystem::path g_scratch_candidate;
 
 std::filesystem::path scratch_snapshot_root() {
-  return g_scratch_candidate / ("hstream-stitch-load-" + std::to_string(::geteuid()));
+  return g_scratch_candidate / hm::stitching::LoadSnapshotScratch::UserDirectoryName();
 }
 
 std::vector<std::filesystem::path> snapshot_directories(
