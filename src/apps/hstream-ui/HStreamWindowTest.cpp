@@ -2666,21 +2666,22 @@ bool with_projection_crop_dialog(Open open, Handle handle) {
   return seen;
 }
 
-// Opens the crop editor, runs `adjust` once its calibration snapshot is
-// validated, and confirms, retrying while the editor refuses. It refuses in
-// two transient ways, and both ask the reader to reopen rather than to wait:
-// the still-preview worker holds the artifact lock the preview needs, and
-// Confirm bails when the calibration moved underneath the editor. Doing what
-// it asks beats racing the worker, which is otherwise a coin flip on a loaded
-// machine.
+// Opens the crop editor, runs `adjust` once its preview is up, and confirms,
+// retrying while the editor refuses. It refuses in two transient ways, and
+// both ask the reader to reopen rather than to wait: the still-preview worker
+// holds the artifact lock the preview needs, and Confirm bails when the
+// calibration moved underneath the editor. Doing what it asks beats racing the
+// worker, which is otherwise a coin flip on a loaded machine.
 //
-// One more refusal is silent rather than transient, a click on an insensitive
-// button: Adjust crop goes insensitive while a pipeline the previous step
-// started winds down. It costs no time, so retrying through it spends the
-// whole budget in a few milliseconds and the step fails on a loaded machine
-// while succeeding on an idle one. Wait for the button instead. The editor's
-// own Confirm does not wait for nona to draw the preview; it only binds the
-// choice to the calibration once the snapshot is validated, so wait for that.
+// Two more refusals are silent rather than transient, and both are a click on
+// an insensitive button: Adjust crop goes insensitive while a pipeline the
+// previous step started winds down, and the saved editor's own Confirm stays
+// insensitive while nona draws the preview and while the Auto estimate runs.
+// Neither costs any time, so retrying through them spends the whole budget in
+// a few milliseconds and the step fails on a loaded machine while succeeding
+// on an idle one. Wait for each button instead. Confirm is also sensitive for
+// a moment before the render starts, so wait for the seam choice as well: the
+// editor offers it once the preview is drawn and the estimate has ended.
 template <typename Adjust>
 bool confirm_projection_crop(QAbstractButton* crop_button, Adjust adjust) {
   bool confirmed = false;
@@ -2694,10 +2695,13 @@ bool confirm_projection_crop(QAbstractButton* crop_button, Adjust adjust) {
         [&](ProjectionCropDialog* dialog) {
           auto* status = dialog->findChild<QLabel*>("projectionCropStatus");
           auto* accept = dialog->findChild<QPushButton*>("acceptProjectionCropButton");
+          auto* blend = dialog->findChild<QCheckBox*>("projectionCropBlendPreview");
           const auto preview_refused = [&]() {
             return status && status->text().startsWith("Stitching calibration is being updated");
           };
-          const auto ready = [&]() { return !dialog->sourceRevision().isEmpty() && accept->isEnabled(); };
+          const auto ready = [&]() {
+            return !dialog->sourceRevision().isEmpty() && blend->isEnabled() && accept->isEnabled();
+          };
           for (int wait = 0; wait < 500 && !ready() && !preview_refused(); ++wait)
             QTest::qWait(20);
           if (!ready())

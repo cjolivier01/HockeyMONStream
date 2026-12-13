@@ -110,8 +110,9 @@ class ProjectionCropDialog : public QDialog {
     return geometry_;
   }
   // The revision of the calibration this choice was made against, from the
-  // moment its snapshot has been validated: Use crop does not wait for the
-  // preview. Empty when there is no preview to make the choice against.
+  // moment its snapshot has been validated: a solve's Use crop does not wait
+  // for the preview, and outside a solve Use crop is available until the
+  // render starts. Empty when there is no preview to make the choice against.
   QByteArray sourceRevision() const {
     return snapshot_ready_ ? source_revision_ : QByteArray();
   }
@@ -159,12 +160,9 @@ class ProjectionCropDialog : public QDialog {
   void stopTool();
   void startEstimate();
   void pollEstimate();
-  // Waits a bounded time for a running estimate to finish reading files, and
-  // says whether it has. Cancels nothing.
-  bool waitForEstimateRead();
-  // Cancels a running estimate and lets go of it once it has finished reading.
-  // An accepted answer has already waited for that in acceptCrop(), and does
-  // not wait again.
+  // Cancels a running estimate, waits a bounded time for it to finish reading
+  // files and lets go of it. The only wait for an estimate: done() and the
+  // destructor both come here, and the second finds nothing left to wait for.
   void stopEstimate();
   struct EstimateFlags {
     std::atomic<bool> cancelled{false};
@@ -202,8 +200,9 @@ class ProjectionCropDialog : public QDialog {
   // An estimate may still arrive: none has ended and the preview it needs has
   // not failed.
   bool auto_pending_{true};
-  // The accepted answer has spent its wait for the estimate's first read.
-  bool estimate_read_waited_{false};
+  // A preview render is in flight, from its request to its picture or its
+  // failure. Outside a solve Use crop waits for it.
+  bool rendering_{false};
   bool finished_{false};
   bool rendered_blend_{false};
   ProjectionCropCanvas* canvas_{nullptr};

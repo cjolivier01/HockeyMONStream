@@ -120,9 +120,9 @@ into the crop dialog. By default it uses one frame at 00:01:24.
 replace those, and `HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES=yaw,pitch,roll` makes
 it switch the leveling dialog to posts, type the angles, wait for the dialog's
 own preview and accept it. With the angles set it answers the crop dialog as
-soon as that dialog has loaded its snapshot, as an operator can: Use crop waits
-for neither the preview nor the estimate. The case passes only if the saved
-framing holds the angles, which it
+soon as that dialog has loaded its snapshot, as an operator can: a solve's Use
+crop waits for neither the preview nor the estimate. The case passes only if
+the saved framing holds the angles, which it
 prints as `clean-leveling-applied=1`. A variable that is set but unusable
 fails the case. `HSTREAM_UI_E2E_TIMEOUT_MS` can raise this case's 300 s limit.
 In Stitching Calibration mode the case accepts a pending Program mask, as the

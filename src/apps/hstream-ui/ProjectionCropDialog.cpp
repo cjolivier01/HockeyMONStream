@@ -60,9 +60,11 @@ hm::stitching::StitchProjectionFraming withoutCrop(hm::stitching::StitchProjecti
   return framing;
 }
 
-// How long an answer, or the dialog going away, waits for a running estimate
-// to finish what it reads in its first moments: the dialog's two preview files
-// and, outside a solve, the game's saved masks under the artifact lock.
+// How long a dialog that is going away waits for a running estimate to finish
+// what it reads in its first moments: the dialog's two preview files and,
+// outside a solve, the game's saved masks under the artifact lock. Every way
+// out waits once, in stopEstimate(): an accepted answer, Cancel, the close
+// button, the backend ending the run and destruction.
 constexpr auto kEstimateReadWait = std::chrono::seconds(2);
 
 using EstimateFuture = std::future<absl::StatusOr<ProjectionCropPreview>>;
@@ -73,11 +75,12 @@ ProjectionCropDialog::Estimate& estimateOverride() {
 }
 
 // A std::async future waits for its task when it is destroyed. An estimate
-// that is still running when its dialog is answered has been cancelled, but a
+// that is still running when its dialog goes away has been cancelled, but a
 // model it is loading cannot be interrupted, so its future is parked here
-// instead of making Use crop or Cancel wait. Whatever is still running when
-// the application object goes away is waited for then, before static
-// destruction; the vector's own destructor covers a process without one.
+// instead of making a solve's Use crop, or Cancel, wait. Whatever is still
+// running when the application object goes away is waited for then, before
+// static destruction; the vector's own destructor covers a process without
+// one.
 std::mutex parked_estimates_mutex;
 std::vector<EstimateFuture> parked_estimates;
 
@@ -604,19 +607,24 @@ void ProjectionCropDialog::syncControls() {
                                       .arg((shown[3] - shown[2]) * 100, 0, 'f', 1));
   if (manual && keep_width_->isChecked())
     coverage_->setText(coverage_->text() + " Uncheck Keep full width to adjust the left and right edges.");
-  // Use crop needs neither the preview nor the estimate: Manual returns the
-  // rectangle shown, Full canvas the whole canvas and Auto only its flag,
-  // which calibration resolves. The one answer that would still change is a
-  // Manual rectangle taken from Auto before Auto had one: the estimate
-  // replaces it while it is untouched.
-  const bool waiting_for_auto = manual && manual_waiting_for_auto_ && !manual_edited_ && auto_pending_;
-  if (waiting_for_auto)
+  // A Manual rectangle taken from Auto before Auto had one is about to change:
+  // the estimate replaces it while it is untouched.
+  const bool replaced_by_auto = manual && manual_waiting_for_auto_ && !manual_edited_ && auto_pending_;
+  // In a solve that is the one answer Use crop waits for. It needs neither the
+  // preview nor the estimate otherwise: Manual returns the rectangle shown,
+  // Full canvas the whole canvas and Auto only its flag, which calibration
+  // resolves. Outside a solve, in Adjust crop and in the review before Play,
+  // Use crop waits while a preview is being rendered and while the estimate
+  // runs, as it did before the solve's prompt answered early and as the
+  // browser's saved editor does. The two saved editors change together.
+  const bool waiting = in_progress_calibration_ ? replaced_by_auto : rendering_ || estimate_.valid();
+  if (replaced_by_auto && waiting)
     coverage_->setText(
         coverage_->text() +
         " Auto crop will replace this rectangle when it is ready, and Use crop waits for it. Edit the rectangle to "
         "keep your own.");
   if (accept_)
-    accept_->setEnabled(!waiting_for_auto);
+    accept_->setEnabled(!waiting);
 }
 
 void ProjectionCropDialog::setStatus(const QString& text) {
@@ -840,14 +848,18 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop, CalibrationDi
   const bool requested_blend = blend_preview_->isChecked();
   const bool previous_blend = rendered_blend_;
   blend_preview_->setEnabled(false);
+  rendering_ = true;
+  syncControls();
   setStatus(requested_blend ? "Rendering blended crop preview…" : "Rendering fast hard-seam crop preview…");
   QFile::remove(QDir(temporary_.path() + "/_hockeymon").filePath("full.png"));
   const auto render_failed = [this, previous_blend](const QString& message) {
     const QSignalBlocker blocker(blend_preview_);
     blend_preview_->setChecked(previous_blend);
     blend_preview_->setEnabled(preview_ready_);
+    rendering_ = false;
     if (preview_ready_) {
       setStatus(message + " Keeping the previous preview.");
+      syncControls();
     } else {
       previewFailed(message);
     }
@@ -877,6 +889,7 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop, CalibrationDi
         navigation_->setEnabled(true);
         preview_ready_ = true;
         rendered_blend_ = requested_blend;
+        rendering_ = false;
         timing_.report("crop-preview", started, requested_blend ? "blend" : "hard");
         if (calculate_auto_crop) {
           startEstimate();
@@ -884,6 +897,7 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop, CalibrationDi
         }
         blend_preview_->setEnabled(true);
         setStatus("Preview of the full projection. Changes to the rectangle update immediately.");
+        syncControls();
       },
       render_failed);
 }
@@ -896,8 +910,8 @@ void ProjectionCropDialog::startEstimate() {
   const Estimate estimate = estimateOverride() ? estimateOverride() : Estimate(readProjectionCropPreview);
   // The thread shares only its flags with the dialog. It reads the two preview
   // files in the dialog's temporary directory before it first asks whether it
-  // was cancelled, and waitForEstimateRead() waits for that, so afterwards it
-  // can outlive the dialog.
+  // was cancelled, and stopEstimate() waits for that, so afterwards it can
+  // outlive the dialog.
   const auto flags = estimate_flags_ = std::make_shared<EstimateFlags>();
   estimate_started_ = CalibrationDialogTiming::Clock::now();
   estimate_ = std::async(std::launch::async, [estimate, game, directory, flags]() {
@@ -930,30 +944,23 @@ void ProjectionCropDialog::pollEstimate() {
                   : "Full preview ready. Auto Crop will be calculated during calibration.");
 }
 
-bool ProjectionCropDialog::waitForEstimateRead() {
-  if (!estimate_.valid())
-    return true;
-  // The estimate begins by reading the two preview files in this dialog's
-  // temporary directory and, outside a solve, the game's saved masks under the
-  // artifact lock. It first asks whether it was cancelled after that
-  // (EstimatePanoramaCrop). Wait for that short read: the check at Use crop
-  // and the caller's save take the same lock next, and the directory goes away
-  // with the dialog. The models it loads afterwards are not waited for.
-  const auto deadline = std::chrono::steady_clock::now() + kEstimateReadWait;
-  while (!estimate_flags_->asked && estimate_.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready) {
-    if (std::chrono::steady_clock::now() >= deadline)
-      return false;
-  }
-  return true;
-}
-
 void ProjectionCropDialog::stopEstimate() {
   estimate_poll_.stop();
   if (!estimate_.valid())
     return;
   estimate_flags_->cancelled = true;
-  if (!estimate_read_waited_)
-    waitForEstimateRead();
+  // The estimate begins by reading the two preview files in this dialog's
+  // temporary directory and, outside a solve, the game's saved masks under the
+  // artifact lock. It first asks whether it was cancelled after that
+  // (EstimatePanoramaCrop). Wait for that short read, here and nowhere else:
+  // the directory goes away with the dialog, and a caller that saves or
+  // reopens the editor next takes the same lock. The models the estimate loads
+  // afterwards are not waited for.
+  const auto deadline = std::chrono::steady_clock::now() + kEstimateReadWait;
+  while (!estimate_flags_->asked && std::chrono::steady_clock::now() < deadline) {
+    if (estimate_.wait_for(std::chrono::milliseconds(5)) == std::future_status::ready)
+      break;
+  }
   if (estimate_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
     estimate_ = {};
   else
@@ -1075,11 +1082,9 @@ void ProjectionCropDialog::acceptCrop() {
   const auto report =
       qScopeGuard([this, started = CalibrationDialogTiming::Clock::now()] { timing_.report("crop-accept", started); });
   refusal_.clear();
-  // The answer does not depend on a running estimate, but the saved files it
-  // may be reading are about to be checked under their lock. The estimate is
-  // cancelled only once the answer is accepted, in done(): a refused answer
-  // leaves the dialog as it was.
-  const bool estimate_reading = !waitForEstimateRead();
+  // A refused answer leaves the dialog as it was: a render or an estimate that
+  // is running goes on. An accepted one stops both in done(), which is where a
+  // solve's estimate that is still reading is waited for.
   if (in_progress_calibration_) {
     if (!source_revision_.isEmpty() &&
         RinkLevelingDialog::inProgressSourceRevision(game_directory_) != source_revision_) {
@@ -1087,11 +1092,11 @@ void ProjectionCropDialog::acceptCrop() {
       return;
     }
   } else if (snapshot_ready_) {
+    // The dialog's own estimate is not on this lock: outside a solve Use crop
+    // is not available while it runs.
     const auto lock = hm::stitching::try_lock_canvas_constraint_artifacts(game_directory_.toStdString());
     if (!lock.ok() || !*lock) {
-      refuse(
-          estimate_reading ? "Auto crop is still reading the saved calibration. Choose Use crop again in a moment."
-                           : "Calibration is being updated. Cancel and reopen afterward.");
+      refuse("Calibration is being updated. Cancel and reopen afterward.");
       return;
     }
     const auto config_lock = hm::stitching::GameConfigTransactionLock::TryAcquire(game_directory_.toStdString());
@@ -1100,9 +1105,6 @@ void ProjectionCropDialog::acceptCrop() {
       return;
     }
   }
-  // The wait above was this answer's one deadline for the estimate's read:
-  // done() lets go of the estimate without waiting for it again.
-  estimate_read_waited_ = true;
   accept();
 }
 

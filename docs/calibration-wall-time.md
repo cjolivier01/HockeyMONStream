@@ -86,8 +86,8 @@ An earlier run of the same flow on a quieter host took `nona` 16.5 s and
 `enblend` 14.7 s.
 
 The two dialog rows are that run's. Since then the dialogs time their own
-work, Use crop no longer waits for the crop preview or the Auto estimate, and
-the dialogs' digests of the stills come from OpenSSL instead of
+work, a solve's Use crop no longer waits for the crop preview or the Auto
+estimate, and the dialogs' digests of the stills come from OpenSSL instead of
 QCryptographicHash. The same flow on the same host later that day, from the
 dialogs' own records, in a build that only adds the records and in the build
 with both changes (one run each, load averages 6 to 12 from other jobs):
@@ -108,6 +108,14 @@ with both changes (one run each, load averages 6 to 12 from other jobs):
 What is left of the leveling row is the copy and decode of both stills in its
 snapshot, and `nona` reading them again for the preview that Use angles
 requires.
+
+The crop row is the solve's prompt, which is the one the target counts. The
+same dialog opened on a saved game, from **Adjust crop…** or for the crop
+review before Play, still keeps Use crop disabled while its preview is
+rendered and while its estimate runs, as it did before and as the browser's
+saved editor does: the two steps that took 2.52 s and 9.38 s in the solve's
+dialog above. Of the time before it can be answered, only the digests are
+faster there. That editor was not timed on its own.
 
 A second pair of runs that evening, on another private copy while other jobs
 loaded the host more (load averages 16 to 28), took 8.5 s and 15.6 s for the
@@ -170,9 +178,10 @@ within a few seconds of the NFS figures.
   with OpenSSL. The leveling dialog then runs `nona` on the full-size stills
   for a 1600 pixel preview, which Use angles requires. The crop dialog kept Use
   crop disabled until its own preview (3.0 s) and a CPU run of two models
-  (8.8 s) had finished, even for a manual crop. It no longer waits for either:
-  its row is the snapshot it loads before it can be answered, the check it
-  makes at Use crop and stopping its render.
+  (8.8 s) had finished, even for a manual crop. In a solve it no longer waits
+  for either: its row is the snapshot it loads before it can be answered, the
+  check it makes at Use crop and stopping its render. Opened on a saved game
+  it still waits for both.
 
 ## What runs more than once
 
