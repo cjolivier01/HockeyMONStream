@@ -1,12 +1,20 @@
 #include "src/apps/hstream-cli/configurator.h"
 
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
+#include <iterator>
+#include <sstream>
 #include <stdexcept>
 #include <vector>
 
+#include <fcntl.h>
 #include <gst/gst.h>
 #include <opencv2/imgcodecs.hpp>
 #include <tiffio.h>
@@ -15,12 +23,18 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
+#include "hstream/src/libs/stitching/SourceIdentity.h"
 
 GST_DEBUG_CATEGORY(NVDS_APP);
 namespace hm {
 struct ConfiguratorTestAccess {
   static void isolate_user_config(Configurator& config) {
     config.user_config_snapshot_ = YAML::Node(YAML::NodeType::Map);
+  }
+  static void infer_rink_with(
+      Configurator& config,
+      std::function<absl::StatusOr<stitching::RinkProfile>(const cv::Mat&)> infer) {
+    config.infer_rink_for_test_ = std::move(infer);
   }
 };
 } // namespace hm
@@ -38,6 +52,51 @@ template <class T>
 T value(absl::StatusOr<T> status) {
   require(status.status());
   return std::move(*status);
+}
+// What a call writes on stdout. The text still reaches stdout afterwards.
+template <class Call>
+std::string standard_output_of(const fs::path& scratch, Call&& call) {
+  const fs::path file = scratch / "captured-stdout.txt";
+  std::cout.flush();
+  std::fflush(stdout);
+  const int original = ::dup(STDOUT_FILENO);
+  const int capture = ::open(file.c_str(), O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, 0600);
+  require(original >= 0 && capture >= 0 && ::dup2(capture, STDOUT_FILENO) >= 0, "capture stdout");
+  ::close(capture);
+  struct Restore {
+    int original;
+    ~Restore() {
+      std::cout.flush();
+      std::fflush(stdout);
+      ::dup2(original, STDOUT_FILENO);
+      ::close(original);
+    }
+  };
+  {
+    Restore restore{original};
+    call();
+  }
+  std::ifstream stream(file, std::ios::binary);
+  const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+  std::cout << text << std::flush;
+  return text;
+}
+// The detail of a start's timing record for one step. The step has to be
+// reported exactly once: a second record would count its time twice.
+std::string startup_detail(const std::string& output, const std::string& step) {
+  const std::string record = "HSTREAM_TIMING scope=startup step=" + step + " ms=";
+  std::istringstream lines(output);
+  std::string line, detail;
+  int records = 0;
+  while (std::getline(lines, line)) {
+    if (line.rfind(record, 0) != 0)
+      continue;
+    ++records;
+    const auto at = line.find(" detail=");
+    detail = at == std::string::npos ? std::string() : line.substr(at + 8);
+  }
+  require(records == 1, "expected one startup record for " + step + ", found " + std::to_string(records));
+  return detail;
 }
 void mapping(const fs::path& path) {
   TIFF* tiff = TIFFOpen(path.c_str(), "w");
@@ -65,7 +124,11 @@ void fixture(
     const fs::path& video,
     const std::string& format,
     const std::string& mode,
-    bool configure_only) {
+    bool configure_only,
+    // Where the Left and the Right recording go, and the Right camera's own
+    // recording where the two are not copies of one.
+    const std::array<std::string, 2>& names = {"left.mp4", "right.mp4"},
+    const fs::path& right_video = {}) {
   fs::create_directory(directory);
   fs::create_directories(directory / "_hockeymon");
   YAML::Node config = YAML::Clone(baseline);
@@ -97,8 +160,10 @@ void fixture(
   StitchCameraSelection camera{"manual", 108, 90};
   camera.auto_fov = camera.auto_lens = false;
   for (const char* role : {"left", "right"}) {
-    const fs::path source = directory / (std::string(role) + ".mp4");
-    fs::copy_file(video, source);
+    const bool right = std::string(role) == "right";
+    const fs::path source = directory / names[right];
+    fs::create_directories(source.parent_path());
+    fs::copy_file(right && !right_video.empty() ? right_video : video, source);
     StitchCameraOptics optics{camera.horizontal_fov, camera.vertical_fov, camera.input_lens};
     optics.configuration = "manual";
     optics.auto_fov = optics.auto_lens = false;
@@ -162,7 +227,7 @@ void fixture(
   description.hugin_fingerprint = identity.fingerprint;
   description.frame.selection = "00:00:01";
   description.frame.recording_time_ns = 1000000000ULL;
-  description.frame.sources = {{{directory / "left.mp4", 1.0}, {directory / "right.mp4", 1.0}}};
+  description.frame.sources = {{{directory / names[0], 1.0}, {directory / names[1], 1.0}}};
   auto input = value(PublishRinkMaskInput(
       directory, description, value(ReadRinkMaskInputLimits(config)), [](uint32_t, void* row, size_t bytes) {
         std::memset(row, 0, bytes);
@@ -291,6 +356,246 @@ int main(int argc, char** argv) {
               "configure-only mismatch reaches timed preparation");
       }
       std::cout << "PASS: " << test.name << '\n';
+    }
+    {
+      // Camera roles as Configurator::gather_stitching_videos decides them. A
+      // camN game infers its roles on every start unless its record vouches
+      // for them. A function stands in for the rink model, so the frames, the
+      // synchronization and the record are the configurator's own.
+      const fs::path models = root / "models";
+      fs::create_directories(models);
+      const std::string model = "ice-rink-mask2former-swin-s-2c231f9f4897779d.onnx";
+      std::ofstream(models / model) << "named like the rink model";
+      ::setenv("HM_NATIVE_MODEL_DIR", models.c_str(), 1);
+      ::unsetenv("HM_RINK_ONNX_MODEL");
+      // A white and a black camera whose sound is the same noise, the black
+      // one's half a second later: one frame of these recordings.
+      const fs::path white = root / "white.mp4", black = root / "black.mp4";
+      for (bool late : {false, true}) {
+        const std::string command =
+            "ffmpeg -nostdin -loglevel error -f lavfi -i color=" + std::string(late ? "black" : "white") +
+            ":s=64x64:r=2 -f lavfi -i anoisesrc=r=8000:seed=42" + (late ? ",adelay=500:all=1" : "") +
+            " -t 4 -threads 1 -c:v libx265 -x265-params pools=1:frame-threads=1:log-level=error -pix_fmt yuv420p "
+            "-c:a aac " +
+            (late ? black : white).string();
+        require(std::system(command.c_str()) == 0, "encode camera role fixture");
+      }
+      // The white camera's rink lies at its left edge, which makes it Right.
+      const std::array<std::string, 2> names{"cam2/GX010002.MP4", "cam1/GX010001.MP4"};
+      int inferences = 0;
+      bool model_available = true;
+      // What happens to the game while a start is inferring.
+      std::function<void()> while_inferring;
+      const auto infer = [&](const cv::Mat& frame) -> absl::StatusOr<RinkProfile> {
+        ++inferences;
+        if (!model_available)
+          return absl::UnavailableError("this start must not need the rink model");
+        if (while_inferring)
+          while_inferring();
+        const bool is_white = cv::mean(frame)[0] > 128;
+        RinkProfile profile;
+        profile.combined_mask = cv::Mat(16, 64, CV_8U, cv::Scalar(0));
+        profile.combined_mask.colRange(is_white ? 0 : 56, is_white ? 8 : 64).setTo(255);
+        return profile;
+      };
+      struct Saved {
+        absl::Status status;
+        YAML::Node roles, offsets, record;
+        // What the start's timing records say of its roles and of its
+        // synchronization, for a start that got as far as both.
+        std::string roles_from, synchronized_by;
+        std::string text() const {
+          return YAML::Dump(roles) + "\n" + YAML::Dump(offsets) + "\n" + YAML::Dump(record);
+        }
+      };
+      const auto start = [&](const std::string& name) {
+        hm::Configurator configurator(name, baseline.root.string(), hm::Configurator::kUseConfigFileGpu);
+        hm::ConfiguratorTestAccess::isolate_user_config(configurator);
+        hm::ConfiguratorTestAccess::infer_rink_with(configurator, infer);
+        require(configurator.configure());
+        Saved saved;
+        const std::string output =
+            standard_output_of(root, [&] { saved.status = configurator.complete_configuration(false); });
+        if (saved.status.ok()) {
+          saved.roles_from = startup_detail(output, "roles");
+          saved.synchronized_by = startup_detail(output, "sync");
+        }
+        const auto config = YAML::LoadFile((root / name / "_hockeymon/config.yaml").string());
+        // What the start left saved; an undefined node for what it did not.
+        const auto child = [&](const char* group, const char* key) {
+          const YAML::Node parent = config["game"][group];
+          return parent.IsDefined() && parent.IsMap() && parent[key].IsDefined()
+              ? YAML::Clone(parent[key])
+              : YAML::Node(YAML::NodeType::Undefined);
+        };
+        if (child("videos", "left").IsDefined() || child("videos", "right").IsDefined())
+          saved.roles = YAML::Clone(config["game"]["videos"]);
+        else
+          saved.roles = YAML::Node(YAML::NodeType::Undefined);
+        saved.offsets = child("stitching", "frame_offsets");
+        saved.record = child("stitching", "source_identity");
+        return saved;
+      };
+      const auto recorded = [&](const std::string& name, const Saved& saved) {
+        const fs::path game = root / name;
+        const auto config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+        return value(CurrentSourceIdentity(
+            game,
+            saved.roles["left"].as<std::vector<std::string>>(),
+            saved.roles["right"].as<std::vector<std::string>>(),
+            {},
+            value(ReadCameraFrameFlips(config["stitching"]["input_cameras"])),
+            config["stitching"]["sync_method"].as<std::string>(),
+            model,
+            {saved.offsets["left"].as<double>(), saved.offsets["right"].as<double>()}));
+      };
+
+      fixture(root / "roles", baseline.values, black, "rgba8", "auto", false, names, white);
+      // No record yet: the start infers, synchronizes and writes one.
+      const Saved first = start("roles");
+      require(first.status);
+      require(inferences == 2, "a camN game without a record infers a role for each camera");
+      require(
+          first.roles["left"].as<std::vector<std::string>>() == std::vector<std::string>{names[0]} &&
+              first.roles["right"].as<std::vector<std::string>>() == std::vector<std::string>{names[1]},
+          "the inferred roles are saved: " + first.text());
+      // Half a second of these recordings is one frame. The match is to the audio sample, not to the frame.
+      require(
+          std::abs(first.offsets["left"].as<double>() - 1) < 0.05 && first.offsets["right"].as<double>() == 0,
+          "the black camera, Left, hears the noise half a second late and skips one frame: " + first.text());
+      const auto record = ParseSourceIdentity(first.record);
+      require(
+          record.has_value() && *record == recorded("roles", first),
+          "a start that inferred and synchronized records its sources and offsets: " + first.text());
+      require(
+          first.roles_from == "inferred" && first.synchronized_by == "audio",
+          "the first start's records say it inferred and synchronized: " + first.roles_from + ", " +
+              first.synchronized_by);
+
+      // The record describes the sources: nothing is inferred or changed.
+      model_available = false;
+      const Saved second = start("roles");
+      require(second.status);
+      require(
+          inferences == 2 && second.text() == first.text(),
+          "a camN game whose record is current keeps its roles, offsets and record: " + second.text());
+      require(
+          second.roles_from == "reused" && second.synchronized_by == "reused",
+          "the second start's records say it kept both: " + second.roles_from + ", " + second.synchronized_by);
+
+      // A cleanup that removed the offsets left none to differ from the
+      // record. The roles are kept, only synchronization runs again, and it
+      // gives the offsets the record holds.
+      {
+        const fs::path config_path = root / "roles/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["game"]["stitching"].remove("frame_offsets");
+        std::ofstream(config_path) << config << '\n';
+        const Saved cleaned = start("roles");
+        require(cleaned.status);
+        require(
+            inferences == 2 && cleaned.text() == first.text(),
+            "a game whose offsets were removed keeps its roles and record and synchronizes again: " + cleaned.text());
+        require(
+            cleaned.roles_from == "reused" && cleaned.synchronized_by == "audio",
+            "its records say the roles were kept and the cameras synchronized: " + cleaned.roles_from + ", " +
+                cleaned.synchronized_by);
+      }
+
+      // Offsets that are not the recorded synchronization's are not vouched for.
+      {
+        const fs::path config_path = root / "roles/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["game"]["stitching"]["frame_offsets"]["right"] = "3.000000";
+        std::ofstream(config_path) << config << '\n';
+        const Saved edited = start("roles");
+        require(
+            !edited.status.ok() && inferences == 3 && !edited.roles.IsDefined() && !edited.offsets.IsDefined() &&
+                !edited.record.IsDefined(),
+            "offsets another writer saved are dropped with the roles and the record: " + edited.text());
+      }
+
+      // A chapter of another size under its recorded modification time is another source.
+      fixture(root / "replaced", baseline.values, black, "rgba8", "auto", false, names, white);
+      model_available = true;
+      const Saved before = start("replaced");
+      require(before.status);
+      require(inferences == 5 && ParseSourceIdentity(before.record).has_value(), "the second game has its record");
+      {
+        const fs::path chapter = root / "replaced" / names[1];
+        const auto recorded_time = fs::last_write_time(chapter);
+        std::ofstream(chapter, std::ios::app | std::ios::binary) << "more bytes";
+        fs::last_write_time(chapter, recorded_time);
+        model_available = false;
+        const Saved replaced = start("replaced");
+        require(
+            !replaced.status.ok() && inferences == 6 && !replaced.roles.IsDefined() && !replaced.offsets.IsDefined() &&
+                !replaced.record.IsDefined(),
+            "a replaced chapter drops the roles, the offsets and the record that vouched for them: " + replaced.text());
+      }
+
+      // A model a developer names by hand has no content hash in its name: no record, and no reuse.
+      fixture(root / "by-hand", baseline.values, black, "rgba8", "auto", false, names, white);
+      model_available = true;
+      const Saved stock = start("by-hand");
+      require(stock.status);
+      require(inferences == 8 && ParseSourceIdentity(stock.record).has_value(), "the third game has its record");
+      ::setenv("HM_RINK_ONNX_MODEL", (models / model).c_str(), 1);
+      const Saved by_hand = start("by-hand");
+      ::unsetenv("HM_RINK_ONNX_MODEL");
+      require(by_hand.status);
+      require(
+          inferences == 10 && by_hand.roles.IsDefined() && by_hand.offsets.IsDefined() && !by_hand.record.IsDefined(),
+          "a model named by hand infers on every start and leaves no record: " + by_hand.text());
+
+      // Roles the operator chose are never inferred, so a start that
+      // synchronizes them leaves no record to vouch for them later.
+      fixture(root / "chosen", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const fs::path config_path = root / "chosen/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["hstream_ui"]["video_roles"] = YAML::Clone(config["game"]["videos"]);
+        config["game"]["stitching"].remove("frame_offsets");
+        std::ofstream(config_path) << config << '\n';
+        model_available = false;
+        const Saved chosen = start("chosen");
+        require(chosen.status);
+        require(
+            inferences == 10 && chosen.offsets.IsDefined() && !chosen.record.IsDefined(),
+            "chosen roles that a start synchronizes carry no record: " + chosen.text());
+        require(
+            chosen.roles_from == "explicit" && chosen.synchronized_by == "audio",
+            "its records say the roles were chosen and the cameras synchronized: " + chosen.roles_from + ", " +
+                chosen.synchronized_by);
+      }
+
+      // A recording that changes while a start reads it is not the one the
+      // roles came from: the start keeps what it inferred and writes no record.
+      fixture(root / "changing", baseline.values, black, "rgba8", "auto", false, names, white);
+      model_available = true;
+      {
+        const fs::path chapter = root / "changing" / names[1];
+        bool changed = false;
+        while_inferring = [&] {
+          if (!changed)
+            fs::last_write_time(chapter, fs::last_write_time(chapter) + std::chrono::hours(1));
+          changed = true;
+        };
+        const Saved changing = start("changing");
+        while_inferring = nullptr;
+        require(changing.status);
+        require(
+            inferences == 12 && changed && changing.roles.IsDefined() && changing.offsets.IsDefined() &&
+                !changing.record.IsDefined(),
+            "a recording that changed while it was read leaves no record: " + changing.text());
+        const Saved settled = start("changing");
+        require(settled.status);
+        require(
+            inferences == 14 && ParseSourceIdentity(settled.record).has_value(),
+            "the next start infers again and records the recordings as they then are: " + settled.text());
+      }
+      ::unsetenv("HM_NATIVE_MODEL_DIR");
+      std::cout << "PASS: camera roles through inference, record, reuse and expiry\n";
     }
     return 0;
   } catch (const std::exception& error) {

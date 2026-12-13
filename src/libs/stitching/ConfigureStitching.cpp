@@ -3049,6 +3049,9 @@ absl::StatusOr<Synchronization> calculate_stitching_synchronization(
       std::vector<std::string>{video1}, std::vector<std::string>{video2}, {0, 0}, method);
 }
 
+// A game's source record (SourceIdentity.h) keeps the offsets saved from here
+// while its sources are unchanged. A change that gives the same recordings
+// other offsets has to raise kVersion in SourceIdentity.cpp.
 absl::StatusOr<Synchronization> calculate_stitching_synchronization(
     const std::vector<std::string>& left,
     const std::vector<std::string>& right,

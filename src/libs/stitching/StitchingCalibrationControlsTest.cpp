@@ -390,7 +390,7 @@ stitching:
 game:
   name: Keep this game
   videos: {left: [cam1/source.MP4], right: [cam2/source.MP4]}
-  stitching: {frame_offsets: {right: 34}, control_points: [[4, 3, 2, 1]]}
+  stitching: {frame_offsets: {right: 34}, control_points: [[4, 3, 2, 1]], source_identity: {version: 1}}
 hstream_ui:
   projection_crop_geometry: reviewed
   stitching_calibration: {control_points: 1700, frame_count: 3, status: complete, invalidation_id: old, backend_generation: old, reframe: true}
@@ -419,6 +419,15 @@ pipeline:
     require(
         bool(config["game"]["stitching"]["frame_offsets"]) == retain,
         "Legacy offsets must share retained-input ownership");
+    require(
+        bool(config["game"]["stitching"]["source_identity"]) == retain,
+        "Clean must forget what the roles and offsets were inferred from exactly when it forgets the offsets");
+    {
+      // Browser staging accepts a cleaned game only if cleaning it again changes nothing.
+      auto again = YAML::Clone(config);
+      st::RemoveManualStitchingCleanConfigKeys(again);
+      require(YAML::Dump(again) == YAML::Dump(config), "Cleaning a cleaned game must change nothing");
+    }
     require(
         !config["stitching"]["control_points"] && !config["hstream_ui"]["stitching_calibration"]["status"],
         "Clean must retire prior solve state");
