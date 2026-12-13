@@ -60,6 +60,12 @@ hm::stitching::StitchProjectionFraming withoutCrop(hm::stitching::StitchProjecti
   return framing;
 }
 
+// Whether a trim field already holds the value setValue(trim) would give it.
+// The field rounds a value to its decimals and keeps it inside its range.
+bool showsTrim(const QDoubleSpinBox& field, double trim) {
+  return field.textFromValue(field.value()) == field.textFromValue(std::clamp(trim, field.minimum(), field.maximum()));
+}
+
 // How long a dialog that is going away waits for a running estimate to finish
 // what it reads in its first moments: the dialog's two preview files and,
 // outside a solve, the game's saved masks under the artifact lock. Every way
@@ -596,7 +602,17 @@ void ProjectionCropDialog::syncControls() {
     const size_t opposite = index ^ 1;
     const double other_trim = opposite == 1 || opposite == 3 ? 1 - shown[opposite] : shown[opposite];
     edges_[index]->setMaximum(std::max(0.0, 100 - other_trim * 100 - kMinimumSpan * 100));
-    edges_[index]->setValue((index == 1 || index == 3 ? 1 - shown[index] : shown[index]) * 100);
+    const double trim = (index == 1 || index == 3 ? 1 - shown[index] : shown[index]) * 100;
+    // The field the operator is typing in keeps its text and its cursor while
+    // its value stays what it is, as the focused input does in the browser's
+    // editor: setValue() would write the old number back into a field emptied
+    // to retype it, and give a number four decimals after its first digit. The
+    // new maximum above does neither while the value still fits under it. A
+    // value that does change is written into a focused field too: the
+    // estimate's rectangle replacing an untouched one, and a drag on the
+    // preview, which does not take the keyboard focus.
+    if (!edges_[index]->hasFocus() || !showsTrim(*edges_[index], trim))
+      edges_[index]->setValue(trim);
     edges_[index]->setEnabled(manual && (index >= 2 || !keep_width_->isChecked()));
     edges_[index]->setToolTip(
         !manual ? "Choose Manual to adjust the crop edges."

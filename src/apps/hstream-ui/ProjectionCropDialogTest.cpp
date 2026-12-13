@@ -1072,6 +1072,168 @@ int main(int argc, char** argv) {
     ok &= expect(held->finish(), "The estimate that followed the render has ended");
     ok &= write(bin.filePath("nona"), nona_script, true);
   }
+  // A render the test ends when it chooses: it prints its stage and waits for a file.
+  const QString render_gate = bin.filePath("render-gate");
+  const QByteArray gated_nona_script = "#!/bin/sh\nprintf 'remapping crop preview\\n'\nwhile [ ! -e \"" +
+      render_gate.toUtf8() + "\" ]; do sleep 0.02; done\ncp \"" + bin.filePath("fixture.png").toUtf8() +
+      "\" full.png\n";
+  // Give a trim field the keyboard focus, select its number and delete it, as
+  // an operator does who is about to type another. A field has the focus only
+  // in the active window. The offscreen platform this test runs on makes a
+  // dialog active when it is shown; an X display needs a window manager for it.
+  const char* const active_window =
+      "The dialog is the active window, which a trim field needs to have the keyboard focus";
+  const auto empty_field = [](QDoubleSpinBox* field) {
+    field->setFocus();
+    field->selectAll();
+    QTest::keyClick(field, Qt::Key_Delete);
+    return field->hasFocus() && field->text() == " %";
+  };
+  {
+    // The trim field the operator is typing in is theirs, as the focused input
+    // is in the browser's editor. The dialog's own work ends by rewriting the
+    // controls, and that used to write every trim back: a field emptied to
+    // retype it had its old number again with the cursor in front of it, and
+    // the digits typed next were dropped, because they made a number past the
+    // field's maximum.
+    auto typed = uncropped;
+    typed.crop = {0.05, 0.95, 0.20, 0.90};
+    QTemporaryDir staging;
+    QFile::remove(render_gate);
+    ok &= stage(staging) && write(bin.filePath("nona"), gated_nona_script, true);
+    const auto held = HeldEstimate::install();
+    ProjectionCropDialog dialog(staging.path(), typed, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    auto* top = dialog.findChild<QDoubleSpinBox*>("projectionCropTop");
+    auto* status = dialog.findChild<QLabel*>("projectionCropStatus");
+    auto* blend = dialog.findChild<QCheckBox*>("projectionCropBlendPreview");
+    const auto rendering = [&]() { return status->text().contains("remapping crop preview"); };
+    ok &= expect(QTest::qWaitForWindowActive(&dialog), active_window);
+    ok &= expect(
+        waitUntil(rendering) && empty_field(top) && dialog.framing().crop[2] == 0.20,
+        "The Top trim is emptied to type another while the first render runs, and the crop keeps its 20 %");
+    ok &= write(render_gate, "go");
+    ok &=
+        expect(waitUntil([&]() { return held->is(&HeldEstimate::started); }), "The render ends and the estimate runs");
+    held->release();
+    ok &= expect(
+        waitUntil([&]() { return blend->isEnabled(); }) && top->hasFocus() && top->text() == " %",
+        "The end of the render and of the estimate leaves an emptied trim field empty");
+    QTest::keyClicks(top, "35");
+    ok &= expect(
+        top->value() == 35 && top->text() == "35 %" && dialog.framing().crop[2] == 0.35,
+        "The number typed into the emptied field next is taken");
+    // Nor is the field given its four decimals after the first digit typed,
+    // which made a fraction typed over a selected trim lose what followed its
+    // point.
+    const QString fraction = "12" + top->locale().decimalPoint() + "5";
+    top->selectAll();
+    QTest::keyClicks(top, fraction);
+    ok &= expect(
+        top->value() == 12.5 && top->text() == fraction + " %" && dialog.framing().crop[2] == 0.125,
+        "A fraction typed over a selected trim is taken as it is typed");
+    QFile::remove(render_gate);
+    blend->setChecked(true);
+    ok &= expect(waitUntil(rendering) && empty_field(top), "The field is emptied again while a blended rerender runs");
+    ok &= write(render_gate, "go");
+    ok &= expect(
+        waitUntil([&]() { return blend->isEnabled(); }) && top->hasFocus() && top->text() == " %",
+        "The end of a rerender leaves the emptied field empty as well");
+    QTest::keyClicks(top, "8");
+    dialog.findChild<QPushButton*>("acceptProjectionCropButton")->click();
+    ok &= expect(
+        dialog.result() == QDialog::Accepted && dialog.framing().crop == std::array<double, 4>{0.05, 0.95, 0.08, 0.90},
+        "Use crop returns the trim typed last");
+    ok &= expect(held->finish(), "The estimate of the typed dialog has ended");
+    ok &= write(bin.filePath("nona"), nona_script, true);
+    QFile::remove(render_gate);
+  }
+  {
+    // A focused field still takes a value that changes under it. Two values
+    // do. The estimate's rectangle replaces a Manual rectangle taken from Auto
+    // that has not been edited: the line under the trims says it will, and a
+    // field emptied and not yet retyped is not an edit. And a drag on the
+    // preview moves an edge: the preview does not take the keyboard focus, so
+    // the field typed in last still has it, and its number has to follow the
+    // rectangle being dragged.
+    auto automatic = uncropped;
+    automatic.auto_crop = true;
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install();
+    ProjectionCropDialog dialog(staging.path(), automatic, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    auto* mode = dialog.findChild<QComboBox*>("projectionCropMode");
+    auto* left = dialog.findChild<QDoubleSpinBox*>("projectionCropLeft");
+    auto* right = dialog.findChild<QDoubleSpinBox*>("projectionCropRight");
+    auto* top = dialog.findChild<QDoubleSpinBox*>("projectionCropTop");
+    auto* bottom = dialog.findChild<QDoubleSpinBox*>("projectionCropBottom");
+    auto* blend = dialog.findChild<QCheckBox*>("projectionCropBlendPreview");
+    auto* coverage = dialog.findChild<QLabel*>("projectionCropCoverage");
+    auto* canvas = static_cast<ProjectionCropCanvas*>(dialog.findChild<QWidget*>("projectionCropCanvas"));
+    const auto shows = [](QDoubleSpinBox* field, double trim) {
+      return field->text() == field->textFromValue(trim) + " %";
+    };
+    mode->setCurrentIndex(mode->findData("manual"));
+    ok &= expect(QTest::qWaitForWindowActive(&dialog), active_window);
+    ok &= expect(
+        waitUntil([&]() { return held->is(&HeldEstimate::started); }) &&
+            coverage->text().contains("Auto crop will replace this rectangle") && empty_field(top),
+        "The Top trim of a rectangle the estimate is about to replace is emptied while the estimate runs");
+    held->release();
+    ok &= expect(
+        waitUntil([&]() { return blend->isEnabled(); }) && top->hasFocus() && shows(top, 5) && shows(left, 12.5) &&
+            shows(right, 12.5) && shows(bottom, 20) &&
+            dialog.framing().crop == std::array<double, 4>{0.125, 0.875, 0.05, 0.8},
+        "The estimate's rectangle is written into all four trims, the focused and emptied one included");
+    // A mode change that disables the field does not leave it emptied either,
+    // also when its value stays the same: the field gives up the focus, and a
+    // field without it shows its value.
+    ok &= expect(empty_field(top), "The Top trim is emptied again, with Auto's rectangle in Manual");
+    mode->setCurrentIndex(mode->findData("auto"));
+    ok &= expect(
+        !top->isEnabled() && !top->hasFocus() && shows(top, 5),
+        "A field that a mode change disables shows its value again");
+    mode->setCurrentIndex(mode->findData("manual"));
+    // The bottom edge is dragged on the preview, from 80 % of the height to
+    // 70 %, with the Top field focused and emptied once more. Top's own value
+    // does not change, so the field stays as it was left. Its maximum does
+    // change, and follows the edge.
+    const auto drag = [&](double from, double to) {
+      const QRectF shown = canvas->imageRect();
+      const auto at = [&shown](double height) {
+        return QPointF(shown.center().x(), shown.top() + shown.height() * height).toPoint();
+      };
+      QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, at(from));
+      QTest::mouseMove(canvas, at(to));
+      QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, at(to));
+    };
+    ok &= expect(empty_field(top), "The Top trim is emptied before a drag on the preview");
+    drag(0.8, 0.7);
+    const double dragged_bottom = dialog.framing().crop[3];
+    ok &= expect(
+        top->hasFocus() && top->text() == " %" && dialog.framing().crop[2] == 0.05 &&
+            std::abs(dragged_bottom - 0.7) < 0.01 && std::abs(bottom->value() - (1 - dragged_bottom) * 100) < 0.0001 &&
+            std::abs(top->maximum() - (dragged_bottom * 100 - 0.01)) < 0.0001,
+        "A drag of the bottom edge moves the Bottom trim and Top's maximum, and leaves the emptied Top field alone");
+    // Then the top edge, from 5 % to 30 %: that is Top's own value.
+    drag(0.05, 0.3);
+    ok &= expect(
+        top->hasFocus() && std::abs(dialog.framing().crop[2] - 0.3) < 0.01 &&
+            std::abs(top->value() - dialog.framing().crop[2] * 100) < 0.0001 && shows(top, top->value()),
+        "A drag of the top edge is written into the Top field, which still has the keyboard focus");
+    // The bottom edge again, up past the top edge, where it stops one minimum
+    // span short. Top's maximum comes down to Top's own value there, and a
+    // maximum the value still fits under leaves the emptied field alone.
+    ok &= expect(empty_field(top), "The Top trim is emptied before the bottom edge is dragged up to it");
+    drag(0.7, 0);
+    ok &= expect(
+        top->hasFocus() && top->text() == " %" && dialog.framing().crop[3] - dialog.framing().crop[2] < 0.001 &&
+            std::abs(top->maximum() - top->value()) < 0.0001,
+        "A maximum that comes down to the value of the emptied field leaves it alone as well");
+    dialog.close();
+    ok &= expect(held->finish(), "The estimate of the dragged dialog has ended");
+  }
   {
     framing.auto_crop = true;
     framing.crop = {0, 1, 0, 1};
