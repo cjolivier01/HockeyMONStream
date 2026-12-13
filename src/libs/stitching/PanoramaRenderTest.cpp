@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -15,10 +16,12 @@
 #include <limits>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#include <signal.h>
 #include <sys/stat.h>
 #include <tiffio.h>
 #include <unistd.h>
@@ -1109,6 +1112,16 @@ bool write_script(const fs::path& path, const std::string& body) {
   return ::chmod(path.c_str(), 0700) == 0;
 }
 
+// Whether a process has ended: it is gone, or it is a zombie that only waits to be reaped.
+bool process_ended(pid_t pid) {
+  if (::kill(pid, 0) != 0)
+    return errno == ESRCH;
+  std::ifstream status("/proc/" + std::to_string(pid) + "/stat");
+  const std::string text((std::istreambuf_iterator<char>(status)), {});
+  const size_t name_end = text.rfind(')');
+  return name_end != std::string::npos && name_end + 2 < text.size() && text[name_end + 2] == 'Z';
+}
+
 bool pano_trafo_tests(const fs::path& root) {
   bool ok = true;
   const fs::path project = root / "project.pto";
@@ -1177,10 +1190,12 @@ bool pano_trafo_tests(const fs::path& root) {
   status = stitching::PanoTrafoTransform((root / "missing-pano_trafo").string(), project)(0, points, &source);
   ok &= expect(!status.ok() && !absl::IsCancelled(status), "a missing pano_trafo must be an error");
 
-  // A tool that never finishes is stopped with its children when the render is cancelled.
+  // A tool that never finishes is stopped with its children when the render is cancelled. The
+  // child here outlives a signal sent to the tool alone, so it has to be looked at by itself.
   const fs::path slow = root / "pano_trafo-slow";
   const fs::path started = root / "slow.started";
-  write_script(slow, "touch '" + started.string() + "'\nsleep 30 &\nwait\n");
+  const fs::path child = root / "slow.child";
+  write_script(slow, "sleep 30 &\necho $! > '" + child.string() + "'\ntouch '" + started.string() + "'\nwait\n");
   const auto begin = std::chrono::steady_clock::now();
   status =
       stitching::PanoTrafoTransform(slow.string(), project, [&] { return fs::exists(started); })(0, points, &source);
@@ -1188,6 +1203,17 @@ bool pano_trafo_tests(const fs::path& root) {
   ok &= expect(
       absl::IsCancelled(status) && elapsed < std::chrono::seconds(10),
       "a cancelled pano_trafo must stop promptly: " + status.ToString());
+  pid_t child_pid = 0;
+  std::ifstream(child) >> child_pid;
+  bool stopped = false;
+  for (int attempt = 0; child_pid > 0 && !stopped && attempt < 250; ++attempt) {
+    stopped = process_ended(child_pid);
+    if (!stopped)
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  ok &= expect(stopped, "a cancelled pano_trafo's own children must be stopped with it");
+  if (child_pid > 0 && !stopped)
+    ::kill(child_pid, SIGKILL);
 
   // Through the tool, a whole render: geometry no fake could get wrong by sharing code with it.
   const fs::path scene_tool = root / "pano_trafo-scene";
