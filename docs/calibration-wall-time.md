@@ -16,6 +16,11 @@ HEVC 10-bit at 59.94 fps, seven chapters each, on an NFS 4.2 home over a
 20 Gbit link (1.0 GB/s sequential write). Each timeline is one run, taken
 while other jobs used some of the CPU.
 
+The three timelines were taken before the maps, the seam and the panorama
+were rendered in process. Their `nona` and `enblend` rows are what
+[Maps, seam and panorama in process](#maps-seam-and-panorama-in-process)
+replaces, and that section holds the runs made since.
+
 ## Three timelines
 
 Timelines 1 and 2 were taken before the stills path changed (timeline 3). Their
@@ -218,6 +223,17 @@ being 3.1 to 4.2 s. Both paths publish the same bytes.
   cropped render takes 4.3 s instead of 15.6 s (7.8 CPU-seconds instead of
   177) and writes the same seam mask for the same inputs. `nona` does not
   change with it.
+  seam. A calibration now runs `nona` and `enblend` only where the in-process
+  renderer does not apply.
+- **`enblend`, 15 to 25 s.** Nearly all of it is OpenMP threads spinning
+  while they wait, and how long that takes depends on what else wants the
+  cores. Calibration now starts it with `OMP_WAIT_POLICY=passive`, unless the
+  process was started with a policy of its own. The cropped blend took 4.4 to
+  4.8 s and 7.7 to 7.9 CPU-seconds in five runs with it, against 5.4 to 15.3 s
+  and 20 to 153 CPU-seconds in five runs without, taken in turns on the same
+  busy machine, and wrote the same seam mask in all ten. `panorama.tif`
+  differs between any two `enblend` runs either way. `nona` does not change
+  with it.
 - **NFS, 7 to 11 s per stitcher load.** A game on NFS never takes the
   bindings fast path, so each identity check hashes 624 MB again, and a load
   clones the artifacts into a snapshot and reads the clone back over the wire.
@@ -248,6 +264,9 @@ being 3.1 to 4.2 s. Both paths publish the same bytes.
 | ExifTool read of a chapter | None for a GoPro chapter the native reader takes. For any other: 2 for frames from one chapter of each camera; otherwise 2 for each pair a solve attempt reads, or every chapter with a plan or match inspection | Only a tagged still needs its chapter |
 | GPU download of a calibration frame | 8, and 2 more for each fallback pair that is tried | Only the frames of the pair with the most matches stay in memory for their stills |
 | Decode of `left.png` and `right.png` | 2 per `nona` run, 2 per dialog; 8 in the matcher for retained or writer-made stills | Every tool starts from the files |
+| Full render of maps, seam and panorama | 1 per solve, 1 more per saved leveling or crop edit | The dialogs inside a solve come before the render. An edit saved afterwards is a reframe: maps, seam and panorama are built again and the rink mask and scoreboard are invalidated. Leveling and crop saved separately are two reframes. In the timelines the render is `nona` and `enblend`. |
+| PNG encode, ExifTool rewrite, PNG decode | 8 each | Four pairs, six of the eight discarded |
+| Decode of `left.png` and `right.png` | 2 in the matcher, 2 per render, 2 per dialog | Every tool starts from the files, and so does the in-process render |
 | SHA-256 of the 624 MB generation | 6 per solve, 17 with the mask and playback passes, 8 per reframe | NFS only |
 | Stitcher load with snapshot | 2 in calibration mode, 3 in Program mode | One per pipeline |
 | Pipeline build and configuration | 2 in calibration mode, 3 in Program mode | Alignment, mask, playback |
@@ -406,6 +425,283 @@ an encoder in the playback graph and five calibration runs with a mask pass,
 two pipelines each, ended with status 0 and opened their decoders and encoder
 in the second graph.
 
+## Maps, seam and panorama in process
+
+`stitching/PanoramaRender` makes the coordinate maps, their RGBA remaps, the
+seam and `panorama.tif` inside the calibration process, and a calibration uses
+it by default. In the timelines above that work is `nona` and `enblend`: 55 s
+of timeline 3, 36 s of timeline 2, 22 and 52 s of timeline 1. Both tools stay.
+`HM_STITCH_RENDERER=hugin` in the environment selects them for a process, and
+a project the renderer declines, or fails on, falls back to them by itself.
+The environment variable is the interim switch: a renderer setting backed by
+a `configs/baseline.yaml` key, with a control in the desktop and the browser,
+follows as a change of its own.
+`docs/dynamic-one-pass-stitching.md` describes the artifacts, how the renderer
+gets nona's maps from `pano_trafo`, and what it declines.
+
+### The same solve as timeline 3
+
+A new game, default framing, `hstream-cli --stitching-calibration-only
+--enable-sinks=FAKE`, one run each on `mini` while other jobs used the machine.
+The phase is `calibration_timeline.py`'s "maps, seam, panorama, publication",
+from the projection to the published generation.
+
+| Run | Canvas | Render | Validate, hash, publish | Phase |
+| --- | --- | ---: | ---: | ---: |
+| Timeline 3: `nona`, `enblend`, game on NFS | 16673x5418 | 55.5 s | 1.5 s | 57.0 s |
+| `HM_STITCH_RENDERER=hugin`, game on NFS | 16673x5418 | 30.9 s | 1.3 s | 32.2 s |
+| In process, game on NFS | 16526x5418 | 2.6 s | 1.4 s | 4.0 s |
+| In process, local disk | 16526x5418 | 1.5 s | 1.1 s | 2.7 s |
+
+The three runs below timeline 3 each went on to "Playback restarted". Two
+earlier in-process runs with the game on NFS gave 4.6 and 4.0 s for the phase,
+and one on local disk 2.8 s. Two later ones on local disk, with the seam's
+edge count and the bounds on what is published in place, gave 2.4 and 4.8 s
+for the phase and 1.22 and 2.85 s for the render. The eight files the second
+of them published are byte-identical to the ones the two in-process runs in
+the table published. A third, started with the machine's load near 50, spent
+9.6 s in the write of `panorama.tif` alone.
+
+The stitcher load that follows the phase is not part of this change, and it
+does not care which renderer made the files: 12.3 s after the in-process run
+on NFS, 12.5 s after the reference run on NFS, 1.0 s on local disk.
+
+### Inside the render
+
+From the local-disk run's records:
+
+| Took | Step |
+| ---: | --- |
+| 0.47 and 0.48 s | `render-transform`: one `pano_trafo -r` a camera, 380,646 grid points each, both at once |
+| 0.67 s each | `render-decode`: `left.png` and `right.png`, while the transforms run |
+| 0.04 s each | `render-maps`: interpolate and round one camera's maps |
+| 0.03 s | `render-guard`: 7,745 and 7,753 exact evaluations against the interpolation |
+| 0.04 s | `render-seam` |
+| 0.01 s | `render-blend` |
+| 0.11 s | `render-encode`: the seam as PNG |
+| 0.15 s each | `render-write`: the four coordinate maps |
+| 0.62 and 0.66 s | `render-write`: the two RGBA remaps |
+| 0.01 s | `render-write`: `seam_file.png`, once those six are complete |
+| 0.75 s | `render-write`: `panorama.tif` |
+| 1.50 s | `render-native`: the whole render |
+
+These are `HSTREAM_TIMING` records of scope `calibration` like the others.
+`render-native` carries the canvas and the grid step; a render that declines
+or fails prints none. `render-seam` carries the length of the camera boundary
+and how much of it lies on a camera's image edge, the two numbers a layout is
+declined by: `boundary 7949 px, 4 on an image edge` for the uncropped project
+below and `boundary 5457 px, 0 on an image edge` for the cropped one. The
+table's run is from before that count; with it `render-seam` took 0.05 s in
+the faster of the two later runs.
+
+The render waits first on the two stills, which the same process wrote as PNG
+seconds earlier (0.67 s to decode), and on the transform with its maps and
+check (0.58 s). The two RGBA remaps and the panorama are then written at once,
+each on four threads, and the render ends with the panorama. The seam is
+encoded meanwhile and written between them: after the mapping files, because
+HockeyMON's blender takes a mapping file newer than the seam for a stale seam,
+and before the panorama is done, so the order costs nothing. In the run on NFS
+the published seam is 0.6 s newer than the newest mapping file. The eight
+files are 2.0 GB, of which the two RGBA remaps are 867 MB that nothing reads:
+the renderer makes the seam from the stills and the maps. The publication
+that follows is unchanged code: `canvas-validate` 0.41 s, `publish-prepare`
+0.57 s and `publish-commit` 0.16 s.
+
+`panorama-render DIRECTORY` runs the render alone on a staged directory
+(`autooptimiser_out.pto`, `left.png`, `right.png`). Eight runs each on local
+disk, at load averages of 6 to 19 on the machine's 16 threads: 1.4 to
+2.8 s for the cropped project below, peak resident memory 0.8 GB, and 1.4 to
+2.8 s for the uncropped one, 1.1 GB. Three earlier runs each took 1.30 to
+1.44 s and 1.30 to 1.32 s. The spread is the stills' PNG decode, one thread a
+still, which took 0.7 to 1.3 s. Repeated renders are byte-identical, and so
+were the artifacts the local-disk and NFS runs published.
+
+`hstream-cli` peaked at 5.2 to 5.6 GB resident on the reference path, beside
+enblend's own process of 4.1 GB and two `nona` processes of 0.6 GB. With the
+render in process it peaked at 5.4 to 5.9 GB on local disk and at 5.8 to 6.7
+GB with the game on NFS, over five runs. Sampled five times a second in one of
+the NFS runs, the process stood at 4.7 GB when the render began, reached 5.7
+GB during it and was back at 4.8 GB once the generation was published: the
+render adds about 1 GB for three seconds.
+
+### The reference path
+
+`nona` and `enblend` are faster than in timeline 3 as well, for two reasons.
+
+`nona` runs as one process a camera: 18.8 s for the pair in the run above,
+where the single process of timeline 3 took 32.2 s. Back to back on the same
+project and local disk, with the machine as loaded as in these runs, the pair
+took 16.9 and 17.4 s against 31.0 and 32.1 s for the single process; on a
+quieter machine 8.9 s against 15.8 to 16.5 s. The coordinate maps are
+byte-identical. The remapped pixels are not, between any two `nona` runs of
+either kind: it dithers them, and a tenth of the samples come out one 16-bit
+level apart. Auto Crop keeps the single process, because a process asked for a
+camera that lies outside the crop fails.
+
+`enblend` is started with `OMP_WAIT_POLICY=passive`: 11.6 s and 18
+CPU-seconds for the uncropped blend in the run above, where it took 26.6 s
+and 200 CPU-seconds in a run before the policy and 22.8 s in timeline 3. The
+five runs each way on the cropped project are under
+[What the time is spent on](#what-the-time-is-spent-on). enblend 4.2 accepts
+`--compression=NONE` and still writes LZW, so that flag was not added.
+
+### Against nona and enblend
+
+Two projects of caha-golden-bears, each with its own pair of 7680x4320 stills:
+its saved calibration, which has the leveling and manual crop of timeline 2,
+and the default uncropped framing a new game gets.
+
+| | Cropped | Uncropped |
+| --- | ---: | ---: |
+| Canvas | 12050x3259+5836+7203 | 16526x5418+598+0 |
+| nona's canvas | the same | 16673x5418+592+0 |
+| Mapped coordinates, camera 0 and 1 | 22,664,969 and 25,658,211 | 48,344,327 and 48,083,528 |
+| Coordinates that differ from nona's | 11 and 10 | 24 and 18 |
+| Largest difference | 1 | 1 |
+| Pixels mapped by one renderer only | 0 | 0 |
+| Seam cost, in process | 0.0499 over 3055 px | 0.0625 over 4390 px |
+| Seam cost, enblend | 0.1214 over 5940 px | 0.0749 over 9540 px |
+| Seam pixels given to a camera without the pixel | 0, enblend 1 | 0, enblend 4 |
+
+Seam cost is the mean difference between the two remapped stills along the
+seam, after a gain per channel, as a fraction of full scale summed over the
+channels. enblend's seam is twice as long because it wanders; the renderer's
+goes down the overlap once. Looked at full size, neither panorama shows a seam
+on the ice; near objects that the two cameras see from different places (the
+railing and cables in front of the lens) break across both seams, enblend's
+along its detours.
+
+"Pixels mapped by one renderer only" is zero on these two projects, not by
+construction. `nona` places a camera by its own estimate of the image's
+outline, and in one of four reduced, rotated projects of the same pair that
+estimate left out 5 pixels the renderer maps. None went the other way.
+
+Sixteen of the UI's 22 projections render in process on this rig. Solved
+through `HuginProject::Configure` at a 3840 pixel width and compared with
+`nona` on the published project, each has 0 to 7 differing coordinates a
+camera and the same covered pixels. Rectilinear, orthographic, Thoby, Albers
+conic, biplane and triplane are declined by the interpolation check and
+rendered by the two tools; the first three miss the 0.02 pixel bound by less
+than a factor of two, and a finer grid would admit them.
+
+An automatic canvas can be larger than the 268,435,456 pixels an image may
+have while the cameras cover less, and the renderer bounds what it computes
+and publishes, not the project's crop. Two such projects at full size:
+
+- A leveled view without a crop: the reference leveling (0, -34, 4.3) with an
+  automatic field of view and canvas, solved through `HuginProject::Configure`
+  on local disk without a width cap. The project asks for 22421x15219 and the
+  cameras cover 21471x11612. One run each way: in process `render-native`
+  3.7 s, `canvas-validate` 1.5 s, publication 1.7 s and 7.4 s for the whole
+  solve; with `HM_STITCH_RENDERER=hugin` 53.0 s of `nona`, 38.6 s of
+  `enblend` and 97.9 s for the solve, which published 21549x11607. Against
+  `nona`'s published maps 33 and 33 of 81.5 and 92.5 million coordinates
+  differ, each by one pixel, and inside nona's rectangles the covered pixels
+  are the same. Those rectangles leave out 20 and 611 pixels at one corner of
+  each camera's image; `pano_trafo` puts all of them inside the image, on the
+  source pixel the renderer's map holds. `panorama.tif` is 1.99 GB, under the
+  2 GiB a TIFF artifact may have. The solving process peaked at 2.1 GB
+  resident with the render in process, and enblend's own process at 11.3 GB
+  on the reference path. From scratch through `hstream-cli` on local disk the
+  same view reached "Playback restarted" in one run: `render-native` 3.8 s,
+  8.4 s for "maps, seam, panorama, publication", and 2.4 s for the stitcher
+  to load the 21471x11612 canvas. `hstream-cli` peaked at 7.0 GB resident,
+  where a default-framing run beside it peaked at 5.9 GB.
+- Stereographic with an automatic canvas asks for 17756x17753 and the cameras
+  cover 15867x7863. `panorama-render` took 3.3 s for it in one run and peaked
+  at 1.4 GB; 21 and 17 of 50.8 and 50.4 million coordinates differ from
+  `nona`'s, each by one pixel, with the same covered pixels.
+
+The same view rolled further, (0, -34, 12), asks for 25032x17168 and its
+cameras cover 21929x13252, more than an image may have, so it is declined by
+size. At a quarter of that size it is declined by its seam, with 770 of 4200
+boundary pixels on an image edge.
+
+### Against the live stitcher
+
+`panorama.tif` exists so that a person can see what the calibration will look
+like, and what it will look like is the live stitcher's picture. `nona` scales
+each camera by its EXIF exposure difference, 0.978 and 1.021 on the cropped
+project's pair, so enblend blended equalised cameras. The live stitcher applies
+no per-camera exposure: hm-cupano remaps and blends the pixels as recorded, and
+`hmstitcher` parses `stitch-auto-adjust-exposure` and never uses it. The
+renderer copies the pixels as recorded too.
+
+hm-cupano's own still tool, `test_cuda_blend --levels 11` with the plugin's
+level count, stitches the two stills through a set of published maps and seam
+as the live stitcher would. The tool minimizes the blend unless told otherwise
+and the baseline ships `stitching.minimize_blend: false`, which makes no
+difference on these two canvases: `--minimize 0` gives the same bytes, for the
+reason given at the end of this section. Each panorama of the cropped project
+against that picture of its own maps and seam, as 8-bit pixels:
+
+| | In process | enblend |
+| --- | ---: | ---: |
+| Pixels identical to the live picture | 83.9% | 2.0% |
+| Within one level of 255 | 89.1% | 9.2% |
+| Mean difference | 0.46 | 3.87 |
+| Beyond 2048 px from the seam | identical | left camera 3 darker, right 3 brighter |
+| Within 512 px of the seam, mean difference | 3.5 to 4.0 | 5.2 to 6.3 |
+
+On the uncropped project the renderer's panorama has 87.9% of its pixels
+identical to the live picture, 95.4% within one level and a mean difference of
+0.21. The live stitcher took both sets of the renderer's artifacts as they
+are and built the same canvas from them, 12050x3259 and 16526x5418.
+
+hm-cupano blends within 2048 pixels of the seam at 11 levels and copies camera
+pixels beyond; the renderer has the same shape, with its own blend inside.
+There the two differ by a few levels because they weigh the cameras
+differently where the cameras disagree, around near objects most of all. Two
+wider versions of the renderer's blend were tried against the live picture and
+both were further from it, so its reach stays as it is.
+
+With `stitching.minimize_blend` on, hm-cupano blends only inside the box around
+the seam's label changes plus 128 pixels, and copies camera pixels everywhere
+else. It drops that mode when a pixel outside the box carries the label of a
+camera that does not cover it, and an uncovered pixel does: its label names a
+camera all the same. The cropped project has 182,781 uncovered pixels and the
+uncropped one 5.2 million, so there the still tool's picture is byte-identical
+with the option on and off: for the renderer's seam on both projects and for
+enblend's on the cropped one. On a canvas the cameras cover completely the mode
+engages; a 13300x4300 crop of the default view is one. The renderer's seam goes
+down the overlap once, so its box is 763 columns wide there and the blended
+band 1019. enblend's seam has stray labels out to the canvas edge and a band of
+7767 columns. Inside the band both pictures equal the full blend. Outside it
+the minimized picture has lost the slow part of the blend: with the renderer's
+seam it is up to 6 of 255 from the full blend, on average 2.0 in the 16 columns
+left of the band and 0.4 right of it; with enblend's seam up to 3, on average
+1.65 left of the band, which ends at the canvas edge on the right. That is what
+the option trades, with either seam; the baseline ships it off.
+
+### In the desktop
+
+Timeline 2's flow with the render in process: the real desktop driven by
+`hstream_ui_test` on a private copy of caha-golden-bears on NFS, Clean and
+then Play in Stitching Calibration mode, four pairs at 00:04:30, the leveling
+typed into its dialog and the saved crop into the crop dialog. The case
+passed. From the Clean click to the first stitched frame it took 55.7 s, where
+timeline 2 took 95.4 s. "Maps, seam, panorama, publication" is 2.3 s of that
+(`render-native` 1.68 s for the 12050x3258 canvas, `canvas-validate` 0.21 s,
+publication 0.33 s), where timeline 2 has 21.6 s of `nona`, 14.7 s of
+`enblend` and 0.8 s of checks. The two dialogs took 7.0 and 10.8 s to become
+answerable, which is still `nona` on a reduced project and the crop dialog's
+two models. The stitcher load after the solve (10.5 s) and reading the
+retained stills back (10.0 s) are now the two largest machine costs of the
+flow.
+
+A saved leveling edit on the calibration that run left is a reframe, and the
+desktop's saved-leveling case drove one: the Level rink dialog was given four
+corners of a rectangle on the ice, its estimate (0, -34.03, 4.475, against
+the 0, -33.968, 4.298 the game had) was accepted and saved with Save Preset,
+and Play regenerated the view. The case passed. The saved alignment was kept:
+two `pano_modify` runs and one in-process render (`render-native` 1.66 s,
+canvas 12051x3258), no `nona`, no `enblend` and no new solve. The stitched
+preview was running 19.5 s after Play. The render and publication are 4.3 s of
+that; process start and the projection are 6.0 s before them, and the stitcher
+loads and the rebuild 9.2 s after. The four corners were constructed from the
+two blue lines and the far boards for this run. They are not a reviewed
+leveling of the game.
+
 ## Timing records
 
 Calibration prints one record per timed step:
@@ -457,6 +753,16 @@ it (`rink-session-wait`), inference (`rink-infer`), the session's
 release (`rink-session-release`) and publication (`mask-publish`), which holds
 each PNG's encode and write (`mask-encode`) and the retained input's binding
 check (`mask-input-check`).
+(`tool`), the in-process render (`render-native`) and its parts
+(`render-transform`, `render-decode`, `render-maps`, `render-guard`,
+`render-seam`, `render-blend`, `render-encode`, `render-write`), staged-map
+validation (`canvas-validate`), publication (`publish-prepare`,
+`publish-commit`) and the four parts of a stitcher load
+(`stitcher/load-validate`, `load-masks`, `load-verify`, `load-gpu`). The parts
+of a render overlap, so their sum is more than `render-native`. On the
+reference path the two `nona` processes, one a camera, are one `tool` record
+for the pair. Process start to the first frame, pipeline teardown and rebuild,
+the mask pass and the dialogs' own work have phase boundaries only.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
 of each step; `--steps` lists every record in time order. It reads a desktop
@@ -551,6 +857,13 @@ rm -rf $new/_hockeymon && cp -rp $HOME/calperf/calibrated $new/_hockeymon
 
 `//src/libs/stitching:rink_mask_input_store_benchmark` times the retained
 input's store alone, without a GPU, on the filesystem of its first argument.
+That run renders its maps, seam and panorama in process. With
+`HM_STITCH_RENDERER=hugin` in its environment the same command renders them
+with `nona` and `enblend`, as timeline 3 did. The render alone, without a
+pipeline, is `bazel-bin/src/libs/stitching/panorama-render DIRECTORY` on a
+directory that holds `autooptimiser_out.pto`, `left.png` and `right.png`: copy
+those three out of a game's `_hockeymon` first, because the tool writes into
+the directory it is given and refuses one that holds a published calibration.
 
 Timeline 2 is the desktop on the copy with the saved state. A saved
 configuration holds absolute paths, so the copy is bound over the game's own
@@ -621,8 +934,8 @@ dialogs. What each step has to become:
 | Hugin project, optimizer, projection | 1.1 s | 0.5 s |
 | Leveling dialog's own work | 7.1 s | 0.5 s |
 | Crop dialog's own work | 15.2 s | 0.5 s |
-| Maps, seam, panorama | 55.0 s | 1.5 s |
-| Validate, hash, publish | 1.5 s | 0.3 s |
+| Maps, seam, panorama | 2.6 s | 1.5 s |
+| Validate, hash, publish | 1.4 s | 0.3 s |
 | Load the stitcher | 8.4 s | 0.5 s |
 | Tear down and rebuild after the solve | 3.3 to 14.9 s | 0, no rebuild |
 | Program mode: the timed mask pass | 15 to 17 s | 3.0 s |
@@ -638,7 +951,13 @@ number. The mask pass has them for its capture and its mask, not for the
 graph and configuration in front of them.
 
 Today's column is not one run. The solve's rows are timeline 3's and the
-dialog rows timeline 2's. The ranges span the timelines: the helper at Play
+dialog rows timeline 2's, except the two rows the in-process render changed.
+"Maps, seam, panorama" and "Validate, hash, publish" are the in-process run
+with the game on NFS under
+[The same solve as timeline 3](#the-same-solve-as-timeline-3); timeline 3
+itself has 55.0 s and 1.5 s there, with `nona` and `enblend`. On local disk
+the render is 1.5 s, which is its budget; the extra second on NFS is 2.0 GB
+going over the wire. The ranges span the timelines: the helper at Play
 took 1.0 s in timeline 2 and 3.2 s in timeline 1 (the Clean click's own helper
 comes before Play), the process reached its frames in 5.2 s in
 timeline 3 and in 13.0 s in timeline 1, and the rebuild took 3.3 s in timeline

@@ -265,9 +265,11 @@ The calibration graph is a stage of its own on NVIDIA too, so the plan is a
 library that builds it from the shared elements and that both AMD entry points
 call. It then stays as it is when the streaming runner becomes the ROCm CLI.
 
-Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify`, `nona` and
-`enblend`. rocky has `hugin-tools` 2025.0.1 and `enblend` 4.2 since December 7;
-ripper already had them.
+Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
+`pano_trafo`, and `nona` and `enblend` where the in-process renderer
+(`stitching/PanoramaRender`, which builds for both backends) does not apply.
+rocky has `hugin-tools` 2025.0.1 and `enblend` 4.2 since December 7; ripper
+already had them.
 
 ### Seen along the way
 

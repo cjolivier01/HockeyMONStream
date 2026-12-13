@@ -126,7 +126,7 @@ class HuginProject {
     std::function<void()> alignment_complete;
     // Optional interactive boundary used by the desktop configuration flow.
     // It runs after alignment and an initial projection have succeeded, but
-    // before full-resolution Nona maps and the Enblend seam are generated.
+    // before the full-resolution maps, seam and panorama are rendered.
     // nullopt keeps the configured rotation; a value replaces it.
     LevelingSelectionCallback select_leveling;
     // Runs after leveling, before maps, against the final projected geometry.
@@ -135,6 +135,9 @@ class HuginProject {
     // The caller can reuse saved geometry and apply operator paint before the
     // crop is installed. Called with the stitch artifact lock already held.
     std::function<absl::StatusOr<PanoramaCropContent>(const std::filesystem::path&, const cv::Mat&)> analyze_crop;
+    // Polled from several threads at once while the maps, seam and panorama are rendered: by the
+    // in-process renderer's workers and writers, and for nona's two processes. It must be safe
+    // to call concurrently.
     std::function<bool()> is_cancelled;
   };
 
@@ -150,6 +153,7 @@ class HuginProject {
     Options::LevelingSelectionCallback select_leveling;
     decltype(Options::select_crop) select_crop;
     decltype(Options::analyze_crop) analyze_crop;
+    // Called from several threads at once during the render, as Options::is_cancelled is.
     std::function<bool()> is_cancelled;
     // Both callbacks run with artifact -> config locks already held. They
     // must not reacquire either lock. Source validation runs before staging

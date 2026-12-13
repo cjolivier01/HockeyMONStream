@@ -614,6 +614,37 @@ cc_library(
   ],
 )
 
+# CPU render of the published maps, seam and panorama from a Hugin project and
+# its two stills. Portable: both GPU backends publish the same artifacts.
+cc_library(
+  name = "panorama_render",
+  srcs = ["PanoramaRender.cpp"],
+  hdrs = ["PanoramaRender.h"],
+  include_prefix = INCLUDE_PREFIX,
+  linkopts = ["-ltiff", "-pthread"],
+  visibility = ["//visibility:public"],
+  deps = [
+    ":canvas_constraint_check",
+    "//src/libs/common:step_timing",
+    "@opencv_linux//:opencv",
+    "@com_google_absl//absl/status:status",
+    "@com_google_absl//absl/status:statusor",
+    "@com_google_absl//absl/strings",
+  ],
+)
+
+cc_test(
+  name = "panorama_render_test",
+  srcs = ["PanoramaRenderTest.cpp"],
+  linkopts = ["-ltiff"],
+  deps = [
+    ":hugin_project",
+    ":panorama_render",
+    "@hm-cupano//src/pano:canvas",
+    "@opencv_linux//:opencv",
+  ],
+)
+
 cc_library(
   name = "hugin_project",
   srcs = ["HuginProject.cpp"],
@@ -629,6 +660,7 @@ cc_library(
     ":game_config",
     ":homography_maps",
     ":panorama_crop",
+    ":panorama_render",
     ":video_lens_metadata",
     ":rink_leveling",
     ":transaction_state",
@@ -640,6 +672,14 @@ cc_library(
     "@com_google_absl//absl/status:status",
     "@com_google_absl//absl/status:statusor",
   ],
+)
+
+# Renders one staged project directory with the native renderer, for
+# comparison with nona/enblend and for timing. See docs/calibration-wall-time.md.
+cc_binary(
+  name = "panorama-render",
+  srcs = ["PanoramaRenderMain.cpp"],
+  deps = [":canvas_constraint_check", ":hugin_project", ":panorama_render"],
 )
 
 cc_binary(

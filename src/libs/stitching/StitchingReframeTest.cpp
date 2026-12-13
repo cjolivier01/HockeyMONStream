@@ -1113,18 +1113,21 @@ awk -v yaw="$yaw" -v crop="$crop" '
       throw std::runtime_error("Cannot add TIFF placement to review fixture");
   }
   cv::imwrite((tools / "panorama.tif").string(), cv::Mat(32, 64, CV_8UC3, cv::Scalar(4, 5, 6)));
+  // One camera's files when asked with -i, as calibration asks, so two processes never share one.
   const auto nona = script(
       "nona",
-      "for camera in 0000 0001; do\ncp '" + (tools / "rgba.tif").string() + "' mapping_$camera.tif\ncp '" +
-          (tools / "x.tif").string() + "' mapping_${camera}_x.tif\ncp '" + (tools / "y.tif").string() +
-          "' mapping_${camera}_y.tif\ndone\n");
+      "cameras='0000 0001'\nif [ \"${1:-}\" = -i ]; then cameras=000$2; fi\n"
+      "for camera in $cameras; do\ncp '" +
+          (tools / "rgba.tif").string() + "' mapping_$camera.tif\ncp '" + (tools / "x.tif").string() +
+          "' mapping_${camera}_x.tif\ncp '" + (tools / "y.tif").string() + "' mapping_${camera}_y.tif\ndone\n");
   const auto enblend = script(
       "enblend",
       "cp '" + (tools / "seam.tif").string() + "' seam_file.tif\ncp '" + (tools / "panorama.tif").string() +
           "' panorama.tif\n");
+  // The fake nona and enblend stand for the render, so it must go through them.
   ScopedEnvironment pano_env("HM_PANO_MODIFY", pano.c_str()), nona_env("HM_NONA", nona.c_str()),
-      enblend_env("HM_ENBLEND", enblend.c_str()), leveling_env("HSTREAM_RINK_LEVELING_FLOW", "1"),
-      crop_env("HSTREAM_PROJECTION_CROP_FLOW", "1");
+      enblend_env("HM_ENBLEND", enblend.c_str()), renderer_env("HM_STITCH_RENDERER", "hugin"),
+      leveling_env("HSTREAM_RINK_LEVELING_FLOW", "1"), crop_env("HSTREAM_PROJECTION_CROP_FLOW", "1");
   ReviewReplies replies(root, leveling, crop, supersede, cancel);
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
   const auto status = reframe_stitching(

@@ -49,8 +49,9 @@ before estimating from the restored marks. Both methods estimate pitch and roll 
 There is no second feature-match or panorama-optimizer pass. The explicit preview starts from a private copy of the
 preserved aligned PTO, applies the same projection, parameters, rotation, FOV, canvas, and crop rules as final
 calibration, then downscales that framed PTO and runs `nona`. This keeps automatic framing in the preview identical to
-the approved final view. Only after **Use angles** or **Skip leveling** does calibration generate the final
-full-resolution Nona maps and Enblend seam. If the rotation changed, HStream reapplies only the inexpensive
+the approved final view. Only after **Use angles** or **Skip leveling** does calibration render the final
+full-resolution maps, seam and panorama (`stitching/PanoramaRender` in process, or `nona` and `enblend` where it does
+not apply). If the rotation changed, HStream reapplies only the inexpensive
 projection/framing step before those final outputs. If the calibration backend terminates while selection is open,
 the selector closes without returning a stale Skip response.
 
