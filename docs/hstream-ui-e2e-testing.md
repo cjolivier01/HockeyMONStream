@@ -143,9 +143,10 @@ the printed log.
 
 Most of the unit suite's clicks go through `activate()`. The window polls the
 game's admission every `workflow.poll_interval_ms` and does not wait for its
-lock, and the window's own work holds that lock for moments at a time:
-loading a game runs short owned operations, and a save restarts background
-readers that take it. A poll that finds the lock taken shows the game as
+lock, and the window's own work holds that lock for moments at a time: a load
+starts background readers that take it, and a save restarts them. Neither
+claims an owner; the window claims one only for camera playback, Clean
+Stitching and Play. A poll that finds the lock taken shows the game as
 locked until the next poll: `BUSY: game locked`, Review ownership where Play
 was, and Create / Load, Save and most controls disabled. A click made then
 does nothing, or opens the ownership dialog. So where the window shows the

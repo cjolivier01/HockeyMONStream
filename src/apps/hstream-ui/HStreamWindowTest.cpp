@@ -2679,10 +2679,12 @@ void activate(QAbstractButton* button, bool confirm_stop = true) {
 // the same dialog while the window's last poll found the lock taken (see
 // await_admission_poll). Where the claim finds the lock taken, it logs "Game
 // admission is busy" and starts nothing. The window's own work holds the
-// admission for moments at a time: loading a game runs short owned operations,
-// and a save restarts background readers that take the admission's lock. So
-// this waits until the window's poll shows Play and the admission can be
-// inspected and has no owner, and only then clicks. A reader can still take
+// admission's lock for moments at a time: a load starts background readers
+// that take it, and a save restarts them. Neither claims an owner; the window
+// claims one only for camera playback, Clean Stitching and Play, and an owner
+// seen here is an earlier run that is still retiring. So this waits until the
+// window's poll shows Play and the admission can be inspected and has no
+// owner, and only then clicks. A reader can still take
 // the lock after the wait. That click started nothing: this closes the dialog,
 // if one opened, and clicks again. An admission that stays busy fails the case.
 bool play(HStreamWindow* window, QAbstractButton* start) {
