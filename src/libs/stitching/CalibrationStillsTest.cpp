@@ -2091,13 +2091,15 @@ void test_later_attempts_publish_what_the_files_publish(Fixture& fixture, const 
 // cancellation, soon, and leaves nothing: no scratch or staging directory, and
 // no process of a tool. Each case stalls one step for half a minute and
 // cancels once the step has begun: ExifTool on a stand-in, the optimizer and
-// the renderer's transform while the stills are encoded and tagged, and
-// ExifTool on a still, which the solve is waiting for by the time its render
-// is done.
+// the renderer's transform while the stills are encoded and tagged, ExifTool
+// on a still, which the solve is waiting for by the time its render is done,
+// and pto_gen when it is asked again, about the stills.
 void test_cancellation_while_stills_are_on_their_way(Fixture& fixture, const std::vector<Pair>& pairs) {
   if (!fixture.tags(kGopro))
     return;
   const std::string stall = ": > \"$HM_TEST_TOOLS_LOG/$$.waiting\"\nsleep 30\n";
+  const std::string asked_about_the_stills =
+      pto_gen_script("case \"$output\" in .hm_project.images.pto) " + stall + ";; esac\n");
   struct Case {
     const char* name;
     std::map<std::string, std::string> scripts;
@@ -2110,7 +2112,8 @@ void test_cancellation_while_stills_are_on_their_way(Fixture& fixture, const std
        {Case{"stand-in", {}, "", "30", nullptr},
         Case{"optimizer", {{"HM_AUTOOPTIMISER", stall}}, "", "", nullptr},
         Case{"transform", {{"HM_PANO_TRAFO", stall}}, "", "", nullptr},
-        Case{"still", {}, "30", "", "step=render-native"}}) {
+        Case{"still", {}, "30", "", "step=render-native"},
+        Case{"question", {{"HM_PTO_GEN", asked_about_the_stills}}, "", "", "step=render-native"}}) {
     const std::string name = std::string("cancelled-at-") + test.name;
     PublishingTools tools(fixture.root / (name + "-tools"), test.scripts);
     TaggingExifTool exiftool(fixture.root / (name + "-exiftool"), test.still, test.stand_in);
