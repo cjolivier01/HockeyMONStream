@@ -13,6 +13,21 @@ reader is then never a file (`docs/calibration-wall-time.md`); a still a writer
 made, as for an end-relative sample, stays in the scratch directory without
 EXIF and is deleted with it. Calibration used to tag every sampled still.
 
+A plain solve reports this work under its optimizer stage. That stage reports
+`started` with "Saving the camera frames and capture metadata the panorama
+optimizer reads" before a pair is encoded and tagged, and `started` again,
+with a message that begins "Preparing", when the Hugin project is made. The
+failure report (`stitching/CalibrationFailure`, which the desktop and the
+browser show) names the stage that last reported `started`. So a still that
+cannot be written there, for a full or read-only game directory, is shown as
+"Failed stage: Run panorama optimizer (autooptimiser)" with the cause "Unable
+to write image to file". Where every still is written before matching, with a
+plan, a match inspection or a writer-made set, the same failure is shown under
+the stage that reported before matching: "Find the ice rink and orient
+cameras" in a calibration that starts from its input, as it was for every
+still before. Neither label names the stills: a stage of their own needs a
+label in both interfaces.
+
 Available fields include camera make/model/serial, firmware, lens identity,
 focal length/aperture, exposure time, ISO, exposure compensation, white balance,
 sharpness, GPS position/altitude/speed/course and capture time. Fields are written only
@@ -73,6 +88,25 @@ same file is what tagged the frame before the reader existed. Asking it keeps
 the tags where it can read what the reader could not, and gives its own
 failure, with the warning below, where it cannot. A range that is not one
 cannot reach the reader: the writer has already refused such a frame.
+
+A decline is in the reader's timing record. An error is not the reader's
+answer, and it turns milliseconds into ExifTool's seconds for the chapter, so
+the writer says it on stderr, once for the chapter however many of its frames
+are tagged:
+
+```
+Camera metadata of GX010106.MP4 could not be read from the chapter's own track (Cannot read camera metadata from /games/tv-14-2/GX010106.MP4: the file ended early); ExifTool reads the chapter instead
+```
+
+The text in parentheses is the reader's message. The line gives no status
+code on purpose. The failure report takes a line that holds a code and a
+colon (`DATA_LOSS:`) for the cause of a calibration that fails later without
+a cause of its own, and the desktop log paints `failed` and the code words
+as errors. The line has neither, unless the system's own reason does, and
+its "could not" puts it with the log's warnings.
+`frame_exif::NativeReadFailureNotice` builds it, and `calibration_failure_test`
+holds it to the first of the two.
+
 `HSTREAM_FRAME_EXIF_READER=exiftool` in the process environment leaves every
 chapter to ExifTool. It is for the tests that compare the two readers and for
 finding which of them a difference comes from; it is not a setting, nothing
@@ -97,8 +131,19 @@ checks the CRC of every PNG chunk in Perl, 5 seconds for an 8K still against
 0.25 for the tool run by hand and 0.4 to 1.0 inside calibration. The file it
 writes is the same byte for byte, for a still written by OpenCV and for one
 written by FFmpeg: the original with one `eXIf` chunk ahead of its image
-data. The EXIF is complete before Hugin copies a still: `pto_gen` reads it,
-and the review dialogs fingerprint the copy.
+data. `calibration_frame_exif_test` holds that for two PNGs laid out like
+those stills: the file the writer makes has to be the one the pinned ExifTool
+makes from the same arguments (`frame_exif::StillWriteArguments`) without
+`-fast`. A published still from OpenCV is `IHDR`, `eXIf`, its `IDAT` chunks
+(10754 of them in one 8K still) and `IEND`; one from FFmpeg has `pHYs`,
+`cICP`, `cHRM` and `gAMA` ahead of `eXIf`. The test's PNGs have three `IDAT`
+chunks, without and with those four. The two rewrites are not the same for
+every PNG. Given a text chunk after the image data, ExifTool 13.50 moves it
+ahead of the image data, and with `-fast` it also leaves the original where it
+was; a chunk with a wrong CRC it refuses without `-fast` and copies with it.
+Neither is something these writers produce. The EXIF is complete before Hugin
+copies a still: `pto_gen` reads it, and the review dialogs fingerprint the
+copy.
 
 Live sources and ordinary videos without recognized camera metadata are
 unchanged. Missing or malformed metadata logs a warning and leaves the
@@ -118,8 +163,11 @@ emptied `hstream-calibration-input-*` directory afterwards.
 `calibration_frame_exif_test` covers the writer: both readers, a still tagged
 from a GoPro chapter with and without `HSTREAM_FRAME_EXIF_READER=exiftool`
 that has to come out the same byte for byte, a frame read ahead that is not
-read again, a frame that was not read ahead and gets its own tags, and a write
-that waits for the read started ahead of it instead of starting another.
+read again, a frame that was not read ahead and gets its own tags, a write
+that waits for the read started ahead of it instead of starting another, the
+`-fast` rewrite against the full one, and the stderr line for a chapter the
+native reader cannot read: once for the chapter, and none for a chapter the
+reader declines or was not asked for.
 `calibration_stills_test` covers calibration's use of it: with a chapter that
 carries camera metadata, each still has the EXIF of its own frame when Hugin
 reads it, in the reader and the writer path, and so has every still a plan
@@ -211,7 +259,9 @@ Each call that reaches the file prints
 `HSTREAM_TIMING scope=calibration step=frame-exif-native` with the file name,
 followed by `left to ExifTool: <reason>` when the reader declines the file.
 A file that cannot be opened, or is not a regular file, prints no record and
-gives `NotFound` with the system's reason at the end of its message.
+gives `NotFound` with the system's reason at the end of its message. The
+writer's stderr line above carries that message, as it does for every other
+error status.
 
 ### What it takes, and the fallback rule
 

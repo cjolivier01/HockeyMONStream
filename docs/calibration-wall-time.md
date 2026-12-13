@@ -182,7 +182,8 @@ being 3.1 to 4.2 s. Both paths publish the same bytes.
 - **ExifTool's PNG rewrite, 0.6 s.** It took 5 to 6 s a still because ExifTool
   checked every chunk's CRC in Perl. With `-fast` it writes the same bytes in
   0.25 s run by hand and in 0.4 to 1.0 s inside calibration, on local disk as
-  on NFS.
+  on NFS. `calibration_frame_exif_test` holds the two rewrites to the same
+  bytes for PNGs laid out like the stills.
 - **Stills are written when something reads them.** The four pairs are
   consecutive frames, 50 ms of video: nothing sets
   `calibration-sample-span-ns`. The matcher, which shrinks a frame to 1920
@@ -193,14 +194,27 @@ being 3.1 to 4.2 s. Both paths publish the same bytes.
   tagged two at a time, and the matcher takes the frames that were downloaded
   for them. A larger set is matched from its stills, decoded four pairs at a
   time, as retained and writer-made stills are.
-- **Host memory, 2.2 GiB above the idle pipeline while pairs are matched.**
-  At most eight frames are in memory: 1.6 GB of 16-bit frames, or 1.1 GB of
-  8-bit frames with their alpha channel and 0.8 GB of the matcher's copies
-  without it. The four matchers that run beside each other allocate on top of
-  that. `hstream-cli`'s resident size went from 4.1 GiB with the frames
-  captured to 6.3 GiB during matching; the whole run peaked at 5.25 GiB
-  before. In the CPU harness the peak was 2.8 GiB above the process before
+- **Host memory, 0.4 to 1.7 GiB more at the peak of a plain run.** At most
+  eight frames are in memory: 1.6 GB of 16-bit frames, or 1.1 GB of 8-bit
+  frames with their alpha channel and 0.8 GB of the matcher's copies without
+  it. The four matchers that run beside each other allocate on top of that.
+  `hstream-cli`'s resident size went from 4.1 GiB with the frames captured to
+  6.3 GiB during matching. Its peak over a whole run, from the process
+  sampler: 5.25 and 5.81 GiB in two runs before the change; after it 6.22,
+  6.27, 6.31 and 6.90 GiB in four plain runs, 6.31 and 7.12 GiB
+  end-relative, whose file-backed pairs are now decoded four at a time where
+  it was one, and 6.84 and 6.85 GiB with both chapters forced through
+  ExifTool. In the CPU harness the peak was 2.8 GiB above the process before
   calibration for a plain solve and 3.0 GiB with every still kept or retained.
+  The bound is the same on every host. `runtime.gpu_memory_profile` does not
+  lower it: the CLI's configurator resolves the profile and hands the
+  stitcher the settings it implies (buffer counts, the compact workspace),
+  and `create_control_points`, three calls below the stitcher, is given
+  neither the profile nor any of them. A small unified-memory device, which
+  resolves the profile to `low`, therefore takes the same eight frames and
+  four matchers. No calibration of 8K sources was run on one: the Jetson
+  these changes were built and tested on is an AGX Orin with 61 GB, and its
+  tests use small frames.
 - **Retaining a plan's stills, 6 to 20 s.** `PublishPlayerFrameInputs` copies,
   hashes, decodes for a thumbnail and syncs the eight stills one after
   another. In the CPU harness that took 6 s on local disk and 20 s on NFS,
