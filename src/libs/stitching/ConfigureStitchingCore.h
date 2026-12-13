@@ -354,6 +354,14 @@ absl::Status review_saved_field_mask(
     const std::string& expected_owner,
     const std::function<bool()>& cancelled);
 
+// One calibration progress record on stdout, framed like every HSTREAM_ line:
+//
+//   HSTREAM_CALIBRATION stage=<stage> status=<status>[ message=<text>]
+//
+// It is written whole, so records from several threads do not run into each
+// other or into a timing record.
+void report_calibration_progress(const std::string& stage, const std::string& status, const std::string& message = {});
+
 // The image the rink model is given, and the one saved as s.png: what
 // cv::imread(IMREAD_COLOR) returned for the PNG cv::imwrite made of a stitched
 // frame. 8-bit BGR is itself, BGRA drops its alpha, and a 16-bit BGR sample

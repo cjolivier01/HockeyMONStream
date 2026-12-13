@@ -326,12 +326,19 @@ absl::Status wait_at_test_stitch_phase(
   return absl::OkStatus();
 }
 
-void report_calibration_progress(const std::string& stage, const std::string& status, const std::string& message = {}) {
-  std::cout << "HSTREAM_CALIBRATION stage=" << stage << " status=" << status;
+} // namespace
+
+void report_calibration_progress(const std::string& stage, const std::string& status, const std::string& message) {
+  // One write of the whole record: the rink model's session reports its CPU
+  // fallback from the thread that creates it, while the stitcher's thread
+  // writes timing records.
+  std::string record = "HSTREAM_CALIBRATION stage=" + stage + " status=" + status;
   if (!message.empty())
-    std::cout << " message=" << message;
-  std::cout << std::endl;
+    record += " message=" + message;
+  hm::WriteRuntimeRecord(record.c_str());
 }
+
+namespace {
 
 bool interactive_rink_leveling_requested() {
   const char* value = std::getenv("HSTREAM_RINK_LEVELING_FLOW");
