@@ -1569,18 +1569,48 @@ and on local disk:
 | base | 3.2 | 1.42 | 1.47 | 2.99 | | | 0.41 | 0.58 | 4.21 |
 | this change | 3.5 | 0.21 | 1.35 | 1.68 | 0.00 | 0.02 | 0.41 | 0.58 | 2.90 |
 
-From the last match to `publish-commit` the solve takes 4.3 to 5.4 s on the
-NFS home where it took 6.0 to 6.5 s, and 2.6 to 3.0 s on local disk where it
-took 4.2 to 4.3 s. Four runs on local disk are left out of the tables, two of
+A third batch, after the review's corrections to the code, at load 5 to 7
+from other work on the host. "Earlier" is this change as it stood before
+them. On the NFS home:
+
+| Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 5.5 | 1.98 | 2.79 | 5.02 | | | 0.43 | 0.55 | 6.04 |
+| this change | 5.8 | 0.21 | 2.57 | 2.96 | 0.47 | 0.31 | 0.70 | 1.15 | 5.66 |
+| base | 7.4 | 2.00 | 2.59 | 4.73 | | | 0.62 | 0.55 | 5.96 |
+| this change | 7.3 | 0.23 | 2.52 | 2.91 | 0.43 | 0.22 | 1.04 | 1.12 | 5.79 |
+| base | 7.3 | 2.02 | 2.72 | 4.84 | | | 0.66 | 0.55 | 6.11 |
+| earlier | 6.9 | 0.22 | 2.53 | 2.94 | 0.37 | 0.22 | 0.84 | 0.88 | 5.31 |
+| this change | 6.5 | 0.18 | 2.50 | 2.87 | 0.37 | 0.23 | 0.42 | 0.55 | 4.49 |
+| base | 5.4 | 1.97 | 2.56 | 4.68 | | | 0.42 | 0.55 | 5.69 |
+| this change | 5.3 | 0.22 | 2.72 | 3.09 | 0.00 | 0.23 | 0.43 | 0.90 | 4.72 |
+| earlier | 5.5 | 0.21 | 2.51 | 2.90 | 0.38 | 0.22 | 0.82 | 0.90 | 5.27 |
+
+and on local disk:
+
+| Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 6.4 | 1.40 | 1.25 | 2.74 | | | 0.41 | 0.57 | 3.89 |
+| this change | 5.8 | 0.17 | 1.36 | 1.65 | 0.00 | 0.02 | 0.42 | 0.59 | 2.83 |
+
+From the last match to `publish-commit` the solve takes 4.3 to 5.8 s on the
+NFS home where it took 5.7 to 6.5 s, and 2.6 to 3.0 s on local disk where it
+took 3.9 to 4.3 s. On NFS the render ends 2.9 to 3.2 s after the last match
+where it ended 4.6 to 5.0 s after it, and how much of that reaches
+`publish-commit` varies: between runs taken in turn the solve was 0.2 to
+2.0 s shorter. In the two runs that gained least the attempt waited 0.4 to
+0.5 s for its stills, and the checks and the preparation of the publication
+behind them took 1.9 and 2.2 s, twice what they take in the quickest runs of
+either build. Four runs on local disk are left out of the tables, two of
 each build: the disk stalled under the render's writes in them, 10.5 and
 5.3 s of `render-native` in the base's runs and 15.1 and 3.5 s in this
 change's.
 
-The whole run, by `scripts/calibration_timeline.py`, took 15.2 to 17.4 s on
-NFS where the base took 16.9 to 19.3 s, and 9.7 to 10.4 s on local disk where
+The whole run, by `scripts/calibration_timeline.py`, took 15.2 to 18.7 s on
+NFS where the base took 16.6 to 19.3 s, and 9.7 to 10.4 s on local disk where
 it took 11.3 to 11.8 s. The run's other parts move by more than this change
-saves: the process reached its frames in 5.1 to 7.9 s, and the stitcher
-load's snapshot of an NFS game took 1.5 to 2.3 s in these runs and 6.5 and
+saves: the process reached its frames in 5.0 to 7.9 s, and the stitcher
+load's snapshot of an NFS game took 1.5 to 3.8 s in these runs and 6.5 and
 9.8 s in two base runs of an earlier batch.
 
 The published generation of every run, of either build, on NFS or local disk,
@@ -1602,12 +1632,14 @@ took 1.3 to 2.9 s where it takes 1.2 s by itself, and ExifTool, which rewrites
 each still, another 0.3 to 1.4 s where it takes 0.4 s. The attempt waited
 0.19, 0.19 and 0.50 s for its stills in three of the five runs of the first
 batch, and not at all in the other two or in the second batch, where the
-stills were tagged 0.02 s before the render ended in all three runs.
+stills were tagged 0.02 s before the render ended in all three runs. In the
+third batch it waited 0.37 to 0.47 s in five of six runs.
 The stills cross the wire twice, 346 MB beside the render's 2.0 GB, where
 they crossed it three times before the copy became a link.
 
-`pto_gen` asked about the stills takes 0.22 to 0.25 s on NFS, which is two
-8K stills walked chunk by chunk, and 0.02 s on local disk. On NFS it reads
+`pto_gen` asked about the stills takes 0.22 to 0.25 s on NFS, 0.31 s in one
+run of eighteen, which is two 8K stills walked chunk by chunk, and 0.02 to
+0.03 s on local disk. On NFS it reads
 them over the wire. The client drops a file's cached pages when its
 attributes change under it, and the rename that ends ExifTool's rewrite, the
 link and the time change each do that: in a probe on a loaded host the same
@@ -1617,8 +1649,9 @@ the three, also when it was given the scratch stills before they were linked.
 ### Records
 
 - `frame-stage`: both images, or their stand-ins, put into the staging
-  directory. Its detail is `stand-ins`, `linked` or `copied`. A copy of the
-  retained pair took 0.18 s in the desktop flow below, the two links 1 ms.
+  directory. Its detail is `stand-ins`, `linked` when both images were, or
+  `copied`. A copy of the retained pair took 0.18 s in the desktop flow
+  below, the two links 1 ms.
 - `frame-await`: how long an attempt waited for its stills when it came to
   need them.
 - `frame-exif-write` is printed for each stand-in as well,
@@ -1634,18 +1667,18 @@ stand-ins only for such a solve, 0.2 s. The stills' own records fall under
 ### Memory
 
 The solve holds the pair's two frames, 398 MB for 8K 16-bit, from the end of
-matching until the attempt has returned: 4.3 to 5.4 s on NFS. The base held them
+matching until the attempt has returned: 4.3 to 5.8 s on NFS. The base held them
 until they were encoded and its renderer then held the two decoded stills, so
 the amount during the render is the same. The eight-frame bound while pairs
 are matched is unchanged, and one pair's stills are on their way at a time.
 
 Resident size of `hstream-cli`, sampled every 20 ms: 5.38 to 5.42 GB before
 matching. While the four pairs are matched it peaked at 6.67 to 7.65 GB in
-the base's runs and at 6.70 to 7.53 GB in this change's, and that is the
+the base's runs and at 6.68 to 7.57 GB in this change's, and that is the
 run's peak in both. From the end of matching to the published generation it
-peaked at 5.85 to 6.05 GB in nine base runs and at 5.97 to 6.08 GB in ten of
-this change's. In the runs of either build whose matching had peaked above
-7.4 GB it stayed at 6.7 to 6.85 GB afterwards.
+peaked at 5.85 to 6.05 GB in thirteen base runs and at 5.94 to 6.08 GB in
+sixteen of this change's. In the runs of either build whose matching had
+peaked above 7.4 GB it stayed at 6.7 to 6.85 GB afterwards.
 
 ### The other flows
 
@@ -1667,15 +1700,26 @@ this change's. In the runs of either build whose matching had peaked above
   run and the base's, as between any two runs: six runs of the same stills and
   project, three of them from before this change, gave six files. `enblend`'s
   seam and panorama follow them.
-- A renderer that declines, a second attempt after a rejected one, a plan,
-  match inspection, manual matches, writer-made stills, a still that cannot
-  be encoded, a stand-in that does not serve and cancellation at each new
-  point are held by `calibration_stills_test`, `hugin_project_test` and
+- A renderer that declines, Auto Crop's preview, an OpenCV mapping backend, a
+  second attempt after a rejected one, a plan from its captured frames and
+  from its retained bundle, match inspection, manual matches, writer-made
+  stills, 16-bit frames with alpha, a still that cannot be encoded, a
+  stand-in that does not serve, an attempt that ends while its stills are
+  tagged and cancellation at each new point are held by
+  `calibration_stills_test`, `hugin_project_test` and
   `configure_stitching_test` with scripted tools, and the stand-ins' project
   by the installed `pto_gen` and `autooptimiser` where they exist.
   `pipeline_stitching_calibration_lifecycle_test`, which interrupts solves of
-  a synthetic game with the real tools, passed in 115 and 116 s where the
-  base passed in 133 and 142 s.
+  a synthetic game with the real tools, passed in 111 to 116 s in three runs
+  where the base passed in 133 and 142 s.
+- Two rules that no test can provoke were checked by hand. With an exception
+  thrown in the thread that writes the stills, the solve ends with `Unable to
+  write the camera stills`; before the exception was caught there, the
+  attempt's cleanup ended the process. With `utimensat` made to fail for a
+  staged still as it does for a file the process does not own, the solve
+  says that the stand-ins did not serve and publishes from the stills; before
+  that pass was given up, the solve failed with `Unable to date staged
+  image`.
 
 ### Tried and left out
 

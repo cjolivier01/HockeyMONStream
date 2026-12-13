@@ -174,16 +174,21 @@ source file, not the synchronized pipeline timestamp.
 with `strace` on two 8K stills of 88 and 85 MB (Hugin 2025.0.1, Exiv2
 0.28.8), it reads the first 8191 bytes of each through libpng, which stops at
 the first image data, and then walks the file's chunks through Exiv2 for the
-EXIF: one read of 4096 bytes at each chunk header, 10,779 of them for the
-larger still. Half of the file passes through its buffer that way, and what
-it uses is the eight bytes that name each chunk. It takes 0.10 to 0.12 s
-over the pair on the NFS home inside calibration and 0.02 to 0.03 s over two
-stand-ins. What it writes into `hm_project.pto` of a still is its width and
-height, the exposure value (`Eev`) and the crop factor from its EXIF, and its
-name. `autooptimiser` opens the two files as well and walks them the same
-way; its project is the same with the stills beside it, with stand-ins, and
-without any file, when it also prints two `Exiv2: Error reading metadata`
-lines. `pano_modify` and `pano_trafo` open no image.
+EXIF, with one read at each chunk header. What it uses of a read is the eight
+bytes that name the chunk. On local disk the reads are 4096 bytes, 10,780 of
+them for the larger still, and half of the file passes through its buffer
+that way. On the NFS home they are 8192 bytes, 10,769 of them, which is all
+of the file. Inside calibration, over the pair on the NFS home, it took 0.02
+to 0.04 s in 19 of 23 runs of the build before stand-ins and 0.12 to 0.13 s
+in the other four; on local disk 0.02 s. Over two stand-ins it takes 0.02 to
+0.08 s on the NFS home and 0.01 s on local disk. What the stand-ins save is
+the wait for the encoders and ExifTool ahead of it, not time in `pto_gen`
+(`docs/calibration-wall-time.md`). What it writes into `hm_project.pto` of a
+still is its width and height, the exposure value (`Eev`) and the crop factor
+from its EXIF, and its name. `autooptimiser` opens the two files as well and
+walks them the same way; its project is the same with the stills beside it,
+with stand-ins, and without any file, when it also prints two `Exiv2: Error
+reading metadata` lines. `pano_modify` and `pano_trafo` open no image.
 
 A stand-in is therefore a PNG with the still's header and its EXIF and no
 pixels: the signature, the `IHDR` chunk that `cv::imwrite` gives the still
@@ -225,13 +230,18 @@ and compares the project with the one the stand-ins gave:
   untagged still published, as before.
 - A still that could not be encoded ends the solve with the encoder's
   failure, whatever the attempt made of the stand-ins meanwhile, and nothing
-  is published.
+  is published. An exception out of an encoder or the tagger is such a
+  failure, `Unable to write the camera stills: ...`.
 
 A still is published with the modification time of its stand-in. The check
 that a calibration's files are in order reads a still newer than
 `hm_project.pto` as one that was replaced after the project was made from it,
 and here the project is made first: from the stand-in, which is what
-`pto_gen` reads of the still.
+`pto_gen` reads of the still. Only a file's owner may set its time. On a
+mount where the process writes files it does not own in the kernel's eyes
+the time cannot be set, and the pass is given up like one whose project
+differs: the pass from the stills makes its project after them and dates
+nothing.
 
 ### Written once
 
@@ -248,31 +258,42 @@ seam and the provenance, not the two stills. Where the file system makes no
 hard link the still is copied as before, and so is every retained input, from
 a selected-frame bundle or a match set: those files belong to their bundles
 and must not come to share a file with a generation. The `frame-stage` record
-says which it was: `detail=linked`, `copied`, or `stand-ins` for the two
-small files an attempt starts with. `frame-await` beside it is how long an
-attempt waited for its stills when it came to need them.
+says which it was: `detail=linked` when both stills were, `copied`, or
+`stand-ins` for the two small files an attempt starts with. `frame-await`
+beside it is how long an attempt waited for its stills when it came to need
+them.
 
 Where no stand-in can be written (a frame of another kind than a reader
 returns, a scratch directory that takes no file), the attempt waits for the
-stills before it begins. After an attempt that failed the solve waits for
-that attempt's stills, so a later attempt of the same pair reads them as
-files and a later pair finds no encoder at work: one pair's stills are on
-their way at a time, which keeps the frames in memory within the bound.
+stills before it begins. The renderer is handed the frames a reader is to
+return, 8-bit BGR or BGRA and 16-bit BGR. The matcher also takes 16-bit
+frames with alpha; a still of those is decoded for the render, as every still
+was. After an attempt that failed the solve waits for that attempt's stills,
+so a later attempt of the same pair reads them as files and a later pair
+finds no encoder at work: one pair's stills are on their way at a time, which
+keeps the frames in memory within the bound.
 
 `calibration_stills_test` holds this with scripted tools: an ExifTool that
 does not tag a still until the attempt's panorama is being written, so that
 the project has to be made and rendered before the stills are tagged, and
-publication still gets the files' own generation; a `nona` and the two
-prompts, which have to find the complete stills; the three ways a stand-in
-does not serve; a still that cannot be encoded; a solve that goes on to
-another pair; and a cancellation at each point. Where `hugin-tools` is
+publication still gets the files' own generation; every reader, which has to
+find the complete stills (a `nona` that was asked for the maps, one that
+takes over from a renderer that declined, one that renders Auto Crop's
+preview, an OpenCV mapping backend, and the two prompts); the three ways a
+stand-in does not serve; a still that cannot be encoded; a solve that goes on
+to another pair; an attempt that is turned down while its stills are being
+tagged, whose staging directory has to outlive the taggers; 16-bit frames
+with alpha; a plan carried to publication from its captured frames, whose
+render decodes nothing, and from its retained bundle, whose stills keep
+their one name; and a cancellation at each point. Where `hugin-tools` is
 installed it also asks the real `pto_gen` and `autooptimiser`: a solve with
 the real `pto_gen` must not start again, for 16-bit frames and for 8-bit
 frames with alpha, and `autooptimiser` must give one answer with the stand-ins
 and with the stills. Without the tools it prints `SKIP:` and says in its last
 line that they were not asked. `hugin_project_test` hands `Configure`
 stand-ins without frames: the renderer then has to wait for the stills and
-show their pixels, not the stand-ins'. It also holds how an image is staged:
+show their pixels, not the stand-ins'. Handed the wait without stand-ins, it
+has to wait before it asks `pto_gen`. It also holds how an image is staged:
 a second name of a scratch file, at once or in a stand-in's place, a copy of
 any other image, and a copy of a scratch file on another file system than the
 game. In `calibration_stills_test` the dialog of a prompt finds both stills

@@ -1347,8 +1347,8 @@ cc_test(
         "//src/libs/common:baseline_config", "@opencv_linux//:opencv", "@yaml-cpp"],
 )
 
-# Calibration's stills against scripted Hugin tools, on the CPU: 20 to 45 s on a desktop, 65 s on the Jetson and 135 s
-# on a busy one.
+# Calibration's stills against scripted Hugin tools, on the CPU: 50 to 70 s on a desktop, 165 s on the Jetson, and a
+# shorter version of it took 306 s on a busy one.
 cc_test(
     name = "calibration_stills_test",
     timeout = "long",
