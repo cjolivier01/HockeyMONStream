@@ -172,7 +172,7 @@ calibration solves.
 `panorama.tif` is the **calibration reference blend, not hm-cupano GPU output**.
 The one in this asset was written by enblend. A calibration now renders the still in
 process (`stitching/PanoramaRender`) and runs enblend only where that renderer does
-not apply or `HM_STITCH_RENDERER=hugin` asks for it. Per `AGENTS.md`, the still is
+not apply or `stitching.canvas_renderer: hugin` asks for it. Per `AGENTS.md`, the still is
 deliberately retained as the manual visual sanity check for a calibration, and its
 blend quality is kept high precisely so it does not show seams the real hm-cupano path
 would not. It is representative of the live result but is not a frame the runtime

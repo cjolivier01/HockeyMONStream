@@ -669,11 +669,16 @@ QJsonObject RunSavedCalibration(const Request& request, QJsonArray& artifacts, c
     bool reframe = false;
     const auto owner = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
     size_t width = 0;
+    // This process renders the edited view itself, so it resolves the renderer as the stitcher's
+    // caller does elsewhere: from the saved calibration's configuration over the baseline. A
+    // value that names no renderer fails here, before the view is marked pending.
+    std::optional<rink::CanvasRenderer> renderer;
     {
       auto lock = take(rink::lock_canvas_constraint_artifacts(request.game));
       auto config_lock = take(rink::GameConfigTransactionLock::Acquire(request.game));
       const auto current = snapshot_locked(request);
       require(current.identity == source.identity, "Saved calibration changed while selecting its view");
+      renderer = take(rink::read_canvas_renderer(current.effective));
       auto desired = YAML::Clone(current.config);
       rink::write_stitch_projection_framing(desired, selected);
       auto effective = YAML::Clone(current.effective);
@@ -693,7 +698,7 @@ QJsonObject RunSavedCalibration(const Request& request, QJsonArray& artifacts, c
       check(rink::publish_game_config(request.game, YAML::Dump(desired)));
     }
     if (reframe)
-      check(rink::reframe_stitching(request.game.string(), owner, cancelled, width));
+      check(rink::reframe_stitching(request.game.string(), owner, cancelled, width, renderer));
     source = snapshot(request);
     result.insert("snapshot", source.identity);
     result.insert("saved", true);

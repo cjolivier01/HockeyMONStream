@@ -664,6 +664,8 @@ def stitching_control_policies(root):
         },
         "matcher_labels": choices("control_point_matcher_combo_"),
         "backend_labels": choices("mapping_backend_combo_"),
+        # The row label as Qt shows it; the field carries its choices and help.
+        "renderer_label": canvas_renderer_control(root)["label"],
         "selection_labels": choices("control_point_selection_combo_"),
         "resolution_labels": choices("control_point_resolution_combo_"),
         "fixed_resolutions": dict(
@@ -676,6 +678,34 @@ def stitching_control_policies(root):
                 strict=True,
             )
         ),
+    }
+
+
+def canvas_renderer_control(root):
+    """The Stitched controls' Map renderer as Qt builds it.
+
+    Its label, its two choices and its hover text are read from the Qt source,
+    so the browser shows the same control without restating any of them.
+    """
+    qt = (root / "src/apps/hstream-ui/HStreamWindow.cpp").read_text()
+    choices = {
+        value: label
+        for label, value in re.findall(
+            r'canvas_renderer_combo_->addItem\("([^"\n]+)", "([^"\n]+)"\);', qt
+        )
+    }
+    label = re.search(r'renderer_label = new QLabel\("([^"\n]+)"\);', qt)
+    description = re.search(
+        r"set_control_help\(\s*canvas_renderer_combo_,\s*"
+        r'((?:"(?:[^"\\]|\\.)*"\s*)+)\);',
+        qt,
+    )
+    if list(choices) != ["native", "hugin"] or label is None or description is None:
+        raise ValueError("Qt map renderer control changed; review the shared control")
+    return {
+        "label": label.group(1),
+        "choices": choices,
+        "description": cpp_string(description.group(1)),
     }
 
 
@@ -965,6 +995,22 @@ def generate(root, *, native_revision=None, include_revision=True):
         "camera_config": list(baseline["stitching"]["camera_configs"]),
     }.items():
         add("stitching." + key, "Stitching and cameras", choices=choices)
+    # A render-time choice beside the mapping backend: it is no calibration
+    # input, so the browser keeps it out of every key list that recalibrates.
+    renderer = canvas_renderer_control(root)
+    if value("stitching.canvas_renderer") not in renderer["choices"]:
+        raise ValueError("Baseline stitching.canvas_renderer is not a Qt choice")
+    add(
+        "stitching.canvas_renderer",
+        "Stitching and cameras",
+        choices=list(renderer["choices"]),
+        label=renderer["label"],
+    )
+    fields[-1].update(
+        qt_control_id="canvasRendererCombo",
+        choice_labels=renderer["choices"],
+        description=renderer["description"],
+    )
     rink_config = value("stitching.rink_config")
     add(
         "stitching.rink_config",
@@ -1446,7 +1492,10 @@ def generate(root, *, native_revision=None, include_revision=True):
     sources.extend([replay_source, "src/apps/hstream-ui/TelemetryReplayControls.h"])
     replay_modes = [
         {"value": value, "label": label}
-        for label, value in re.findall(r'mode_->addItem\("([^"]+)", "([^"]+)"\)', (root / replay_source).read_text())
+        for label, value in re.findall(
+            r'mode_->addItem\("([^"]+)", "([^"]+)"\)',
+            (root / replay_source).read_text(),
+        )
     ]
     if {item["value"] for item in replay_modes} != {"off", "detections", "tracks"}:
         raise ValueError("Native telemetry reuse choices are unavailable")

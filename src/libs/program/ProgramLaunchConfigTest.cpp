@@ -397,6 +397,19 @@ int main(int argc, char** argv) {
       game["pipeline"]["hmstitcher"]["private-properties"].remove(alias);
     }
     Write(game_dir / "_hockeymon" / "config.yaml", game);
+    // The desktop sends the calibration's map renderer with its other options. This launch plays
+    // a saved calibration and renders no maps, so it resolves the key with the rest and reads
+    // nothing from it: either renderer leaves the launch what it was.
+    result = load();
+    for (const char* renderer : {"native", "hugin"}) {
+      overridden = load({std::string("stitching.canvas_renderer=") + renderer});
+      Check(overridden.ok(), overridden.status().ToString());
+      Check(
+          overridden->configuration.values["stitching"]["canvas_renderer"].as<std::string>("") == renderer &&
+              overridden->blend.mode == result->blend.mode && overridden->minimize_blend == result->minimize_blend &&
+              overridden->chapters == result->chapters && overridden->frame_offsets == result->frame_offsets,
+          "The map renderer option changed a launch that renders no maps");
+    }
     overridden = load({"stitching.blend_mode=alpha,stitching.blend_feather_fraction=0.3"});
     Check(
         overridden.ok() && overridden->blend.mode == "alpha" && overridden->blend.feather_fraction == 0.3,

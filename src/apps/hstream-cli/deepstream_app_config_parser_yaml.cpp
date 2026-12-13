@@ -420,6 +420,7 @@ gboolean parse_hmstitcher_yaml(HmStitcherConfig* config, const YAML::Node& yaml_
   SET_LOCATOR(locator, *config, calibration_frame_count);
   SET_LOCATOR(locator, *config, calibration_sample_span_ns);
   SET_LOCATOR_CHARS(locator, *config, stitch_compute_precision);
+  SET_LOCATOR_CHARS(locator, *config, canvas_renderer);
   YAML::Node blend_mode_node;
   if (find_non_null_yaml_alias(yaml_node, "blend-mode", "blend_mode", &blend_mode_node)) {
     try {

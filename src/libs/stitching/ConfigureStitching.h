@@ -46,6 +46,7 @@ absl::Status configure_stitching(
     const std::function<bool()>& is_cancelled = {},
     size_t max_output_width = 0,
     const std::string& captured_frame_selection_fingerprint = {},
-    bool materialize_selected_frames_only = false);
+    bool materialize_selected_frames_only = false,
+    const std::optional<CanvasRenderer>& canvas_renderer = std::nullopt);
 
 } // namespace hm::stitching

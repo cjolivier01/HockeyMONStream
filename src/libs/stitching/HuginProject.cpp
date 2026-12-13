@@ -3642,19 +3642,6 @@ absl::Status apply_panorama_content_crop(const fs::path& staging, const HuginPro
   return write_file(staging / "autooptimiser_out.pto", *cropped);
 }
 
-// The published maps, seam and panorama come from the in-process renderer unless
-// HM_STITCH_RENDERER=hugin selects nona and enblend, the reference they are checked against. The
-// variable is the interim switch: a renderer setting backed by a baseline key, with a control in
-// the desktop and the browser, follows as a change of its own.
-absl::StatusOr<bool> native_stitch_renderer() {
-  const char* value = std::getenv("HM_STITCH_RENDERER");
-  if (value == nullptr || *value == '\0' || std::strcmp(value, "native") == 0)
-    return true;
-  if (std::strcmp(value, "hugin") == 0)
-    return false;
-  return absl::InvalidArgumentError("HM_STITCH_RENDERER must be \"native\" or \"hugin\"");
-}
-
 // A status message as one log line: an OpenCV error brings its own line breaks.
 std::string one_line(std::string text) {
   for (char& character : text)
@@ -3777,11 +3764,11 @@ absl::Status render_staged_project(
   const bool content_crop = options.mapping_backend == MappingBackend::kNona && effective_projection_framing.auto_crop;
   bool rendered_natively = false;
   if (options.mapping_backend == MappingBackend::kNona) {
-    bool native = false;
-    HM_ASSIGN_OR_RETURN(native, native_stitch_renderer());
+    // stitching.canvas_renderer, resolved by the caller: the in-process renderer, or nona and
+    // enblend, the reference it is checked against, which are then the only ones tried.
     // A content crop pads its canvas with margins no camera covers and can leave a camera out.
     // nona and enblend keep that case.
-    native = native && !content_crop;
+    bool native = options.canvas_renderer == CanvasRenderer::kNative && !content_crop;
     if (content_crop)
       HM_RETURN_IF_ERROR(apply_panorama_content_crop(staging, options));
     for (int attempt = 0; attempt < 3; ++attempt) {
@@ -4188,6 +4175,7 @@ absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOption
   options.calibration_frame_diagnostics = provenance->calibration_frame_diagnostics;
   options.manual_control_point_fingerprint = provenance->manual_control_point_fingerprint;
   options.mapping_backend = MappingBackend::kNona;
+  options.canvas_renderer = request.canvas_renderer;
   options.projection = request.projection;
   options.projection_parameters = parameters;
   options.projection_framing = request.projection_framing;

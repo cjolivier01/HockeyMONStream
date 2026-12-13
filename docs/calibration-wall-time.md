@@ -170,13 +170,14 @@ within a few seconds of the NFS figures.
 seam and `panorama.tif` inside the calibration process, and a calibration uses
 it by default. In the timelines above that work is `nona` and `enblend`: 55 s
 of timeline 3, 36 s of timeline 2, 22 and 52 s of timeline 1. Both tools stay.
-`HM_STITCH_RENDERER=hugin` in the environment selects them for a process, and
-a project the renderer declines, or fails on, falls back to them by itself.
-The environment variable is the interim switch: a renderer setting backed by
-a `configs/baseline.yaml` key, with a control in the desktop and the browser,
-follows as a change of its own.
+`stitching.canvas_renderer: hugin` selects them, in a configuration layer, as
+`--options=stitching.canvas_renderer=hugin` or as **Map renderer** in the
+desktop and the browser, and a project the renderer declines, or fails on,
+falls back to them by itself. The runs below that name the setting were made
+with the environment variable that was the switch before it, on the same
+path.
 `docs/dynamic-one-pass-stitching.md` describes the artifacts, how the renderer
-gets nona's maps from `pano_trafo`, and what it declines.
+gets nona's maps from `pano_trafo`, what it declines, and the setting.
 
 ### The same solve as timeline 3
 
@@ -188,7 +189,7 @@ from the projection to the published generation.
 | Run | Canvas | Render | Validate, hash, publish | Phase |
 | --- | --- | ---: | ---: | ---: |
 | Timeline 3: `nona`, `enblend`, game on NFS | 16673x5418 | 55.5 s | 1.5 s | 57.0 s |
-| `HM_STITCH_RENDERER=hugin`, game on NFS | 16673x5418 | 30.9 s | 1.3 s | 32.2 s |
+| `stitching.canvas_renderer: hugin`, game on NFS | 16673x5418 | 30.9 s | 1.3 s | 32.2 s |
 | In process, game on NFS | 16526x5418 | 2.6 s | 1.4 s | 4.0 s |
 | In process, local disk | 16526x5418 | 1.5 s | 1.1 s | 2.7 s |
 
@@ -332,7 +333,7 @@ and publishes, not the project's crop. Two such projects at full size:
   on local disk without a width cap. The project asks for 22421x15219 and the
   cameras cover 21471x11612. One run each way: in process `render-native`
   3.7 s, `canvas-validate` 1.5 s, publication 1.7 s and 7.4 s for the whole
-  solve; with `HM_STITCH_RENDERER=hugin` 53.0 s of `nona`, 38.6 s of
+  solve; with `stitching.canvas_renderer: hugin` 53.0 s of `nona`, 38.6 s of
   `enblend` and 97.9 s for the solve, which published 21549x11607. Against
   `nona`'s published maps 33 and 33 of 81.5 and 92.5 million coordinates
   differ, each by one pixel, and inside nona's rectangles the covered pixels
@@ -547,8 +548,8 @@ scripts/calibration_timeline.py $out/cli.log --steps
 ```
 
 That run renders its maps, seam and panorama in process. With
-`HM_STITCH_RENDERER=hugin` in its environment the same command renders them
-with `nona` and `enblend`, as timeline 3 did. The render alone, without a
+`--options=stitching.canvas_renderer=hugin` added, the same command renders
+them with `nona` and `enblend`, as timeline 3 did. The render alone, without a
 pipeline, is `bazel-bin/src/libs/stitching/panorama-render DIRECTORY` on a
 directory that holds `autooptimiser_out.pto`, `left.png` and `right.png`: copy
 those three out of a game's `_hockeymon` first, because the tool writes into

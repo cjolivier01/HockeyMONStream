@@ -2474,6 +2474,18 @@ CPU reference sampler wraps end-relative samples to the frozen Playback start.
 Fresh automatic AMD calibration remains unavailable; this does not add an AMD
 pipeline calibration path or change saved calibration validation.
 
+The calibration's map renderer, `stitching.canvas_renderer` (**Map renderer** on
+the Stitched Alignment tab), is the same shared Qt control and configuration key
+on both backends. The ROCm desktop shows it, saves it and sends it with its other
+options, and both AMD runners resolve it with the rest of the configuration and
+read nothing from it: they play a saved calibration with the maps it has,
+whichever renderer made them, and render none. That is the calibration gap above
+and not a second one. The setting has an effect on AMD once AMD calibrates, and
+that path has to take it as the NVIDIA one does, from the stitcher's
+`canvas-renderer` property or from `read_canvas_renderer`. The shared stitcher
+parses the property in a ROCm build; the streaming runner builds its stitcher
+with `one-pass-mode=0` and does not set it.
+
 Canonical control configuration now resolves `video_out.tone` and `playback`
 instead of independent AMD tone/start/pacing defaults. Legacy AMD keys normalize
 within their original layer, and the shared camera mapper consumes

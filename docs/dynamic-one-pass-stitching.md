@@ -175,7 +175,8 @@ runs the two tools: `nona` as one process a camera, which halves its time, and `
 unless the process was started with a policy of its own, because its OpenMP threads otherwise spin while they wait. The
 reason is one line; what a failing `pano_trafo` printed is cut to its first. Auto Crop always takes that path, with
 `nona` as a single process, because its canvas carries margins no camera covers and can leave one camera out. So does a
-process started with `HM_STITCH_RENDERER=hugin`. Both paths go through the same validation, provenance and publication.
+render with `stitching.canvas_renderer: hugin`, which does not try the in-process renderer at all. Both paths go through
+the same validation, provenance and publication.
 
 A render that fails without declining takes the same path, after `Native stitch render failed (code: message); rendering
 with nona and enblend`. The code is the status code's name in lower case: the failure synthesis
@@ -184,11 +185,42 @@ and this render ended nothing. Both lines name enblend and stay among the diagno
 renderer is new and the two tools are the reference, so an error inside it (an exception, memory, a file it could not
 write) does not stop a calibration they can finish. What is wrong with the input stops it all the same: a still that
 cannot be read fails `nona`, and a staging directory that cannot be written fails the checks that follow it, as both do
-with `HM_STITCH_RENDERER=hugin`. A cancelled render is not retried; the calibration ends cancelled.
+with `stitching.canvas_renderer: hugin`. A cancelled render is not retried; the calibration ends cancelled.
 
-`HM_STITCH_RENDERER` is the interim switch between the two renderers: unset, empty or `native` for the in-process
-renderer, `hugin` for the two tools, and any other value fails the render. A renderer setting backed by a
-`configs/baseline.yaml` key, with a control in the desktop and the browser, follows as a change of its own.
+### Choosing the renderer
+
+`stitching.canvas_renderer` chooses between the two: `native` for the in-process renderer, `hugin` for `nona` and
+`enblend`. `configs/baseline.yaml` ships `native` and owns that default; there is no compiled-in one, so a baseline
+without the key fails startup. Any other value, a null included, fails with
+`stitching.canvas_renderer must be "native" or "hugin"`: in the configurator before a pipeline is built, in the desktop
+when it loads the game, which then refuses to save or play it, and in the browser's native adapter before it marks a
+view pending. The browser's own form refuses the value when it is saved.
+
+The key resolves like any canonical value, baseline, then user configuration, then the game's `config.yaml`, then
+`--options`, and a null does not inherit: layers merge leaf by leaf, so the configurator could not see under it. The
+configurator maps the result to the stitcher's `canvas-renderer` property (`pipeline.hmstitcher.canvas-renderer`, which
+outranks the canonical key of its own layer only), and the stitcher passes it to the solve or the reframe it runs. A
+caller that names no renderer, such as the browser's saved leveling and crop editors, which render in the
+`hstream-web-job` process, gets `read_canvas_renderer`: the game's own configuration, then the baseline.
+
+It is a render-time choice. Both renderers publish a valid generation from the same solve, so the setting is part of
+no backend choice, generation claim, canvas provenance or reframe identity, and changing it invalidates nothing: a
+calibrated game stays calibrated, with the maps it has. The new value makes the next render, which is a new
+calibration or a change of view (projection, field of view, leveling, crop or canvas width). To render a saved
+calibration again with the other renderer, change its view, or calibrate again: Clean Stitching, or Restart Stage in
+Stitching Calibration. The desktop passes the visible choice to each run as `--options=stitching.canvas_renderer=...`,
+saved or not, and Save Preset writes the key; the browser sends its form's value with Play and saves it with Save
+Preset. In both it is **Map renderer** on the Stitched Alignment tab, under the mapping backend, with the choices
+**Built-in** and **Hugin (nona + enblend)**; it is disabled while a run owns the pipeline and under an OpenCV mapping
+backend, which never reaches either renderer.
+
+Stitching Experiments neither shows nor freezes it. A candidate's private game is a copy of the game's saved
+configuration, so a candidate solve uses the game's saved renderer, or the user's and the baseline's when the game
+names none; a choice in the main window that is not saved does not reach it. Promotion republishes the candidate's
+existing maps without rendering and copies only the solve's settings, so the game keeps its own renderer setting and
+gets the maps the candidate's renderer made.
+
+The two crop and leveling dialogs' previews are not this render: they keep using `nona` whatever the setting says.
 
 Stitching image validation permits up to 65,536 pixels per dimension and 268,435,456 total pixels. These bounds are
 shared by calibration, artifact reload, and the patched `hm-cupano` control-mask loaders. Explicit output-width

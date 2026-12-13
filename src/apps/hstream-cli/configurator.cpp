@@ -5730,6 +5730,24 @@ absl::Status Configurator::map_common_config_keys() {
         return absl::InvalidArgumentError("stitching.dtype must be float32 or float16");
     }
 
+    // Who renders a calibration's maps, seam and panorama. It applies to the next render and is
+    // part of no claim, so nothing is persisted or invalidated here: the stitcher hands the
+    // resolved value to the solve or the reframe it runs.
+    std::optional<YAML::Node> canvas_renderer;
+    HM_ASSIGN_OR_RETURN(
+        canvas_renderer,
+        canonical_source(
+            "stitching.canvas_renderer", "pipeline.hmstitcher.canvas-renderer", stitcher["canvas-renderer"], true));
+    // A native value that outranks the canonical one is checked as well: either names a renderer.
+    const YAML::Node selected_canvas_renderer =
+        canvas_renderer.has_value() ? *canvas_renderer : YAML::Node(stitcher["canvas-renderer"]);
+    if (!selected_canvas_renderer.IsScalar())
+      return absl::InvalidArgumentError("stitching.canvas_renderer must be \"native\" or \"hugin\"");
+    hm::stitching::CanvasRenderer parsed_canvas_renderer;
+    HM_ASSIGN_OR_RETURN(
+        parsed_canvas_renderer, hm::stitching::ParseCanvasRenderer(selected_canvas_renderer.as<std::string>()));
+    stitcher["canvas-renderer"] = hm::stitching::CanvasRendererName(parsed_canvas_renderer);
+
     // Resolve each spelling in its explicit layer before validating the winner. Private
     // properties are serialized last by the bin builder, so leaving a losing alias there
     // would bypass both CLI precedence and validation.

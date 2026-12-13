@@ -83,6 +83,7 @@ void replay(const fs::path& source, const fs::path& destination, const fs::path&
 
   stitching::HuginProject::Options options;
   options.mapping_backend = stitching::MappingBackend::kNona;
+  options.canvas_renderer = checked(stitching::read_canvas_renderer(config));
   options.run_autooptimizer = true;
   options.control_point_matcher = checked(stitching::resolve_control_point_matcher(config));
   options.projection = checked(stitching::ParseStitchProjection(config["stitching"]["projection"].as<std::string>()));

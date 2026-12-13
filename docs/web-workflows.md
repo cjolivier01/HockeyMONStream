@@ -541,6 +541,14 @@ browser; Save Preset adopts it atomically with the form, matching the desktop
 accept/save boundary. Only an accepted crop's `auto_crop` control changes the
 child's browser geometry snapshot.
 
+That reframe renders in the adapter's own process, so the adapter resolves
+`stitching.canvas_renderer` itself, with `read_canvas_renderer` over the cloned
+calibration's configuration and the baseline: the renderer that calibration's
+last launch recorded, not a newer form value or preset. A value that names no
+renderer fails the operation before the view is marked pending. Play carries the
+form's current choice into the launched game's configuration, where the
+configurator maps it for the stitcher's solve or reframe.
+
 `calibration-view-reset` stages the main window's Reset Controls in another
 private descendant. Admission validates the ordinary settings form and freezes
 the account defaults separately. The adapter reads default framing from the

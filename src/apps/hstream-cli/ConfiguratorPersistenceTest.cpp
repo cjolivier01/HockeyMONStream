@@ -1028,6 +1028,7 @@ int main() {
           mapped_defaults["application"]["video-converter"].as<std::string>() == "nvvideoconvert" &&
           !mapped_defaults["hmstitcher"]["properties"]["max-output-width"].IsDefined() &&
           mapped_defaults["hmstitcher"]["stitch-compute-precision"].as<std::string>() == "fp32" &&
+          mapped_defaults["hmstitcher"]["canvas-renderer"].as<std::string>() == "native" &&
           mapped_defaults["hmstitcher"]["blend-mode"].as<std::string>() == "laplacian" &&
           mapped_defaults["hmstitcher"]["blend-feather-fraction"].as<double>() == 0.05 &&
           mapped_defaults["hmplaycropper"]["no-crop"].as<int>() == 0 &&
@@ -1056,6 +1057,200 @@ int main() {
           mapped_defaults["hmplaycropper"]["scoreboard-scale"].as<double>() == 1.0 &&
           !mapped_defaults["hmplaycropper"]["scoreboard-perspective-polygon"].IsDefined(),
       "Every supported non-tracker native default must be filled from the bundled canonical baseline");
+
+  // stitching.canvas_renderer follows baseline -> user -> game -> CLI on its way to the
+  // stitcher's canvas-renderer property, with a native property outranking the canonical key of
+  // its own layer only. It is a render-time choice: resolving it writes nothing to the game and
+  // is part of nothing the worker's claim binds.
+  {
+    const fs::path hugin_baseline_root = root / "baseline-hugin-renderer";
+    const fs::path missing_baseline_root = root / "baseline-no-renderer";
+    for (const auto& [directory, renderer] :
+         {std::pair{hugin_baseline_root, "hugin"}, std::pair{missing_baseline_root, ""}}) {
+      fs::create_directories(directory);
+      YAML::Node baseline = YAML::Clone(test_baseline);
+      if (*renderer)
+        baseline["stitching"]["canvas_renderer"] = renderer;
+      else
+        baseline["stitching"].remove("canvas_renderer");
+      std::ofstream(directory / "baseline.yaml") << YAML::Dump(baseline) << '\n';
+    }
+    struct RendererCase {
+      const char* name;
+      const fs::path* baseline;
+      const char* user; // YAML for the user layer's stitching/pipeline keys, or empty.
+      const char* game; // The game's config.yaml, or empty for none.
+      const char* cli; // A canonical or native --options value, or empty.
+      const char* cli_key;
+      const char* expected; // The mapped property, or empty when mapping must fail.
+      const char* error;
+    };
+    const char* const canonical = "stitching.canvas_renderer";
+    const char* const native = "pipeline.hmstitcher.canvas-renderer";
+    const char* const invalid = "stitching.canvas_renderer must be \"native\" or \"hugin\"";
+    int renderer_case_index = 0;
+    for (const RendererCase& test : std::vector<RendererCase>{
+             {"the shipped baseline", &baseline_root, "", "", "", canonical, "native", ""},
+             {"another baseline", &hugin_baseline_root, "", "", "", canonical, "hugin", ""},
+             {"user over baseline",
+              &baseline_root,
+              "stitching: {canvas_renderer: hugin}",
+              "",
+              "",
+              canonical,
+              "hugin",
+              ""},
+             {"game over user",
+              &baseline_root,
+              "stitching: {canvas_renderer: hugin}",
+              "stitching: {canvas_renderer: native}",
+              "",
+              canonical,
+              "native",
+              ""},
+             {"game over baseline",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: Hugin}",
+              "",
+              canonical,
+              "hugin",
+              ""},
+             {"CLI over game and user",
+              &baseline_root,
+              "stitching: {canvas_renderer: native}",
+              "stitching: {canvas_renderer: native}",
+              "hugin",
+              canonical,
+              "hugin",
+              ""},
+             {"CLI over a baseline of the other value",
+              &hugin_baseline_root,
+              "",
+              "",
+              "native",
+              canonical,
+              "native",
+              ""},
+             {"a null game value",
+              &baseline_root,
+              "stitching: {canvas_renderer: hugin}",
+              "stitching: {canvas_renderer: null}",
+              "",
+              canonical,
+              "",
+              invalid},
+             {"native property over the canonical key of its layer",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: native}\npipeline: {hmstitcher: {canvas-renderer: hugin}}",
+              "",
+              canonical,
+              "hugin",
+              ""},
+             {"canonical key of a higher layer over a native property",
+              &baseline_root,
+              "",
+              "pipeline: {hmstitcher: {canvas-renderer: hugin}}",
+              "native",
+              canonical,
+              "native",
+              ""},
+             {"native CLI property over the game's canonical key",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: native}",
+              "hugin",
+              native,
+              "hugin",
+              ""},
+             {"an unknown game value",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: enblend}",
+              "",
+              canonical,
+              "",
+              invalid},
+             {"an unknown user value",
+              &baseline_root,
+              "stitching: {canvas_renderer: nona}",
+              "",
+              "",
+              canonical,
+              "",
+              invalid},
+             {"an unknown CLI value", &baseline_root, "", "", "both", canonical, "", invalid},
+             {"an unknown native value", &baseline_root, "", "", "enblend", native, "", invalid},
+             {"a value that is no scalar",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: [native]}",
+              "",
+              canonical,
+              "",
+              invalid},
+             {"a baseline without the key",
+              &missing_baseline_root,
+              "",
+              "",
+              "",
+              canonical,
+              "",
+              "Effective baseline is missing supported key stitching.canvas_renderer"},
+         }) {
+      const std::string game = "canvas-renderer-" + std::to_string(renderer_case_index++);
+      fs::create_directories(games / game / "_hockeymon");
+      const fs::path config_path = games / game / "_hockeymon/config.yaml";
+      if (*test.game)
+        std::ofstream(config_path) << test.game << '\n';
+      YAML::Node renderer_user = YAML::Clone(user_overlay);
+      if (*test.user)
+        renderer_user["stitching"]["canvas_renderer"] = YAML::Load(test.user)["stitching"]["canvas_renderer"];
+      std::ofstream(user_config_path) << YAML::Dump(renderer_user) << '\n';
+      hm::Configurator configurator(game, test.baseline->string(), hm::Configurator::kUseConfigFileGpu);
+      bool loaded =
+          configurator.configure().ok() && configurator.underlay_config("pipeline", mapping_structure_path.string());
+      if (loaded && *test.cli)
+        loaded = configurator.apply_config_item(test.cli_key, test.cli).ok();
+      const auto status = loaded ? configurator.apply_supported_baseline_mappings()
+                                 : absl::InternalError("renderer fixture did not load");
+      const std::string label = std::string("canvas renderer: ") + test.name;
+      if (!*test.expected) {
+        if (!absl::IsInvalidArgument(status) || status.message().find(test.error) == std::string_view::npos)
+          std::cerr << label << ": " << status << '\n';
+        ok &= expect(
+            absl::IsInvalidArgument(status) && status.message().find(test.error) != std::string_view::npos,
+            "A canvas renderer that is neither native nor hugin, or a baseline without one, must fail by name");
+        continue;
+      }
+      // Startup maps twice; the second pass must resolve the same renderer.
+      const auto second = status.ok() ? configurator.apply_supported_baseline_mappings() : status;
+      const YAML::Node mapped = configurator.config()["pipeline"]["hmstitcher"]["canvas-renderer"];
+      if (!second.ok() || !mapped.IsScalar() || mapped.as<std::string>() != test.expected)
+        std::cerr << label << ": " << second << " mapped=" << YAML::Dump(mapped) << '\n';
+      ok &= expect(
+          second.ok() && mapped.IsScalar() && mapped.as<std::string>() == test.expected,
+          "The canvas renderer must resolve baseline, user, game and CLI in that order");
+      // Neither resolving it nor publishing the worker's effective choices may write the
+      // renderer into the game or claim it: the saved calibration stays what it was.
+      const std::string saved_before = *test.game ? std::string(test.game) + "\n" : std::string();
+      const auto persisted = configurator.persist_effective_stitching_backend_choices();
+      std::ifstream saved_stream(config_path);
+      const std::string saved_after{std::istreambuf_iterator<char>(saved_stream), std::istreambuf_iterator<char>()};
+      const YAML::Node saved_config = saved_after.empty() ? YAML::Node() : YAML::Load(saved_after);
+      const YAML::Node saved_stitching = saved_config["stitching"];
+      const bool game_declares = *test.game && YAML::Load(test.game)["stitching"]["canvas_renderer"].IsDefined();
+      ok &= expect(
+          persisted.ok() && (game_declares || !saved_stitching || !saved_stitching["canvas_renderer"]) &&
+              saved_after.find("generated_canvas_renderer") == std::string::npos &&
+              (!game_declares ||
+               YAML::Dump(saved_stitching["canvas_renderer"]) ==
+                   YAML::Dump(YAML::Load(saved_before)["stitching"]["canvas_renderer"])),
+          "Resolving the canvas renderer must not write it to the game or change what the game declares");
+    }
+    std::ofstream(user_config_path) << YAML::Dump(user_overlay) << '\n';
+  }
 
   // Effective leveling overrides every crop-rotation entry point, including
   // stale native overrides, without rewriting the user's saved angles.

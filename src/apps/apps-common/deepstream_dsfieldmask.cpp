@@ -737,6 +737,15 @@ gboolean create_hmstitcher_bin(
   if (config->blend_feather_fraction_set) {
     ppc << ";blend-feather-fraction=" << config->blend_feather_fraction;
   }
+  if (config->canvas_renderer[0] != '\0') {
+    // Same separators as blend-mode above; the stitcher rejects any value that names no renderer.
+    const std::string canvas_renderer_value(config->canvas_renderer);
+    if (canvas_renderer_value.find_first_of(";=") != std::string::npos) {
+      NVGSTDS_ERR_MSG_V("Invalid canvas-renderer value: %s", config->canvas_renderer);
+      goto done;
+    }
+    ppc << ";canvas-renderer=" << canvas_renderer_value;
+  }
   g_object_set(
       G_OBJECT(bin->elem_hmstitcher),
       "post-stitch-rotate-degrees",

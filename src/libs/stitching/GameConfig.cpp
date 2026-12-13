@@ -1372,6 +1372,39 @@ absl::StatusOr<ControlPointMatcher> resolve_control_point_matcher(
   }
 }
 
+absl::StatusOr<CanvasRenderer> read_canvas_renderer(const YAML::Node& config) {
+  // The scalar a document declares, or nullopt when it has no such key. A null is a value here,
+  // and not a renderer: layers merge leaf by leaf, so a null in one hides the layers under it,
+  // and the configurator, which resolves the merged document, could not inherit through it.
+  const auto declared = [](const YAML::Node& root) -> absl::StatusOr<std::optional<std::string>> {
+    const YAML::Node stitching = root && root.IsMap() ? root["stitching"] : YAML::Node();
+    const YAML::Node value =
+        stitching && stitching.IsMap() ? stitching["canvas_renderer"] : YAML::Node(YAML::NodeType::Undefined);
+    if (!value.IsDefined())
+      return std::optional<std::string>();
+    if (!value.IsScalar())
+      return absl::InvalidArgumentError("stitching.canvas_renderer must be \"native\" or \"hugin\"");
+    return std::optional<std::string>(value.as<std::string>());
+  };
+  try {
+    std::optional<std::string> configured;
+    HM_ASSIGN_OR_RETURN(configured, declared(config));
+    if (configured.has_value())
+      return ParseCanvasRenderer(*configured);
+    const auto baseline = hm::baseline_config::load();
+    if (!baseline.ok())
+      return baseline.status();
+    std::optional<std::string> inherited;
+    HM_ASSIGN_OR_RETURN(inherited, declared(baseline->values));
+    if (!inherited.has_value())
+      return absl::InvalidArgumentError(
+          "stitching.canvas_renderer is not set; " + baseline->path.string() + " must define it");
+    return ParseCanvasRenderer(*inherited);
+  } catch (const YAML::Exception& exception) {
+    return absl::InvalidArgumentError("Unable to read stitching.canvas_renderer: " + std::string(exception.what()));
+  }
+}
+
 absl::StatusOr<int> read_control_point_limit(const YAML::Node& config) {
   auto declared = [](const YAML::Node& root) -> YAML::Node {
     const auto missing = YAML::Node(YAML::NodeType::Undefined);

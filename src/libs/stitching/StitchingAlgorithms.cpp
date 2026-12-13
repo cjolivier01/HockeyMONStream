@@ -135,6 +135,25 @@ const char* MappingBackendName(MappingBackend backend) {
   return "nona";
 }
 
+const char* CanvasRendererName(CanvasRenderer renderer) {
+  switch (renderer) {
+    case CanvasRenderer::kNative:
+      return "native";
+    case CanvasRenderer::kHugin:
+      return "hugin";
+  }
+  return "hugin";
+}
+
+absl::StatusOr<CanvasRenderer> ParseCanvasRenderer(const std::string& raw) {
+  const std::string value = normalize_choice(raw);
+  if (value == "native")
+    return CanvasRenderer::kNative;
+  if (value == "hugin")
+    return CanvasRenderer::kHugin;
+  return absl::InvalidArgumentError("stitching.canvas_renderer must be \"native\" or \"hugin\", not \"" + raw + "\"");
+}
+
 const char* BlendModeName(BlendMode mode) {
   switch (mode) {
     case BlendMode::kLaplacian:
