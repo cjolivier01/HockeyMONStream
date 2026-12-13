@@ -217,7 +217,10 @@ are framed like every other `HSTREAM_` line. The Qt and browser progress
 readers anchor `HSTREAM_CALIBRATION stage=` and do not match them. The failure
 synthesis keeps any line that names enblend or autooptimiser, which a tool's
 timing does, so `stitching/CalibrationFailure` drops `HSTREAM_TIMING` lines by
-name; a new reader that filters on text has to do the same. Timed today: each
+name; a new reader that filters on text has to do the same. A reader that
+compares two runs has to leave `ms=` out: `scripts/configurator_guard.py`
+keeps each record's scope, step and detail, in order, and no detail holds a
+time. Timed today: each
 calibration still written (`frame-write`), EXIF tagging (`frame-exif`), each
 pair's reload and match (`feature-load`, `feature-match`), every Hugin tool
 (`tool`), staged-map validation (`canvas-validate`), publication
@@ -230,12 +233,15 @@ and a browser session hold the same rows. Its four query modes
 (`--program-batch-capabilities`, `--tensorrt-runtime-info`,
 `--resolve-engine-path`, `--int8-sample-verify`) print what their callers
 parse and no record, and neither does a launch it refuses before the
-application starts (exit 78). The ROCm build's hstream-cli is another
-application and prints none of them (`docs/amd-gpu.md`):
+application starts (exit 78). A launch that ends before its first stage has
+ended prints none either: `--help`, `--version`, an option the parser does
+not know, and the combinations the application refuses right after parsing.
+The ROCm build's hstream-cli is another application and prints none of them
+(`docs/amd-gpu.md`):
 
 | Record | What it times |
 | --- | --- |
-| `startup/process` | From the kernel's start of the process to the application's first line: exec, dynamic linking, the re-exec. The kernel counts the start in 10 ms ticks. |
+| `startup/process` | From the kernel's start of the process to the start of `runtime-init`: exec, dynamic linking, the re-exec. The kernel counts the start in 10 ms ticks. The application holds the record until its options have parsed and prints it just ahead of `runtime-init`'s, so this one line is later than the end of what it times; the tool ends the row where `runtime-init` begins. |
 | `startup/runtime-init`, `assets`, `configuration`, `stitching`, `models`, `pipeline`, `video`, `decoding` | Each startup stage, printed when the next begins. All but `runtime-init`, which the application's own start opens, are the stages `HSTREAM_STARTUP` names for the desktop. `video` holds the PAUSED preroll, so the stitcher's start is inside it. `decoding` ends at the request to play and reads near zero: the wait it announces is `first-batch`. |
 | `startup/first-batch` | From the request to play to the first batch that leaves the sources. |
 | `startup/optics`, `artifacts`, `roles`, `sync`, `source-format`, `bit-depth` | Inside `stitching`. `roles` says where Left and Right came from: `inferred` by the rink model, `named` by recordings that name their side, or `explicit` for lists the configuration already holds, the operator's and the ones an earlier start saved alike; a start that settles neither side leaves the initial `reused`. `sync` says `reused`, or the configured `stitching.sync_method` when the cameras are synchronized again: `audio`, `imu` or `auto`. `auto` tries the gyroscopes and falls back to audio, and the record does not say which of the two ran. |

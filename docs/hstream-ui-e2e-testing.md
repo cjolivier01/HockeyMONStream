@@ -141,11 +141,30 @@ this is the run
 `docs/calibration-wall-time.md` times; `scripts/calibration_timeline.py` reads
 the printed log.
 
-The unit suite has the same guard where its cleanup cases live: the Play
-clicks of `test_nonzero_user_stitch_frame_default` go through `play()`, so a
-busy admission there fails with "The game's admission was busy when Play was
-clicked" instead of blocking in the dialog until the suite's time limit. The
-suite's other Play clicks have no such guard.
+Most of the unit suite's clicks go through `activate()`. The window polls the
+game's admission every `workflow.poll_interval_ms` and does not wait for its
+lock, and the window's own work holds that lock for moments at a time:
+loading a game runs short owned operations, and a save restarts background
+readers that take it. A poll that finds the lock taken shows the game as
+locked until the next poll: `BUSY: game locked`, Review ownership where Play
+was, and Create / Load, Save and most controls disabled. A click made then
+does nothing, or opens the ownership dialog. So where the window shows the
+game locked, and the admission can be inspected and has no owner,
+`activate()` waits for the next poll before it clicks, for up to 10 s, and
+prints a line when it has waited.
+
+The Play clicks of `test_nonzero_user_stitch_frame_default`, where the
+cleanup cases live, go through `play()` as well. Play inspects the admission
+and then claims it, and waits for the lock neither time. So `play()` waits,
+for up to 30 s, until the window shows Play and the admission can be
+inspected and has no owner, and only then clicks. A reader can still take
+the lock after the wait. Play then opens the ownership dialog, which `play()`
+closes, or logs `Game admission is busy` where its claim found the lock
+taken. Either way it started nothing, and `play()` waits and clicks again,
+five clicks at most. An admission that stays busy fails with "The game's
+admission stayed busy when Play was clicked" instead of blocking in the
+dialog until the suite's time limit. The suite's other Play clicks have
+`activate()`'s wait only.
 
 For the focused Drawing/source-seek regression, use
 `HSTREAM_UI_E2E_EFFECTS_OBSERVE_ONLY=1` and an explicit
