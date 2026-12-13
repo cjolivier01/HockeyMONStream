@@ -85,6 +85,13 @@ the target counts is the last 93 s.
 An earlier run of the same flow on a quieter host took `nona` 16.5 s and
 `enblend` 14.7 s.
 
+The two `pano_modify` rows are records of 0.45 s and 0.37 s, and most of each
+was the way tools were started and waited for: see "Starting a tool". The same
+two commands, on a project of this game on NFS and from a caller that holds
+5.5 GB, take 0.06 s each as tools are started now and took 0.40 s and 0.23 s
+as they were started then. This flow has not been run again in the desktop
+since that changed.
+
 ### 3. Inside one solve
 
 A new game with `hstream-cli --stitching-calibration-only --enable-sinks=FAKE`,
@@ -105,6 +112,9 @@ are the `HSTREAM_TIMING` records described below.
 
 The same run on local disk loads the stitcher in 0.9 s; everything else is
 within a few seconds of the NFS figures.
+
+The three short tools of the 51.4 s row now take 0.16 s together, which is
+what their processes take: see "Starting a tool".
 
 ## What the time is spent on
 
@@ -140,6 +150,10 @@ within a few seconds of the NFS figures.
   on the UI thread, then runs `nona` on the full-size stills for a 1600 pixel
   preview. The crop dialog also keeps Accept disabled until a CPU run of two
   models finishes (8.8 s), even for a manual crop.
+- **Starting a tool, 0.2 to 0.4 s a call in these timelines, now under a
+  millisecond.** Every Hugin tool the solver runs and every ExifTool run paid
+  for a copy of the calling process's page tables and for one or two 100 ms
+  waits after the tool had gone. See "Starting a tool".
 
 ## What runs more than once
 
@@ -199,6 +213,89 @@ command opens another run. The desktop's `events.log` covers a whole session
 and can hold several: the tool shows the first and says how many there are. A
 log without these lines, such as a capture of the CLI, is one run from its
 first line.
+
+## Starting a tool
+
+The Hugin tools a solve or a reframe runs (`HuginProject.cpp`), every ExifTool
+run and the playback rink map's `pano_trafo` go through `hm::run_command`
+(`common/Process`). The leveling and crop dialogs, the Rink map editor and the
+browser's saved-view adapter start their own `pano_modify`, `nona` and
+`pano_trafo` with `QProcess`, which this does not change: the dialog rows of
+timeline 2 stand. In the timelines above a call through the runner took 0.2 to
+0.4 s longer than its tool, for two reasons:
+
+- It forked the caller. A fork copies the caller's page tables, which the
+  child's exec then discards: together 89 ms for a caller with 4 GB resident,
+  and `hstream-cli` reaches 5.5 GB while it calibrates.
+- A call that can be cancelled, which every calibration tool is, waits in
+  100 ms ticks so that the cancellation callback is asked while the tool is
+  quiet. It slept one such tick after it had reaped the tool, and another
+  before that when the tool was not a zombie yet as its streams closed.
+
+It now starts the tool with `posix_spawn()`, which copies no page tables, and
+a pidfd in its `select()` ends the wait when the tool exits. Milliseconds for
+one call around `/bin/true`, the median of 50, on `mini` at a load of 6 to 7:
+
+| Caller's resident memory | Cancellation callback | Before | Now |
+| --- | --- | ---: | ---: |
+| 4 MB | no | 0.19 | 0.16 |
+| 4 MB | yes | 100.7 | 0.16 |
+| 4 GB | no | 89.0 | 0.18 |
+| 4 GB | yes | 197.6 | 0.16 |
+
+Around `pano_modify --canvas`, which runs for 6 ms, the same four cases were
+5.8, 208, 120 and 321 ms and are 5.6 to 5.8 ms.
+
+The same solve as timeline 3, one run of each build while other jobs used the
+machine. These are the `calibration/tool` records:
+
+| Tool | Before | Now |
+| --- | ---: | ---: |
+| `pto_gen` | 0.34 s | 0.03 s |
+| `autooptimiser` | 0.39 s | 0.09 s |
+| `pano_modify` | 0.22 s | 0.03 s |
+
+From the last matched pair to the start of `nona` the first run took 1.2 s and
+the second 0.4 s. `nona`, `enblend` and the ten ExifTool runs of the solve
+lose the same 0.2 to 0.3 s a call, which is less than they vary from one run
+to the next. A process sampler with 50 ms steps saw ExifTool's rewrites, two
+at a time, 0.16 to 0.18 s apart in the first run and at most 0.02 s apart in
+the second. The `pano_modify` rows after each dialog of timeline 2 are the
+solver's and go through the same runner; the tools a dialog starts itself do
+not.
+
+A second pair of runs, with the machine busier under the first of them, gave
+0.45, 0.56 and 0.39 s for the three tools and then 0.04, 0.09 and 0.03 s, and
+1.7 s and 0.4 s up to `nona`.
+
+All four runs published the same stills, the same two projects and the same
+four coordinate maps, byte for byte. Within each pair the remapped pixels
+differ, and with them the panorama and 0.07% and 0.02% of the seam's pixels:
+`nona` does not write the same pixels twice. Run twice by hand on one run's
+project and stills, it wrote those coordinate maps again and two more versions
+of the pixels.
+
+One thing is given up. `posix_spawn()` returns once the tool has been
+exec'ed, and the cancellation callback is first asked after that. A start
+that blocks, such as a working directory or an executable on storage that
+does not answer, is no longer cut short by a cancellation or by a caller's
+time limit. The runner that forked ended such a child at the request, or
+500 ms later when the caller handles SIGTERM: with the tool's exec held for
+3 s and a limit of 200 ms in the callback it returned after 0.3 s and 0.8 s,
+and this one first asks at 3.0 s. The solver's tools start in the game's
+staging directory, which the solver itself reads and writes before and after
+each tool; ExifTool and ffmpeg start without a working directory and
+`pano_trafo` in a private temporary one. A tool that hangs once it runs is
+cancelled as before.
+
+`process_test --benchmark` prints the first table's numbers for the build it
+belongs to: add `--resident-mb=4096` for the larger caller, and a command
+after the options to time something other than `/bin/true`. It asserts
+nothing. The test is built with `linkstatic`, which puts the runner inside
+the binary: a copy of `bazel-bin/src/libs/common/process_test` kept from one
+revision can be run beside the next one on the same host, at a low load. The
+Before columns are this test's source built against the runner of master
+`e443e2b70`, which has no such target.
 
 ## Reproducing
 
@@ -304,7 +401,7 @@ dialogs. What each step has to become:
 | Process start to the captured frames | 5.2 to 13.0 s | 2.0 s |
 | Stills: download, encode what is kept, tag | 39.8 s | 1.5 s |
 | Match features | 6.2 s | 1.0 s |
-| Hugin project, optimizer, projection | 1.1 s | 0.5 s |
+| Hugin project, optimizer, projection | 0.4 s | 0.5 s |
 | Leveling dialog's own work | 7.1 s | 0.5 s |
 | Crop dialog's own work | 15.2 s | 0.5 s |
 | Maps, seam, panorama | 55.0 s | 1.5 s |
@@ -323,7 +420,8 @@ boundaries only, and each needs its own records before it can be held to a
 number.
 
 Today's column is not one run. The solve's rows are timeline 3's and the
-dialog rows timeline 2's. The ranges span the timelines: the helper at Play
+dialog rows timeline 2's, except the Hugin row, which is the run under
+"Starting a tool". The ranges span the timelines: the helper at Play
 took 1.0 s in timeline 2 and 3.2 s in timeline 1 (the Clean click's own helper
 comes before Play), the process reached its frames in 5.2 s in
 timeline 3 and in 13.0 s in timeline 1, and the rebuild took 3.3 s in timeline
