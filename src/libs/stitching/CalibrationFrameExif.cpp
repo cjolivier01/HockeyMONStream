@@ -11,6 +11,7 @@
 #include <fstream>
 #include <future>
 #include <iomanip>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -717,6 +718,11 @@ std::vector<std::string> ChapterReadArguments(const std::filesystem::path& video
       arguments.end(), {"-api", "RequestTags=" + requested, "--", std::filesystem::absolute(video).string()});
   return arguments;
 }
+
+std::string NativeReadFailureNotice(const std::filesystem::path& video, const absl::Status& status) {
+  return "Camera metadata of " + video.filename().string() + " could not be read from the chapter's own track (" +
+      std::string(status.message()) + "); ExifTool reads the chapter instead\n";
+}
 } // namespace frame_exif
 
 namespace {
@@ -740,9 +746,18 @@ bool exiftool_only_requested() {
 // asking it keeps the tags where it can read what the reader could not, and its own failure, which calibration
 // reports and survives, where it cannot. So no reader status fails the tagging by itself. The reader's
 // InvalidArgument cannot arise: the writer has already refused a frame whose time is not one.
+//
+// A decline is the reader's answer and is in its timing record. An error is not an answer, and ExifTool's read of
+// the whole chapter then costs seconds where the reader takes milliseconds, so stderr says it: one line, and one
+// for the chapter, because Read asks no reader again for a chapter that went to ExifTool.
 std::optional<frame_exif::Tags> read_frame_natively(const CalibrationFrameSource& source) {
   const auto range = frame_exif::ReadGoproRangeMetadata(source.video, source.seconds, source.seconds);
-  if (!range.ok() || !range->has_value())
+  if (!range.ok()) {
+    // One insertion: this may be the read-ahead thread, and the line must not be split by another thread's.
+    std::cerr << frame_exif::NativeReadFailureNotice(source.video, range.status()) << std::flush;
+    return std::nullopt;
+  }
+  if (!range->has_value())
     return std::nullopt;
   return (*range)->ForFrame(source.seconds);
 }

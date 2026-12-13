@@ -54,6 +54,12 @@ Tags ForFrame(const Metadata& metadata, double seconds);
 // tags asked for and the file. The writer reads with them a chapter that the native reader does not take, and
 // gopro_frame_metadata_test compares the native reader with that same read.
 std::vector<std::string> ChapterReadArguments(const std::filesystem::path& video);
+// The line the writer prints on stderr, once for a chapter, when the chapter goes to ExifTool because the native
+// reader ended in an error status and not because it declined the file. The line ends with a newline. It gives the
+// status's message and not its code: a line with "DATA_LOSS:" or another code and a colon is what
+// stitching/CalibrationFailure reports as the cause of a calibration that fails later, and "failed" or a code is
+// what the desktop log paints as an error. calibration_failure_test holds the line to the first of the two.
+std::string NativeReadFailureNotice(const std::filesystem::path& video, const absl::Status& status);
 } // namespace frame_exif
 
 // One instance per calibration operation. A frame of a GoPro chapter gets its tags from the chapter's own metadata

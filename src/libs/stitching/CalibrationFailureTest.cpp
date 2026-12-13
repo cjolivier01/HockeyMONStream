@@ -2,6 +2,11 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <string>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "hstream/src/libs/stitching/CalibrationFrameExif.h"
 
 namespace failure = hm::stitching::failure;
 namespace {
@@ -278,5 +283,52 @@ int main() {
       "Step timing records changed the failure report");
   for (const auto& item : with_timings.evidence)
     check(!has(item, "HSTREAM_TIMING"), "A step timing record was kept as failure evidence");
+  // A chapter the native metadata reader could not read goes to ExifTool, and the still writer says so on stderr
+  // (frame_exif::NativeReadFailureNotice). That is no failure of the calibration: a calibration that fails later,
+  // for another reason, has to be reported as the same log is without those lines.
+  const auto later_failure = [](const std::vector<std::string>& lines) {
+    failure::Session later(binding);
+    scope(later, 1, context());
+    line(later, "HSTREAM_CALIBRATION stage=features status=started message=Looking for control points");
+    for (const std::string& item : lines)
+      line(later, item);
+    line(later, "Trying stitching calibration frame pair 1/4 with 500 selected control points");
+    line(
+        later,
+        "HSTREAM_CALIBRATION stage=optimizer status=started message=Saving the camera frames and capture metadata "
+        "the panorama optimizer reads");
+    line(later, "HSTREAM_CALIBRATION stage=canvas status=started message=Building stitch maps and panorama preview");
+    line(later, "enblend: info: loading next image: mapping_0000.tif 1/1");
+    line(
+        later,
+        "HSTREAM_CALIBRATION stage=calibration status=failed message=Pipeline failed during stitching calibration");
+    return later.Analyze("INTERNAL: App run failed");
+  };
+  const std::string chapter = "/games/tv-14-2/GX010106.MP4";
+  // The reader's three error statuses, with its own messages.
+  const std::vector<absl::Status> reader_errors{
+      absl::NotFoundError("Cannot open camera metadata source: " + chapter + ": No such file or directory"),
+      absl::DataLossError("Cannot read camera metadata from " + chapter + ": the file ended early"),
+      absl::DataLossError("Cannot read camera metadata from " + chapter + ": Input/output error"),
+      absl::InternalError("Cannot read camera metadata from " + chapter + ": std::bad_alloc")};
+  std::vector<std::string> notices;
+  for (const auto& error : reader_errors)
+    notices.push_back(hm::stitching::frame_exif::NativeReadFailureNotice(chapter, error));
+  const auto without_notices = later_failure({});
+  const auto with_notices = later_failure(notices);
+  check(!without_notices.evidence.empty(), "The reader notice fixture produced no evidence at all");
+  check(
+      with_notices.evidence == without_notices.evidence &&
+          with_notices.reported_cause == without_notices.reported_cause &&
+          with_notices.category == without_notices.category &&
+          with_notices.rendered_text == without_notices.rendered_text,
+      "A metadata reader notice changed the report of a later failure");
+  // The fixture is one in which a line that names a status code is taken for the cause: the same reader error
+  // printed as a status, as the stills' tagging prints a failure of its own, is.
+  const auto with_status = later_failure({"Calibration PNG metadata unavailable: " + reader_errors[1].ToString()});
+  check(
+      has(with_status.reported_cause, "the file ended early") &&
+          !has(without_notices.reported_cause, "the file ended early"),
+      "The reader notice fixture would not show a notice taken for the cause");
   std::cout << "Calibration failure analysis and scoped protocol passed\n";
 }

@@ -24,7 +24,12 @@ cc_library(
 cc_test(
     name = "calibration_failure_test",
     srcs = ["CalibrationFailureTest.cpp"],
-    deps = [":calibration_failure_protocol"],
+    # :calibration_frame_exif for the line its writer prints when a chapter's own metadata cannot be read.
+    deps = [
+        ":calibration_failure_protocol",
+        ":calibration_frame_exif",
+        "@com_google_absl//absl/status:status",
+    ],
 )
 
 cc_library(
