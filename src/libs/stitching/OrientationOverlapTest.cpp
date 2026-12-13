@@ -452,10 +452,12 @@ bool test_session_and_frames_overlap(const fs::path& root) {
   }
   {
     // The start the applications run creates the rink model's session
-    // itself, and does so while the frames are read. Here the model is a file
-    // that is none, so the session fails without a GPU or the model: both
-    // frames were read by then, which a start that created its session before
-    // it began to read them would not have done, and nothing is saved.
+    // itself, inside the call that reads the frames. Here the model is a file
+    // that is none, so the session fails without a GPU or the model. Both
+    // frames were begun before it was tried and are read when the start
+    // returns; a start that created its session first and returned at its
+    // failure, as it did before the frames were read beside it, reads none.
+    // Nothing is saved.
     const auto game = two_camera_game(root, "no-model", clip, true, true);
     const auto no_model = root / "no-model.onnx";
     std::ofstream(no_model) << "not a model";
@@ -470,7 +472,7 @@ bool test_session_and_frames_overlap(const fs::path& root) {
       std::cerr << status << '\n';
     ok &= expect(
         startup_records(capture, "roles-decode") == 2,
-        "the applications' start reads both frames while it creates its session");
+        "the applications' start begins both frames before it creates its session");
     ok &= expect(!roles_saved(game), "a start whose session cannot be created saves no roles");
   }
   return ok;
