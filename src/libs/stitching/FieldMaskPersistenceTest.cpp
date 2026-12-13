@@ -1669,10 +1669,16 @@ int main() {
         // The model's session may be created ahead of the call, on another
         // thread. A creator of the test's stands in for the model: it counts
         // its sessions, and a creation can be held until the test lets it go.
+        // It can find the GPU without room as the model's session does: while
+        // it is created, where it can be held once more, or at inference.
         struct SessionProbe {
           std::mutex mutex;
           std::condition_variable changed;
           bool hold{false};
+          bool cpu_fallback{false};
+          bool hold_after_fallback{false};
+          bool cpu_fallback_at_inference{false};
+          int fallbacks{0};
           int started{0};
           int running{0};
           int most_running{0};
@@ -1697,7 +1703,8 @@ int main() {
           ::pthread_getname_np(::pthread_self(), name, sizeof(name));
           return std::string(name);
         };
-        const RinkModelPrewarm::Creator create = [&probe, thread_name]() -> absl::StatusOr<RinkInference> {
+        const RinkModelPrewarm::Creator create =
+            [&probe, thread_name](const std::function<void()>& on_cpu_fallback) -> absl::StatusOr<RinkInference> {
           std::unique_lock<std::mutex> lock(probe.mutex);
           ++probe.started;
           probe.most_running = std::max(probe.most_running, ++probe.running);
@@ -1707,17 +1714,26 @@ int main() {
           // A test that fails to let a creation go fails on what it expects
           // next, half a minute later, instead of never ending.
           probe.changed.wait_for(lock, std::chrono::seconds(30), [&] { return !probe.hold; });
+          if (probe.cpu_fallback) {
+            on_cpu_fallback();
+            ++probe.fallbacks;
+            probe.changed.notify_all();
+            probe.changed.wait_for(lock, std::chrono::seconds(30), [&] { return !probe.hold_after_fallback; });
+          }
+          const bool cpu_fallback_at_inference = probe.cpu_fallback_at_inference;
           ++probe.sessions;
           --probe.running;
           probe.changed.notify_all();
           // A rink no other profile of this test draws: columns 8 to 15, rows 6 to 17.
           return RinkInference(
-              [session = std::make_shared<Session>(probe)](
+              [session = std::make_shared<Session>(probe), on_cpu_fallback, cpu_fallback_at_inference](
                   const cv::Mat& image, const std::function<bool()>&) -> absl::StatusOr<RinkProfile> {
                 {
                   std::lock_guard<std::mutex> counting(session->probe.mutex);
                   ++session->probe.inferences;
                 }
+                if (cpu_fallback_at_inference)
+                  on_cpu_fallback();
                 const cv::Rect rink(8, 6, 8, 12);
                 RinkProfile found;
                 found.masks.push_back(cv::Mat::zeros(image.rows, image.cols, CV_8U));
@@ -1910,6 +1926,108 @@ int main() {
               held.find(waiting) != std::string::npos && idle.find(waiting) == std::string::npos &&
                   probed(&SessionProbe::sessions) == 0,
               "a prewarm that ends during a creation must say that it waits for it, and only then");
+        }
+        {
+          // A session that finds the GPU without room says so in a progress
+          // record, and the readers of those take the last one for the state
+          // of the run. The record is therefore written by the attempt that
+          // takes the session, before its inference, and never by a creation
+          // whose attempt has ended: that attempt's outcome stays the last.
+          const std::string notice = "stage=rink-mask status=started message=GPU memory exhausted";
+          const std::string taking = "step=rink-session-wait ";
+          const std::string inferred = "step=rink-infer ";
+          const auto count = [](const std::string& text, const std::string& what) {
+            size_t found = 0;
+            for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1))
+              ++found;
+            return found;
+          };
+          const auto set_probe = [&probe](bool SessionProbe::* flag, bool value) {
+            {
+              std::lock_guard<std::mutex> lock(probe.mutex);
+              probe.*flag = value;
+            }
+            probe.changed.notify_all();
+          };
+          const auto wait_for_probe = [&probe](const std::function<bool()>& reached) {
+            std::unique_lock<std::mutex> lock(probe.mutex);
+            return probe.changed.wait_for(lock, std::chrono::seconds(30), reached);
+          };
+          set_probe(&SessionProbe::cpu_fallback, true);
+          // Given up while it is created; the GPU's limit comes after that.
+          set_probe(&SessionProbe::hold, true);
+          int fallbacks = probed(&SessionProbe::fallbacks);
+          const std::string given_up = written_to_stdout([&] {
+            RinkModelPrewarm prewarmed(create);
+            prewarmed.Start();
+            wait_for_probe([&] { return probe.running == 1; });
+            prewarmed.Discard();
+            set_probe(&SessionProbe::hold, false);
+          });
+          ok &= expect(
+              probed(&SessionProbe::fallbacks) == fallbacks + 1 && count(given_up, notice) == 0,
+              "a creation given up before it finds the GPU without room must not report it");
+          // Created on the CPU, and given up without being used.
+          int started = probed(&SessionProbe::started);
+          const std::string unused = written_to_stdout([&] {
+            RinkModelPrewarm prewarmed(create);
+            prewarmed.Start();
+            wait_for_probe([&] { return probe.started == started + 1 && probe.running == 0; });
+            prewarmed.Discard();
+          });
+          ok &= expect(
+              probed(&SessionProbe::fallbacks) == fallbacks + 2 && count(unused, notice) == 0,
+              "a session that went to the CPU and was never used must not report it");
+          // Taken: the attempt reports it as it takes the session.
+          absl::Status made;
+          const std::string taken = written_to_stdout([&] {
+            RinkModelPrewarm prewarmed(create);
+            prewarmed.Start();
+            made = create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, &prewarmed);
+          });
+          ok &= expect(
+              made.ok() && count(taken, notice) == 1 && count(taken, taking) == 1 &&
+                  taken.find(notice) < taken.find(taking),
+              "a session that went to the CPU must have it reported once by the attempt that takes it");
+          // Given up by one attempt, on the CPU before the next one adopts it:
+          // the record is the adopting attempt's.
+          const std::string next_attempt = "test: the next attempt begins";
+          set_probe(&SessionProbe::hold, true);
+          set_probe(&SessionProbe::hold_after_fallback, true);
+          fallbacks = probed(&SessionProbe::fallbacks);
+          started = probed(&SessionProbe::started);
+          const std::string adopted = written_to_stdout([&] {
+            RinkModelPrewarm prewarmed(create);
+            prewarmed.Start();
+            wait_for_probe([&] { return probe.running == 1; });
+            prewarmed.Discard();
+            set_probe(&SessionProbe::hold, false);
+            wait_for_probe([&] { return probe.fallbacks == fallbacks + 1; });
+            std::cout << next_attempt << '\n' << std::flush;
+            prewarmed.Start();
+            set_probe(&SessionProbe::hold_after_fallback, false);
+            made = create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, &prewarmed);
+          });
+          ok &= expect(
+              made.ok() && probed(&SessionProbe::started) == started + 1 && count(adopted, notice) == 1 &&
+                  count(adopted, taking) == 1 && adopted.find(next_attempt) < adopted.find(notice) &&
+                  adopted.find(notice) < adopted.find(taking),
+              "an adopted creation that went to the CPU must have it reported by the attempt that takes it");
+          // The GPU runs out at inference instead: reported there, at once.
+          set_probe(&SessionProbe::cpu_fallback, false);
+          set_probe(&SessionProbe::cpu_fallback_at_inference, true);
+          const std::string at_inference = written_to_stdout([&] {
+            RinkModelPrewarm prewarmed(create);
+            prewarmed.Start();
+            made = create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, &prewarmed);
+          });
+          set_probe(&SessionProbe::cpu_fallback_at_inference, false);
+          ok &= expect(
+              made.ok() && count(at_inference, notice) == 1 && count(at_inference, taking) == 1 &&
+                  count(at_inference, inferred) == 1 && at_inference.find(taking) < at_inference.find(notice) &&
+                  at_inference.find(notice) < at_inference.find(inferred),
+              "a session that goes to the CPU at inference must report it during that inference");
+          ok &= expect(probed(&SessionProbe::sessions) == 0, "the sessions of these attempts must all be released");
         }
         // The forced profile's session is a stand-in created the same way, and
         // publishes the forced mask again.

@@ -16,8 +16,8 @@
 
 // A calibration progress record stays one line when other threads write
 // timing records to stdout and unfinished diagnostics to stderr beside it, as
-// the stitcher's thread and an SDK do while the rink model's session reports
-// its CPU fallback from the thread that creates it.
+// the thread creating the rink model's session and an SDK do while the
+// stitcher's thread reports that the model runs on the CPU.
 int main() {
   constexpr int kReporters = 4;
   constexpr int kRecordsEach = 250;

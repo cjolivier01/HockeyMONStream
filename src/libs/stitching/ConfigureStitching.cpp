@@ -330,9 +330,9 @@ absl::Status wait_at_test_stitch_phase(
 } // namespace
 
 void report_calibration_progress(const std::string& stage, const std::string& status, const std::string& message) {
-  // One write of the whole record: the rink model's session reports its CPU
-  // fallback from the thread that creates it, while the stitcher's thread
-  // writes timing records.
+  // One write of the whole record: the thread that creates the rink model's
+  // session writes its timing record while the stitcher's thread reports
+  // progress.
   std::string record = "HSTREAM_CALIBRATION stage=" + stage + " status=" + status;
   if (!message.empty())
     record += " message=" + message;
@@ -6234,7 +6234,17 @@ absl::Status review_saved_field_mask(
 }
 
 namespace {
-absl::StatusOr<RinkInference> create_rink_mask_model() {
+// The progress record of a rink model that runs on the CPU for want of room on
+// the GPU. An attempt at a mask writes it, between its own "started" and its
+// outcome.
+void report_rink_cpu_fallback() {
+  report_calibration_progress(
+      "rink-mask", "started", "GPU memory exhausted; finding the ice surface on CPU (may take longer)");
+}
+
+// `on_cpu_fallback` is the session's, called once at most: here when the GPU
+// has no room for it, or at inference when the GPU runs out there.
+absl::StatusOr<RinkInference> create_rink_mask_model(const std::function<void()>& on_cpu_fallback) {
   hm::ScopedStepTimer timer("calibration", "rink-session");
   if (forced_test_rink_profile_enabled()) {
     // Tests have no model. Their session draws the forced profile and takes as
@@ -6248,20 +6258,53 @@ absl::StatusOr<RinkInference> create_rink_mask_model() {
   fs::path model_path;
   HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
   std::unique_ptr<RinkSegmentation> model;
-  HM_ASSIGN_OR_RETURN(
-      model, RinkSegmentation::Create(model_path.string(), [] {
-        report_calibration_progress(
-            "rink-mask", "started", "GPU memory exhausted; finding the ice surface on CPU (may take longer)");
-      }));
+  HM_ASSIGN_OR_RETURN(model, RinkSegmentation::Create(model_path.string(), on_cpu_fallback));
   return RinkInference([model = std::shared_ptr<RinkSegmentation>(std::move(model))](
                            const cv::Mat& image, const std::function<bool()>& is_cancelled) {
     return model->Infer(image, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled);
   });
 }
+
+// What a session created ahead has to say about the GPU, kept for the attempt
+// that takes the session. The thread that creates it has no attempt to speak
+// for: the one that asked may have failed or been stopped by then, and the
+// desktop and the browser read the last progress record as the state of the
+// run, so a record written there would undo that attempt's outcome. A session
+// nobody takes goes with its notice unwritten.
+class RinkCpuFallbackNotice {
+ public:
+  // From the session, on the thread that finds the GPU's limit.
+  void Raise() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (taken_)
+      report_rink_cpu_fallback();
+    else
+      raised_ = true;
+  }
+  // From the attempt that takes the session: a notice raised before is
+  // reported now, and one raised later, at inference, as it comes.
+  void Take() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    taken_ = true;
+    if (std::exchange(raised_, false))
+      report_rink_cpu_fallback();
+  }
+
+ private:
+  std::mutex mutex_;
+  bool taken_{false};
+  bool raised_{false};
+};
 } // namespace
 
 struct RinkModelPrewarm::Impl {
   explicit Impl(Creator creator) : create(std::move(creator)) {}
+
+  // What `thread` hands over: the session, or why there is none.
+  struct Created {
+    absl::StatusOr<RinkInference> session;
+    std::shared_ptr<RinkCpuFallbackNotice> cpu_fallback;
+  };
 
   const Creator create;
   // The owner's alone. It ends once `creating` is false.
@@ -6273,7 +6316,7 @@ struct RinkModelPrewarm::Impl {
   bool creating{false};
   // From Start until the session is taken or discarded.
   bool wanted{false};
-  std::optional<absl::StatusOr<RinkInference>> created;
+  std::optional<Created> created;
 };
 
 RinkModelPrewarm::RinkModelPrewarm() : RinkModelPrewarm(create_rink_mask_model) {}
@@ -6315,8 +6358,10 @@ void RinkModelPrewarm::Start() {
       // Runtime's own, which the first session of a process starts and which stays until the process ends.
       pthread_setname_np(pthread_self(), "rink-session");
       absl::StatusOr<RinkInference> session = absl::UnknownError("The rink model's session was not created");
+      std::shared_ptr<RinkCpuFallbackNotice> cpu_fallback;
       try {
-        session = impl->create();
+        cpu_fallback = std::make_shared<RinkCpuFallbackNotice>();
+        session = impl->create([cpu_fallback] { cpu_fallback->Raise(); });
       } catch (const std::exception& error) {
         session = absl::InternalError(std::string("Unable to create the rink model's session: ") + error.what());
       }
@@ -6324,7 +6369,7 @@ void RinkModelPrewarm::Start() {
         std::lock_guard<std::mutex> lock(impl->mutex);
         impl->creating = false;
         if (impl->wanted)
-          impl->created = std::move(session);
+          impl->created = Impl::Created{std::move(session), std::move(cpu_fallback)};
       }
       impl->changed.notify_all();
       // A session nobody wants any more goes here, with `session`.
@@ -6350,10 +6395,14 @@ absl::StatusOr<RinkInference> RinkModelPrewarm::Take(const std::function<bool()>
       if (!impl_->wanted)
         return absl::FailedPreconditionError("No rink model session is pending");
       if (impl_->changed.wait_for(lock, std::chrono::milliseconds(10), [&] { return impl_->created.has_value(); })) {
-        absl::StatusOr<RinkInference> session = std::move(*impl_->created);
+        Impl::Created created = std::move(*impl_->created);
         impl_->created.reset();
         impl_->wanted = false;
-        return session;
+        lock.unlock();
+        // The caller's attempt has the session, or its failure, from here.
+        if (created.cpu_fallback)
+          created.cpu_fallback->Take();
+        return std::move(created.session);
       }
     }
     if (is_cancelled && is_cancelled())
@@ -6362,7 +6411,7 @@ absl::StatusOr<RinkInference> RinkModelPrewarm::Take(const std::function<bool()>
 }
 
 void RinkModelPrewarm::Discard() {
-  std::optional<absl::StatusOr<RinkInference>> dropped;
+  std::optional<Impl::Created> dropped;
   std::lock_guard<std::mutex> lock(impl_->mutex);
   impl_->wanted = false;
   dropped.swap(impl_->created);
@@ -6488,7 +6537,7 @@ absl::Status create_field_mask(
       hm::ScopedStepTimer timer("calibration", "rink-session-wait");
       HM_ASSIGN_OR_RETURN(infer, prewarmed_model->Take(is_cancelled));
     } else {
-      HM_ASSIGN_OR_RETURN(infer, create_rink_mask_model());
+      HM_ASSIGN_OR_RETURN(infer, create_rink_mask_model(report_rink_cpu_fallback));
     }
     {
       hm::ScopedStepTimer timer("calibration", "rink-infer");

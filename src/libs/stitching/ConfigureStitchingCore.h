@@ -382,7 +382,12 @@ using RinkInference =
 // created the same way.
 class RinkModelPrewarm {
  public:
-  using Creator = std::function<absl::StatusOr<RinkInference>()>;
+  // Creates a session, on a thread with no attempt at a mask to speak for:
+  // the one that asked may have ended. So a creator writes no progress
+  // record. When the GPU has no room and the session runs on the CPU, at its
+  // creation or later at inference, it calls `on_cpu_fallback`, and the
+  // attempt that takes the session reports it.
+  using Creator = std::function<absl::StatusOr<RinkInference>(const std::function<void()>& on_cpu_fallback)>;
 
   // The rink model's session.
   RinkModelPrewarm();
@@ -401,7 +406,9 @@ class RinkModelPrewarm {
   // Whether Start has a session to Take, ready or not.
   bool pending() const;
   // The session, once it exists; Cancelled as soon as `is_cancelled` says so,
-  // which leaves the creation to Discard. Only while pending.
+  // which leaves the creation to Discard. Only while pending. A session that
+  // went to the CPU while it was created has that written here, as the
+  // caller's progress, before it is returned.
   absl::StatusOr<RinkInference> Take(const std::function<bool()>& is_cancelled = {});
   // Nobody will take the session. One that exists is dropped here; one still
   // being created is dropped by its thread when it has it. Never waits for the
