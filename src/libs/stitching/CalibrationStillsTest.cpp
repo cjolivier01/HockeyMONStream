@@ -1706,8 +1706,28 @@ void test_attempt_runs_while_its_stills_are_written(Fixture& fixture, const std:
 struct PromptVisit {
   std::string left;
   std::string right;
+  // How many of the two stills there are files of the solve's scratch directory under a second name.
+  int linked = 0;
   bool answered = false;
 };
+
+// Whether `still` is one of the files in a scratch directory of calibration's beside `staging`.
+bool is_a_scratch_still(const fs::path& still, const fs::path& staging) {
+  struct stat staged{};
+  if (::stat(still.c_str(), &staged) != 0)
+    return false;
+  for (const auto& directory : fs::directory_iterator(staging.parent_path())) {
+    if (directory.path().filename().string().rfind("hstream-calibration-input-", 0) != 0)
+      continue;
+    for (const auto& entry : fs::directory_iterator(directory.path())) {
+      struct stat scratch{};
+      if (::stat(entry.path().c_str(), &scratch) == 0 && scratch.st_ino == staged.st_ino &&
+          scratch.st_dev == staged.st_dev)
+        return true;
+    }
+  }
+  return false;
+}
 
 // Answers a solve's prompt as the desktop does: waits for the record that
 // announces it in the solve's captured output, reads the two stills in the
@@ -1734,6 +1754,8 @@ void answer_prompt(
       directory.push_back(static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16)));
     visit->left = read_file(fs::path(directory) / "left.png");
     visit->right = read_file(fs::path(directory) / "right.png");
+    for (const char* still : {"left.png", "right.png"})
+      visit->linked += is_a_scratch_still(fs::path(directory) / still, directory);
     write_file(fs::path(directory) / (response + ".writing"), answer);
     fs::rename(fs::path(directory) / (response + ".writing"), fs::path(directory) / response);
     visit->answered = true;
@@ -1834,6 +1856,10 @@ void test_attempt_waits_for_its_stills_before_they_are_read(Fixture& fixture, co
     require(
         visit.left == left && visit.right == right,
         std::string(prompt.name) + ": the dialog must find the complete stills, with their EXIF");
+    // Written once: what the dialog reads, and what is published, is the scratch still itself.
+    require(
+        visit.linked == 2,
+        std::string(prompt.name) + ": the stills must be staged as second names of the scratch stills, not as copies");
     require_same_generation(reference, game, std::string("A solve with a ") + prompt.name + " prompt");
     require(scratch_removed(game) && staging_removed(game), "The solve must leave no scratch behind");
   }

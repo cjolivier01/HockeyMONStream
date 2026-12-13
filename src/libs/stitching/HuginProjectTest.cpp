@@ -930,6 +930,81 @@ bool test_native_renderer(
             read_binary_file(saved_state(waiting_game) / "right.png") == read_binary_file(right) &&
             read_text_file(asked) == "run\nrun\n",
         "images on their way must be published themselves, once pto_gen has been asked about them too");
+
+    // Scratch images of the caller's are written once: each is published as a second name of the
+    // caller's file where the file system links, at once or in place of its stand-in, and then
+    // with the stand-in's time, which is not after the project's. Any other image is copied, and
+    // so is a scratch image on another file system than the game.
+    const auto file = [](const fs::path& path) {
+      struct stat status{};
+      if (::stat(path.c_str(), &status) != 0)
+        status = {};
+      return status;
+    };
+    const auto same_file = [&file](const fs::path& first, const fs::path& second) {
+      const struct stat a = file(first), b = file(second);
+      return a.st_ino != 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev;
+    };
+    const auto no_later = [&file](const fs::path& first, const fs::path& second) {
+      const struct stat a = file(first), b = file(second);
+      return a.st_mtim.tv_sec < b.st_mtim.tv_sec ||
+          (a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec <= b.st_mtim.tv_nsec);
+    };
+    ::setenv("HM_PTO_GEN", pto_gen.c_str(), 1);
+    int case_number = 0;
+    for (const bool on_their_way : {false, true}) {
+      for (const bool scratch : {false, true}) {
+        const fs::path inputs = root / ("native-staged-inputs-" + std::to_string(case_number));
+        const fs::path game = root / ("native-staged-game-" + std::to_string(case_number++));
+        fs::create_directories(inputs);
+        fs::create_directories(game);
+        fs::copy_file(left, inputs / "left.png");
+        fs::copy_file(right, inputs / "right.png");
+        HuginProject::Options staged = options;
+        staged.images_are_scratch = scratch;
+        if (on_their_way) {
+          staged.await_images = [] { return absl::OkStatus(); };
+          staged.image_stand_ins = stand_ins;
+        }
+        const auto status = HuginProject::Configure(game, inputs / "left.png", inputs / "right.png", matches, staged);
+        if (!status.ok())
+          std::cerr << status << '\n';
+        const fs::path state = saved_state(game);
+        ok &= expect(
+            status.ok() && same_file(inputs / "left.png", state / "left.png") == scratch &&
+                same_file(inputs / "right.png", state / "right.png") == scratch &&
+                read_binary_file(state / "left.png") == read_binary_file(left) &&
+                read_binary_file(state / "right.png") == read_binary_file(right),
+            "an image must be published as a second name of a scratch file, and as a copy of any other");
+        ok &= expect(
+            no_later(state / "left.png", state / "hm_project.pto") &&
+                no_later(state / "right.png", state / "hm_project.pto"),
+            "a published image must not be newer than the project made of it");
+      }
+    }
+    // /dev/shm is another file system than the game's where it is one at all.
+    const fs::path elsewhere = fs::path("/dev/shm") / ("hstream-hugin-test-" + std::to_string(::getpid()));
+    std::error_code error;
+    fs::create_directories(elsewhere, error);
+    if (!error && file(elsewhere).st_dev != file(root).st_dev) {
+      fs::copy_file(left, elsewhere / "left.png");
+      fs::copy_file(right, elsewhere / "right.png");
+      const fs::path game = root / "native-staged-game-elsewhere";
+      fs::create_directories(game);
+      HuginProject::Options staged = options;
+      staged.images_are_scratch = true;
+      const auto status =
+          HuginProject::Configure(game, elsewhere / "left.png", elsewhere / "right.png", matches, staged);
+      ok &= expect(
+          status.ok() && !same_file(elsewhere / "left.png", saved_state(game) / "left.png") &&
+              read_binary_file(saved_state(game) / "left.png") == read_binary_file(left) &&
+              read_binary_file(saved_state(game) / "right.png") == read_binary_file(right),
+          "a scratch image that cannot be linked must be copied");
+    } else {
+      std::cout << "SKIP: a scratch image on another file system was NOT staged: /dev/shm is not one here\n";
+    }
+    fs::remove_all(elsewhere, error);
+    ::setenv("HM_PTO_GEN", working_pto_gen.c_str(), 1);
   }
 
   // A renderer that declines hands the same staging directory to nona and enblend.

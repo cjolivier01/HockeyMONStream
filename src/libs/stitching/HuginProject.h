@@ -157,6 +157,14 @@ class HuginProject {
     // from the complete images, as without stand-ins. Left empty, Configure
     // waits for the images before it does anything else.
     std::array<std::filesystem::path, 2> image_stand_ins;
+    // left_image and right_image are scratch files of the caller's own: no
+    // one else names them, and the caller removes them once Configure has
+    // returned. Configure then puts each into its staging directory, and so
+    // into the generation it publishes, as a second name of the same file
+    // where the file system has hard links, instead of a copy. Left false, or
+    // where a link cannot be made, it copies: a retained input belongs to its
+    // bundle and must not come to share a file with a generation.
+    bool images_are_scratch{false};
     // Polled from several threads at once while the maps, seam and panorama are rendered: by the
     // in-process renderer's workers and writers, and for nona's two processes. It must be safe
     // to call concurrently.

@@ -231,6 +231,25 @@ that a calibration's files are in order reads a still newer than
 and here the project is made first: from the stand-in, which is what
 `pto_gen` reads of the still.
 
+### Written once
+
+A captured still is a file in the solve's scratch directory, which the solve
+removes when it returns, and `Configure` used to copy the pair into its
+staging directory: 173 MB for the reference game, 0.37 s on the NFS home. It
+now puts each still there as a second name of the scratch file
+(`Options::images_are_scratch`, a hard link), so publication renames the
+bytes the encoder wrote, and the scratch name goes with the scratch
+directory. The published still's link count is back to one by the time
+`configure_stitching` returns; its change time moves once more then, which
+nothing records: the generation identity binds the projects, the maps, the
+seam and the provenance, not the two stills. Where the file system makes no
+hard link the still is copied as before, and so is every retained input, from
+a selected-frame bundle or a match set: those files belong to their bundles
+and must not come to share a file with a generation. The `frame-stage` record
+says which it was: `detail=linked`, `copied`, or `stand-ins` for the two
+small files an attempt starts with. `frame-await` beside it is how long an
+attempt waited for its stills when it came to need them.
+
 Where no stand-in can be written (a frame of another kind than a reader
 returns, a scratch directory that takes no file), the attempt waits for the
 stills before it begins. After an attempt that failed the solve waits for
@@ -251,7 +270,11 @@ frames with alpha, and `autooptimiser` must give one answer with the stand-ins
 and with the stills. Without the tools it prints `SKIP:` and says in its last
 line that they were not asked. `hugin_project_test` hands `Configure`
 stand-ins without frames: the renderer then has to wait for the stills and
-show their pixels, not the stand-ins'.
+show their pixels, not the stand-ins'. It also holds how an image is staged:
+a second name of a scratch file, at once or in a stand-in's place, a copy of
+any other image, and a copy of a scratch file on another file system than the
+game. In `calibration_stills_test` the dialog of a prompt finds both stills
+under the scratch stills' own file numbers.
 
 ## Native GoPro reader
 

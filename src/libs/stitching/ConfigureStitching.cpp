@@ -4385,6 +4385,8 @@ absl::Status create_control_points(
   options.expected_invalidation_id = expected_invalidation_id;
   options.expected_backend_choices = backend_choices;
   options.akaze_calibration = std::move(akaze_calibration);
+  // Captured stills are files in the scratch directory, which goes when this returns.
+  options.images_are_scratch = !using_cached_inputs;
   options.progress = report_calibration_progress;
   options.analyze_crop = [game_dir, is_cancelled](const fs::path& staging, const cv::Mat& still) {
     return analyze_calibration_panorama_crop(game_dir, staging, still, is_cancelled);

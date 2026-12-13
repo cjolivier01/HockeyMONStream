@@ -2269,6 +2269,29 @@ absl::Status run_nona(
   return absl::OkStatus();
 }
 
+// Puts an image into the staging directory as `staged`, in place of what is there. A scratch file
+// of the caller's goes in as a second name of the same file where the file system links, so its
+// bytes are written once; any other image, and one that cannot be linked, is copied. True in
+// `linked` for a second name.
+absl::Status stage_image(const fs::path& image, const fs::path& staged, bool scratch, const char* role, bool* linked) {
+  std::error_code error;
+  *linked = false;
+  if (scratch && fs::is_regular_file(fs::symlink_status(image, error)) && !error) {
+    fs::remove(staged, error);
+    if (!error)
+      fs::create_hard_link(image, staged, error);
+    if (!error) {
+      *linked = true;
+      return absl::OkStatus();
+    }
+  }
+  error.clear();
+  fs::copy_file(image, staged, fs::copy_options::overwrite_existing, error);
+  if (error)
+    return absl::InternalError(std::string("Unable to stage ") + role + " image: " + error.message());
+  return absl::OkStatus();
+}
+
 // `stage_images` is called before anything opens left.png or right.png in the staging directory,
 // and before the render returns: a solve whose images were still being written puts them there.
 absl::Status render_staged_project(
@@ -3353,20 +3376,21 @@ absl::Status HuginProject::ConfigureOnce(
   } cleanup{staging, options.await_images};
 
   std::error_code error;
-  fs::copy_file(
-      stand_ins ? options.image_stand_ins[0] : left_image,
-      staging / "left.png",
-      fs::copy_options::overwrite_existing,
-      error);
-  if (error)
-    return absl::InternalError("Unable to stage left image: " + error.message());
-  fs::copy_file(
-      stand_ins ? options.image_stand_ins[1] : right_image,
-      staging / "right.png",
-      fs::copy_options::overwrite_existing,
-      error);
-  if (error)
-    return absl::InternalError("Unable to stage right image: " + error.message());
+  const std::array<fs::path, 2> staged{staging / "left.png", staging / "right.png"};
+  const std::array<const char*, 2> roles{"left", "right"};
+  // Both images, or their stand-ins, which are copied: the images take their place later. The
+  // record says which, and whether the images went in as second names or as copies.
+  const auto stage = [&](const std::array<fs::path, 2>& files, bool scratch, const char* copied) -> absl::Status {
+    hm::ScopedStepTimer timer("calibration", "frame-stage");
+    bool linked = false;
+    for (size_t camera = 0; camera < files.size(); ++camera)
+      HM_RETURN_IF_ERROR(stage_image(files[camera], staged[camera], scratch, roles[camera], &linked));
+    timer.set_detail(linked ? "linked" : copied);
+    return absl::OkStatus();
+  };
+  HM_RETURN_IF_ERROR(
+      stand_ins ? stage(options.image_stand_ins, false, "stand-ins")
+                : stage(images, options.images_are_scratch, "copied"));
 
   auto pto_gen = executable("HM_PTO_GEN", "pto_gen");
   if (!pto_gen.ok())
@@ -3407,23 +3431,26 @@ absl::Status HuginProject::ConfigureOnce(
   const auto stage_images = [&]() -> absl::Status {
     if (images_staged)
       return absl::OkStatus();
-    HM_RETURN_IF_ERROR(options.await_images());
+    {
+      // How long the attempt had to wait for its images: nothing, where they were written first.
+      hm::ScopedStepTimer timer("calibration", "frame-await");
+      HM_RETURN_IF_ERROR(options.await_images());
+    }
+    // The dependency check reads an image newer than hm_project.pto as one that was replaced
+    // after the project was made from it. This project was made from the stand-in, which is
+    // what pto_gen reads of the image, so the image is staged with the stand-in's time.
+    std::array<struct timespec, 2> stand_in_times{};
     for (size_t camera = 0; camera < images.size(); ++camera) {
       HM_RETURN_IF_ERROR(validate_nonempty_file(images[camera]));
-      const fs::path staged = staging / (camera == 0 ? "left.png" : "right.png");
-      // The dependency check reads an image newer than hm_project.pto as one that was replaced
-      // after the project was made from it. This project was made from the stand-in, which is
-      // what pto_gen reads of the image, so the image is staged with the stand-in's time.
       struct stat stand_in{};
-      if (::stat(staged.c_str(), &stand_in) != 0)
+      if (::stat(staged[camera].c_str(), &stand_in) != 0)
         return absl::InternalError("Unable to inspect staged image stand-in: " + std::string(std::strerror(errno)));
-      std::error_code staging_error;
-      fs::copy_file(images[camera], staged, fs::copy_options::overwrite_existing, staging_error);
-      if (staging_error)
-        return absl::InternalError(
-            std::string("Unable to stage ") + (camera == 0 ? "left" : "right") + " image: " + staging_error.message());
-      const struct timespec times[2] = {{0, UTIME_OMIT}, stand_in.st_mtim};
-      if (::utimensat(AT_FDCWD, staged.c_str(), times, 0) != 0)
+      stand_in_times[camera] = stand_in.st_mtim;
+    }
+    HM_RETURN_IF_ERROR(stage(images, options.images_are_scratch, "copied"));
+    for (size_t camera = 0; camera < images.size(); ++camera) {
+      const struct timespec times[2] = {{0, UTIME_OMIT}, stand_in_times[camera]};
+      if (::utimensat(AT_FDCWD, staged[camera].c_str(), times, 0) != 0)
         return absl::InternalError("Unable to date staged image: " + std::string(std::strerror(errno)));
     }
     // The project pto_gen makes of the images themselves has to be the one it made of their
