@@ -843,6 +843,11 @@ int main(int argc, char** argv) {
     ok &= expect(
         waitUntil([&]() { return held->is(&HeldEstimate::started); }) && !accept->isEnabled() && says_it_waits(),
         "A saved editor's Use crop waits while the estimate runs, and says so for a rectangle Auto will replace");
+    // Return in a trim field makes the field report the value it has. That is not an edit.
+    QTest::keyClick(dialog.findChild<QDoubleSpinBox*>("projectionCropTop"), Qt::Key_Return);
+    ok &= expect(
+        !accept->isEnabled() && says_it_waits() && dialog.result() != QDialog::Accepted && dialog.isVisible(),
+        "Return in a trim field whose number was not changed leaves the sentence, and the wait, as they were");
     dialog.findChild<QDoubleSpinBox*>("projectionCropTop")->setValue(20);
     accept->click();
     ok &= expect(
@@ -1233,6 +1238,73 @@ int main(int argc, char** argv) {
         "A maximum that comes down to the value of the emptied field leaves it alone as well");
     dialog.close();
     ok &= expect(held->finish(), "The estimate of the dragged dialog has ended");
+  }
+  for (bool edit : {false, true}) {
+    // Return in a trim field makes the field report its value again, also
+    // when the value is what it was, and the key then goes on to the dialog,
+    // which presses Use crop where it is available. Only a trim that changes
+    // is an edit. While Use crop waits for the estimate to replace a Manual
+    // rectangle taken from Auto, Return in a field whose number was not
+    // changed, emptied or not, does not end that wait, and so does not answer
+    // with the rectangle the estimate was about to replace.
+    auto automatic = uncropped;
+    automatic.auto_crop = true;
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install();
+    ProjectionCropDialog dialog(staging.path(), automatic, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    auto* mode = dialog.findChild<QComboBox*>("projectionCropMode");
+    auto* top = dialog.findChild<QDoubleSpinBox*>("projectionCropTop");
+    auto* accept = dialog.findChild<QPushButton*>("acceptProjectionCropButton");
+    auto* coverage = dialog.findChild<QLabel*>("projectionCropCoverage");
+    const auto waiting = [&]() {
+      return !accept->isEnabled() && coverage->text().contains("Use crop waits for it") && dialog.isVisible() &&
+          dialog.result() != QDialog::Accepted && dialog.framing().crop == uncropped.crop;
+    };
+    mode->setCurrentIndex(mode->findData("manual"));
+    ok &= expect(QTest::qWaitForWindowActive(&dialog), active_window);
+    ok &= expect(
+        waitUntil([&]() { return held->is(&HeldEstimate::started); }) && waiting(),
+        "Use crop waits for the estimate to replace the untouched rectangle taken from Auto");
+    top->setFocus();
+    QTest::keyClick(top, Qt::Key_Return);
+    ok &= expect(
+        top->hasFocus() && waiting(),
+        "Return in a trim field whose number was not changed is not an edit: Use crop still waits, and the prompt "
+        "is not answered");
+    // Return selected the number, so the digit replaces it: the 0 the trim already is.
+    QTest::keyClicks(top, "0");
+    QTest::keyClick(top, Qt::Key_Return);
+    ok &= expect(
+        top->hasFocus() && waiting(), "Nor is Return after the number was typed again as the trim it already is");
+    ok &= expect(empty_field(top), "The Top trim of the untouched rectangle is emptied");
+    QTest::keyClick(top, Qt::Key_Return);
+    ok &= expect(
+        top->hasFocus() && waiting() && top->text() == top->textFromValue(0) + " %",
+        "Return in an emptied field is not an edit either, and the field shows its trim again");
+    const std::array<double, 4> answer =
+        edit ? std::array<double, 4>{0, 1, 0.03, 1} : std::array<double, 4>{0.125, 0.875, 0.05, 0.8};
+    if (edit) {
+      // Return selected the number, so the digit replaces it.
+      QTest::keyClicks(top, "3");
+      ok &= expect(
+          accept->isEnabled() && !coverage->text().contains("Use crop waits for it") && dialog.isVisible() &&
+              dialog.framing().crop == answer,
+          "A digit that changes the trim is an edit, and ends the wait");
+    } else {
+      held->release();
+      ok &= expect(
+          waitUntil([&]() { return accept->isEnabled(); }) && dialog.isVisible() && dialog.framing().crop == answer,
+          "The estimate still replaces the rectangle: Return did not make it the operator's own");
+    }
+    QTest::keyClick(top, Qt::Key_Return);
+    ok &= expect(
+        dialog.result() == QDialog::Accepted && !dialog.framing().auto_crop && dialog.framing().crop == answer,
+        "Return in a trim field answers where Use crop is available");
+    ok &= expect(
+        held->finish() && held->is(&HeldEstimate::cancelled) == edit,
+        "The answer cancels the estimate only where it is still running");
   }
   {
     framing.auto_crop = true;

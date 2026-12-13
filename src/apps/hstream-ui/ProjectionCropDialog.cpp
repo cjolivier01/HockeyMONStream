@@ -476,7 +476,16 @@ ProjectionCropDialog::ProjectionCropDialog(
     edges_[index] = spin;
     controls->addWidget(label, 1 + index / 2, (index % 2) * 2);
     controls->addWidget(spin, 1 + index / 2, (index % 2) * 2 + 1);
-    connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, index](double trim) {
+    connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, index, spin](double trim) {
+      // Return makes the field report its value again, changed or not, and the
+      // key then goes on to the dialog, which presses Use crop if it is
+      // enabled. Only a trim that changes is an edit: a report of the trim the
+      // rectangle already has does not make an untouched rectangle the
+      // operator's own, which would end the wait for Auto's rectangle in the
+      // same key press that then answers with the rectangle it left.
+      const double held = (index == 1 || index == 3 ? 1 - manual_crop_[index] : manual_crop_[index]) * 100;
+      if (spin->textFromValue(trim) == spin->textFromValue(held))
+        return;
       manual_crop_[index] = (index == 1 || index == 3) ? 1 - trim / 100 : trim / 100;
       manual_edited_ = true;
       manual_waiting_for_auto_ = false;
