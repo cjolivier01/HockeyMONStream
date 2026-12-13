@@ -2146,18 +2146,40 @@ absl::Status run_nona_per_camera(
       failed = true;
     return status;
   };
+  // Starting a tool allocates. What that throws becomes the camera's status on either thread: an
+  // exception that left the second thread, or unwound this function past it, would end the
+  // process.
+  const auto checked = [&](const char* camera) {
+    try {
+      return remap(camera);
+    } catch (const std::exception& thrown) {
+      failed = true;
+      try {
+        return absl::InternalError(std::string("Unable to run nona for camera ") + camera + ": " + thrown.what());
+      } catch (const std::exception&) {
+        // Out of memory for the message too: the code alone needs none.
+        return absl::Status(absl::StatusCode::kResourceExhausted, "");
+      }
+    }
+  };
   absl::Status second;
-  std::thread other;
+  struct Joined {
+    std::thread thread;
+    ~Joined() {
+      if (thread.joinable())
+        thread.join();
+    }
+  } other;
   try {
-    other = std::thread([&] { second = remap("1"); });
+    other.thread = std::thread([&] { second = checked("1"); });
   } catch (const std::system_error&) {
     // Without a second thread the cameras are remapped one after the other.
   }
-  const absl::Status first = remap("0");
-  if (other.joinable())
-    other.join();
+  const absl::Status first = checked("0");
+  if (other.thread.joinable())
+    other.thread.join();
   else if (first.ok())
-    second = remap("1");
+    second = checked("1");
   if (is_cancelled && is_cancelled())
     return absl::CancelledError("Hugin calibration command cancelled");
   // The camera that failed by itself explains the step; the other was only stopped.
