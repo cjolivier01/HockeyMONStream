@@ -1,16 +1,22 @@
 #include "hstream/src/libs/stitching/CalibrationFrameExif.h"
 
+#include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
-#include <cstring>
+#include <cstdio>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <sstream>
+#include <thread>
 
 #include "hstream/src/libs/common/Process.h"
+#include "hstream/src/libs/stitching/TestCameraChapter.h"
 #include "tools/cpp/runfiles/runfiles.h"
 #include "yaml-cpp/yaml.h"
 
@@ -24,26 +30,42 @@ std::string read(const std::filesystem::path& path) {
   std::ifstream input(path, std::ios::binary);
   return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
-void append_le(std::string& bytes, uint64_t value, size_t count) {
-  for (size_t i = 0; i < count; ++i)
-    bytes += static_cast<char>(value >> (8 * i));
+// What a call prints on stdout: the writer's timing records.
+std::string printed_by(const std::function<void()>& call) {
+  std::FILE* capture = std::tmpfile();
+  if (!capture)
+    return "cannot capture stdout";
+  std::cout.flush();
+  std::fflush(stdout);
+  const int saved = dup(STDOUT_FILENO);
+  dup2(fileno(capture), STDOUT_FILENO);
+  call();
+  std::cout.flush();
+  std::fflush(stdout);
+  dup2(saved, STDOUT_FILENO);
+  close(saved);
+  std::string records;
+  std::rewind(capture);
+  char buffer[4096];
+  for (size_t got; (got = std::fread(buffer, 1, sizeof(buffer), capture)) > 0;)
+    records.append(buffer, got);
+  std::fclose(capture);
+  std::cout << records << std::flush;
+  return records;
 }
-void append_double(std::string& bytes, double value) {
-  uint64_t bits;
-  std::memcpy(&bits, &value, sizeof(bits));
-  append_le(bytes, bits, 8);
+size_t count(const std::string& text, const std::string& what) {
+  size_t found = 0;
+  for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + what.size()))
+    ++found;
+  return found;
 }
-std::string atom(const std::string& type, const std::string& data) {
-  std::string bytes;
-  for (int shift = 24; shift >= 0; shift -= 8)
-    bytes += static_cast<char>((data.size() + 8) >> shift);
-  return bytes + type + data;
-}
+const char kExifToolRead[] = "step=frame-exif-read";
 } // namespace
 
 int main(int argc, char** argv) {
   using namespace hm::stitching;
   using namespace hm::stitching::frame_exif;
+  using namespace hm::stitching::test;
   // Optional real-recording smoke check: test_binary [video png original_pts_seconds]...
   if (argc >= 4 && (argc - 1) % 3 == 0) {
     CalibrationFrameExifWriter writer;
@@ -225,7 +247,7 @@ int main(int argc, char** argv) {
   // 62 (raw clock units) and an unknown length-delimited field to skip.
   const std::filesystem::path path =
       std::filesystem::temp_directory_path() / ("hstream-insta-clock-" + std::to_string(getpid()) + ".mp4");
-  const unsigned char proto[] = {0xc0, 1, 0xc0, 0x84, 0x3d, 0xf0, 3, 1, 0x12, 2, 0x61, 0x62};
+  const auto& proto = kInsta360ClockFields;
   std::string bytes(reinterpret_cast<const char*>(proto), sizeof(proto));
   bytes.append("\1\1", 2);
   bytes.append({char(sizeof(proto)), 0, 0, 0});
@@ -264,11 +286,10 @@ int main(int argc, char** argv) {
   ok &= expect(!cyclic_record.ok() && cyclic_record.status().message() == "Insta360 directory cycle",
                "Reject repeated directory offsets before exhausting the record budget");
   // Exercise the actual pinned runtime, including EXIF tag names and a PNG
-  // eXIf chunk. No camera footage, GPU or separately installed ExifTool needed.
+  // eXIf chunk. No camera footage, GPU, ffmpeg or separately installed ExifTool needed.
   const auto perl = hm::findExecutable("perl", {"PATH"});
-  const auto ffmpeg = hm::findExecutable("ffmpeg", {"PATH"});
-  if (!perl || !ffmpeg) {
-    std::cerr << "PNG integration test requires perl and ffmpeg on PATH\n";
+  if (!perl) {
+    std::cerr << "PNG integration test requires perl on PATH\n";
     ok = false;
   } else {
     const auto command = [](const std::vector<std::string>& args, std::string* output) {
@@ -279,68 +300,7 @@ int main(int argc, char** argv) {
           std::cerr << error << "\n";
       });
     };
-    ok &= expect(
-        command(
-            {*ffmpeg,
-             "-v",
-             "error",
-             "-y",
-             "-f",
-             "lavfi",
-             "-i",
-             "color=s=16x16:r=25",
-             "-t",
-             "1",
-             "-c:v",
-             "mpeg4",
-             "-metadata",
-             "creation_time=2026-09-04T12:00:00Z",
-             path.string()},
-            nullptr) == 0,
-        "Must create a tiny MP4 fixture");
-    std::string exposure;
-    for (uint64_t time : {1000000, 1040000}) {
-      append_le(exposure, time, 8);
-      append_double(exposure, time == 1000000 ? 0.005 : 0.01);
-    }
-    append_le(exposure, 0x400, 2);
-    append_le(exposure, 32, 4);
-    // Actual 53-byte Insta360 GPS records use Unix seconds and milliseconds,
-    // not SampleTime or the exposure clock. ExifTool must recover these fixes.
-    std::string gps_records;
-    for (int milliseconds : {25, 500}) {
-      append_le(gps_records, 1788523200, 8); // 2026-09-04 12:00:00 UTC
-      append_le(gps_records, milliseconds, 2);
-      gps_records += 'A';
-      append_double(gps_records, milliseconds == 25 ? 40 : 41);
-      gps_records += 'N';
-      append_double(gps_records, 70);
-      gps_records += 'W';
-      append_double(gps_records, 10); // m/s
-      append_double(gps_records, 180); // track
-      append_double(gps_records, -2.5); // altitude
-    }
-    append_le(gps_records, 0x700, 2);
-    append_le(gps_records, 106, 4);
-    std::string camera;
-    for (const auto& [field, value] :
-         {std::pair{0x0a, std::string("serial-test")},
-          std::pair{0x12, std::string("Insta360 Ace Pro 2")},
-          std::pair{0x1a, std::string("firmware-test")}}) {
-      camera += char(field);
-      camera += char(value.size());
-      camera += value;
-    }
-    camera.append(reinterpret_cast<const char*>(proto), sizeof(proto) - 4);
-    std::string trailer = exposure + gps_records + camera;
-    append_le(trailer, 0x101, 2);
-    append_le(trailer, camera.size(), 4);
-    trailer += std::string(32, '\0');
-    append_le(trailer, trailer.size() + 40, 4);
-    append_le(trailer, 1, 4);
-    trailer += "8db42d694ccc418790edff439fe026bf";
-    const auto inst_atom = atom("inst", trailer);
-    std::ofstream(path, std::ios::binary | std::ios::app).write(inst_atom.data(), inst_atom.size());
+    ok &= expect(write_camera_chapter(path), "Must create a tiny MP4 fixture");
     const unsigned char png_bytes[] = {
         137, 80, 78, 71, 13, 10, 26,  10,  0,   0,   0,   13, 73, 72, 68, 82, 0,  0,  0,   1,   0,  0,   0,
         1,   8,  2,  0,  0,  0,  144, 119, 83,  222, 0,   0,  0,  12, 73, 68, 65, 84, 120, 156, 99, 104, 112,
@@ -413,7 +373,62 @@ int main(int argc, char** argv) {
         batch_statuses.size() == 2 && batch_statuses[0].ok() && batch_statuses[1].ok() &&
             read(batch_left).find("eXIf") != std::string::npos && read(batch_right).find("eXIf") != std::string::npos,
         "Batched independent camera frames must both receive EXIF");
-    std::filesystem::remove(second_video);
+    // A read started ahead of the stills is the one their write uses. The
+    // write for a missing chapter only waits for it here: the chapter read
+    // ahead is gone before anything is written from it.
+    const auto ahead_png = path.parent_path() / ("ahead-" + std::to_string(getpid()) + ".png");
+    std::ofstream(ahead_png, std::ios::binary).write(reinterpret_cast<const char*>(png_bytes), sizeof(png_bytes));
+    {
+      CalibrationFrameExifWriter ahead;
+      ahead.ReadAhead({{second_video, 0.05}});
+      const bool missing_failed = !ahead.Write(ahead_png, {path.parent_path() / "no-such-chapter.mp4", 0.05}).ok();
+      std::filesystem::remove(second_video);
+      ok &= expect(
+          missing_failed && ahead.Write(ahead_png, {second_video, 0.05}).ok() &&
+              read(ahead_png).find("eXIf") != std::string::npos,
+          "A write must use the metadata that was read ahead of it");
+    }
+    // A write of a chapter that is being read ahead waits for that read: the
+    // chapter is read once, however long the read takes.
+    {
+      bool written = false;
+      const std::string records = printed_by([&] {
+        CalibrationFrameExifWriter once;
+        once.ReadAhead({{path, 0.05}});
+        written = once.Write(ahead_png, {path, 0.05}).ok();
+      });
+      ok &= expect(
+          written && count(records, kExifToolRead) == 1,
+          "A chapter that is being read ahead must not be read again by the write that needs it");
+    }
+    // ExifTool blocks opening a FIFO: a chapter whose metadata never arrives.
+    const auto blocked_chapter = path.parent_path() / ("blocked-chapter-" + std::to_string(getpid()) + ".mp4");
+    ok &= expect(::mkfifo(blocked_chapter.c_str(), 0600) == 0, "Must create a FIFO fixture");
+    {
+      std::atomic<bool> stop{false};
+      CalibrationFrameExifWriter blocked([&stop] { return stop.load(); });
+      blocked.ReadAhead({{blocked_chapter, 0.0}});
+      std::this_thread::sleep_for(std::chrono::milliseconds(300));
+      stop = true;
+      const auto began = std::chrono::steady_clock::now();
+      ok &= expect(
+          absl::IsCancelled(blocked.Write(ahead_png, {blocked_chapter, 0.0})) &&
+              std::chrono::steady_clock::now() - began < std::chrono::seconds(10),
+          "Cancellation must stop a metadata read that was started ahead");
+    }
+    {
+      const auto began = std::chrono::steady_clock::now();
+      {
+        CalibrationFrameExifWriter abandoned;
+        abandoned.ReadAhead({{blocked_chapter, 0.0}});
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+      }
+      ok &= expect(
+          std::chrono::steady_clock::now() - began < std::chrono::seconds(10),
+          "Dropping the writer must stop its metadata read instead of waiting it out");
+    }
+    std::filesystem::remove(blocked_chapter);
+    std::filesystem::remove(ahead_png);
     std::filesystem::remove(batch_left);
     std::filesystem::remove(batch_right);
     std::filesystem::remove(path);

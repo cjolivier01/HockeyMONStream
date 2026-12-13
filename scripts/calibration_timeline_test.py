@@ -241,6 +241,24 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(len(timeline.split_runs(cleaned)), 3)
         self.assertEqual(timeline.split_runs([]), [[]])
 
+    def test_stills_written_after_matching_are_their_own_phase(self):
+        log = """\
+10:00:00.000 HSTREAM_CALIBRATION stage=input status=complete message=Captured synchronized frames from both cameras
+10:00:00.100 HSTREAM_CALIBRATION stage=features status=started message=Looking for control points
+10:00:01.100 HSTREAM_CALIBRATION stage=features status=complete message=Control points found
+10:00:01.100 HSTREAM_CALIBRATION stage=optimizer status=started message=Saving the camera frames and capture metadata the panorama optimizer reads
+10:00:02.300 HSTREAM_TIMING scope=calibration step=frame-encode ms=1200.0 detail=left_0001.png
+10:00:03.000 HSTREAM_TIMING scope=calibration step=frame-exif-write ms=700.0 detail=left_0001.png
+10:00:03.100 HSTREAM_CALIBRATION stage=optimizer status=started message=Preparing and running panorama optimizer (autooptimiser)
+10:00:04.000 HSTREAM_CALIBRATION stage=optimizer status=complete message=Panorama alignment optimized
+"""
+        phases = timeline.build_phases(timeline.read_events(log.splitlines()))
+        by_name = {phase["name"]: phase for phase in phases}
+        self.assertAlmostEqual(by_name["write and tag calibration stills"]["seconds"], 0.1)
+        self.assertAlmostEqual(by_name["load stills and match features"]["seconds"], 1.0)
+        self.assertAlmostEqual(by_name["write and tag the solve's stills"]["seconds"], 2.0)
+        self.assertAlmostEqual(by_name["Hugin project and optimizer"]["seconds"], 0.9)
+
     def test_empty_log(self):
         self.assertEqual(timeline.render([], [], False), "No calibration records found.")
         self.assertEqual(timeline.read_log([]), ([], []))

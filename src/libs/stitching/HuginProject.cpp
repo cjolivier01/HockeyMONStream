@@ -3185,6 +3185,8 @@ absl::Status HuginProject::Configure(
       return status;
   }
   if (options.progress) {
+    // scripts/calibration_timeline.py ends the phase of the solve's stills at this record, which it knows by a
+    // message that begins "Preparing": both messages have to keep beginning so.
     options.progress(
         "optimizer",
         "started",

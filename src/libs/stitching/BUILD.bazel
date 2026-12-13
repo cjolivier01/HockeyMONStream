@@ -935,11 +935,20 @@ cc_library(
     ],
 )
 
+# A source chapter with camera metadata that ExifTool has to read, for the tests that tag stills.
+cc_library(
+    name = "test_camera_chapter",
+    testonly = True,
+    hdrs = ["TestCameraChapter.h"],
+    include_prefix = INCLUDE_PREFIX,
+)
+
 cc_test(
     name = "calibration_frame_exif_test",
     srcs = ["CalibrationFrameExifTest.cpp"],
     deps = [
         ":calibration_frame_exif",
+        ":test_camera_chapter",
         "//src/libs/common:process",
         "@bazel_tools//tools/cpp/runfiles",
         "@yaml-cpp",
@@ -1248,4 +1257,15 @@ cc_test(
     srcs = ["SelectedFrameMaterializationTest.cpp"],
     deps = [":stitching_core", ":game_config", ":auto_input_lens", ":player_frame_input_store", ":player_frame_selection",
         "//src/libs/common:baseline_config", "@opencv_linux//:opencv", "@yaml-cpp"],
+)
+
+# Calibration's stills against scripted Hugin tools, on the CPU: 20 to 45 s on a desktop, 65 s on the Jetson and 135 s
+# on a busy one.
+cc_test(
+    name = "calibration_stills_test",
+    timeout = "long",
+    srcs = ["CalibrationStillsTest.cpp"],
+    deps = [":stitching_core", ":feature_matcher", ":game_config", ":player_frame_input_store", ":player_frame_selection",
+        ":test_camera_chapter", "//src/libs/common:baseline_config", "//src/libs/common:process",
+        "@opencv_linux//:opencv", "@yaml-cpp"],
 )

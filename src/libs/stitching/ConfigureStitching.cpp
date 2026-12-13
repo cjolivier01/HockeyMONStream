@@ -36,15 +36,18 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <locale>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <regex>
 #include <set>
@@ -327,10 +330,12 @@ absl::Status wait_at_test_stitch_phase(
 }
 
 void report_calibration_progress(const std::string& stage, const std::string& status, const std::string& message = {}) {
-  std::cout << "HSTREAM_CALIBRATION stage=" << stage << " status=" << status;
+  // One write: a timing record from a worker thread must not land inside the line.
+  std::string record = "HSTREAM_CALIBRATION stage=" + stage + " status=" + status;
   if (!message.empty())
-    std::cout << " message=" << message;
-  std::cout << std::endl;
+    record += " message=" + message;
+  record += '\n';
+  std::cout << record << std::flush;
 }
 
 bool interactive_rink_leveling_requested() {
@@ -1699,24 +1704,25 @@ bool test_dependency_tree(const std::string& dir_name, bool add_rink_mask) {
   return true;
 }
 
-absl::StatusOr<cv::Mat> load_feature_image(const fs::path& image_file) {
-  cv::Mat image = cv::imread(image_file.string(), cv::IMREAD_UNCHANGED);
+// What the matcher reads from a still, decoded from its PNG or never encoded:
+// the BGR channels at the still's own depth.
+absl::StatusOr<cv::Mat> feature_image(cv::Mat image) {
   if (image.empty()) {
     return absl::FailedPreconditionError("Unable to reload synchronized frames for native feature matching");
   }
   if (image.channels() == 4) {
     cv::Mat bgr;
-    if (image.depth() == CV_16U) {
-      cv::cvtColor(image, bgr, cv::COLOR_BGRA2BGR);
-    } else {
-      cv::cvtColor(image, bgr, cv::COLOR_BGRA2BGR);
-    }
+    cv::cvtColor(image, bgr, cv::COLOR_BGRA2BGR);
     image = std::move(bgr);
   }
   if (image.channels() != 3 || (image.depth() != CV_8U && image.depth() != CV_16U)) {
     return absl::FailedPreconditionError("Reloaded feature image must be 8-bit or 16-bit BGR");
   }
   return image;
+}
+
+absl::StatusOr<cv::Mat> load_feature_image(const fs::path& image_file) {
+  return feature_image(cv::imread(image_file.string(), cv::IMREAD_UNCHANGED));
 }
 
 absl::Status validate_stitched_snapshot_generation_locked(
@@ -3276,6 +3282,41 @@ absl::Status update_stitching_match_inspection(
   return hm::game_storage::RefreshManifest(game_dir, "calibration-inspection");
 }
 
+// The most camera frames calibration holds in host memory at once, and so the
+// most stills it encodes at once, one thread a still. Eight 8K 16-bit frames
+// are 1.6 GB; what the matchers allocate while they run comes on top.
+constexpr size_t kMaximumStillsInMemory = 8;
+
+// The PNG an image writer makes of the same image: cv::imwrite with its default parameters.
+absl::Status write_calibration_still(const cv::Mat& image, const fs::path& path) {
+  hm::ScopedStepTimer timer("calibration", "frame-encode", path.filename().string());
+  if (!cv::imwrite(path.string(), image))
+    return absl::FailedPreconditionError("Unable to write image to file");
+  return absl::OkStatus();
+}
+
+// Runs work on another thread, or on the thread that asks for its result when none can be started.
+template <typename Work>
+auto run_ahead(Work work) -> std::future<decltype(work())> {
+  try {
+    return std::async(std::launch::async, work);
+  } catch (const std::system_error&) {
+    return std::async(std::launch::deferred, std::move(work));
+  }
+}
+
+// One frame pair on its way to the matcher.
+struct LoadedFramePair {
+  absl::Status status;
+  // As a reader returned them, for a still that may yet be written.
+  std::array<cv::Mat, 2> stills;
+  // What the matcher reads.
+  cv::Mat left;
+  cv::Mat right;
+  // Set when the pair was matched ahead of its turn.
+  std::optional<absl::StatusOr<FeatureMatchResult>> matches;
+};
+
 } // namespace
 
 absl::Status create_control_points(
@@ -3289,6 +3330,66 @@ absl::Status create_control_points(
   if (frame_pairs.empty()) {
     return absl::InvalidArgumentError("Stitching calibration requires at least one synchronized frame pair");
   }
+  // The metadata read and the match workers ask from their own threads, one at a time.
+  std::mutex cancellation_mutex;
+  const auto cancelled = [&is_cancelled, &cancellation_mutex] {
+    std::lock_guard<std::mutex> lock(cancellation_mutex);
+    return is_cancelled && is_cancelled();
+  };
+  const bool using_cached_inputs = !frame_pairs.front().left_image.empty() || !frame_pairs.front().right_image.empty();
+  const auto frame_sources = [&frame_pairs] {
+    std::vector<CalibrationFrameSource> sources;
+    for (const auto& pair : frame_pairs) {
+      sources.push_back(pair.source(0));
+      sources.push_back(pair.source(1));
+    }
+    return sources;
+  };
+  // A seeked writer learns its frame's timestamp when it decodes the frame.
+  const bool sources_are_final = std::none_of(
+      frame_pairs.begin(), frame_pairs.end(), [](const auto& pair) { return static_cast<bool>(pair.decoded_sources); });
+  // Removes the scratch directory of the stills once there is one. It is
+  // declared ahead of the metadata reader, so that on every return the reader
+  // goes first and takes its ExifTool processes with it: one that was started
+  // while a still was open holds that file, and a directory on NFS cannot be
+  // removed while a file in it is held.
+  struct RemoveInputDirectory {
+    fs::path path;
+    fs::path game;
+    ~RemoveInputDirectory() {
+      if (path.empty())
+        return;
+      std::error_code ignored;
+      fs::remove_all(path, ignored);
+      // Nested publication may have inventoried this scratch directory before
+      // returning to its owner. Remove that entry when the operation finishes.
+      refresh_manifest_after_cleanup(game);
+    }
+  } input_cleanup{{}, game_dir};
+  // Tagging a still needs its chapter's metadata, which ExifTool takes seconds
+  // to read, two chapters at a time. Frames from one chapter of each camera are
+  // read ahead from here, beside everything that precedes the first tagged
+  // still. Frames from more chapters are read ahead only once every still is
+  // known to be tagged. Otherwise a still's chapters are read when it is
+  // tagged, and a chapter whose stills no solve attempt reads is not read.
+  CalibrationFrameExifWriter exif_writer(cancelled);
+  bool metadata_read_ahead = using_cached_inputs;
+  const auto read_metadata_ahead = [&](bool every_still_is_tagged) {
+    if (metadata_read_ahead)
+      return;
+    const auto sources = frame_sources();
+    std::set<fs::path> chapters;
+    for (const auto& source : sources) {
+      if (!source.video.empty())
+        chapters.insert(source.video);
+    }
+    if (chapters.size() > 2 && !every_still_is_tagged)
+      return;
+    exif_writer.ReadAhead(sources);
+    metadata_read_ahead = true;
+  };
+  if (sources_are_final)
+    read_metadata_ahead(false);
   size_t max_control_points = 0;
   const auto max_canvas_dimension = live_stitch_max_canvas_dimension();
   StitchingBackendChoices backend_choices;
@@ -3375,7 +3476,6 @@ absl::Status create_control_points(
     HM_RETURN_IF_ERROR(ValidateCalibrationMatchInputs(saved, *match_config, game_dir, frame_pairs.size()));
     manual_matches = std::move(saved);
   }
-  const bool using_cached_inputs = !frame_pairs.front().left_image.empty() || !frame_pairs.front().right_image.empty();
   if (manual_matches) {
     if (!using_cached_inputs)
       return absl::FailedPreconditionError("Edited matches require their retained original camera frames");
@@ -3409,25 +3509,18 @@ absl::Status create_control_points(
         TO_STRING("Unable to create private calibration input directory: " << std::strerror(errno)));
   }
   const fs::path input_dir(created);
-  struct RemoveInputDirectory {
-    fs::path path;
-    fs::path game;
-    ~RemoveInputDirectory() {
-      std::error_code ignored;
-      fs::remove_all(path, ignored);
-      // Nested publication may have inventoried this scratch directory before
-      // returning to its owner. Remove that entry when the operation finishes.
-      refresh_manifest_after_cleanup(game);
-    }
-  } input_cleanup{input_dir, game_dir};
+  input_cleanup.path = input_dir;
   if (::chmod(input_dir.c_str(), 0700) != 0) {
     return absl::InternalError("Unable to protect private calibration input directory");
   }
 
+  // A captured set with a reader for every image is matched from memory, and a
+  // still is written when something reads the file. Any other captured set
+  // goes through its writers and the files, and needs a writer for every image.
+  bool reader_inputs = !using_cached_inputs;
+  bool writer_inputs = true;
   std::vector<std::pair<fs::path, fs::path>> input_files;
   input_files.reserve(frame_pairs.size());
-  std::vector<std::pair<fs::path, CalibrationFrameSource>> metadata_frames;
-  metadata_frames.reserve(frame_pairs.size() * 2);
   for (size_t index = 0; index < frame_pairs.size(); ++index) {
     const auto& pair = frame_pairs[index];
     if (using_cached_inputs) {
@@ -3437,36 +3530,133 @@ absl::Status create_control_points(
       input_files.emplace_back(pair.left_image, pair.right_image);
       continue;
     }
-    const fs::path left_file = input_dir /
-        (index == 0 ? "left.png" : TO_STRING("left_" << std::setw(4) << std::setfill('0') << index << ".png"));
-    const fs::path right_file = input_dir /
-        (index == 0 ? "right.png" : TO_STRING("right_" << std::setw(4) << std::setfill('0') << index << ".png"));
     if (!pair.left_image.empty() || !pair.right_image.empty())
       return absl::FailedPreconditionError("Calibration cannot mix retained inputs and captured surfaces");
-    if (!pair.left || !pair.right)
-      return absl::InvalidArgumentError("Captured calibration inputs require both image writers");
-    {
-      hm::ScopedStepTimer timer("calibration", "frame-write", left_file.filename().string());
-      HM_RETURN_IF_ERROR(pair.left(left_file));
-    }
-    {
-      hm::ScopedStepTimer timer("calibration", "frame-write", right_file.filename().string());
-      HM_RETURN_IF_ERROR(pair.right(right_file));
-    }
-    metadata_frames.emplace_back(left_file, pair.source(0));
-    metadata_frames.emplace_back(right_file, pair.source(1));
-    input_files.emplace_back(left_file, right_file);
+    reader_inputs = reader_inputs && pair.left_reader && pair.right_reader;
+    writer_inputs = writer_inputs && pair.left && pair.right;
+    input_files.emplace_back(
+        input_dir /
+            (index == 0 ? "left.png" : TO_STRING("left_" << std::setw(4) << std::setfill('0') << index << ".png")),
+        input_dir /
+            (index == 0 ? "right.png" : TO_STRING("right_" << std::setw(4) << std::setfill('0') << index << ".png")));
   }
-  CalibrationFrameExifWriter exif_writer(is_cancelled);
-  hm::ScopedStepTimer exif_timer("calibration", "frame-exif", TO_STRING(metadata_frames.size() << " images"));
-  const auto metadata_statuses = exif_writer.WriteAll(metadata_frames);
-  exif_timer.Stop();
-  for (size_t i = 0; i < metadata_frames.size(); ++i) {
-    if (absl::IsCancelled(metadata_statuses[i]))
-      return metadata_statuses[i];
-    if (!metadata_statuses[i].ok())
-      std::cerr << "Calibration PNG metadata unavailable for " << metadata_frames[i].first << ": "
-                << metadata_statuses[i] << "\n";
+  if (!using_cached_inputs && !reader_inputs && !writer_inputs)
+    return absl::InvalidArgumentError("Captured calibration inputs require both image writers");
+  // A selected-frame plan retains every still and match inspection publishes
+  // every still, both with their EXIF. Otherwise only the pair a Hugin attempt
+  // reads is a file anyone opens.
+  const char* inspection_enabled = std::getenv("HSTREAM_STITCH_CALIBRATION_INSPECTION");
+  const bool inspect_matches = !expected_invalidation_id.empty() &&
+      (!backend_choices.calibration_frame_selection_fingerprint.empty() ||
+       (inspection_enabled && std::string(inspection_enabled) == "1"));
+  const bool keep_every_still = !using_cached_inputs && (selected_plan.has_value() || inspect_matches);
+  // Which captured pairs have their PNGs, and which of those carry their EXIF.
+  std::vector<bool> still_written(frame_pairs.size(), using_cached_inputs);
+  std::vector<bool> still_tagged(frame_pairs.size(), using_cached_inputs);
+  // Frames downloaded for stills that every pair gets, kept for the matcher.
+  std::vector<std::array<cv::Mat, 2>> held_frames(frame_pairs.size());
+  if (sources_are_final)
+    read_metadata_ahead(keep_every_still);
+
+  // Downloads stay on this thread: the readers use the caller's GPU context.
+  const auto read_still = [&](size_t index, size_t camera) -> absl::StatusOr<cv::Mat> {
+    if (cancelled())
+      return absl::CancelledError("Stitching calibration cancelled");
+    const fs::path& file = camera == 0 ? input_files[index].first : input_files[index].second;
+    hm::ScopedStepTimer timer("calibration", "frame-download", file.filename().string());
+    auto image = (camera == 0 ? frame_pairs[index].left_reader : frame_pairs[index].right_reader)();
+    if (image.ok() && image->empty())
+      return absl::FailedPreconditionError("Calibration image reader returned no image");
+    return image;
+  };
+  const auto read_stills = [&](size_t index) -> absl::StatusOr<std::array<cv::Mat, 2>> {
+    std::array<cv::Mat, 2> stills;
+    for (size_t camera = 0; camera < stills.size(); ++camera)
+      HM_ASSIGN_OR_RETURN(stills[camera], read_still(index, camera));
+    return stills;
+  };
+  const auto tag_stills = [&](const std::vector<size_t>& pairs) -> absl::Status {
+    std::vector<std::pair<fs::path, CalibrationFrameSource>> stills;
+    for (size_t index : pairs) {
+      stills.emplace_back(input_files[index].first, frame_pairs[index].source(0));
+      stills.emplace_back(input_files[index].second, frame_pairs[index].source(1));
+    }
+    // Tagging comes after the last writer, so every frame's source is final here.
+    const auto statuses = exif_writer.WriteAll(stills);
+    for (size_t i = 0; i < stills.size(); ++i) {
+      if (absl::IsCancelled(statuses[i]))
+        return statuses[i];
+      if (!statuses[i].ok())
+        std::cerr << "Calibration PNG metadata unavailable for " << stills[i].first << ": " << statuses[i] << "\n";
+    }
+    for (size_t index : pairs)
+      still_tagged[index] = true;
+    return absl::OkStatus();
+  };
+
+  if (!using_cached_inputs && !reader_inputs) {
+    for (size_t index = 0; index < frame_pairs.size(); ++index) {
+      const auto& pair = frame_pairs[index];
+      {
+        hm::ScopedStepTimer timer("calibration", "frame-write", input_files[index].first.filename().string());
+        HM_RETURN_IF_ERROR(pair.left(input_files[index].first));
+      }
+      {
+        hm::ScopedStepTimer timer("calibration", "frame-write", input_files[index].second.filename().string());
+        HM_RETURN_IF_ERROR(pair.right(input_files[index].second));
+      }
+      still_written[index] = true;
+    }
+  } else if (keep_every_still) {
+    // One download at a time here, one encoder thread per still. The failure
+    // reported is the first in still order, as when they were written in turn.
+    // A set that fits in memory stays there for the matcher; a larger one is
+    // matched from its stills, so that no frame is downloaded twice.
+    const bool hold_frames = !materialize_selected_frames_only && frame_pairs.size() <= kMaximumStillsInMemory / 2;
+    // Each task owns its frame and its path: nothing it uses can go before it ends.
+    std::deque<std::future<absl::Status>> encoding;
+    absl::Status failure;
+    const auto reap = [&] {
+      absl::Status status = encoding.front().get();
+      encoding.pop_front();
+      if (failure.ok())
+        failure = std::move(status);
+    };
+    for (size_t index = 0; index < frame_pairs.size() && failure.ok(); ++index) {
+      for (size_t camera = 0; camera < 2 && failure.ok(); ++camera) {
+        // Every encoder holds a still: wait for one before downloading another.
+        while (encoding.size() >= kMaximumStillsInMemory)
+          reap();
+        if (!failure.ok())
+          break;
+        auto still = read_still(index, camera);
+        if (!still.ok()) {
+          while (!encoding.empty())
+            reap();
+          if (failure.ok())
+            failure = still.status();
+          break;
+        }
+        const fs::path& file = camera == 0 ? input_files[index].first : input_files[index].second;
+        if (hold_frames)
+          held_frames[index][camera] = *still;
+        encoding.push_back(run_ahead([still = std::move(*still), file]() mutable {
+          absl::Status status = write_calibration_still(still, file);
+          still.release();
+          return status;
+        }));
+      }
+    }
+    while (!encoding.empty())
+      reap();
+    HM_RETURN_IF_ERROR(failure);
+    still_written.assign(frame_pairs.size(), true);
+  }
+  read_metadata_ahead(keep_every_still);
+  if (keep_every_still) {
+    std::vector<size_t> every_pair(frame_pairs.size());
+    std::iota(every_pair.begin(), every_pair.end(), size_t{0});
+    HM_RETURN_IF_ERROR(tag_stills(every_pair));
   }
 
   if (selected_plan) {
@@ -3574,10 +3764,6 @@ absl::Status create_control_points(
   size_t matched_frame_pairs = 0;
   size_t skipped_frame_pairs = 0;
   std::vector<size_t> frame_match_counts(input_files.size(), 0);
-  const char* inspection_enabled = std::getenv("HSTREAM_STITCH_CALIBRATION_INSPECTION");
-  const bool inspect_matches = !expected_invalidation_id.empty() &&
-      (!backend_choices.calibration_frame_selection_fingerprint.empty() ||
-       (inspection_enabled && std::string(inspection_enabled) == "1"));
   if (inspect_matches)
     HM_RETURN_IF_ERROR(update_stitching_match_inspection(game_dir, expected_invalidation_id, 0, nullptr));
   CalibrationMatchSet recorded;
@@ -3590,17 +3776,113 @@ absl::Status create_control_points(
       return absl::FailedPreconditionError("Cannot record match inputs without game configuration");
     HM_ASSIGN_OR_RETURN(recorded.source_context, CalibrationMatchSourceContext(*match_config, game_dir));
   }
+  // AKAZE keeps nothing between two calls and, without geometric filtering,
+  // prints nothing, so its pairs are matched ahead on their own threads. Each
+  // result is still taken in pair order below. A model-backed matcher runs one
+  // pair at a time on this thread, as before.
+  const bool match_ahead =
+      matcher && FeatureMatcher::InfersConcurrently(control_point_matcher, backend_choices.control_point_filtering);
+  const auto match_pair = [&](const cv::Mat& left, const cv::Mat& right, size_t index) {
+    hm::ScopedStepTimer match_timer("calibration", "feature-match", TO_STRING("pair " << index));
+    return matcher->Infer(left, right, max_control_points, {}, cancelled);
+  };
+  const auto load_pair = [&](size_t index) {
+    LoadedFramePair pair;
+    {
+      hm::ScopedStepTimer load_timer("calibration", "feature-load", TO_STRING("pair " << index));
+      auto right = run_ahead([&input_files, index] { return load_feature_image(input_files[index].second); });
+      auto left = load_feature_image(input_files[index].first);
+      auto loaded_right = right.get();
+      if (!left.ok()) {
+        pair.status = left.status();
+      } else if (!loaded_right.ok()) {
+        pair.status = loaded_right.status();
+      } else {
+        pair.left = std::move(*left);
+        pair.right = std::move(*loaded_right);
+      }
+    }
+    if (pair.status.ok() && match_ahead)
+      pair.matches = match_pair(pair.left, pair.right, index);
+    return pair;
+  };
+  // A reader's frames are downloaded on this thread, unless their stills were and kept them.
+  const auto read_pair = [&](size_t index) {
+    LoadedFramePair pair;
+    if (!held_frames[index][0].empty()) {
+      pair.stills = std::move(held_frames[index]);
+    } else {
+      auto stills = read_stills(index);
+      if (!stills.ok()) {
+        pair.status = stills.status();
+        return pair;
+      }
+      pair.stills = std::move(*stills);
+    }
+    auto left = feature_image(pair.stills[0]);
+    auto right = feature_image(pair.stills[1]);
+    if (!left.ok()) {
+      pair.status = left.status();
+    } else if (!right.ok()) {
+      pair.status = right.status();
+    } else {
+      pair.left = std::move(*left);
+      pair.right = std::move(*right);
+    }
+    return pair;
+  };
+  const auto match_ahead_of_turn = [&](LoadedFramePair pair, size_t index) -> std::future<LoadedFramePair> {
+    if (pair.status.ok() && match_ahead) {
+      return run_ahead([&match_pair, index, pair]() mutable {
+        pair.matches = match_pair(pair.left, pair.right, index);
+        return std::move(pair);
+      });
+    }
+    std::promise<LoadedFramePair> ready;
+    ready.set_value(std::move(pair));
+    return ready.get_future();
+  };
+  // The stills of the pair with the most matches so far: the pair the solve
+  // reads first. Any other pair an attempt needs is downloaded again.
+  std::optional<std::pair<size_t, std::array<cv::Mat, 2>>> kept_stills;
+  size_t kept_match_count = 0;
+  // Stills that exist are decoded and matched off this thread. Frames whose
+  // stills do not are downloaded here, which is no use ahead of a matcher that
+  // also runs here.
+  const bool download_frames = reader_inputs && !keep_every_still;
+  const size_t pairs_in_memory = download_frames && !match_ahead ? 1 : kMaximumStillsInMemory / 2;
+  // The tasks behind these futures use what is declared above them: load_pair
+  // and match_pair, and through those the matcher, input_files and the
+  // cancellation mutex. A future from run_ahead waits for its task when it is
+  // destroyed, and this vector is declared after everything the tasks use, so
+  // on every return below the tasks are over before any of it goes. Declare
+  // nothing a task uses after this line, and keep run_ahead on std::async.
+  std::vector<std::future<LoadedFramePair>> loading(input_files.size());
+  size_t begun = 0;
+  // Nothing after a frame that could not be read is going to be matched.
+  bool download_failed = false;
   for (size_t index = 0; index < input_files.size(); ++index) {
-    hm::ScopedStepTimer load_timer("calibration", "feature-load", TO_STRING("pair " << index));
-    auto left_or = load_feature_image(input_files[index].first);
-    if (!left_or.ok())
-      return left_or.status();
-    auto right_or = load_feature_image(input_files[index].second);
-    if (!right_or.ok())
-      return right_or.status();
-    load_timer.Stop();
-    cv::Mat left = std::move(*left_or);
-    cv::Mat right = std::move(*right_or);
+    // Read ahead while the pairs in memory, the kept one among them, fit the
+    // bound. Frames are all downloaded before their matches start: the
+    // matcher's threads would otherwise take the cores the downloads unpack on.
+    std::vector<std::pair<size_t, LoadedFramePair>> downloaded;
+    while (!download_failed && begun < input_files.size() &&
+           (begun == index || begun - index + (kept_stills ? 1 : 0) < pairs_in_memory)) {
+      if (download_frames || !held_frames[begun][0].empty()) {
+        downloaded.emplace_back(begun, read_pair(begun));
+        download_failed = !downloaded.back().second.status.ok();
+      } else {
+        loading[begun] = run_ahead([&load_pair, begun] { return load_pair(begun); });
+      }
+      ++begun;
+    }
+    for (auto& [pair_index, frames] : downloaded)
+      loading[pair_index] = match_ahead_of_turn(std::move(frames), pair_index);
+    LoadedFramePair pair = loading[index].get();
+    if (!pair.status.ok())
+      return pair.status;
+    const cv::Mat left = std::move(pair.left);
+    const cv::Mat right = std::move(pair.right);
     if (!backend_choices.calibration_frame_selection_fingerprint.empty()) {
       // Inspection reuses the CPU stills that matching already requires. This
       // bounded private diagnostic never adds readback to scan or Program video.
@@ -3657,9 +3939,7 @@ absl::Status create_control_points(
               manual_matches->frames[index].matches, recorded_frame.sizes, akaze_calibration, false));
       frame_matches.accepted = frame_matches.selected;
     } else {
-      hm::ScopedStepTimer match_timer("calibration", "feature-match", TO_STRING("pair " << index));
-      auto inferred = matcher->Infer(left, right, max_control_points, {}, is_cancelled);
-      match_timer.Stop();
+      auto inferred = pair.matches ? std::move(*pair.matches) : match_pair(left, right, index);
       if (!inferred.ok()) {
         if (absl::IsNotFound(inferred.status())) {
         ++skipped_frame_pairs;
@@ -3684,6 +3964,10 @@ absl::Status create_control_points(
     frame_match_counts[index] = frame_matches.accepted.size();
     ++matched_frame_pairs;
     accepted_match_count += frame_matches.accepted.size();
+    if (!still_written[index] && frame_matches.accepted.size() > kept_match_count) {
+      kept_match_count = frame_matches.accepted.size();
+      kept_stills.emplace(index, std::move(pair.stills));
+    }
     // The inspection and solver consume the same per-pair selection. Pooling
     // these capped sets makes the final budget additive across matched pairs.
     candidates.push_back(
@@ -3716,7 +4000,7 @@ absl::Status create_control_points(
           "Control points found in " << matched_frame_pairs << "/" << input_files.size()
                                      << " synchronized camera frame pair" << (input_files.size() == 1 ? "" : "s")));
   report_calibration_progress("matching", "started", "Selecting and validating control-point matches");
-  if (is_cancelled && is_cancelled()) {
+  if (cancelled()) {
     return absl::CancelledError("Stitching calibration cancelled");
   }
   if (matched_frame_pairs == 0) {
@@ -3741,6 +4025,36 @@ absl::Status create_control_points(
                                      << (input_files.size() == 1 ? "" : "s")
                                      << (skipped_frame_pairs == 0 ? "" : TO_STRING(", skipped " << skipped_frame_pairs))
                                      << ")"));
+  // Hugin reads a candidate's two stills as files and copies them, EXIF and
+  // all, into the generation it publishes. Write and tag them here unless a
+  // plan, an inspection or an earlier candidate already did.
+  const auto prepare_stills = [&](size_t index) -> absl::Status {
+    if (still_written[index] && still_tagged[index])
+      return absl::OkStatus();
+    // scripts/calibration_timeline.py ends the stills' phase at Hugin's own
+    // optimizer start, which it knows by a message that begins "Preparing".
+    // This message must begin otherwise.
+    report_calibration_progress(
+        "optimizer", "started", "Saving the camera frames and capture metadata the panorama optimizer reads");
+    if (!still_written[index]) {
+      std::array<cv::Mat, 2> stills;
+      if (kept_stills && kept_stills->first == index)
+        stills = std::move(kept_stills->second);
+      kept_stills.reset();
+      if (stills[0].empty())
+        HM_ASSIGN_OR_RETURN(stills, read_stills(index));
+      auto right = run_ahead(
+          [&stills, &input_files, index] { return write_calibration_still(stills[1], input_files[index].second); });
+      const absl::Status left_status = write_calibration_still(stills[0], input_files[index].first);
+      const absl::Status right_status = right.get();
+      HM_RETURN_IF_ERROR(left_status);
+      HM_RETURN_IF_ERROR(right_status);
+      still_written[index] = true;
+    }
+    if (!still_tagged[index])
+      HM_RETURN_IF_ERROR(tag_stills({index}));
+    return absl::OkStatus();
+  };
   HuginProject::Options options;
   options.camera_configuration = backend_choices.camera.configuration;
   options.horizontal_fov = backend_choices.camera.horizontal_fov;
@@ -3830,6 +4144,7 @@ absl::Status create_control_points(
         return wait_for_crop_selection(game_dir, staging, expected, framing, expected_invalidation_id, is_cancelled);
       };
     }
+    HM_RETURN_IF_ERROR(prepare_stills(candidate.index));
     absl::Status configure_status = HuginProject::Configure(
         game_dir, input_files[candidate.index].first, input_files[candidate.index].second, selected, candidate_options);
     if (configure_status.ok()) {

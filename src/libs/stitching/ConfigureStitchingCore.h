@@ -118,6 +118,16 @@ struct CalibrationFrameInput {
   std::filesystem::path right_image;
   // Seeked offline writers report the physical PTS of the frame they decoded.
   std::shared_ptr<std::array<CalibrationFrameSource, 2>> decoded_sources;
+  // The image a writer would encode, as cv::imwrite takes it (8-bit BGR or
+  // BGRA, 16-bit BGR), without the file. When every captured pair of a set has
+  // its two readers, calibration matches from memory, encodes only the stills
+  // something reads and calls no writer, so those pairs need none. It calls a
+  // reader on the thread that called configure_stitching, never on a worker,
+  // and again when a still it did not keep has to be written. Any other set
+  // goes through the writers and the files, and needs both writers of every
+  // captured pair.
+  CalibrationImageReader left_reader;
+  CalibrationImageReader right_reader;
   const CalibrationFrameSource& source(size_t camera) const {
     return decoded_sources ? decoded_sources->at(camera) : camera == 0 ? left_source : right_source;
   }

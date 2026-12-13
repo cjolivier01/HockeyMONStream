@@ -54,6 +54,9 @@ BOUNDARIES = [
     (r"HSTREAM_CALIBRATION stage=input status=complete", "start to captured or retained frames", False),
     (r"HSTREAM_CALIBRATION stage=features status=started", "write and tag calibration stills", False),
     (r"HSTREAM_CALIBRATION stage=features status=complete", "load stills and match features", False),
+    # A solve from captured frames writes only the stills Hugin reads, after
+    # matching; the optimizer stage reports that first and Hugin's start second.
+    (r"HSTREAM_CALIBRATION stage=optimizer status=started message=Preparing", "write and tag the solve's stills", False),
     (r"HSTREAM_CALIBRATION stage=optimizer status=complete", "Hugin project and optimizer", False),
     (r"HSTREAM_CALIBRATION stage=projection status=complete", "projection", False),
     (r"HSTREAM_RINK_LEVELING status=ready", "before the leveling dialog", False),
