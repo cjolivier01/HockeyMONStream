@@ -16,9 +16,11 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -1632,6 +1634,177 @@ bool test_native_reframe(const std::filesystem::path& root) {
   return ok;
 }
 
+// A staged in-process render and what it was encoded from: two 120x80 cameras side by side on
+// a 200x80 canvas, 40 columns of overlap. The quarter pixel keeps every coordinate off (-1, -1),
+// which is how Hugin says it cannot transform a pixel.
+bool stage_render(const std::filesystem::path& directory, std::optional<hm::stitching::PanoramaRendered>* rendered) {
+  namespace fs = std::filesystem;
+  using namespace hm::stitching;
+  fs::remove_all(directory);
+  fs::create_directories(directory);
+  const std::string project = "p f2 w200 h80 v200\ni w120 h80 f0 v70 n\"left.png\"\ni w120 h80 f0 v70 n\"right.png\"\n";
+  std::ofstream(directory / "autooptimiser_out.pto") << project;
+  std::ofstream(directory / "hm_project.pto") << project;
+  std::ofstream(directory / "stitching_canvas_provenance") << "version=2\n";
+  for (int camera = 0; camera < 2; ++camera) {
+    cv::Mat still(80, 120, CV_8UC3);
+    for (int y = 0; y < still.rows; ++y)
+      for (int x = 0; x < still.cols; ++x)
+        still.at<cv::Vec3b>(y, x) = cv::Vec3b(
+            static_cast<uint8_t>(40 + x + 80 * camera),
+            static_cast<uint8_t>(60 + y),
+            static_cast<uint8_t>(90 + 40 * camera));
+    if (!cv::imwrite((directory / (camera == 0 ? "left.png" : "right.png")).string(), still))
+      return false;
+  }
+  PanoramaArtifactOptions options;
+  options.transform = [](int camera, const std::vector<cv::Point>& panorama, std::vector<cv::Point2d>* source) {
+    source->clear();
+    for (const cv::Point& pixel : panorama)
+      source->emplace_back(pixel.x - 80.0 * camera + 0.25, pixel.y + 0.25);
+    return absl::OkStatus();
+  };
+  options.rendered = &rendered->emplace();
+  const absl::Status status = RenderPanoramaArtifacts(directory, options);
+  if (!status.ok())
+    std::cerr << status << '\n';
+  return status.ok();
+}
+
+// The validation a staged in-process render gets before publication: on the renderer's images,
+// with the rules and statuses the decoded files get.
+bool test_staged_render_validation(const std::filesystem::path& root) {
+  namespace fs = std::filesystem;
+  using hm::stitching::HuginProject;
+  using hm::stitching::PanoramaRendered;
+  bool ok = true;
+  const fs::path directory = root / "staged-render";
+  std::optional<PanoramaRendered> rendered;
+  ::unsetenv("HM_STITCH_VALIDATE_STAGED_FILES");
+  if (!expect(stage_render(directory, &rendered), "the staged render fixture must render"))
+    return false;
+
+  // A sound render passes on its images, without a decode of its seam, and keeps them.
+  uint64_t decodes = HuginProject::SeamDecodesForTesting();
+  absl::Status status = HuginProject::ValidateStagedRender(directory, &rendered);
+  if (!status.ok())
+    std::cerr << status << '\n';
+  ok &= expect(
+      status.ok() && rendered.has_value() && HuginProject::SeamDecodesForTesting() == decodes,
+      "a staged render must validate on its images, without decoding its seam");
+  // The same files alone, as promotion and a Hugin render are validated, decode it.
+  std::optional<PanoramaRendered> none;
+  decodes = HuginProject::SeamDecodesForTesting();
+  status = HuginProject::ValidateStagedRender(directory, &none);
+  ok &= expect(
+      status.ok() && HuginProject::SeamDecodesForTesting() == decodes + 1,
+      "the staged files of a render must validate by themselves, with one decode of the seam");
+
+  // Each rule that rejects decoded maps and a decoded seam rejects the images with the same
+  // status. The defect is put in the images, where the files stay sound, and then in the files.
+  const cv::Rect inside(10, 10, 1, 1);
+  struct Defect {
+    const char* name;
+    const char* message;
+    std::function<void(PanoramaRendered*)> damage;
+  };
+  const std::vector<Defect> defects{
+      {"a pair with one coordinate unmapped",
+       "Hugin remap has inconsistent unmapped coordinates",
+       [&](PanoramaRendered* images) { images->maps.cameras[1].x(inside).setTo(65535); }},
+      {"a coordinate outside the source image",
+       "Hugin remap coordinate lies outside its source image",
+       [&](PanoramaRendered* images) { images->maps.cameras[0].y(inside).setTo(80); }},
+      {"maps that copy one source pixel",
+       "Hugin remap coordinate coverage is empty or geometrically degenerate for camera 1",
+       [](PanoramaRendered* images) {
+         images->maps.cameras[1].x.setTo(12);
+         images->maps.cameras[1].y.setTo(12);
+       }},
+      {"a seam that names one camera",
+       "PNG seam is uniform",
+       [](PanoramaRendered* images) { images->labels.setTo(255); }},
+  };
+  const auto write_images = [&](const PanoramaRendered& images) {
+    bool written = cv::imwrite((directory / "seam_file.png").string(), images.labels);
+    for (int camera = 0; camera < 2; ++camera) {
+      const std::string prefix = "mapping_000" + std::to_string(camera);
+      written = written && cv::imwrite((directory / (prefix + "_x.tif")).string(), images.maps.cameras[camera].x) &&
+          cv::imwrite((directory / (prefix + "_y.tif")).string(), images.maps.cameras[camera].y);
+    }
+    return written;
+  };
+  for (const Defect& defect : defects) {
+    if (!expect(stage_render(directory, &rendered), "the staged render fixture must render again"))
+      return false;
+    std::optional<PanoramaRendered> damaged = PanoramaRendered{};
+    for (size_t camera = 0; camera < 2; ++camera) {
+      damaged->maps.cameras[camera] = rendered->maps.cameras[camera];
+      damaged->maps.cameras[camera].x = rendered->maps.cameras[camera].x.clone();
+      damaged->maps.cameras[camera].y = rendered->maps.cameras[camera].y.clone();
+    }
+    damaged->maps.canvas = rendered->maps.canvas;
+    damaged->labels = rendered->labels.clone();
+    defect.damage(&*damaged);
+    const PanoramaRendered kept = *damaged;
+    const absl::Status in_memory = HuginProject::ValidateStagedRender(directory, &damaged);
+    none.reset();
+    const absl::Status files =
+        write_images(kept) ? HuginProject::ValidateStagedRender(directory, &none) : absl::UnknownError("not written");
+    if (in_memory.code() != files.code() || in_memory.message() != files.message())
+      std::cerr << "images: " << in_memory << "\nfiles: " << files << '\n';
+    ok &= expect(
+        absl::IsFailedPrecondition(in_memory) && in_memory.message().find(defect.message) != std::string_view::npos &&
+            in_memory.code() == files.code() && in_memory.message() == files.message(),
+        defect.name);
+  }
+
+  // Cancelled while the pairs are scanned.
+  if (!expect(stage_render(directory, &rendered), "the staged render fixture must render again"))
+    return false;
+  status = HuginProject::ValidateStagedRender(directory, &rendered, [] { return true; });
+  ok &= expect(absl::IsCancelled(status), "a validation cancelled during the scan must report the cancellation");
+
+  // Images that are not the staged files' own are not used, and not kept for anything later.
+  rendered->maps.cameras[1].rectangle.x += 1;
+  decodes = HuginProject::SeamDecodesForTesting();
+  status = HuginProject::ValidateStagedRender(directory, &rendered);
+  ok &= expect(
+      status.ok() && !rendered.has_value() && HuginProject::SeamDecodesForTesting() == decodes + 1,
+      "images placed elsewhere than the staged files must be dropped and the files validated");
+
+  // HM_STITCH_VALIDATE_STAGED_FILES=1 decodes the staged files as well and holds them to the
+  // images. A staged map or seam that is sound by itself and is not what was rendered passes
+  // without the switch and fails with it.
+  for (const char* altered : {"mapping_0001_y.tif", "seam_file.png"}) {
+    if (!expect(stage_render(directory, &rendered), "the staged render fixture must render again"))
+      return false;
+    ::setenv("HM_STITCH_VALIDATE_STAGED_FILES", "1", 1);
+    decodes = HuginProject::SeamDecodesForTesting();
+    status = HuginProject::ValidateStagedRender(directory, &rendered);
+    ok &= expect(
+        status.ok() && rendered.has_value() && HuginProject::SeamDecodesForTesting() > decodes,
+        "the staged-file switch must decode the files of a sound render and pass it");
+    PanoramaRendered other = *rendered;
+    if (std::string(altered) == "seam_file.png") {
+      other.labels = rendered->labels.clone();
+      other.labels(cv::Rect(100, 40, 4, 4)).setTo(rendered->labels.at<uint8_t>(40, 100) == 0 ? 255 : 0);
+    } else {
+      other.maps.cameras[1].y = rendered->maps.cameras[1].y.clone();
+      other.maps.cameras[1].y.at<uint16_t>(20, 30) =
+          static_cast<uint16_t>(other.maps.cameras[1].y.at<uint16_t>(20, 30) + 1);
+    }
+    ok &= expect(write_images(other), "an altered staged file must be written");
+    status = HuginProject::ValidateStagedRender(directory, &rendered);
+    ok &= expect(
+        absl::IsDataLoss(status), "the staged-file switch must catch a staged file that is not the rendered image");
+    ::unsetenv("HM_STITCH_VALIDATE_STAGED_FILES");
+    status = HuginProject::ValidateStagedRender(directory, &rendered);
+    ok &= expect(status.ok(), "without the switch the staged files are not decoded");
+  }
+  return ok;
+}
+
 } // namespace
 
 bool test_readonly_source_promotion(const std::filesystem::path& root) {
@@ -2629,6 +2802,7 @@ int main(int argc, char** argv) {
   ok &= test_partial_publication_rollback(root, root / "game");
   ok &= test_reframe_publication(root);
   ok &= test_native_reframe(root);
+  ok &= test_staged_render_validation(root);
 
   const std::string config_before_failed_selection = read_text_file(saved_state(promoted_game) / "config.yaml");
   const std::string generation_before_failed_selection = promoted_generation.ok() ? *promoted_generation : "";

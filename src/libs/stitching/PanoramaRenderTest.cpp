@@ -852,8 +852,11 @@ bool artifact_tests(const fs::path& root, stitching::PanoramaArtifactFormat form
   stitching::PanoramaArtifactOptions options;
   options.transform = transform_of(scene);
   options.format = format;
+  stitching::PanoramaRendered images;
+  options.rendered = &images;
   const fs::path directory = staged_scene<T>(root, "artifacts-" + form + "-" + std::to_string(bits));
   const absl::Status rendered = stitching::RenderPanoramaArtifacts(directory, options);
+  options.rendered = nullptr;
   if (!expect(rendered.ok(), depth + "the staged scene must render: " + rendered.ToString()))
     return false;
 
@@ -865,6 +868,18 @@ bool artifact_tests(const fs::path& root, stitching::PanoramaArtifactFormat form
   const absl::StatusOr<cv::Mat> panorama = seam.ok() ? stitching::ComposePanorama(*maps, *seam, stills) : seam.status();
   if (!expect(maps.ok() && seam.ok() && panorama.ok(), depth + "the library must render the same scene"))
     return false;
+
+  // What the render hands back is what it encoded: the library's maps and labels.
+  bool handed_back = images.maps.canvas == maps->canvas && images.labels.type() == CV_8UC1 &&
+      images.labels.size() == seam->labels.size() && cv::norm(images.labels, seam->labels, cv::NORM_INF) == 0;
+  for (size_t camera = 0; camera < 2 && handed_back; ++camera) {
+    const auto& given = images.maps.cameras[camera];
+    const auto& expected = maps->cameras[camera];
+    handed_back = given.rectangle == expected.rectangle && given.source == expected.source &&
+        given.x.size() == expected.x.size() && cv::norm(given.x, expected.x, cv::NORM_INF) == 0 &&
+        cv::norm(given.y, expected.y, cv::NORM_INF) == 0;
+  }
+  ok &= expect(handed_back, depth + "a render must hand back the maps and labels its files hold");
 
   const std::string software = compact ? "hstream panorama render 2" : "hstream panorama render 1";
   for (int camera = 0; camera < 2; ++camera) {

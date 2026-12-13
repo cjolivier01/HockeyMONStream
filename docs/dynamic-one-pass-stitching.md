@@ -157,6 +157,19 @@ reason is one line; what a failing `pano_trafo` printed is cut to its first. Aut
 `nona` as a single process, because its canvas carries margins no camera covers and can leave one camera out. So does a
 process started with `HM_STITCH_RENDERER=hugin`. Both paths go through the same validation, provenance and publication.
 
+The validation before publication holds every staged generation to the same rules: each coordinate pair is mapped or
+unmapped as a whole, a mapped pair addresses a pixel of its still, each camera maps enough of its rectangle, and the
+seam names both cameras. For `nona` and `enblend` output, and for a generation that is promoted from an experiment, it
+decodes the four coordinate maps and the seam from the staged files. For an in-process render it reads them from the
+images the renderer encoded those files from, which it still holds, on up to sixteen threads; of the files it reads
+what places them: that the required ones exist, the project's canvas and projection, each mapping file's header and
+placement tags with its first and last strip, the stills' headers, and that the seam fills the canvas. The files are
+lossless encodings of those images, which `panorama_render_test` holds for both forms. `HM_STITCH_VALIDATE_STAGED_FILES=1`
+in the environment is the diagnostic cross-check: the staged maps and seam are decoded as well, by the same code that
+validates the other path, and each has to equal its image, or publication fails with a data-loss status. Images that
+do not describe the staged placement, or a staged seam that does not fill the canvas, are not used: such a generation
+is validated from its files alone.
+
 A render that fails without declining takes the same path, after `Native stitch render failed (status); rendering with
 nona and enblend`. The renderer is new and the two tools are the reference, so an error inside it (an exception,
 memory, a file it could not write) does not stop a calibration they can finish. What is wrong with the input stops it

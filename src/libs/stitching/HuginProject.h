@@ -16,6 +16,7 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HomographyMaps.h"
 #include "hstream/src/libs/stitching/PanoramaCrop.h"
+#include "hstream/src/libs/stitching/PanoramaRender.h"
 
 namespace hm::stitching {
 
@@ -273,6 +274,19 @@ class HuginProject {
       int effective_canvas_width,
       int effective_canvas_height,
       double scale);
+
+  // The validation Configure and Reframe run on a staged generation before they
+  // publish it, exposed for its contract tests. With `rendered` holding what an
+  // in-process render encoded the staged maps and seam from, the coordinate
+  // pairs and the seam labels are checked on those images and the staged files
+  // by their headers and tags; HM_STITCH_VALIDATE_STAGED_FILES=1 also decodes
+  // the files, which then have to equal the images. Without it, or once it has
+  // been reset because the staged files are not those images' files, every
+  // check decodes the files. The rules and their statuses are the same.
+  static absl::Status ValidateStagedRender(
+      const std::filesystem::path& staging,
+      std::optional<PanoramaRendered>* rendered,
+      const std::function<bool()>& is_cancelled = {});
 
   // Builds all Hugin products in a private same-filesystem directory and only
   // publishes them into game_dir after every required mapping has validated.

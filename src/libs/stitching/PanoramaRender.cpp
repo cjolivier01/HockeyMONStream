@@ -2081,6 +2081,11 @@ absl::Status render_artifacts(
     status = finished;
   if (status.ok() && options.is_cancelled && options.is_cancelled())
     status = Cancelled();
+  // Every writer has ended: nothing reads the maps or the labels any more.
+  if (status.ok() && options.rendered != nullptr) {
+    options.rendered->maps = std::move(maps);
+    options.rendered->labels = std::move(seam.labels);
+  }
   return status;
 }
 

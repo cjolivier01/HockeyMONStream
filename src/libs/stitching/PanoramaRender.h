@@ -180,6 +180,15 @@ enum class PanoramaArtifactFormat {
 // comparing the two forms; any other value is an error.
 absl::StatusOr<PanoramaArtifactFormat> PanoramaArtifactFormatFromEnvironment();
 
+// What a render's files were encoded from: the maps as mapping_000N_x.tif and
+// mapping_000N_y.tif hold them, with each camera's rectangle, and the labels
+// seam_file.png holds (PanoramaSeam::labels). Both forms of the files are
+// lossless, so decoding them gives these images back.
+struct PanoramaRendered {
+  PanoramaMaps maps;
+  cv::Mat labels;
+};
+
 struct PanoramaArtifactOptions {
   PanoramaTransform transform;
   // Polled from many threads at once: the workers that interpolate, find the seam and fill the
@@ -187,6 +196,9 @@ struct PanoramaArtifactOptions {
   std::function<bool()> is_cancelled;
   // Unset: what PanoramaArtifactFormatFromEnvironment says.
   std::optional<PanoramaArtifactFormat> format;
+  // Receives what the files of a render that succeeds were encoded from, for a caller that
+  // checks or loads the images without decoding the files.
+  PanoramaRendered* rendered{nullptr};
 };
 
 // Renders `directory/autooptimiser_out.pto` with `left.png` and `right.png`
