@@ -173,8 +173,9 @@ decode that many frames to return the first; one thread returns it sooner and
 leaves the cores to the session. A camera with a start is another matter:
 OpenCV reaches the start by decoding forward from a keyframe before it, dozens
 of frames of a recording that has a keyframe every second, and one thread is
-then the slowest way there. Such a read uses four threads. The frame's bytes
-are the same whatever the count.
+then the slowest way there. Such a read uses six threads: on a host of eight
+cores six do as four do, and on the Jetson's twelve they return the frame
+seconds sooner. The frame's bytes are the same whatever the count.
 [calibration-wall-time.md](calibration-wall-time.md) has the figures.
 
 The count is a setting OpenCV has from 4.7. A build against an older one,

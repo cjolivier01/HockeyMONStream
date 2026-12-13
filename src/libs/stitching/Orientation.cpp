@@ -40,14 +40,16 @@ absl::StatusOr<cv::Mat> orientation_internal::read_orientation_frame(
   // frames on every core to return it, and one thread returns it sooner. A
   // camera start is reached by decoding forward from a keyframe before it,
   // dozens of frames in these recordings: there one thread is the slowest
-  // choice, and four return the frame sooner than the default does beside
-  // the other camera's read (docs/calibration-wall-time.md has the figures).
+  // choice, and the default is slower than a few beside the other camera's
+  // read and the session. Six is what serves both hosts it was measured on:
+  // on eight cores it does as four do, and on the Jetson's twelve it returns
+  // the frame seconds sooner (docs/calibration-wall-time.md has the figures).
   // The frame is the same whatever the count. The setting is FFmpeg's; a
   // file its backend does not open is opened as before. OpenCV has the
   // setting from 4.7: an older one, Ubuntu 24.04's 4.6 among them, reads
   // with FFmpeg's default count.
 #if CV_VERSION_MAJOR > 4 || (CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7)
-  const int decoder_threads = start_seconds > 0 ? 4 : 1;
+  const int decoder_threads = start_seconds > 0 ? 6 : 1;
   cv::VideoCapture capture(file, cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, decoder_threads});
   if (!capture.isOpened())
     capture.open(file);
