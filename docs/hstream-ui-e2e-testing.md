@@ -127,14 +127,26 @@ prints as `clean-leveling-applied=1`. A variable that is set but unusable
 fails the case. `HSTREAM_UI_E2E_TIMEOUT_MS` can raise this case's 300 s limit.
 In Stitching Calibration mode the case accepts a pending Program mask, as the
 fresh case does: a clean run solves again and calibration mode leaves the mask
-for the next Program run. After the Clean click the run log must report
+for the next Program run. Clean Stitching runs in the desktop's own process:
+the log holds `stitching calibration invalidation manual`, then the
+`HSTREAM_TIMING scope=calibration step=invalidate` record with what it took
+and how many files it removed. After the Clean click the run log must report
 `stitching calibration clean complete`, or the case fails at once and prints
-what the log holds instead: a busy admission or a failed helper only writes a
-line there, and a disabled button ignores the click. Only Play opens the
-ownership dialog when the game's admission is busy; the case closes it and
-fails. With the game's own values this is the run
+what the log holds instead: a busy admission or a failed cleanup only writes a
+line there, and a disabled button ignores the click. Where the click was
+ignored, or the game's own operations never retired before it, the failure
+names the window's state, which is `BUSY: game locked` for a game another
+operation owns. Only Play opens the ownership dialog when the game's
+admission is busy; the case closes it and fails. With the game's own values
+this is the run
 `docs/calibration-wall-time.md` times; `scripts/calibration_timeline.py` reads
 the printed log.
+
+The unit suite has the same guard where its cleanup cases live: the Play
+clicks of `test_nonzero_user_stitch_frame_default` go through `play()`, so a
+busy admission there fails with "The game's admission was busy when Play was
+clicked" instead of blocking in the dialog until the suite's time limit. The
+suite's other Play clicks have no such guard.
 
 For the focused Drawing/source-seek regression, use
 `HSTREAM_UI_E2E_EFFECTS_OBSERVE_ONLY=1` and an explicit

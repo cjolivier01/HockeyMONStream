@@ -34,6 +34,12 @@ std::string StepTimingRecord(
     std::chrono::steady_clock::duration elapsed,
     std::string_view detail = {});
 
+// How long ago the kernel started this process: exec, dynamic linking and
+// whatever main() ran before it asks. A re-exec keeps the process, so the time
+// before it counts. The kernel counts the start in clock ticks, 10 ms. Zero
+// where /proc cannot say.
+std::chrono::steady_clock::duration TimeSinceProcessStart();
+
 // Reports the time from construction to Stop() or destruction, once.
 class ScopedStepTimer {
  public:

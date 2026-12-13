@@ -419,7 +419,8 @@ void restart_pending_reset(const QString& binary, const fs::path& source, const 
 
 void clean_stitching(const QString& binary, const fs::path& source) {
   const auto original = read(source / "_hockeymon/config.yaml");
-  for (const char* kind : {"clean", "hash", "directory-alias", "artifact-alias", "unclaimed-clean", "retired-state"}) {
+  for (const char* kind :
+       {"clean", "hash", "directory-alias", "artifact-alias", "unclaimed-clean", "retired-state", "pending-view"}) {
     QTemporaryDir temporary;
     const fs::path root(temporary.path().toStdString()), game = root / "game";
     fs::copy(source, game, fs::copy_options::recursive);
@@ -427,8 +428,18 @@ void clean_stitching(const QString& binary, const fs::path& source) {
     config["stitching"]["auto_input_lens_frozen"] = true;
     config["hstream_ui"]["show_crop_dialog"] = true;
     config["hstream_ui"]["show_leveling_dialog"] = true;
-    write(game / "_hockeymon/config.yaml", YAML::Dump(config));
     const std::string name(kind);
+    if (name == "pending-view") {
+      // A staged Reset, or a reframe that stopped: the cleanup itself refuses to
+      // delete the alignment such an edit would reuse. An explicit Clean
+      // cancels the edit first, as the desktop's and the CLI's do.
+      auto state = config["hstream_ui"]["stitching_calibration"];
+      state["status"] = "pending";
+      state["stale_from"] = "canvas";
+      state["artifacts_invalidated"] = true;
+      state["reframe"] = "a pending view edit";
+    }
+    write(game / "_hockeymon/config.yaml", YAML::Dump(config));
     const bool rejected = name == "hash" || name == "directory-alias" || name == "artifact-alias";
     if (name == "directory-alias")
       fs::create_directory_symlink(source, game / "cam1");
@@ -456,11 +467,14 @@ void clean_stitching(const QString& binary, const fs::path& source) {
             !fs::exists(game / "_hockeymon/hm_project.pto") && !fs::exists(game / "_hockeymon/mapping_0000.tif") &&
             !fs::exists(game / "_hockeymon/stitching_generation_id") &&
             !stored["hstream_ui"]["stitching_calibration"]["status"] &&
+            !stored["hstream_ui"]["stitching_calibration"]["reframe"] &&
             stored["stitching"]["auto_input_lens_frozen"].as<bool>() &&
             stored["hstream_ui"]["stitching_calibration"]["control_points"].as<int>() == 1500 &&
             stored["hstream_ui"]["show_crop_dialog"].as<bool>() &&
             stored["hstream_ui"]["show_leveling_dialog"].as<bool>(),
         "Clean retires the solve while preserving sampling, iteration and frozen optics");
+    if (name == "pending-view")
+      continue;
     if (name == "retired-state") {
       stored["rink"]["stitched_output_pending_generation"] = "old-generation";
       write(game / "_hockeymon/config.yaml", YAML::Dump(stored));

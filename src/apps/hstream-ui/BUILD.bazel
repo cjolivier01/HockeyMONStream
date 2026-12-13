@@ -1124,6 +1124,8 @@ cc_library(
         "//src/libs/stitching:stitching_algorithms",
         "//src/libs/stitching:stitching_reframe",
         "//src/libs/stitching:stitching_calibration_controls",
+        "//src/libs/stitching:stitching_core",
+        "//src/libs/common:step_timing",
         "//src/libs/stitching:video_discovery",
         "@qt//:qt_widgets",
         "@yaml-cpp",
@@ -1312,7 +1314,6 @@ cc_test(
         "//src/apps/hstream-job:hstream-job",
         "//configs:play_tracker_config.yaml",
         "//configs:ds_hockey_app_config.yaml",
-        "//configs:ds_hockey_configure_stitching.yaml",
         "//configs:config_infer_yolov8_hockey.yaml",
         "//configs:config_infer_yolov8_hockey_fp16.yaml",
         "//configs:config_infer_yolov8_hockey_bf16.yaml",
@@ -1509,7 +1510,6 @@ cc_test(
     data = [
         "//configs:play_tracker_config.yaml",
         "//configs:ds_hockey_app_config.yaml",
-        "//configs:ds_hockey_configure_stitching.yaml",
         "//configs:config_infer_yolov8_hockey.yaml",
         "//configs:config_infer_yolov8_hockey_fp16.yaml",
         "//configs:config_infer_yolov8_hockey_bf16.yaml",
@@ -1545,7 +1545,6 @@ cc_test(
     data = [
         "//configs:play_tracker_config.yaml",
         "//configs:ds_hockey_app_config.yaml",
-        "//configs:ds_hockey_configure_stitching.yaml",
         "//configs:config_infer_yolov8_hockey.yaml",
         "//configs:config_infer_yolov8_hockey_fp16.yaml",
         "//configs:config_infer_yolov8_hockey_bf16.yaml",
@@ -2036,7 +2035,6 @@ cc_test(
     data = [
         "//configs:play_tracker_config.yaml",
         "//configs:ds_hockey_app_config.yaml",
-        "//configs:ds_hockey_configure_stitching.yaml",
         "//configs:config_infer_yolov8_hockey.yaml",
         "//configs:config_infer_yolov8_hockey_fp16.yaml",
         "//configs:config_infer_yolov8_hockey_bf16.yaml",

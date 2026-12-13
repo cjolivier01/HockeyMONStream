@@ -633,13 +633,14 @@ std::string to_regex_pattern(const std::string& wildcard_pattern) {
   return out;
 }
 
-absl::StatusOr<size_t> clean_files_matching(const fs::path& game_dir, const std::string& pattern) {
-  size_t removed = 0;
+// Adds each file to `removed` as it is deleted, so that a cleanup that fails
+// part-way still says what it removed.
+absl::Status clean_files_matching(const fs::path& game_dir, const std::string& pattern, size_t& removed) {
   if (pattern.find('*') == std::string::npos) {
     size_t direct_removed = 0;
     HM_ASSIGN_OR_RETURN(direct_removed, remove_file_if_present(game_dir / pattern));
     removed += direct_removed;
-    return removed;
+    return absl::OkStatus();
   }
 
   std::regex rgx(to_regex_pattern(pattern));
@@ -649,7 +650,7 @@ absl::StatusOr<size_t> clean_files_matching(const fs::path& game_dir, const std:
       return absl::InternalError(
           TO_STRING("Failed to inspect game directory \"" << game_dir.string() << "\": " << ec.message()));
     }
-    return 0;
+    return absl::OkStatus();
   }
 
   for (auto it = fs::directory_iterator(game_dir, ec); it != fs::directory_iterator(); it.increment(ec)) {
@@ -675,7 +676,7 @@ absl::StatusOr<size_t> clean_files_matching(const fs::path& game_dir, const std:
     return absl::InternalError(
         TO_STRING("Failed to iterate stitch game directory \"" << game_dir.string() << "\": " << ec.message()));
   }
-  return removed;
+  return absl::OkStatus();
 }
 
 std::optional<YAML::Node> map_child(const YAML::Node& node, const std::string& key) {
@@ -1920,11 +1921,25 @@ absl::Status save_stitched_image(
 
 namespace {
 
+// Whether the game has a saved configuration. A failure to find out is a
+// status like every other the cleanup reports: its callers include the
+// desktop, which an exception would end.
+absl::StatusOr<bool> private_config_exists(const fs::path& config_path) {
+  std::error_code error;
+  const bool exists = fs::exists(config_path, error);
+  if (error)
+    return absl::InternalError(
+        TO_STRING("Failed to inspect private config \"" << config_path.string() << "\": " << error.message()));
+  return exists;
+}
+
 absl::StatusOr<bool> read_stitching_invalidation_cleanup_state(
     const fs::path& config_path,
     const std::string& expected_invalidation_id) {
+  bool has_config = false;
+  HM_ASSIGN_OR_RETURN(has_config, private_config_exists(config_path));
   try {
-    const YAML::Node cfg = fs::exists(config_path) ? YAML::LoadFile(config_path.string()) : YAML::Node();
+    const YAML::Node cfg = has_config ? YAML::LoadFile(config_path.string()) : YAML::Node();
     HM_RETURN_IF_ERROR(validate_pending_stitching_invalidation(cfg, expected_invalidation_id));
     YAML::Node calibration;
     if (cfg && cfg.IsMap()) {
@@ -1958,7 +1973,10 @@ absl::StatusOr<bool> is_stitching_invalidation_cleanup_applied(
 absl::Status clean_stitching_artifacts_impl(
     const std::string& game_dir,
     bool preserve_synchronized_inputs,
-    const std::string& expected_invalidation_id) {
+    const std::string& expected_invalidation_id,
+    size_t* removed_count) {
+  if (removed_count)
+    *removed_count = 0;
   if (game_dir.empty()) {
     return absl::InvalidArgumentError("Missing game directory");
   }
@@ -1980,7 +1998,10 @@ absl::Status clean_stitching_artifacts_impl(
     return config_transaction.status();
 
   const fs::path cfg_file_path = hm::game_storage::StateDirectory(game_dir_path) / "config.yaml";
-  if (fs::exists(cfg_file_path)) {
+  // Asked once: the config lock held here keeps the file from appearing or going.
+  bool has_config = false;
+  HM_ASSIGN_OR_RETURN(has_config, private_config_exists(cfg_file_path));
+  if (has_config) {
     try {
       if (HasStitchingReframeIntent(YAML::LoadFile(cfg_file_path.string())))
         return absl::FailedPreconditionError(
@@ -1993,7 +2014,7 @@ absl::Status clean_stitching_artifacts_impl(
   }
   // A retained plan binds the camera offsets and exact paired inputs. Even an
   // explicit clean only invalidates the solve until that plan is replaced.
-  if (!preserve_synchronized_inputs && fs::exists(cfg_file_path)) {
+  if (!preserve_synchronized_inputs && has_config) {
     try {
       std::string selected_fingerprint;
       HM_ASSIGN_OR_RETURN(
@@ -2012,12 +2033,12 @@ absl::Status clean_stitching_artifacts_impl(
       return absl::AbortedError("Stitching cleanup invalidation was already applied before artifact deletion");
   }
 
-  size_t removed_files = 0;
-  auto clean_pattern = [&](const std::string& pattern) -> absl::Status {
-    size_t removed = 0;
-    HM_ASSIGN_OR_RETURN(removed, clean_files_matching(hm::game_storage::StateDirectory(game_dir_path), pattern));
-    removed_files += removed;
-    return absl::OkStatus();
+  // Counted in the caller's variable where there is one: it then holds what
+  // was removed when a later deletion or the config publication fails.
+  size_t counted_here = 0;
+  size_t& removed_files = removed_count ? *removed_count : counted_here;
+  auto clean_pattern = [&](const std::string& pattern) {
+    return clean_files_matching(hm::game_storage::StateDirectory(game_dir_path), pattern, removed_files);
   };
   HM_RETURN_IF_ERROR(clean_pattern("hm_project.pto"));
   HM_RETURN_IF_ERROR(clean_pattern("autooptimiser_out.pto"));
@@ -2038,7 +2059,7 @@ absl::Status clean_stitching_artifacts_impl(
     HM_RETURN_IF_ERROR(clean_pattern("right.png"));
   }
 
-  if (fs::exists(cfg_file_path)) {
+  if (has_config) {
     try {
       YAML::Node cfg = YAML::LoadFile(cfg_file_path.string());
       if (preserve_synchronized_inputs) {
@@ -2069,14 +2090,20 @@ absl::Status clean_stitching_artifacts_impl(
   return hm::game_storage::RefreshManifest(game_dir, "clean-stitching");
 }
 
-absl::Status clean_stitching_artifacts(const std::string& game_dir, const std::string& expected_invalidation_id) {
-  return clean_stitching_artifacts_impl(game_dir, /*preserve_synchronized_inputs=*/false, expected_invalidation_id);
+absl::Status clean_stitching_artifacts(
+    const std::string& game_dir,
+    const std::string& expected_invalidation_id,
+    size_t* removed_files) {
+  return clean_stitching_artifacts_impl(
+      game_dir, /*preserve_synchronized_inputs=*/false, expected_invalidation_id, removed_files);
 }
 
 absl::Status clean_stitching_artifacts_from_control_points(
     const std::string& game_dir,
-    const std::string& expected_invalidation_id) {
-  return clean_stitching_artifacts_impl(game_dir, /*preserve_synchronized_inputs=*/true, expected_invalidation_id);
+    const std::string& expected_invalidation_id,
+    size_t* removed_files) {
+  return clean_stitching_artifacts_impl(
+      game_dir, /*preserve_synchronized_inputs=*/true, expected_invalidation_id, removed_files);
 }
 
 enum class SeamValidationMode {
@@ -7010,12 +7037,14 @@ absl::Status configure_orientation(
   fs::path model_path;
   HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
   std::unique_ptr<RinkSegmentation> model;
+  hm::ScopedStepTimer model_timer("startup", "roles-model");
   HM_ASSIGN_OR_RETURN(model, RinkSegmentation::Create(model_path.string(), [] {
                         report_calibration_progress(
                             "orientation",
                             "started",
                             "GPU memory exhausted; finding the rink for camera orientation on CPU (may take longer)");
                       }));
+  model_timer.Stop();
   return configure_game_orientation(
       game_dir,
       [&](const cv::Mat& image) {

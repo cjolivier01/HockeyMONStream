@@ -71,6 +71,7 @@
 #include "hstream/src/libs/common/PlayTrackerConfigRoles.h"
 #include "hstream/src/libs/common/Process.h"
 #include "hstream/src/libs/common/Status.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/TensorRtGpuIdentity.h"
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/common/VideoBitrate.h"
@@ -6742,11 +6743,10 @@ absl::Status Configurator::gather_stitching_videos(
     std::vector<std::string>& right_files,
     YAML::Node& offsets) {
   stitching::SynchronizationMethod sync_method;
+  std::string sync_method_name;
   try {
-    HM_ASSIGN_OR_RETURN(
-        sync_method,
-        stitching::parse_synchronization_method(
-            get_node_value<std::string>(config_, "stitching.sync_method", "audio")));
+    sync_method_name = get_node_value<std::string>(config_, "stitching.sync_method", "audio");
+    HM_ASSIGN_OR_RETURN(sync_method, stitching::parse_synchronization_method(sync_method_name));
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError("Invalid stitching.sync_method: " + std::string(error.what()));
   }
@@ -6758,6 +6758,7 @@ absl::Status Configurator::gather_stitching_videos(
   right_files = explicit_selection.right;
   bool explicit_left = explicit_selection.left_is_explicit;
   bool explicit_right = explicit_selection.right_is_explicit;
+  hm::ScopedStepTimer roles_timer("startup", "roles", explicit_left || explicit_right ? "explicit" : "reused");
 
   stitching::CameraSourceStarts source_starts;
   HM_ASSIGN_OR_RETURN(
@@ -6840,6 +6841,7 @@ absl::Status Configurator::gather_stitching_videos(
   }
 
   if (left_files.empty() && right_files.empty() && !videos.count("left") && !videos.count("right")) {
+    roles_timer.set_detail("inferred");
     stitching::CameraFrameFlips flips;
     HM_ASSIGN_OR_RETURN(
         flips, stitching::ReadCameraFrameFlips(get_node(config_, "stitching.input_cameras").value_or(YAML::Node())));
@@ -6851,6 +6853,7 @@ absl::Status Configurator::gather_stitching_videos(
   }
 
   if (left_files.empty() && right_files.empty() && videos.count("left") && videos.count("right")) {
+    roles_timer.set_detail("named");
     const stitching::VideoChapter& left_chapter = videos.at("left");
     const stitching::VideoChapter& right_chapter = videos.at("right");
     // Never intersect chapter-number keys here. Doing so drops whole files when camera chapter boundaries differ.
@@ -6868,6 +6871,8 @@ absl::Status Configurator::gather_stitching_videos(
     }
   }
 
+  roles_timer.Stop();
+  hm::ScopedStepTimer sync_timer("startup", "sync", "reused");
   if (!left_files.empty() && !right_files.empty()) {
     HM_RETURN_IF_ERROR(
         stitching::ValidateCameraSourceStarts(source_starts, game_dir, {left_files.front(), right_files.front()}));
@@ -6879,6 +6884,7 @@ absl::Status Configurator::gather_stitching_videos(
     if (source_starts != synchronized_starts ||
         !has_node(config_, "game.stitching.frame_offsets.left", /*non_null=*/true) ||
         !has_node(config_, "game.stitching.frame_offsets.right", /*non_null=*/true) || force) {
+      sync_timer.set_detail(sync_method_name);
       std::vector<std::string> left_paths, right_paths;
       for (const auto& file : left_files)
         left_paths.push_back(file_maybe_in_game_dir(file));
@@ -9810,32 +9816,23 @@ absl::Status Configurator::complete_configuration(
     HM_RETURN_IF_ERROR(reconcile_selected_frame_count_override(clean_expected_invalidation_id));
   if (has_stitching_cleanup_owner && (clean_requested || force) && stitching::HasStitchingReframeIntent(config_)) {
     // Explicit clean/force supersedes the view request. Clear it before any
-    // deletion under the same artifact -> config lock order as publication.
-    auto artifacts = stitching::HuginProject::RecoverAndLock(game_dir);
-    if (!artifacts.ok())
-      return artifacts.status();
-    auto transaction = stitching::GameConfigTransactionLock::Acquire(game_dir);
-    if (!transaction.ok())
-      return transaction.status();
-    try {
-      YAML::Node latest = YAML::LoadFile((hm::game_storage::StatePath(game_dir, "config.yaml")).string());
-      if (YAML::Dump(latest["hstream_ui"]["stitching_calibration"]) !=
-          YAML::Dump(private_config_["hstream_ui"]["stitching_calibration"]))
-        return absl::AbortedError("Calibration changed before explicit recalibration");
-      stitching::ClearStitchingReframeIntent(latest);
-      latest["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = false;
-      HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(latest) + "\n"));
-      config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(latest["hstream_ui"]["stitching_calibration"]);
-      private_config_ = YAML::Clone(latest);
-      persisted_private_config_ = YAML::Clone(latest);
-    } catch (const YAML::Exception& error) {
-      return absl::InvalidArgumentError("Cannot cancel the pending view edit: " + std::string(error.what()));
+    // deletion, as the desktop's and the browser's Clean do.
+    std::optional<YAML::Node> latest;
+    HM_ASSIGN_OR_RETURN(
+        latest,
+        stitching::CancelStitchingReframeIntent(game_dir, private_config_["hstream_ui"]["stitching_calibration"]));
+    if (latest) {
+      config_["hstream_ui"]["stitching_calibration"] = YAML::Clone((*latest)["hstream_ui"]["stitching_calibration"]);
+      private_config_ = YAML::Clone(*latest);
+      persisted_private_config_ = YAML::Clone(*latest);
     }
   }
   // Resolve desired optics before comparing with the saved solver snapshot.
   // Changed metadata needs a new solve, even when this launch also edits the view.
-  if (!clean_requested && has_active_hmstitcher)
+  if (!clean_requested && has_active_hmstitcher) {
+    hm::ScopedStepTimer optics_timer("startup", "optics");
     HM_RETURN_IF_ERROR(resolve_effective_stitching_camera(force));
+  }
   if (!clean_requested && !force && has_active_hmstitcher &&
       (get_node_value(private_config_, "hstream_ui.stitching_calibration.status", std::string()) == "complete" ||
        stitching::HasStitchingReframeIntent(config_))) {
@@ -10133,9 +10130,12 @@ absl::Status Configurator::complete_configuration(
       clean_requested || auto_clean_pending_invalidation || (force && !stitching_artifacts_precleaned);
   if (has_cleanup_owner && should_clean_stitching) {
     YAML::Node preserved_pipeline = config_["pipeline"];
+    hm::ScopedStepTimer invalidate_timer(
+        "calibration", "invalidate", effective_clean_from_control_points ? "control-points" : "all");
     absl::Status clean_status = effective_clean_from_control_points
         ? stitching::clean_stitching_artifacts_from_control_points(game_dir.string(), effective_invalidation_id)
         : stitching::clean_stitching_artifacts(game_dir.string(), effective_invalidation_id);
+    invalidate_timer.Stop();
     if (!clean_status.ok()) {
       if (clean_requested || auto_clean_pending_invalidation || (force && !effective_invalidation_id.empty())) {
         return clean_status;
@@ -10181,6 +10181,7 @@ absl::Status Configurator::complete_configuration(
   const bool is_camera_source = !camera_sources.empty();
 
   bool pipeline_has_hmstitcher = has_active_hmstitcher;
+  hm::ScopedStepTimer artifacts_timer("startup", "artifacts");
   if (pipeline_has_hmstitcher && !reframe_requested) {
     HM_RETURN_IF_ERROR(invalidate_rotation_dependent_cache_if_needed(game_dir));
     HM_RETURN_IF_ERROR(invalidate_canvas_dependent_cache_if_needed(game_dir));
@@ -10189,6 +10190,7 @@ absl::Status Configurator::complete_configuration(
   // the one-pass startup position only after the effective runtime rotation
   // and canvas constraints have been applied.
   HM_RETURN_IF_ERROR(setup_stitcher_and_masks(pipeline, game_dir, force, pipeline_has_hmstitcher));
+  artifacts_timer.Stop();
   const auto claim_runtime_calibration = [&]() -> absl::Status {
     if (!stitching_calibration_required_)
       return absl::OkStatus();
@@ -10276,6 +10278,7 @@ absl::Status Configurator::complete_configuration(
 
   if (!is_camera_source && pipeline_has_hmstitcher) {
     HM_RETURN_IF_ERROR(gather_stitching_videos(game_dir, force, left_files, right_files, offsets));
+    hm::ScopedStepTimer format_timer("startup", "source-format");
     HM_RETURN_IF_ERROR(apply_frame_offsets_and_sizes(left_files, right_files, offsets, ww, hh, area, pipeline));
   }
   HM_RETURN_IF_ERROR(set_output_dimensions(
@@ -10328,7 +10331,9 @@ absl::Status Configurator::complete_configuration(
   }
   if (stitching_calibration_only)
     HM_RETURN_IF_ERROR(configure_stitching_calibration_archive_name(pipeline));
+  hm::ScopedStepTimer depth_timer("startup", "bit-depth");
   HM_RETURN_IF_ERROR(configure_source_bit_depth(pipeline, source_bit_depth_paths, stitching_calibration_only));
+  depth_timer.Stop();
   const bool calibration_required_before_precision = stitching_calibration_required_;
   HM_RETURN_IF_ERROR(finalize_rink_mask_input_precision(pipeline));
   if (!calibration_required_before_precision && stitching_calibration_required_)

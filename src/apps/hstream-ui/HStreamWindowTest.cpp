@@ -10,6 +10,7 @@
 #include "hstream/src/libs/common/GpuMemoryProfile.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
@@ -888,8 +889,7 @@ for line in sys.stdin:
     window->active_force_reconfigure_ = false;
     freezeCalibrationControls(window);
     bool required = false;
-    const bool prepared = window->prepareStitchingCalibrationRun(
-        "/bin/true", window->pipelineWorkingDirectory(), QProcessEnvironment::systemEnvironment(), &required);
+    const bool prepared = window->prepareStitchingCalibrationRun(&required);
     window->active_run_game_id_ = prior_game;
     return prepared;
   }
@@ -2628,6 +2628,24 @@ void activate(QAbstractButton* button, bool confirm_stop = true) {
   }
 }
 
+// Clicks Play. Play opens a modal ownership dialog when the game's admission
+// is held, even for the instant one of the window's own background readers
+// takes its lock, and nothing here answers that dialog: the click would block
+// until the suite's time limit. Closes the dialog instead and fails the case.
+bool play(HStreamWindow* window, QAbstractButton* start) {
+  bool admission_busy = false;
+  QTimer ownership;
+  QObject::connect(&ownership, &QTimer::timeout, window, [window, &admission_busy] {
+    if (auto* dialog = window->findChild<QDialog*>("gameOwnershipDialog"); dialog && dialog->isVisible()) {
+      admission_busy = true;
+      dialog->reject();
+    }
+  });
+  ownership.start(100);
+  activate(start);
+  return expect(!admission_busy, "The game's admission was busy when Play was clicked");
+}
+
 // Runs `open`, which blocks inside the crop editor's exec(), and hands the
 // dialog to `handle` once it is really on screen; the dialog is cancelled
 // afterwards unless `handle` already dismissed it. Returns whether one opened.
@@ -2746,6 +2764,46 @@ int list_match_count(QListWidget* list, const QString& text) {
   return matches;
 }
 
+// Runs an action once, in the window's own thread, at the moment the desktop
+// logs that it has invalidated a calibration: after the cleanup returned and
+// before the desktop checks that the cleanup still owns that calibration. The
+// invalidation runs in this process, so this is where a test can stand in for
+// another process that changes the game in between.
+class AfterStitchingInvalidation {
+ public:
+  AfterStitchingInvalidation(HStreamWindow* window, std::function<void()> action) {
+    auto* log = window->findChild<QTextEdit*>("runtimeLog");
+    const QString record = "HSTREAM_TIMING scope=calibration step=invalidate ";
+    const int seen = window->logText().count(record);
+    auto done = std::make_shared<bool>(false);
+    connection_ =
+        QObject::connect(log, &QTextEdit::textChanged, [window, record, seen, done, action = std::move(action)]() {
+          if (*done || window->logText().count(record) == seen)
+            return;
+          *done = true;
+          action();
+        });
+  }
+  ~AfterStitchingInvalidation() {
+    QObject::disconnect(connection_);
+  }
+
+ private:
+  QMetaObject::Connection connection_;
+};
+
+// What another process's newer invalidation leaves in a game: a calibration
+// that is stale from its inputs and belongs to no cleanup.
+void publish_newer_input_invalidation(const fs::path& game) {
+  YAML::Node superseded = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+  YAML::Node calibration = superseded["hstream_ui"]["stitching_calibration"];
+  calibration["stale_from"] = "input";
+  calibration.remove("invalidation_id");
+  const auto published = hm::stitching::publish_game_config(game, YAML::Dump(superseded) + "\n");
+  if (!published.ok())
+    std::cerr << "Could not publish the superseding invalidation: " << published << '\n';
+}
+
 bool write_fake_video(const QString& path) {
   QFile file(path);
   if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -2836,35 +2894,6 @@ bool write_fake_runner(const QString& path) {
   file.write("    print('Scoreboard corners are not configured. Open this private, expiring URL:', flush=True)\n");
   file.write("    print('  http://127.0.0.1:45678/?token=' + ('a' * 64), flush=True)\n");
   file.write("    print('Scoreboard overlay disabled by config reload', flush=True)\n");
-  file.write("if '--clean' in sys.argv[1:] or '--clean-from-control-points' in sys.argv[1:]:\n");
-  file.write("    if os.environ.get('HSTREAM_UI_TEST_CLEAN_INVALIDATE_INPUT') == '1':\n");
-  file.write("        game_id = sys.argv[sys.argv.index('-g') + 1]\n");
-  file.write("        config_path = os.path.join(os.environ['HM_GAME_DIR'], game_id, '_hockeymon', 'config.yaml')\n");
-  file.write("        with open(config_path, 'r', encoding='utf-8') as source:\n");
-  file.write("            config_text = source.read()\n");
-  file.write("        config_text = config_text.replace('stale_from: features', 'stale_from: input')\n");
-  file.write(
-      "        config_text = ''.join(line for line in config_text.splitlines(True) if 'invalidation_id:' not in line)\n");
-  file.write("        with open(config_path, 'w', encoding='utf-8') as destination:\n");
-  file.write("            destination.write(config_text)\n");
-  file.write("    if os.environ.get('HSTREAM_UI_TEST_CLEAN_RESULT') == 'failure':\n");
-  file.write("        print('clean runner forced failure', flush=True)\n");
-  file.write("        sys.exit(8)\n");
-  file.write("    if os.environ.get('HSTREAM_UI_TEST_SIMULATE_CLEAN_ARTIFACTS') == '1':\n");
-  file.write("        import glob\n");
-  file.write("        game_id = sys.argv[sys.argv.index('-g') + 1]\n");
-  file.write("        game_dir = os.path.join(os.environ['HM_GAME_DIR'], game_id, '_hockeymon')\n");
-  file.write("        for pattern in ['hm_project.pto', 'autooptimiser_out.pto', '*.pto', 'mapping_*.tif',\n");
-  file.write("                        'mapping_*.tiff', 'stitching_canvas_provenance', 'stitch_generation',\n");
-  file.write("                        'panorama.tif', 'seam_file.png', 'matches.png', 'keypoints.png', 's.png',\n");
-  file.write("                        'rink_mask_*.png', 'left.png', 'right.png']:\n");
-  file.write("            for path in glob.glob(os.path.join(game_dir, pattern)):\n");
-  file.write("                try:\n");
-  file.write("                    os.remove(path)\n");
-  file.write("                except FileNotFoundError:\n");
-  file.write("                    pass\n");
-  file.write("    print('clean runner exiting', flush=True)\n");
-  file.write("    sys.exit(0)\n");
   file.write("sys.stdout.write('\\033[34mANSI')\n");
   file.write("sys.stdout.flush()\n");
   file.write("time.sleep(0.05)\n");
@@ -3939,9 +3968,7 @@ bool test_path_preferences() {
     const QString selected_marker = second + "/shared/_hockeymon/matches.png";
     if (!write_fake_video(old_marker) || !write_fake_video(selected_marker))
       return false;
-    qputenv("HSTREAM_UI_TEST_SIMULATE_CLEAN_ARTIFACTS", "1");
     activate(window.findChild<QPushButton*>("cleanStitchingButton"));
-    qunsetenv("HSTREAM_UI_TEST_SIMULATE_CLEAN_ARTIFACTS");
     if (!expect(
             QFile::exists(old_marker) && !QFile::exists(selected_marker),
             "Stitching cleanup must touch only the selected root, not the inherited root") ||
@@ -6959,7 +6986,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
     mapping_backend->setCurrentIndex(mapping_backend->findData("nona"));
     run_autooptimizer->setChecked(false);
   }
-  const int invalid_pair_clean_commands = window->logText().count("stitching calibration clean command");
+  const int invalid_pair_clean_commands = window->logText().count("stitching calibration invalidation ");
   activate(start);
   QFile invalid_pair_config_after_file(invalid_pair_config_path);
   QFile invalid_pair_artifact_after_file(invalid_pair_artifact_path);
@@ -6974,7 +7001,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
   const bool invalid_pair_rejected = expect(
       read_invalid_pair_files && window->pipelineStateText() == "STOPPED" &&
           window->logText().contains("NONA mapping backend requires Run panorama autooptimizer") &&
-          window->logText().count("stitching calibration clean command") == invalid_pair_clean_commands &&
+          window->logText().count("stitching calibration invalidation ") == invalid_pair_clean_commands &&
           invalid_pair_config_after == invalid_pair_config_before &&
           invalid_pair_artifact_after == "valid stitching artifact",
       "An invalid NONA-without-autooptimizer state must be rejected before config publication or artifact cleanup");
@@ -7189,14 +7216,14 @@ bool test_pipeline_buttons(HStreamWindow* window) {
   }
   stitch_max_output_width->setValue(4096);
   const std::string unsupported_alignment = YAML::Dump(YAML::LoadFile(stitch_time_transition_config.string()));
-  const int unsupported_clean_commands = window->logText().count("stitching calibration clean command");
+  const int unsupported_clean_commands = window->logText().count("stitching calibration invalidation ");
   const int unsupported_launches = window->logText().count("pipeline started pid=");
   qputenv("HSTREAM_UI_TEST_CANVAS_CHECK", "regenerate");
   activate(start);
   qunsetenv("HSTREAM_UI_TEST_CANVAS_CHECK");
   if (!expect(
           YAML::Dump(YAML::LoadFile(stitch_time_transition_config.string())) == unsupported_alignment &&
-              window->logText().count("stitching calibration clean command") == unsupported_clean_commands &&
+              window->logText().count("stitching calibration invalidation ") == unsupported_clean_commands &&
               window->logText().count("pipeline started pid=") == unsupported_launches &&
               window->logText().contains("requires an optimized NONA alignment"),
           "A view edit of an unsupported completed alignment must fail before cleanup or implicit matching"))
@@ -7207,7 +7234,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
   // fixture, which has no optimized NONA source to reframe.
   activate(clean_stitching);
   stitch_max_output_width->setValue(4096);
-  const int max_width_clean_commands = window->logText().count("stitching calibration clean command");
+  const int max_width_clean_commands = window->logText().count("stitching calibration invalidation ");
   qputenv("HSTREAM_UI_TEST_CALIBRATION_RESULT", "success");
   qputenv("HSTREAM_UI_TEST_CALIBRATION_START_DELAY_MS", "500");
   qputenv("HSTREAM_UI_TEST_CANVAS_CHECK", "regenerate");
@@ -7226,7 +7253,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
               pending_max_width_calibration["invalidation_id"].IsScalar(),
           "Changing max stitched width after an explicit clean must prepare canvas calibration before playback") &&
       expect(
-          window->logText().count("stitching calibration clean command") == max_width_clean_commands + 1 &&
+          window->logText().count("stitching calibration invalidation ") == max_width_clean_commands + 1 &&
               window->logText().contains(
                   "rebuilding the full stitching calibration because dependency canvas is stale"),
           "Max stitched width changes must clean cached canvas-dependent artifacts");
@@ -7297,7 +7324,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
     }
   }
   stitch_max_output_width->setValue(4096);
-  const int conflicting_alias_clean_commands = window->logText().count("stitching calibration clean command");
+  const int conflicting_alias_clean_commands = window->logText().count("stitching calibration invalidation ");
   qputenv("HSTREAM_UI_TEST_CALIBRATION_RESULT", "success");
   qputenv("HSTREAM_UI_TEST_CALIBRATION_START_DELAY_MS", "500");
   activate(start);
@@ -7312,7 +7339,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
       expect(
           repaired_conflict_calibration["status"].as<std::string>() == "complete" &&
               !repaired_conflict_calibration["stale_from"].IsDefined() &&
-              window->logText().count("stitching calibration clean command") == conflicting_alias_clean_commands,
+              window->logText().count("stitching calibration invalidation ") == conflicting_alias_clean_commands,
           "Play must normalize a lower-precedence max-width alias without invalidating the effective canvas");
   activate(stop);
   for (int i = 0; i < 200 && window->pipelineStateText() != "STOPPED"; ++i) {
@@ -7351,7 +7378,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
   // Calibration/preset reloads above can restore the capture preference. The
   // transport cases require a local render without lossless telemetry capture.
   drivegpt_csv->setChecked(false);
-  const int fresh_program_clean_commands = window->logText().count("stitching calibration clean command");
+  const int fresh_program_clean_commands = window->logText().count("stitching calibration invalidation ");
   qputenv("HSTREAM_UI_TEST_COMPLETE_CALIBRATION", "1");
   qputenv("HSTREAM_UI_TEST_FORCE_EMBEDDED_PREVIEW", "1");
   qputenv("HSTREAM_UI_TEST_PREVIEW_TIMEOUT_MS", "20");
@@ -7647,10 +7674,10 @@ bool test_pipeline_buttons(HStreamWindow* window) {
   const bool
       fresh_program_tracked =
           expect(
-              window->logText().count("stitching calibration clean command") == fresh_program_clean_commands,
+              window->logText().count("stitching calibration invalidation ") == fresh_program_clean_commands,
               "A fresh Program run without artifacts should not issue a redundant clean command (before=" +
                   std::to_string(fresh_program_clean_commands) +
-                  ", after=" + std::to_string(window->logText().count("stitching calibration clean command")) + ")") &&
+                  ", after=" + std::to_string(window->logText().count("stitching calibration invalidation ")) + ")") &&
       expect(has_fresh_program_status && fresh_program_status.IsScalar() &&
                  fresh_program_status.as<std::string>() == "complete",
              "A fresh Program one-pass calibration should persist completed state") &&
@@ -8904,21 +8931,30 @@ bool test_pipeline_buttons(HStreamWindow* window) {
     return false;
   }
   control_points->setValue(750);
-  qputenv("HSTREAM_UI_TEST_CLEAN_RESULT", "failure");
-  activate(start);
-  qunsetenv("HSTREAM_UI_TEST_CLEAN_RESULT");
   const fs::path failed_clean_config = fs::path(window->gameDirectoryText().toStdString()) / "_hockeymon/config.yaml";
+  // The cleanup deletes files. A directory with something in it where an
+  // artifact belongs is one it cannot delete, so the real cleanup fails.
+  const fs::path undeletable_artifact = failed_clean_config.parent_path() / "matches.png";
+  fs::remove_all(undeletable_artifact);
+  fs::create_directories(undeletable_artifact);
+  std::ofstream(undeletable_artifact / "held") << "not an artifact\n";
+  const int failed_clean_launches = window->logText().count("pipeline started pid=");
+  activate(start);
   const YAML::Node failed_clean_state = YAML::LoadFile(failed_clean_config.string());
   const YAML::Node failed_clean_calibration = failed_clean_state["hstream_ui"]["stitching_calibration"];
-  if (!expect(
-          window->pipelineStateText() == "STOPPED" &&
-              failed_clean_calibration["status"].as<std::string>() == "pending" &&
-              failed_clean_calibration["stale_from"].as<std::string>() == "features" &&
-              !failed_clean_calibration["artifacts_invalidated"].as<bool>(),
-          "Calibration must durably record its stale dependency before artifact cleanup starts")) {
+  const bool failed_clean_recorded = expect(
+      window->pipelineStateText() == "STOPPED" && failed_clean_calibration["status"].as<std::string>() == "pending" &&
+          failed_clean_calibration["stale_from"].as<std::string>() == "features" &&
+          !failed_clean_calibration["artifacts_invalidated"].as<bool>(),
+      "Calibration must durably record its stale dependency before artifact cleanup starts");
+  const bool failed_clean_reported = expect(
+      window->logText().contains("stitching calibration could not be invalidated: ") &&
+          window->logText().contains("matches.png") &&
+          window->logText().count("pipeline started pid=") == failed_clean_launches,
+      "A cleanup that fails must be reported and must not start the pipeline");
+  fs::remove_all(undeletable_artifact);
+  if (!failed_clean_recorded || !failed_clean_reported)
     return false;
-  }
-  const int guarded_calibration_commands_before = window->logText().count("--clean-expected-invalidation-id=");
   activate(start);
   for (int i = 0; i < 50 && window->pipelineStateText() != "PLAYING"; ++i) {
     QApplication::processEvents();
@@ -8938,6 +8974,13 @@ bool test_pipeline_buttons(HStreamWindow* window) {
   const int latest_command_offset = runtime_log.lastIndexOf("pipeline command ");
   const QString latest_calibration_command =
       latest_command_offset >= 0 ? runtime_log.mid(latest_command_offset).section('\n', 0, 0) : QString();
+  // The desktop's own invalidation, the last before that command, and its owner.
+  QRegularExpressionMatch guarded_invalidation;
+  for (auto invalidations =
+           QRegularExpression(R"(stitching calibration invalidation control-points owner=(\S+))")
+               .globalMatch(latest_command_offset >= 0 ? runtime_log.left(latest_command_offset) : QString());
+       invalidations.hasNext();)
+    guarded_invalidation = invalidations.next();
   const QRegularExpressionMatch preview_windows_match =
       QRegularExpression(R"(--ui-preview-windows=([^\s]+))").match(latest_calibration_command);
   QStringList preview_channels;
@@ -8960,10 +9003,12 @@ bool test_pipeline_buttons(HStreamWindow* window) {
           window->logText().contains("ds_hockey_app_config.yaml"),
           "Calibration should use the one-pass application config") ||
       !expect(
-          window->logText().contains("--clean-from-control-points"),
+          guarded_invalidation.hasMatch(),
           "Changed calibration CP count should invalidate only control-point-dependent stitching artifacts") ||
       !expect(
-          window->logText().count("--clean-expected-invalidation-id=") == guarded_calibration_commands_before + 4,
+          guarded_invalidation.hasMatch() &&
+              latest_calibration_command.contains(
+                  "--clean-expected-invalidation-id=" + guarded_invalidation.captured(1) + " "),
           "Pending calibration must guard both its cleanup and its non-forced main process with the invalidation ID") ||
       !expect(
           window->logText().contains("stitching calibration control points changed 1500 -> 750"),
@@ -9110,7 +9155,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
       return false;
     }
   }
-  const int resume_clean_commands = window->logText().count("stitching calibration clean command");
+  const int resume_clean_commands = window->logText().count("stitching calibration invalidation ");
   {
     const fs::path config = fs::path(window->gameDirectoryText().toStdString()) / "_hockeymon/config.yaml";
     const QString launched_game_id = game_id->text();
@@ -9175,7 +9220,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
       QTest::qWait(10);
     }
     if (!expect(
-            window->logText().count("stitching calibration clean command") == resume_clean_commands &&
+            window->logText().count("stitching calibration invalidation ") == resume_clean_commands &&
                 window->logText().contains(
                     "stitching calibration resuming from stale dependency features without cleaning cached inputs"),
             "Stop then Play should resume control-point calibration without cleaning upstream dependencies") ||
@@ -9424,11 +9469,15 @@ bool test_pipeline_buttons(HStreamWindow* window) {
         return false;
       }
     }
-    const int full_clean_commands_before = window->logText().count(" --clean --clean-expected-invalidation-id=");
+    const int full_clean_commands_before = window->logText().count("stitching calibration invalidation all owner=");
     control_points->setValue(775);
-    qputenv("HSTREAM_UI_TEST_CLEAN_INVALIDATE_INPUT", "1");
-    activate(start);
-    qunsetenv("HSTREAM_UI_TEST_CLEAN_INVALIDATE_INPUT");
+    {
+      // Another process's newer input invalidation, landing after this
+      // window's cleanup and before the window marks that cleanup complete.
+      const AfterStitchingInvalidation newer_invalidation(
+          window, [&config] { publish_newer_input_invalidation(config.parent_path().parent_path()); });
+      activate(start);
+    }
     const YAML::Node superseded_clean = YAML::LoadFile(config.string());
     const YAML::Node superseded_calibration = superseded_clean["hstream_ui"]["stitching_calibration"];
     if (!expect(
@@ -9436,7 +9485,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
                 superseded_calibration["status"].as<std::string>() == "pending" &&
                 superseded_calibration["stale_from"].as<std::string>() == "input" &&
                 !superseded_calibration["artifacts_invalidated"].as<bool>() &&
-                window->logText().count(" --clean --clean-expected-invalidation-id=") ==
+                window->logText().count("stitching calibration invalidation all owner=") ==
                     full_clean_commands_before + 1 &&
                 window->logText().contains(
                     "stitching calibration cleanup was superseded by a newer dependency invalidation"),
@@ -9478,7 +9527,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
       return false;
     }
 
-    const int clean_commands_before = window->logText().count("stitching calibration clean command");
+    const int clean_commands_before = window->logText().count("stitching calibration invalidation ");
     const std::vector<std::vector<int>> rejection_scoreboard_polygon = {{1, 2}, {3, 4}, {5, 6}, {7, 8}};
     const auto rejection_hugin_generation = write_live_hugin_generation_fixture(config.parent_path().parent_path());
     if (!rejection_hugin_generation.ok()) {
@@ -9618,7 +9667,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
     qunsetenv("HSTREAM_UI_TEST_RUNTIME_REJECTION_DELAY_MS");
     qunsetenv("HSTREAM_UI_TEST_REJECT_RUNTIME_CONTROL");
     if (!expect(
-            window->logText().count("stitching calibration clean command") == clean_commands_before,
+            window->logText().count("stitching calibration invalidation ") == clean_commands_before,
             "A completed calibration should reopen continuous preview without recalibrating") ||
         !expect(
             window->logText().contains("camera control Stitch_Rotate_Degrees=71 apply=pending") &&
@@ -9709,7 +9758,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
     log->clear();
     mode->setCurrentIndex(mode->findData("program"));
     control_points->setValue(775);
-    const int clean_commands_before = window->logText().count("stitching calibration clean command");
+    const int clean_commands_before = window->logText().count("stitching calibration invalidation ");
     qputenv("HSTREAM_UI_TEST_COMPLETE_CALIBRATION", "1");
     activate(start);
     for (int i = 0; i < 200 &&
@@ -9723,9 +9772,9 @@ bool test_pipeline_buttons(HStreamWindow* window) {
     const YAML::Node after_program_calibration = after_program_cp_change["hstream_ui"]["stitching_calibration"];
     const bool program_cp_recalibrated =
         expect(
-            window->logText().count("stitching calibration clean command") == clean_commands_before + 1 &&
+            window->logText().count("stitching calibration invalidation ") == clean_commands_before + 1 &&
                 window->logText().contains("stitching calibration control points changed 750 -> 775") &&
-                window->logText().contains("--clean-from-control-points"),
+                window->logText().contains("stitching calibration invalidation control-points owner="),
             "Changing CP in Program mode must invalidate control-point-dependent artifacts") &&
         expect(
             after_program_calibration["control_points"].as<int>() == 775 &&
@@ -9756,7 +9805,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
 
     log->clear();
     mode->setCurrentIndex(mode->findData("program"));
-    const int clean_commands_before = window->logText().count("stitching calibration clean command");
+    const int clean_commands_before = window->logText().count("stitching calibration invalidation ");
     const int program_completions_before =
         window->logText().count("one-pass stitching calibration complete; continuous program playback running");
     qputenv("HSTREAM_UI_TEST_COMPLETE_CALIBRATION", "1");
@@ -9773,7 +9822,7 @@ bool test_pipeline_buttons(HStreamWindow* window) {
     YAML::Node program_status;
     const bool has_program_status =
         lookup_yaml_path(after_program_calibration, {"hstream_ui", "stitching_calibration", "status"}, &program_status);
-    const int clean_commands_after = window->logText().count("stitching calibration clean command");
+    const int clean_commands_after = window->logText().count("stitching calibration invalidation ");
     const bool program_recalibrated =
         expect(
             clean_commands_after == clean_commands_before + 1,
@@ -11985,7 +12034,7 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
   auto* reframe_stop = require_child<QPushButton>(window, "stopPipelineButton");
   if (!reframe_start || !reframe_stop)
     return false;
-  const int clean_commands_before_reframe = window->logText().count("stitching calibration clean command");
+  const int clean_commands_before_reframe = window->logText().count("stitching calibration invalidation ");
   activate(reframe_start);
   for (int i = 0; i < 200 && window->pipelineStateText() != "PLAYING"; ++i)
     QTest::qWait(10);
@@ -11997,7 +12046,7 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
           launched_intent["source_generation"].as<std::string>() ==
               saved_intent["source_generation"].as<std::string>() &&
           YAML::Dump(launched_intent["source_image_sha256"]) == YAML::Dump(saved_intent["source_image_sha256"]) &&
-          window->logText().count("stitching calibration clean command") == clean_commands_before_reframe &&
+          window->logText().count("stitching calibration invalidation ") == clean_commands_before_reframe &&
           HStreamWindowTestAccess::pipelineEnvironmentValue(window, "HSTREAM_RINK_LEVELING_FLOW").isEmpty() &&
           HStreamWindowTestAccess::pipelineEnvironmentValue(window, "HSTREAM_PROJECTION_CROP_FLOW").isEmpty(),
       "Play must rebind the saved view request to a fresh owner without cleaning or reopening accepted geometry");
@@ -12057,7 +12106,15 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
             !save->isEnabled() && !saved_input["reframe"] && saved_input["stale_from"].as<std::string>() == "input",
             "Saving after a video-role edit must preserve input invalidation without validating the old view"))
       return false;
-    const int cleanup_before_input = window->logText().count("stitching calibration clean command");
+    // The cleanup this Play runs is the real one and removes the published
+    // solve. The cases that follow start from a completed solve again, as the
+    // calibration this fake runner does not perform would have left it.
+    QTemporaryDir completed_solve;
+    const fs::path solve_backup = fs::path(completed_solve.path().toStdString());
+    for (const auto& entry : fs::directory_iterator(crop_state))
+      if (entry.is_regular_file() && entry.path().filename() != "config.yaml")
+        fs::copy_file(entry.path(), solve_backup / entry.path().filename());
+    const int cleanup_before_input = window->logText().count("stitching calibration invalidation ");
     activate(reframe_start);
     for (int i = 0; i < 200 && window->pipelineStateText() != "PLAYING"; ++i)
       QTest::qWait(10);
@@ -12065,13 +12122,19 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
     const bool ordinary_input = expect(
         window->pipelineStateText() == "PLAYING" && !playing_input["reframe"] &&
             playing_input["stale_from"].as<std::string>() == "input" &&
-            window->logText().count("stitching calibration clean command") == cleanup_before_input + 1 &&
+            window->logText().count("stitching calibration invalidation ") == cleanup_before_input + 1 &&
             HStreamWindowTestAccess::pipelineEnvironmentValue(window, "HSTREAM_CALIBRATION_START_STAGE") == "input",
         "Play after a video-role edit must take ordinary input cleanup and calibration");
     activate(reframe_stop);
     for (int i = 0; i < 200 && window->pipelineStateText() != "STOPPED"; ++i)
       QTest::qWait(10);
-    return ordinary_input;
+    bool solve_removed = true;
+    for (const char* artifact : {"left.png", "right.png", "autooptimiser_out.pto", "stitching_generation_id"})
+      solve_removed = solve_removed && !fs::exists(crop_state / artifact);
+    for (const auto& entry : fs::directory_iterator(solve_backup))
+      fs::copy_file(entry.path(), crop_state / entry.path().filename(), fs::copy_options::skip_existing);
+    return ordinary_input &&
+        expect(solve_removed, "Input cleanup after a video-role edit must remove the published solve and its stills");
   };
   {
     auto stale_inputs = YAML::LoadFile(config_path.string());
@@ -12171,7 +12234,7 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
                   YAML::Dump(duplicate_intent),
           "Save after duplicate Add must accept and retain the same view request"))
     return false;
-  const int duplicate_clean_count = window->logText().count("stitching calibration clean command");
+  const int duplicate_clean_count = window->logText().count("stitching calibration invalidation ");
   activate(reframe_start);
   for (int i = 0; i < 200 && window->pipelineStateText() != "PLAYING"; ++i)
     QTest::qWait(10);
@@ -12187,7 +12250,7 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
               YAML::Dump(before_duplicate["game"]["stitching"]["frame_offsets"]) &&
           YAML::Dump(duplicate_play["stitching"]["frame_offsets"]) ==
               YAML::Dump(before_duplicate["stitching"]["frame_offsets"]) &&
-          window->logText().count("stitching calibration clean command") == duplicate_clean_count,
+          window->logText().count("stitching calibration invalidation ") == duplicate_clean_count,
       "Play after duplicate Add must rebind the saved alignment without losing offsets or cleaning its source");
   activate(reframe_stop);
   for (int i = 0; i < 200 && window->pipelineStateText() != "STOPPED"; ++i)
@@ -12731,12 +12794,10 @@ bool test_clean_stitching_calibration(HStreamWindow* window) {
   for (const char* name : {"cam1/source.MP4", "cam2/source.MP4", "game-notes.txt", "team-logo.png"})
     std::ofstream(game_dir / name) << "unrelated content\n";
   activate(create);
-  qputenv("HSTREAM_UI_TEST_SIMULATE_CLEAN_ARTIFACTS", "1");
   clean_frame_count->setValue(1);
   clean_control_points->setValue(500);
   set_calibration_time(stitch_frame_time, QTime(0, 1, 24));
   activate(clean_stitching);
-  qunsetenv("HSTREAM_UI_TEST_SIMULATE_CLEAN_ARTIFACTS");
   const YAML::Node cleaned_stitching = YAML::LoadFile(config.string());
   if (!expect(
           clean_frame_count->value() == 1 && clean_control_points->value() == 500 &&
@@ -12811,6 +12872,69 @@ bool test_clean_stitching_calibration(HStreamWindow* window) {
     std::ifstream input(game_dir / name);
     const std::string content((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     if (!expect(content == "unrelated content\n", "Clean Stitching must preserve recordings and unrelated files"))
+      return false;
+  }
+  {
+    // A view edit that is still pending reuses the saved alignment, and the
+    // cleanup refuses to delete that alignment. Clean Stitching is the
+    // operator's explicit request: it cancels the edit, then cleans.
+    YAML::Node pending_view = YAML::LoadFile(config.string());
+    YAML::Node state = pending_view["hstream_ui"]["stitching_calibration"];
+    state["status"] = "pending";
+    state["stale_from"] = "canvas";
+    state["artifacts_invalidated"] = true;
+    state["invalidation_id"] = "pending-view-edit";
+    state["reframe"] = "a pending view edit";
+    std::ofstream(config) << pending_view << "\n";
+    const fs::path alignment = game_dir / "_hockeymon/autooptimiser_out.pto";
+    std::ofstream(alignment) << "the alignment the edit would reuse\n";
+    if (!expect(
+            !hm::stitching::clean_stitching_artifacts(game_dir.string()).ok() && fs::exists(alignment),
+            "The cleanup alone must refuse to delete the source of a pending view edit"))
+      return false;
+    const int cleans_completed = window->logText().count("stitching calibration clean complete");
+    activate(clean_stitching);
+    const YAML::Node cleaned_view = YAML::LoadFile(config.string());
+    if (!expect(
+            window->logText().count("stitching calibration clean complete") == cleans_completed + 1 &&
+                !fs::exists(alignment) &&
+                !lookup_yaml_path(cleaned_view, {"hstream_ui", "stitching_calibration", "reframe"}, nullptr) &&
+                !lookup_yaml_path(cleaned_view, {"hstream_ui", "stitching_calibration", "status"}, nullptr) &&
+                !lookup_yaml_path(cleaned_view, {"hstream_ui", "stitching_calibration", "invalidation_id"}, nullptr),
+            "Clean Stitching must cancel a pending view edit and then remove the calibration it would have reused"))
+      return false;
+  }
+  {
+    // A Clean that fails part-way says what it had removed by then, completes
+    // nothing and leaves the window able to clean again. The cleanup deletes
+    // files, so a directory with something in it where an artifact belongs is
+    // one it cannot delete. Two artifacts come before it and one after.
+    for (const char* name : {"hm_project.pto", "seam_file.png", "s.png"})
+      std::ofstream(game_dir / "_hockeymon" / name) << "manual clean fixture\n";
+    const fs::path undeletable = game_dir / "_hockeymon/matches.png";
+    fs::create_directories(undeletable);
+    std::ofstream(undeletable / "held") << "not an artifact\n";
+    const int cleans_completed = window->logText().count("stitching calibration clean complete");
+    activate(clean_stitching);
+    const QString log = window->logText();
+    const QString attempt = log.mid(log.lastIndexOf("stitching calibration invalidation manual"));
+    const bool failure_reported = attempt.contains("stitching calibration could not be invalidated: ") &&
+        attempt.contains("matches.png") && attempt.contains("step=invalidate ") &&
+        attempt.contains(" detail=manual 2 files") && !attempt.contains("stitching calibration clean complete") &&
+        log.count("stitching calibration clean complete") == cleans_completed &&
+        !fs::exists(game_dir / "_hockeymon/hm_project.pto") && !fs::exists(game_dir / "_hockeymon/seam_file.png") &&
+        fs::exists(game_dir / "_hockeymon/s.png");
+    fs::remove_all(undeletable);
+    if (!expect(
+            failure_reported,
+            "A Clean Stitching that cannot delete an artifact must report the failure with the files it had removed, "
+            "and complete nothing"))
+      return false;
+    activate(clean_stitching);
+    if (!expect(
+            window->logText().count("stitching calibration clean complete") == cleans_completed + 1 &&
+                !fs::exists(game_dir / "_hockeymon/s.png"),
+            "Clean Stitching must work again once what it could not delete is gone"))
       return false;
   }
   game_id->setText(original_game_id);
@@ -17755,7 +17879,7 @@ bool test_nonzero_user_stitch_frame_default(const QString& source_game_directory
       mode->setCurrentIndex(mode->findData("program"));
       const int zero_argument_count = user_default_window.logText().count("--stitch-frame-time=00:00:00");
       qputenv("HSTREAM_UI_TEST_CALIBRATION_RESULT", "success");
-      activate(start);
+      ok &= play(&user_default_window, start);
       for (int i = 0;
            i < 50 && user_default_window.logText().count("--stitch-frame-time=00:00:00") == zero_argument_count;
            ++i) {
@@ -17833,16 +17957,86 @@ bool test_nonzero_user_stitch_frame_default(const QString& source_game_directory
     copied_config_node["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = false;
     std::ofstream(copied_config) << YAML::Dump(copied_config_node) << '\n';
     qputenv("HSTREAM_UI_TEST_CALIBRATION_RESULT", "success");
-    activate(start);
+    ok &= play(&selected_window, start);
     ok &= expect(
         selected_state_preserved(YAML::LoadFile(copied_config.string())) &&
-            selected_window.logText().contains("--clean-from-control-points") &&
-            !selected_window.logText().contains(" --clean --clean-expected-invalidation-id=") &&
+            selected_window.logText().contains("stitching calibration invalidation control-points owner=") &&
+            !selected_window.logText().contains("stitching calibration invalidation all owner=") &&
             HStreamWindowTestAccess::pipelineArguments(&selected_window)
                 .contains("--options=pipeline.hmstitcher.calibration-frame-count=2"),
         "Canvas recalibration must retain selected inputs, synchronization and timestamp, including without saved count bookkeeping");
     activate(stop);
     qunsetenv("HSTREAM_UI_TEST_CALIBRATION_RESULT");
+  }
+  {
+    // What a Play does when its own cleanup fails, and when another process
+    // invalidates the game between that cleanup and the desktop's check that
+    // the cleanup still owns the calibration. The pipeline-button flow holds
+    // both cases on its own game as well; here they run ahead of it.
+    const YAML::Node before_cleanup_cases = YAML::LoadFile(copied_config.string());
+    YAML::Node completed = YAML::Clone(before_cleanup_cases);
+    completed["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+    completed["hstream_ui"]["stitching_calibration"].remove("stale_from");
+    completed["hstream_ui"]["stitching_calibration"].remove("artifacts_invalidated");
+    std::ofstream(copied_config) << YAML::Dump(completed) << '\n';
+    HStreamWindow cleanup_window;
+    cleanup_window.show();
+    auto* game_id = require_child<QLineEdit>(&cleanup_window, "gameIdEdit");
+    auto* create = require_child<QPushButton>(&cleanup_window, "createGameButton");
+    auto* start = require_child<QPushButton>(&cleanup_window, "startPipelineButton");
+    auto* stop = require_child<QPushButton>(&cleanup_window, "stopPipelineButton");
+    auto* points = require_child<QSpinBox>(&cleanup_window, "controlPointsSpin");
+    if (!game_id || !create || !start || !stop || !points) {
+      ok = false;
+    } else {
+      game_id->setText("ui-user-stitch-default");
+      activate(create);
+      const auto calibration_state = [&copied_config] {
+        return YAML::LoadFile(copied_config.string())["hstream_ui"]["stitching_calibration"];
+      };
+      // Neither case may start a pipeline. One that did is stopped here, so
+      // that a failure reads as a failure and not as the next case hanging.
+      const auto nothing_started = [&] {
+        const bool stopped = cleanup_window.pipelineStateText() == "STOPPED" &&
+            !cleanup_window.logText().contains("pipeline started pid=");
+        if (cleanup_window.pipelineStateText() != "STOPPED") {
+          activate(stop);
+          for (int i = 0; i < 500 && cleanup_window.pipelineStateText() != "STOPPED"; ++i)
+            QTest::qWait(10);
+        }
+        return stopped;
+      };
+      // A changed control-point budget invalidates the solve from its control
+      // points. The cleanup deletes files, and a directory with something in
+      // it where an artifact belongs is one it cannot delete.
+      points->setValue(points->value() + 1);
+      const fs::path undeletable = copied_game / "_hockeymon/matches.png";
+      fs::remove_all(undeletable);
+      fs::create_directories(undeletable);
+      std::ofstream(undeletable / "held") << "not an artifact\n";
+      ok &= play(&cleanup_window, start);
+      const YAML::Node failed = calibration_state();
+      ok &= expect(
+          nothing_started() && cleanup_window.logText().contains("stitching calibration could not be invalidated: ") &&
+              cleanup_window.logText().contains("matches.png") && failed["status"].as<std::string>("") == "pending" &&
+              !failed["artifacts_invalidated"].as<bool>(true),
+          "A Play whose cleanup fails must say so, leave the calibration pending and start no pipeline");
+      fs::remove_all(undeletable);
+      {
+        const AfterStitchingInvalidation newer_invalidation(
+            &cleanup_window, [&copied_game] { publish_newer_input_invalidation(copied_game); });
+        ok &= play(&cleanup_window, start);
+      }
+      const YAML::Node superseded = calibration_state();
+      ok &= expect(
+          nothing_started() &&
+              cleanup_window.logText().contains(
+                  "stitching calibration cleanup was superseded by a newer dependency invalidation") &&
+              superseded["stale_from"].as<std::string>("") == "input" &&
+              !superseded["artifacts_invalidated"].as<bool>(true),
+          "A Play whose cleanup a newer invalidation supersedes must not mark that cleanup done or start a pipeline");
+    }
+    std::ofstream(copied_config) << YAML::Dump(before_cleanup_cases) << '\n';
   }
   copied_config_node = YAML::LoadFile(copied_config.string());
   copied_config_node["stitching"].remove("calibration_frame_selection");
@@ -17883,11 +18077,11 @@ bool test_nonzero_user_stitch_frame_default(const QString& source_game_directory
       game_id->setText("ui-user-stitch-default");
       activate(create);
       ok &= expect(!save->isEnabled(), "Loading precise geometry must not dirty the displayed controls");
-      activate(start);
+      ok &= play(&precise_window, start);
       const auto played = YAML::LoadFile(copied_config.string());
       ok &= expect(
           !precise_window.logText().contains("stitching calibration required:") &&
-              !precise_window.logText().contains("stitching calibration clean command") &&
+              !precise_window.logText().contains("stitching calibration invalidation ") &&
               played["stitching"]["projection_parameters"]["general-panini"].as<std::vector<double>>() ==
                   inherited_parameters &&
               played["stitching"]["camera_fov"]["horizontal_fov"].as<double>() == 126.1234 &&
@@ -19867,21 +20061,22 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
     // Loading a game runs short owned operations of its own. Play during one
     // opens that dialog. Clean during one does nothing: its button is
     // disabled, or the click only logs "Game admission is busy".
-    if (!expect(
-            QTest::qWaitFor(
-                [&] {
-                  return HStreamWindowTestAccess::freshCalibrationIdentity(window)["operation_token"]
-                             .toString()
-                             .isEmpty() &&
-                      clean->isEnabled() && start->isEnabled();
-                },
-                120000),
-            "Game-load operations must retire before Clean"))
+    const bool operations_retired = QTest::qWaitFor(
+        [&] {
+          return HStreamWindowTestAccess::freshCalibrationIdentity(window)["operation_token"].toString().isEmpty() &&
+              clean->isEnabled() && start->isEnabled();
+        },
+        120000);
+    // The window says why its buttons are disabled: "BUSY: game locked" for a game another operation owns.
+    const auto window_state = [window] {
+      return "the window's state is \"" + window->pipelineStateText().toStdString() + "\"";
+    };
+    if (!expect(operations_retired, "Game-load operations must retire before Clean; " + window_state()))
       return false;
     QTest::qWait(1500);
     count->setValue(clean_count);
     set_calibration_time(reference, clean_reference);
-    // Clean Stitching only logs a busy admission or a failed helper, and a
+    // Clean Stitching only logs a busy admission or a failed cleanup, and a
     // disabled button ignores the click. Require the log's own report of a
     // completed clean, or Play would run on a game that was never cleaned.
     const qsizetype log_before_clean = window->completeLogText().size();
@@ -19890,7 +20085,7 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
     if (!expect(
             clean_log.contains("stitching calibration clean complete"),
             "Clean Stitching did not complete. The run log after the click: " +
-                (clean_log.isEmpty() ? std::string("nothing, the click was ignored") : clean_log.toStdString())))
+                (clean_log.isEmpty() ? "nothing, the click was ignored; " + window_state() : clean_log.toStdString())))
       return false;
     if (!expect(
             count->value() == clean_count && calibration_time(reference) == clean_reference,

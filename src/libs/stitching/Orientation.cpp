@@ -3,6 +3,7 @@
 #include "hstream/src/libs/stitching/Synchronization.h"
 
 #include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/OrientationInternal.h"
@@ -177,11 +178,15 @@ absl::Status configure_game_orientation(
     media::FrameFlip flip;
     HM_ASSIGN_OR_RETURN(flip, SourceFrameFlip(flips, game_dir, playlist));
     cv::Mat first_frame;
+    hm::ScopedStepTimer decode_timer("startup", "roles-decode", camera);
     HM_ASSIGN_OR_RETURN(
         first_frame,
         orientation_internal::read_orientation_frame(
             selected.file, selected.start_seconds, selected.display.corrected(flip)));
+    decode_timer.Stop();
+    hm::ScopedStepTimer infer_timer("startup", "roles-infer", camera);
     auto rink = infer_rink(first_frame);
+    infer_timer.Stop();
     if (!rink.ok()) {
       return absl::Status(
           rink.status().code(),
