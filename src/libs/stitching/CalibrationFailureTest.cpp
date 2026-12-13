@@ -249,8 +249,9 @@ int main() {
       !failure::IsCudaOutOfMemory("Cuda failure: status=20") &&
           !failure::IsCudaOutOfMemory("CUDA error at cudaBlend.cu: illegal memory access"),
       "Non-OOM CUDA error misclassified");
-  // Step timings name the tool they timed. They are not diagnostics: the
-  // evidence must be what the same log gives without them.
+  // Step timings name the tool they timed, and a load that left its scratch
+  // for the game says so. Neither is a diagnostic: the evidence must be what
+  // the same log gives without them.
   const auto timed_evidence = [](bool with_timings) {
     failure::Session timed(binding);
     scope(timed, 1, context());
@@ -268,6 +269,13 @@ int main() {
       // The desktop's dialogs log theirs under a scope of their own. The
       // record's name is what drops it, whatever its scope and detail say.
       line(timed, "HSTREAM_TIMING scope=dialog step=leveling-preview ms=2371.0 detail=blend, as enblend would");
+      line(timed, "HSTREAM_TIMING scope=stitcher step=load-snapshot ms=1800.0 detail=copy on local scratch");
+      // A load that recovered from a failed scratch copy says so. The load
+      // went on, so the notice is no diagnostic of what failed later.
+      line(
+          timed,
+          "Stitcher load snapshot could not be made on local scratch (Unable to copy pinned stitch validation "
+          "artifact); making it in the game");
     }
     line(timed, "HSTREAM_CALIBRATION stage=canvas status=failed message=Canvas generation failed");
     return timed.Analyze("INTERNAL: App run failed");
@@ -275,11 +283,17 @@ int main() {
   const auto with_timings = timed_evidence(true);
   const auto without_timings = timed_evidence(false);
   check(!without_timings.evidence.empty(), "The timing fixture produced no evidence at all");
-  check(with_timings.evidence == without_timings.evidence, "Step timing records changed the failure evidence");
   check(
-      with_timings.category == without_timings.category && with_timings.rendered_text == without_timings.rendered_text,
-      "Step timing records changed the failure report");
-  for (const auto& item : with_timings.evidence)
+      with_timings.evidence == without_timings.evidence,
+      "Step timing records or the load's scratch notice changed the failure evidence");
+  check(
+      with_timings.category == without_timings.category &&
+          with_timings.rendered_text == without_timings.rendered_text &&
+          with_timings.reported_cause == without_timings.reported_cause,
+      "Step timing records or the load's scratch notice changed the failure report");
+  for (const auto& item : with_timings.evidence) {
     check(!has(item, "HSTREAM_TIMING"), "A step timing record was kept as failure evidence");
+    check(!has(item, "local scratch"), "The load's scratch notice was kept as failure evidence");
+  }
   std::cout << "Calibration failure analysis and scoped protocol passed\n";
 }

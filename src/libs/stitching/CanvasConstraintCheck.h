@@ -192,6 +192,21 @@ struct StitchArtifactContentIdentity {
 absl::StatusOr<StitchArtifactContentIdentity> stitch_artifact_content_identity_locked(
     const std::filesystem::path& artifact_directory);
 
+// The generation's logical id and content fingerprint from one pass over its
+// artifacts, for a caller that needs both under the artifact lock. The values
+// are those of stitch_artifact_generation_id_locked followed by
+// stitch_artifact_content_identity_locked, which read every artifact twice on
+// a filesystem with untrusted metadata. A legacy or mismatched sidecar is
+// resolved through stitch_artifact_generation_id_locked first, as that pair
+// did. Unlike that pair, this call writes no sidecar for a generation that
+// has none and does not rebind one whose bindings moved while its contents
+// stayed; the next generation query does both. Takes the game root.
+absl::StatusOr<StitchArtifactContentIdentity> stitch_artifact_identity_locked(const std::filesystem::path& game_dir);
+
+// How many times this process has read a whole generation to fingerprint it.
+// Tests only.
+uint64_t stitch_artifact_fingerprint_passes_for_testing();
+
 // Resolves a current version-3 identity from its sidecar and bindings, falling
 // back to full validation/upgrading for older identities or changed bindings.
 // Loaders still call stitch_artifact_generation_id_locked under the artifact lock.
@@ -214,6 +229,12 @@ absl::StatusOr<std::string> stitch_artifact_revision_locked(const std::filesyste
 // Reports whether inode/timestamp bindings are reliable enough for advisory
 // metadata snapshot reuse. Content validation does not depend on this result.
 bool stitch_artifact_metadata_is_reliable(const std::filesystem::path& game_dir);
+
+// True for a directory on a filesystem whose metadata cannot stand in for
+// file content: NFS, SMB, FUSE, FAT and exFAT, or one that cannot be asked.
+// This is the filesystem half of the answer above, for a literal directory
+// and without the test override.
+bool stitch_filesystem_class_has_unreliable_metadata(const std::filesystem::path& directory);
 
 // Attempts the artifact lock without waiting. A missing lock means another
 // generation owns the artifacts, so callers must fail closed without blocking

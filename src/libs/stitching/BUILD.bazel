@@ -300,6 +300,7 @@ cc_library(
     ":feature_matcher",
     ":hugin_project",
     ":live_stitching_generation",
+    ":load_snapshot_scratch",
     ":rink_segmentation",
     ":rink_mask_input_store",
     ":transaction_state",
@@ -351,6 +352,20 @@ cc_library(
     "@com_google_absl//absl/status:status",
     "@com_google_absl//absl/status:statusor",
   ],
+)
+
+cc_library(
+  name = "load_snapshot_scratch",
+  srcs = ["LoadSnapshotScratch.cpp"],
+  hdrs = ["LoadSnapshotScratch.h"],
+  include_prefix = INCLUDE_PREFIX,
+  deps = [":canvas_constraint_check"],
+)
+
+cc_test(
+  name = "load_snapshot_scratch_test",
+  srcs = ["LoadSnapshotScratchTest.cpp"],
+  deps = [":load_snapshot_scratch"],
 )
 
 cc_library(
@@ -895,9 +910,12 @@ sh_test(
 CONFIGURE_STITCHING_TEST_DEPS = [
   "@hm-cupano//src/pano:canvas",
   ":canvas_constraint_check",
+  ":load_snapshot_scratch",
   ":player_frame_selection",
   ":stitching",
+  ":transaction_state",
   "//src/libs/common:baseline_config",
+  "//src/libs/common:game_storage",
   "@opencv_linux//:opencv",
 ]
 

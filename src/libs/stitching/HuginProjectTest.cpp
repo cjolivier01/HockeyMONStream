@@ -271,6 +271,114 @@ bool test_publication_file_pins(const std::filesystem::path& root, const std::fi
   return ok;
 }
 
+// On a filesystem with untrusted metadata every identity query reads the
+// whole generation. These callers read it once where they read it twice: a
+// caller that needs the generation and its fingerprint, and a publication over
+// a generation that already has a version-3 identity.
+bool test_identity_reads_the_generation_once(const std::filesystem::path& root, const std::filesystem::path& source) {
+  namespace fs = std::filesystem;
+  using namespace hm::stitching;
+  bool ok = true;
+  const fs::path game = root / "identity-single-pass";
+  const fs::path sidecar = saved_state(game) / kStitchGenerationArtifact;
+  for (const std::string& name : stitch_artifact_names()) {
+    if (fs::exists(saved_state(source) / name))
+      fs::copy_file(saved_state(source) / name, saved_state(game) / name);
+  }
+  const auto passes = [] { return stitch_artifact_fingerprint_passes_for_testing(); };
+  const auto write_version_2_sidecar = [&]() {
+    const auto bindings = stitch_artifact_binding_revision_locked(game);
+    if (!bindings.ok())
+      return false;
+    const std::string logical_id = "legacy-version-2-generation";
+    std::ofstream output(sidecar, std::ios::binary | std::ios::trunc);
+    output << "version=2\nlogical-size=" << logical_id.size() << "\nbindings-size=" << bindings->size() << '\n'
+           << logical_id << *bindings;
+    output.close();
+    return output.good();
+  };
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  auto lock = HuginProject::RecoverAndLock(game);
+  ok &= expect(lock.ok(), "single-pass identity fixture must lock");
+  if (lock.ok()) {
+    // The values a caller got from the two separate queries.
+    const auto generation = HuginProject::GenerationId(game, **lock);
+    const auto content = stitch_artifact_content_identity_locked(saved_state(game));
+    uint64_t before = passes();
+    const auto identity = stitch_artifact_identity_locked(game);
+    ok &= expect(
+        generation.ok() && content.ok() && identity.ok() && identity->generation_id == *generation &&
+            identity->fingerprint == content->fingerprint && passes() - before == 1,
+        "the generation and its fingerprint must come from one pass over a version-3 generation");
+
+    // An older sidecar is upgraded first, and the pair costs what it did.
+    ok &= expect(write_version_2_sidecar(), "single-pass identity fixture must write a version-2 sidecar");
+    before = passes();
+    const auto upgraded = stitch_artifact_identity_locked(game);
+    const uint64_t upgrade_passes = passes() - before;
+    const auto upgraded_generation = HuginProject::GenerationId(game, **lock);
+    ok &= expect(
+        upgraded.ok() && upgraded_generation.ok() && upgraded->generation_id == *upgraded_generation &&
+            upgraded->fingerprint == content->fingerprint && upgrade_passes == 2 &&
+            read_text_file(sidecar).rfind("version=3\n", 0) == 0,
+        "a version-2 sidecar must be upgraded before its content identity is read");
+
+    // A publication reads the staged generation only when the published one has a version-3 identity.
+    const fs::path staging = saved_state(game) / "staging";
+    fs::create_directory(staging);
+    for (const std::string& name : stitch_artifact_names()) {
+      if (name != kStitchGenerationArtifact && fs::exists(saved_state(source) / name))
+        fs::copy_file(saved_state(source) / name, staging / name);
+    }
+    const std::string published_identity = read_text_file(sidecar);
+    before = passes();
+    auto prepared = prepare_stitch_generation_publication(staging, game);
+    ok &= expect(
+        prepared.ok() && passes() - before == 1 && read_text_file(sidecar) == published_identity,
+        "preparing a publication must not read a generation that already has a version-3 identity");
+    if (prepared.ok())
+      prepared->Reset();
+
+    // An older sidecar is still upgraded before its generation is backed up.
+    ok &= expect(write_version_2_sidecar(), "single-pass identity fixture must rewrite a version-2 sidecar");
+    fs::remove(staging / kStitchGenerationArtifact);
+    before = passes();
+    prepared = prepare_stitch_generation_publication(staging, game);
+    ok &= expect(
+        prepared.ok() && passes() - before == 2 && read_text_file(sidecar).rfind("version=3\n", 0) == 0,
+        "preparing a publication must still upgrade an older identity before replacing its generation");
+    if (prepared.ok())
+      prepared->Reset();
+
+    // Contents that no longer match their version-3 sidecar get a new
+    // generation, as the two separate queries gave them.
+    const auto recorded = stitch_artifact_identity_locked(game);
+    std::ofstream(saved_state(game) / "mapping_0000.tif", std::ios::binary | std::ios::app) << "changed";
+    const auto changed = stitch_artifact_identity_locked(game);
+    const auto changed_generation = HuginProject::GenerationId(game, **lock);
+    const auto changed_content = stitch_artifact_content_identity_locked(saved_state(game));
+    ok &= expect(
+        recorded.ok() && changed.ok() && changed_generation.ok() && changed_content.ok() &&
+            changed->generation_id != recorded->generation_id && changed->generation_id == *changed_generation &&
+            changed->fingerprint != recorded->fingerprint && changed->fingerprint == changed_content->fingerprint,
+        "contents that no longer match their sidecar must get a new generation and their own fingerprint");
+
+    // A generation without a sidecar gets the id that resolving it then records.
+    fs::remove(sidecar);
+    const auto unrecorded = stitch_artifact_identity_locked(game);
+    const auto adopted_generation = HuginProject::GenerationId(game, **lock);
+    ok &= expect(
+        changed.ok() && unrecorded.ok() && adopted_generation.ok() &&
+            unrecorded->generation_id == *adopted_generation && unrecorded->fingerprint == changed->fingerprint &&
+            read_text_file(sidecar).rfind("version=3\n", 0) == 0,
+        "a generation without a sidecar must get the identity that resolving it records");
+    lock->reset();
+  }
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  fs::remove_all(game);
+  return ok;
+}
+
 bool test_fresh_metadata_keeps_descriptor_and_symlink_identity(const std::filesystem::path& root) {
   namespace fs = std::filesystem;
   using namespace hm::stitching;
@@ -2433,6 +2541,7 @@ int main(int argc, char** argv) {
       "experiment promotion must republish validated maps and seam under a fresh generation without rerendering");
 
   ok &= test_publication_file_pins(root, root / "game");
+  ok &= test_identity_reads_the_generation_once(root, root / "game");
   ok &= test_readonly_source_promotion(root);
   ok &= test_partial_publication_rollback(root, root / "game");
   ok &= test_reframe_publication(root);

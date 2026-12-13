@@ -1,0 +1,316 @@
+#include "hstream/src/libs/stitching/LoadSnapshotScratch.h"
+
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <iostream>
+#include <limits>
+#include <string>
+#include <vector>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/vfs.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace fs = std::filesystem;
+using hm::stitching::LoadSnapshotScratch;
+
+namespace {
+
+bool expect(bool condition, const std::string& message) {
+  if (!condition)
+    std::cerr << "FAILED: " << message << '\n';
+  return condition;
+}
+
+unsigned long filesystem_type(const fs::path& directory) {
+  struct statfs filesystem{};
+  return ::statfs(directory.c_str(), &filesystem) == 0 ? static_cast<unsigned long>(filesystem.f_type) : 0UL;
+}
+
+fs::path user_root(const fs::path& candidate) {
+  return candidate / ("hstream-stitch-load-" + std::to_string(::geteuid()));
+}
+
+size_t snapshot_count(const fs::path& candidate) {
+  size_t count = 0;
+  std::error_code error;
+  for (fs::directory_iterator it(user_root(candidate), error), end; !error && it != end; it.increment(error))
+    ++count;
+  return count;
+}
+
+// Starts a process that owns one snapshot holding one file, and reports its
+// directory. It dies with this test, as the lock holder below does.
+pid_t start_owner(const fs::path& candidate, fs::path* directory) {
+  int report[2];
+  if (::pipe(report) != 0)
+    return -1;
+  const pid_t child = ::fork();
+  if (child == 0) {
+    ::prctl(PR_SET_PDEATHSIG, SIGKILL);
+    ::close(report[0]);
+    auto scratch = LoadSnapshotScratch::Create(1, {candidate});
+    std::string path = scratch ? scratch->directory().string() : std::string();
+    if (scratch)
+      std::ofstream(scratch->directory() / "mapping_0000.tif") << "abandoned artifact\n";
+    path.push_back('\n');
+    if (::write(report[1], path.data(), path.size()) < 0)
+      ::_exit(2);
+    ::close(report[1]);
+    for (;;)
+      ::pause();
+  }
+  ::close(report[1]);
+  std::string path;
+  char byte = 0;
+  while (child > 0 && ::read(report[0], &byte, 1) == 1 && byte != '\n')
+    path.push_back(byte);
+  ::close(report[0]);
+  *directory = path;
+  return child;
+}
+
+// Starts a process that holds the lock of `candidate`'s per-user directory, as
+// a load does while it creates its snapshot directory.
+pid_t start_lock_holder(const fs::path& candidate) {
+  int report[2];
+  if (::pipe(report) != 0)
+    return -1;
+  const pid_t child = ::fork();
+  if (child == 0) {
+    ::prctl(PR_SET_PDEATHSIG, SIGKILL);
+    ::close(report[0]);
+    const int descriptor = ::open(user_root(candidate).c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+    const char locked = descriptor >= 0 && ::flock(descriptor, LOCK_EX) == 0 ? '1' : '0';
+    if (::write(report[1], &locked, 1) < 0)
+      ::_exit(2);
+    ::close(report[1]);
+    for (;;)
+      ::pause();
+  }
+  ::close(report[1]);
+  char locked = '0';
+  const bool reported = child > 0 && ::read(report[0], &locked, 1) == 1;
+  ::close(report[0]);
+  if (child > 0 && (!reported || locked != '1')) {
+    ::kill(child, SIGKILL);
+    ::waitpid(child, nullptr, 0);
+    return -1;
+  }
+  return child;
+}
+
+} // namespace
+
+int main() {
+  bool ok = true;
+  // The test needs a directory on local disk. Bazel's is one on an ordinary
+  // host; TMPDIR and /var/tmp, the library's own later candidates, come next.
+  fs::path root;
+  for (const char* base :
+       std::initializer_list<const char*>{std::getenv("TEST_TMPDIR"), std::getenv("TMPDIR"), "/var/tmp"}) {
+    if (base == nullptr || *base == '\0')
+      continue;
+    std::string pattern = (fs::path(base) / "load-snapshot-scratch-test-XXXXXX").string();
+    if (::mkdtemp(pattern.data()) == nullptr)
+      continue;
+    std::error_code error;
+    fs::create_directory(fs::path(pattern) / "runtime", error);
+    if (!error && LoadSnapshotScratch::Create(1, {fs::path(pattern) / "runtime"})) {
+      root = pattern;
+      break;
+    }
+    std::cout << "note: " << base << " (filesystem type 0x" << std::hex << filesystem_type(base) << std::dec
+              << ") cannot hold snapshot scratch\n";
+    fs::remove_all(pattern, error);
+  }
+  if (root.empty()) {
+    // Nothing below can be shown on a host without such a directory: say so
+    // instead of reporting a pass.
+    std::cerr << "FAILED: none of TEST_TMPDIR, TMPDIR and /var/tmp can hold snapshot scratch, which is local disk "
+                 "that keeps nanosecond timestamps\n";
+    return 1;
+  }
+  const fs::path candidate = root / "runtime";
+
+  // The first candidate that qualifies is used; ones that cannot be are passed over.
+  {
+    std::ofstream(root / "a-file") << "not a directory\n";
+    auto scratch = LoadSnapshotScratch::Create(1, {root / "missing", "relative/path", root / "a-file", candidate});
+    ok &= expect(scratch != nullptr, "a usable candidate after unusable ones must be chosen");
+    if (scratch) {
+      const fs::path directory = scratch->directory();
+      struct stat snapshot{};
+      struct stat parent{};
+      ok &= expect(
+          directory.parent_path() == user_root(candidate) && directory.filename().string().rfind("snapshot-", 0) == 0,
+          "the snapshot must live in this user's directory under the candidate");
+      ok &= expect(
+          ::stat(directory.c_str(), &snapshot) == 0 && ::stat(directory.parent_path().c_str(), &parent) == 0 &&
+              (snapshot.st_mode & 07777) == 0700 && (parent.st_mode & 07777) == 0700 && snapshot.st_uid == ::geteuid(),
+          "the snapshot and its parent must be private to this user");
+      std::ofstream(directory / "mapping_0000.tif") << "artifact\n";
+      std::ofstream(directory / "seam_file.png") << "artifact\n";
+      scratch.reset();
+      ok &= expect(!fs::exists(directory), "releasing a snapshot must remove it and its files");
+      ok &= expect(!fs::exists(root / "missing") && !fs::exists(user_root(root)), "unusable candidates stay untouched");
+    }
+  }
+
+  // A snapshot may take at most half of what is free.
+  {
+    struct statvfs space{};
+    const bool measured = ::statvfs(candidate.c_str(), &space) == 0;
+    const uint64_t available = measured ? static_cast<uint64_t>(space.f_bavail) * space.f_frsize : 0;
+    ok &= expect(measured && available > 0, "the test directory must report its free space");
+    ok &= expect(
+        LoadSnapshotScratch::Create(available, {candidate}) == nullptr &&
+            LoadSnapshotScratch::Create(std::numeric_limits<uint64_t>::max(), {candidate}) == nullptr,
+        "a snapshot larger than half of the free space must be refused");
+    ok &= expect(snapshot_count(candidate) == 0, "a refused snapshot must leave nothing behind");
+    ok &=
+        expect(LoadSnapshotScratch::Create(available / 4, {candidate}) != nullptr, "a snapshot that fits is accepted");
+    ok &= expect(LoadSnapshotScratch::Create(1, {}) == nullptr, "no candidate means no scratch");
+    ok &= expect(
+        LoadSnapshotScratch::Create(available / 4 + 1, {}) == nullptr &&
+            LoadSnapshotScratch::LastRequestedBytesForTesting() == available / 4 + 1,
+        "the size of the latest request must be the one a test can read back");
+  }
+
+  // A per-user directory that others can enter, or that is a link, is not used.
+  {
+    const fs::path open_candidate = root / "open";
+    fs::create_directories(user_root(open_candidate));
+    ::chmod(user_root(open_candidate).c_str(), 0755);
+    ok &= expect(
+        LoadSnapshotScratch::Create(1, {open_candidate}) == nullptr && snapshot_count(open_candidate) == 0,
+        "a per-user directory with group or other access must be refused");
+    const fs::path linked_candidate = root / "linked";
+    fs::create_directory(linked_candidate);
+    fs::create_directory_symlink(user_root(candidate), user_root(linked_candidate));
+    ok &= expect(
+        LoadSnapshotScratch::Create(1, {linked_candidate}) == nullptr && snapshot_count(candidate) == 0,
+        "a per-user directory that is a symbolic link must be refused");
+    auto fallback = LoadSnapshotScratch::Create(1, {open_candidate, linked_candidate, candidate});
+    ok &= expect(
+        fallback && fallback->directory().parent_path() == user_root(candidate),
+        "a refused candidate must give way to the next one");
+  }
+
+  // Memory-backed filesystems are refused and left as they were.
+  if (filesystem_type("/dev/shm") == 0x01021994UL) {
+    const bool existed = fs::exists(user_root("/dev/shm"));
+    ok &= expect(
+        LoadSnapshotScratch::Create(1, {"/dev/shm"}) == nullptr && fs::exists(user_root("/dev/shm")) == existed,
+        "tmpfs must be refused as snapshot scratch");
+  } else {
+    std::cout << "note: /dev/shm is not tmpfs here; the tmpfs refusal was not exercised\n";
+  }
+
+  // Scratch that rounds timestamps is refused: the copies carry their sources'
+  // modification times, which the load compares with the stills' in the game.
+  {
+    ::setenv("HM_TEST_STITCH_SCRATCH_TIMESTAMPS", "seconds", 1);
+    const bool refused = LoadSnapshotScratch::Create(1, {candidate}) == nullptr;
+    ::unsetenv("HM_TEST_STITCH_SCRATCH_TIMESTAMPS");
+    ok &= expect(
+        refused && snapshot_count(candidate) == 0,
+        "scratch that keeps whole-second timestamps must be refused and left empty");
+    ok &= expect(
+        LoadSnapshotScratch::Create(1, {candidate}) != nullptr,
+        "the same scratch must be accepted when it gives back the nanoseconds it was given");
+  }
+
+  // A snapshot whose owner is alive survives another load; one whose owner died is removed by the next.
+  {
+    fs::path owned;
+    const pid_t owner = start_owner(candidate, &owned);
+    ok &= expect(owner > 0 && !owned.empty() && fs::is_regular_file(owned / "mapping_0000.tif"), "owner must start");
+    auto during = LoadSnapshotScratch::Create(1, {candidate});
+    ok &= expect(
+        during && fs::is_regular_file(owned / "mapping_0000.tif"), "a load must leave a living owner's snapshot alone");
+    during.reset();
+    if (owner > 0) {
+      ::kill(owner, SIGKILL);
+      int status = 0;
+      ::waitpid(owner, &status, 0);
+    }
+    ok &= expect(fs::is_directory(owned), "a killed owner leaves its snapshot behind");
+    auto after = LoadSnapshotScratch::Create(1, {candidate});
+    ok &= expect(after && !fs::exists(owned), "the next load must remove a dead owner's snapshot");
+    ok &= expect(snapshot_count(candidate) == 1, "only the new snapshot remains");
+  }
+
+  // A per-user directory whose lock another process keeps is waited for briefly, then passed over.
+  {
+    const fs::path busy = root / "busy";
+    fs::create_directory(busy);
+    ok &= expect(LoadSnapshotScratch::Create(1, {busy}) != nullptr, "the candidate must work while nobody holds it");
+    const pid_t holder = start_lock_holder(busy);
+    ok &= expect(holder > 0, "a process must take the per-user directory's lock");
+    const auto started = std::chrono::steady_clock::now();
+    auto passed_over = LoadSnapshotScratch::Create(1, {busy, candidate});
+    const auto waited = std::chrono::steady_clock::now() - started;
+    ok &= expect(
+        passed_over && passed_over->directory().parent_path() == user_root(candidate),
+        "a candidate whose lock is held must give way to the next one");
+    ok &= expect(
+        waited >= std::chrono::milliseconds(500) && waited < std::chrono::seconds(20),
+        "a held lock must be waited for, and not without a bound");
+    ok &= expect(
+        LoadSnapshotScratch::Create(1, {busy}) == nullptr, "a held lock and no other candidate means no scratch");
+    ok &= expect(snapshot_count(busy) == 0, "a candidate that was passed over must hold no snapshot");
+    if (holder > 0) {
+      ::kill(holder, SIGKILL);
+      ::waitpid(holder, nullptr, 0);
+    }
+    auto released = LoadSnapshotScratch::Create(1, {busy, candidate});
+    ok &= expect(
+        released && released->directory().parent_path() == user_root(busy),
+        "the candidate must be used again once its lock is free");
+  }
+
+  // The documented order: the launch's runtime directory, the environment's
+  // scratch, /var/tmp. A managed run is offered its runtime directory alone.
+  {
+    ::unsetenv("HSTREAM_JOB_MANAGED_RUNTIME");
+    ::setenv("HSTREAM_RUNTIME_CACHE_DIR", "/runtime/cache", 1);
+    ::setenv("TMPDIR", "/job/scratch", 1);
+    const auto both = LoadSnapshotScratch::Candidates();
+    ::setenv("HSTREAM_JOB_MANAGED_RUNTIME", "1", 1);
+    const auto managed = LoadSnapshotScratch::Candidates();
+    ::setenv("HSTREAM_JOB_MANAGED_RUNTIME", "0", 1);
+    const auto unmanaged = LoadSnapshotScratch::Candidates();
+    ::unsetenv("HSTREAM_RUNTIME_CACHE_DIR");
+    ::setenv("HSTREAM_JOB_MANAGED_RUNTIME", "1", 1);
+    const auto managed_without_runtime = LoadSnapshotScratch::Candidates();
+    ::unsetenv("HSTREAM_JOB_MANAGED_RUNTIME");
+    ::setenv("TMPDIR", "", 1);
+    const auto neither = LoadSnapshotScratch::Candidates();
+    ::unsetenv("TMPDIR");
+    ok &= expect(
+        both == std::vector<fs::path>{"/runtime/cache", "/job/scratch", "/var/tmp"} && unmanaged == both &&
+            neither == std::vector<fs::path>{"/var/tmp"},
+        "candidates must be the runtime directory, TMPDIR and /var/tmp, in that order");
+    ok &= expect(
+        managed == std::vector<fs::path>{"/runtime/cache"} && managed_without_runtime.empty(),
+        "a managed run must be offered its supervisor's runtime directory and nothing else");
+  }
+
+  std::error_code error;
+  fs::remove_all(root, error);
+  if (error) {
+    std::cerr << "cannot remove " << root << ": " << error.message() << '\n';
+    ok = false;
+  }
+  return ok ? 0 : 1;
+}

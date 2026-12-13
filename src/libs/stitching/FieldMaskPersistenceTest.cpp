@@ -283,6 +283,45 @@ int main() {
             !hm::stitching::is_field_mask_configured_for_loaded_generation(
                 root.string(), *native_dimensioned_generation, "stale-hugin-generation"),
         "startup and dimensioned runtime checks must both accept a size-validated legacy native field mask");
+    if (native_dimensioned_generation.ok()) {
+      // The completion handler's pair. The generation check hands the Hugin
+      // generation it resolved to the mask check, so a filesystem with
+      // untrusted metadata reads the artifacts once where it read them twice.
+      ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+      const auto completion_pair = [&](uint64_t* passes) {
+        const uint64_t before = hm::stitching::stitch_artifact_fingerprint_passes_for_testing();
+        std::string resolved_generation;
+        const absl::Status completion = hm::stitching::validate_stitched_output_generation(
+            root.string(), *native_dimensioned_generation, {}, &resolved_generation);
+        const bool mask_matches = hm::stitching::is_field_mask_configured_for_validated_generation(
+            root.string(), *native_dimensioned_generation, resolved_generation);
+        *passes = hm::stitching::stitch_artifact_fingerprint_passes_for_testing() - before;
+        return completion.ok() && resolved_generation == initial_hugin_generation_id && mask_matches;
+      };
+      uint64_t passes = 0;
+      ok &= expect(
+          completion_pair(&passes) && passes == 1,
+          "a completion must check its generation and its rink mask with one reading of the artifacts");
+      // The mask is accepted for the generation that was validated, and for no other.
+      ok &= expect(
+          !hm::stitching::is_field_mask_configured_for_validated_generation(
+              root.string(), *native_dimensioned_generation, "stale-hugin-generation") &&
+              !hm::stitching::is_field_mask_configured_for_validated_generation(
+                  root.string(), *native_dimensioned_generation, std::string()),
+          "a rink mask must be refused for a Hugin generation other than the validated one, and for none");
+      // A mask saved under the legacy label keeps the second reading, which is
+      // what rewrites the label.
+      YAML::Node legacy_label = YAML::LoadFile((saved_state(root) / "config.yaml").string());
+      legacy_label["rink"]["stitched_output_generation"] = initial_output_generation;
+      std::ofstream(saved_state(root) / "config.yaml") << YAML::Dump(legacy_label) << '\n';
+      const bool legacy_accepted = completion_pair(&passes);
+      ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+      ok &= expect(
+          legacy_accepted && passes == 2 &&
+              YAML::LoadFile((saved_state(root) / "config.yaml").string())["rink"]["stitched_output_generation"]
+                      .as<std::string>() == *native_dimensioned_generation,
+          "a completion must still migrate a legacy field-mask label, with the reading that takes");
+    }
     const YAML::Node migrated_native_config = YAML::LoadFile((saved_state(root) / "config.yaml").string());
     ok &= expect(
         native_dimensioned_generation.ok() &&

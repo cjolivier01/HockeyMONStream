@@ -114,6 +114,33 @@ absl::Status remove_owned_directory(
     std::string_view marker_name,
     std::string_view marker_contents);
 
+// A load snapshot or rollback copy of a file this size or smaller is made by
+// reading and writing its bytes, never as a reflink. An NFS server can refuse
+// to clone a file whose blocks it has not committed yet, and the Linux client
+// then retries inside the ioctl, sleeping twice as long each time. Measured
+// 2026-12-12 on an NFS 4.2 export of ZFS: a reflink of a 116 KB file written
+// 0.5 s earlier took 3.1 s and 6.5 s (4 and 5 refusals), of a 16.7 MB one
+// 1.4 s, and of a 440 MB one 6.5 s at 0.5 s old and 3.2 s at 5 s old. Copying
+// the 116 KB file took 0.1 ms and 3 ms to flush; copying 16.7 MB took 2 ms and
+// 16 ms to flush. The files that are written moments before they are
+// snapshotted are all far below this size: the Hugin projects, the seam, the
+// provenance and generation files, the crop mask, config.yaml and the rink
+// masks. A larger rollback copy keeps its reflink, which takes 29 ms for
+// 440 MB once the server has committed it, 20 s after the write in the same
+// measurement. A load snapshot asks for none at any size: its large files are
+// read once into local scratch, or copied by the server when kept in the game.
+inline constexpr uint64_t kMaximumCopiedSnapshotBytes = 16ULL * 1024ULL * 1024ULL;
+
+// Asks the filesystem to reflink the whole of `source` into the empty
+// `destination`. False, with errno set, when it did not. Every reflink that
+// snapshot code asks for goes through this function, which counts them: a
+// rollback copy calls it after applying the size rule above, and a load
+// snapshot never calls it.
+bool reflink_snapshot_file(int destination, int source);
+// How many reflinks this process has asked for through the function above.
+// Tests hold both rules with it, so a reflink made any other way escapes them.
+uint64_t snapshot_reflink_requests_for_testing();
+
 // Snapshots one opened regular file into a rollback directory without following
 // symlinks or trusting that the source pathname remains bound to the same inode.
 absl::Status snapshot_regular_file_for_rollback(

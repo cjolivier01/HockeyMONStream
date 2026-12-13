@@ -1,10 +1,13 @@
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/LoadSnapshotScratch.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
+#include "hstream/src/libs/stitching/TransactionState.h"
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -12,6 +15,7 @@
 #include <yaml-cpp/yaml.h>
 #include "cupano/pano/controlMasks.h"
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -19,10 +23,15 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <initializer_list>
+#include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -35,6 +44,53 @@ std::filesystem::path saved_state(const std::filesystem::path& game) {
   const auto state = game / "_hockeymon";
   std::filesystem::create_directories(state);
   return state;
+}
+
+// Stable load snapshots go to local scratch. main() points the first candidate
+// at a directory of this test, so nothing is written elsewhere on the host.
+std::filesystem::path g_scratch_candidate;
+
+std::filesystem::path scratch_snapshot_root() {
+  return g_scratch_candidate / ("hstream-stitch-load-" + std::to_string(::geteuid()));
+}
+
+std::vector<std::filesystem::path> snapshot_directories(
+    const std::filesystem::path& parent,
+    const std::string& prefix) {
+  std::vector<std::filesystem::path> found;
+  std::error_code error;
+  for (std::filesystem::directory_iterator it(parent, error), end; !error && it != end; it.increment(error)) {
+    if (it->path().filename().string().rfind(prefix, 0) == 0)
+      found.push_back(it->path());
+  }
+  return found;
+}
+
+std::string read_file_bytes(const std::filesystem::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+// Changes one byte in place and puts the modification time back: what a
+// filesystem with unreliable metadata might not show.
+bool rewrite_in_place_keeping_mtime(const std::filesystem::path& path) {
+  const auto preserved = std::filesystem::last_write_time(path);
+  std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+  file.seekg(0, std::ios::end);
+  const std::streamoff size = file.tellg();
+  if (size <= 0)
+    return false;
+  char byte = 0;
+  file.seekg(size / 2);
+  file.get(byte);
+  byte ^= 0x5a;
+  file.seekp(size / 2);
+  file.put(byte);
+  file.flush();
+  const bool written = file.good();
+  file.close();
+  std::filesystem::last_write_time(path, preserved);
+  return written;
 }
 } // namespace
 
@@ -2524,16 +2580,20 @@ bool expect_unreliable_load_preserves_player_plan_validation(const fs::path& tmp
       !write_text_file(saved_state(directory) / "config.yaml", selected_config))
     return false;
 
+  // A host without local scratch keeps the snapshot in the game: hold that path here.
+  ::setenv(kLoadSnapshotInGameVariable, "1", 1);
   ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
   auto load = lock_stitching_artifacts_for_load(directory.string());
-  const bool verified = load.ok() && load->artifact_lock && load->load_snapshot && load->load_snapshot->verify().ok();
+  const bool verified = load.ok() && load->artifact_lock && load->load_snapshot && load->load_snapshot->verify().ok() &&
+      load->load_snapshot->directory().parent_path() == saved_state(directory);
   ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  ::unsetenv(kLoadSnapshotInGameVariable);
   if (!verified) {
     std::cerr << "Stable snapshot loading must retain the selected player plan without source media: " << load.status()
               << '\n';
     return false;
   }
-  // Saving while a load owns its scratch snapshot inventories that directory.
+  // Saving while a load owns its in-game snapshot inventories that directory.
   // Releasing the snapshot must retire its inventory entries as well.
   if (!publish_game_config(directory, selected_config).ok())
     return false;
@@ -2612,7 +2672,6 @@ bool expect_unreliable_validation_uses_pinned_generation(const fs::path& tmpdir)
   const fs::path marker = dir / ".stable-validation-ready";
   const fs::path release = dir / ".stable-validation-release";
   ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
-  ::setenv("HM_TEST_STITCH_DISABLE_VALIDATION_CLONE", "1", 1);
   ::setenv("HM_TEST_STITCH_STABLE_VALIDATION_DELAY_MS", "3000", 1);
   ::setenv("HM_TEST_STITCH_STABLE_VALIDATION_MARKER", marker.c_str(), 1);
   ::setenv("HM_TEST_STITCH_STABLE_VALIDATION_RELEASE", release.c_str(), 1);
@@ -2632,7 +2691,6 @@ bool expect_unreliable_validation_uses_pinned_generation(const fs::path& tmpdir)
   ::unsetenv("HM_TEST_STITCH_STABLE_VALIDATION_RELEASE");
   ::unsetenv("HM_TEST_STITCH_STABLE_VALIDATION_MARKER");
   ::unsetenv("HM_TEST_STITCH_STABLE_VALIDATION_DELAY_MS");
-  ::unsetenv("HM_TEST_STITCH_DISABLE_VALIDATION_CLONE");
 
   std::ifstream snapshot_identity_input(
       result.ok() && result->load_snapshot
@@ -2678,7 +2736,9 @@ bool expect_validation_copy_offload_outcomes(const fs::path& tmpdir) {
     fs::remove_all(dir);
     if (!write_valid_stitching_artifacts(dir))
       return false;
-    if (std::string(outcome) == "partial") {
+    {
+      // Only a file above kMaximumCopiedSnapshotBytes, in a snapshot kept in
+      // the game, is offered to copy_file_range.
       std::ofstream output(saved_state(dir) / "mapping_0000.tif", std::ios::binary | std::ios::app);
       const std::string padding(1024 * 1024, 'x');
       for (int index = 0; index < 32; ++index)
@@ -2686,23 +2746,549 @@ bool expect_validation_copy_offload_outcomes(const fs::path& tmpdir) {
       if (!output.good())
         return false;
     }
+    ::setenv(hm::stitching::kLoadSnapshotInGameVariable, "1", 1);
     ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
-    ::setenv("HM_TEST_STITCH_DISABLE_VALIDATION_CLONE", "1", 1);
     ::setenv("HM_TEST_STITCH_COPY_FILE_RANGE_RESULT", outcome, 1);
     auto load = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
     const bool verified = load.ok() && load->artifact_lock && load->load_snapshot &&
+        load->load_snapshot->directory().parent_path() == saved_state(dir) &&
         hm::stitching::fsync_stitch_path(load->load_snapshot->directory() / "mapping_0000.tif").ok() &&
         fs::last_write_time(load->load_snapshot->directory() / "mapping_0000.tif") ==
             fs::last_write_time(saved_state(dir) / "mapping_0000.tif") &&
         load->load_snapshot->verify().ok();
     ::unsetenv("HM_TEST_STITCH_COPY_FILE_RANGE_RESULT");
-    ::unsetenv("HM_TEST_STITCH_DISABLE_VALIDATION_CLONE");
     ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+    ::unsetenv(hm::stitching::kLoadSnapshotInGameVariable);
     if (!verified) {
       std::cerr << "validation snapshot copy outcome must remain loadable (" << outcome << "): " << load.status()
                 << std::endl;
       return false;
     }
+  }
+  return true;
+}
+
+// Runs `body` with one of this process's standard streams going to `file` and
+// returns what it wrote there.
+std::string capture_stream(int stream, const fs::path& file, const std::function<void()>& body) {
+  std::cout.flush();
+  std::fflush(stdout);
+  const int saved = ::dup(stream);
+  const int capture = ::open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (saved < 0 || capture < 0 || ::dup2(capture, stream) < 0)
+    return {};
+  ::close(capture);
+  body();
+  std::cout.flush();
+  std::fflush(stdout);
+  ::dup2(saved, stream);
+  ::close(saved);
+  std::ifstream input(file, std::ios::binary);
+  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+std::string capture_stdout(const fs::path& file, const std::function<void()>& body) {
+  return capture_stream(STDOUT_FILENO, file, body);
+}
+
+// The bytes of the regular files a snapshot directory holds.
+uint64_t snapshot_file_bytes(const fs::path& directory) {
+  uint64_t bytes = 0;
+  std::error_code error;
+  for (fs::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
+    if (fs::is_regular_file(it->symlink_status()))
+      bytes += fs::file_size(it->path());
+  }
+  return bytes;
+}
+
+size_t count_timing_records(const std::string& output, const std::string& step) {
+  const std::string record = "HSTREAM_TIMING scope=stitcher step=" + step + " ms=";
+  size_t count = 0;
+  for (size_t at = output.find(record); at != std::string::npos; at = output.find(record, at + record.size()))
+    ++count;
+  return count;
+}
+
+// A load never asks for a reflink, on local scratch or in the game, whatever
+// the size of an artifact: a reflink of a file written moments earlier can
+// block for seconds on NFS. It asks scratch for room for exactly what it
+// copies, and reports its parts as timing records.
+bool expect_load_never_reflinks_and_reports_its_parts(const fs::path& tmpdir) {
+  using hm::stitching::snapshot_reflink_requests_for_testing;
+  const fs::path dir = tmpdir / "load_snapshot_never_reflinks";
+  fs::remove_all(dir);
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  {
+    // One artifact above kMaximumCopiedSnapshotBytes, which is the size a
+    // snapshot kept in the game hands to copy_file_range.
+    std::ofstream output(saved_state(dir) / "mapping_0000.tif", std::ios::binary | std::ios::app);
+    const std::string padding(1024 * 1024, 'x');
+    for (uint64_t written = 0; written < hm::stitching::kMaximumCopiedSnapshotBytes; written += padding.size())
+      output.write(padding.data(), padding.size());
+    if (!output.good())
+      return false;
+  }
+
+  absl::StatusOr<hm::stitching::LockedStitchingArtifacts> load = absl::UnknownError("not started");
+  const uint64_t before = snapshot_reflink_requests_for_testing();
+  const std::string reliable_records = capture_stdout(
+      dir / "reliable-records.txt", [&] { load = hm::stitching::lock_stitching_artifacts_for_load(dir.string()); });
+  const bool reliable_loaded =
+      load.ok() && load->artifact_lock && load->load_snapshot && load->load_snapshot->verify().ok();
+  absl::Status failure = load.status();
+  load = absl::UnknownError("released");
+
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  std::string stable_records;
+  std::string in_game_records;
+  bool stable_loaded = true;
+  bool stable_placed = true;
+  uint64_t scratch_bytes_requested = 0;
+  uint64_t scratch_bytes_held = 0;
+  for (const bool in_game : {false, true}) {
+    if (in_game)
+      ::setenv(hm::stitching::kLoadSnapshotInGameVariable, "1", 1);
+    const std::string records = capture_stdout(
+        dir / "stable-records.txt", [&] { load = hm::stitching::lock_stitching_artifacts_for_load(dir.string()); });
+    const bool loaded = load.ok() && load->artifact_lock && load->load_snapshot;
+    stable_placed =
+        stable_placed && loaded && (load->load_snapshot->directory().parent_path() == saved_state(dir)) == in_game;
+    stable_loaded = stable_loaded && loaded &&
+        fs::file_size(load->load_snapshot->directory() / "mapping_0000.tif") ==
+            fs::file_size(saved_state(dir) / "mapping_0000.tif") &&
+        load->load_snapshot->verify().ok();
+    if (loaded && !in_game) {
+      // The snapshot holds every artifact but the two stills, which were links.
+      scratch_bytes_requested = hm::stitching::LoadSnapshotScratch::LastRequestedBytesForTesting();
+      scratch_bytes_held = snapshot_file_bytes(load->load_snapshot->directory());
+    }
+    if (!load.ok())
+      failure = load.status();
+    load = absl::UnknownError("released");
+    (in_game ? in_game_records : stable_records) = records;
+  }
+  ::unsetenv(hm::stitching::kLoadSnapshotInGameVariable);
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  const uint64_t requests = snapshot_reflink_requests_for_testing() - before;
+
+  if (!reliable_loaded || !stable_loaded || !stable_placed || requests != 0) {
+    std::cerr << "a load must make its snapshot where it belongs, without asking for a reflink: reflink requests="
+              << requests << "; load from pinned files ok=" << reliable_loaded << "; stable loads ok=" << stable_loaded
+              << "; stable snapshots on scratch, then in the game when that is forced=" << stable_placed
+              << "; status=" << failure << std::endl;
+    return false;
+  }
+  if (scratch_bytes_held <= hm::stitching::kMaximumCopiedSnapshotBytes ||
+      scratch_bytes_requested != scratch_bytes_held) {
+    std::cerr << "a load must ask scratch for room for the bytes it copies there: asked for " << scratch_bytes_requested
+              << ", copied " << scratch_bytes_held << std::endl;
+    return false;
+  }
+  const bool reliable_parts = count_timing_records(reliable_records, "load-source-check") == 1 &&
+      count_timing_records(reliable_records, "load-snapshot") == 1 &&
+      count_timing_records(reliable_records, "load-snapshot-check") == 0 &&
+      count_timing_records(reliable_records, "load-identity") == 0 &&
+      reliable_records.find(" detail=pinned files\n") != std::string::npos;
+  const bool stable_parts = count_timing_records(stable_records, "load-source-check") == 1 &&
+      count_timing_records(stable_records, "load-snapshot") == 1 &&
+      count_timing_records(stable_records, "load-snapshot-check") == 1 &&
+      count_timing_records(stable_records, "load-identity") == 1 &&
+      stable_records.find(" detail=copy on local scratch\n") != std::string::npos;
+  const bool in_game_parts = count_timing_records(in_game_records, "load-snapshot") == 1 &&
+      in_game_records.find(" detail=copy in the game\n") != std::string::npos;
+  if (!reliable_parts || !stable_parts || !in_game_parts) {
+    std::cerr << "a load must report each of its parts once and where its snapshot is:\n"
+              << reliable_records << "---\n"
+              << stable_records << "---\n"
+              << in_game_records << std::endl;
+    return false;
+  }
+  return true;
+}
+
+// Runs one load of `dir` on a filesystem declared unreliable and pauses it at
+// the named test phase, where `at_pause` runs.
+absl::StatusOr<hm::stitching::LockedStitchingArtifacts> load_paused_at(
+    const fs::path& dir,
+    const std::string& phase,
+    const std::function<void()>& at_pause,
+    bool* paused) {
+  absl::StatusOr<hm::stitching::LockedStitchingArtifacts> result = absl::UnknownError("not started");
+  const fs::path marker = dir / (".pause-" + phase + "-ready");
+  const fs::path release = dir / (".pause-" + phase + "-release");
+  fs::remove(marker);
+  fs::remove(release);
+  const std::string prefix = "HM_TEST_STITCH_" + phase;
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  ::setenv((prefix + "_DELAY_MS").c_str(), "3000", 1);
+  ::setenv((prefix + "_MARKER").c_str(), marker.c_str(), 1);
+  ::setenv((prefix + "_RELEASE").c_str(), release.c_str(), 1);
+  std::thread loader([&] { result = hm::stitching::lock_stitching_artifacts_for_load(dir.string()); });
+  *paused = wait_for_test_marker(marker);
+  if (*paused)
+    at_pause();
+  std::ofstream(release) << "continue\n";
+  loader.join();
+  ::unsetenv((prefix + "_RELEASE").c_str());
+  ::unsetenv((prefix + "_MARKER").c_str());
+  ::unsetenv((prefix + "_DELAY_MS").c_str());
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  return result;
+}
+
+// A stable load snapshot is a private copy on local scratch: nothing of it is
+// in the game, the game's inventory is not touched, and the checks hold as
+// they do for a copy kept in the game.
+bool expect_stable_snapshot_uses_local_scratch(const fs::path& tmpdir) {
+  if (!hm::stitching::LoadSnapshotScratch::Create(1, {g_scratch_candidate})) {
+    std::cerr << "this test's scratch directory " << g_scratch_candidate
+              << " must be on local disk that keeps nanosecond timestamps" << std::endl;
+    return false;
+  }
+  const fs::path dir = tmpdir / "stable_snapshot_local_scratch";
+  fs::remove_all(dir);
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  // Adopt an identity, then load once with the snapshot kept in the game: that
+  // load writes the game's inventory when it releases its snapshot.
+  auto adopted = hm::stitching::lock_validated_stitching_artifacts(dir.string());
+  if (!adopted.ok() || !adopted->artifact_lock)
+    return false;
+  adopted->artifact_lock.reset();
+  ::setenv(hm::stitching::kLoadSnapshotInGameVariable, "1", 1);
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  auto in_game = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+  const bool kept_in_game =
+      in_game.ok() && in_game->load_snapshot && in_game->load_snapshot->directory().parent_path() == saved_state(dir);
+  in_game = absl::UnknownError("released");
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  ::unsetenv(hm::stitching::kLoadSnapshotInGameVariable);
+  const fs::path manifest = saved_state(dir) / "manifest.json";
+  if (!kept_in_game || !fs::is_regular_file(manifest)) {
+    std::cerr << "the diagnostic switch must keep a stable snapshot in the game and inventory it" << std::endl;
+    return false;
+  }
+  const std::string manifest_before = read_file_bytes(manifest);
+  const auto manifest_time_before = fs::last_write_time(manifest);
+  const fs::path mapping = saved_state(dir) / "mapping_0000_x.tif";
+  const std::string original_bytes = read_file_bytes(mapping);
+
+  // 1. The published file is rewritten in place after the copy was taken.
+  bool paused = false;
+  bool nothing_in_game = false;
+  size_t scratch_snapshots = 0;
+  bool rewritten = false;
+  auto result = load_paused_at(
+      dir,
+      "STABLE_VALIDATION",
+      [&] {
+        nothing_in_game = snapshot_directories(saved_state(dir), "hstream-control-mask-snapshot-").empty();
+        scratch_snapshots = snapshot_directories(scratch_snapshot_root(), "snapshot-").size();
+        rewritten = rewrite_in_place_keeping_mtime(mapping);
+      },
+      &paused);
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  const bool loaded = result.ok() && result->artifact_lock && result->load_snapshot;
+  const fs::path snapshot = loaded ? result->load_snapshot->directory() : fs::path();
+  const bool on_scratch = loaded && snapshot.parent_path() == scratch_snapshot_root();
+  const bool original_kept = loaded && read_file_bytes(snapshot / "mapping_0000_x.tif") == original_bytes &&
+      read_file_bytes(mapping) != original_bytes;
+  const absl::Status verification = loaded ? result->load_snapshot->verify() : result.status();
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  result = absl::UnknownError("released");
+  // The rewritten contents match no recorded identity (failed precondition),
+  // or resolve to another one (aborted): nothing else counts as the refusal.
+  const bool refused = absl::IsFailedPrecondition(verification) || absl::IsAborted(verification);
+  if (!paused || !nothing_in_game || scratch_snapshots != 1 || !rewritten || !on_scratch || !original_kept ||
+      !refused) {
+    std::cerr << "a stable snapshot must be a private copy on local scratch that outlives an in-place rewrite, and "
+                 "verification must then refuse the load: paused="
+              << paused << " nothing_in_game=" << nothing_in_game << " scratch_snapshots=" << scratch_snapshots
+              << " on_scratch=" << on_scratch << " original_kept=" << original_kept << " verify=" << verification
+              << std::endl;
+    return false;
+  }
+  if (!snapshot_directories(scratch_snapshot_root(), "snapshot-").empty() || fs::exists(snapshot) ||
+      !snapshot_directories(saved_state(dir), "hstream-control-mask-snapshot-").empty()) {
+    std::cerr << "releasing a load must leave nothing on scratch or in the game" << std::endl;
+    return false;
+  }
+  if (read_file_bytes(manifest) != manifest_before || fs::last_write_time(manifest) != manifest_time_before) {
+    std::cerr << "a load whose snapshot is on scratch must not rewrite the game's inventory" << std::endl;
+    return false;
+  }
+
+  // 2. The same rewrite before the copy is taken: the load stops, with no snapshot.
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  result =
+      load_paused_at(dir, "POST_VALIDATION", [&] { rewritten = rewrite_in_place_keeping_mtime(mapping); }, &paused);
+  if (!paused || !rewritten || !absl::IsAborted(result.status()) ||
+      !snapshot_directories(scratch_snapshot_root(), "snapshot-").empty()) {
+    std::cerr << "a rewrite before the snapshot must abort the load and leave no snapshot: " << result.status()
+              << std::endl;
+    return false;
+  }
+
+  // 3. Another generation's file is swapped in after the artifacts were pinned
+  // and before they are copied: the snapshot cannot mix the two.
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  const fs::path other_generation = dir / "other-generation-mapping.tif";
+  if (!write_remap_tiff(other_generation, 64, 32))
+    return false;
+  std::error_code swap_error;
+  result = load_paused_at(dir, "LOAD_SNAPSHOT", [&] { fs::rename(other_generation, mapping, swap_error); }, &paused);
+  if (!paused || swap_error || !absl::IsAborted(result.status()) ||
+      !snapshot_directories(scratch_snapshot_root(), "snapshot-").empty()) {
+    std::cerr << "a file replaced while the snapshot is copied must abort the load and leave no snapshot: "
+              << result.status() << std::endl;
+    return false;
+  }
+
+  // 4. A writer that ignores the lock publishes another whole generation after
+  // the copy was taken: every artifact, with the identity that matches them.
+  // Each published file then agrees with its sidecar, so only the comparison
+  // of the re-hashed files with the snapshot's own identity can refuse it.
+  const fs::path other = tmpdir / "stable_snapshot_other_generation";
+  fs::remove_all(other);
+  if (!write_valid_stitching_artifacts(dir) || !write_valid_stitching_artifacts(other))
+    return false;
+  {
+    // Other contents, so another fingerprint and another generation; the same
+    // modification time, so the dependency check still passes.
+    const fs::path project = saved_state(other) / "hm_project.pto";
+    const auto written = fs::last_write_time(project);
+    std::ofstream(project, std::ios::binary | std::ios::app) << "# another generation\n";
+    fs::last_write_time(project, written);
+  }
+  for (const fs::path& game : {dir, other}) {
+    auto identified = hm::stitching::lock_validated_stitching_artifacts(game.string());
+    if (!identified.ok() || !identified->artifact_lock) {
+      std::cerr << "the replacement fixture could not adopt an identity: " << identified.status() << std::endl;
+      return false;
+    }
+  }
+  const std::string first_identity = read_file_bytes(saved_state(dir) / hm::stitching::kStitchGenerationArtifact);
+  const std::string other_identity = read_file_bytes(saved_state(other) / hm::stitching::kStitchGenerationArtifact);
+  std::error_code replace_error;
+  size_t replaced = 0;
+  result = load_paused_at(
+      dir,
+      "STABLE_VALIDATION",
+      [&] {
+        for (const std::string& name : hm::stitching::stitch_artifact_names()) {
+          if (!fs::exists(saved_state(other) / name))
+            continue;
+          fs::copy_file(saved_state(other) / name, dir / ("staged-" + name), replace_error);
+          if (!replace_error)
+            fs::rename(dir / ("staged-" + name), saved_state(dir) / name, replace_error);
+          if (replace_error)
+            return;
+          ++replaced;
+        }
+      },
+      &paused);
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  const bool replaced_loaded = result.ok() && result->artifact_lock && result->load_snapshot;
+  const bool first_kept = replaced_loaded &&
+      read_file_bytes(result->load_snapshot->directory() / hm::stitching::kStitchGenerationArtifact) == first_identity;
+  const absl::Status replaced_verification = replaced_loaded ? result->load_snapshot->verify() : result.status();
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  result = absl::UnknownError("released");
+  if (!paused || replace_error || replaced < 11 || first_identity.empty() || first_identity == other_identity ||
+      !first_kept || !absl::IsAborted(replaced_verification)) {
+    std::cerr << "a generation replaced whole after the snapshot was taken must fail the verification as aborted: "
+                 "paused="
+              << paused << " replaced=" << replaced << " error=" << replace_error.message()
+              << " identities_differ=" << (first_identity != other_identity) << " snapshot_kept_first=" << first_kept
+              << " verify=" << replaced_verification << std::endl;
+    return false;
+  }
+  return true;
+}
+
+// A snapshot that a killed load left in the game is removed by the next load.
+// When that load keeps its own snapshot on scratch it still refreshes the
+// game's inventory, which listed the directory that is gone.
+bool expect_scratch_load_forgets_an_abandoned_game_snapshot(const fs::path& tmpdir) {
+  const fs::path dir = tmpdir / "scratch_load_abandoned_snapshot";
+  fs::remove_all(dir);
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  const fs::path abandoned = saved_state(dir) / "hstream-control-mask-snapshot-Ab12Cd";
+  fs::create_directory(abandoned);
+  std::ofstream(abandoned / "journal_version", std::ios::binary) << "2\n";
+  std::ofstream(abandoned / "mapping_0000_x.tif", std::ios::binary) << "abandoned";
+  const fs::path manifest = saved_state(dir) / "manifest.json";
+  const std::string name = abandoned.filename().string();
+  if (!hm::game_storage::RefreshManifest(dir, "test").ok() ||
+      read_file_bytes(manifest).find(name) == std::string::npos) {
+    std::cerr << "the fixture's inventory must list the abandoned snapshot" << std::endl;
+    return false;
+  }
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  auto load = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+  const bool on_scratch = load.ok() && load->artifact_lock && load->load_snapshot &&
+      load->load_snapshot->directory().parent_path() == scratch_snapshot_root();
+  const absl::Status status = load.status();
+  load = absl::UnknownError("released");
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  if (!on_scratch || fs::exists(abandoned) || read_file_bytes(manifest).find(name) != std::string::npos) {
+    std::cerr << "a load on scratch that removes an abandoned snapshot from the game must refresh the inventory: "
+                 "on_scratch="
+              << on_scratch << " removed=" << !fs::exists(abandoned) << " status=" << status << std::endl;
+    return false;
+  }
+  return true;
+}
+
+// A managed run is offered its supervisor's runtime directory and nothing
+// else. Where that directory cannot hold the snapshot the copy stays in the
+// game, even when the host has other scratch that would do.
+bool expect_managed_run_keeps_its_snapshot_in_owned_storage(const fs::path& tmpdir) {
+  const fs::path dir = tmpdir / "managed_run_snapshot";
+  fs::remove_all(dir);
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  const std::string runtime = g_scratch_candidate.string();
+  const fs::path node_scratch = g_scratch_candidate / "node-scratch";
+  const fs::path node_snapshots = node_scratch / scratch_snapshot_root().filename();
+  fs::create_directories(node_scratch);
+  const char* previous_tmpdir = std::getenv("TMPDIR");
+  const std::string saved_tmpdir = previous_tmpdir != nullptr ? previous_tmpdir : "";
+  ::setenv("TMPDIR", node_scratch.c_str(), 1);
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  // Where one verified stable load keeps its snapshot.
+  const auto snapshot_parent = [&](bool managed, bool runtime_usable) {
+    if (managed)
+      ::setenv("HSTREAM_JOB_MANAGED_RUNTIME", "1", 1);
+    else
+      ::unsetenv("HSTREAM_JOB_MANAGED_RUNTIME");
+    ::setenv("HSTREAM_RUNTIME_CACHE_DIR", runtime_usable ? runtime.c_str() : (dir / "no-such-runtime").c_str(), 1);
+    auto load = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+    return load.ok() && load->artifact_lock && load->load_snapshot && load->load_snapshot->verify().ok()
+        ? load->load_snapshot->directory().parent_path()
+        : fs::path();
+  };
+  const fs::path managed_with_runtime = snapshot_parent(true, true);
+  const fs::path managed_without_runtime = snapshot_parent(true, false);
+  const bool node_scratch_untouched = !fs::exists(node_snapshots);
+  // The same host scratch is taken by a run that is not managed: it was usable.
+  const fs::path unmanaged_without_runtime = snapshot_parent(false, false);
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  ::unsetenv("HSTREAM_JOB_MANAGED_RUNTIME");
+  ::setenv("HSTREAM_RUNTIME_CACHE_DIR", runtime.c_str(), 1);
+  if (previous_tmpdir != nullptr)
+    ::setenv("TMPDIR", saved_tmpdir.c_str(), 1);
+  else
+    ::unsetenv("TMPDIR");
+  if (managed_with_runtime != scratch_snapshot_root() || managed_without_runtime != saved_state(dir) ||
+      !node_scratch_untouched || unmanaged_without_runtime != node_snapshots) {
+    std::cerr << "a managed run must keep its load snapshot in its runtime directory or in the game: with a usable "
+                 "runtime directory "
+              << managed_with_runtime << ", without one " << managed_without_runtime
+              << ", host scratch untouched=" << node_scratch_untouched << ", unmanaged without one "
+              << unmanaged_without_runtime << std::endl;
+    return false;
+  }
+  return true;
+}
+
+// Scratch that qualified can still fail while the copy is written: a quota
+// that free space does not show, or a disk that fills meanwhile. The load then
+// makes its copy in the game and leaves nothing on scratch.
+bool expect_failed_scratch_copy_falls_back_to_the_game(const fs::path& tmpdir) {
+  // Root writes into any directory, so the failure below cannot be produced.
+  if (::geteuid() == 0) {
+    std::cout << "note: running as root; the fallback from a failed scratch copy was not exercised\n";
+    return true;
+  }
+  const fs::path dir = tmpdir / "scratch_copy_failure";
+  fs::remove_all(dir);
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  bool paused = false;
+  bool blocked = false;
+  absl::StatusOr<hm::stitching::LockedStitchingArtifacts> load = absl::UnknownError("not started");
+  const std::string notices = capture_stream(STDERR_FILENO, dir / "notices.txt", [&] {
+    load = load_paused_at(
+        dir,
+        "LOAD_SNAPSHOT",
+        [&] {
+          // The snapshot directory exists and is still empty: make it refuse new files.
+          const auto snapshots = snapshot_directories(scratch_snapshot_root(), "snapshot-");
+          blocked = snapshots.size() == 1 && ::chmod(snapshots[0].c_str(), 0500) == 0;
+        },
+        &paused);
+  });
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  const bool in_game = load.ok() && load->artifact_lock && load->load_snapshot &&
+      load->load_snapshot->directory().parent_path() == saved_state(dir) &&
+      fs::is_regular_file(fs::symlink_status(load->load_snapshot->directory() / "mapping_0000_x.tif")) &&
+      load->load_snapshot->verify().ok();
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  const absl::Status status = load.status();
+  load = absl::UnknownError("released");
+  if (!paused || !blocked || !in_game || !snapshot_directories(scratch_snapshot_root(), "snapshot-").empty() ||
+      !snapshot_directories(saved_state(dir), "hstream-control-mask-snapshot-").empty()) {
+    std::cerr << "a load whose scratch copy fails must make the copy in the game and leave nothing behind: paused="
+              << paused << " blocked=" << blocked << " in_game=" << in_game << " status=" << status << std::endl;
+    return false;
+  }
+  // The load says what it did, without a status code: a line that names one is
+  // kept as evidence of whatever fails later in the run.
+  if (notices.find("could not be made on local scratch (") == std::string::npos ||
+      notices.find("making it in the game") == std::string::npos || notices.find("INTERNAL") != std::string::npos ||
+      notices.find("PERMISSION_DENIED") != std::string::npos) {
+    std::cerr << "a load that leaves its scratch for the game must say so without a status code: " << notices
+              << std::endl;
+    return false;
+  }
+  return true;
+}
+
+// A stable snapshot kept on a filesystem without symbolic links holds copies
+// of the two stills, as it did before it linked them to their pins.
+bool expect_stable_snapshot_copies_stills_without_symlinks(const fs::path& tmpdir) {
+  const fs::path dir = tmpdir / "stable_snapshot_without_symlinks";
+  fs::remove_all(dir);
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  ::setenv(hm::stitching::kLoadSnapshotInGameVariable, "1", 1);
+  ::setenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT", "unsupported", 1);
+  bool paused = false;
+  bool copied = false;
+  auto load = load_paused_at(
+      dir,
+      "STABLE_VALIDATION",
+      [&] {
+        const auto snapshots = snapshot_directories(saved_state(dir), "hstream-control-mask-snapshot-");
+        copied = snapshots.size() == 1 && fs::is_regular_file(fs::symlink_status(snapshots[0] / "left.png")) &&
+            fs::is_regular_file(fs::symlink_status(snapshots[0] / "right.png")) &&
+            read_file_bytes(snapshots[0] / "left.png") == "left" &&
+            read_file_bytes(snapshots[0] / "right.png") == "right";
+      },
+      &paused);
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  const bool loaded = load.ok() && load->artifact_lock && load->load_snapshot && load->load_snapshot->verify().ok() &&
+      !fs::exists(fs::symlink_status(load->load_snapshot->directory() / "left.png"));
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  const absl::Status status = load.status();
+  load = absl::UnknownError("released");
+  // The links of a trusted filesystem have no such substitute.
+  auto pinned = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+  const bool pinned_refused = absl::IsInternal(pinned.status());
+  pinned = absl::UnknownError("released");
+  ::unsetenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT");
+  ::unsetenv(hm::stitching::kLoadSnapshotInGameVariable);
+  if (!paused || !copied || !loaded || !pinned_refused) {
+    std::cerr << "a stable snapshot must copy the stills where they cannot be linked: paused=" << paused
+              << " copied=" << copied << " loaded=" << loaded << " pinned_refused=" << pinned_refused
+              << " status=" << status << std::endl;
+    return false;
   }
   return true;
 }
@@ -2860,14 +3446,281 @@ bool expect_rink_leveling_response_reader_is_bounded(const fs::path& tmpdir) {
   return true;
 }
 
+// A stable load checks the seam's pixels once, on the copy it loads, and
+// normalizes a seam that needs it in the game first. It links the two stills
+// to their pins instead of copying them, and the dependency check still reads
+// their timestamps.
+bool expect_stable_load_decodes_seam_once_and_links_stills(const fs::path& tmpdir) {
+  using hm::stitching::HuginProject;
+  const fs::path dir = tmpdir / "stable_load_seam_and_stills";
+  const auto stable_load = [&] {
+    ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+    auto load = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+    ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+    return load;
+  };
+  const auto verified = [](absl::StatusOr<hm::stitching::LockedStitchingArtifacts>& load) {
+    ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+    const bool ok = load.ok() && load->artifact_lock && load->load_snapshot && load->load_snapshot->verify().ok();
+    ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+    return ok;
+  };
+
+  // A seam that fills the canvas: one decode, on the snapshot.
+  fs::remove_all(dir);
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  uint64_t before = HuginProject::SeamDecodesForTesting();
+  auto load = stable_load();
+  const uint64_t fitted_decodes = HuginProject::SeamDecodesForTesting() - before;
+  const bool fitted_loaded = verified(load);
+  const bool stills_not_kept = fitted_loaded &&
+      !fs::exists(fs::symlink_status(load->load_snapshot->directory() / "left.png")) &&
+      !fs::exists(fs::symlink_status(load->load_snapshot->directory() / "right.png")) &&
+      fs::is_regular_file(fs::symlink_status(load->load_snapshot->directory() / "seam_file.png"));
+  load = absl::UnknownError("released");
+  if (!fitted_loaded || fitted_decodes != 1 || !stills_not_kept) {
+    std::cerr << "a stable load must decode a fitted seam once and keep no copy of the stills: decodes="
+              << fitted_decodes << " loaded=" << fitted_loaded << " stills_not_kept=" << stills_not_kept << std::endl;
+    return false;
+  }
+
+  // The stills are linked to their pins while the snapshot is checked.
+  bool paused = false;
+  bool linked = false;
+  load = load_paused_at(
+      dir,
+      "STABLE_VALIDATION",
+      [&] {
+        const auto snapshots = snapshot_directories(scratch_snapshot_root(), "snapshot-");
+        linked = snapshots.size() == 1 && fs::is_symlink(snapshots[0] / "left.png") &&
+            fs::is_symlink(snapshots[0] / "right.png") && read_file_bytes(snapshots[0] / "left.png") == "left";
+      },
+      &paused);
+  const bool linked_load = load.ok() && load->artifact_lock && load->load_snapshot;
+  load = absl::UnknownError("released");
+  if (!paused || !linked || !linked_load) {
+    std::cerr << "a stable snapshot must link the stills to their pinned files: " << load.status() << std::endl;
+    return false;
+  }
+
+  // A seam with an offset is normalized in the game, then checked once on the snapshot.
+  cv::Mat cropped(30, 150, CV_8U, cv::Scalar(0));
+  cropped.colRange(75, cropped.cols).setTo(255);
+  if (!cv::imwrite((saved_state(dir) / "seam_file.png").string(), cropped) ||
+      !add_png_pixel_offset(saved_state(dir) / "seam_file.png", 5, 1)) {
+    return false;
+  }
+  before = HuginProject::SeamDecodesForTesting();
+  load = stable_load();
+  const uint64_t normalized_decodes = HuginProject::SeamDecodesForTesting() - before;
+  const cv::Mat published = cv::imread((saved_state(dir) / "seam_file.png").string(), cv::IMREAD_GRAYSCALE);
+  const cv::Mat loaded = load.ok() && load->load_snapshot
+      ? cv::imread((load->load_snapshot->directory() / "seam_file.png").string(), cv::IMREAD_GRAYSCALE)
+      : cv::Mat();
+  const bool normalized_loaded = verified(load);
+  load = absl::UnknownError("released");
+  // The normalization decodes the cropped seam and the one it wrote; the snapshot check is the third.
+  if (!normalized_loaded || published.size() != cv::Size(160, 32) || loaded.size() != cv::Size(160, 32) ||
+      normalized_decodes != 3) {
+    std::cerr << "a stable load must normalize a cropped seam in the game and load the normalized one: decodes="
+              << normalized_decodes << " published=" << published.size() << " loaded=" << loaded.size() << std::endl;
+    return false;
+  }
+
+  // A seam that fills the canvas but cannot be used is found on the snapshot: not configured.
+  for (const char* defect : {"uniform", "corrupt"}) {
+    if (!write_valid_stitching_artifacts(dir))
+      return false;
+    const fs::path seam = saved_state(dir) / "seam_file.png";
+    const bool damaged = std::string(defect) == "uniform"
+        ? cv::imwrite(seam.string(), cv::Mat(32, 160, CV_8U, cv::Scalar(255)))
+        : corrupt_png_idat_with_valid_crc(seam);
+    load = stable_load();
+    if (!damaged || !load.ok() || load->artifact_lock || load->load_snapshot ||
+        !snapshot_directories(scratch_snapshot_root(), "snapshot-").empty()) {
+      std::cerr << "a stable load must report a " << defect
+                << " seam as not configured and keep no snapshot: " << load.status() << std::endl;
+      return false;
+    }
+  }
+
+  // A still that became newer than the project after the published files were
+  // checked is seen through its pin: the generation is stale, not configured.
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  load = load_paused_at(
+      dir,
+      "POST_VALIDATION",
+      [&] { fs::last_write_time(saved_state(dir) / "left.png", fs::file_time_type::clock::now()); },
+      &paused);
+  if (!paused || !load.ok() || load->artifact_lock || load->load_snapshot) {
+    std::cerr << "a still newer than its project must make a stable load report not configured: " << load.status()
+              << std::endl;
+    return false;
+  }
+
+  // A still replaced while the snapshot is made fails the load.
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  std::error_code error;
+  load = load_paused_at(
+      dir,
+      "LOAD_SNAPSHOT",
+      [&] {
+        fs::copy_file(saved_state(dir) / "right.png", dir / "replacement-left.png", error);
+        if (!error)
+          fs::rename(dir / "replacement-left.png", saved_state(dir) / "left.png", error);
+      },
+      &paused);
+  if (!paused || error || !absl::IsAborted(load.status()) ||
+      !snapshot_directories(scratch_snapshot_root(), "snapshot-").empty()) {
+    std::cerr << "a still replaced while the snapshot is made must abort the load: " << load.status() << std::endl;
+    return false;
+  }
+  return true;
+}
+
+// Writes `source` to `destination` the way a producer does: all bytes, a
+// flush, and the source's modification time, which the dependency check reads.
+bool write_probe_artifact(const fs::path& source, const fs::path& destination) {
+  const int input = ::open(source.c_str(), O_RDONLY | O_CLOEXEC);
+  const int output = ::open(destination.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  struct stat metadata{};
+  bool ok = input >= 0 && output >= 0 && ::fstat(input, &metadata) == 0;
+  std::vector<char> buffer(1024 * 1024);
+  while (ok) {
+    const ssize_t count = ::read(input, buffer.data(), buffer.size());
+    if (count == 0)
+      break;
+    ok = count > 0 && ::write(output, buffer.data(), static_cast<size_t>(count)) == count;
+  }
+  const timespec times[2] = {metadata.st_atim, metadata.st_mtim};
+  ok = ok && ::fsync(output) == 0 && ::futimens(output, times) == 0 && ::fsync(output) == 0;
+  if (input >= 0)
+    ::close(input);
+  if (output >= 0)
+    ok = ::close(output) == 0 && ok;
+  return ok;
+}
+
+// Off by default. With HSTREAM_TEST_LOAD_PROBE_DIR, a directory to work in,
+// and HSTREAM_TEST_LOAD_PROBE_GENERATION, the `_hockeymon` directory of a
+// calibrated game, this test becomes a probe: it publishes a copy of that
+// generation into a private game under the directory and loads it at once, as
+// the stitcher does, then publishes it again over the first and loads again.
+// It passes when both loads succeed without a reflink request, which is what
+// can block for seconds on files this young. Each load prints its parts as
+// HSTREAM_TIMING records and one HSTREAM_LOAD_PROBE line with the totals.
+bool run_load_probe(const fs::path& probe_directory, const fs::path& generation) {
+  using Clock = std::chrono::steady_clock;
+  const auto milliseconds = [](Clock::duration duration) {
+    return std::chrono::duration_cast<std::chrono::microseconds>(duration).count() / 1000.0;
+  };
+  std::vector<std::string> names;
+  uint64_t bytes = 0;
+  for (const char* name :
+       {"left.png",
+        "right.png",
+        "hm_project.pto",
+        "autooptimiser_out.pto",
+        "mapping_0000.tif",
+        "mapping_0000_x.tif",
+        "mapping_0000_y.tif",
+        "mapping_0001.tif",
+        "mapping_0001_x.tif",
+        "mapping_0001_y.tif",
+        "seam_file.png",
+        hm::stitching::kStitchCanvasProvenanceArtifact,
+        hm::stitching::kStitchGenerationArtifact,
+        hm::stitching::kPanoramaCropMaskArtifact,
+        "config.yaml"}) {
+    std::error_code error;
+    if (fs::is_regular_file(generation / name, error)) {
+      names.emplace_back(name);
+      bytes += fs::file_size(generation / name);
+    }
+  }
+  std::error_code error;
+  fs::create_directories(probe_directory, error);
+  // The probe directory is where the game's filesystem can be asked for
+  // scratch: one whose metadata is not trusted must never be taken.
+  if (hm::stitching::stitch_filesystem_class_has_unreliable_metadata(probe_directory)) {
+    const bool refused = hm::stitching::LoadSnapshotScratch::Create(1, {probe_directory}) == nullptr;
+    std::cout << "HSTREAM_LOAD_PROBE scratch_candidate=" << probe_directory << " refused=" << refused << std::endl;
+    if (!refused) {
+      std::cerr << "load probe: a filesystem with untrusted metadata was accepted as snapshot scratch" << std::endl;
+      return false;
+    }
+  }
+  std::string pattern = (probe_directory / "load-probe-XXXXXX").string();
+  if (names.size() < 11 || ::mkdtemp(pattern.data()) == nullptr) {
+    std::cerr << "load probe needs a published generation in " << generation << " and a writable " << probe_directory
+              << std::endl;
+    return false;
+  }
+  const fs::path game(pattern);
+  const fs::path state = saved_state(game);
+  bool ok = true;
+  for (const char* phase : {"published", "republished"}) {
+    // Stage every file, then rename them into place, as publication does.
+    const auto write_started = Clock::now();
+    for (const std::string& name : names)
+      ok = ok && write_probe_artifact(generation / name, state / (".staged-" + name));
+    for (const std::string& name : names) {
+      fs::rename(state / (".staged-" + name), state / name, error);
+      ok = ok && !error;
+    }
+    const auto written = Clock::now();
+    if (!ok) {
+      std::cerr << "load probe could not write its artifacts under " << state << std::endl;
+      break;
+    }
+    const uint64_t reflinks_before = hm::stitching::snapshot_reflink_requests_for_testing();
+    auto load = hm::stitching::lock_stitching_artifacts_for_load(game.string());
+    const auto locked = Clock::now();
+    const bool usable = load.ok() && load->artifact_lock && load->load_snapshot;
+    hm::pano::ControlMasks masks;
+    const bool masks_loaded = usable && masks.load(load->load_snapshot->directory().string(), 0);
+    const auto loaded = Clock::now();
+    const absl::Status verified = usable ? load->load_snapshot->verify() : load.status();
+    const auto finished = Clock::now();
+    const uint64_t reflinks = hm::stitching::snapshot_reflink_requests_for_testing() - reflinks_before;
+    const fs::path snapshot = usable ? load->load_snapshot->directory() : fs::path();
+    const char* place = !usable                      ? "none"
+        : fs::is_symlink(snapshot / "seam_file.png") ? "pinned"
+        : snapshot.parent_path() == state            ? "game"
+                                                     : "scratch";
+    std::cout << "HSTREAM_LOAD_PROBE phase=" << phase << " bytes=" << bytes << std::fixed << std::setprecision(1)
+              << " write_ms=" << milliseconds(written - write_started) << " lock_ms=" << milliseconds(locked - written)
+              << " masks_ms=" << milliseconds(loaded - locked) << " verify_ms=" << milliseconds(finished - loaded)
+              << " load_ms=" << milliseconds(finished - written) << " reflinks=" << reflinks << " snapshot=" << place
+              << std::endl;
+    if (!usable || !masks_loaded || !verified.ok() || reflinks != 0) {
+      std::cerr << "load probe failed in phase " << phase << ": usable=" << usable << " masks=" << masks_loaded
+                << " verify=" << verified << " reflinks=" << reflinks << " status=" << load.status() << std::endl;
+      ok = false;
+      break;
+    }
+  }
+  fs::remove_all(game, error);
+  return ok;
+}
+
 void finish(const fs::path& tmpdir, int code) {
   fs::remove_all(tmpdir);
+  fs::remove_all(g_scratch_candidate);
   _exit(code);
 }
 
 } // namespace
 
 int main() {
+  // The probe measures the host as it is, before any test override is set.
+  if (const char* probe_directory = std::getenv("HSTREAM_TEST_LOAD_PROBE_DIR")) {
+    const char* generation = std::getenv("HSTREAM_TEST_LOAD_PROBE_GENERATION");
+    return generation != nullptr && run_load_probe(probe_directory, generation) ? 0 : 60;
+  }
   if (!expect_additive_calibration_matches()) {
     return 54;
   }
@@ -2879,6 +3732,23 @@ int main() {
       fs::temp_directory_path() / ("configure_stitching_canvas_cap_test_" + std::to_string(::getpid()));
   fs::remove_all(tmpdir);
   fs::create_directories(tmpdir);
+  // Stable load snapshots need local disk. Bazel's test directory is that on
+  // an ordinary host; TMPDIR and /var/tmp, the library's own later candidates,
+  // come next. With none of them the scratch cases below fail and say so.
+  for (const char* base :
+       std::initializer_list<const char*>{std::getenv("TEST_TMPDIR"), std::getenv("TMPDIR"), "/var/tmp"}) {
+    if (base == nullptr || *base == '\0')
+      continue;
+    g_scratch_candidate = fs::path(base) / ("configure_stitching_scratch_" + std::to_string(::getpid()));
+    std::error_code error;
+    fs::remove_all(g_scratch_candidate, error);
+    fs::create_directories(g_scratch_candidate, error);
+    if (!error && hm::stitching::LoadSnapshotScratch::Create(1, {g_scratch_candidate}))
+      break;
+    fs::remove_all(g_scratch_candidate, error);
+  }
+  ::setenv("HSTREAM_RUNTIME_CACHE_DIR", g_scratch_candidate.c_str(), 1);
+  ::unsetenv("HSTREAM_JOB_MANAGED_RUNTIME");
   if (std::getenv("HSTREAM_TEST_SNAPSHOT_COLORS_ONLY"))
     finish(tmpdir, expect_snapshot_color_channels(tmpdir) ? 0 : 57);
   // These synthetic provenance fixtures deliberately describe this camera
@@ -3101,6 +3971,34 @@ int main() {
 
   if (!expect_validation_copy_offload_outcomes(tmpdir)) {
     finish(tmpdir, 46);
+  }
+
+  if (!expect_load_never_reflinks_and_reports_its_parts(tmpdir)) {
+    finish(tmpdir, 58);
+  }
+
+  if (!expect_stable_snapshot_uses_local_scratch(tmpdir)) {
+    finish(tmpdir, 59);
+  }
+
+  if (!expect_stable_load_decodes_seam_once_and_links_stills(tmpdir)) {
+    finish(tmpdir, 61);
+  }
+
+  if (!expect_scratch_load_forgets_an_abandoned_game_snapshot(tmpdir)) {
+    finish(tmpdir, 62);
+  }
+
+  if (!expect_managed_run_keeps_its_snapshot_in_owned_storage(tmpdir)) {
+    finish(tmpdir, 63);
+  }
+
+  if (!expect_failed_scratch_copy_falls_back_to_the_game(tmpdir)) {
+    finish(tmpdir, 64);
+  }
+
+  if (!expect_stable_snapshot_copies_stills_without_symlinks(tmpdir)) {
+    finish(tmpdir, 65);
   }
 
   if (!expect_cleared_player_plan_invalidates_geometry(tmpdir))

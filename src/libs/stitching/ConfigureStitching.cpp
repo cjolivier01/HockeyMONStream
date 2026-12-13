@@ -13,6 +13,7 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
+#include "hstream/src/libs/stitching/LoadSnapshotScratch.h"
 #include "hstream/src/libs/stitching/MappingCanvasPlacement.h"
 #include "hstream/src/libs/stitching/Orientation.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
@@ -62,11 +63,9 @@
 #include <vector>
 
 #include <fcntl.h>
-#include <linux/fs.h>
 #include <opencv2/opencv.hpp>
 #include <openssl/evp.h>
 #include <sys/file.h>
-#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <tiffio.h>
 #include <unistd.h>
@@ -283,6 +282,13 @@ struct StitchSnapshotArtifactSpec {
   const char* name;
   bool required;
 };
+
+// The two stills are not loaded and are not part of the generation's identity.
+// A stable snapshot needs them for the dependency check alone, which reads
+// their timestamps: it links them to their pins instead of copying 170 MB.
+bool is_linked_snapshot_still(const std::string& name) {
+  return name == "left.png" || name == "right.png";
+}
 
 constexpr std::array<StitchSnapshotArtifactSpec, 14> kStitchValidationSnapshotArtifacts = {{
     {"left.png", true},
@@ -782,7 +788,13 @@ struct OpenedTiff {
   struct stat metadata{};
 };
 
-absl::StatusOr<std::unique_ptr<OpenedTiff>> open_bounded_tiff(const fs::path& path, uint64_t maximum_bytes) {
+// `settle` flushes the file first, which a published artifact on a shared
+// filesystem needs. A private copy made by this call does not, and on local
+// scratch it would send the whole copy to disk.
+absl::StatusOr<std::unique_ptr<OpenedTiff>> open_bounded_tiff(
+    const fs::path& path,
+    uint64_t maximum_bytes,
+    bool settle = true) {
   auto opened = std::make_unique<OpenedTiff>();
   opened->descriptor = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
   if (opened->descriptor < 0)
@@ -797,11 +809,13 @@ absl::StatusOr<std::unique_ptr<OpenedTiff>> open_bounded_tiff(const fs::path& pa
   }
   // TIFF snapshots take this branch before the generic artifact pinning path.
   // Settle their exact descriptor before the parser captures any metadata.
-  if (::fsync(opened->descriptor) != 0 || fresh_stitch_fstat(opened->descriptor, &opened->metadata) != 0)
-    return absl::InternalError("Unable to settle TIFF before inspection: " + path.string());
-  if (!S_ISREG(opened->metadata.st_mode) || opened->metadata.st_size <= 0 ||
-      static_cast<uint64_t>(opened->metadata.st_size) > maximum_bytes)
-    return absl::FailedPreconditionError("Invalid or oversized settled TIFF: " + path.string());
+  if (settle) {
+    if (::fsync(opened->descriptor) != 0 || fresh_stitch_fstat(opened->descriptor, &opened->metadata) != 0)
+      return absl::InternalError("Unable to settle TIFF before inspection: " + path.string());
+    if (!S_ISREG(opened->metadata.st_mode) || opened->metadata.st_size <= 0 ||
+        static_cast<uint64_t>(opened->metadata.st_size) > maximum_bytes)
+      return absl::FailedPreconditionError("Invalid or oversized settled TIFF: " + path.string());
+  }
   const int tiff_descriptor = ::dup(opened->descriptor);
   if (tiff_descriptor < 0)
     return absl::InternalError(TO_STRING("Could not duplicate TIFF descriptor: " << path.string()));
@@ -934,7 +948,12 @@ absl::StatusOr<PinnedLoadArtifact> pin_stitch_snapshot_artifact(const fs::path& 
   return PinnedLoadArtifact(name, descriptor, metadata);
 }
 
-absl::Status expose_regular_snapshot_artifact(PinnedLoadArtifact* artifact, const fs::path& destination) {
+// Copies one pinned artifact into a private snapshot directory. `local_scratch`
+// says the directory is LoadSnapshotScratch's rather than the game's own.
+absl::Status expose_regular_snapshot_artifact(
+    PinnedLoadArtifact* artifact,
+    const fs::path& destination,
+    bool local_scratch) {
   const int destination_descriptor =
       ::open(destination.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, artifact->metadata.st_mode & 0777);
   if (destination_descriptor < 0) {
@@ -955,12 +974,19 @@ absl::Status expose_regular_snapshot_artifact(PinnedLoadArtifact* artifact, cons
     }
   } cleanup{destination_descriptor, destination};
 
-  const bool disable_clone = [] {
-    const char* value = std::getenv("HM_TEST_STITCH_DISABLE_VALIDATION_CLONE");
-    return value != nullptr && std::string(value) == "1";
-  }();
-  bool copied = !disable_clone && ::ioctl(destination_descriptor, FICLONE, artifact->descriptor) == 0;
-  if (!copied) {
+  // The bytes are read and written below unless the filesystem can copy them
+  // itself. Local scratch is another filesystem, and a small file is quicker
+  // to copy than to hand over (kMaximumCopiedSnapshotBytes). A large file kept
+  // in the game is offered to copy_file_range, which on NFS is a copy made by
+  // the server. It is never reflinked: a reflink of a file written moments
+  // earlier blocks for seconds there, and a load must not depend on how old
+  // the artifacts are. Measured for 440 MB on an NFS 4.2 export of ZFS:
+  // reflink 6.5 s at 0.5 s old and 29 ms at 20 s old; copy_file_range 254 ms
+  // and 54 ms.
+  const bool offload =
+      !local_scratch && static_cast<uint64_t>(artifact->metadata.st_size) > kMaximumCopiedSnapshotBytes;
+  bool copied = false;
+  if (offload) {
     off_t source_offset = 0;
     off_t destination_offset = 0;
     uint64_t remaining = static_cast<uint64_t>(artifact->metadata.st_size);
@@ -1021,12 +1047,14 @@ absl::Status expose_regular_snapshot_artifact(PinnedLoadArtifact* artifact, cons
   }
   // Preserve timestamps only after the copy's data writes have reached the
   // filesystem; delayed NFS writes would otherwise overwrite the saved mtime.
-  if (::fsync(destination_descriptor) != 0)
+  // Local scratch sets the time when it is written and keeps nothing after
+  // the load, so it is not synced: that would send the whole copy to disk.
+  if (!local_scratch && ::fsync(destination_descriptor) != 0)
     return absl::InternalError("Unable to flush stitch validation snapshot artifact");
   const timespec times[2] = {artifact->metadata.st_atim, artifact->metadata.st_mtim};
   if (::futimens(destination_descriptor, times) != 0)
     return absl::InternalError("Unable to preserve stitch validation snapshot timestamps");
-  if (::fsync(destination_descriptor) != 0)
+  if (!local_scratch && ::fsync(destination_descriptor) != 0)
     return absl::InternalError("Unable to flush stitch validation snapshot timestamps");
   if (::close(destination_descriptor) != 0) {
     cleanup.descriptor = -1;
@@ -1071,7 +1099,9 @@ absl::Status verify_pinned_load_artifacts(
   return absl::OkStatus();
 }
 
-absl::Status remove_stale_control_mask_snapshots(const fs::path& game_dir) {
+// `removed` is set when a snapshot directory was taken out of the game, which
+// the game's inventory then has to forget.
+absl::Status remove_stale_control_mask_snapshots(const fs::path& game_dir, bool* removed) {
   auto opened_root = PinnedDirectory::Open(hm::game_storage::StateDirectory(game_dir), "control-mask snapshot root");
   if (!opened_root.ok())
     return opened_root.status();
@@ -1128,6 +1158,7 @@ absl::Status remove_stale_control_mask_snapshots(const fs::path& game_dir) {
     }
     HM_RETURN_IF_ERROR(remove_pinned_directory(
         root, name, snapshot, current_snapshot ? kOwnedDirectoryMarkerName : std::string_view{}));
+    *removed = true;
   }
   return absl::OkStatus();
 }
@@ -1151,8 +1182,8 @@ absl::StatusOr<size_t> parse_exact_size_t(const std::string& value, const char* 
   return parsed;
 }
 
-absl::StatusOr<TiffPlacement> read_tiff_placement(const fs::path& path) {
-  auto opened = open_bounded_tiff(path, kMaximumParserPlacementTiffBytes);
+absl::StatusOr<TiffPlacement> read_tiff_placement(const fs::path& path, bool settle = true) {
+  auto opened = open_bounded_tiff(path, kMaximumParserPlacementTiffBytes, settle);
   if (!opened.ok())
     return opened.status();
   TIFF* tif = (*opened)->tiff;
@@ -1298,8 +1329,8 @@ absl::StatusOr<CanvasSize> get_effective_mapping_canvas_size(const fs::path& gam
   return scale_canvas_to_max_output_width(p0, p1, native, max_output_width).size;
 }
 
-absl::StatusOr<CanvasSize> read_remap_tiff_header(const fs::path& path) {
-  auto opened = open_bounded_tiff(path, kMaximumParserRemapTiffBytes);
+absl::StatusOr<CanvasSize> read_remap_tiff_header(const fs::path& path, bool settle) {
+  auto opened = open_bounded_tiff(path, kMaximumParserRemapTiffBytes, settle);
   if (!opened.ok())
     return opened.status();
   TIFF* tif = (*opened)->tiff;
@@ -1325,15 +1356,16 @@ absl::StatusOr<CanvasSize> read_remap_tiff_header(const fs::path& path) {
 absl::Status validate_remap_artifact_headers(
     const fs::path& game_dir,
     const TiffPlacement& left_placement,
-    const TiffPlacement& right_placement) {
+    const TiffPlacement& right_placement,
+    bool settle) {
   CanvasSize left_x;
   CanvasSize left_y;
   CanvasSize right_x;
   CanvasSize right_y;
-  HM_ASSIGN_OR_RETURN(left_x, read_remap_tiff_header(game_dir / "mapping_0000_x.tif"));
-  HM_ASSIGN_OR_RETURN(left_y, read_remap_tiff_header(game_dir / "mapping_0000_y.tif"));
-  HM_ASSIGN_OR_RETURN(right_x, read_remap_tiff_header(game_dir / "mapping_0001_x.tif"));
-  HM_ASSIGN_OR_RETURN(right_y, read_remap_tiff_header(game_dir / "mapping_0001_y.tif"));
+  HM_ASSIGN_OR_RETURN(left_x, read_remap_tiff_header(game_dir / "mapping_0000_x.tif", settle));
+  HM_ASSIGN_OR_RETURN(left_y, read_remap_tiff_header(game_dir / "mapping_0000_y.tif", settle));
+  HM_ASSIGN_OR_RETURN(right_x, read_remap_tiff_header(game_dir / "mapping_0001_x.tif", settle));
+  HM_ASSIGN_OR_RETURN(right_y, read_remap_tiff_header(game_dir / "mapping_0001_y.tif", settle));
   if (left_x.width != left_y.width || left_x.height != left_y.height || right_x.width != right_y.width ||
       right_x.height != right_y.height) {
     return absl::FailedPreconditionError("Stitching remap X/Y dimensions do not match");
@@ -2051,6 +2083,9 @@ enum class SeamValidationMode {
   kLayoutOnly,
   kContent,
   kNormalize,
+  // For the published files of a load that then checks the seam's pixels on
+  // its private copy: normalize a seam whose layout needs it, decode no other.
+  kNormalizeLayout,
 };
 
 struct ConfiguredStitchAlgorithms {
@@ -2234,6 +2269,8 @@ absl::StatusOr<CanvasProvenanceCompatibility> check_stitch_algorithm_provenance_
   return CanvasProvenanceCompatibility{true, {}};
 }
 
+// `private_copy` says artifact_dir is the load snapshot this call made, not
+// the published artifacts: its files are already settled.
 static absl::StatusOr<bool> validate_stitching_artifacts_locked(
     const std::string& artifact_dir,
     const std::string& game_dir,
@@ -2241,7 +2278,8 @@ static absl::StatusOr<bool> validate_stitching_artifacts_locked(
     SeamValidationMode seam_validation,
     const HuginProject::ArtifactLock& artifact_lock,
     CanvasSize* validated_canvas = nullptr,
-    std::optional<StitchSourceSizes>* source_sizes = nullptr) {
+    std::optional<StitchSourceSizes>* source_sizes = nullptr,
+    bool private_copy = false) {
   bool up_to_date = test_dependency_tree(artifact_dir, /*add_rink_mask=*/false);
   if (!up_to_date) {
     return false;
@@ -2258,8 +2296,8 @@ static absl::StatusOr<bool> validate_stitching_artifacts_locked(
   CanvasSize canvas_size;
   TiffPlacement p0;
   TiffPlacement p1;
-  auto p0_status = read_tiff_placement(fs::path(artifact_dir) / "mapping_0000.tif");
-  auto p1_status = read_tiff_placement(fs::path(artifact_dir) / "mapping_0001.tif");
+  auto p0_status = read_tiff_placement(fs::path(artifact_dir) / "mapping_0000.tif", !private_copy);
+  auto p1_status = read_tiff_placement(fs::path(artifact_dir) / "mapping_0001.tif", !private_copy);
   if (!p0_status.ok() || !p1_status.ok()) {
     const absl::Status placement_status = !p0_status.ok() ? p0_status.status() : p1_status.status();
     std::cout << "Stitching artifacts exist but mapping TIFF placement metadata is invalid: " << placement_status
@@ -2293,9 +2331,13 @@ static absl::StatusOr<bool> validate_stitching_artifacts_locked(
     return provenance.status();
   }
   if (source_sizes) {
-    *source_sizes = *provenance ? (*provenance)->source_sizes : std::nullopt;
-    if (!*source_sizes)
-      *source_sizes = HuginProject::ReadSourceImageSizes(artifact_dir);
+    std::optional<StitchSourceSizes> sizes = *provenance ? (*provenance)->source_sizes : std::nullopt;
+    // A private copy links the two stills instead of holding them, and its
+    // caller has already read their sizes from the published files.
+    if (!sizes && !private_copy)
+      sizes = HuginProject::ReadSourceImageSizes(artifact_dir);
+    if (sizes || !private_copy)
+      *source_sizes = sizes;
   }
   const auto compatibility = check_canvas_provenance_compatibility(
       *provenance, canvas_size, max_output_width, live_stitch_max_canvas_dimension());
@@ -2312,7 +2354,7 @@ static absl::StatusOr<bool> validate_stitching_artifacts_locked(
               << std::endl;
     return false;
   }
-  const absl::Status remap_status = validate_remap_artifact_headers(fs::path(artifact_dir), p0, p1);
+  const absl::Status remap_status = validate_remap_artifact_headers(fs::path(artifact_dir), p0, p1, !private_copy);
   if (absl::IsFailedPrecondition(remap_status) || absl::IsInvalidArgument(remap_status) ||
       absl::IsNotFound(remap_status)) {
     std::cout << "Stitching artifacts exist but remap TIFF metadata is invalid: " << remap_status << std::endl;
@@ -2347,6 +2389,10 @@ static absl::StatusOr<bool> validate_stitching_artifacts_locked(
           static_cast<int>(canvas_size.height),
           1.0);
       break;
+    case SeamValidationMode::kNormalizeLayout:
+      seam_status = HuginProject::NormalizeSeamLayout(
+          seam_path, static_cast<int>(canvas_size.width), static_cast<int>(canvas_size.height));
+      break;
   }
   if (absl::IsFailedPrecondition(seam_status)) {
     std::cout << "Stitching artifacts exist but seam_file.png does not match the requested canvas: " << seam_status
@@ -2378,9 +2424,16 @@ struct StitchingArtifactLoadSnapshot::Impl {
   Impl(fs::path directory, fs::path source_directory)
       : directory(std::move(directory)), source_directory(std::move(source_directory)) {}
   ~Impl() {
-    (void)remove_owned_directory(directory, kOwnedDirectoryMarkerName, kOwnedDirectoryMarkerContents);
-    refresh_manifest_after_cleanup(source_directory);
+    // A snapshot on local scratch leaves with its owner and was never part of
+    // the game. The game's inventory then has something to forget only when
+    // this load removed a snapshot that an earlier one had left in the game.
+    if (!scratch)
+      (void)remove_owned_directory(directory, kOwnedDirectoryMarkerName, kOwnedDirectoryMarkerContents);
+    if (!scratch || removed_stale_snapshots)
+      refresh_manifest_after_cleanup(source_directory);
   }
+  std::unique_ptr<LoadSnapshotScratch> scratch;
+  bool removed_stale_snapshots{false};
   fs::path directory;
   fs::path source_directory;
   std::string expected_revision;
@@ -2431,66 +2484,133 @@ struct CreatedStitchingArtifactSnapshot {
 absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snapshot(
     const fs::path& game_dir,
     bool stable_validation_snapshot) {
-  HM_RETURN_IF_ERROR(remove_stale_control_mask_snapshots(game_dir));
-  std::string pattern = (hm::game_storage::StateDirectory(game_dir) / "hstream-control-mask-snapshot-XXXXXX").string();
-  std::vector<char> writable(pattern.begin(), pattern.end());
-  writable.push_back('\0');
-  char* created = ::mkdtemp(writable.data());
-  if (created == nullptr)
-    return absl::InternalError("Unable to create a stable control-mask load snapshot");
-  const fs::path snapshot_directory(created);
-  if (::chmod(created, 0700) != 0) {
-    std::error_code ignored;
-    fs::remove(snapshot_directory, ignored);
-    return absl::InternalError("Unable to protect the stable control-mask load snapshot");
-  }
-  auto marker_status =
-      write_owned_directory_marker(snapshot_directory, kOwnedDirectoryMarkerName, kOwnedDirectoryMarkerContents);
-  if (!marker_status.ok()) {
-    std::error_code ignored;
-    fs::remove(snapshot_directory, ignored);
-    return marker_status;
-  }
-  auto snapshot_impl = std::make_unique<StitchingArtifactLoadSnapshot::Impl>(std::move(snapshot_directory), game_dir);
-  StitchingArtifactLoadSnapshot::Impl* snapshot_impl_ptr = snapshot_impl.get();
-  auto snapshot = std::make_unique<StitchingArtifactLoadSnapshot>(std::move(snapshot_impl));
-  HM_RETURN_IF_ERROR(wait_at_test_stitch_phase(
-      "HM_TEST_STITCH_LOAD_SNAPSHOT_DELAY_MS",
-      "HM_TEST_STITCH_LOAD_SNAPSHOT_MARKER",
-      "HM_TEST_STITCH_LOAD_SNAPSHOT_RELEASE"));
-
-  const auto add_artifact = [&](const char* name, bool required) -> absl::Status {
+  using Impl = StitchingArtifactLoadSnapshot::Impl;
+  bool removed_stale_snapshots = false;
+  HM_RETURN_IF_ERROR(remove_stale_control_mask_snapshots(game_dir, &removed_stale_snapshots));
+  // Pin first: what a stable snapshot holds decides where it can go.
+  std::vector<PinnedLoadArtifact> artifacts;
+  uint64_t snapshot_bytes = 0;
+  const auto pin_artifact = [&](const char* name, bool required) -> absl::Status {
     auto artifact = pin_stitch_snapshot_artifact(hm::game_storage::StateDirectory(game_dir) / name);
     if (!artifact.ok()) {
       if (!required && absl::IsNotFound(artifact.status()))
         return absl::OkStatus();
       return artifact.status();
     }
-    if (stable_validation_snapshot) {
-      HM_RETURN_IF_ERROR(expose_regular_snapshot_artifact(&*artifact, snapshot->directory() / name));
-    } else {
-      std::error_code link_error;
-      fs::create_symlink(
-          fs::path("/proc/self/fd") / std::to_string(artifact->descriptor), snapshot->directory() / name, link_error);
-      if (link_error)
-        return absl::InternalError("Unable to expose pinned control-mask artifact: " + link_error.message());
-    }
-    snapshot_impl_ptr->artifacts.push_back(std::move(*artifact));
+    if (!is_linked_snapshot_still(name))
+      snapshot_bytes += static_cast<uint64_t>(artifact->metadata.st_size);
+    artifacts.push_back(std::move(*artifact));
     return absl::OkStatus();
   };
   if (stable_validation_snapshot) {
     for (const StitchSnapshotArtifactSpec& artifact : kStitchValidationSnapshotArtifacts)
-      HM_RETURN_IF_ERROR(add_artifact(artifact.name, artifact.required));
+      HM_RETURN_IF_ERROR(pin_artifact(artifact.name, artifact.required));
   } else {
     for (const char* name : kControlMaskLoadArtifacts)
-      HM_RETURN_IF_ERROR(add_artifact(name, /*required=*/true));
+      HM_RETURN_IF_ERROR(pin_artifact(name, /*required=*/true));
   }
+
+  // The snapshot directory inside the game: the links of a trusted filesystem,
+  // or a stable copy for which the host has no scratch.
+  const auto create_in_game = [&]() -> absl::StatusOr<std::unique_ptr<Impl>> {
+    std::string pattern =
+        (hm::game_storage::StateDirectory(game_dir) / "hstream-control-mask-snapshot-XXXXXX").string();
+    if (::mkdtemp(pattern.data()) == nullptr)
+      return absl::InternalError("Unable to create a stable control-mask load snapshot");
+    const fs::path directory(pattern);
+    if (::chmod(pattern.c_str(), 0700) != 0) {
+      std::error_code ignored;
+      fs::remove(directory, ignored);
+      return absl::InternalError("Unable to protect the stable control-mask load snapshot");
+    }
+    auto marker_status =
+        write_owned_directory_marker(directory, kOwnedDirectoryMarkerName, kOwnedDirectoryMarkerContents);
+    if (!marker_status.ok()) {
+      std::error_code ignored;
+      fs::remove(directory, ignored);
+      return marker_status;
+    }
+    auto in_game = std::make_unique<Impl>(directory, game_dir);
+    in_game->removed_stale_snapshots = removed_stale_snapshots;
+    return in_game;
+  };
+  // Fills a snapshot directory from the pins.
+  const auto expose_artifacts = [&](const Impl& snapshot) -> absl::Status {
+    const bool local_scratch = snapshot.scratch != nullptr;
+    for (PinnedLoadArtifact& artifact : artifacts) {
+      const fs::path destination = snapshot.directory / artifact.name;
+      if (stable_validation_snapshot && !is_linked_snapshot_still(artifact.name)) {
+        HM_RETURN_IF_ERROR(expose_regular_snapshot_artifact(&artifact, destination, local_scratch));
+        continue;
+      }
+      std::error_code link_error;
+      const char* test_link = std::getenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT");
+      if (test_link != nullptr && std::string_view(test_link) == "unsupported") {
+        link_error = std::make_error_code(std::errc::operation_not_supported);
+      } else {
+        fs::create_symlink(fs::path("/proc/self/fd") / std::to_string(artifact.descriptor), destination, link_error);
+      }
+      if (!link_error)
+        continue;
+      if (!stable_validation_snapshot)
+        return absl::InternalError("Unable to expose pinned control-mask artifact: " + link_error.message());
+      // A stable snapshot on a filesystem without symbolic links holds a copy
+      // of the still, as it did before the stills were linked.
+      HM_RETURN_IF_ERROR(expose_regular_snapshot_artifact(&artifact, destination, local_scratch));
+    }
+    return absl::OkStatus();
+  };
+
+  // A stable snapshot is a copy, and belongs on local disk when the host has
+  // room for it. The symlink snapshot of a trusted filesystem stays in the game.
+  std::unique_ptr<Impl> snapshot_impl;
+  const char* in_game = std::getenv(kLoadSnapshotInGameVariable);
+  if (stable_validation_snapshot && (in_game == nullptr || std::string_view(in_game) != "1")) {
+    if (auto scratch = LoadSnapshotScratch::Create(snapshot_bytes)) {
+      snapshot_impl = std::make_unique<Impl>(scratch->directory(), game_dir);
+      snapshot_impl->scratch = std::move(scratch);
+      snapshot_impl->removed_stale_snapshots = removed_stale_snapshots;
+    }
+  }
+  if (!snapshot_impl)
+    HM_ASSIGN_OR_RETURN(snapshot_impl, create_in_game());
+  HM_RETURN_IF_ERROR(wait_at_test_stitch_phase(
+      "HM_TEST_STITCH_LOAD_SNAPSHOT_DELAY_MS",
+      "HM_TEST_STITCH_LOAD_SNAPSHOT_MARKER",
+      "HM_TEST_STITCH_LOAD_SNAPSHOT_RELEASE"));
+
+  absl::Status exposed = expose_artifacts(*snapshot_impl);
+  if (!exposed.ok() && !absl::IsAborted(exposed) && snapshot_impl->scratch) {
+    // Scratch that qualified can still fail under the copy: a quota that free
+    // space does not show, or another writer filling the disk. The copy is
+    // then made in the game, as on a host without scratch. A source that
+    // changed under the copy is not tried again. The notice names no status
+    // code: the failure synthesis keeps every line that has one, and would
+    // report this one as the cause of a later failure it has nothing to do
+    // with (stitching/CalibrationFailure).
+    std::cerr << "Stitcher load snapshot could not be made on local scratch (" << exposed.message()
+              << "); making it in the game" << std::endl;
+    snapshot_impl.reset();
+    HM_ASSIGN_OR_RETURN(snapshot_impl, create_in_game());
+    exposed = expose_artifacts(*snapshot_impl);
+  }
+  HM_RETURN_IF_ERROR(exposed);
+  Impl* snapshot_impl_ptr = snapshot_impl.get();
+  snapshot_impl_ptr->artifacts = std::move(artifacts);
+  auto snapshot = std::make_unique<StitchingArtifactLoadSnapshot>(std::move(snapshot_impl));
   HM_RETURN_IF_ERROR(
       verify_pinned_load_artifacts(hm::game_storage::StateDirectory(game_dir), snapshot_impl_ptr->artifacts));
   return CreatedStitchingArtifactSnapshot{.snapshot = std::move(snapshot), .impl = snapshot_impl_ptr};
 }
 
 void retain_control_mask_load_artifacts(StitchingArtifactLoadSnapshot::Impl* snapshot) {
+  // The links to the stills go with their pins: a descriptor number is reused.
+  for (const PinnedLoadArtifact& artifact : snapshot->artifacts) {
+    if (is_linked_snapshot_still(artifact.name)) {
+      std::error_code ignored;
+      fs::remove(snapshot->directory / artifact.name, ignored);
+    }
+  }
   snapshot->artifacts.erase(
       std::remove_if(
           snapshot->artifacts.begin(),
@@ -2505,6 +2625,17 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
     const std::optional<ValidatedStitchingArtifacts>& previously_validated,
     bool validate_generation_content,
     bool create_load_snapshot) {
+  // A load reports where its time goes in records that tile this call:
+  // load-source-check (the artifact lock and the checks on the published
+  // files), load-snapshot, and for a stable snapshot load-snapshot-check and
+  // load-identity. Declared first, so the last one ends after the locals below.
+  std::optional<hm::ScopedStepTimer> load_step;
+  const auto begin_load_step = [&](const char* step) {
+    load_step.reset();
+    if (create_load_snapshot)
+      load_step.emplace("stitcher", step);
+  };
+  begin_load_step("load-source-check");
   std::error_code directory_error;
   if (!fs::is_directory(game_dir, directory_error) || directory_error)
     return LockedStitchingArtifacts{};
@@ -2545,6 +2676,13 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
   CanvasSize canvas_size;
   std::optional<StitchSourceSizes> source_sizes;
   std::string validated_bindings;
+  const bool stable_load_snapshot = create_load_snapshot && !metadata_is_reliable;
+  // A stable snapshot gets the seam's content check below, on the bytes that
+  // are loaded. Decoding the published seam for the same check first would
+  // only repeat it, so that pass does what the snapshot cannot: normalize.
+  const SeamValidationMode source_seam_validation = !validate_generation_content ? SeamValidationMode::kLayoutOnly
+      : stable_load_snapshot                                                     ? SeamValidationMode::kNormalizeLayout
+                                                                                 : SeamValidationMode::kNormalize;
   for (int attempt = 0; attempt < 2; ++attempt) {
     auto bindings_before_validation = stitch_artifact_binding_revision_locked(game_dir);
     if (!bindings_before_validation.ok()) {
@@ -2559,7 +2697,7 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
             hm::game_storage::StateDirectory(game_dir).string(),
             game_dir,
             max_output_width,
-            validate_generation_content ? SeamValidationMode::kNormalize : SeamValidationMode::kLayoutOnly,
+            source_seam_validation,
             **artifact_lock,
             &canvas_size,
             &source_sizes));
@@ -2579,7 +2717,6 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
       "HM_TEST_STITCH_POST_VALIDATION_MARKER",
       "HM_TEST_STITCH_POST_VALIDATION_RELEASE"));
   std::string generation_id;
-  const bool stable_load_snapshot = create_load_snapshot && !metadata_is_reliable;
   if (!stable_load_snapshot && validate_generation_content) {
     HM_ASSIGN_OR_RETURN(generation_id, HuginProject::GenerationId(game_dir, **artifact_lock));
   } else if (!stable_load_snapshot) {
@@ -2593,15 +2730,21 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
     return absl::AbortedError("Stitch artifacts changed after their content was validated");
   std::unique_ptr<StitchingArtifactLoadSnapshot> load_snapshot;
   if (create_load_snapshot) {
+    begin_load_step("load-snapshot");
     CreatedStitchingArtifactSnapshot created_snapshot;
     HM_ASSIGN_OR_RETURN(created_snapshot, create_stitching_artifact_snapshot(game_dir, stable_load_snapshot));
     std::unique_ptr<StitchingArtifactLoadSnapshot> snapshot = std::move(created_snapshot.snapshot);
     StitchingArtifactLoadSnapshot::Impl* snapshot_impl = created_snapshot.impl;
+    load_step->set_detail(
+        snapshot_impl->scratch     ? "copy on local scratch"
+            : stable_load_snapshot ? "copy in the game"
+                                   : "pinned files");
     if (stable_load_snapshot) {
       HM_RETURN_IF_ERROR(wait_at_test_stitch_phase(
           "HM_TEST_STITCH_STABLE_VALIDATION_DELAY_MS",
           "HM_TEST_STITCH_STABLE_VALIDATION_MARKER",
           "HM_TEST_STITCH_STABLE_VALIDATION_RELEASE"));
+      begin_load_step("load-snapshot-check");
       bool snapshot_configured = false;
       CanvasSize snapshot_canvas;
       HM_ASSIGN_OR_RETURN(
@@ -2613,9 +2756,11 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
               validate_generation_content ? SeamValidationMode::kContent : SeamValidationMode::kLayoutOnly,
               **artifact_lock,
               &snapshot_canvas,
-              &source_sizes));
+              &source_sizes,
+              /*private_copy=*/true));
       if (!snapshot_configured)
         return LockedStitchingArtifacts{};
+      begin_load_step("load-identity");
       auto snapshot_identity = stitch_artifact_content_identity_locked(snapshot->directory());
       if (!snapshot_identity.ok() && absl::IsFailedPrecondition(snapshot_identity.status())) {
         std::string current_generation_id;
@@ -2630,8 +2775,8 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
             pin_stitch_snapshot_artifact(hm::game_storage::StateDirectory(game_dir) / kStitchGenerationArtifact);
         if (!current_identity.ok())
           return current_identity.status();
-        HM_RETURN_IF_ERROR(
-            expose_regular_snapshot_artifact(&*current_identity, snapshot->directory() / kStitchGenerationArtifact));
+        HM_RETURN_IF_ERROR(expose_regular_snapshot_artifact(
+            &*current_identity, snapshot->directory() / kStitchGenerationArtifact, snapshot_impl->scratch != nullptr));
         HM_ASSIGN_OR_RETURN(snapshot_identity, stitch_artifact_content_identity_locked(snapshot->directory()));
         if (snapshot_identity->generation_id != current_generation_id) {
           return absl::AbortedError(
@@ -4726,7 +4871,8 @@ absl::StatusOr<std::string> current_stitched_output_generation_id_locked(
 absl::Status validate_stitched_output_generation(
     const std::string& game_dir,
     const std::string& expected_output_generation,
-    const std::string& expected_invalidation_id) {
+    const std::string& expected_invalidation_id,
+    std::string* validated_hugin_generation) {
   if (game_dir.empty() || expected_output_generation.empty())
     return absl::InvalidArgumentError("A game directory and stitched-output generation are required");
 
@@ -4744,7 +4890,10 @@ absl::Status validate_stitched_output_generation(
   auto config = load_config_or_empty(hm::game_storage::StateDirectory(root) / "config.yaml");
   if (!config.ok())
     return config.status();
-  return validate_stitching_generation_owner(*config, expected_invalidation_id);
+  HM_RETURN_IF_ERROR(validate_stitching_generation_owner(*config, expected_invalidation_id));
+  if (validated_hugin_generation != nullptr)
+    *validated_hugin_generation = std::move(*hugin_generation);
+  return absl::OkStatus();
 }
 
 absl::StatusOr<std::string> configured_stitched_output_generation_id(
@@ -4921,7 +5070,8 @@ absl::Status visit_current_field_mask_impl(
     bool nonblocking = false,
     bool require_review = false,
     YAML::Node* validated_rink = nullptr,
-    const std::optional<std::string>& output_authorization = std::nullopt) {
+    const std::optional<std::string>& output_authorization = std::nullopt,
+    bool* legacy_label_kept = nullptr) {
   if (game_dir.empty()) {
     return absl::InvalidArgumentError("A game directory is required to load the field mask");
   }
@@ -5086,6 +5236,8 @@ absl::Status visit_current_field_mask_impl(
   if (migrate_legacy_generation && generation_content_validated) {
     (*config)["rink"]["stitched_output_generation"] = current_output_generation;
     HM_RETURN_IF_ERROR(publish_game_config(root, YAML::Dump(*config) + "\n"));
+  } else if (migrate_legacy_generation && legacy_label_kept != nullptr) {
+    *legacy_label_kept = true;
   }
   if (validated_rink)
     *validated_rink = YAML::Clone((*config)["rink"]);
@@ -5100,7 +5252,8 @@ absl::StatusOr<cv::Mat> load_field_mask_impl(
     const std::optional<double>& post_stitch_rotate_degrees = std::nullopt,
     const std::optional<ValidatedStitchingArtifacts>& previously_validated = std::nullopt,
     const std::optional<std::string>& loaded_hugin_generation = std::nullopt,
-    const std::optional<std::string>& output_authorization = std::nullopt) {
+    const std::optional<std::string>& output_authorization = std::nullopt,
+    bool* legacy_label_kept = nullptr) {
   cv::Mat mask;
   const absl::Status visit_status = visit_current_field_mask_impl(
       game_dir,
@@ -5147,7 +5300,8 @@ absl::StatusOr<cv::Mat> load_field_mask_impl(
       false,
       true,
       nullptr,
-      output_authorization);
+      output_authorization,
+      legacy_label_kept);
   if (!visit_status.ok())
     return visit_status;
   return mask;
@@ -5239,6 +5393,29 @@ bool is_field_mask_configured_for_loaded_generation(
   return load_field_mask_for_loaded_generation(
              game_dir, expected_output_generation, loaded_hugin_generation, expected_invalidation_id)
       .ok();
+}
+
+bool is_field_mask_configured_for_validated_generation(
+    const std::string& game_dir,
+    const std::string& expected_output_generation,
+    const std::string& validated_hugin_generation,
+    const std::string& expected_invalidation_id) {
+  bool legacy_label_kept = false;
+  const auto mask = load_field_mask_impl(
+      game_dir,
+      expected_output_generation,
+      expected_invalidation_id,
+      std::nullopt,
+      std::nullopt,
+      std::nullopt,
+      validated_hugin_generation,
+      std::nullopt,
+      &legacy_label_kept);
+  // A legacy label is rewritten only by a check that validates the artifacts
+  // under its own lock. That check runs for such a mask, as it always did here.
+  if (mask.ok() && legacy_label_kept)
+    return is_field_mask_configured(game_dir, expected_output_generation, expected_invalidation_id);
+  return mask.ok();
 }
 
 bool is_field_mask_configured_for_stitching_config(

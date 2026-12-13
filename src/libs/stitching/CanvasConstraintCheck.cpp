@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <charconv>
 #include <cmath>
@@ -1345,9 +1346,12 @@ bool stitch_file_metadata_matches_without_ctime(const struct stat& before, const
       before.st_mtim.tv_sec == after.st_mtim.tv_sec && before.st_mtim.tv_nsec == after.st_mtim.tv_nsec;
 }
 
+std::atomic<uint64_t> fingerprint_passes{0};
+
 absl::StatusOr<StitchArtifactFingerprint> stitch_artifact_fingerprint_impl(
     const fs::path& game_dir,
     bool retain_descriptors) {
+  fingerprint_passes.fetch_add(1, std::memory_order_relaxed);
   StitchArtifactFingerprint result;
   EVP_MD_CTX* context = EVP_MD_CTX_new();
   if (context == nullptr || EVP_DigestInit_ex(context, EVP_sha256(), nullptr) != 1) {
@@ -1485,21 +1489,7 @@ bool stitch_filesystem_has_unreliable_metadata(const fs::path& game_dir) {
       value != nullptr && std::string(value) == "1") {
     return true;
   }
-  struct statfs filesystem{};
-  if (::statfs(game_dir.c_str(), &filesystem) != 0)
-    return true;
-  switch (static_cast<unsigned long>(filesystem.f_type)) {
-    case kFuseSuperMagic:
-    case kMsDosSuperMagic:
-    case kExFatSuperMagic:
-    case kNfsSuperMagic:
-    case kSmbSuperMagic:
-    case kCifsSuperMagic:
-    case kSmb2SuperMagic:
-      return true;
-    default:
-      return false;
-  }
+  return stitch_filesystem_class_has_unreliable_metadata(game_dir);
 }
 
 std::string content_scoped_stitch_generation_id(const std::string& fingerprint) {
@@ -1812,9 +1802,20 @@ absl::StatusOr<PreparedStitchGenerationPublication> prepare_stitch_generation_pu
       return absl::FailedPreconditionError("Existing Hugin generation identity is not a regular file");
     auto current_bindings = stitch_artifact_stat_id(game_dir, StitchStatIdentityFormat::kBinding);
     if (current_bindings.ok()) {
-      auto generation = stitch_artifact_generation_id_locked(game);
-      if (!generation.ok())
-        return generation.status();
+      // An older sidecar is upgraded before the generation it describes is
+      // backed up. A version-3 one already holds what a rollback needs: the
+      // restored files are fingerprinted again and compared with it
+      // (rebind_stitch_generation_artifact). Resolving its generation here
+      // would read the whole generation on a filesystem with untrusted
+      // metadata, to learn nothing that survives the replacement.
+      auto existing = read_stitch_generation_artifact(committed_identity);
+      auto parsed = existing.ok() ? parse_stitch_generation_identity(*existing)
+                                  : absl::StatusOr<ParsedStitchGenerationIdentity>(existing.status());
+      if (!parsed.ok() || parsed->version != 3) {
+        auto generation = stitch_artifact_generation_id_locked(game);
+        if (!generation.ok())
+          return generation.status();
+      }
     } else if (!absl::IsNotFound(current_bindings.status())) {
       return current_bindings.status();
     }
@@ -2560,6 +2561,40 @@ absl::StatusOr<StitchArtifactContentIdentity> stitch_artifact_content_identity_l
   };
 }
 
+absl::StatusOr<StitchArtifactContentIdentity> stitch_artifact_identity_locked(const fs::path& game) {
+  const fs::path game_dir = hm::game_storage::StateDirectory(game);
+  const auto resolve_generation = [&]() -> absl::Status {
+    auto generation = stitch_artifact_generation_id_locked(game);
+    return generation.ok() ? absl::OkStatus() : generation.status();
+  };
+  // A sidecar older than version 3 cannot name a content identity: upgrade it
+  // before the pass, not after one that could only fail.
+  auto sidecar = read_stitch_generation_artifact(game_dir / kStitchGenerationArtifact);
+  if (sidecar.ok()) {
+    auto parsed = parse_stitch_generation_identity(*sidecar);
+    if (!parsed.ok() || parsed->version != 3) {
+      auto status = resolve_generation();
+      if (!status.ok())
+        return status;
+    }
+  } else if (!absl::IsNotFound(sidecar.status())) {
+    return sidecar.status();
+  }
+  auto identity = stitch_artifact_content_identity_locked(game_dir);
+  if (identity.ok() || !absl::IsFailedPrecondition(identity.status()))
+    return identity;
+  // The contents do not match their version-3 sidecar: resolving the
+  // generation gives them a new one.
+  auto status = resolve_generation();
+  if (!status.ok())
+    return status;
+  return stitch_artifact_content_identity_locked(game_dir);
+}
+
+uint64_t stitch_artifact_fingerprint_passes_for_testing() {
+  return fingerprint_passes.load(std::memory_order_relaxed);
+}
+
 absl::StatusOr<std::string> stitch_artifact_preflight_generation_id_locked(const fs::path& game) {
   const fs::path game_dir = hm::game_storage::StateDirectory(game);
   auto identity = read_stitch_generation_artifact(game_dir / kStitchGenerationArtifact);
@@ -2625,6 +2660,24 @@ absl::StatusOr<std::string> stitch_artifact_revision_locked(const fs::path& game
 bool stitch_artifact_metadata_is_reliable(const fs::path& game) {
   const fs::path game_dir = hm::game_storage::StateDirectory(game);
   return !stitch_filesystem_has_unreliable_metadata(game_dir);
+}
+
+bool stitch_filesystem_class_has_unreliable_metadata(const fs::path& directory) {
+  struct statfs filesystem{};
+  if (::statfs(directory.c_str(), &filesystem) != 0)
+    return true;
+  switch (static_cast<unsigned long>(filesystem.f_type)) {
+    case kFuseSuperMagic:
+    case kMsDosSuperMagic:
+    case kExFatSuperMagic:
+    case kNfsSuperMagic:
+    case kSmbSuperMagic:
+    case kCifsSuperMagic:
+    case kSmb2SuperMagic:
+      return true;
+    default:
+      return false;
+  }
 }
 
 absl::StatusOr<CanvasConstraintCompatibility> check_canvas_constraint_locked_impl(

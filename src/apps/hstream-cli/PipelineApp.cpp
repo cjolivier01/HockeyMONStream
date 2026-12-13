@@ -8729,11 +8729,16 @@ gboolean PipelineApplication::handle_element_message(AppCtx* app_ctx, GstMessage
       : std::string();
   absl::Status generation_status = absl::InvalidArgumentError("Missing stitched output generation or config path");
   if (output_generation && *output_generation && !stitcher_config_path.empty()) {
+    // The mask is checked against the generation the first call just resolved
+    // from the artifacts, not against a second reading of them. A mask saved
+    // under a legacy generation label still gets that reading, which migrates it.
+    std::string hugin_generation;
     generation_status = hm::stitching::validate_stitched_output_generation(
-        stitcher_config_path, output_generation, active_invalidation_id);
+        stitcher_config_path, output_generation, active_invalidation_id, &hugin_generation);
     if (generation_status.ok() && rink_mask_preparation_ != RinkMaskPreparation::kAlignment &&
         (!stitching_calibration_only_ || stitching_calibration_with_ice_mask_) &&
-        !hm::stitching::is_field_mask_configured(stitcher_config_path, output_generation, active_invalidation_id)) {
+        !hm::stitching::is_field_mask_configured_for_validated_generation(
+            stitcher_config_path, output_generation, hugin_generation, active_invalidation_id)) {
       generation_status = absl::FailedPreconditionError("Rink mask does not match the current stitched output");
     }
   }

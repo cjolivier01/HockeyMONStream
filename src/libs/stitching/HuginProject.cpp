@@ -975,7 +975,10 @@ bool is_empty_crop_remap(const fs::path& path) {
       std::strcmp(description, kEmptyCropRemap) == 0;
 }
 
+std::atomic<uint64_t> seam_decodes{0};
+
 absl::StatusOr<cv::Mat> decode_seam_image(const fs::path& path, const PngLayout& layout, bool allow_uniform = false) {
+  seam_decodes.fetch_add(1, std::memory_order_relaxed);
   cv::Mat seam;
   HM_ASSIGN_OR_RETURN(seam, decode_bounded_image(path, cv::IMREAD_GRAYSCALE, kMaximumParserPngBytes));
   if (seam.empty() || seam.type() != CV_8UC1 || seam.cols != layout.width || seam.rows != layout.height)
@@ -2652,6 +2655,23 @@ absl::Status HuginProject::ValidateAndNormalizeSeam(
     double scale) {
   return validate_and_normalize_seam(
       seam_path, native_canvas_width, native_canvas_height, effective_canvas_width, effective_canvas_height, scale);
+}
+
+absl::Status HuginProject::NormalizeSeamLayout(const fs::path& seam_path, int canvas_width, int canvas_height) {
+  if (canvas_width <= 0 || canvas_height <= 0)
+    return absl::InvalidArgumentError("Seam canvas dimensions must be positive");
+  auto layout = read_png_layout(seam_path);
+  if (!layout.ok())
+    return layout.status();
+  if (layout->offset_x == 0 && layout->offset_y == 0 && layout->width == canvas_width &&
+      layout->height == canvas_height) {
+    return absl::OkStatus();
+  }
+  return validate_and_normalize_seam(seam_path, canvas_width, canvas_height);
+}
+
+uint64_t HuginProject::SeamDecodesForTesting() {
+  return seam_decodes.load(std::memory_order_relaxed);
 }
 
 absl::Status HuginProject::ValidateSeamLayout(

@@ -785,6 +785,19 @@ absl::Status remove_owned_directory(
 }
 
 namespace {
+std::atomic<uint64_t> snapshot_reflink_requests{0};
+} // namespace
+
+bool reflink_snapshot_file(int destination, int source) {
+  snapshot_reflink_requests.fetch_add(1, std::memory_order_relaxed);
+  return ::ioctl(destination, FICLONE, source) == 0;
+}
+
+uint64_t snapshot_reflink_requests_for_testing() {
+  return snapshot_reflink_requests.load(std::memory_order_relaxed);
+}
+
+namespace {
 
 absl::Status snapshot_open_regular_file_for_rollback(
     int source_fd,
@@ -845,8 +858,12 @@ absl::Status snapshot_open_regular_file_for_rollback(
     if (delay_ms > 0)
       ::usleep(std::min<uint64_t>(delay_ms, 10'000) * 1000);
   }
-  const bool cloned = !force_portable_fallback && ::ioctl(destination_fd, FICLONE, source_fd) == 0;
-  const int clone_error = force_portable_fallback ? EOPNOTSUPP : errno;
+  // A small file is copied: see kMaximumCopiedSnapshotBytes.
+  const bool try_reflink =
+      !force_portable_fallback && static_cast<uint64_t>(metadata.st_size) > kMaximumCopiedSnapshotBytes;
+  const bool cloned = try_reflink && reflink_snapshot_file(destination_fd, source_fd);
+  const std::string copy_cause =
+      try_reflink && !cloned ? " after reflink (" + std::string(std::strerror(errno)) + ") failed" : std::string();
   if (!cloned) {
     if (::lseek(source_fd, 0, SEEK_SET) < 0 || ::ftruncate(destination_fd, 0) != 0 ||
         ::lseek(destination_fd, 0, SEEK_SET) < 0) {
@@ -862,8 +879,7 @@ absl::Status snapshot_open_regular_file_for_rollback(
         continue;
       if (count < 0) {
         return absl::InternalError(
-            "Unable to read rollback source after reflink (" + std::string(std::strerror(clone_error)) +
-            ") failed: " + std::string(std::strerror(errno)));
+            "Unable to read rollback source" + copy_cause + ": " + std::string(std::strerror(errno)));
       }
       if (count == 0)
         return absl::AbortedError("Rollback source was truncated while creating an independent snapshot");
@@ -874,8 +890,7 @@ absl::Status snapshot_open_regular_file_for_rollback(
           continue;
         if (result <= 0) {
           return absl::InternalError(
-              "Unable to write rollback artifact after reflink (" + std::string(std::strerror(clone_error)) +
-              ") failed: " + std::string(std::strerror(errno)));
+              "Unable to write rollback artifact" + copy_cause + ": " + std::string(std::strerror(errno)));
         }
         written += static_cast<size_t>(result);
       }
