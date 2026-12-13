@@ -274,7 +274,12 @@ session went to the CPU while it was created, and at once when the GPU runs
 out during inference. The thread that creates the session does not write it:
 the desktop and the browser read the last progress record as the state of the
 run, and a creation can meet the GPU's limit after the attempt that asked for
-it has failed. A session nobody takes never writes it.
+it has failed. A session nobody takes never writes it. The stderr line still comes
+from the creating thread when it happens, so it can follow the failed record
+of an attempt that gave its session up. The failure synthesis reads that line
+as a recovered out-of-memory condition and drops the allocation evidence and
+the recent diagnostic lines it had collected; the failed stage and its message
+stay.
 
 A Stop does not wait for that session. The stitcher keeps its creation in an
 object that outlives the frame (`RinkModelPrewarm`). A capture or a mask that
@@ -290,13 +295,17 @@ and the graceful stop 13 s. A creation that outlasts the 30 s ends the process
 through that watchdog: status 70 and "FATAL: Pipeline dispose did not finish
 within 30 s; shutdown is wedged", followed by the name of every thread and the
 kernel routine it waits in, the creating thread among them as
-`name=rink-session`. On master a Stop during the capture finds no session in
-progress. The longest creation of the real model in any run is the 13.2 s
+`name=rink-session`. Like any exit through a shutdown watchdog, on master too,
+it leaves the recording's ownership record behind: a run from the command line
+that ended that way left `_hockeymon/game-operation.yaml`, and the next run on
+the game was refused with "Game is owned by pipeline ..." until the ownership
+review of `docs/ownership-recovery.md`; the desktop's supervised launch was not
+tried. On master a Stop during the capture finds no session in progress. The longest creation of the real model in any run is the 13.2 s
 above, so that exit was provoked: with `HM_SHUTDOWN_WATCHDOG_SECONDS=2` and
 the timed-mask lifecycle test's stand-in session, which takes 5 s to create,
 the stopped run printed the line, then "Pipeline dispose did not finish within
 2 s" with `name=rink-session wchan=hrtimer_nanosleep` in its list, and exited
-70. `/proc` showed the thread under that name in each of the six samples taken
+70. `/proc` showed the thread under that name in each of the seven samples taken
 before the process was gone. With the real model a second thread carries the
 name, and keeps it: ONNX Runtime starts a thread of its own with the first
 session of a process, from the thread that creates that session, and it stays

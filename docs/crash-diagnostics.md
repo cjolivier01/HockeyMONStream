@@ -98,6 +98,12 @@ finalized at the time is lost. The thread dump names where each thread was
 parked, which is usually enough to tell a stuck encoder or decoder release
 apart from a pad lock left behind by an earlier failure.
 
+A Program run that prepared its rink mask lists a thread named `rink-session`
+there whatever wedged the shutdown. One that waits in a futex is ONNX
+Runtime's own, idle from the first rink session of the process to its end. One
+that runs or sleeps is a session still being created, which the stitcher's
+destruction waits for; `docs/calibration-wall-time.md` describes that wait.
+
 `HM_SHUTDOWN_WATCHDOG_SECONDS` overrides the budget; `0` disables the watchdog
 entirely, which is the right setting when attaching a debugger to a hang. The
 default fires about 13 s after a stop request. Both supervisors that kill the
