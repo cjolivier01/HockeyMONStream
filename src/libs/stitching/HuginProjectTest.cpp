@@ -1801,7 +1801,11 @@ bool test_staged_render_validation(const std::filesystem::path& root) {
 
   // Each rule that rejects decoded maps and a decoded seam rejects the images with the same
   // status. The defect is put in the images, where the files stay sound, and then in the files.
+  // The images' rows are scanned in bands, one a thread: two bands for these 80 rows on a host
+  // with more than one processor, rows 0 to 39 and 40 to 79. `inside` lies in the first band and
+  // `late` in the second.
   const cv::Rect inside(10, 10, 1, 1);
+  const cv::Rect late(10, 70, 1, 1);
   struct Defect {
     const char* name;
     const char* message;
@@ -1814,6 +1818,17 @@ bool test_staged_render_validation(const std::filesystem::path& root) {
       {"a coordinate outside the source image",
        "Hugin remap coordinate lies outside its source image",
        [&](PanoramaRendered* images) { images->maps.cameras[0].y(inside).setTo(80); }},
+      {"a coordinate outside the source image in the last rows alone",
+       "Hugin remap coordinate lies outside its source image",
+       [&](PanoramaRendered* images) { images->maps.cameras[0].y(late).setTo(80); }},
+      // Two rules broken in rows of different bands: the earlier row decides, as it does when
+      // the rows are decoded one after the other.
+      {"an unmapped coordinate in an early row and one outside the source in a late row",
+       "Hugin remap has inconsistent unmapped coordinates",
+       [&](PanoramaRendered* images) {
+         images->maps.cameras[0].x(inside).setTo(65535);
+         images->maps.cameras[0].y(late).setTo(80);
+       }},
       {"maps that copy one source pixel",
        "Hugin remap coordinate coverage is empty or geometrically degenerate for camera 1",
        [](PanoramaRendered* images) {
@@ -1833,17 +1848,22 @@ bool test_staged_render_validation(const std::filesystem::path& root) {
     }
     return written;
   };
+  // The render's images with pixels of their own, to alter while the staged files stay as they are.
+  const auto copy_of = [](const PanoramaRendered& images) {
+    std::optional<PanoramaRendered> copy = PanoramaRendered{};
+    for (size_t camera = 0; camera < 2; ++camera) {
+      copy->maps.cameras[camera] = images.maps.cameras[camera];
+      copy->maps.cameras[camera].x = images.maps.cameras[camera].x.clone();
+      copy->maps.cameras[camera].y = images.maps.cameras[camera].y.clone();
+    }
+    copy->maps.canvas = images.maps.canvas;
+    copy->labels = images.labels.clone();
+    return copy;
+  };
   for (const Defect& defect : defects) {
     if (!expect(stage_render(directory, &rendered), "the staged render fixture must render again"))
       return false;
-    std::optional<PanoramaRendered> damaged = PanoramaRendered{};
-    for (size_t camera = 0; camera < 2; ++camera) {
-      damaged->maps.cameras[camera] = rendered->maps.cameras[camera];
-      damaged->maps.cameras[camera].x = rendered->maps.cameras[camera].x.clone();
-      damaged->maps.cameras[camera].y = rendered->maps.cameras[camera].y.clone();
-    }
-    damaged->maps.canvas = rendered->maps.canvas;
-    damaged->labels = rendered->labels.clone();
+    std::optional<PanoramaRendered> damaged = copy_of(*rendered);
     defect.damage(&*damaged);
     const PanoramaRendered kept = *damaged;
     const absl::Status in_memory = HuginProject::ValidateStagedRender(directory, &damaged);
@@ -1856,6 +1876,26 @@ bool test_staged_render_validation(const std::filesystem::path& root) {
         absl::IsFailedPrecondition(in_memory) && in_memory.message().find(defect.message) != std::string_view::npos &&
             in_memory.code() == files.code() && in_memory.message() == files.message(),
         defect.name);
+  }
+
+  // A camera whose pairs are mapped in the later rows alone covers enough of its still, on the
+  // images as in the files: what the bands after the first count is added to the first's.
+  if (!expect(stage_render(directory, &rendered), "the staged render fixture must render again"))
+    return false;
+  {
+    std::optional<PanoramaRendered> lower = copy_of(*rendered);
+    for (cv::Mat* map : {&lower->maps.cameras[1].x, &lower->maps.cameras[1].y})
+      map->rowRange(0, 40).setTo(65535);
+    const PanoramaRendered kept = *lower;
+    const absl::Status in_memory = HuginProject::ValidateStagedRender(directory, &lower);
+    none.reset();
+    const absl::Status files =
+        write_images(kept) ? HuginProject::ValidateStagedRender(directory, &none) : absl::UnknownError("not written");
+    if (!in_memory.ok() || !files.ok())
+      std::cerr << "images: " << in_memory << "\nfiles: " << files << '\n';
+    ok &= expect(
+        in_memory.ok() && files.ok(),
+        "coverage in the later rows alone must pass on the images as it does in the files");
   }
 
   // Cancelled while the pairs are scanned.
