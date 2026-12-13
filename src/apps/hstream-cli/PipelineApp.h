@@ -35,6 +35,7 @@
 
 // Application and common headers.
 #include "Int8FrameSampler.h"
+#include "InterruptRoute.h"
 #include "PlaybackProgress.h"
 #include "PlayerFrameScan.h"
 #include "PreviewOverlayRuntime.h"
@@ -122,7 +123,7 @@ class PipelineApplication {
   friend struct PipelineSeekAdmissionTestAccess;
   // Callback and helper functions.
   static void all_bbox_generated(AppCtx* app_ctx, GstBuffer* buf, NvDsBatchMeta* batch_meta, guint index);
-  static void _intr_handler(int signum);
+  static void _intr_handler(void* application, int signum);
   void handle_intr(int signum);
   void _intr_setup();
   static void perf_cb_static(gpointer context, NvDsAppPerfStruct* str);
@@ -483,4 +484,7 @@ class PipelineApplication {
   std::atomic<uint64_t> runtime_seek_frame_generation_{0};
   static constexpr const char* default_config_file_name_ = "configs/ds_hockey_app_config.yaml";
   static PipelineApplication* instance_;
+  // SIGINT reaches handle_intr through this, from _intr_setup until the
+  // destructor closes it.
+  hm::InterruptRoute interrupt_route_{this, _intr_handler};
 };

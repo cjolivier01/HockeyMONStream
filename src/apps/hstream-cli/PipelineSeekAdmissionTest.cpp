@@ -3,6 +3,7 @@
 #include "hstream/src/libs/common/Status.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
 
+#include <signal.h>
 #include <iostream>
 #include <stdexcept>
 
@@ -80,8 +81,25 @@ struct PipelineSeekAdmissionTestAccess {
     std::filesystem::remove_all(game);
   }
 
+  // A Stop can still arrive while the process exits, after its application is gone.
+  void CheckInterruptAfterDestruction() {
+    {
+      PipelineApplication finished;
+      finished._intr_setup();
+      output.clear();
+      raise(SIGINT);
+      Check(
+          finished.was_interrupted() && output.find("User Interrupted") != std::string::npos,
+          "A live application did not take the interrupt");
+    }
+    output.clear();
+    raise(SIGINT);
+    Check(output.empty(), "An interrupt reached an application that had been destroyed");
+  }
+
   void Run() {
     CheckOwnershipCancellation();
+    CheckInterruptAfterDestruction();
     Check(Admitted(), "Completed Calibration browser playback cannot seek");
     output.clear();
     application.publish_web_preview_capability();
@@ -146,6 +164,11 @@ struct PipelineSeekAdmissionTestAccess {
 };
 
 int main() {
+  // Whatever the caller left in the mask, the interrupt check needs SIGINT delivered.
+  sigset_t interrupt;
+  sigemptyset(&interrupt);
+  sigaddset(&interrupt, SIGINT);
+  pthread_sigmask(SIG_UNBLOCK, &interrupt, nullptr);
   gst_init(nullptr, nullptr);
   g_set_print_handler(Capture);
   try {

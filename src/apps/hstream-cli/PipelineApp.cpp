@@ -1269,6 +1269,10 @@ PipelineApplication::PipelineApplication()
 //------------------------------------------------------------------------------
 // PipelineApplication destructor.
 PipelineApplication::~PipelineApplication() {
+  // exit() still runs after this object is gone, and a Stop can arrive then.
+  // From here SIGINT finds no application, and a handler that is already in
+  // handle_intr on another thread has left it before any member goes.
+  interrupt_route_.Close();
   if (web_rotation_) {
     const auto status = web_rotation_->Shutdown();
     if (!status.ok())
@@ -4612,9 +4616,8 @@ void PipelineApplication::all_bbox_generated(AppCtx* app_ctx, GstBuffer* buf, Nv
   }
 }
 
-void PipelineApplication::_intr_handler(int signum) {
-  if (instance_)
-    instance_->handle_intr(signum);
+void PipelineApplication::_intr_handler(void* application, int signum) {
+  static_cast<PipelineApplication*>(application)->handle_intr(signum);
 }
 
 void PipelineApplication::handle_intr(int signum) {
@@ -4630,10 +4633,7 @@ void PipelineApplication::handle_intr(int signum) {
 }
 
 void PipelineApplication::_intr_setup() {
-  struct sigaction action;
-  memset(&action, 0, sizeof(action));
-  action.sa_handler = _intr_handler;
-  sigaction(SIGINT, &action, nullptr);
+  interrupt_route_.Open();
 }
 
 void PipelineApplication::perf_cb_static(gpointer context, NvDsAppPerfStruct* str) {
