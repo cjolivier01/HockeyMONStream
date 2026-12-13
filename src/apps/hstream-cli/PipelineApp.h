@@ -141,7 +141,6 @@ class PipelineApplication {
       const std::vector<std::shared_ptr<HmApp>>& app_contexts) const;
   static gboolean check_for_interrupt_static(gpointer data);
   gboolean check_for_interrupt();
-  static gboolean kbhit();
   static void changemode(int dir);
   void print_runtime_commands() const;
   bool read_stdin_char(char* out) const;

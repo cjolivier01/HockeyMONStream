@@ -19,6 +19,7 @@
 #include "src/libs/common/Status.h"
 /* clang-format on */
 
+#include "InputPoll.h"
 #include "PipelineApp.h"
 #include "PipelineAssetOptions.h"
 #include "PipelineRuntimeEnvironment.h"
@@ -57,7 +58,6 @@
 #include <opencv2/imgproc.hpp>
 #include <signal.h>
 #include <string.h>
-#include <sys/select.h>
 #include <sys/stat.h>
 #if defined(__linux__)
 #include <sys/prctl.h>
@@ -5201,17 +5201,6 @@ gboolean PipelineApplication::check_for_interrupt() {
   return TRUE;
 }
 
-gboolean PipelineApplication::kbhit() {
-  struct timeval tv;
-  fd_set rdfs;
-  tv.tv_sec = 0;
-  tv.tv_usec = 0;
-  FD_ZERO(&rdfs);
-  FD_SET(STDIN_FILENO, &rdfs);
-  select(STDIN_FILENO + 1, &rdfs, nullptr, nullptr, &tv);
-  return FD_ISSET(STDIN_FILENO, &rdfs);
-}
-
 void PipelineApplication::changemode(int dir) {
   static struct termios oldt, newt;
   if (dir == 1) {
@@ -5263,16 +5252,9 @@ void PipelineApplication::print_runtime_commands() const {
 }
 
 bool PipelineApplication::read_stdin_char(char* out) const {
-  if (!out || !kbhit()) {
-    return false;
-  }
-  char c = 0;
-  const ssize_t bytes = ::read(STDIN_FILENO, &c, 1);
-  if (bytes != 1) {
-    return false;
-  }
-  *out = c;
-  return true;
+  // This runs on the main loop's timer. A Stop that is handled during the poll
+  // must find the loop still turning: check_for_interrupt acts on it from there.
+  return hm::TakeReadyByte(STDIN_FILENO, out);
 }
 
 bool PipelineApplication::read_runtime_command_line(std::string* line) {

@@ -591,6 +591,18 @@ cc_test(
     copts = HSTREAM_CLI_COPTS,
 )
 
+# How the NVIDIA application asks whether stdin has input, and takes it. Plain
+# POSIX as well: no backend, no GPU.
+cc_test(
+    name = "input_poll_test",
+    size = "small",
+    srcs = [
+        "InputPoll.h",
+        "InputPollTest.cpp",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+)
+
 # The record both AMD runners print for the desktop. It needs no GPU.
 cc_test(
     name = "amd_playback_record_test",
