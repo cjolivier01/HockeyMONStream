@@ -419,7 +419,15 @@ void restart_pending_reset(const QString& binary, const fs::path& source, const 
 
 void clean_stitching(const QString& binary, const fs::path& source) {
   const auto original = read(source / "_hockeymon/config.yaml");
-  for (const char* kind : {"clean", "hash", "directory-alias", "artifact-alias", "unclaimed-clean", "retired-state"}) {
+  for (const char* kind :
+       {"clean",
+        "hash",
+        "directory-alias",
+        "artifact-alias",
+        "unclaimed-clean",
+        "retired-state",
+        "older-clean",
+        "selected-clean"}) {
     QTemporaryDir temporary;
     const fs::path root(temporary.path().toStdString()), game = root / "game";
     fs::copy(source, game, fs::copy_options::recursive);
@@ -427,8 +435,19 @@ void clean_stitching(const QString& binary, const fs::path& source) {
     config["stitching"]["auto_input_lens_frozen"] = true;
     config["hstream_ui"]["show_crop_dialog"] = true;
     config["hstream_ui"]["show_leveling_dialog"] = true;
-    write(game / "_hockeymon/config.yaml", YAML::Dump(config));
     const std::string name(kind);
+    // The record hstream-cli leaves in a game whose camera roles it inferred.
+    // The adapter never reads what it holds.
+    const auto record_sources = [](YAML::Node& saved) { saved["game"]["stitching"]["source_identity"]["version"] = 1; };
+    if (name == "selected-clean") {
+      config["stitching"]["calibration_frame_selection"] = selected_frames();
+      config["stitching"]["calibration_frame_inputs_fingerprint"] =
+          config["stitching"]["calibration_frame_selection"]["fingerprint"].as<std::string>();
+      config["game"]["stitching"]["frame_offsets"]["left"] = 1;
+      config["game"]["stitching"]["frame_offsets"]["right"] = 0;
+      record_sources(config);
+    }
+    write(game / "_hockeymon/config.yaml", YAML::Dump(config));
     const bool rejected = name == "hash" || name == "directory-alias" || name == "artifact-alias";
     if (name == "directory-alias")
       fs::create_directory_symlink(source, game / "cam1");
@@ -465,6 +484,21 @@ void clean_stitching(const QString& binary, const fs::path& source) {
       stored["rink"]["stitched_output_pending_generation"] = "old-generation";
       write(game / "_hockeymon/config.yaml", YAML::Dump(stored));
     }
+    const auto recorded = [](const YAML::Node& saved) {
+      const auto game = saved["game"];
+      const auto stitching = game.IsDefined() && game.IsMap() ? game["stitching"] : YAML::Node();
+      return stitching.IsDefined() && stitching.IsMap() && stitching["source_identity"].IsDefined();
+    };
+    if (name == "selected-clean")
+      expect(
+          recorded(stored) && stored["game"]["stitching"]["frame_offsets"].IsMap(),
+          "Clean with a retained frame selection keeps the offsets and the source record");
+    if (name == "older-clean") {
+      // An adapter built before the record existed cleaned this game: the
+      // record a newer hstream-cli wrote is still there.
+      record_sources(stored);
+      write(game / "_hockeymon/config.yaml", YAML::Dump(stored));
+    }
     QJsonObject identity{
         {"generation", QJsonValue::Null}, {"config_sha256", digest(read(game / "_hockeymon/config.yaml"))}};
     if (name != "unclaimed-clean")
@@ -479,12 +513,21 @@ void clean_stitching(const QString& binary, const fs::path& source) {
          {"desired_controls", QJsonObject{}},
          {"defaults", QJsonObject{}},
          {"sources", QJsonArray{}}},
-        name == "clean");
-    if (name == "clean")
+        name == "clean" || name == "older-clean" || name == "selected-clean");
+    if (name == "clean" || name == "older-clean" || name == "selected-clean")
       expect(
           staged.value("pending").toBool() && !staged.value("alignment_reused").toBool() &&
               staged.value("start_stage").toString() == "input" && staged.value("cleanup_completed").toBool(),
           "The next Play after Clean must own a fresh input solve, never reuse old alignment");
+    const auto launched = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    if (name == "older-clean")
+      expect(
+          !recorded(launched),
+          "A source that an older adapter cleaned must stage without the record that Clean now removes");
+    if (name == "selected-clean")
+      expect(
+          recorded(launched) && launched["game"]["stitching"]["frame_offsets"].IsMap(),
+          "Staging a source cleaned with a retained frame selection keeps the offsets and the source record");
   }
   expect(
       read(source / "_hockeymon/config.yaml") == original && fs::exists(source / "_hockeymon/hm_project.pto"),
