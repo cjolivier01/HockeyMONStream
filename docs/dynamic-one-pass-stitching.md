@@ -90,16 +90,33 @@ The seam runs once from the top of the canvas to the bottom, through the columns
 smallest difference between the two stills after a per-channel gain is taken out for the comparison only. A pixel one
 camera alone covers keeps that camera whichever side of the seam it is on.
 
-The renderer declines a project instead of approximating it, before it writes a file: one with masks, source crops or
-a disabled image, two cameras that do not overlap side by side, a project whose crop is larger than 268,435,456
-pixels or whose canvas is wider or taller than 2^30, a canvas whose uncompressed still would pass the artifact size
-limit, and any transform it cannot interpolate to within 0.02 source pixels. It measures that on the grid itself and
-at 4096 sampled pixels, the coverage boundary and the cells next to a region Hugin cannot transform, each evaluated
-exactly. The 0.02 is a bound, not what the reference projects reach: a project accepted near it could differ from
-`nona` in a few percent of its coordinates, each still by one pixel. On the reference rig the interpolation check
-excludes rectilinear, orthographic, Thoby, Albers conic, biplane and triplane; the sixteen other projections the UI
-offers render in process at a 3840-pixel output width. At full size the pixel bound takes one more: stereographic with
-an automatic canvas asks for 17756x17753 on this rig, and that project is declined before the grid is evaluated.
+That path spends as few rows outside the overlap as it can, so it enters the overlap at its first row and leaves at its
+last. Where the overlap narrows to a tip at the crossing of the two cameras' outlines, or is cut by the canvas, that is
+the right place. Where it ends inside the canvas somewhere else, the camera boundary runs from the end of the seam
+along one camera's image edge to that crossing, and on an image edge the other camera has no pixel to blend with, in
+`panorama.tif` or in the live stitcher. A view rolled against the cameras does this, and so do cameras one above the
+other. The renderer counts it on the finished seam: of all changes of camera between two neighbouring covered pixels,
+those where one of the two has a single camera, and that camera alone for 16 pixels from there (twice the seam search's
+block; a thinner strip, which outlines crossing at a shallow angle leave, is not counted). When they are more than 2%
+(`kMaximumSeamEdgePercent`) the project is declined. On the reference pair at full size the default framing has 4 such
+pixels in 7949, the same view rolled by 7 degrees 1 in 8029, and rolled by 8 degrees 275 in 8230, at the lower tip of
+the overlap, which is declined. Leveled at (0, -34, 12) it has 1447 in 6595, through the wall above the far boards; the
+baseline rink profiles and the reference leveling (0, -34, 4.3) have 0 to 3. A seam that runs from crossing to crossing
+would render these views; this search does not find one.
+
+The renderer declines a project instead of approximating it: one with masks, source crops or a disabled image, two
+cameras whose placements do not overlap or are not side by side, a seam that would follow an image edge as above, a
+project whose crop is larger than 268,435,456 pixels or whose canvas is wider or taller than 2^30, a canvas whose
+uncompressed still would pass the artifact size limit, and any transform it cannot interpolate to within 0.02 source
+pixels. All but two of these are found before a file exists. A still that does not decode and the seam's image edges
+are found once the first mapping files are being written, and what was written is removed: a declined render leaves
+none of the eight files. The renderer measures the interpolation on the grid itself and at 4096 sampled pixels, the
+coverage boundary and the cells next to a region Hugin cannot transform, each evaluated exactly. The 0.02 is a bound,
+not what the reference projects reach: a project accepted near it could differ from `nona` in a few percent of its
+coordinates, each still by one pixel. On the reference rig the interpolation check excludes rectilinear, orthographic,
+Thoby, Albers conic, biplane and triplane; the sixteen other projections the UI offers render in process at a
+3840-pixel output width. At full size the pixel bound takes one more: stereographic with an automatic canvas asks for
+17756x17753 on this rig, and that project is declined before the grid is evaluated.
 
 For a declined project calibration prints `Native stitch render declined (reason); rendering with nona and enblend` and
 runs the two tools: `nona` as one process a camera, which halves its time, and `enblend` with `OMP_WAIT_POLICY=passive`

@@ -1215,6 +1215,80 @@ absl::Status find_seam(
   return absl::OkStatus();
 }
 
+// Changes of label between neighbouring canvas pixels that a camera covers: the picture's camera
+// boundary. `inside` has both cameras on both sides, which is the seam where it runs through the
+// overlap. `on_edge` has a pixel only one camera covers, with that camera alone for `depth` pixels
+// beyond it: a camera's image edge with the other camera's picture on its far side. A thinner
+// strip of single coverage, as two outlines that cross at a shallow angle leave between them, is
+// counted in neither: it is below what the seam's corridor can aim at and what a picture shows.
+struct CameraBoundary {
+  int64_t inside{0};
+  int64_t on_edge{0};
+};
+
+CameraBoundary camera_boundary(
+    const PanoramaMaps& maps,
+    const std::array<Remap, 2>& cameras,
+    const cv::Mat& labels,
+    int depth) {
+  // A covered pixel's label names a camera that covers it, so two neighbours with different labels
+  // lie in different rectangles, a pixel apart: both are in the rectangles' intersection widened
+  // by one pixel.
+  const cv::Rect shared =
+      cv::Rect(cameras[0].origin, cameras[0].map->x.size()) & cv::Rect(cameras[1].origin, cameras[1].map->x.size());
+  const cv::Rect window = cv::Rect(shared.x - 1, shared.y - 1, shared.width + 2, shared.height + 2) &
+      cv::Rect(0, 0, maps.canvas.width, maps.canvas.height);
+  // 1 where camera 0 covers the pixel, 2 where camera 1 does.
+  const auto coverage = [&cameras](int x, int y) {
+    return static_cast<uint8_t>((cameras[0].covers(x, y) ? 1 : 0) | (cameras[1].covers(x, y) ? 2 : 0));
+  };
+  // Whether the single coverage of the pixel (x, y) goes on for `depth` pixels in a direction.
+  const auto deep = [&](int x, int y, int dx, int dy, uint8_t single) {
+    for (int step = 1; step < depth; ++step)
+      if (coverage(x + step * dx, y + step * dy) != single)
+        return false;
+    return true;
+  };
+  std::atomic<int64_t> inside{0}, on_edge{0};
+  const int chunk = 64;
+  parallel_for((window.height + chunk - 1) / chunk, machine_threads(), [&](int index) {
+    std::vector<uint8_t> above(static_cast<size_t>(window.width)), current(above.size());
+    const auto cover = [&](int y, std::vector<uint8_t>* row) {
+      for (int column = 0; column < window.width; ++column)
+        (*row)[static_cast<size_t>(column)] = coverage(window.x + column, y);
+    };
+    // Counts the label change between a pixel and its neighbour one step back along (dx, dy).
+    int64_t counted[2] = {0, 0};
+    const auto count = [&](int x, int y, int dx, int dy, uint8_t here, uint8_t before) {
+      if (here == 3 && before == 3)
+        ++counted[0];
+      else if ((here == 3 || deep(x, y, dx, dy, here)) && (before == 3 || deep(x - dx, y - dy, -dx, -dy, before)))
+        ++counted[1];
+    };
+    const int first = window.y + index * chunk;
+    if (index > 0)
+      cover(first - 1, &above);
+    for (int y = first; y < std::min(first + chunk, window.br().y); ++y) {
+      cover(y, &current);
+      const uint8_t* const row = labels.ptr<uint8_t>(y) + window.x;
+      const uint8_t* const row_above = y > window.y ? labels.ptr<uint8_t>(y - 1) + window.x : nullptr;
+      for (int column = 0; column < window.width; ++column) {
+        const uint8_t here = current[static_cast<size_t>(column)];
+        if (here == 0)
+          continue;
+        if (column > 0 && current[static_cast<size_t>(column) - 1] != 0 && row[column - 1] != row[column])
+          count(window.x + column, y, 1, 0, here, current[static_cast<size_t>(column) - 1]);
+        if (row_above != nullptr && above[static_cast<size_t>(column)] != 0 && row_above[column] != row[column])
+          count(window.x + column, y, 0, 1, here, above[static_cast<size_t>(column)]);
+      }
+      std::swap(above, current);
+    }
+    inside += counted[0];
+    on_edge += counted[1];
+  });
+  return {inside.load(), on_edge.load()};
+}
+
 // -------------------------------------------------------------------- blend ---
 
 template <typename T>
@@ -1782,7 +1856,9 @@ absl::Status render_artifacts(
     maps = std::move(*computed);
   }
   {
-    // Every reason to decline is known before the first file exists.
+    // This and the size check below are the last reasons to decline before a file exists. A still
+    // that does not decode and a seam that would follow an image edge are found once the first
+    // writers have started, and RenderPanoramaArtifacts removes what they wrote.
     auto layout = seam_layout(maps);
     if (!layout.ok())
       return layout.status();
@@ -2184,6 +2260,20 @@ absl::StatusOr<PanoramaSeam> ComputePanoramaSeam(
     });
     if (stopped.load())
       return Cancelled();
+    // The path spends as few rows outside the overlap as it can: it enters at the overlap's first
+    // row and leaves at its last. Where the overlap ends inside the canvas and that row is not
+    // where the two outlines cross, the camera boundary runs along an image edge from there to the
+    // crossing. This search has no better seam for such a layout, so the layout is declined.
+    const CameraBoundary boundary = camera_boundary(maps, cameras, seam.labels, 2 * layout.scale);
+    seam.boundary_pixels = boundary.inside + boundary.on_edge;
+    seam.edge_pixels = boundary.on_edge;
+    timer.set_detail(
+        "boundary " + std::to_string(seam.boundary_pixels) + " px, " + std::to_string(seam.edge_pixels) +
+        " on an image edge");
+    if (seam.edge_pixels * 100 > seam.boundary_pixels * kMaximumSeamEdgePercent)
+      return Declined(
+          "the cameras are not side by side on the panorama: the seam would follow a camera's image edge for " +
+          std::to_string(seam.edge_pixels) + " of " + std::to_string(seam.boundary_pixels) + " pixels");
   } catch (const std::bad_alloc&) {
     return absl::ResourceExhaustedError("Unable to allocate the panorama seam");
   } catch (const std::exception& error) {

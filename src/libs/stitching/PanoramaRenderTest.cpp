@@ -55,6 +55,17 @@ cv::Point2d scene(int camera, const cv::Point& panorama) {
       1.0712345 * y - 22.0 * std::sin(x / 800.0) + 5.2};
 }
 
+// The same two images turned on the crop, camera 0 by 20 degrees and camera 1 by 3, with camera
+// 1's top left corner inside camera 0's image. Their overlap ends inside the canvas, and its
+// highest point is that corner, about 740 pixels left of where camera 1's top edge leaves camera
+// 0's image: the stretch of the camera boundary a top-to-bottom seam puts on that edge.
+cv::Point2d turned_scene(int camera, const cv::Point& panorama) {
+  const double angle = (camera == 0 ? 20.0 : 3.0) * CV_PI / 180.0;
+  const cv::Point2d corner = camera == 0 ? cv::Point2d(500.0, -500.0) : cv::Point2d(1300.0, 200.0);
+  const double x = panorama.x - kCrop.x - corner.x, y = panorama.y - kCrop.y - corner.y;
+  return {std::cos(angle) * x + std::sin(angle) * y, -std::sin(angle) * x + std::cos(angle) * y};
+}
+
 using PointTransform = std::function<cv::Point2d(int, const cv::Point&)>;
 
 stitching::PanoramaTransform transform_of(PointTransform point) {
@@ -366,6 +377,44 @@ bool decline_tests() {
     ok &= expect(
         declined(stitching::ComputePanoramaSeam(*apart, stills).status(), "do not overlap"),
         "cameras without an overlap must be declined");
+
+  // Rectangles that are side by side do not make a layout one top-to-bottom seam can cut. In a
+  // view turned against the cameras the overlap ends inside the canvas, and the camera boundary
+  // would run along camera 1's top edge from the seam to the edge of camera 0's image.
+  auto turned = stitching::ComputePanoramaMaps(same, transform_of(turned_scene));
+  ok &= expect(turned.ok(), "turned cameras still have maps: " + turned.status().ToString());
+  if (turned.ok()) {
+    ok &= expect(
+        turned->cameras[0].rectangle.x < turned->cameras[1].rectangle.x &&
+            turned->cameras[0].rectangle.br().x < turned->cameras[1].rectangle.br().x,
+        "the turned cameras' rectangles must be side by side, so that only the seam can tell");
+    ok &= expect(
+        declined(stitching::ComputePanoramaSeam(*turned, stills).status(), "image edge"),
+        "an overlap that ends inside the canvas away from the outlines' crossing must be declined");
+  }
+  // One camera above the other, fifteen columns apart: the rectangles are side by side by those
+  // columns, and the seam would cut the band they share across its width.
+  stitching::PanoramaGeometry above = geometry;
+  above.sources = {cv::Size(1700, 640), cv::Size(1700, 640)};
+  const std::array<cv::Mat, 2> short_stills{
+      cv::Mat(above.sources[0], CV_8UC3, cv::Scalar(90, 100, 110)),
+      cv::Mat(above.sources[1], CV_8UC3, cv::Scalar(90, 100, 110))};
+  auto offset = stitching::ComputePanoramaMaps(above, transform_of([](int camera, const cv::Point& panorama) {
+                                                 const double x = panorama.x - kCrop.x, y = panorama.y - kCrop.y;
+                                                 return camera == 0 ? cv::Point2d(0.6 * x - 60.0, y - 10.0)
+                                                                    : cv::Point2d(0.6 * (x - 15.0) - 60.0, y - 400.0);
+                                               }));
+  ok &= expect(offset.ok(), "stacked cameras a few columns apart still have maps: " + offset.status().ToString());
+  if (offset.ok()) {
+    ok &= expect(
+        offset->cameras[0].rectangle.x < offset->cameras[1].rectangle.x &&
+            offset->cameras[0].rectangle.br().x < offset->cameras[1].rectangle.br().x &&
+            offset->cameras[0].rectangle.y < offset->cameras[1].rectangle.y,
+        "the stacked cameras' rectangles must be side by side by their column offset");
+    ok &= expect(
+        declined(stitching::ComputePanoramaSeam(*offset, short_stills).status(), "image edge"),
+        "vertically stacked cameras a few columns apart must be declined");
+  }
   return ok;
 }
 
@@ -432,6 +481,13 @@ bool seam_and_blend_tests(const stitching::PanoramaMaps& maps) {
   ok &=
       expect(both_rows > height / 2 && stripes == 0, depth + "the seam must avoid the region where the cameras differ");
   ok &= expect(steepest <= 1, depth + "the seam must move at most one pixel a row");
+  // The cameras' top edges cross at a shallow angle and leave a strip a few pixels thick that one
+  // camera covers alone. The stripes keep the seam away from the crossing, so it enters the overlap
+  // some 190 pixels along that strip. A strip that thin is no image edge with picture beyond it.
+  ok &= expect(
+      seam->boundary_pixels >= height && seam->edge_pixels <= 8,
+      depth + "a thin strip of single coverage must not count as an image edge: " + std::to_string(seam->edge_pixels) +
+          " of " + std::to_string(seam->boundary_pixels));
 
   const absl::StatusOr<cv::Mat> panorama = stitching::ComposePanorama(maps, *seam, stills);
   if (!expect(panorama.ok(), depth + "the scene must compose: " + panorama.status().ToString()))
@@ -914,6 +970,13 @@ bool artifact_failure_tests(const fs::path& root) {
   ok &= expect(
       declined(stitching::RenderPanoramaArtifacts(directory, options), "cannot be decoded") && no_outputs(directory),
       "a still with a header and no pixels must be declined and leave no artifact");
+  // So is a seam that would follow an image edge: it is found from the stills.
+  directory = staged_scene<uint8_t>(root, "turned");
+  stitching::PanoramaArtifactOptions turned;
+  turned.transform = transform_of(turned_scene);
+  ok &= expect(
+      declined(stitching::RenderPanoramaArtifacts(directory, turned), "image edge") && no_outputs(directory),
+      "a layout whose seam would follow an image edge must be declined and leave no artifact");
 
   const auto render = [&](const std::string& name, const std::string& project) {
     return stitching::RenderPanoramaArtifacts(staged_scene<uint8_t>(root, name, project), options);

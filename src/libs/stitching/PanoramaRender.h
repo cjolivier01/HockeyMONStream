@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -81,6 +82,10 @@ struct PanoramaSeam {
   // CV_8UC1, canvas-sized: 0 where camera 0 is used and 255 where camera 1 is. A pixel only one
   // camera covers has that camera's value whatever side of the seam it is on.
   cv::Mat labels;
+  // The camera boundary these labels make, counted as kMaximumSeamEdgePercent describes, and the
+  // part of it that lies on a camera's image edge.
+  int64_t boundary_pixels{0};
+  int64_t edge_pixels{0};
 };
 
 // A project the renderer will not render answers with a declined status that
@@ -97,11 +102,33 @@ absl::StatusOr<PanoramaMaps> ComputePanoramaMaps(
     const PanoramaTransform& transform,
     const std::function<bool()>& is_cancelled = {});
 
+// The share of the camera boundary, in percent, that may lie on a camera's
+// image edge. The boundary is every change of camera between two neighbouring
+// pixels that some camera covers. Where both cameras cover both pixels it is
+// the seam, and a blend hides it. Where one of the two has a single camera,
+// and that camera alone for the pixels beyond it (twice the seam search's
+// block size, 16 at 8K), it is the other camera's image edge with picture on
+// its far side: there is nothing to blend with, here or in the live stitcher,
+// so a difference between the cameras stays a step. A thinner strip of single
+// coverage, which two outlines leave where they cross at a shallow angle, is
+// counted as neither.
+//
+// One top-to-bottom path keeps off the edges when it can enter and leave the
+// overlap where the two outlines cross. An overlap that ends inside the canvas
+// somewhere else, as in a view rolled against the cameras or with one camera
+// above the other, sends it along an edge instead. On the reference pair at
+// full size the default framing has 4 such pixels in 7949 and the same view
+// rolled by 7 degrees 1 in 8029; rolled by 8 degrees it has 275 in 8230, at
+// the lower tip of the overlap, and is declined, and leveled at (0, -34, 12)
+// it has 1447 in 6595, through the wall above the far boards.
+inline constexpr int kMaximumSeamEdgePercent = 2;
+
 // A top-to-bottom seam through the overlap that follows the smallest
 // gain-compensated difference between the two remapped stills: found on block
 // means first, then to the pixel in a corridor around that path. Stills are
-// CV_8UC3 or CV_16UC3 (BGR). Declines when the cameras are not side by side or
-// do not overlap.
+// CV_8UC3 or CV_16UC3 (BGR). Declines when the cameras do not overlap, when
+// their rectangles are not side by side, and when more than
+// kMaximumSeamEdgePercent of the camera boundary would lie on an image edge.
 absl::StatusOr<PanoramaSeam> ComputePanoramaSeam(
     const PanoramaMaps& maps,
     const std::array<cv::Mat, 2>& stills,

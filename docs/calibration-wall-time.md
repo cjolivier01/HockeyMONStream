@@ -220,7 +220,10 @@ From the local-disk run's records:
 
 These are `HSTREAM_TIMING` records of scope `calibration` like the others.
 `render-native` carries the canvas and the grid step; a render that declines
-or fails prints none.
+or fails prints none. `render-seam` carries the length of the camera boundary
+and how much of it lies on a camera's image edge, the two numbers a layout is
+declined by: `boundary 7949 px, 4 on an image edge` for the uncropped project
+below and `boundary 5457 px, 0 on an image edge` for the cropped one.
 
 The render waits first on the two stills, which the same process wrote as PNG
 seconds earlier (0.67 s to decode), and on the transform with its maps and
