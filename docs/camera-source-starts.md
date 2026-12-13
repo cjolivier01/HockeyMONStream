@@ -163,6 +163,7 @@ The frame is the one at the camera's source start, read with one decoder
 thread. FFmpeg's decoders default to a thread for each core, each working on
 a frame of its own, so they decode that many frames to return the first; one
 thread returns the same frame sooner and leaves the cores to the session.
+[calibration-wall-time.md](calibration-wall-time.md) has the figures.
 
 The start returns and saves what doing these in turn gave: the session, each
 camera's frame and its inference before the next camera's, then Left's audio

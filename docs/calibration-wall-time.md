@@ -1079,10 +1079,11 @@ at 6.0 and 7.1 s for master's two runs, and at 6.3 and 2.0 s with the change.
 The `roles` figures of the first two runs in the second and third rows leave
 out the search for the game's recordings, which the record counts since.
 
-A new game does the work of the second row once: 2.50, 2.95, 3.83 and 2.76 s
+A new game did the work of the second row once: 2.50, 2.95, 3.83 and 2.76 s
 for the roles and 0.47, 0.14, 0.52 and 0.48 s to synchronize, at loads of 7.4,
-5.9, 6.7 and 6.0. A second start of the third of those games kept them in
-18 ms. Its resolved pipeline configuration is the first start's.
+5.9, 6.7 and 6.0. Its parts overlap since; "startup", at the end, has what it
+takes now. A second start of the third of those games kept them in 18 ms. Its
+resolved pipeline configuration is the first start's.
 
 The test's Clean keeps the game's frame selection, so the record stays. A
 Clean with no selection to keep removes it with the offsets, and the next
@@ -1673,3 +1674,153 @@ whose roles and offsets were kept and whose stills were retained. A new game
 took 4.9 s with the source bit depth read from the track header, 5.9 s on
 master beside it and 5.2 s in timeline 3. The mask pass is the range given
 under "What the time is spent on".
+
+## startup: the first start of a new game
+
+A game with nothing saved does three things at its first start that do not
+need each other: it creates the rink model's session, reads one frame of each
+camera to infer which is Left, and reads both cameras' audio to synchronize
+them. After that it reads every chapter's track format. These ran in turn.
+Now each camera's frame, each camera's audio and the track formats are read
+on five threads while the session is created; the start then infers the two
+frames, saves the roles and correlates the audio it already holds.
+[camera-source-starts.md](camera-source-starts.md#a-start-that-infers-and-synchronizes)
+has the rules: what is reported and saved is what doing them in turn gave.
+
+"Before" is `calib-integration` at `2d442b404`, the changes above merged.
+"After" adds this one. The figures are from 2026-12-13 on `mini`: first starts
+of fresh private copies of caha-golden-bears on the NFS home, from the command
+line, each stopped at its first batch, four before and four after in turns
+under one hold of the GPU lock. The one-minute load was 11.6, 11.1, 8.6 and
+7.2 when the runs before began and 12.6, 10.5, 8.3 and 6.9 for the runs
+after. Seconds, in the order of the runs:
+
+| Record | Before | After |
+| --- | ---: | ---: |
+| `startup/stitching` | 3.79, 3.61, 3.71, 3.79 | 2.17, 2.04, 1.96, 1.99 |
+| `roles` | 2.82, 2.81, 2.86, 2.97 | 1.78, 1.75, 1.66, 1.70 |
+| `roles-model` | 1.08, 1.12, 1.10, 1.22 | 1.18, 1.20, 1.12, 1.13 |
+| `roles-decode`, each camera | 0.50 to 0.59 | 0.33 to 0.35 |
+| `roles-infer`, first camera | 0.43, 0.38, 0.38, 0.43 | 0.42, 0.37, 0.37, 0.39 |
+| `roles-infer`, second camera | 0.10 to 0.11 | 0.10 to 0.11 |
+| `sync` | 0.58, 0.43, 0.49, 0.47 | 0.13, 0.12, 0.12, 0.12 |
+| `sync-audio`, each camera | inside `sync` | 0.17 to 0.21 |
+| `sync-correlate` | inside `sync` | 0.10 |
+| `source-format` | 0.15, 0.10, 0.13, 0.11 | 0.0001 |
+| `source-format-ahead` | | 0.13, 0.12, 0.13, 0.12 |
+| Process start to the first batch | 4.85, 4.60, 4.69, 4.80 | 3.30, 3.02, 3.00, 3.00 |
+
+The stage went from 3.75 to 2.02 s at the median and the first batch from
+4.75 to 3.01 s. Complete calibrations in the same hold took 16.9 s before and
+15.1 s twice after, with 4.8 s against 3.4 and 3.2 s to the captured frames.
+A copy of the game with its cameras in `cam1` and `cam2` took 3.61 s for the
+stage before and 1.98 s after, and reached its first batch in 4.62 and 2.93 s.
+
+The change is three commits, and three runs of each took turns with three of
+the base in a later hold, at loads of 5.0 to 6.6. One of the base's runs was
+disturbed: its session took 2.28 s.
+
+| Build | `startup/stitching` | Process start to the first batch |
+| --- | ---: | ---: |
+| Before | 3.41, 3.40, 5.22 | 4.50, 4.41, 6.59 |
+| The frames read beside the session, with one decoder thread | 2.56, 2.38, 2.62 | 3.71, 3.41, 3.72 |
+| And the audio read ahead of the roles | 2.36, 2.10, 2.13 | 3.53, 3.11, 3.16 |
+| And the track formats read ahead of their pass | 2.05, 1.93, 2.01 | 3.15, 2.89, 3.01 |
+
+The records no longer add up to their stage. `roles-model`, both
+`roles-decode`, both `sync-audio` and `source-format-ahead` begin together
+and overlap; `roles` is the session, then the two inferences and the save,
+and `sync` is what is left of synchronization once the roles are known: the
+windows, the correlation and the save. `source-format` is the pass that
+finds every chapter remembered. The third run after, as
+`scripts/calibration_timeline.py --steps` lists it:
+
+```
+      at      took  step
+    0.78      1.96  startup/stitching
+    0.85      0.06  startup/optics
+    0.93      0.02  startup/artifacts
+    0.94      1.66  startup/roles inferred
+    0.95      0.13  startup/source-format-ahead
+    0.96      1.12  startup/roles-model
+    0.96      0.20  startup/sync-audio GX010106.MP4
+    0.96      0.21  startup/sync-audio GX010107.MP4
+    0.96      0.35  startup/roles-decode 107
+    0.96      0.34  startup/roles-decode 106
+    2.08      0.37  startup/roles-infer 106
+    2.45      0.10  startup/roles-infer 107
+    2.61      0.12  startup/sync audio
+    2.61      0.10  startup/sync-correlate
+    2.73      0.00  startup/source-format
+    2.73      0.00  startup/bit-depth header
+```
+
+New records, all under `scope=startup`:
+
+| Record | What it times |
+| --- | --- |
+| `sync-audio` | One camera's audio read for synchronization, with the camera's first chapter as detail. Two for a start that reads ahead, on threads of their own; two inside `sync` otherwise. |
+| `sync-correlate` | The correlation of the two cameras' audio, inside `sync`. |
+| `source-format-ahead` | Every chapter's track format read on a thread of its own while the roles are inferred. Only a start that infers prints it. |
+
+**What each part costs beside the others.** The frame is read with one
+decoder thread. With FFmpeg's default, a thread for each of this host's
+sixteen processors and each on a frame of its own, the decoder works through
+sixteen frames to return the first, and two such decoders beside the session
+took the processors the session was using. Four runs of each build took turns
+with the runs above:
+
+| Build | `roles-model` | `roles-decode` | `roles-infer` | Stage |
+| --- | ---: | ---: | ---: | ---: |
+| Before, in turn | 1.08 to 1.22 | 0.50 to 0.59 | 0.38 to 0.43, 0.10 to 0.11 | 3.61 to 3.79 |
+| Frames beside the session, default decoder threads, session on a thread of its own | 1.58 to 1.88 | 0.88 to 1.15 | 0.51 to 0.57, 0.12 | 2.71 to 2.99 |
+| The same with one decoder thread | 1.12 to 1.37 | 0.33 to 0.40 | 0.50 to 0.56, 0.12 | 2.21 to 2.54 |
+| After: one decoder thread, session on the calling thread | 1.12 to 1.20 | 0.33 to 0.35 | 0.37 to 0.42, 0.10 to 0.11 | 1.96 to 2.17 |
+
+One thread reads the same frame in 0.34 s where sixteen take 0.57 s alone and
+0.9 to 1.1 s beside the session; a probe with OpenCV's Python module gave
+0.27 s against 0.52 s for the read and the decoder's release, and the same
+bytes for one, two, four, eight and sixteen threads, as it did for the frame
+after a seek to 5, 12.3 and 270 s with one thread and with the default. A
+session created on one thread and used on another paid 0.13 s more for its
+first inference and 0.01 s for the second, so the session stays on the thread
+that infers. The audio reads take 0.17 to 0.21 s each beside the rest,
+against 0.14 to 0.19 s alone in a probe build of the base at a load of 2, and
+the format reads 0.12 to 0.13 s against 0.10 to 0.15 s for the pass. The
+session is 0.04 s slower at the median than alone. Nothing new uses the GPU:
+the two inferences still run one after the other, and the GPU memory sampled
+every 250 ms peaked at 3.6 to 3.8 GB during `roles` after and 3.8 to 5.0 GB
+before, the desktop's 0.5 GB included.
+
+**What is saved.** The game's saved configuration after the first start has
+one SHA-256, `97f229e5…`, in all sixteen runs of the four builds, in the
+twelve runs of the three commits and after the three complete calibrations;
+the `camN` copy's has another, `e8a6bfe1…`, in two runs before and one after.
+It holds no time and no generated id at that point. The complete calibrations
+before and after have the same hashes for the Hugin project, the optimizer's
+output, the coordinate maps, both stills and the canvas provenance.
+
+**Interrupts.** SIGINT or SIGTERM sent when a `roles-decode`, `sync-audio`,
+`roles-infer` or `roles` record appeared ended the process within 0.17 to
+0.26 s in six runs after, with nothing of it left running. Three runs before,
+interrupted at `roles-model`, `roles-decode` and `roles`, ended within 0.24 to
+0.28 s. The configuration they left has the same hash before and after:
+`9deeec59…` without roles when the signal came before they were saved, and
+`860cc0cf…` with the roles and without offsets when it came after the `roles`
+record. A start that follows is refused as it was before, because the game
+stays owned by the ended process.
+
+**Not taken.** The first inference takes 0.38 s and the second 0.10 s; in a
+probe build the model's run was 0.33 s against 0.05 s. The frames are read in
+0.35 s and the session takes 1.1 s to create, so by the time anything can be
+inferred no read is left for a warm-up to overlap, and a warm-up run would
+add a run of its own. The correlation's 0.10 s remains after the roles: it
+needs to know which camera is Left, and doing it for both assignments ahead
+would be work thrown away. Its three transforms have 1,439,999 points, two
+fifteen-second windows at 48 kHz less one, which is 11 x 109 x 1201; one more
+zero makes it 1,440,000 and the same three transforms take 20 ms instead of
+106 ms in a probe outside the application, with the same peak. That changes
+what synchronization computes in its last bits, so it is left as it is. The
+first 0.2 s of the stage, before the roles are looked at, could hold the
+start of the session, but only by guessing that the roles will be inferred.
+With `sync_method` `imu` or `auto` nothing is read ahead.
