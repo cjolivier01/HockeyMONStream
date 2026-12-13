@@ -1094,6 +1094,18 @@ int main(int argc, char** argv) {
     QTest::keyClick(field, Qt::Key_Delete);
     return field->hasFocus() && field->text() == " %";
   };
+  // Drag the top or the bottom edge of the crop rectangle on the preview, at
+  // mid width, from one height of the picture to another. Heights are
+  // fractions of the full canvas.
+  const auto drag_edge = [](ProjectionCropCanvas* canvas, double from, double to) {
+    const QRectF shown = canvas->imageRect();
+    const auto at = [&shown](double height) {
+      return QPointF(shown.center().x(), shown.top() + shown.height() * height).toPoint();
+    };
+    QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, at(from));
+    QTest::mouseMove(canvas, at(to));
+    QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, at(to));
+  };
   {
     // The trim field the operator is typing in is theirs, as the focused input
     // is in the browser's editor. The dialog's own work ends by rewriting the
@@ -1204,15 +1216,7 @@ int main(int argc, char** argv) {
     // 70 %, with the Top field focused and emptied once more. Top's own value
     // does not change, so the field stays as it was left. Its maximum does
     // change, and follows the edge.
-    const auto drag = [&](double from, double to) {
-      const QRectF shown = canvas->imageRect();
-      const auto at = [&shown](double height) {
-        return QPointF(shown.center().x(), shown.top() + shown.height() * height).toPoint();
-      };
-      QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, at(from));
-      QTest::mouseMove(canvas, at(to));
-      QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, at(to));
-    };
+    const auto drag = [&](double from, double to) { drag_edge(canvas, from, to); };
     ok &= expect(empty_field(top), "The Top trim is emptied before a drag on the preview");
     drag(0.8, 0.7);
     const double dragged_bottom = dialog.framing().crop[3];
@@ -1305,6 +1309,79 @@ int main(int argc, char** argv) {
     ok &= expect(
         held->finish() && held->is(&HeldEstimate::cancelled) == edit,
         "The answer cancels the estimate only where it is still running");
+  }
+  {
+    // Undo in a trim field is the line edit's own, and what it brings back is
+    // not held to the field's range. Top is 60 %, 5 is typed over it, and the
+    // bottom edge is dragged up to 30 % of the height, which brings Top's
+    // maximum down to 29.99. Undo then puts the 60 back into the field. The
+    // field refuses it: its value, and the trim, stay 5 %. A field that shows
+    // a number it refuses does not show its trim, so the next redraw writes
+    // the trim into it, although it has the keyboard focus and its value did
+    // not change.
+    auto typed = uncropped;
+    typed.crop = {0, 1, 0.60, 0.90};
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install();
+    held->release();
+    ProjectionCropDialog dialog(staging.path(), typed, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    auto* top = dialog.findChild<QDoubleSpinBox*>("projectionCropTop");
+    auto* canvas = static_cast<ProjectionCropCanvas*>(dialog.findChild<QWidget*>("projectionCropCanvas"));
+    const auto shows = [](QDoubleSpinBox* field, double trim) {
+      return field->text() == field->textFromValue(trim) + " %";
+    };
+    const auto refuses_its_text = [](QDoubleSpinBox* field) {
+      QString text = field->text();
+      int cursor = 0;
+      return field->validate(text, cursor) == QValidator::Invalid;
+    };
+    ok &= expect(QTest::qWaitForWindowActive(&dialog), active_window);
+    ok &= expect(
+        waitUntil([&]() { return dialog.findChild<QCheckBox*>("projectionCropBlendPreview")->isEnabled(); }),
+        "The preview of the dialog to undo in is drawn, and its estimate has ended");
+    top->setFocus();
+    top->selectAll();
+    QTest::keyClicks(top, "5");
+    drag_edge(canvas, 0.9, 0.3);
+    ok &= expect(
+        top->hasFocus() && top->text() == "5 %" && dialog.framing().crop[2] == 0.05 &&
+            std::abs(dialog.framing().crop[3] - 0.3) < 0.01 && std::abs(top->maximum() - 29.99) < 1,
+        "5 is typed over a Top trim of 60 %, and the bottom edge is dragged up past where the top edge was");
+    QTest::keyClick(top, Qt::Key_Z, Qt::ControlModifier);
+    ok &= expect(
+        top->hasFocus() && shows(top, 60) && refuses_its_text(top) && top->value() == 5 &&
+            dialog.framing().crop[2] == 0.05,
+        "Undo brings back the 60 that is above the field's maximum by now: the field shows it and refuses it, and "
+        "the trim stays 5 %");
+    drag_edge(canvas, 0.3, 0.4);
+    ok &= expect(
+        top->hasFocus() && shows(top, 5) && !refuses_its_text(top) && dialog.framing().crop[2] == 0.05 &&
+            std::abs(dialog.framing().crop[3] - 0.4) < 0.01,
+        "The next redraw writes the trim into a focused field that shows a number it refuses");
+    // The 60 that undo brought back was selected, and the trim written over
+    // it is: the digit typed next replaces it. Left as the field writes a
+    // value, the selection keeps its seven characters, reaches into the
+    // suffix of the shorter number, and the field refuses the digit.
+    QTest::keyClicks(top, "7");
+    ok &= expect(
+        top->text() == "7 %" && top->value() == 7 && dialog.framing().crop[2] == 0.07,
+        "The trim written over the refused number is selected, and the digit typed next replaces it");
+    // An emptied field shows no number, and stays as it was left. That holds
+    // where the field's validator refuses an empty field as well: with Top at
+    // 0 % and the bottom edge dragged up to the top of the picture, where it
+    // stops one minimum span short, the only value left to the Top field is 0.
+    top->selectAll();
+    QTest::keyClicks(top, "0");
+    ok &= expect(empty_field(top), "The Top trim, 0 % now, is emptied before the bottom edge is dragged up to it");
+    drag_edge(canvas, 0.4, -0.2);
+    ok &= expect(
+        top->hasFocus() && top->text() == " %" && refuses_its_text(top) && top->maximum() == 0 &&
+            dialog.framing().crop[2] == 0 && dialog.framing().crop[3] < 0.001,
+        "A field emptied to retype it stays empty when the opposite edge leaves it a single value");
+    dialog.close();
+    ok &= expect(held->finish(), "The estimate of the dialog undone in has ended");
   }
   {
     framing.auto_crop = true;

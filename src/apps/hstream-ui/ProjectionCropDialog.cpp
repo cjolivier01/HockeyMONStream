@@ -66,6 +66,18 @@ bool showsTrim(const QDoubleSpinBox& field, double trim) {
   return field.textFromValue(field.value()) == field.textFromValue(std::clamp(trim, field.minimum(), field.maximum()));
 }
 
+// Whether a trim field shows a number its validator refuses, and so not the
+// value it holds. Undo brings back a number without regard to the field's
+// range, and one that is above the maximum by now stays in the field while
+// its value stays what it was. An emptied field shows no number. The
+// validator refuses it too once the opposite edge leaves the field a single
+// value, and it is still a field about to be typed in.
+bool showsRefusedNumber(const QDoubleSpinBox& field) {
+  QString text = field.text();
+  int cursor = 0;
+  return !field.cleanText().isEmpty() && field.validate(text, cursor) == QValidator::Invalid;
+}
+
 // How long a dialog that is going away waits for a running estimate to finish
 // what it reads in its first moments: the dialog's two preview files and,
 // outside a solve, the game's saved masks under the artifact lock. Every way
@@ -619,9 +631,17 @@ void ProjectionCropDialog::syncControls() {
     // new maximum above does neither while the value still fits under it. A
     // value that does change is written into a focused field too: the
     // estimate's rectangle replacing an untouched one, and a drag on the
-    // preview, which does not take the keyboard focus.
-    if (!edges_[index]->hasFocus() || !showsTrim(*edges_[index], trim))
+    // preview, which does not take the keyboard focus. So is the trim over a
+    // number the field refuses, which undo can leave in it. That trim is then
+    // selected, as Return selects the value it has written: setValue() keeps
+    // the length of the field's selection, the number undo brought back comes
+    // back selected, and over a shorter trim that selection reaches into the
+    // suffix, where the field refuses what is typed over it.
+    const bool refused = edges_[index]->hasFocus() && showsRefusedNumber(*edges_[index]);
+    if (!edges_[index]->hasFocus() || refused || !showsTrim(*edges_[index], trim))
       edges_[index]->setValue(trim);
+    if (refused)
+      edges_[index]->selectAll();
     edges_[index]->setEnabled(manual && (index >= 2 || !keep_width_->isChecked()));
     edges_[index]->setToolTip(
         !manual ? "Choose Manual to adjust the crop edges."
