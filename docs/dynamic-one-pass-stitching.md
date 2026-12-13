@@ -104,6 +104,13 @@ the overlap, which is declined. Leveled at (0, -34, 12) it has 1447 in 6595, thr
 baseline rink profiles and the reference leveling (0, -34, 4.3) have 0 to 3. A seam that runs from crossing to crossing
 would render these views; this search does not find one.
 
+The seam goes down the overlap once, so the box around its label changes is narrow: 497 of 12050 columns on the cropped
+reference project, where enblend's seam with its detours and stray labels gave 6604. hm-cupano's
+`stitching.minimize_blend`, off in the baseline, blends only inside that box plus 128 pixels. It applies only to a
+canvas the cameras cover completely outside the box; on the reference canvases, which have uncovered pixels, the
+stitcher's picture is byte-identical with the option on and off. `docs/calibration-wall-time.md` has the measurements
+for a canvas where it applies.
+
 The renderer declines a project instead of approximating it: one with masks, source crops or a disabled image, two
 cameras whose placements do not overlap or are not side by side, a seam that would follow an image edge as above, a
 project whose canvas is wider or taller than 2^30 or whose crop needs more than 2,097,152 grid nodes a camera, a camera

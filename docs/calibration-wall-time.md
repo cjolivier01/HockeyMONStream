@@ -332,12 +332,16 @@ and publishes, not the project's crop. Two such projects at full size:
   are the same. Those rectangles leave out 20 and 611 pixels at one corner of
   each camera's image; `pano_trafo` puts all of them inside the image, on the
   source pixel the renderer's map holds. `panorama.tif` is 1.99 GB, under the
-  2 GiB a TIFF artifact may have. The solving process peaked at 2.0 GiB
-  resident with the render in process, and enblend's own process at 10.6 GiB
-  on the reference path.
+  2 GiB a TIFF artifact may have. The solving process peaked at 2.1 GB
+  resident with the render in process, and enblend's own process at 11.3 GB
+  on the reference path. From scratch through `hstream-cli` on local disk the
+  same view reached "Playback restarted" in one run: `render-native` 3.8 s,
+  8.4 s for "maps, seam, panorama, publication", and 2.4 s for the stitcher
+  to load the 21471x11612 canvas. `hstream-cli` peaked at 7.0 GB resident,
+  where a default-framing run beside it peaked at 5.9 GB.
 - Stereographic with an automatic canvas asks for 17756x17753 and the cameras
   cover 15867x7863. `panorama-render` took 3.3 s for it in one run and peaked
-  at 1.3 GiB; 21 and 17 of 50.8 and 50.4 million coordinates differ from
+  at 1.4 GB; 21 and 17 of 50.8 and 50.4 million coordinates differ from
   `nona`'s, each by one pixel, with the same covered pixels.
 
 The same view rolled further, (0, -34, 12), asks for 25032x17168 and its
@@ -357,8 +361,11 @@ renderer copies the pixels as recorded too.
 
 hm-cupano's own still tool, `test_cuda_blend --levels 11` with the plugin's
 level count, stitches the two stills through a set of published maps and seam
-as the live stitcher would. Each panorama of the cropped project against that
-picture of its own maps and seam, as 8-bit pixels:
+as the live stitcher would. The tool minimizes the blend unless told otherwise
+and the baseline ships `stitching.minimize_blend: false`, which makes no
+difference on these two canvases: `--minimize 0` gives the same bytes, for the
+reason given at the end of this section. Each panorama of the cropped project
+against that picture of its own maps and seam, as 8-bit pixels:
 
 | | In process | enblend |
 | --- | ---: | ---: |
@@ -379,6 +386,24 @@ There the two differ by a few levels because they weigh the cameras
 differently where the cameras disagree, around near objects most of all. Two
 wider versions of the renderer's blend were tried against the live picture and
 both were further from it, so its reach stays as it is.
+
+With `stitching.minimize_blend` on, hm-cupano blends only inside the box around
+the seam's label changes plus 128 pixels, and copies camera pixels everywhere
+else. It drops that mode when a pixel outside the box carries the label of a
+camera that does not cover it, and an uncovered pixel does: its label names a
+camera all the same. The cropped project has 182,781 uncovered pixels and the
+uncropped one 5.2 million, so there the still tool's picture is byte-identical
+with the option on and off: for the renderer's seam on both projects and for
+enblend's on the cropped one. On a canvas the cameras cover completely the mode
+engages; a 13300x4300 crop of the default view is one. The renderer's seam goes
+down the overlap once, so its box is 763 columns wide there and the blended
+band 1019. enblend's seam has stray labels out to the canvas edge and a band of
+7767 columns. Inside the band both pictures equal the full blend. Outside it
+the minimized picture has lost the slow part of the blend: with the renderer's
+seam it is up to 6 of 255 from the full blend, on average 2.0 in the 16 columns
+left of the band and 0.4 right of it; with enblend's seam up to 3, on average
+1.65 left of the band, which ends at the canvas edge on the right. That is what
+the option trades, with either seam; the baseline ships it off.
 
 ### In the desktop
 
