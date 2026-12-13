@@ -19,7 +19,8 @@ optimizer reads" before a pair is encoded and tagged, and `started` again,
 with a message that begins "Preparing", when the Hugin project is made. The
 failure report (`stitching/CalibrationFailure`, which the desktop and the
 browser show) names the stage that last reported `started`. So a still that
-cannot be written there, for a full or read-only game directory, is shown as
+cannot be written there, for a game directory that fills up or loses write
+access during the solve, is shown as
 "Failed stage: Run panorama optimizer (autooptimiser)" with the cause "Unable
 to write image to file". Where every still is written before matching, with a
 plan, a match inspection or a writer-made set, the same failure is shown under
