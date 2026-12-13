@@ -1,0 +1,134 @@
+#pragma once
+
+#include <array>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include <opencv2/core.hpp>
+
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+
+// CPU renderer for the published two-camera stitching artifacts: the uint16
+// coordinate maps, their RGBA remaps, the seam and the panorama still.
+//
+// The geometry is Hugin's own. The renderer asks `pano_trafo -r` for the
+// panorama-to-image transform on a coarse grid of panorama pixels, interpolates
+// it per pixel and rounds exactly as nona does, so the maps equal nona's except
+// where a coordinate lies within the interpolation error of a half pixel. It
+// never guesses: a project it cannot reproduce to within kMaximumMapError is
+// declined and the caller renders it with nona and enblend instead.
+namespace hm::stitching {
+
+// Source pixel of one camera for each integer panorama pixel, as `pano_trafo
+// -r` prints it. The renderer calls it for both cameras at once, from
+// different threads. A pixel Hugin cannot transform comes back non-finite or
+// as Hugin's (-1, -1) marker; the renderer leaves both unmapped.
+using PanoramaTransform =
+    std::function<absl::Status(int camera, const std::vector<cv::Point>& panorama, std::vector<cv::Point2d>* source)>;
+
+// The transform of a Hugin project, evaluated by one `pano_trafo -r` process a call.
+PanoramaTransform PanoTrafoTransform(
+    std::string executable,
+    std::filesystem::path project,
+    std::function<bool()> is_cancelled = {});
+
+// Interpolated source coordinates may differ from Hugin's by this many source
+// pixels before rounding. Measured on the 8K general-panini projects the
+// difference is below 0.001 px, at the optical centre, where the lens
+// polynomial has a discontinuous second derivative. The bound is what the
+// renderer enforces, not what it reaches: a project accepted close to it could
+// round a few percent of its coordinates, those within the error of a half
+// pixel, to the neighbouring source pixel. The few dozen differing coordinates
+// of the reference projects are a measurement of those projects.
+inline constexpr double kMaximumMapError = 0.02;
+
+struct PanoramaGeometry {
+  // The project's crop rectangle in panorama pixels: the whole canvas when it has none.
+  cv::Rect crop;
+  std::array<cv::Size, 2> sources;
+};
+
+// Reads the canvas, crop and image sizes of a two-image project. Declines a
+// project whose coverage is not the whole source rectangle (source crops,
+// masks, disabled images), because only nona knows those.
+absl::StatusOr<PanoramaGeometry> ReadPanoramaGeometry(const std::string& pto);
+
+struct PanoramaCameraMap {
+  // Bounding box of the panorama pixels this camera covers, in panorama pixels.
+  cv::Rect rectangle;
+  // The size of the source image the maps address. A still handed in with these maps must have it.
+  cv::Size source;
+  // CV_16UC1, rectangle-sized: the source column and row each pixel copies, 65535 where unmapped.
+  cv::Mat x;
+  cv::Mat y;
+};
+
+struct PanoramaMaps {
+  std::array<PanoramaCameraMap, 2> cameras;
+  // Union of the two rectangles: the canvas the live stitcher builds from the placement tags.
+  cv::Rect canvas;
+  int grid_step{0};
+};
+
+struct PanoramaSeam {
+  // The camera that owns the left side of the seam.
+  int left_camera{0};
+  // Per canvas row: canvas pixels left of this column prefer left_camera.
+  std::vector<int> column;
+  // CV_8UC1, canvas-sized: 0 where camera 0 is used and 255 where camera 1 is. A pixel only one
+  // camera covers has that camera's value whatever side of the seam it is on.
+  cv::Mat labels;
+};
+
+// A project the renderer will not render answers with a declined status that
+// says why. Any other error is a failure of the render itself.
+absl::Status PanoramaRenderDeclined(std::string reason);
+bool IsPanoramaRenderDeclined(const absl::Status& status);
+
+// Maps for both cameras. Declines when the transform is not smooth enough for
+// the grid, when pixels Hugin cannot transform touch a camera's image, when
+// exact evaluations at sampled pixels disagree with the interpolation, or when
+// a camera covers nothing.
+absl::StatusOr<PanoramaMaps> ComputePanoramaMaps(
+    const PanoramaGeometry& geometry,
+    const PanoramaTransform& transform,
+    const std::function<bool()>& is_cancelled = {});
+
+// A top-to-bottom seam through the overlap that follows the smallest
+// gain-compensated difference between the two remapped stills: found on block
+// means first, then to the pixel in a corridor around that path. Stills are
+// CV_8UC3 or CV_16UC3 (BGR). Declines when the cameras are not side by side or
+// do not overlap.
+absl::StatusOr<PanoramaSeam> ComputePanoramaSeam(
+    const PanoramaMaps& maps,
+    const std::array<cv::Mat, 2>& stills,
+    const std::function<bool()>& is_cancelled = {});
+
+// The canvas as RGBA in the stills' depth (RGB order, unassociated alpha): each
+// camera's pixels copied through its integer maps, with a multi-band blend of
+// the cameras' difference around the seam. This is the picture panorama.tif
+// holds; a caller can also render a small preview from a reduced project with it.
+absl::StatusOr<cv::Mat> ComposePanorama(
+    const PanoramaMaps& maps,
+    const PanoramaSeam& seam,
+    const std::array<cv::Mat, 2>& stills,
+    const std::function<bool()>& is_cancelled = {});
+
+struct PanoramaArtifactOptions {
+  PanoramaTransform transform;
+  std::function<bool()> is_cancelled;
+};
+
+// Renders `directory/autooptimiser_out.pto` with `left.png` and `right.png`
+// into the same directory: mapping_000N.tif, mapping_000N_x.tif,
+// mapping_000N_y.tif, seam_file.png and panorama.tif, each synced before
+// return. The seam is written once the six mapping files are complete, so it
+// is never the older file: HockeyMON's blender takes a mapping file newer than
+// the seam for a stale seam and builds its own. Nothing is left behind when it
+// declines or fails.
+absl::Status RenderPanoramaArtifacts(const std::filesystem::path& directory, const PanoramaArtifactOptions& options);
+
+} // namespace hm::stitching
