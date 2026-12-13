@@ -53,16 +53,23 @@ struct RinkMaskInput {
   std::shared_ptr<Storage> storage;
 };
 
-using RinkMaskInputReadRow = std::function<absl::Status(uint32_t row, void* pixels, size_t bytes)>;
+// Fills `row_count` consecutive rows from `first_row`, top to bottom, packed
+// `row_bytes` apart in `pixels`. One call is one band: at most 64 MiB of rows.
+using RinkMaskInputReadRows =
+    std::function<absl::Status(uint32_t first_row, uint32_t row_count, void* pixels, size_t row_bytes)>;
 using RinkMaskInputWriteRow = std::function<absl::Status(uint32_t row, const void* pixels, size_t bytes)>;
 
 // Publish does not change config.yaml. Hold its returned lease until the rink
 // transaction adopts frame.input_id. Cancellation/failure leaves the old reference intact.
+// The payload keeps the layout every reader checks: one Adobe Deflate strip per
+// row. Rows are compressed a band at a time on up to eight threads, so host
+// memory holds one band and zlib's bound on its compressed size, about 128 MiB;
+// the bytes written do not depend on the number of threads.
 absl::StatusOr<RinkMaskInput> PublishRinkMaskInput(
     const std::filesystem::path& game_directory,
     const RinkMaskInputDescription& description,
     const RinkMaskInputLimits& limits,
-    const RinkMaskInputReadRow& read_row,
+    const RinkMaskInputReadRows& read_rows,
     const std::function<bool()>& is_cancelled = {});
 
 // Manifest and encoded bytes are validated before any consumer sees pixels.

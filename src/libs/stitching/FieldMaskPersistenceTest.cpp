@@ -11,8 +11,11 @@
 #include "hstream/src/libs/stitching/RinkSegmentation.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <csignal>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +23,9 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -27,6 +33,7 @@
 
 #include <fcntl.h>
 #include <opencv2/imgcodecs.hpp>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <tiffio.h>
 #include <unistd.h>
@@ -183,7 +190,7 @@ int main() {
                   root.string(), initial_output_generation, "superseded-owner")),
       "stitching-only completion must reject a superseded persisted calibration owner");
 #ifdef HSTREAM_RINK_MASK_CORE_TEST
-  const hm::stitching::CalibrationImageWriter unused_surface = [](const fs::path&) {
+  const hm::stitching::CalibrationImageReader unused_surface = []() -> absl::StatusOr<cv::Mat> {
     return absl::InternalError("Rejected mask work attempted to read pixels");
   };
 #else
@@ -1515,6 +1522,50 @@ int main() {
   ok &= expect(
       absl::IsResourceExhausted(status),
       "rink profile writer must reject masks, config, and stitched snapshot above the artifact limit");
+  // No staged PNG is decoded again, so a write that stops short has to fail
+  // publication by itself. With files limited to 1 KiB the mask fits and the
+  // noisy snapshot does not.
+  {
+    const auto bytes = [&](const char* name) {
+      std::ifstream stream(saved_state(root) / name, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+    };
+    const std::string mask_before = bytes("rink_mask_0.png"), image_before = bytes("s.png"),
+                      config_before = bytes("config.yaml");
+    cv::Mat noisy(one_mask.masks.front().size(), CV_8UC3);
+    cv::randu(noisy, cv::Scalar::all(0), cv::Scalar::all(256));
+    struct rlimit unlimited{};
+    ::getrlimit(RLIMIT_FSIZE, &unlimited);
+    struct rlimit limited = unlimited;
+    limited.rlim_cur = 1024;
+    std::signal(SIGXFSZ, SIG_IGN);
+    ::setrlimit(RLIMIT_FSIZE, &limited);
+    status = hm::stitching::save_rink_profile_with_stitched_image(root.string(), one_mask, noisy);
+    ::setrlimit(RLIMIT_FSIZE, &unlimited);
+    std::signal(SIGXFSZ, SIG_DFL);
+    // The failed publication names s.png, leaves no staging and changes nothing published.
+    const auto kept_previous = [&] {
+      bool staging_retired = true;
+      for (const auto& entry : fs::directory_iterator(saved_state(root)))
+        staging_retired &= entry.path().filename().string().find("hstream-rink-") != 0;
+      return !status.ok() && status.message().find("s.png") != std::string_view::npos && staging_retired &&
+          !mask_before.empty() && bytes("rink_mask_0.png") == mask_before && bytes("s.png") == image_before &&
+          bytes("config.yaml") == config_before;
+    };
+    ok &= expect(
+        kept_previous(),
+        "a staged image that cannot be written in full must fail publication and keep the previous mask");
+    // libpng takes at most a million columns. cv::imwrite returned false for
+    // such an image; cv::imencode throws, which must not leave the transaction.
+    status = hm::stitching::save_rink_profile_with_stitched_image(
+        root.string(), one_mask, cv::Mat(1, 1000001, CV_8UC3, cv::Scalar::all(0)));
+    ok &= expect(kept_previous(), "an image the PNG encoder refuses must fail publication and keep the previous mask");
+    status = hm::stitching::save_rink_profile_with_stitched_image(root.string(), one_mask, noisy);
+    ok &= expect(
+        status.ok() &&
+            cv::norm(cv::imread((saved_state(root) / "s.png").string(), cv::IMREAD_COLOR), noisy, cv::NORM_INF) == 0,
+        "the same publication must succeed once the image can be written");
+  }
   profile.masks[1] = cv::Mat(10, 10, CV_8U);
   ok &= expect(!hm::stitching::save_rink_profile(root.string(), profile).ok(), "mixed mask dimensions must fail");
   // Retained selected-frame input is adopted with the exact mask generation,
@@ -1560,24 +1611,251 @@ int main() {
     description.frame.sources = {{{timed / "left.mp4", 99.0}, {timed / "right.mp4", 99.5}}};
     lock = absl::CancelledError("release lock");
     const RinkMaskInputLimits limits{2147483648ULL, 2214592512ULL};
-    auto input = PublishRinkMaskInput(timed, description, limits, [](uint32_t y, void* row, size_t bytes) {
-      std::memset(row, y, bytes);
+    const auto row_number_pixels = [](uint32_t first, uint32_t rows, void* pixels, size_t row_bytes) {
+      for (uint32_t row = 0; row < rows; ++row)
+        std::memset(static_cast<char*>(pixels) + row * row_bytes, first + row, row_bytes);
       return absl::OkStatus();
-    });
+    };
+    auto input = PublishRinkMaskInput(timed, description, limits, row_number_pixels);
     ok &= expect(generation.ok() && input.ok(), "timed fixture must retain its original unrotated pixels");
     if (generation.ok() && input.ok()) {
       description.frame.input_id = input->id;
       auto output = stitched_output_generation_id(*generation, 0.0, 32, 24);
-      const auto writer = [](const fs::path& path) {
-        return cv::imwrite(path.string(), cv::Mat(24, 32, CV_8UC3, cv::Scalar(32, 64, 96)))
-            ? absl::OkStatus()
-            : absl::InternalError("fixture image write failed");
-      };
+      const auto reader = []() -> absl::StatusOr<cv::Mat> { return cv::Mat(24, 32, CV_8UC3, cv::Scalar(32, 64, 96)); };
       ::setenv("HM_TEST_RINK_FORCE_PROFILE", "1", 1);
-      auto published = create_field_mask(timed.string(), writer, *output, {}, {}, {}, description.frame);
+      auto published = create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame);
       if (!published.ok())
         std::cerr << published << '\n';
       ok &= expect(published.ok(), "timed mask publication adopts the retained input");
+      // The frame is converted once, whatever a stitched surface downloads to:
+      // s.png holds, as 8-bit BGR, what cv::imread(IMREAD_COLOR) made of that
+      // frame's PNG.
+      {
+        cv::Mat bgra(24, 32, CV_8UC4), deep(24, 32, CV_16UC3);
+        for (int y = 0; y < bgra.rows; ++y)
+          for (int x = 0; x < bgra.cols; ++x) {
+            bgra.at<cv::Vec4b>(y, x) = cv::Vec4b(x * 8, y * 10, x + y, x * y);
+            deep.at<cv::Vec3w>(y, x) = cv::Vec3w(x * 2047 + y, 65535 - y * 2730, x * y * 85 + 127);
+          }
+        for (const cv::Mat& downloaded : {bgra, deep}) {
+          std::vector<uchar> png;
+          const cv::Mat round_trip =
+              cv::imencode(".png", downloaded, png) ? cv::imdecode(png, cv::IMREAD_COLOR) : cv::Mat();
+          const auto converted = create_field_mask(
+              timed.string(),
+              [&]() -> absl::StatusOr<cv::Mat> { return downloaded; },
+              *output,
+              {},
+              {},
+              {},
+              description.frame);
+          const cv::Mat saved = cv::imread((saved_state(timed) / "s.png").string(), cv::IMREAD_UNCHANGED);
+          ok &= expect(
+              converted.ok() && round_trip.type() == CV_8UC3 && saved.type() == CV_8UC3 &&
+                  saved.size() == round_trip.size() && cv::norm(saved, round_trip, cv::NORM_INF) == 0,
+              downloaded.depth() == CV_16U ? "a 16-bit BGR frame must reach s.png as its PNG round trip"
+                                           : "a BGRA frame must reach s.png as its PNG round trip");
+        }
+      }
+      {
+        const auto mask_bytes = [&] {
+          std::ifstream stream(saved_state(timed) / "rink_mask_0.png", std::ios::binary);
+          return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+        };
+        const std::string first_mask = mask_bytes();
+        // The model's session may be created ahead of the call, on another
+        // thread. A creator of the test's stands in for the model: it counts
+        // its sessions, and a creation can be held until the test lets it go.
+        struct SessionProbe {
+          std::mutex mutex;
+          std::condition_variable changed;
+          bool hold{false};
+          int started{0};
+          int running{0};
+          int most_running{0};
+          int sessions{0};
+          int inferences{0};
+          std::thread::id creating_thread;
+          std::thread::id releasing_thread;
+        } probe;
+        struct Session {
+          explicit Session(SessionProbe& counted) : probe(counted) {}
+          ~Session() {
+            std::lock_guard<std::mutex> lock(probe.mutex);
+            --probe.sessions;
+            probe.releasing_thread = std::this_thread::get_id();
+            probe.changed.notify_all();
+          }
+          SessionProbe& probe;
+        };
+        const RinkModelPrewarm::Creator create = [&probe]() -> absl::StatusOr<RinkInference> {
+          std::unique_lock<std::mutex> lock(probe.mutex);
+          ++probe.started;
+          probe.most_running = std::max(probe.most_running, ++probe.running);
+          probe.creating_thread = std::this_thread::get_id();
+          probe.changed.notify_all();
+          // A test that fails to let a creation go fails on what it expects
+          // next, half a minute later, instead of never ending.
+          probe.changed.wait_for(lock, std::chrono::seconds(30), [&] { return !probe.hold; });
+          ++probe.sessions;
+          --probe.running;
+          probe.changed.notify_all();
+          // A rink no other profile of this test draws: columns 8 to 15, rows 6 to 17.
+          return RinkInference(
+              [session = std::make_shared<Session>(probe)](
+                  const cv::Mat& image, const std::function<bool()>&) -> absl::StatusOr<RinkProfile> {
+                {
+                  std::lock_guard<std::mutex> counting(session->probe.mutex);
+                  ++session->probe.inferences;
+                }
+                const cv::Rect rink(8, 6, 8, 12);
+                RinkProfile found;
+                found.masks.push_back(cv::Mat::zeros(image.rows, image.cols, CV_8U));
+                found.masks[0](rink).setTo(255);
+                found.combined_mask = found.masks[0].clone();
+                found.centroid = cv::Point2d(rink.x + rink.width / 2.0, rink.y + rink.height / 2.0);
+                found.combined_bbox = cv::Rect2d(rink.x, rink.y, rink.width, rink.height);
+                found.scores.push_back(1.0f);
+                return found;
+              });
+        };
+        const auto probed = [&probe](int SessionProbe::* count) {
+          std::lock_guard<std::mutex> lock(probe.mutex);
+          return probe.*count;
+        };
+        const auto probed_thread = [&probe](std::thread::id SessionProbe::* thread) {
+          std::lock_guard<std::mutex> lock(probe.mutex);
+          return probe.*thread;
+        };
+        {
+          // Created ahead, taken, used for one inference and released before
+          // the mask is published.
+          RinkModelPrewarm prewarmed(create);
+          prewarmed.Start();
+          const bool pending = prewarmed.pending();
+          const auto made =
+              create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, &prewarmed);
+          const cv::Mat mask = cv::imread((saved_state(timed) / "rink_mask_0.png").string(), cv::IMREAD_GRAYSCALE);
+          ok &= expect(
+              made.ok() && pending && !prewarmed.pending() && probed(&SessionProbe::started) == 1 &&
+                  probed(&SessionProbe::inferences) == 1 && probed(&SessionProbe::sessions) == 0 &&
+                  probed_thread(&SessionProbe::creating_thread) != std::this_thread::get_id() && !mask.empty() &&
+                  mask.at<uint8_t>(12, 10) == 255 && mask.at<uint8_t>(12, 20) == 0,
+              "a session created ahead must be taken, used for the mask and released");
+        }
+        {
+          // A Stop while the session is still being created. The mask attempt
+          // ends at once, giving the session up does not wait for it, and the
+          // thread that creates it is the one that drops it.
+          {
+            std::lock_guard<std::mutex> lock(probe.mutex);
+            probe.hold = true;
+          }
+          // The Stop comes once the frame was read and the attempt has waited
+          // for the session for a while: the wait is what sees it.
+          std::optional<std::chrono::steady_clock::time_point> read;
+          const auto held_reader = [&]() -> absl::StatusOr<cv::Mat> {
+            read = std::chrono::steady_clock::now();
+            return reader();
+          };
+          const auto stop_while_waiting = [&] {
+            return read && std::chrono::steady_clock::now() - *read > std::chrono::milliseconds(50);
+          };
+          {
+            RinkModelPrewarm prewarmed(create);
+            prewarmed.Start();
+            {
+              std::unique_lock<std::mutex> lock(probe.mutex);
+              probe.changed.wait(lock, [&] { return probe.running == 1; });
+            }
+            const auto stopped = create_field_mask(
+                timed.string(), held_reader, *output, {}, stop_while_waiting, {}, description.frame, &prewarmed);
+            ok &= expect(
+                absl::IsCancelled(stopped) && prewarmed.pending() && probed(&SessionProbe::running) == 1,
+                "a Stop while the session is being created must end the mask attempt without waiting for it");
+            prewarmed.Discard();
+            ok &= expect(
+                !prewarmed.pending() && probed(&SessionProbe::running) == 1,
+                "giving a session up must not wait for its creation");
+            // The creation that is still running serves the next attempt:
+            // there are never two.
+            prewarmed.Start();
+            ok &= expect(
+                prewarmed.pending() && probed(&SessionProbe::started) == 2 && probed(&SessionProbe::running) == 1,
+                "a creation still running must be adopted, not waited for or joined by a second one");
+            prewarmed.Discard();
+            {
+              std::lock_guard<std::mutex> lock(probe.mutex);
+              probe.hold = false;
+            }
+            probe.changed.notify_all();
+          }
+          ok &= expect(
+              probed(&SessionProbe::started) == 2 && probed(&SessionProbe::sessions) == 0 &&
+                  probed(&SessionProbe::inferences) == 1 &&
+                  probed_thread(&SessionProbe::releasing_thread) == probed_thread(&SessionProbe::creating_thread) &&
+                  probed_thread(&SessionProbe::creating_thread) != std::this_thread::get_id(),
+              "a session given up during its creation must be dropped by the thread that created it");
+          // One given up after its creation goes too, with the call or as soon
+          // as its thread has it, while the prewarm lives on. The next attempt
+          // gets a session of its own.
+          RinkModelPrewarm prewarmed(create);
+          prewarmed.Start();
+          const auto reached = [&probe](int started, int sessions) {
+            std::unique_lock<std::mutex> lock(probe.mutex);
+            return probe.changed.wait_for(lock, std::chrono::seconds(30), [&] {
+              return probe.started == started && probe.running == 0 && probe.sessions == sessions;
+            });
+          };
+          const bool created = reached(3, 1);
+          prewarmed.Discard();
+          ok &= expect(
+              created && reached(3, 0) && !prewarmed.pending(),
+              "a session given up after its creation must be dropped while the prewarm lives on");
+          prewarmed.Start();
+          auto taken = prewarmed.Take();
+          ok &= expect(
+              taken.ok() && reached(4, 1) && !prewarmed.pending() &&
+                  absl::IsFailedPrecondition(prewarmed.Take().status()),
+              "a Start after a session was given up must create one more, to be taken once");
+          taken = absl::CancelledError("released");
+          ok &= expect(
+              reached(4, 0) && probed(&SessionProbe::most_running) == 1,
+              "the creations of one prewarm must never run together");
+        }
+        ok &= expect(probed(&SessionProbe::sessions) == 0, "a session nobody took must not outlive its prewarm");
+        // The forced profile's session is a stand-in created the same way, and
+        // publishes the forced mask again.
+        {
+          RinkModelPrewarm prewarmed;
+          prewarmed.Start();
+          ok &= expect(
+              create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, &prewarmed).ok() &&
+                  !prewarmed.pending() && !first_mask.empty() && mask_bytes() == first_mask,
+              "a mask made with a prewarmed model handle must publish the same mask");
+        }
+        // A session that cannot be created fails the mask the same way whether
+        // or not it was started ahead, and the published mask stays.
+        ::unsetenv("HM_TEST_RINK_FORCE_PROFILE");
+        ::setenv("HM_RINK_ONNX_MODEL", (timed / "missing.onnx").c_str(), 1);
+        const auto direct = create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame);
+        absl::Status ahead;
+        {
+          RinkModelPrewarm prewarmed;
+          prewarmed.Start();
+          ahead = create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, &prewarmed);
+        }
+        {
+          RinkModelPrewarm never_taken;
+          never_taken.Start();
+        }
+        ::unsetenv("HM_RINK_ONNX_MODEL");
+        ::setenv("HM_TEST_RINK_FORCE_PROFILE", "1", 1);
+        ok &= expect(
+            absl::IsNotFound(direct) && absl::IsNotFound(ahead) && direct.message() == ahead.message() &&
+                mask_bytes() == first_mask,
+            "a model that cannot be loaded must fail a prewarmed mask as it fails any other");
+      }
       const auto sampled_mask = cv::imread((saved_state(timed) / "rink_mask_0.png").string(), cv::IMREAD_GRAYSCALE);
       const auto sampled_frame = YAML::LoadFile((saved_state(timed) / "config.yaml").string())["rink"]["mask_frame"];
       ok &= expect(
@@ -1605,7 +1883,7 @@ int main() {
         };
         const auto status = saved
             ? review_saved_field_mask(timed.string(), {}, cancelled)
-            : create_field_mask(timed.string(), writer, *output, {}, cancelled, {}, description.frame);
+            : create_field_mask(timed.string(), reader, *output, {}, cancelled, {}, description.frame);
         if (!status.ok())
           std::cerr << status << '\n';
         return status.ok();
@@ -1716,7 +1994,7 @@ int main() {
       std::ofstream(config_path) << original;
       const auto cancelled = create_field_mask(
           timed.string(),
-          writer,
+          reader,
           *output,
           {},
           [&] {
@@ -1740,7 +2018,7 @@ int main() {
       auto old = std::async(std::launch::async, [&] {
         return create_field_mask(
             timed.string(),
-            writer,
+            reader,
             *output,
             {},
             [&] {
@@ -1766,7 +2044,7 @@ int main() {
         // This write belongs to the new directory only. An earlier prompt stays unanswered.
         auto replacement = create_field_mask(
             timed.string(),
-            writer,
+            reader,
             *output,
             {},
             [&] {
@@ -1805,17 +2083,13 @@ int main() {
       const std::string before = YAML::Dump(adopted);
       auto wrong_description = description;
       wrong_description.hugin_fingerprint = std::string(64, 'b');
-      auto wrong_input =
-          PublishRinkMaskInput(timed, wrong_description, limits, [](uint32_t y, void* row, size_t bytes) {
-            std::memset(row, y, bytes);
-            return absl::OkStatus();
-          });
+      auto wrong_input = PublishRinkMaskInput(timed, wrong_description, limits, row_number_pixels);
       ok &= expect(wrong_input.ok(), "wrong-fingerprint fixture must be a structurally valid immutable bundle");
       if (wrong_input.ok()) {
         auto wrong_frame = description.frame;
         wrong_frame.input_id = wrong_input->id;
         ok &= expect(
-            !create_field_mask(timed.string(), writer, *output, {}, {}, {}, wrong_frame).ok(),
+            !create_field_mask(timed.string(), reader, *output, {}, {}, {}, wrong_frame).ok(),
             "publication must reject the wrong Hugin content fingerprint");
         auto wrong_config = YAML::Clone(adopted);
         wrong_config["rink"]["mask_frame"]["input_id"] = wrong_input->id;
@@ -1826,14 +2100,14 @@ int main() {
       auto invalid_frame = description.frame;
       invalid_frame.recording_time_ns = 1;
       ok &= expect(
-          !create_field_mask(timed.string(), writer, *output, {}, {}, {}, invalid_frame).ok(),
+          !create_field_mask(timed.string(), reader, *output, {}, {}, {}, invalid_frame).ok(),
           "a different sampled position cannot claim retained pixels");
       ok &= expect(
           YAML::Dump(YAML::LoadFile((saved_state(timed) / "config.yaml").string())) == before,
           "rejected input adoption preserves committed mask and provenance");
       ok &= expect(
           absl::IsCancelled(create_field_mask(
-              timed.string(), writer, *output, {}, [] { return true; }, {}, description.frame)),
+              timed.string(), reader, *output, {}, [] { return true; }, {}, description.frame)),
           "cancelled successor preserves retained evidence");
       // Cancel after inference, first while the retained input is verified and
       // then after rollback files are staged. Neither may adopt new artifacts.
@@ -1856,8 +2130,8 @@ int main() {
           }
           return false;
         };
-        const auto stopped = create_field_mask(
-            timed.string(), writer, *output, {}, stop_when_staged, {}, description.frame);
+        const auto stopped =
+            create_field_mask(timed.string(), reader, *output, {}, stop_when_staged, {}, description.frame);
         ok &= expect(observed_staging && absl::IsCancelled(stopped), "Stop must reach mask publication staging");
         if (staged_artifact == "s.png")
           ok &= expect(
@@ -1884,7 +2158,7 @@ int main() {
           "changed frame selection cannot reuse selected-frame evidence");
       adopted["stitching"]["rink_mask_frame_time"] = "auto";
       std::ofstream(config_path) << adopted;
-      auto automatic = create_field_mask(timed.string(), writer, *output);
+      auto automatic = create_field_mask(timed.string(), reader, *output);
       const auto automatic_mask = cv::imread((saved_state(timed) / "rink_mask_0.png").string(), cv::IMREAD_GRAYSCALE);
       ok &= expect(
           automatic.ok() && !automatic_mask.empty() && automatic_mask.at<uint8_t>(1, 1) == 0 &&

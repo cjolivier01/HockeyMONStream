@@ -85,6 +85,7 @@ CalibrationImageWriter Writer(surface::Surface surface) {
 }
 
 // The frame itself: calibration matches from it and encodes a still only when something reads the file.
+// The image save_image would encode: create_field_mask downloads it once, for the rink model and s.png.
 CalibrationImageReader Reader(surface::Surface surface) {
   return [surface] { return download_image(surface); };
 }
@@ -102,15 +103,17 @@ absl::Status create_field_mask(
     const std::string& expected_invalidation_id,
     const std::function<bool()>& is_cancelled,
     const std::string& expected_output_authorization_id,
-    const RinkMaskFrameProvenance& frame) {
+    const RinkMaskFrameProvenance& frame,
+    RinkModelPrewarm* prewarmed_model) {
   return create_field_mask(
       game_dir,
-      Writer(surface),
+      Reader(surface),
       expected_output_generation,
       expected_invalidation_id,
       is_cancelled,
       expected_output_authorization_id,
-      frame);
+      frame,
+      prewarmed_model);
 }
 
 absl::Status configure_stitching(

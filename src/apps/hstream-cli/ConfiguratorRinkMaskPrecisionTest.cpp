@@ -164,19 +164,18 @@ void fixture(
   description.frame.recording_time_ns = 1000000000ULL;
   description.frame.sources = {{{directory / "left.mp4", 1.0}, {directory / "right.mp4", 1.0}}};
   auto input = value(PublishRinkMaskInput(
-      directory, description, value(ReadRinkMaskInputLimits(config)), [](uint32_t, void* row, size_t bytes) {
-        std::memset(row, 0, bytes);
+      directory,
+      description,
+      value(ReadRinkMaskInputLimits(config)),
+      [](uint32_t, uint32_t rows, void* pixels, size_t row_bytes) {
+        std::memset(pixels, 0, rows * row_bytes);
         return absl::OkStatus();
       }));
   description.frame.input_id = input.id;
   const auto output = value(stitched_output_generation_id(generation, 0.0, 32, 24));
   require(create_field_mask(
       directory.string(),
-      [](const fs::path& image) {
-        return cv::imwrite(image.string(), cv::Mat(24, 32, CV_8UC3, cv::Scalar(64, 64, 64)))
-            ? absl::OkStatus()
-            : absl::InternalError("calibration image");
-      },
+      []() -> absl::StatusOr<cv::Mat> { return cv::Mat(24, 32, CV_8UC3, cv::Scalar(64, 64, 64)); },
       output,
       {},
       {},

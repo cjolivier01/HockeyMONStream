@@ -262,6 +262,10 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   std::string field_mask_attempted_authorization_id_;
   bool field_mask_publication_superseded_{false};
   std::unique_ptr<stitching::FieldMaskPublicationAuthorityMonitor> field_mask_authority_monitor_;
+  // The rink model's session of a mask preparation pass, created beside the
+  // capture. It outlives the frame: an attempt that ends without using the
+  // session leaves its creation here, and only destruction waits for it.
+  stitching::RinkModelPrewarm rink_model_;
   bool calibration_completion_reported_{false};
   bool calibration_completion_ready_{false};
   std::atomic_bool calibration_cancelled_{false};
