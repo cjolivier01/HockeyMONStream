@@ -295,5 +295,38 @@ int main() {
     check(!has(item, "HSTREAM_TIMING"), "A step timing record was kept as failure evidence");
     check(!has(item, "local scratch"), "The load's scratch notice was kept as failure evidence");
   }
+  // A native stitch render that was declined, or that failed, is followed by nona and enblend,
+  // which finish the maps. Its log line names enblend and is kept as evidence, and it must never
+  // be reported as the cause of what fails later: it carries no status code in upper case.
+  for (const std::string render :
+       {"Native stitch render failed (internal: Unable to create /games/g/_hockeymon/mapping_0000_x.tif); "
+        "rendering with nona and enblend",
+        "Native stitch render failed (resource_exhausted: Unable to allocate panorama strips); "
+        "rendering with nona and enblend",
+        "Native stitch render declined (the seam would follow a camera's image edge for 153 of 8123 pixels); "
+        "rendering with nona and enblend"}) {
+    failure::Session recovered(binding);
+    scope(recovered, 1, context());
+    line(recovered, "HSTREAM_CALIBRATION stage=canvas status=started");
+    line(recovered, render);
+    line(recovered, "HSTREAM_CALIBRATION stage=canvas status=complete");
+    // A later stage of the same invocation fails without a status line of its own.
+    for (const auto& terminal : {"App run failed", "Pipeline failed during stitching calibration"}) {
+      result = recovered.Analyze(terminal);
+      check(
+          result.category == "terminal" && result.reported_cause == terminal,
+          "A recovered native render was reported as the cause of a later failure");
+    }
+    line(recovered, "HSTREAM_CALIBRATION stage=calibration status=complete");
+    line(recovered, "HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback could not restart");
+    result = recovered.Analyze("INTERNAL: App run failed");
+    check(
+        result.category == "terminal" && result.reported_cause == "Playback could not restart" &&
+            result.applicability == "playback-restart" && result.solve_outcome == "complete",
+        "A recovered native render was reported as the cause of a failed playback restart");
+    check(
+        result.evidence.size() == 1 && result.evidence.front() == render,
+        "A recovered native render must stay among the recent diagnostics");
+  }
   std::cout << "Calibration failure analysis and scoped protocol passed\n";
 }

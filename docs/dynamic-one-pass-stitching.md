@@ -91,20 +91,54 @@ smallest difference between the two stills after a per-channel gain is taken out
 camera alone covers keeps that camera whichever side of the seam it is on.
 
 That path spends as few rows outside the overlap as it can, so it enters the overlap at its first row and leaves at its
-last. Where the overlap narrows to a tip at the crossing of the two cameras' outlines, or is cut by the canvas, that is
-the right place. Where it ends inside the canvas somewhere else, the camera boundary runs from the end of the seam
-along one camera's image edge to that crossing, and on an image edge the other camera has no pixel to blend with, in
-`panorama.tif` or in the live stitcher. A view rolled against the cameras does this, and so do cameras one above the
-other. The renderer counts it on the finished seam: of all changes of camera between two neighbouring covered pixels,
-those where one of the two has a single camera, and that camera alone for 16 pixels from there (twice the seam search's
-block; a thinner strip, which outlines crossing at a shallow angle leave, is not counted). When they are more than 2%
-(`kMaximumSeamEdgePercent`) the project is declined. On the reference pair at full size the default framing has 4 such
-pixels in 7949, the same view rolled by 7 degrees 1 in 8029, and rolled by 8 degrees 275 in 8230, at the lower tip of
-the overlap, which is declined. Leveled at (0, -34, 12) it has 1447 in 6595, through the wall above the far boards; the
-baseline rink profiles and the reference leveling (0, -34, 4.3) have 0 to 3. The count is not the same at every canvas
-size: at a quarter of full size the default view rolled by 4 to 6.8 degrees has 15 to 25 such pixels in about 2000 and
-renders, and rolled by 7 degrees it has 136 in 2151 and is declined. A seam that runs from crossing to crossing would
-render these views; this search does not find one.
+last. Nothing draws it to the point of that row where the two cameras' outlines cross. Where the canvas cuts the
+overlap there is no such point to reach, and where the outlines cross steeply the row is that point to within a few
+pixels. Where one camera's edge runs nearly level into the crossing the row is long and the path ends somewhere along
+it. Where the overlap ends inside the canvas somewhere else, as in a view rolled far against the cameras or with one
+camera above the other, it ends far from the crossing. From the end of the path the camera boundary runs along one
+camera's image edge to the crossing, and on an image edge the other camera has no pixel to blend with, in
+`panorama.tif` or in the live stitcher: what the two cameras show differently stays a step along a straight line.
+
+The renderer counts that on the finished seam: of all changes of camera between two neighbouring covered pixels, those
+where one of the two has a single camera, and that camera alone for 16 pixels from there (twice the seam search's
+block; a thinner strip, which outlines crossing at a shallow angle leave, is not counted). A project with more than 16
+of them (`kMaximumSeamEdgePixels`), or with more than 2% of its boundary (`kMaximumSeamEdgePercent`), is declined. The
+share is the smaller of the two where the boundary has fewer than 800 pixels.
+
+The pixel bound was chosen, and the share kept, from renders of the reference pair, each view framed as a calibration
+frames it (`pano_modify --rotate=Y,P,R --fov=AUTO --canvas=AUTO`, or `--canvas=N%` for a smaller canvas) and rendered
+with `panorama-render`:
+
+- The views that ship have 0 to 4 such pixels at full size: 4 in 7949 for the default project of a new game, 0 in 5457
+  for the saved, cropped calibration, 0 to 2 for the baseline rink profiles and 1 for the reference leveling
+  (0, -34, 4.3). Over 208 renders of them at canvas sizes from 6.25% of full size up, 202 have 6 or fewer, and the two
+  largest have 12 and 13: the first baseline rink profile at 20% and at 10%. All 208 render.
+- The rolled views looked at have them in one run at a tip of the overlap. Seen at twice full size, runs of 107 and
+  150 pixels, the default view rolled by 7 and by 7.5 degrees, cut a post off along a straight line; runs of 36, 56
+  and 77 pixels across a beam show a small step; runs of 11 to 44 pixels where the picture is plain, and of 15 and 20
+  across the beam, show at most a faint one. Whether a run shows depends on what it crosses, so the bound is on its
+  length.
+- 86 rotated views, most of them rolled by 3 to 10 degrees at pitches from 0 to -34:
+
+  | Canvas | Rendered with the share alone | Rendered now | On an image edge where it renders | Where it no longer does |
+  | --- | ---: | ---: | --- | --- |
+  | Full size | 58 | 33 | 0 to 16 | 20 to 264 |
+  | 50% | 52 | 35 | 0 to 13 | 18 to 122 |
+  | 25% | 49 | 32 | 0 to 15 | 21 to 52 |
+  | 12.5% | 44 | 40 | 0 to 13 | 24 to 31 |
+  | 6.25% | 54 | 54 | 0 to 14 | |
+  | 3.125% | 42 | 42 | 0 to 7 | |
+
+  At 3.125% the share alone declines 28 of them, with 6 to 16 such pixels in 230 to 405. From 6.25% up every view the
+  share declines has more than 16.
+
+The count is a property of where the path happens to end, so it is not the same at every canvas size and near-identical
+views land on either side of the bounds. The default view rolled by 7.5 degrees has 153 such pixels at full size, 94 at
+50%, 28 at 25% and 68 at 12.5%. At full size the (0, -34) leveling has 3 rolled by 7.3 degrees, 50 by 7.4, 264 by 7.65
+and 3 by 7.7. A small roll is not exempt: at full size the default view has 1 rolled by 3 degrees, 25 by 4, 1 by 5 and
+46 by 5.5, so the rolls by 4 and by 5.5 degrees are declined. A declined view costs the time of `nona` and `enblend`,
+not the picture. Drawing the path to the crossing of the two outlines would let these views render in process. That is a
+change to the seam search, and it is not made here.
 
 The seam goes down the overlap once, so the box around its label changes is narrow: 497 of 12050 columns on the cropped
 reference project, where enblend's seam with its detours and stray labels gave 6604. hm-cupano's
@@ -143,12 +177,14 @@ reason is one line; what a failing `pano_trafo` printed is cut to its first. Aut
 `nona` as a single process, because its canvas carries margins no camera covers and can leave one camera out. So does a
 process started with `HM_STITCH_RENDERER=hugin`. Both paths go through the same validation, provenance and publication.
 
-A render that fails without declining takes the same path, after `Native stitch render failed (status); rendering with
-nona and enblend`. The renderer is new and the two tools are the reference, so an error inside it (an exception,
-memory, a file it could not write) does not stop a calibration they can finish. What is wrong with the input stops it
-all the same: a still that cannot be read fails `nona`, and a staging directory that cannot be written fails the checks
-that follow it, as both do with `HM_STITCH_RENDERER=hugin`. A cancelled render is not retried; the calibration ends
-cancelled.
+A render that fails without declining takes the same path, after `Native stitch render failed (code: message); rendering
+with nona and enblend`. The code is the status code's name in lower case: the failure synthesis
+(`stitching/CalibrationFailure`) takes a line with a status code in upper case for what may have ended a calibration,
+and this render ended nothing. Both lines name enblend and stay among the diagnostics a later failure shows. The
+renderer is new and the two tools are the reference, so an error inside it (an exception, memory, a file it could not
+write) does not stop a calibration they can finish. What is wrong with the input stops it all the same: a still that
+cannot be read fails `nona`, and a staging directory that cannot be written fails the checks that follow it, as both do
+with `HM_STITCH_RENDERER=hugin`. A cancelled render is not retried; the calibration ends cancelled.
 
 `HM_STITCH_RENDERER` is the interim switch between the two renderers: unset, empty or `native` for the in-process
 renderer, `hugin` for the two tools, and any other value fails the render. A renderer setting backed by a

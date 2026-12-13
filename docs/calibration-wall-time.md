@@ -751,7 +751,14 @@ and publishes, not the project's crop. Two such projects at full size:
   same view reached "Playback restarted" in one run: `render-native` 3.8 s,
   8.4 s for "maps, seam, panorama, publication", and 2.4 s for the stitcher
   to load the 21471x11612 canvas. `hstream-cli` peaked at 7.0 GB resident,
-  where a default-framing run beside it peaked at 5.9 GB.
+  where a default-framing run beside it peaked at 5.9 GB. The stitcher of
+  that run took the half-precision path: `hmstitcher` logged `using RGB10A2
+  input with fp16 stitch compute`. A canvas of this size is not shown to
+  stitch in FP32. hm-cupano's still tool, `test_cuda_blend --levels 11
+  --minimize 0`, ends with "an illegal memory access was encountered" on it,
+  with the renderer's 21471x11612 artifacts and with `nona`'s and
+  `enblend`'s 21549x11607 ones alike, on a card with 32 GB. That is
+  hm-cupano's to look at, and this change does not touch it.
 - Stereographic with an automatic canvas asks for 17756x17753 and the cameras
   cover 15867x7863. `panorama-render` took 3.3 s for it in one run and peaked
   at 1.4 GB; 21 and 17 of 50.8 and 50.4 million coordinates differ from
@@ -761,6 +768,15 @@ The same view rolled further, (0, -34, 12), asks for 25032x17168 and its
 cameras cover 21929x13252, more than an image may have, so it is declined by
 size. At a quarter of that size it is declined by its seam, with 770 of 4200
 boundary pixels on an image edge.
+
+A leveling can be declined for its seam well before that. The seam search
+does not draw its path to the crossing of the two cameras' outlines, and a
+render with more than 16 boundary pixels on an image edge is declined: of 86
+rotated views of this pair at full size, most of them rolled by 3 to 10
+degrees, 33 render in process and the others take `nona` and `enblend`. The
+default framing, the baseline rink profiles, the reference leveling and the
+saved calibration render at every canvas size tried, 208 renders from 6.25%
+of full size up. `docs/dynamic-one-pass-stitching.md` has the counts.
 
 ### Against the live stitcher
 

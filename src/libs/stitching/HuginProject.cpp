@@ -3677,7 +3677,7 @@ absl::StatusOr<bool> native_stitch_renderer() {
   return absl::InvalidArgumentError("HM_STITCH_RENDERER must be \"native\" or \"hugin\"");
 }
 
-// A status as one log line: an OpenCV error brings its own line breaks.
+// A status message as one log line: an OpenCV error brings its own line breaks.
 std::string one_line(std::string text) {
   for (char& character : text)
     if (character == '\n' || character == '\r')
@@ -3685,6 +3685,16 @@ std::string one_line(std::string text) {
   while (!text.empty() && text.back() == ' ')
     text.pop_back();
   return text;
+}
+
+// The status of a render the calibration recovered from, for its log line: the code's name in
+// lower case and the message. The failure synthesis (stitching/CalibrationFailure) takes a line
+// with a status code in upper case for what ended a calibration, and this status ended nothing.
+std::string recovered_status(const absl::Status& status) {
+  std::string code = absl::StatusCodeToString(status.code());
+  for (char& character : code)
+    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+  return code + ": " + one_line(std::string(status.message()));
 }
 
 // Maps, their RGBA remaps, the seam and the panorama in one pass. A declined project is left
@@ -3807,13 +3817,14 @@ absl::Status render_staged_project(
         } else if (absl::IsCancelled(status)) {
           return status;
         } else if (IsPanoramaRenderDeclined(status)) {
-          std::clog << "Native stitch render declined (" << status.message() << "); rendering with nona and enblend\n";
+          std::clog << "Native stitch render declined (" << one_line(std::string(status.message()))
+                    << "); rendering with nona and enblend\n";
           native = false;
         } else {
           // The renderer is new, and nona and enblend are the reference: an error inside it must
           // not stop a calibration they can finish. Stills that cannot be read and a staging
           // directory that cannot be written fail that path as well, with its own message.
-          std::clog << "Native stitch render failed (" << one_line(status.ToString())
+          std::clog << "Native stitch render failed (" << recovered_status(status)
                     << "); rendering with nona and enblend\n";
           // A render that fails removes its files; a failure after it would leave these two.
           for (const char* name : {"seam_file.png", "panorama.tif"})
