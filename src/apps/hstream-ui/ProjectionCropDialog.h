@@ -163,6 +163,8 @@ class ProjectionCropDialog : public QDialog {
   // says whether it has. Cancels nothing.
   bool waitForEstimateRead();
   // Cancels a running estimate and lets go of it once it has finished reading.
+  // An accepted answer has already waited for that in acceptCrop(), and does
+  // not wait again.
   void stopEstimate();
   struct EstimateFlags {
     std::atomic<bool> cancelled{false};
@@ -200,6 +202,8 @@ class ProjectionCropDialog : public QDialog {
   // An estimate may still arrive: none has ended and the preview it needs has
   // not failed.
   bool auto_pending_{true};
+  // The accepted answer has spent its wait for the estimate's first read.
+  bool estimate_read_waited_{false};
   bool finished_{false};
   bool rendered_blend_{false};
   ProjectionCropCanvas* canvas_{nullptr};

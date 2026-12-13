@@ -952,7 +952,8 @@ void ProjectionCropDialog::stopEstimate() {
   if (!estimate_.valid())
     return;
   estimate_flags_->cancelled = true;
-  waitForEstimateRead();
+  if (!estimate_read_waited_)
+    waitForEstimateRead();
   if (estimate_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
     estimate_ = {};
   else
@@ -1099,6 +1100,9 @@ void ProjectionCropDialog::acceptCrop() {
       return;
     }
   }
+  // The wait above was this answer's one deadline for the estimate's read:
+  // done() lets go of the estimate without waiting for it again.
+  estimate_read_waited_ = true;
   accept();
 }
 

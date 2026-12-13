@@ -785,6 +785,29 @@ int main(int argc, char** argv) {
     ok &= expect(held->finish() && held->is(&HeldEstimate::cancelled), "That estimate is cancelled as well");
   }
   {
+    // An accepted answer has one deadline for that read. Here the read does not
+    // end: Use crop waits its two seconds once, not once before its check and
+    // once more when the dialog closes.
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install({}, /*hold_read=*/true);
+    ProjectionCropDialog dialog(staging.path(), uncropped, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    ok &= expect(waitUntil([&]() { return held->is(&HeldEstimate::started); }), "A solve's estimate starts reading");
+    QElapsedTimer elapsed;
+    elapsed.start();
+    dialog.findChild<QPushButton*>("acceptProjectionCropButton")->click();
+    const qint64 waited = elapsed.elapsed();
+    if (waited < 1900 || waited >= 3500)
+      std::cerr << "Use crop returned after " << waited << " ms\n";
+    ok &= expect(
+        dialog.result() == QDialog::Accepted && waited >= 1900 && waited < 3500,
+        "An accepted Use crop waits two seconds for a read that does not end, and waits them once");
+    held->releaseRead();
+    ok &= expect(
+        held->finish() && held->is(&HeldEstimate::cancelled), "The accepted answer cancelled the estimate it left");
+  }
+  {
     // Outside a solve the estimate first reads the game's saved masks under the
     // artifact lock, which the check at Use crop takes too. The dialog waits
     // that read out instead of reporting that calibration is being updated.
