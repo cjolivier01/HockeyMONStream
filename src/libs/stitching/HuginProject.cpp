@@ -3379,13 +3379,16 @@ absl::Status HuginProject::ConfigureOnce(
   const std::array<fs::path, 2> staged{staging / "left.png", staging / "right.png"};
   const std::array<const char*, 2> roles{"left", "right"};
   // Both images, or their stand-ins, which are copied: the images take their place later. The
-  // record says which, and whether the images went in as second names or as copies.
+  // record says which, and whether the images went in as second names, both of them, or as copies.
   const auto stage = [&](const std::array<fs::path, 2>& files, bool scratch, const char* copied) -> absl::Status {
     hm::ScopedStepTimer timer("calibration", "frame-stage");
-    bool linked = false;
-    for (size_t camera = 0; camera < files.size(); ++camera)
+    bool all_linked = true;
+    for (size_t camera = 0; camera < files.size(); ++camera) {
+      bool linked = false;
       HM_RETURN_IF_ERROR(stage_image(files[camera], staged[camera], scratch, roles[camera], &linked));
-    timer.set_detail(linked ? "linked" : copied);
+      all_linked = all_linked && linked;
+    }
+    timer.set_detail(all_linked ? "linked" : copied);
     return absl::OkStatus();
   };
   HM_RETURN_IF_ERROR(
@@ -3450,8 +3453,12 @@ absl::Status HuginProject::ConfigureOnce(
     HM_RETURN_IF_ERROR(stage(images, options.images_are_scratch, "copied"));
     for (size_t camera = 0; camera < images.size(); ++camera) {
       const struct timespec times[2] = {{0, UTIME_OMIT}, stand_in_times[camera]};
-      if (::utimensat(AT_FDCWD, staged[camera].c_str(), times, 0) != 0)
+      if (::utimensat(AT_FDCWD, staged[camera].c_str(), times, 0) != 0) {
+        // Only a file's owner may set its time, and on some mounts the owner the kernel sees is
+        // not this process. A pass from the images makes its project after them and dates nothing.
+        *stand_ins_refused = true;
         return absl::InternalError("Unable to date staged image: " + std::string(std::strerror(errno)));
+      }
     }
     // The project pto_gen makes of the images themselves has to be the one it made of their
     // stand-ins, byte for byte: everything since was derived from that one.

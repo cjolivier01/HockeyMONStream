@@ -3475,6 +3475,13 @@ absl::Status write_calibration_still(const cv::Mat& image, const fs::path& path)
   return absl::OkStatus();
 }
 
+// A frame of a kind an image reader is to return (CalibrationImageReader): 8-bit BGR or BGRA, or
+// 16-bit BGR. Of those the header of the still is known here, and the renderer takes them as
+// they are. The still of any other frame is waited for, and decoded for the render.
+bool is_reader_frame(const cv::Mat& frame) {
+  return !frame.empty() && (frame.type() == CV_8UC3 || frame.type() == CV_8UC4 || frame.type() == CV_16UC3);
+}
+
 // A stand-in for the still cv::imwrite makes of `frame`: a PNG with that still's header and no
 // pixels. Of an image, pto_gen and autooptimiser read the header and the EXIF and nothing else,
 // so once it carries the still's EXIF this file gives them what the still gives, a long time
@@ -3483,7 +3490,7 @@ absl::Status write_calibration_still(const cv::Mat& image, const fs::path& path)
 bool write_still_stand_in(const cv::Mat& frame, const fs::path& path) {
   // PNG colour types: 2 is RGB and 6 is RGB with alpha.
   const int color_type = frame.channels() == 3 ? 2 : 6;
-  if ((frame.type() != CV_8UC3 && frame.type() != CV_8UC4 && frame.type() != CV_16UC3) || frame.empty())
+  if (!is_reader_frame(frame))
     return false;
   std::string png("\x89PNG\r\n\x1a\n", 8);
   const auto big_endian = [](uint32_t value) {
@@ -4349,11 +4356,17 @@ absl::Status create_control_points(
         ? tag_files({{pending.stand_ins[0], sources[0]}, {pending.stand_ins[1], sources[1]}}, false)
         : absl::OkStatus();
     pending.written = run_ahead([&tag_files, encoded, files, sources]() -> absl::Status {
-      const absl::Status left_status = encoded[0].get();
-      const absl::Status right_status = encoded[1].get();
-      HM_RETURN_IF_ERROR(left_status);
-      HM_RETURN_IF_ERROR(right_status);
-      return tag_files({{files[0], sources[0]}, {files[1], sources[1]}}, true);
+      // What an encoder or the tagger throws is the stills' failure too. await_stills is also
+      // asked from an attempt's cleanup, in a destructor, where an exception would end the process.
+      try {
+        const absl::Status left_status = encoded[0].get();
+        const absl::Status right_status = encoded[1].get();
+        HM_RETURN_IF_ERROR(left_status);
+        HM_RETURN_IF_ERROR(right_status);
+        return tag_files({{files[0], sources[0]}, {files[1], sources[1]}}, true);
+      } catch (const std::exception& error) {
+        return absl::InternalError(std::string("Unable to write the camera stills: ") + error.what());
+      }
     });
     HM_RETURN_IF_ERROR(stood);
     return standing ? absl::OkStatus() : await_stills();
@@ -4450,7 +4463,8 @@ absl::Status create_control_points(
       };
     }
     HM_RETURN_IF_ERROR(prepare_stills(candidate.index));
-    if (kept_stills && kept_stills->first == candidate.index)
+    if (kept_stills && kept_stills->first == candidate.index && is_reader_frame(kept_stills->second[0]) &&
+        is_reader_frame(kept_stills->second[1]))
       candidate_options.image_pixels = kept_stills->second;
     if (pending_stills && !pending_stills->status) {
       candidate_options.image_stand_ins = pending_stills->stand_ins;
