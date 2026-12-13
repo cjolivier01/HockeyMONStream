@@ -16,9 +16,11 @@
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <iterator>
@@ -33,6 +35,7 @@
 
 #include <fcntl.h>
 #include <opencv2/imgcodecs.hpp>
+#include <pthread.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <tiffio.h>
@@ -1677,6 +1680,7 @@ int main() {
           int inferences{0};
           std::thread::id creating_thread;
           std::thread::id releasing_thread;
+          std::string creating_thread_name;
         } probe;
         struct Session {
           explicit Session(SessionProbe& counted) : probe(counted) {}
@@ -1688,11 +1692,17 @@ int main() {
           }
           SessionProbe& probe;
         };
-        const RinkModelPrewarm::Creator create = [&probe]() -> absl::StatusOr<RinkInference> {
+        const auto thread_name = [] {
+          char name[16] = {};
+          ::pthread_getname_np(::pthread_self(), name, sizeof(name));
+          return std::string(name);
+        };
+        const RinkModelPrewarm::Creator create = [&probe, thread_name]() -> absl::StatusOr<RinkInference> {
           std::unique_lock<std::mutex> lock(probe.mutex);
           ++probe.started;
           probe.most_running = std::max(probe.most_running, ++probe.running);
           probe.creating_thread = std::this_thread::get_id();
+          probe.creating_thread_name = thread_name();
           probe.changed.notify_all();
           // A test that fails to let a creation go fails on what it expects
           // next, half a minute later, instead of never ending.
@@ -1824,6 +1834,83 @@ int main() {
               "the creations of one prewarm must never run together");
         }
         ok &= expect(probed(&SessionProbe::sessions) == 0, "a session nobody took must not outlive its prewarm");
+        // What `run`, and the threads it waits for, write to stdout: it goes to
+        // a file meanwhile, and to the test's log afterwards.
+        const fs::path stdout_capture = root / "prewarm-stdout.txt";
+        const auto read_stdout_capture = [&stdout_capture] {
+          std::ifstream stream(stdout_capture, std::ios::binary);
+          return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+        };
+        const auto written_to_stdout = [&](const std::function<void()>& run) -> std::string {
+          std::cout.flush();
+          std::fflush(stdout);
+          const int console = ::dup(STDOUT_FILENO);
+          const int file = ::open(stdout_capture.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+          if (console < 0 || file < 0 || ::dup2(file, STDOUT_FILENO) < 0)
+            return "stdout could not be captured";
+          ::close(file);
+          run();
+          std::cout.flush();
+          std::fflush(stdout);
+          ::dup2(console, STDOUT_FILENO);
+          ::close(console);
+          const std::string written = read_stdout_capture();
+          std::cout << written << std::flush;
+          return written;
+        };
+        {
+          // The creation runs on a thread with a name of its own, which the
+          // thread that starts it does not take. A prewarm that ends while the
+          // creation is still running waits for it and says so first; one
+          // with nothing running says nothing.
+          const std::string waiting = "Waiting for the rink model's session";
+          const std::string test_thread = thread_name();
+          {
+            std::lock_guard<std::mutex> lock(probe.mutex);
+            probe.hold = true;
+          }
+          std::thread release;
+          const std::string held = written_to_stdout([&] {
+            RinkModelPrewarm prewarmed(create);
+            prewarmed.Start();
+            {
+              std::unique_lock<std::mutex> lock(probe.mutex);
+              probe.changed.wait(lock, [&] { return probe.running == 1; });
+            }
+            // The creation is let go when the line is out, or after five
+            // seconds without one.
+            release = std::thread([&] {
+              const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+              while (read_stdout_capture().find(waiting) == std::string::npos &&
+                     std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+              {
+                std::lock_guard<std::mutex> lock(probe.mutex);
+                probe.hold = false;
+              }
+              probe.changed.notify_all();
+            });
+          });
+          if (release.joinable())
+            release.join();
+          const std::string idle = written_to_stdout([&] {
+            RinkModelPrewarm prewarmed(create);
+            prewarmed.Start();
+            (void)prewarmed.Take();
+          });
+          std::string creating_thread;
+          {
+            std::lock_guard<std::mutex> lock(probe.mutex);
+            creating_thread = probe.creating_thread_name;
+          }
+          ok &= expect(
+              creating_thread == "rink-session" && thread_name() == test_thread && test_thread != "rink-session",
+              "a session must be created on a thread named for it, and the thread that started it keeps its name");
+          ok &= expect(
+              held.find(waiting) != std::string::npos && idle.find(waiting) == std::string::npos &&
+                  probed(&SessionProbe::sessions) == 0,
+              "a prewarm that ends during a creation must say that it waits for it, and only then");
+        }
         // The forced profile's session is a stand-in created the same way, and
         // publishes the forced mask again.
         {

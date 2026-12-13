@@ -62,6 +62,7 @@
 #include <linux/fs.h>
 #include <opencv2/opencv.hpp>
 #include <openssl/evp.h>
+#include <pthread.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -6281,6 +6282,16 @@ RinkModelPrewarm::RinkModelPrewarm(Creator create) : impl_(std::make_unique<Impl
 
 RinkModelPrewarm::~RinkModelPrewarm() {
   Discard();
+  bool creating = false;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    creating = impl_->creating;
+  }
+  // The owner is going, at a Stop or an exit, and this can take as long as a
+  // session does to create: say what the wait is for.
+  if (creating)
+    std::cout << "Waiting for the rink model's session, which is still being created and cannot be interrupted\n"
+              << std::flush;
   if (impl_->thread.joinable())
     impl_->thread.join();
 }
@@ -6299,6 +6310,10 @@ void RinkModelPrewarm::Start() {
     impl_->thread.join();
   try {
     impl_->thread = std::thread([impl = impl_.get()] {
+      // A name of its own, not the stitcher worker's it started with: it can outlive that worker, and a wedged
+      // shutdown's report lists threads by name. Threads started from here take the name along. One is ONNX
+      // Runtime's own, which the first session of a process starts and which stays until the process ends.
+      pthread_setname_np(pthread_self(), "rink-session");
       absl::StatusOr<RinkInference> session = absl::UnknownError("The rink model's session was not created");
       try {
         session = impl->create();

@@ -373,12 +373,13 @@ absl::StatusOr<cv::Mat> field_mask_inference_image(const cv::Mat& frame);
 using RinkInference =
     std::function<absl::StatusOr<RinkProfile>(const cv::Mat& image, const std::function<bool()>& is_cancelled)>;
 
-// Creates the rink model's session on a thread of its own, for a caller with
-// work to do before create_field_mask: the session is then ready, or nearly,
-// when inference needs it. It lives longer than one attempt at a mask, so that
-// no attempt has to wait for a session it will not use. One owner calls it,
-// from one thread at a time. Under the forced test profile the session is a
-// stand-in that draws the forced profile, created the same way.
+// Creates the rink model's session on a thread of its own, named
+// "rink-session", for a caller with work to do before create_field_mask: the
+// session is then ready, or nearly, when inference needs it. It lives longer
+// than one attempt at a mask, so that no attempt has to wait for a session it
+// will not use. One owner calls it, from one thread at a time. Under the
+// forced test profile the session is a stand-in that draws the forced profile,
+// created the same way.
 class RinkModelPrewarm {
  public:
   using Creator = std::function<absl::StatusOr<RinkInference>()>;
@@ -387,7 +388,8 @@ class RinkModelPrewarm {
   RinkModelPrewarm();
   // Any session, for tests.
   explicit RinkModelPrewarm(Creator create);
-  // Waits for a creation that is still running, and drops a session nobody took.
+  // Waits for a creation that is still running, after a line on stdout that
+  // says so, and drops a session nobody took.
   ~RinkModelPrewarm();
   RinkModelPrewarm(const RinkModelPrewarm&) = delete;
   RinkModelPrewarm& operator=(const RinkModelPrewarm&) = delete;

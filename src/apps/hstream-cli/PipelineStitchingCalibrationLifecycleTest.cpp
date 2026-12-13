@@ -1124,6 +1124,12 @@ int main(int argc, char** argv) {
     ok &= expect(
         creating.Interrupt() && creating.WaitForExit(&creating_exit),
         "A Stop during the session's creation must stop the pipeline");
+    // main returns the code of its status, and a stopped mask preparation ends
+    // CANCELLED, which is 1. Any other exit after the wait is a fault on the
+    // way out: a signal, or the 70 of a teardown watchdog.
+    if (creating_exit != 1)
+      std::cerr << "exit status after a Stop during the session's creation: " << creating_exit << '\n';
+    ok &= expect(creating_exit == 1, "A Stop during the session's creation must exit as a cancelled run");
     {
       // The stitcher prints the status twice and its worker once more when the
       // frame has returned: all three come before the creation's own record.
@@ -1134,6 +1140,11 @@ int main(int argc, char** argv) {
           session != std::string::npos && count_occurrences(output, cancellation, 0, output.size()) == 3 &&
               count_occurrences(output, cancellation, 0, session) == 3,
           "A Stop during the session's creation must end the stitcher's frame before the creation ends");
+      // The stitcher's destruction is what waits, and it says so first.
+      const size_t waiting = output.find("Waiting for the rink model's session");
+      ok &= expect(
+          waiting != std::string::npos && waiting < session && count_occurrences(output, cancellation, 0, waiting) == 3,
+          "The stitcher's destruction must say that it waits for the session's creation");
       ok &= expect(
           output.find("step=rink-infer ") == std::string::npos &&
               output.find("stage=playback-restart status=complete") == std::string::npos,
