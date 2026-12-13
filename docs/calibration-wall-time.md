@@ -175,7 +175,10 @@ missing; `HM_NO_SCOREBOARD=1` keeps such a run from waiting at the scoreboard
 dialog. Other jobs were using the host; a figure is the range over at least
 three runs, and every run published the same `rink_mask_0.png` and `s.png`,
 byte for byte. The earlier column is master before the change, at `5349c064e`
-and at `e443e2b70`, whose mask code is the same.
+and at `e443e2b70`, whose mask code is the same. Later runs spread wider: of
+six, three took 6.14 to 6.41 s from the mask frame to the mask and three took
+10.35 to 12.53 s with every step slower, while other jobs were building and
+running on the host.
 
 ### Capture
 
@@ -196,8 +199,10 @@ the strips, and hashes it once. The file is the TIFF it was, one Adobe Deflate
 strip per row with the same tags, so a build from before reads it and this one
 reads theirs. It decodes to the same pixels and is 8 to 9% larger: 112 MB
 instead of 103 MB at 12050x3259. Host memory holds one band and zlib's bound
-on its compressed size, at most 128 MiB whatever the canvas; the benchmark's
-resident size grew by 100 MB.
+on its compressed size, about 128 MiB whatever the canvas: the bound adds
+0.03% and 13 bytes a row to the band, which makes 128.0 MiB together at 16673
+pixels a row and 128.8 MiB if rows were 1 KiB. The benchmark's resident size
+grew by 100 MB.
 
 Inside 1.6 s of capture: the artifact identity the input is bound to, which
 hashes the whole generation, 0.57 s; GPU copies 0.05 s; compression 0.6 to
@@ -213,7 +218,11 @@ and 0.7 s on NFS; the load average was about 20 during both passes.
 `HSTREAM_RINK_MASK_INPUT_THREADS` sets the number of compression threads for
 such a measurement: one thread compresses that input in 2.0 s, eight in
 0.3 s, and with one thread the store takes 2.2 s on NFS where it took 3.1 to
-3.3 s. Most of the gain is the threads.
+3.3 s. Most of the gain is the threads. `HSTREAM_RINK_MASK_INPUT_BAND_BYTES`
+is the other diagnostic switch. It can only lower the 64 MiB band: the store's
+test uses it, and the timed-mask lifecycle case sets it to 64 KiB so that its
+small canvas reaches the stitcher's GPU copy in several bands. Neither changes
+the bytes written.
 
 ### The mask
 
@@ -234,17 +243,47 @@ with the write, the sync and the size checked, instead of being decoded
 again. The scratch directory, and the inventory refresh that followed its
 removal, remain for the mask review only.
 
-The model's session takes 1.0 to 1.2 s to create and was created after the
-capture, for 4.9 to 5.3 s of inference and publication. The preparation pass
-creates it on another thread now, from the moment the mask frame arrives, and
-it is ready before inference asks for it. What inference allocates on the GPU,
-its 8-bit canvas on the half-float path and the rotation scratch on the 8-bit
-one, is still allocated before the session: a GPU without room for all of it
-keeps those and runs the model on the CPU, as it did. A run that is stopped
-during the capture waits for the session's creation to finish before it
-releases it. The reload after a live rotation is as it was, with the session
-created after the reload: an attempt there can end before inference, when a
-newer rotation owns publication.
+The model's session takes 1.0 to 1.2 s to create on a calm host and was
+created after the capture, for 4.9 to 5.3 s of inference and publication. The
+preparation pass creates it on another thread now, from the moment the mask
+frame arrives, and on a calm host it is ready before inference asks for it.
+Evicting the 281 MB model file from the page cache first did not change that
+in one run: 1.07 s, the file reading back from the NFS home in 0.25 s. A busy
+host does. In two runs while the host and its NFS home were loaded the
+creation took 8.9 and 13.2 s, and inference waited 2.0 and 6.2 s for what was
+left of it, which `rink-session-wait` reports. What inference allocates on the
+GPU, its 8-bit canvas on the half-float path and the rotation scratch on the
+8-bit one, is still allocated before the session: a GPU without room for all
+of it keeps those and runs the model on the CPU, as it did. The reload after a
+live rotation is as it was, with the session created after the reload: an
+attempt there can end before inference, when a newer rotation owns
+publication.
+
+A Stop does not wait for that session. The stitcher keeps its creation in an
+object that outlives the frame (`RinkModelPrewarm`). A capture or a mask that
+is cancelled or fails gives the session up and returns, the wait for a session
+that is not ready yet ends at a Stop too, and the thread creating the session
+drops it when it has it. Creating a session cannot be interrupted, so the
+process still exits only when that thread has ended, where the stitcher is
+destroyed. That wait is in the disposal of the pipeline, whose watchdog allows
+30 s, and no longer in the stop, where a cancellation has 5 s during preroll
+and the graceful stop 13 s. Interrupted Program runs on the 16673x5418 canvas,
+master and this build taking turns, nine runs each for the first Stop and four
+for the second:
+
+| | master `e443e2b70` | Now |
+| --- | ---: | ---: |
+| Stop 0.06 to 0.13 s after the mask frame, to the stitcher's cancellation | 0.51 to 0.95 s | 0.49 to 0.91 s |
+| The same Stop, to the exit of the process | 1.63 to 2.20 s | 1.14 to 2.90 s |
+| Stop 0.73 to 0.78 s after the mask frame, to the stitcher's cancellation | 0.12 to 0.25 s | 0.24 to 0.37 s |
+| The same Stop, to the exit of the process | 1.31 to 1.38 s | 0.51 to 1.48 s |
+
+The first Stop arrives during the artifact identity, which neither build
+interrupts. The second arrives during the capture's compression, where this
+build finishes the band in hand before it looks. master's exit holds its fixed
+second. This build's exit is the end of the session's creation, which took
+1.0 to 2.4 s in these runs, and 0.16 to 0.54 s after it: later than master's
+when the session is slow to create.
 
 Inside 4.0 s: the generation identity 0.56 s; the GPU download and its
 conversion 0.2 s; inference 0.5 to 0.7 s; encoding and writing `s.png`,
@@ -306,8 +345,9 @@ bands), the compression
 is `mask-reload`. The mask reports the generation identity
 (`mask-generation`), the GPU download and conversion of the frame
 (`mask-readback`), the rink model's session (`rink-session`, which the
-preparation pass ends on its own thread, during the capture), what inference
-waited for it (`rink-session-wait`), inference (`rink-infer`), the session's
+preparation pass ends on its own thread, during the capture, and which a
+stopped run still prints when the creation ends), what inference waited for
+it (`rink-session-wait`), inference (`rink-infer`), the session's
 release (`rink-session-release`) and publication (`mask-publish`), which holds
 each PNG's encode and write (`mask-encode`) and the retained input's binding
 check (`mask-input-check`).

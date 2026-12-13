@@ -76,7 +76,7 @@ CalibrationImageWriter Writer(surface::Surface surface) {
   return [surface](const std::filesystem::path& path) { return save_image(surface, path.string()); };
 }
 
-// The image save_image encodes, for calibration to match from and to write only when a still is read.
+// The image save_image would encode: create_field_mask downloads it once, for the rink model and s.png.
 CalibrationImageReader Reader(surface::Surface surface) {
   return [surface] { return download_image(surface); };
 }
