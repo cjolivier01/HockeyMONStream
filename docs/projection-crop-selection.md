@@ -35,8 +35,13 @@ Black corners can remain when retaining the full ice and scoreboard. The rectang
 A trim you are typing in stays as you typed it. The editor writes a number into that field only when the trim itself
 changes: when the estimate replaces the untouched rectangle, or when you drag the rectangle on the preview, which
 leaves the keyboard in the field. A render or an estimate that ends in the meantime does not put the old number back
-into a field you have emptied. The number gets its four decimals, and an emptied field its trim again, when you leave
-the field.
+into a field you have emptied. The number gets its four decimals, and an emptied field its trim again, when you press
+Return or leave the field. One number is not kept. Undo can bring back a number that is above the field's limit by
+now, because the opposite edge has moved since. The field does not take it and the trim stays what it was. The field
+shows the trim again at the next change to the rectangle, and at the latest when you press Return or leave the field.
+
+Return in a trim field also presses **Use crop** when it is available. Only a trim that changes is an edit: Return
+in a field whose number you did not change, emptied or not, leaves the rectangle untouched.
 
 During setup, **Use crop** is available from the moment the dialog opens. It waits for neither the preview nor the
 estimate: Manual saves the rectangle shown, Full canvas the whole canvas, and Auto only its choice, which calibration
