@@ -503,13 +503,29 @@ absl::StatusOr<std::optional<double>> active_stitch_output_rotation(const YAML::
 // for it.
 class StartupStages {
  public:
+  // main() opens the first stage with the time the process took to reach it.
+  // That time is the process record. It is printed with the stage's own
+  // record, just ahead of it, when the next stage begins. The options have
+  // parsed by then, so a launch that ends in them (--help, --version, a
+  // refused option) prints its own text and neither record.
+  void BeginAfterProcess(const char* stage, std::chrono::steady_clock::duration process) {
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      process_ = process;
+    }
+    Begin(stage);
+  }
   void Begin(const char* stage) {
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(mu_);
     if (stage_ == stage)
       return;
-    if (!stage_.empty() && stage_ != kFrames)
+    if (!stage_.empty() && stage_ != kFrames) {
+      if (process_)
+        hm::ReportStepTiming("startup", "process", *process_);
+      process_.reset();
       hm::ReportStepTiming("startup", stage_, now - began_);
+    }
     stage_ = stage;
     began_ = now;
   }
@@ -527,6 +543,7 @@ class StartupStages {
   std::mutex mu_;
   std::string stage_;
   std::chrono::steady_clock::time_point began_;
+  std::optional<std::chrono::steady_clock::duration> process_;
 };
 
 StartupStages& startup_stages() {
@@ -10715,10 +10732,10 @@ int main(int argc, char* argv[]) {
     return finish(status.ok() ? 0 : status.raw_code());
   }
   hm::diagnostics::Breadcrumb("pipeline", "initializing runtime");
-  // exec, dynamic linking and the re-exec above. The short modes that return
+  // exec, dynamic linking and the re-exec above, measured here and printed
+  // with the record of the stage this opens. The short modes that return
   // before this print what their callers parse, and report nothing.
-  hm::ReportStepTiming("startup", "process", hm::TimeSinceProcessStart());
-  startup_stages().Begin("runtime-init");
+  startup_stages().BeginAfterProcess("runtime-init", hm::TimeSinceProcessStart());
   hm::gpu_preview::initialize_process();
   PipelineApplication app;
   absl::Status status = app.run(argc, argv);

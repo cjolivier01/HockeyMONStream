@@ -38,6 +38,9 @@ reason, actor and timestamp, then unlink the active claim. An interrupted releas
 can retry against that same audit. Audit failures retain the claim. Revoked
 tokens cannot authorize mutations, claim again, or hand off to a successor.
 Delayed child admission and later helper permits check the durable authority.
+The desktop's stitching cleanup runs in the desktop's own process and has no
+permit. Under an admission the window already held it makes the permit's
+check itself, and deletes nothing once cancellation has been requested.
 Cancellation cannot mark a partial run successfully encoded. Managed receipts
 retain the producer token so a separate finalizer cannot resume a revoked run.
 Publication and destructive completion cleanup hold admission authority; long

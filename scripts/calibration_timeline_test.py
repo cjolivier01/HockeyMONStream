@@ -86,7 +86,8 @@ SESSION_LOG = """\
 
 
 # A desktop that invalidates in process: Clean, then Play, then the CLI's
-# startup and restart records.
+# startup and restart records. The CLI prints its process record once its
+# options have parsed, with the record of the stage that follows it.
 IN_PROCESS_LOG = """\
 10:00:00.000 cleaning stitching calibration artifacts in /games/game
 10:00:00.010 stitching calibration invalidation manual
@@ -98,7 +99,7 @@ IN_PROCESS_LOG = """\
 10:00:00.910 stitching calibration invalidation control-points owner=83407d25
 10:00:00.960 HSTREAM_TIMING scope=calibration step=invalidate ms=50.0 detail=control-points 0 files
 10:00:01.010 pipeline command /opt/hstream/bin/hstream-cli -g game
-10:00:01.300 HSTREAM_TIMING scope=startup step=process ms=250.0
+10:00:01.450 HSTREAM_TIMING scope=startup step=process ms=250.0
 10:00:01.450 HSTREAM_TIMING scope=startup step=runtime-init ms=150.0
 10:00:01.550 HSTREAM_TIMING scope=startup step=assets ms=100.0
 10:00:01.650 HSTREAM_TIMING scope=startup step=configuration ms=100.0
@@ -375,9 +376,15 @@ class TimelineTest(unittest.TestCase):
         self.assertAlmostEqual(totals[("calibration", "invalidate")]["seconds"], 0.29)
         self.assertAlmostEqual(totals[("startup", "first-batch")]["seconds"], 0.4)
         self.assertAlmostEqual(totals[("calibration", "restart")]["seconds"], 3.31)
-        # A record's time in the log is its end: the process began 0.04 s after the launch.
+        # A record's time in the log is its end, but for the process record: it ended where runtime-init began,
+        # 0.15 s before the line the two share. The process began 0.04 s after the launch.
         process = next(step for step in steps if step["step"] == "process")
         self.assertAlmostEqual(process["start"], 1.04, places=3)
+        self.assertAlmostEqual(process["end"], 1.29, places=3)
+        self.assertEqual(
+            [step["step"] for step in sorted(steps, key=lambda step: step["start"])][2:5],
+            ["process", "runtime-init", "assets"],
+        )
         text = timeline.render(phases, steps, True, notes)
         for line in (
             "startup/process",
@@ -393,6 +400,39 @@ class TimelineTest(unittest.TestCase):
             self.assertIn(line, text)
         self.assertIn("machine time 23.3 s, operator 0.4 s, total 23.7 s", text)
         self.assertIn("    0.00      0.24  calibration/invalidate manual 14 files", text)
+
+    def test_the_process_record_ends_where_runtime_init_begins(self):
+        launch = "10:00:00.000 pipeline command /opt/hstream/bin/hstream-cli -g game"
+        runtime_init = "10:00:01.500 HSTREAM_TIMING scope=startup step=runtime-init ms=1000.0"
+        # Printed with runtime-init's record, a second after the time it measures ended.
+        held = [launch, "10:00:01.500 HSTREAM_TIMING scope=startup step=process ms=400.0", runtime_init]
+        # A CLI that printed it where that time ended: the same placement, from either line.
+        at_once = [launch, "10:00:00.500 HSTREAM_TIMING scope=startup step=process ms=400.0", runtime_init]
+        for lines in (held, at_once):
+            process, stage = timeline.collect_steps(timeline.read_log(lines)[0])
+            self.assertEqual((process["step"], stage["step"]), ("process", "runtime-init"))
+            self.assertAlmostEqual(process["start"], 0.1, places=3)
+            self.assertAlmostEqual(process["end"], 0.5, places=3)
+            self.assertAlmostEqual(stage["start"], 0.5, places=3)
+            self.assertAlmostEqual(process["seconds"], 0.4, places=3)
+        self.assertIn(
+            "    0.10      0.40  startup/process\n    0.50      1.00  startup/runtime-init",
+            timeline.render([], timeline.collect_steps(timeline.read_log(held)[0]), True),
+        )
+        # A process record with no runtime-init after it is placed by its own line: a CLI that printed the record
+        # at once left one when a launch ended early. The next launch's record is placed by its own runtime-init.
+        twice = [
+            launch,
+            "10:00:00.500 HSTREAM_TIMING scope=startup step=process ms=400.0",
+            "10:00:10.000 pipeline command /opt/hstream/bin/hstream-cli -g game",
+            "10:00:12.000 HSTREAM_TIMING scope=startup step=process ms=300.0",
+            "10:00:12.000 HSTREAM_TIMING scope=startup step=runtime-init ms=1500.0",
+        ]
+        steps = timeline.collect_steps(timeline.read_events(twice))
+        self.assertEqual(
+            [(step["step"], round(step["start"], 3), round(step["end"], 3)) for step in steps],
+            [("process", 0.1, 0.5), ("process", 10.2, 10.5), ("runtime-init", 10.5, 12.0)],
+        )
 
     def test_a_helper_log_reads_like_an_in_process_one(self):
         # A desktop that ran `hstream-cli --clean` printed the helper's command line where the invalidation line is.
