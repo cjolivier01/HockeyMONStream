@@ -3758,6 +3758,7 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
   const auto offer = [&] {
     HuginProject::OfferRenderedImages(identity->generation_id, identity->fingerprint, rendered);
   };
+  const auto offered = [&] { return HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint); };
   const auto snapshots = [&] {
     return snapshot_directories(scratch_snapshot_root(), "snapshot-").size() +
         snapshot_directories(saved_state(dir), "hstream-control-mask-snapshot-").size();
@@ -3867,14 +3868,17 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
   }
 
   // A file whose binding moved before the load: the sidecar no longer describes what is there.
+  // The stitcher's load is the only taker, so the images it does not take are released: they
+  // are as large as the control masks, and the next render may be hours away.
   if (!publish())
     return false;
   offer();
+  bool was_offered = offered();
   const fs::path seam = saved_state(dir) / "seam_file.png";
   fs::last_write_time(seam, fs::last_write_time(seam) + std::chrono::seconds(1));
   Loaded loaded = load();
-  if (!loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok())
-    return fail("a load must read the files once a published file's binding has moved", loaded);
+  if (!was_offered || !loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok() || offered())
+    return fail("a load must read the files once a published file's binding has moved, and release the images", loaded);
 
   // A sidecar that names another generation of the same bytes, as a rollback or another
   // publisher leaves it.
@@ -3888,10 +3892,11 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
   sidecar[digit + 7] = sidecar[digit + 7] == '0' ? '1' : '0';
   if (!write_text_file(saved_state(dir) / "stitching_generation_id", sidecar))
     return false;
+  was_offered = offered();
   loaded = load();
-  if (!loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok() ||
-      loaded.generation == identity->generation_id)
-    return fail("a load must read the files when the sidecar names another generation", loaded);
+  if (!was_offered || !loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok() ||
+      loaded.generation == identity->generation_id || offered())
+    return fail("a load must read the files when the sidecar names another generation, and release the images", loaded);
 
   // A second publication before the load: the files are another generation's, and so is the load.
   if (!publish())
@@ -3905,10 +3910,12 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
     std::cerr << "a second generation must be published over the rendered one: " << promoted << std::endl;
     return false;
   }
+  was_offered = offered();
   loaded = load();
-  if (!loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok() ||
-      loaded.generation == identity->generation_id)
-    return fail("a load after a second publication must read the new generation's files", loaded);
+  if (!was_offered || !loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok() ||
+      loaded.generation == identity->generation_id || offered())
+    return fail(
+        "a load after a second publication must read the new generation's files, and release the images", loaded);
 
   // Images of another canvas under the published identity are not taken, and the files' seam is
   // then decoded as it is for any load from files.

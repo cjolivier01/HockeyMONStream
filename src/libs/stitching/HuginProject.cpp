@@ -4405,6 +4405,10 @@ std::shared_ptr<const PanoramaRendered> HuginProject::TakeRenderedImages(
   return std::move(offer.images);
 }
 
+void HuginProject::WithdrawRenderedImages() {
+  withdraw_rendered_images();
+}
+
 absl::Status HuginProject::ValidateStagedRender(
     const fs::path& staging,
     std::optional<PanoramaRendered>* rendered,

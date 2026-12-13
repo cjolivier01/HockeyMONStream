@@ -182,7 +182,9 @@ file since the render, and the load takes the images. `FillControlMasks` hands t
 would have left them: the four maps, the positions moved so that the smaller of each coordinate is zero, and the seam
 as 1 where camera 0 is used; `control_mask_images_test` holds that equal to `ControlMasks::load` of the same render's
 files in both forms. No snapshot is made, nothing is hashed before the masks exist, and the images are released when
-the masks are filled, so they are held for the time between publication and the load.
+the masks are filled, so they are held for the time between publication and the load. A stitcher load that does not
+take them, because the sidecar or a binding has changed, releases them when it returns: they are as large as the
+control masks, and the next render may be hours away.
 
 This changes what the first load proves. A load from the files decodes the bytes whose hash is in the sidecar; this
 one uses the images those bytes were encoded from and never decodes them. What still looks at the published files:

@@ -297,8 +297,11 @@ class HuginProject {
   // the artifact lock and has found the published sidecar naming that id and
   // fingerprint with its bindings unchanged
   // (stitch_artifact_bound_identity_locked): nobody has published, rolled back
-  // or replaced a file since. HM_STITCH_HANDOFF=0 in the environment keeps
-  // nothing, so that every load decodes the published files.
+  // or replaced a file since. WithdrawRenderedImages releases an offer nobody
+  // took: the stitcher's load calls it when it returns, whatever it loaded
+  // from, so the images are not kept until the next render.
+  // HM_STITCH_HANDOFF=0 in the environment keeps nothing, so that every load
+  // decodes the published files.
   static void OfferRenderedImages(
       const std::string& generation_id,
       const std::string& fingerprint,
@@ -307,6 +310,7 @@ class HuginProject {
   static std::shared_ptr<const PanoramaRendered> TakeRenderedImages(
       const std::string& generation_id,
       const std::string& fingerprint);
+  static void WithdrawRenderedImages();
 
   // Builds all Hugin products in a private same-filesystem directory and only
   // publishes them into game_dir after every required mapping has validated.

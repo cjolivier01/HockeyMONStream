@@ -2673,6 +2673,16 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
   auto artifact_lock = HuginProject::RecoverAndLock(game_dir);
   if (!artifact_lock.ok())
     return artifact_lock.status();
+  // The stitcher's load takes an in-process render's images under this lock, or nobody does:
+  // an offer that is still there when this load returns is released, so that images the size
+  // of the control masks are not kept until the next render.
+  struct ReleaseRenderedImages {
+    bool armed;
+    ~ReleaseRenderedImages() {
+      if (armed)
+        HuginProject::WithdrawRenderedImages();
+    }
+  } const release_rendered_images{accept_rendered_images};
   const bool metadata_is_reliable = stitch_artifact_metadata_is_reliable(game_dir);
   if (!validate_generation_content && metadata_is_reliable && previously_validated.has_value() &&
       !previously_validated->generation_id.empty() && !previously_validated->artifact_revision.empty() &&
