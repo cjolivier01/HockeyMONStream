@@ -14,6 +14,7 @@
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
+#include "hstream/src/libs/stitching/ControlMaskImages.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
@@ -668,8 +669,9 @@ absl::Status StitcherPriv::ensure_stitcher() {
 
   // Validate artifacts and normalize the seam in one pass before hm-cupano
   // loading so stale native-over-cap maps are regenerated instead of resized here.
-  // The call reports its own parts as timing records.
-  auto artifacts = hm::stitching::lock_stitching_artifacts_for_load(config_file_, max_output_width_);
+  // The call reports its own parts as timing records. After an in-process render
+  // it hands over the renderer's images instead of a snapshot of the files.
+  auto artifacts = hm::stitching::lock_stitching_artifacts_for_stitcher(config_file_, max_output_width_);
   if (!artifacts.ok()) {
     return artifacts.status();
   }
@@ -700,7 +702,7 @@ absl::Status StitcherPriv::ensure_stitcher() {
     if (try_seam_repair) {
       const absl::Status seam_status = hm::stitching::maybe_create_default_seam_file(config_file_, max_output_width_);
       if (seam_status.ok()) {
-        artifacts = hm::stitching::lock_stitching_artifacts_for_load(config_file_, max_output_width_);
+        artifacts = hm::stitching::lock_stitching_artifacts_for_stitcher(config_file_, max_output_width_);
         if (!artifacts.ok()) {
           return artifacts.status();
         }
@@ -728,11 +730,15 @@ absl::Status StitcherPriv::ensure_stitcher() {
   absl::MutexLock lk(&stitcher_mu_);
   if (!has_stitcher()) {
     hm::pano::ControlMasks control_masks;
-    const std::string load_directory =
-        artifacts->load_snapshot ? artifacts->load_snapshot->directory().string() : config_file_;
-    hm::ScopedStepTimer masks_timer("stitcher", "load-masks");
-    const bool loaded = control_masks.load(load_directory, max_output_width_);
+    // From the renderer's images when the lock handed them over, else from the snapshot's files.
+    hm::ScopedStepTimer masks_timer("stitcher", "load-masks", artifacts->rendered ? "rendered images" : "");
+    const absl::Status masks_status =
+        hm::stitching::LoadControlMasks(&*artifacts, config_file_, max_output_width_, &control_masks);
     masks_timer.Stop();
+    // Only the cross-check of handed-over images against the published files fails this way.
+    if (absl::IsDataLoss(masks_status))
+      return masks_status;
+    const bool loaded = masks_status.ok();
     if (loaded && artifacts->load_snapshot) {
       hm::ScopedStepTimer verify_timer("stitcher", "load-verify");
       const absl::Status snapshot_status = artifacts->load_snapshot->verify();

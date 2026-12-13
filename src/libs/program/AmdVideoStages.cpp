@@ -13,6 +13,7 @@
 #include "hstream/src/libs/media/CameraDisplayCaps.h"
 #include "hstream/src/libs/program/VaProgramOutput.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/ControlMaskImages.h"
 
 namespace hm::program {
 namespace {
@@ -145,16 +146,19 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
   if (!maximum_frames)
     return absl::InvalidArgumentError("Stitcher requires an explicit panorama frame bound");
   try {
-    // Validate/pin the complete saved artifact set before creating GPU state.
-    auto artifacts = Take(stitching::lock_stitching_artifacts_for_load(config.game_directory, 0));
+    // Validate/pin the complete saved artifact set before creating GPU state. The lock and the
+    // loader are the ones the shared stitcher element uses, so a generation this process
+    // rendered itself is taken from the renderer's images here too.
+    auto artifacts = Take(stitching::lock_stitching_artifacts_for_stitcher(config.game_directory, 0));
     Require(
         artifacts.artifact_lock && artifacts.load_snapshot,
         absl::FailedPreconditionError("Program requires compatible saved stitching artifacts"));
     Status(ValidateLockedProgramCalibration(config.game_directory, config.calibration, *artifacts.artifact_lock));
     pano::ControlMasks masks;
+    const absl::Status loaded = stitching::LoadControlMasks(&artifacts, config.game_directory, 0, &masks);
     Require(
-        masks.load(artifacts.load_snapshot->directory().string(), 0),
-        absl::FailedPreconditionError("Cannot load pinned Program control masks"));
+        loaded.ok(),
+        absl::IsDataLoss(loaded) ? loaded : absl::FailedPreconditionError("Cannot load pinned Program control masks"));
     Status(artifacts.load_snapshot->verify());
     Require(
         masks.canvas_width() == artifacts.canvas_size.width && masks.canvas_height() == artifacts.canvas_size.height,

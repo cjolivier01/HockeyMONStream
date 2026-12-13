@@ -288,6 +288,26 @@ class HuginProject {
       std::optional<PanoramaRendered>* rendered,
       const std::function<bool()>& is_cancelled = {});
 
+  // The first stitcher load after an in-process render takes the renderer's
+  // images instead of decoding the files it has just published. Configure and
+  // Reframe offer what a published render's maps and seam were encoded from,
+  // under the logical id and fingerprint of the generation they published; one
+  // offer is kept for the process, and each publication through them replaces
+  // it. TakeRenderedImages hands the images out once, to a loader that holds
+  // the artifact lock and has found the published sidecar naming that id and
+  // fingerprint with its bindings unchanged
+  // (stitch_artifact_bound_identity_locked): nobody has published, rolled back
+  // or replaced a file since. HM_STITCH_HANDOFF=0 in the environment keeps
+  // nothing, so that every load decodes the published files.
+  static void OfferRenderedImages(
+      const std::string& generation_id,
+      const std::string& fingerprint,
+      PanoramaRendered images);
+  static bool HasRenderedImages(const std::string& generation_id, const std::string& fingerprint);
+  static std::shared_ptr<const PanoramaRendered> TakeRenderedImages(
+      const std::string& generation_id,
+      const std::string& fingerprint);
+
   // Builds all Hugin products in a private same-filesystem directory and only
   // publishes them into game_dir after every required mapping has validated.
   // An owned solve publishes matching complete calibration state and pending

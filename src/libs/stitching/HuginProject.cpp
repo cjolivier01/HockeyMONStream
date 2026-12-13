@@ -20,6 +20,7 @@
 #include <locale>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <sstream>
@@ -2470,11 +2471,38 @@ absl::Status run_nona(
   return absl::OkStatus();
 }
 
+// The one offer of rendered images a process keeps (HuginProject::OfferRenderedImages). Leaked
+// on purpose: a stitcher thread may still be loading when static destructors run.
+struct RenderedOffer {
+  std::mutex mutex;
+  std::string generation_id;
+  std::string fingerprint;
+  std::shared_ptr<const PanoramaRendered> images;
+};
+
+RenderedOffer& rendered_offer() {
+  static RenderedOffer* const offer = new RenderedOffer;
+  return *offer;
+}
+
+// Forgets the offer: a publication is about to replace the generation it belongs to.
+void withdraw_rendered_images() {
+  RenderedOffer& offer = rendered_offer();
+  std::shared_ptr<const PanoramaRendered> released;
+  std::lock_guard<std::mutex> lock(offer.mutex);
+  released = std::move(offer.images);
+  offer.generation_id.clear();
+  offer.fingerprint.clear();
+}
+
+// `rendered` receives, when the staged maps and seam are an in-process render's and validated as
+// such, what they were encoded from.
 absl::Status render_staged_project(
     const fs::path& staging,
     const std::vector<FeatureMatch>& matches,
     const HuginProject::Options& options,
-    const StitchProjectionFraming& effective_projection_framing);
+    const StitchProjectionFraming& effective_projection_framing,
+    std::optional<PanoramaRendered>* rendered_images);
 
 absl::Status publish_artifacts(
     const fs::path& staging,
@@ -3683,7 +3711,8 @@ absl::Status HuginProject::Configure(
           options.is_cancelled));
     }
   }
-  HM_RETURN_IF_ERROR(render_staged_project(staging, matches, options, effective_projection_framing));
+  std::optional<PanoramaRendered> rendered;
+  HM_RETURN_IF_ERROR(render_staged_project(staging, matches, options, effective_projection_framing, &rendered));
   auto config_transaction = GameConfigTransactionLock::Acquire(game_dir);
   if (!config_transaction.ok())
     return config_transaction.status();
@@ -3765,10 +3794,15 @@ absl::Status HuginProject::Configure(
   prepare_timer.Stop();
   if (!prepared_publication.ok())
     return prepared_publication.status();
+  const std::string generation_id = prepared_publication->generation_id();
+  const std::string fingerprint = prepared_publication->fingerprint();
   {
     hm::ScopedStepTimer timer("calibration", "publish-commit");
     status = publish_artifacts(staging, game_dir, *prepared_publication, &cleanup.prepared, selected_config);
   }
+  // The artifact lock is still held: no loader can look at the sidecar before the offer is made.
+  if (status.ok() && rendered.has_value())
+    OfferRenderedImages(generation_id, fingerprint, std::move(*rendered));
   if (status.ok() && options.progress)
     options.progress("canvas", "complete", "Stitch maps and panorama preview are ready");
   return status;
@@ -3911,9 +3945,14 @@ absl::Status render_staged_project(
     const fs::path& staging,
     const std::vector<FeatureMatch>& matches,
     const HuginProject::Options& options,
-    const StitchProjectionFraming& effective_projection_framing) {
+    const StitchProjectionFraming& effective_projection_framing,
+    std::optional<PanoramaRendered>* rendered_images) {
   absl::Status status;
   std::error_code error;
+  rendered_images->reset();
+  // The generation the last offer belongs to is about to be replaced, and its images are as
+  // large as the ones this render makes.
+  withdraw_rendered_images();
   if (options.progress)
     options.progress("canvas", "started", "Building stitch maps and panorama preview");
   std::optional<double> output_scale;
@@ -4326,10 +4365,45 @@ absl::Status render_staged_project(
     return status;
   if (options.is_cancelled && options.is_cancelled())
     return absl::CancelledError("Hugin calibration cancelled before publication");
+  *rendered_images = std::move(rendered);
   return absl::OkStatus();
 }
 
 } // namespace
+
+void HuginProject::OfferRenderedImages(
+    const std::string& generation_id,
+    const std::string& fingerprint,
+    PanoramaRendered images) {
+  withdraw_rendered_images();
+  const char* const handoff = std::getenv("HM_STITCH_HANDOFF");
+  if (generation_id.empty() || fingerprint.empty() || (handoff != nullptr && std::strcmp(handoff, "0") == 0))
+    return;
+  auto kept = std::make_shared<const PanoramaRendered>(std::move(images));
+  RenderedOffer& offer = rendered_offer();
+  std::lock_guard<std::mutex> lock(offer.mutex);
+  offer.generation_id = generation_id;
+  offer.fingerprint = fingerprint;
+  offer.images = std::move(kept);
+}
+
+bool HuginProject::HasRenderedImages(const std::string& generation_id, const std::string& fingerprint) {
+  RenderedOffer& offer = rendered_offer();
+  std::lock_guard<std::mutex> lock(offer.mutex);
+  return offer.images != nullptr && offer.generation_id == generation_id && offer.fingerprint == fingerprint;
+}
+
+std::shared_ptr<const PanoramaRendered> HuginProject::TakeRenderedImages(
+    const std::string& generation_id,
+    const std::string& fingerprint) {
+  RenderedOffer& offer = rendered_offer();
+  std::lock_guard<std::mutex> lock(offer.mutex);
+  if (offer.images == nullptr || offer.generation_id != generation_id || offer.fingerprint != fingerprint)
+    return nullptr;
+  offer.generation_id.clear();
+  offer.fingerprint.clear();
+  return std::move(offer.images);
+}
 
 absl::Status HuginProject::ValidateStagedRender(
     const fs::path& staging,
@@ -4559,7 +4633,8 @@ absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOption
   }
   if (request.progress)
     request.progress("projection", "complete", "Reviewed projection is ready; saved alignment was retained");
-  HM_RETURN_IF_ERROR(render_staged_project(staging, {}, options, framing));
+  std::optional<PanoramaRendered> rendered;
+  HM_RETURN_IF_ERROR(render_staged_project(staging, {}, options, framing, &rendered));
   std::string reframed_project;
   HM_ASSIGN_OR_RETURN(reframed_project, ReadProject(staging / "autooptimiser_out.pto"));
   HM_RETURN_IF_ERROR(ValidateReframeAlignment(
@@ -4585,9 +4660,13 @@ absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOption
   prepare_timer.Stop();
   if (!prepared.ok())
     return prepared.status();
+  const std::string generation_id = prepared->generation_id();
+  const std::string fingerprint = prepared->fingerprint();
   hm::ScopedStepTimer commit_timer("calibration", "publish-commit");
   const auto published = publish_artifacts(staging, game_dir, *prepared, &cleanup.prepared, selected_config);
   commit_timer.Stop();
+  if (published.ok() && rendered.has_value())
+    OfferRenderedImages(generation_id, fingerprint, std::move(*rendered));
   if (published.ok() && request.progress)
     request.progress("canvas", "complete", "Edited stitch maps published with the saved camera alignment");
   return published;

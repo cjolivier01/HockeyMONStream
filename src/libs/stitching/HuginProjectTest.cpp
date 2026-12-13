@@ -20,6 +20,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -797,6 +798,15 @@ absl::StatusOr<YAML::Node> selected_frame_config(
   return config;
 }
 
+// The identity the published sidecar of `game` names, when its bindings are the files' own.
+std::optional<hm::stitching::StitchArtifactContentIdentity> published_identity(const std::filesystem::path& game) {
+  auto lock = hm::stitching::HuginProject::RecoverAndLock(game);
+  if (!lock.ok())
+    return std::nullopt;
+  auto bound = hm::stitching::stitch_artifact_bound_identity_locked(game);
+  return bound.ok() ? *bound : std::nullopt;
+}
+
 // The same Configure with the native renderer. The fake Hugin tools author the project, a fake
 // pano_trafo is its geometry, and nona and enblend stay out of it until the renderer declines.
 bool test_native_renderer(
@@ -885,7 +895,47 @@ bool test_native_renderer(
             panorama.at<cv::Vec4b>(25, 0) == cv::Vec4b(11, 12, 13, 255) &&
             panorama.at<cv::Vec4b>(25, 93) == cv::Vec4b(21, 22, 23, 255),
         "the native panorama must show each camera's pixels on its own side");
+
+    // The publication offers what it rendered to the stitcher's first load, under the identity
+    // its sidecar carries, and the offer is taken once.
+    lock = absl::UnknownError("released");
+    const auto identity = published_identity(game);
+    ok &= expect(
+        identity.has_value() && HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint) &&
+            !HuginProject::HasRenderedImages(identity->generation_id, std::string(64, '0')),
+        "a native publication must offer its rendered images under its published identity");
+    const auto images = identity ? HuginProject::TakeRenderedImages(identity->generation_id, identity->fingerprint)
+                                 : std::shared_ptr<const hm::stitching::PanoramaRendered>();
+    bool faithful = images != nullptr && images->maps.canvas.size() == cv::Size(94, 50) &&
+        images->labels.size() == seam.size() && cv::norm(images->labels, seam, cv::NORM_INF) == 0;
+    for (int camera = 0; camera < 2 && faithful; ++camera) {
+      const std::string prefix = "mapping_000" + std::to_string(camera);
+      const cv::Mat columns = cv::imread((state / (prefix + "_x.tif")).string(), cv::IMREAD_UNCHANGED);
+      const cv::Mat rows = cv::imread((state / (prefix + "_y.tif")).string(), cv::IMREAD_UNCHANGED);
+      const auto& map = images->maps.cameras[static_cast<size_t>(camera)];
+      faithful = map.x.size() == columns.size() && cv::norm(map.x, columns, cv::NORM_INF) == 0 &&
+          cv::norm(map.y, rows, cv::NORM_INF) == 0;
+    }
+    ok &= expect(faithful, "the offered images must be what the published maps and seam decode to");
+    ok &= expect(
+        identity.has_value() && !HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint) &&
+            HuginProject::TakeRenderedImages(identity->generation_id, identity->fingerprint) == nullptr,
+        "offered images must be taken once");
   }
+
+  // HM_STITCH_HANDOFF=0 keeps nothing of a render: every stitcher load then decodes the files.
+  ::setenv("HM_STITCH_HANDOFF", "0", 1);
+  {
+    const fs::path file_load_game = root / "native-file-load-game";
+    fs::create_directories(file_load_game);
+    const auto published = HuginProject::Configure(file_load_game, left, right, matches, options);
+    const auto identity = published.ok() ? published_identity(file_load_game) : std::nullopt;
+    ok &= expect(
+        published.ok() && identity.has_value() &&
+            !HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint),
+        "HM_STITCH_HANDOFF=0 must publish a native render without offering its images");
+  }
+  ::unsetenv("HM_STITCH_HANDOFF");
 
   // Promotion copies a generation and validates the copy from its files, as an experiment's
   // selection does: the compact maps, placement files and seam have to pass as nona's do.
@@ -969,6 +1019,11 @@ bool test_native_renderer(
         declined.ok() && count(nona_invocations) == nona_before + 2 &&
             count(enblend_invocations) == enblend_before + 1 && fs::exists(saved_state(fallback_game) / "panorama.tif"),
         "a declined native render must fall back to one nona pass and one enblend pass");
+    const auto fallback_identity = declined.ok() ? published_identity(fallback_game) : std::nullopt;
+    ok &= expect(
+        fallback_identity.has_value() &&
+            !HuginProject::HasRenderedImages(fallback_identity->generation_id, fallback_identity->fingerprint),
+        "a generation nona and enblend rendered must offer no images");
     const std::string enblend_runs = read_text_file(enblend_invocations);
     const std::string last_run = "run wait=" + policy + "\n";
     ok &= expect(
@@ -1598,6 +1653,13 @@ bool test_native_reframe(const std::filesystem::path& root) {
             right.size() == left.size() && opaque(left) != opaque(right) &&
             panorama.at<cv::Vec4b>(16, 0) == opaque(left) && panorama.at<cv::Vec4b>(16, 62) == opaque(right),
         "the native panorama of a reframed view must show each camera on its own side");
+
+    // A reframe offers what it rendered as a solve does.
+    const auto reframed_identity = published_identity(game);
+    ok &= expect(
+        reframed_identity.has_value() &&
+            HuginProject::HasRenderedImages(reframed_identity->generation_id, reframed_identity->fingerprint),
+        "a native reframe must offer its rendered images under its published identity");
 
     // A second reframe starts from the compact generation the first one published: its maps are
     // not read, and its stills and project are, as they are of any other generation.

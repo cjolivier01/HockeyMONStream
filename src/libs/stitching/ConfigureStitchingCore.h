@@ -102,6 +102,10 @@ struct LockedStitchingArtifacts {
   std::string generation_id;
   std::string artifact_revision;
   bool content_validated{false};
+  // Only from lock_stitching_artifacts_for_stitcher: what the in-process render that published
+  // this generation encoded its maps and seam from. The snapshot then holds no files and its
+  // directory is empty; LoadControlMasks fills the stitcher's masks from these images.
+  std::shared_ptr<const PanoramaRendered> rendered;
 };
 
 struct LockedCanvasRegenerationCheck {
@@ -177,6 +181,23 @@ absl::StatusOr<LockedStitchingArtifacts> lock_validated_stitching_artifacts(
 // Performs authoritative validation and creates a private stable snapshot for
 // a loader that cannot consume the already-pinned artifact descriptors.
 absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_load(
+    const std::string& game_dir,
+    size_t max_output_width = 0);
+
+// lock_stitching_artifacts_for_load for the live stitcher's own load, on either
+// GPU backend. When this process rendered and published the generation in
+// process and nothing has changed it since, the load is handed the renderer's
+// images (LockedStitchingArtifacts::rendered) instead of a snapshot of the
+// files: the published sidecar names the id and fingerprint of that render
+// with its bindings unchanged, under the artifact lock, and the checks on the
+// published files that do not decode them still run. The images are what the
+// published bytes were encoded from, not a decode of those bytes; what was
+// published is checked again by verify(), which compares the sidecar and the
+// bindings and, where metadata is untrusted, hashes the published files. One
+// load gets the images; a later one, another process, and any generation that
+// was published, rolled back or rewritten in between load from the files.
+// HM_STITCH_HANDOFF=0 in the environment makes every load do that.
+absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_stitcher(
     const std::string& game_dir,
     size_t max_output_width = 0);
 

@@ -170,6 +170,34 @@ validates the other path, and each has to equal its image, or publication fails 
 do not describe the staged placement, or a staged seam that does not fill the canvas, are not used: such a generation
 is validated from its files alone.
 
+The stitcher's first load after such a render does not decode the published files either. Once the generation is
+committed, `HuginProject::Configure` and `Reframe` keep the validated images under the logical id and fingerprint
+written to the generation's sidecar: one offer a process, replaced by the next publication through either. Both
+backends' stitcher stages lock the artifacts with `lock_stitching_artifacts_for_stitcher` and fill hm-cupano's
+`ControlMasks` with `stitching/ControlMaskImages`. Under the artifact lock that call runs the checks on the published
+files that do not decode them (the dependency order, the byte bounds, the placement tags and map headers, the
+provenance against the configuration, the seam's layout) and then reads the sidecar: when it names the offered id and
+fingerprint and the bindings it recorded are the files' bindings now, nobody has published, rolled back or replaced a
+file since the render, and the load takes the images. `FillControlMasks` hands them to hm-cupano as its own loader
+would have left them: the four maps, the positions moved so that the smaller of each coordinate is zero, and the seam
+as 1 where camera 0 is used; `control_mask_images_test` holds that equal to `ControlMasks::load` of the same render's
+files in both forms. No snapshot is made, nothing is hashed before the masks exist, and the images are released when
+the masks are filled, so they are held for the time between publication and the load.
+
+This changes what the first load proves. A load from the files decodes the bytes whose hash is in the sidecar; this
+one uses the images those bytes were encoded from and never decodes them. What still looks at the published files:
+the checks above before the images are taken, and after the masks are filled the same `verify()` every load ends
+with, which compares the sidecar and every artifact's binding with what they were when the load began and, where
+metadata is not trusted (NFS, SMB, FUSE), hashes the published files against the sidecar's fingerprint. A file that
+was replaced or rewritten is therefore still found; a published file that is intact and does not decode to what was
+rendered is not, which is what the encoder tests and the two cross-checks are for. The hand-over goes to one load.
+Every later load in the process (the rebuild for playback, a seek's reconstruction), every other process, every other
+reader of the load API (`lock_stitching_artifacts_for_load`: the export, the overlap analysis) and every generation
+`nona` and `enblend` rendered load from the files as before. `HM_STITCH_HANDOFF=0` in the environment keeps no
+images, so that the first load reads the files too, and `HM_STITCH_VERIFY_HANDOFF=1` makes the load that takes the
+images also decode the published files and fail with a data-loss status unless they give the same maps, seam and
+positions.
+
 A render that fails without declining takes the same path, after `Native stitch render failed (status); rendering with
 nona and enblend`. The renderer is new and the two tools are the reference, so an error inside it (an exception,
 memory, a file it could not write) does not stop a calibration they can finish. What is wrong with the input stops it

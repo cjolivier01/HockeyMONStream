@@ -3,6 +3,7 @@
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/stitching/ControlMaskImages.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/LoadSnapshotScratch.h"
@@ -75,18 +76,21 @@ std::string read_file_bytes(const std::filesystem::path& path) {
 
 // Changes one byte in place and puts the modification time back: what a
 // filesystem with unreliable metadata might not show.
-bool rewrite_in_place_keeping_mtime(const std::filesystem::path& path) {
+// `offset` is the byte to change; the middle of the file when negative.
+bool rewrite_in_place_keeping_mtime(const std::filesystem::path& path, std::streamoff offset = -1) {
   const auto preserved = std::filesystem::last_write_time(path);
   std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
   file.seekg(0, std::ios::end);
   const std::streamoff size = file.tellg();
-  if (size <= 0)
+  if (size <= 0 || offset >= size)
     return false;
+  if (offset < 0)
+    offset = size / 2;
   char byte = 0;
-  file.seekg(size / 2);
+  file.seekg(offset);
   file.get(byte);
   byte ^= 0x5a;
-  file.seekp(size / 2);
+  file.seekp(offset);
   file.put(byte);
   file.flush();
   const bool written = file.good();
@@ -3613,11 +3617,8 @@ std::array<cv::Mat, 2> compact_fixture_stills() {
 }
 
 // A generation as the in-process renderer publishes it by default: its files are the renderer's
-// own, in the compact form. `maps` and `seam` receive what those files were encoded from.
-bool write_compact_stitching_artifacts(
-    const fs::path& dir,
-    hm::stitching::PanoramaMaps* maps = nullptr,
-    hm::stitching::PanoramaSeam* seam = nullptr) {
+// own, in the compact form. `rendered` receives what those files were encoded from.
+bool write_compact_stitching_artifacts(const fs::path& dir, hm::stitching::PanoramaRendered* rendered = nullptr) {
   using namespace hm::stitching;
   fs::create_directories(dir);
   const fs::path state = saved_state(dir);
@@ -3634,23 +3635,11 @@ bool write_compact_stitching_artifacts(
   PanoramaArtifactOptions options;
   options.transform = compact_fixture_transform();
   options.format = PanoramaArtifactFormat::kCompact;
-  const absl::Status rendered = RenderPanoramaArtifacts(state, options);
-  if (!rendered.ok()) {
-    std::cerr << "the compact fixture must render: " << rendered << std::endl;
+  options.rendered = rendered;
+  const absl::Status status = RenderPanoramaArtifacts(state, options);
+  if (!status.ok()) {
+    std::cerr << "the compact fixture must render: " << status << std::endl;
     return false;
-  }
-  if (maps != nullptr || seam != nullptr) {
-    PanoramaGeometry geometry;
-    geometry.crop = cv::Rect(0, 0, kCompactCanvasWidth, kCompactCanvasHeight);
-    geometry.sources = {cv::Size(120, 80), cv::Size(120, 80)};
-    auto computed = ComputePanoramaMaps(geometry, options.transform);
-    auto found = computed.ok() ? ComputePanoramaSeam(*computed, stills) : computed.status();
-    if (!found.ok())
-      return false;
-    if (maps != nullptr)
-      *maps = *computed;
-    if (seam != nullptr)
-      *seam = *found;
   }
   return write_canvas_provenance(dir, /*max_output_width=*/0, kCompactCanvasWidth, kCompactCanvasHeight);
 }
@@ -3659,21 +3648,23 @@ bool same_image(const cv::Mat& first, const cv::Mat& second) {
   return first.type() == second.type() && first.size() == second.size() && cv::norm(first, second, cv::NORM_INF) == 0;
 }
 
-// The stitcher's loader on a load snapshot, against the renderer's own maps and seam.
-bool control_masks_match(
-    const fs::path& directory,
-    const hm::stitching::PanoramaMaps& maps,
-    const hm::stitching::PanoramaSeam& seam) {
-  hm::pano::ControlMasks masks;
-  if (!masks.load(directory.string(), 0))
-    return false;
+// The stitcher's control masks against the renderer's own maps and seam.
+bool control_masks_match(const hm::pano::ControlMasks& masks, const hm::stitching::PanoramaRendered& rendered) {
+  const auto& maps = rendered.maps;
   return same_image(masks.img1_col, maps.cameras[0].x) && same_image(masks.img1_row, maps.cameras[0].y) &&
       same_image(masks.img2_col, maps.cameras[1].x) && same_image(masks.img2_row, maps.cameras[1].y) &&
       masks.positions.size() == 2 && masks.positions[0].xpos == maps.cameras[0].rectangle.x - maps.canvas.x &&
       masks.positions[1].xpos == maps.cameras[1].rectangle.x - maps.canvas.x &&
       masks.positions[0].ypos == maps.cameras[0].rectangle.y - maps.canvas.y &&
       masks.positions[1].ypos == maps.cameras[1].rectangle.y - maps.canvas.y &&
-      cv::countNonZero((masks.whole_seam_mask_image == 1) != (seam.labels == 0)) == 0;
+      masks.whole_seam_mask_image.size() == rendered.labels.size() &&
+      cv::countNonZero((masks.whole_seam_mask_image == 1) != (rendered.labels == 0)) == 0;
+}
+
+// hm-cupano's loader on a directory of files, against the renderer's own maps and seam.
+bool control_masks_match(const fs::path& directory, const hm::stitching::PanoramaRendered& rendered) {
+  hm::pano::ControlMasks masks;
+  return masks.load(directory.string(), 0) && control_masks_match(masks, rendered);
 }
 
 // Every check a load makes of a generation, on one in the compact form: the content checks of a
@@ -3682,9 +3673,8 @@ bool control_masks_match(
 bool expect_compact_generation_loads(const fs::path& tmpdir) {
   const fs::path dir = tmpdir / "compact_generation";
   fs::remove_all(dir);
-  hm::stitching::PanoramaMaps maps;
-  hm::stitching::PanoramaSeam seam;
-  if (!write_compact_stitching_artifacts(dir, &maps, &seam))
+  hm::stitching::PanoramaRendered rendered;
+  if (!write_compact_stitching_artifacts(dir, &rendered))
     return false;
   // What makes the generation compact, so that the cases below mean what they say.
   TIFF* placement = TIFFOpen((saved_state(dir) / "mapping_0000.tif").c_str(), "r");
@@ -3722,7 +3712,7 @@ bool expect_compact_generation_loads(const fs::path& tmpdir) {
     const bool loaded = load.ok() && load->artifact_lock && load->load_snapshot &&
         load->canvas_size.width == static_cast<size_t>(kCompactCanvasWidth) &&
         load->canvas_size.height == static_cast<size_t>(kCompactCanvasHeight) && !load->generation_id.empty();
-    const bool masks = loaded && control_masks_match(load->load_snapshot->directory(), maps, seam);
+    const bool masks = loaded && control_masks_match(load->load_snapshot->directory(), rendered);
     const bool verified = loaded && load->load_snapshot->verify().ok();
     ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
     if (!loaded || !masks || !verified) {
@@ -3732,6 +3722,237 @@ bool expect_compact_generation_loads(const fs::path& tmpdir) {
       return false;
     }
   }
+  return true;
+}
+
+// The identity a publication leaves in the sidecar, for a fixture whose files were written
+// directly: the first generation query writes the sidecar a publication would have written.
+std::optional<hm::stitching::StitchArtifactContentIdentity> published_identity(const fs::path& dir) {
+  auto lock = hm::stitching::HuginProject::RecoverAndLock(dir);
+  if (!lock.ok() || !hm::stitching::HuginProject::GenerationId(dir, **lock).ok())
+    return std::nullopt;
+  auto bound = hm::stitching::stitch_artifact_bound_identity_locked(dir);
+  return bound.ok() ? *bound : std::nullopt;
+}
+
+// The stitcher's first load after an in-process render takes the renderer's images, and only
+// then: the published sidecar has to name that render with its bindings unchanged, one load
+// gets the images, and what was published is still checked afterwards.
+bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
+  using hm::stitching::HuginProject;
+  using hm::stitching::LoadControlMasks;
+  using hm::stitching::lock_stitching_artifacts_for_stitcher;
+  using hm::stitching::PanoramaRendered;
+  const fs::path dir = tmpdir / "stitcher_handoff";
+  ::unsetenv("HM_STITCH_HANDOFF");
+  ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
+  PanoramaRendered rendered;
+  std::optional<hm::stitching::StitchArtifactContentIdentity> identity;
+  const auto publish = [&] {
+    fs::remove_all(dir);
+    identity.reset();
+    if (write_compact_stitching_artifacts(dir, &rendered))
+      identity = published_identity(dir);
+    return identity.has_value();
+  };
+  const auto offer = [&] {
+    HuginProject::OfferRenderedImages(identity->generation_id, identity->fingerprint, rendered);
+  };
+  const auto snapshots = [&] {
+    return snapshot_directories(scratch_snapshot_root(), "snapshot-").size() +
+        snapshot_directories(saved_state(dir), "hstream-control-mask-snapshot-").size();
+  };
+  // What a load reports: whether it was handed the images, and whether its masks are the render's.
+  struct Loaded {
+    bool ok{false};
+    bool handed_over{false};
+    bool masks{false};
+    absl::Status verified;
+    std::string generation;
+  };
+  const auto load = [&](bool for_stitcher = true) {
+    Loaded result;
+    auto locked = for_stitcher ? lock_stitching_artifacts_for_stitcher(dir.string())
+                               : hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+    if (!locked.ok() || !locked->artifact_lock || !locked->load_snapshot) {
+      result.verified = locked.ok() ? absl::NotFoundError("not configured") : locked.status();
+      return result;
+    }
+    result.ok = true;
+    result.handed_over = locked->rendered != nullptr;
+    // Handed-over images come without a snapshot of the files, and the other way round.
+    if (result.handed_over != locked->load_snapshot->directory().empty())
+      result.ok = false;
+    result.generation = locked->generation_id;
+    hm::pano::ControlMasks masks;
+    result.masks = LoadControlMasks(&*locked, dir.string(), 0, &masks).ok() && control_masks_match(masks, rendered) &&
+        locked->rendered == nullptr;
+    result.verified = locked->load_snapshot->verify();
+    return result;
+  };
+  const auto fail = [](const std::string& message, const Loaded& loaded) {
+    std::cerr << message << ": ok=" << loaded.ok << " handed_over=" << loaded.handed_over << " masks=" << loaded.masks
+              << " verified=" << loaded.verified << std::endl;
+    return false;
+  };
+
+  for (const bool unreliable : {false, true}) {
+    if (!publish())
+      return false;
+    if (unreliable)
+      ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+    // The load API of every other reader never hands images over, and leaves the offer alone.
+    offer();
+    Loaded loaded = load(/*for_stitcher=*/false);
+    if (!loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok() ||
+        !HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint)) {
+      ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+      return fail("a load that is not the stitcher's must read the files and leave the images", loaded);
+    }
+    // The stitcher's first load: no snapshot, no decode of the seam, no pass over the files
+    // before the masks exist. The verification afterwards hashes them where metadata is untrusted.
+    const uint64_t decodes = HuginProject::SeamDecodesForTesting();
+    const uint64_t passes = hm::stitching::stitch_artifact_fingerprint_passes_for_testing();
+    auto locked = lock_stitching_artifacts_for_stitcher(dir.string());
+    const bool handed_over = locked.ok() && locked->artifact_lock && locked->load_snapshot &&
+        locked->rendered != nullptr && locked->load_snapshot->directory().empty() &&
+        locked->generation_id == identity->generation_id && locked->content_validated &&
+        locked->canvas_size.width == static_cast<size_t>(kCompactCanvasWidth) &&
+        locked->canvas_size.height == static_cast<size_t>(kCompactCanvasHeight) && snapshots() == 0 &&
+        HuginProject::SeamDecodesForTesting() == decodes &&
+        hm::stitching::stitch_artifact_fingerprint_passes_for_testing() == passes &&
+        !HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint);
+    hm::pano::ControlMasks masks;
+    const bool filled = handed_over && LoadControlMasks(&*locked, dir.string(), 0, &masks).ok() &&
+        control_masks_match(masks, rendered) && control_masks_match(saved_state(dir), rendered) &&
+        locked->rendered == nullptr;
+    const absl::Status verified = handed_over ? locked->load_snapshot->verify() : absl::UnknownError("no hand-over");
+    const uint64_t verify_passes = hm::stitching::stitch_artifact_fingerprint_passes_for_testing() - passes;
+    locked = absl::UnknownError("released");
+    if (!handed_over || !filled || !verified.ok() || verify_passes != (unreliable ? 1u : 0u)) {
+      ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+      std::cerr << "the stitcher's first load after a render must take the renderer's images: unreliable=" << unreliable
+                << " handed_over=" << handed_over << " filled=" << filled << " verified=" << verified
+                << " passes during verify=" << verify_passes << std::endl;
+      return false;
+    }
+    // One load gets them: the next one, as after a pipeline rebuild, reads the files.
+    loaded = load();
+    if (!loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok() ||
+        loaded.generation != identity->generation_id) {
+      ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+      return fail("a second load must read the files of the same generation", loaded);
+    }
+
+    // A published map rewritten after the images were handed over: the verification that follows
+    // every load still looks at what was published. Where metadata is trusted the rewrite shows
+    // in the file's times and the bindings have moved. Where it is not, the times are put back,
+    // and the content hash no longer matches the sidecar.
+    offer();
+    locked = lock_stitching_artifacts_for_stitcher(dir.string());
+    const bool again = locked.ok() && locked->rendered != nullptr;
+    // Byte 16 lies in the map's first compressed strip: the file still has its header and tags.
+    const fs::path map = saved_state(dir) / "mapping_0001_y.tif";
+    const bool rewritten = unreliable
+        ? rewrite_in_place_keeping_mtime(map, 16)
+        : (fs::last_write_time(map, fs::last_write_time(map) + std::chrono::seconds(1)), true);
+    const absl::Status changed = again ? locked->load_snapshot->verify() : absl::UnknownError("no hand-over");
+    locked = absl::UnknownError("released");
+    ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+    if (!again || !rewritten || !(unreliable ? absl::IsFailedPrecondition(changed) : absl::IsAborted(changed))) {
+      std::cerr << "a published map changed after the hand-over must fail the load's verification: unreliable="
+                << unreliable << " handed_over=" << again << " status=" << changed << std::endl;
+      return false;
+    }
+  }
+
+  // A file whose binding moved before the load: the sidecar no longer describes what is there.
+  if (!publish())
+    return false;
+  offer();
+  const fs::path seam = saved_state(dir) / "seam_file.png";
+  fs::last_write_time(seam, fs::last_write_time(seam) + std::chrono::seconds(1));
+  Loaded loaded = load();
+  if (!loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok())
+    return fail("a load must read the files once a published file's binding has moved", loaded);
+
+  // A sidecar that names another generation of the same bytes, as a rollback or another
+  // publisher leaves it.
+  if (!publish())
+    return false;
+  offer();
+  std::string sidecar = read_file_bytes(saved_state(dir) / "stitching_generation_id");
+  const size_t digit = sidecar.find("sha256=");
+  if (digit == std::string::npos)
+    return false;
+  sidecar[digit + 7] = sidecar[digit + 7] == '0' ? '1' : '0';
+  if (!write_text_file(saved_state(dir) / "stitching_generation_id", sidecar))
+    return false;
+  loaded = load();
+  if (!loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok() ||
+      loaded.generation == identity->generation_id)
+    return fail("a load must read the files when the sidecar names another generation", loaded);
+
+  // A second publication before the load: the files are another generation's, and so is the load.
+  if (!publish())
+    return false;
+  offer();
+  const fs::path other = tmpdir / "stitcher_handoff_other";
+  fs::remove_all(other);
+  const absl::Status promoted = write_compact_stitching_artifacts(other) ? HuginProject::PromoteArtifacts(other, dir)
+                                                                         : absl::UnknownError("no second fixture");
+  if (!promoted.ok()) {
+    std::cerr << "a second generation must be published over the rendered one: " << promoted << std::endl;
+    return false;
+  }
+  loaded = load();
+  if (!loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok() ||
+      loaded.generation == identity->generation_id)
+    return fail("a load after a second publication must read the new generation's files", loaded);
+
+  // Images of another canvas under the published identity are not taken, and the files' seam is
+  // then decoded as it is for any load from files.
+  if (!publish())
+    return false;
+  PanoramaRendered wrong = rendered;
+  wrong.maps.canvas.width += 1;
+  HuginProject::OfferRenderedImages(identity->generation_id, identity->fingerprint, wrong);
+  const uint64_t decodes = HuginProject::SeamDecodesForTesting();
+  loaded = load();
+  if (!loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok() ||
+      HuginProject::SeamDecodesForTesting() == decodes)
+    return fail("images that are not the published canvas's must be dropped and the files validated", loaded);
+
+  // HM_STITCH_HANDOFF=0 keeps nothing: every load reads the files.
+  if (!publish())
+    return false;
+  ::setenv("HM_STITCH_HANDOFF", "0", 1);
+  offer();
+  const bool kept = HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint);
+  loaded = load();
+  ::unsetenv("HM_STITCH_HANDOFF");
+  if (kept || !loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok())
+    return fail("HM_STITCH_HANDOFF=0 must make the stitcher's load read the files", loaded);
+
+  // HM_STITCH_VERIFY_HANDOFF=1 holds the images to the published files as the masks are filled.
+  if (!publish())
+    return false;
+  ::setenv("HM_STITCH_VERIFY_HANDOFF", "1", 1);
+  offer();
+  loaded = load();
+  bool cross_checked = loaded.ok && loaded.handed_over && loaded.masks && loaded.verified.ok();
+  PanoramaRendered altered = rendered;
+  altered.labels = rendered.labels.clone();
+  altered.labels(cv::Rect(100, 40, 4, 4)).setTo(rendered.labels.at<uint8_t>(40, 100) == 0 ? 255 : 0);
+  HuginProject::OfferRenderedImages(identity->generation_id, identity->fingerprint, altered);
+  auto locked = lock_stitching_artifacts_for_stitcher(dir.string());
+  hm::pano::ControlMasks masks;
+  cross_checked = cross_checked && locked.ok() && locked->rendered != nullptr &&
+      absl::IsDataLoss(LoadControlMasks(&*locked, dir.string(), 0, &masks));
+  locked = absl::UnknownError("released");
+  ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
+  if (!cross_checked)
+    return fail("HM_STITCH_VERIFY_HANDOFF=1 must pass faithful images and fail ones the files do not hold", loaded);
   return true;
 }
 
@@ -4137,6 +4358,10 @@ int main() {
 
   if (!expect_compact_generation_loads(tmpdir)) {
     finish(tmpdir, 66);
+  }
+
+  if (!expect_stitcher_load_takes_rendered_images(tmpdir)) {
+    finish(tmpdir, 67);
   }
 
   if (!expect_stable_load_decodes_seam_once_and_links_stills(tmpdir)) {

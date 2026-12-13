@@ -433,6 +433,7 @@ cc_library(
         "//src/libs/media:camera_display_caps",
         "//src/libs/detection:hip_detector", "//src/libs/detection:va_detector_image",
         "//src/libs/tracking:program_tracking", "//src/libs/stitching:stitching_core",
+        "//src/libs/stitching:control_mask_images",
         "@hm-cupano//src/pano:cuda_pano",
     ],
 )

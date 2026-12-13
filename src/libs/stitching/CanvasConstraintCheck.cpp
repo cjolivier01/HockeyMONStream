@@ -1628,6 +1628,12 @@ PreparedStitchGenerationPublication::~PreparedStitchGenerationPublication() = de
 void PreparedStitchGenerationPublication::Reset() {
   impl_.reset();
 }
+std::string PreparedStitchGenerationPublication::generation_id() const {
+  return impl_ ? impl_->logical_id : std::string();
+}
+std::string PreparedStitchGenerationPublication::fingerprint() const {
+  return impl_ ? impl_->fingerprint : std::string();
+}
 PreparedStitchGenerationPublication::PreparedStitchGenerationPublication(
     PreparedStitchGenerationPublication&& other) noexcept = default;
 PreparedStitchGenerationPublication& PreparedStitchGenerationPublication::operator=(
@@ -2589,6 +2595,32 @@ absl::StatusOr<StitchArtifactContentIdentity> stitch_artifact_identity_locked(co
   if (!status.ok())
     return status;
   return stitch_artifact_content_identity_locked(game_dir);
+}
+
+absl::StatusOr<std::optional<StitchArtifactContentIdentity>> stitch_artifact_bound_identity_locked(
+    const fs::path& game) {
+  const fs::path game_dir = hm::game_storage::StateDirectory(game);
+  auto identity = read_stitch_generation_artifact(game_dir / kStitchGenerationArtifact);
+  if (!identity.ok()) {
+    if (absl::IsNotFound(identity.status()))
+      return std::optional<StitchArtifactContentIdentity>();
+    return identity.status();
+  }
+  auto parsed = parse_stitch_generation_identity(*identity);
+  if (!parsed.ok() || parsed->version != 3)
+    return std::optional<StitchArtifactContentIdentity>();
+  auto bindings = stitch_artifact_stat_id(game_dir, StitchStatIdentityFormat::kBinding);
+  if (!bindings.ok()) {
+    if (absl::IsNotFound(bindings.status()))
+      return std::optional<StitchArtifactContentIdentity>();
+    return bindings.status();
+  }
+  if (parsed->bindings != *bindings)
+    return std::optional<StitchArtifactContentIdentity>();
+  return std::optional<StitchArtifactContentIdentity>(StitchArtifactContentIdentity{
+      .generation_id = std::move(parsed->logical_id),
+      .fingerprint = std::move(parsed->fingerprint),
+  });
 }
 
 uint64_t stitch_artifact_fingerprint_passes_for_testing() {

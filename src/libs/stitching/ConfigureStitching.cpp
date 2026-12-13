@@ -2451,6 +2451,9 @@ struct StitchingArtifactLoadSnapshot::Impl {
   Impl(fs::path directory, fs::path source_directory)
       : directory(std::move(directory)), source_directory(std::move(source_directory)) {}
   ~Impl() {
+    // A load that was handed the renderer's images made no snapshot at all.
+    if (directory.empty())
+      return;
     // A snapshot on local scratch leaves with its owner and was never part of
     // the game. The game's inventory then has something to forget only when
     // this load removed a snapshot that an earlier one had left in the game.
@@ -2651,7 +2654,8 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
     size_t max_output_width,
     const std::optional<ValidatedStitchingArtifacts>& previously_validated,
     bool validate_generation_content,
-    bool create_load_snapshot) {
+    bool create_load_snapshot,
+    bool accept_rendered_images = false) {
   // A load reports where its time goes in records that tile this call:
   // load-source-check (the artifact lock and the checks on the published
   // files), load-snapshot, and for a stable snapshot load-snapshot-check and
@@ -2704,11 +2708,21 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
   std::optional<StitchSourceSizes> source_sizes;
   std::string validated_bindings;
   const bool stable_load_snapshot = create_load_snapshot && !metadata_is_reliable;
+  // The generation this process rendered and published, when the sidecar still names it with
+  // its bindings unchanged: its maps and seam can come from the renderer's images.
+  std::optional<StitchArtifactContentIdentity> rendered_identity;
+  if (accept_rendered_images) {
+    auto bound = stitch_artifact_bound_identity_locked(game_dir);
+    if (bound.ok() && bound->has_value() &&
+        HuginProject::HasRenderedImages((*bound)->generation_id, (*bound)->fingerprint))
+      rendered_identity = std::move(*bound);
+  }
   // A stable snapshot gets the seam's content check below, on the bytes that
   // are loaded. Decoding the published seam for the same check first would
   // only repeat it, so that pass does what the snapshot cannot: normalize.
+  // The renderer's labels were checked before they were published.
   const SeamValidationMode source_seam_validation = !validate_generation_content ? SeamValidationMode::kLayoutOnly
-      : stable_load_snapshot                                                     ? SeamValidationMode::kNormalizeLayout
+      : stable_load_snapshot || rendered_identity.has_value()                    ? SeamValidationMode::kNormalizeLayout
                                                                                  : SeamValidationMode::kNormalize;
   for (int attempt = 0; attempt < 2; ++attempt) {
     auto bindings_before_validation = stitch_artifact_binding_revision_locked(game_dir);
@@ -2755,6 +2769,53 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
   HM_ASSIGN_OR_RETURN(verified_bindings, stitch_artifact_binding_revision_locked(game_dir));
   if (verified_bindings != validated_bindings)
     return absl::AbortedError("Stitch artifacts changed after their content was validated");
+  if (rendered_identity.has_value()) {
+    // The checks above ran on the published files. The sidecar and the bindings are read once
+    // more, and only then are the images taken: one load gets them.
+    std::shared_ptr<const PanoramaRendered> rendered;
+    auto bound = stitch_artifact_bound_identity_locked(game_dir);
+    if (bound.ok() && bound->has_value() && (*bound)->generation_id == rendered_identity->generation_id &&
+        (*bound)->fingerprint == rendered_identity->fingerprint)
+      rendered = HuginProject::TakeRenderedImages(rendered_identity->generation_id, rendered_identity->fingerprint);
+    if (rendered != nullptr &&
+        (static_cast<size_t>(rendered->maps.canvas.width) != canvas_size.width ||
+         static_cast<size_t>(rendered->maps.canvas.height) != canvas_size.height))
+      rendered.reset();
+    if (rendered != nullptr) {
+      begin_load_step("load-snapshot");
+      load_step->set_detail("rendered images");
+      auto handed_over = std::make_unique<StitchingArtifactLoadSnapshot::Impl>(fs::path(), game_dir);
+      handed_over->expected_revision = artifact_revision;
+      handed_over->expected_generation_id = rendered_identity->generation_id;
+      handed_over->expected_fingerprint = rendered_identity->fingerprint;
+      return LockedStitchingArtifacts{
+          .source_sizes = source_sizes,
+          .artifact_lock = std::move(*artifact_lock),
+          .load_snapshot = std::make_unique<StitchingArtifactLoadSnapshot>(std::move(handed_over)),
+          .canvas_size = {.width = canvas_size.width, .height = canvas_size.height},
+          .generation_id = std::move(rendered_identity->generation_id),
+          .artifact_revision = std::move(artifact_revision),
+          .content_validated = validate_generation_content,
+          .rendered = std::move(rendered),
+      };
+    }
+    // The images went to another load or do not fit: this one reads the files, whose seam has
+    // only had its layout checked so far. A stable snapshot decodes it below.
+    if (!stable_load_snapshot && validate_generation_content) {
+      const absl::Status seam_status = HuginProject::ValidateSeamForConfiguredArtifacts(
+          hm::game_storage::StateDirectory(game_dir) / "seam_file.png",
+          static_cast<int>(canvas_size.width),
+          static_cast<int>(canvas_size.height),
+          static_cast<int>(canvas_size.width),
+          static_cast<int>(canvas_size.height));
+      if (absl::IsFailedPrecondition(seam_status)) {
+        std::cout << "Stitching artifacts exist but seam_file.png does not match the requested canvas: " << seam_status
+                  << std::endl;
+        return LockedStitchingArtifacts{};
+      }
+      HM_RETURN_IF_ERROR(seam_status);
+    }
+  }
   std::unique_ptr<StitchingArtifactLoadSnapshot> load_snapshot;
   if (create_load_snapshot) {
     begin_load_step("load-snapshot");
@@ -2857,6 +2918,18 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_load(
       std::nullopt,
       /*validate_generation_content=*/true,
       /*create_load_snapshot=*/true);
+}
+
+absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_stitcher(
+    const std::string& game_dir,
+    size_t max_output_width) {
+  return lock_stitching_artifacts_impl(
+      game_dir,
+      max_output_width,
+      std::nullopt,
+      /*validate_generation_content=*/true,
+      /*create_load_snapshot=*/true,
+      /*accept_rendered_images=*/true);
 }
 
 absl::StatusOr<LockedStitchingArtifacts> lock_preflight_stitching_artifacts(
