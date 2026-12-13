@@ -517,14 +517,14 @@ int main(int argc, char** argv) {
           return YAML::Dump(roles) + "\n" + YAML::Dump(offsets) + "\n" + YAML::Dump(record);
         }
       };
-      const auto start = [&](const std::string& name) {
+      const auto start = [&](const std::string& name, bool force = false) {
         hm::Configurator configurator(name, baseline.root.string(), hm::Configurator::kUseConfigFileGpu);
         hm::ConfiguratorTestAccess::isolate_user_config(configurator);
         hm::ConfiguratorTestAccess::infer_rink_with(configurator, infer);
         require(configurator.configure());
         Saved saved;
         const std::string output =
-            standard_output_of(root, [&] { saved.status = configurator.complete_configuration(false); });
+            standard_output_of(root, [&] { saved.status = configurator.complete_configuration(force); });
         if (saved.status.ok()) {
           saved.roles_from = startup_detail(output, "roles");
           saved.synchronized_by = startup_detail(output, "sync");
@@ -760,6 +760,56 @@ int main(int argc, char** argv) {
                 chosen.roles_from == "explicit" && chosen.synchronized_by == "audio",
             "chosen roles and scalar offsets: the cameras are synchronized: " + chosen.text());
         model_available = true;
+      }
+
+      // A record is the product of the inference that gave the saved roles:
+      // every way into the inference removes an earlier one first, so none
+      // stays beside roles it was not written for when the start writes none.
+      // Expired roles are the model named by hand above. A game without saved
+      // roles that kept its offsets, as after an edit by hand, infers and
+      // does not synchronize, and only a start that synchronizes records.
+      fixture(root / "unassigned", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const Saved recorded = start("unassigned");
+        require(recorded.status);
+        require(
+            inferences == 20 && ParseSourceIdentity(recorded.record).has_value(), "the unassigned game has its record");
+        const fs::path config_path = root / "unassigned/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["game"].remove("videos");
+        std::ofstream(config_path) << config << '\n';
+        const Saved unassigned = start("unassigned");
+        require(unassigned.status);
+        require(
+            inferences == 22 && YAML::Dump(unassigned.roles) == YAML::Dump(recorded.roles) &&
+                YAML::Dump(unassigned.offsets) == YAML::Dump(recorded.offsets) && !unassigned.record.IsDefined() &&
+                unassigned.roles_from == "inferred" && unassigned.synchronized_by == "reused",
+            "a game without saved roles infers them, keeps its offsets and no earlier record: " + unassigned.text());
+      }
+
+      // A forced start infers whatever is saved. Here a recording changes
+      // while it is read, so the start writes no record either.
+      fixture(root / "forced", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const Saved recorded = start("forced");
+        require(recorded.status);
+        require(inferences == 24 && ParseSourceIdentity(recorded.record).has_value(), "the forced game has its record");
+        const fs::path chapter = root / "forced" / names[1];
+        bool changed = false;
+        while_inferring = [&] {
+          if (!changed)
+            fs::last_write_time(chapter, fs::last_write_time(chapter) + std::chrono::hours(1));
+          changed = true;
+        };
+        const Saved forced = start("forced", /*force=*/true);
+        while_inferring = nullptr;
+        require(forced.status);
+        require(
+            inferences == 26 && changed && YAML::Dump(forced.roles) == YAML::Dump(recorded.roles) &&
+                forced.offsets.IsDefined() && !forced.record.IsDefined() && forced.roles_from == "inferred" &&
+                forced.synchronized_by == "audio",
+            "a forced start whose recording changed infers, synchronizes and keeps no earlier record: " +
+                forced.text());
       }
       ::unsetenv("HM_NATIVE_MODEL_DIR");
       std::cout << "PASS: camera roles through inference, record, reuse and expiry\n";
