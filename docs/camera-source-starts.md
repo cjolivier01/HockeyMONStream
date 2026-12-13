@@ -146,23 +146,35 @@ links, because neither the game's location nor an inode is in it.
 
 ## A start that infers and synchronizes
 
-A game with nothing saved infers its roles and synchronizes its cameras in one
-start, and the parts that do not need each other do not wait for each other.
-While the rink model's session is created, each camera's frame is read on a
-thread of its own, and so is each camera's audio for synchronization, which
-is the same audio whichever camera turns out to be Left. Once the session
-exists the two frames are inferred one after the other and the roles are
-saved, and the audio already read is correlated with Left's first. Every
-chapter's track format, which the start reads next for the frame size and
-rate, is read on one more thread meanwhile; `ReadCameraTrackFormat` remembers
-a chapter, so the pass that follows opens none again. A start that keeps its
-roles and synchronizes again has nothing to read ahead of: it reads Left's
-audio and then Right's, and the formats in their pass, as before.
+A game of two cameras with nothing saved infers its roles and synchronizes its
+cameras in one start, and the parts that do not need each other do not wait
+for each other. While the rink model's session is created, each camera's
+frame is read on a thread of its own, and so is each camera's audio for
+synchronization, which is the same audio whichever camera turns out to be
+Left. Once the session exists the two frames are inferred one after the other
+and the roles are saved, and the audio already read is correlated with Left's
+first. Every chapter's track format, which the start reads next for the frame
+size and rate, is read on one more thread meanwhile; `ReadCameraTrackFormat`
+remembers a chapter, so the pass that follows opens none again. A start that
+keeps its roles and synchronizes again has nothing to read ahead of: it reads
+Left's audio and then Right's, and the formats in their pass, as before.
 
-The frame is the one at the camera's source start, read with one decoder
-thread. FFmpeg's decoders default to a thread for each core, each working on
-a frame of its own, so they decode that many frames to return the first; one
-thread returns the same frame sooner and leaves the cores to the session.
+Only a pair is read ahead. Each recording number in a game's root and each
+`camN` directory is a camera, so a folder can hold any number of them, and
+only two can be given sides. With one camera, or with more than two, each
+frame is read when its camera's turn comes, one at a time, and no audio or
+track format is read: the start fails at the inference that leaves a camera
+without a side, the third at the latest, as it always did.
+
+The frame is the one at the camera's source start. A camera without a start
+is read from its file's first frame with one decoder thread. FFmpeg's decoders
+default to a thread for each core, each working on a frame of its own, so they
+decode that many frames to return the first; one thread returns it sooner and
+leaves the cores to the session. A camera with a start is another matter:
+OpenCV reaches the start by decoding forward from a keyframe before it, dozens
+of frames of a recording that has a keyframe every second, and one thread is
+then the slowest way there. Such a read uses four threads. The frame's bytes
+are the same whatever the count.
 [calibration-wall-time.md](calibration-wall-time.md) has the figures.
 
 The start returns and saves what doing these in turn gave: the session, each
@@ -175,17 +187,19 @@ read ahead is taken only where it is of the very window and length
 synchronization is about to read; a camera whose audio is not is read again.
 That happens when one camera has less than fifteen seconds left after its
 start, which shortens what is read of both. With `sync_method` `imu` or `auto`
-nothing is read ahead.
+no audio is read ahead.
 
 Every return waits for frames, audio and formats that are being read; none of
-them is interrupted, and no thread outlives the start. `common/RunAhead`
-starts each of them and its future waits for it. The session is created and
-used on the thread that called. hstream-cli installs its interrupt handler
-when its first pipeline exists, so a Stop or a signal during a first start
-ends the process and its threads at once. What it leaves is what a start
-interrupted there always left: no roles before they are saved, the roles
-without offsets after, and the game owned by the ended process
-([ownership-recovery.md](ownership-recovery.md)).
+them is interrupted, and no thread outlives the start. A start whose session
+cannot be created therefore says so once the frames are read: a quarter of a
+second later than it did without a camera start, and two seconds later with
+starts of 5 s. `common/RunAhead` starts each of them and its future waits for
+it. The session is created and used on the thread that called. hstream-cli
+installs its interrupt handler when its first pipeline exists, so a Stop or a
+signal during a first start ends the process and its threads at once. What it
+leaves is what a start interrupted there always left: no roles before they are
+saved, the roles without offsets after, and the game owned by the ended
+process ([ownership-recovery.md](ownership-recovery.md)).
 
 ## Seeking and backends
 

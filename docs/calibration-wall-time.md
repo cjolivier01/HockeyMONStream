@@ -1681,9 +1681,10 @@ A game with nothing saved does three things at its first start that do not
 need each other: it creates the rink model's session, reads one frame of each
 camera to infer which is Left, and reads both cameras' audio to synchronize
 them. After that it reads every chapter's track format. These ran in turn.
-Now each camera's frame, each camera's audio and the track formats are read
-on five threads while the session is created; the start then infers the two
-frames, saves the roles and correlates the audio it already holds.
+Now, in a game of two cameras, each camera's frame, each camera's audio and
+the track formats are read on five threads while the session is created; the
+start then infers the two frames, saves the roles and correlates the audio it
+already holds.
 [camera-source-starts.md](camera-source-starts.md#a-start-that-infers-and-synchronizes)
 has the rules: what is reported and saved is what doing them in turn gave.
 
@@ -1716,9 +1717,9 @@ The stage went from 3.75 to 2.02 s at the median and the first batch from
 A copy of the game with its cameras in `cam1` and `cam2` took 3.61 s for the
 stage before and 1.98 s after, and reached its first batch in 4.62 and 2.93 s.
 
-The change is three commits, and three runs of each took turns with three of
-the base in a later hold, at loads of 5.0 to 6.6. One of the base's runs was
-disturbed: its session took 2.28 s.
+The overlap came in three commits, and three runs of each took turns with
+three of the base in a later hold, at loads of 5.0 to 6.6. One of the base's
+runs was disturbed: its session took 2.28 s.
 
 | Build | `startup/stitching` | Process start to the first batch |
 | --- | ---: | ---: |
@@ -1761,10 +1762,11 @@ New records, all under `scope=startup`:
 | --- | --- |
 | `sync-audio` | One camera's audio read for synchronization, with the camera's first chapter as detail. Two for a start that reads ahead, on threads of their own; two inside `sync` otherwise. |
 | `sync-correlate` | The correlation of the two cameras' audio, inside `sync`. |
-| `source-format-ahead` | Every chapter's track format read on a thread of its own while the roles are inferred. Only a start that infers prints it. |
+| `source-format-ahead` | Every chapter's track format read on a thread of its own while the roles are inferred. Only a start that infers the roles of two cameras prints it. |
 
-**What each part costs beside the others.** The frame is read with one
-decoder thread. With FFmpeg's default, a thread for each of this host's
+**What each part costs beside the others.** A camera without a source start
+is read from its file's first frame with one decoder thread; a camera with one
+is further down. With FFmpeg's default, a thread for each of this host's
 sixteen processors and each on a frame of its own, the decoder works through
 sixteen frames to return the first, and two such decoders beside the session
 took the processors the session was using. Four runs of each build took turns
@@ -1777,11 +1779,11 @@ with the runs above:
 | The same with one decoder thread | 1.12 to 1.37 | 0.33 to 0.40 | 0.50 to 0.56, 0.12 | 2.21 to 2.54 |
 | After: one decoder thread, session on the calling thread | 1.12 to 1.20 | 0.33 to 0.35 | 0.37 to 0.42, 0.10 to 0.11 | 1.96 to 2.17 |
 
-One thread reads the same frame in 0.34 s where sixteen take 0.57 s alone and
-0.9 to 1.1 s beside the session; a probe with OpenCV's Python module gave
-0.27 s against 0.52 s for the read and the decoder's release, and the same
-bytes for one, two, four, eight and sixteen threads, as it did for the frame
-after a seek to 5, 12.3 and 270 s with one thread and with the default. A
+One thread reads the file's first frame in 0.34 s where sixteen take 0.57 s
+alone and 0.9 to 1.1 s beside the session; a probe linked to the libraries the
+application links, `libopencv_videoio.so.410` and `libavcodec.so.62`, took
+0.40 s against 0.65 s for the open, the read and the decoder's release, and
+read the same bytes with one, two, four, eight and sixteen threads. A
 session created on one thread and used on another paid 0.13 s more for its
 first inference and 0.01 s for the second, so the session stays on the thread
 that infers. The audio reads take 0.17 to 0.21 s each beside the rest,
@@ -1823,4 +1825,131 @@ zero makes it 1,440,000 and the same three transforms take 20 ms instead of
 what synchronization computes in its last bits, so it is left as it is. The
 first 0.2 s of the stage, before the roles are looked at, could hold the
 start of the session, but only by guessing that the roles will be inferred.
-With `sync_method` `imu` or `auto` nothing is read ahead.
+With `sync_method` `imu` or `auto` no audio is read ahead.
+
+**A camera with a source start.** A camera's source start
+([camera-source-starts.md](camera-source-starts.md)) makes its orientation
+frame another than the file's first. OpenCV reaches it by decoding forward
+from a keyframe before it. These recordings have a keyframe every 60 frames,
+a second apart, so that is dozens of 8K frames, and how many depends on where
+the start falls between two keyframes. One decoder thread is then the slowest
+way to the frame: 5.5 s for a start of 5 s, where the default's sixteen
+threads took 1.6 to 1.9 s. With one thread for every read, as this change
+first had it, a new game with a start on a camera could start more slowly
+than before the change. A read that seeks now uses four threads.
+
+First starts of fresh private copies whose configuration holds nothing but
+`stitching.input_start_times`, each stopped at its first batch, the builds in
+turns under one hold of the GPU lock for each set of starts. "One thread" is
+this change before the thread count followed the start. The loads were 3.7 to
+5.9 for 5 s on both cameras, 3.6 to 6.7 for 5 s on one, 6.0 to 8.4 for 270 s
+and 3.8 to 5.3 for 12.3 s. Seconds:
+
+| Source starts | Build | `roles-decode` | `roles-model` | `startup/stitching` | Process start to the first batch |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 5 s, both cameras | Before | 1.63 to 1.69, in turn | 0.97 to 1.02 | 5.51, 5.56, 5.45 | 6.85, 6.89, 6.78 |
+| | One thread | 5.52 to 5.55 | 1.15 to 1.16 | 6.34, 6.33, 6.33 | 7.72, 7.66, 7.72 |
+| | After | 2.30 to 2.65 | 1.61 to 1.84 | 3.75, 3.28, 3.12 | 5.16, 4.62, 4.47 |
+| 5 s, one camera | Before | 1.65 to 1.73 and 0.51 to 0.53, in turn | 1.00 to 1.09 | 4.38, 4.57, 4.55 | 5.70, 5.87, 5.92 |
+| | One thread | 5.44, 5.46 and 0.33 | 1.05, 1.14 | 6.22, 6.25 | 7.54, 7.57 |
+| | After | 1.98 to 2.07 and 0.33 to 0.35 | 1.34 to 1.41 | 2.88, 2.78, 2.86 | 4.27, 4.07, 4.21 |
+| 270 s, both cameras | Before | 1.39 to 1.47, in turn | 1.01 | 5.23, 5.03 | 6.55, 6.30 |
+| | One thread | 4.05 to 4.12 | 1.16, 1.17 | 4.90, 4.85 | 6.10, 6.07 |
+| | After | 1.82 to 1.88 | 1.67, 1.80 | 2.68, 2.70 | 3.98, 3.94 |
+| 12.3 s, both cameras | Before | 1.05 to 1.08, in turn | 1.00, 1.02 | 4.37, 4.36 | 5.48, 5.44 |
+| | One thread | 1.87 to 1.91 | 1.14 | 2.68, 2.67 | 3.77, 3.76 |
+| | After | 1.04 to 1.14 | 1.42, 1.43 | 2.22, 2.21 | 3.39, 3.33 |
+
+The runs for one camera are from two holds: an earlier one gave 4.46 and
+4.44 s before and 2.74 s after, and a disturbed 4.69 s after, in which the
+session took 2.90 s and each audio read 0.7 s. Beside two four-thread
+decoders the session takes 1.4 to 1.8 s instead of 1.0 to 1.1 s. The frames
+take longer than that to read in all but the 12.3 s runs, where the slower
+session is what the roles wait for.
+
+Four threads are what measured best beside the session and the other
+camera's read. Two runs of each count, 5 s on both cameras, from one probe
+build that took the count from its environment, in turns with the build
+before, at loads of 3.7 to 9.3. The memory is the peak of the process's
+resident set as the harness sampled it every 50 ms.
+
+| Decoder threads of a read that seeks | `roles-decode` | `roles-model` | `startup/stitching` | First batch | Memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5.72 to 5.92 | 1.22, 1.31 | 6.64, 6.76 | 8.05, 8.21 | 3.9 GB |
+| 2 | 3.35 to 3.47 | 1.38, 1.40 | 4.23, 4.31 | 5.60, 5.74 | 3.9 GB |
+| 4 | 2.40 to 2.66 | 1.60, 1.81 | 3.24, 3.40 | 4.57, 4.81 | 4.2 GB |
+| 8 | 2.51 to 2.65 | 2.61, 2.61 | 3.45, 3.41 | 4.82, 4.80 | 5.3 GB |
+| OpenCV's default, 16 here | 3.24 to 3.36 | 3.16, 2.96 | 4.17, 4.19 | 5.62, 5.59 | 8.1 GB |
+| Before: the default, in turn | 1.65 to 1.89 | 1.10, 1.12 | 5.87, 6.14 | 7.36, 7.58 | 5.6 GB |
+
+More threads than four return the pair's frames no sooner, take the
+processors the session is created on, and hold a frame for each thread.
+
+The probe that is linked to the application's libraries read both cameras'
+frames at once, and one camera's alone: the open, the seek, the frame and the
+decoder's release. Seconds, at loads of 1.8 to 4.2:
+
+| Start | One thread | Four threads | The default, 16 |
+| --- | ---: | ---: | ---: |
+| None, both cameras at once | 0.42 | 0.46 | 0.85 |
+| None, one camera | 0.41 | 0.41 | 0.62 |
+| 5 s, both at once | 5.57 | 2.26 | 3.01 |
+| 5 s, one camera | 5.42 | 1.98 | 1.77 |
+| 12.3 s, both at once | 1.97 | 1.14 | 1.82 |
+| 12.3 s, one camera | 1.90 | 0.97 | 1.20 |
+| 270 s, both at once | 4.18 | 1.96 | 2.62 |
+| 270 s, one camera | 4.11 | 1.57 | 1.56 |
+
+Both at once with a start peaked at 1.2 GB with one thread, 2.0 GB with four
+and 6.1 GB with the default. Each camera's frame had the same bytes with all
+three counts at every one of the four starts, and with two and eight threads
+at none and at 5 s in an earlier run of the probe.
+
+For each set of starts the saved configuration has one SHA-256 in every build:
+`6c45336f…` for 5 s on both cameras in 21 first starts, `b65ca8c2…` for 5 s on
+one in 12, `c5380436…` for 270 s in six and `0ae9980f…` for 12.3 s in six. A
+game without starts still has `97f229e5…`: three runs before and three after,
+in turns at loads of 6.4 to 8.8, took 3.26, 3.30 and 3.18 s for the stage
+against 1.83, 2.06 and 1.86 s, and 4.27, 4.22 and 4.13 s to the first batch
+against 2.76, 3.14 and 2.75 s. The `camN` copy still has `e8a6bfe1…`, with
+3.17 s before and 1.80 s after. Complete calibrations with 5 s on both cameras
+took 18.6 s before and 15.4 and 16.7 s after, at loads of 2.8 to 4.0, with
+6.8 s against 4.5 and 5.7 s to the captured frames, and published the same
+bytes in fourteen files: the Hugin project, the optimizer's output, both
+stills, the six map files, the seam, the panorama, the canvas provenance and
+the saved configuration. Without starts a complete calibration took 13.6 s
+after.
+
+SIGINT at the first `sync-audio` record and SIGTERM at `roles-model`, with 5 s
+on both cameras and both four-thread decoders still running, ended the process
+0.14 and 0.20 s after the signal. Nothing of it was left running, and the
+saved configuration held no roles: `20b93969…`, the file a start of the same
+game leaves in either build when its session cannot be created.
+
+**More than two recordings.** Each recording number in a game's root and each
+`camN` directory is a camera, and only two can be given sides: with more, the
+inferences end at the third camera at the latest. Frames, audio and track
+formats are read ahead only for a pair. Any other number is read as it was
+before the overlap, a frame at each camera's turn and nothing else. First
+starts of a private folder of fourteen recordings, one 8K chapter in each of
+`cam1` to `cam14`, at loads of 4.1 to 5.5:
+
+| Build | Frames read | `roles` | Memory |
+| --- | --- | ---: | ---: |
+| Before | 3, in turn, 0.45 to 0.53 s each | 3.19 s | 5.1 GB |
+| Every camera read ahead | 14, at once, 0.48 to 0.61 s each, and all the track formats | 2.05 s | 4.7 GB |
+| After | 3, in turn, 0.24 to 0.27 s each | 2.49 s | 2.4 GB |
+
+All three end in `Multiple cameras classified as right` after the same three
+inferences. Reading fourteen at once put the peak 2.3 GB above reading three
+in turn with the same one-thread decoder, and every further recording in the
+folder would add its own decoder and frame to it.
+
+**A session that cannot be created.** Every return waits for the frames that
+are being read, so a start whose session cannot be created says so later than
+it did. With a file that is no model named in `HM_RINK_ONNX_MODEL` the start
+failed 0.12 s into `roles` before, with or without starts. After, it fails
+with the same error once the frames are read: 0.34 s into `roles` without
+starts and 2.21 s with 5 s on both cameras. Neither build saves roles, and
+both leave the same configuration: `9deeec59…` without starts, as an
+interrupted start does, and `20b93969…` with them.
