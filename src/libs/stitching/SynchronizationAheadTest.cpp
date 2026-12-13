@@ -5,12 +5,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <new>
 #include <random>
 #include <string>
 #include <vector>
@@ -35,6 +37,27 @@ extern "C" {
 
 namespace fs = std::filesystem;
 using namespace hm::stitching;
+
+// While this is not zero, operator new refuses that many bytes or more: how a
+// camera's audio read is made to throw, in the vector its samples go to.
+static std::atomic<std::size_t> refused_allocation_bytes{0};
+
+void* operator new(std::size_t bytes) {
+  const std::size_t refused = refused_allocation_bytes.load(std::memory_order_relaxed);
+  if (refused != 0 && bytes >= refused)
+    throw std::bad_alloc();
+  if (void* memory = std::malloc(bytes ? bytes : 1))
+    return memory;
+  throw std::bad_alloc();
+}
+
+void operator delete(void* memory) noexcept {
+  std::free(memory);
+}
+
+void operator delete(void* memory, std::size_t) noexcept {
+  std::free(memory);
+}
 
 namespace {
 
@@ -196,6 +219,17 @@ int main() {
           synchronization->video2_frame_offset == other.synchronization->video2_frame_offset;
     }
   };
+  // What synchronization returns, or the allocation it could not make.
+  const auto synchronize = [](const std::string& a,
+                              const std::string& b,
+                              const std::array<double, 2>& starts,
+                              SynchronizationAudioAhead* ahead) -> absl::StatusOr<Synchronization> {
+    try {
+      return calculate_stitching_synchronization(Files{a}, Files{b}, starts, SynchronizationMethod::kAudio, ahead);
+    } catch (const std::bad_alloc&) {
+      return absl::ResourceExhaustedError("std::bad_alloc left the synchronization");
+    }
+  };
   // Synchronizes `a` as Left and `b` as Right from the given starts: once
   // reading in the call, and once with both cameras begun ahead, Right first,
   // each from the start in `ahead_starts`.
@@ -204,16 +238,12 @@ int main() {
                              const std::array<double, 2>& starts,
                              const std::array<double, 2>& ahead_starts) {
     std::array<Outcome, 2> outcomes;
-    outcomes[0].reads = audio_reads(capture, [&] {
-      outcomes[0].synchronization =
-          calculate_stitching_synchronization(Files{a}, Files{b}, starts, SynchronizationMethod::kAudio);
-    });
+    outcomes[0].reads = audio_reads(capture, [&] { outcomes[0].synchronization = synchronize(a, b, starts, nullptr); });
     outcomes[1].reads = audio_reads(capture, [&] {
       SynchronizationAudioAhead ahead;
       ahead.Begin(Files{b}, ahead_starts[1]);
       ahead.Begin(Files{a}, ahead_starts[0]);
-      outcomes[1].synchronization =
-          calculate_stitching_synchronization(Files{a}, Files{b}, starts, SynchronizationMethod::kAudio, &ahead);
+      outcomes[1].synchronization = synchronize(a, b, starts, &ahead);
     });
     return outcomes;
   };
@@ -290,5 +320,29 @@ int main() {
         std::cerr << test.left << " and " << test.right << ": " << status << '\n';
     }
   }
+
+  // A read that throws is not reported out of turn either. Fifteen seconds of
+  // these recordings are 480,000 bytes of samples, which no read gets here.
+  // Left has no sound, which is what reading it first reports, and Right is
+  // then never read: what Right's read threw when it began ahead stays there.
+  refused_allocation_bytes = 256 * 1024;
+  const auto thrown = both_ways(mute, late, {0, 0}, {0, 0});
+  refused_allocation_bytes = 0;
+  for (const auto& outcome : thrown) {
+    const auto& status = outcome.synchronization.status();
+    const bool as_in_turn = absl::IsFailedPrecondition(status) && status.message() == no_sound + mute;
+    ok &= expect(as_in_turn, "What a read begun ahead throws must not be reported in another camera's turn");
+    if (!as_in_turn)
+      std::cerr << status << '\n';
+  }
+  // With the cameras the other way round it is Left's read that throws, and
+  // it does so in Left's turn whether its audio was begun ahead or not.
+  refused_allocation_bytes = 256 * 1024;
+  const auto exhausted = both_ways(late, mute, {0, 0}, {0, 0});
+  refused_allocation_bytes = 0;
+  for (const auto& outcome : exhausted)
+    ok &= expect(
+        absl::IsResourceExhausted(outcome.synchronization.status()),
+        "A read that throws in its camera's own turn still does, with audio begun ahead or without");
   return ok ? 0 : 1;
 }

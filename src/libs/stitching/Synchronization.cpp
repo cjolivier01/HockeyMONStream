@@ -290,15 +290,21 @@ SynchronizationAudioAhead::~SynchronizationAudioAhead() = default;
 void SynchronizationAudioAhead::Begin(std::vector<std::string> files, double start_seconds) {
   impl_->begun.push_back(hm::RunAhead([files = std::move(files), start_seconds]() -> std::optional<AudioRead> {
     // A camera this cannot read is left to the call that synchronizes: it
-    // meets the same obstacle and reports it in its own turn.
-    const auto window = CameraRecordingWindowAt(files, start_seconds, kSynchronizationWindowSeconds);
-    if (!window.ok())
+    // meets the same obstacle and reports it in its own turn. What a read
+    // throws is left to it too: asked for here, it would be rethrown when the
+    // first camera is taken, whichever camera's read it was.
+    try {
+      const auto window = CameraRecordingWindowAt(files, start_seconds, kSynchronizationWindowSeconds);
+      if (!window.ok())
+        return std::nullopt;
+      // As long as synchronization reads unless the other camera has less to give, which a read here cannot know.
+      const double seconds = std::min(kAudioSeconds, window->duration_seconds);
+      if (seconds < kMinimumAudioSeconds)
+        return std::nullopt;
+      return read_audio(*window, seconds);
+    } catch (...) {
       return std::nullopt;
-    // As long as synchronization reads unless the other camera has less to give, which a read here cannot know.
-    const double seconds = std::min(kAudioSeconds, window->duration_seconds);
-    if (seconds < kMinimumAudioSeconds)
-      return std::nullopt;
-    return read_audio(*window, seconds);
+    }
   }));
 }
 
