@@ -416,6 +416,8 @@ absl::StatusOr<std::optional<std::array<double, 3>>> wait_for_rink_leveling_sele
     }
     const std::array<double, 3>& rotation = **selected;
     if (persist_selection) {
+      // What calibration does with the answer before it goes on.
+      hm::ScopedStepTimer apply_timer("calibration", "prompt-apply", "leveling");
       auto updated = apply_stitching_leveling_rotation(game_dir, invalidation_id, expected_choices, rotation);
       if (!updated.ok())
         return updated.status();
@@ -554,6 +556,7 @@ absl::StatusOr<StitchProjectionFraming> wait_for_crop_selection(
       return absl::InvalidArgumentError("Crop selection response has trailing data");
     selected.auto_crop = automatic != 0;
     if (persist_selection) {
+      hm::ScopedStepTimer apply_timer("calibration", "prompt-apply", "crop");
       auto updated = apply_stitching_crop_selection(game_dir, invalidation_id, expected, selected, geometry);
       if (!updated.ok())
         return updated.status();
@@ -6420,6 +6423,8 @@ absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
       return absl::InvalidArgumentError("Panorama crop preview is unavailable");
     const auto evidence =
         game.empty() ? PanoramaCropEvidence{} : read_saved_panorama_crop_evidence(game, pto, image.size());
+    // Nothing above this line consults `cancelled`, and nothing below it reads the
+    // game, the project or the preview: the declaration says who relies on that.
     PanoramaCropContent content;
     HM_ASSIGN_OR_RETURN(content, DetectPanoramaCropContent(image, evidence, cancelled, true));
     if (ice_mask)

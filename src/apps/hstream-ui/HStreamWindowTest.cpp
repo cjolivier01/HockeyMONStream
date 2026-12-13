@@ -2675,11 +2675,13 @@ bool with_projection_crop_dialog(Open open, Handle handle) {
 //
 // Two more refusals are silent rather than transient, and both are a click on
 // an insensitive button: Adjust crop goes insensitive while a pipeline the
-// previous step started winds down, and the editor's own Confirm stays
-// insensitive until nona has finished drawing the preview. Neither costs any
-// time, so retrying through them spends the whole budget in a few milliseconds
-// and the step fails on a loaded machine while succeeding on an idle one.
-// Wait for each button instead.
+// previous step started winds down, and the saved editor's own Confirm stays
+// insensitive while nona draws the preview and while the Auto estimate runs.
+// Neither costs any time, so retrying through them spends the whole budget in
+// a few milliseconds and the step fails on a loaded machine while succeeding
+// on an idle one. Wait for each button instead. Confirm is also sensitive for
+// a moment before the render starts, so wait for the seam choice as well: the
+// editor offers it once the preview is drawn and the estimate has ended.
 template <typename Adjust>
 bool confirm_projection_crop(QAbstractButton* crop_button, Adjust adjust) {
   bool confirmed = false;
@@ -2693,10 +2695,13 @@ bool confirm_projection_crop(QAbstractButton* crop_button, Adjust adjust) {
         [&](ProjectionCropDialog* dialog) {
           auto* status = dialog->findChild<QLabel*>("projectionCropStatus");
           auto* accept = dialog->findChild<QPushButton*>("acceptProjectionCropButton");
+          auto* blend = dialog->findChild<QCheckBox*>("projectionCropBlendPreview");
           const auto preview_refused = [&]() {
             return status && status->text().startsWith("Stitching calibration is being updated");
           };
-          const auto ready = [&]() { return !dialog->sourceRevision().isEmpty() && accept->isEnabled(); };
+          const auto ready = [&]() {
+            return !dialog->sourceRevision().isEmpty() && blend->isEnabled() && accept->isEnabled();
+          };
           for (int wait = 0; wait < 500 && !ready() && !preview_refused(); ++wait)
             QTest::qWait(20);
           if (!ready())
@@ -11821,6 +11826,48 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
   projection->setCurrentIndex(projection->findData("general-panini"));
   compression->setValue(inactive_compression);
   projection->setCurrentIndex(projection->findData("cylindrical"));
+  // Accepting the review at startup saves it at once: the preset is written
+  // with the review, nothing stays pending, and this Play and the next go on.
+  bool startup_accepted = false;
+  bool startup_accept_opened = false;
+  QElapsedTimer startup_accept_timer;
+  startup_accept_timer.start();
+  // A reader of the saved calibration can hold the artifact lock for a moment,
+  // and the review is then left to startup. Ask again until the dialog opens.
+  while (!startup_accept_opened && startup_accept_timer.elapsed() < 5000) {
+    startup_accept_opened = with_projection_crop_dialog(
+        [&]() { startup_accepted = HStreamWindowTestAccess::ensureProjectionCropReviewed(window); },
+        [](ProjectionCropDialog* dialog) {
+          auto* accept = dialog->findChild<QPushButton*>("acceptProjectionCropButton");
+          auto* blend = dialog->findChild<QCheckBox*>("projectionCropBlendPreview");
+          // Outside a solve Use crop waits for the preview and the estimate.
+          for (int wait = 0; wait < 500 && !(blend->isEnabled() && accept->isEnabled()); ++wait)
+            QTest::qWait(20);
+          // The saved crop again, so that the review is all there is to save.
+          dialog->findChild<QComboBox*>("projectionCropMode")->setCurrentIndex(2);
+          dialog->findChild<QDoubleSpinBox*>("projectionCropTop")->setValue(30);
+          dialog->findChild<QDoubleSpinBox*>("projectionCropBottom")->setValue(10);
+          accept->click();
+        });
+    if (!startup_accept_opened)
+      QTest::qWait(20);
+  }
+  bool startup_review_kept = false;
+  const bool startup_asked_again = with_projection_crop_dialog(
+      [&]() { startup_review_kept = HStreamWindowTestAccess::ensureProjectionCropReviewed(window); },
+      [](ProjectionCropDialog*) {});
+  if (!expect(
+          startup_accept_opened && startup_accepted && !save->isEnabled() &&
+              !HStreamWindowTestAccess::hasPendingCalibrationView(window) && startup_review_kept &&
+              !startup_asked_again,
+          "Accepting the startup crop review must save it, leave nothing pending and not ask again")) {
+    std::cerr << window->logText().right(2000).toStdString() << '\n';
+    qputenv("PATH", crop_original_path);
+    return false;
+  }
+  // The cases below start from the unreviewed calibration again.
+  std::ofstream(config_path) << YAML::Dump(crop_preview_config) << '\n';
+  activate(create);
   const bool crop_confirmed = confirm_projection_crop(crop_button, [](ProjectionCropDialog*) {});
   if (!expect(
           crop_confirmed && save->isEnabled() && HStreamWindowTestAccess::hasPendingCalibrationView(window),
@@ -11836,12 +11883,16 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
     return false;
   }
   bool startup_reused = false;
+  // Every Play of a calibrated game asks this question. A reviewed crop must
+  // answer it from the saved settings, without reading the stills for a revision.
+  const int revision_reads = RinkLevelingDialog::sourceRevisionReadsForTesting();
   startup_crop_opened = with_projection_crop_dialog(
       [&]() { startup_reused = HStreamWindowTestAccess::ensureProjectionCropReviewed(window); },
       [](ProjectionCropDialog*) {});
   if (!expect(
-          startup_reused && !startup_crop_opened,
-          "An unchanged, reviewed calibration must start without another crop popup")) {
+          startup_reused && !startup_crop_opened &&
+              RinkLevelingDialog::sourceRevisionReadsForTesting() == revision_reads,
+          "An unchanged, reviewed calibration must start without another crop popup or a hash of its stills")) {
     qputenv("PATH", crop_original_path);
     return false;
   }
@@ -19890,11 +19941,12 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
       if (!crop || !crop->isVisible())
         return;
       if (leveling_angles) {
-        // A timing run answers when an operator could: once the dialog has
-        // rendered its preview and finished its estimate, which re-enable these.
-        auto* blend = crop->findChild<QCheckBox*>("projectionCropBlendPreview");
+        // A timing run answers when an operator could. The dialog loads its
+        // snapshot before it handles input, and Use crop then waits for
+        // neither the preview nor the estimate.
+        auto* editor = dynamic_cast<ProjectionCropDialog*>(crop);
         auto* accept = crop->findChild<QPushButton*>("acceptProjectionCropButton");
-        if (!blend || !blend->isEnabled() || !accept || !accept->isEnabled())
+        if (!editor || editor->sourceRevision().isEmpty() || !accept || !accept->isEnabled())
           return;
       }
       observed_crop_dialog = true;
@@ -19906,7 +19958,9 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
             ->setValue((i == 1 || i == 3 ? 1.0 - framing[i] : framing[i]) * 100.0);
       crop->findChild<QPushButton*>("acceptProjectionCropButton")->click();
     });
-    selection_timer.start(200);
+    // A timing run reads the dialogs' rows from this log, and each step here
+    // waits for a tick: at 200 ms the driver added up to 0.8 s to a row.
+    selection_timer.start(20);
   }
   if (unsaved && !expect(start->isVisible() && start->isEnabled(), "Play must be ordinarily eligible"))
     return false;

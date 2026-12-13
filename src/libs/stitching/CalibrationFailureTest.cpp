@@ -265,6 +265,9 @@ int main() {
       line(timed, "HSTREAM_TIMING scope=calibration step=tool ms=32160.4 detail=nona");
       line(timed, "HSTREAM_TIMING scope=calibration step=tool ms=22841.9 detail=enblend");
       line(timed, "HSTREAM_TIMING scope=stitcher step=load-validate ms=5920.0");
+      // The desktop's dialogs log theirs under a scope of their own. The
+      // record's name is what drops it, whatever its scope and detail say.
+      line(timed, "HSTREAM_TIMING scope=dialog step=leveling-preview ms=2371.0 detail=blend, as enblend would");
     }
     line(timed, "HSTREAM_CALIBRATION stage=canvas status=failed message=Canvas generation failed");
     return timed.Analyze("INTERNAL: App run failed");

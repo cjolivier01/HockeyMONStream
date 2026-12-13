@@ -4,6 +4,7 @@
 #include <QtCore/QProcess>
 #include <QtCore/QRectF>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QTimer>
 #include <QtGui/QImage>
 #include <QtWidgets/QDialog>
 
@@ -14,6 +15,7 @@
 #include <memory>
 
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "src/apps/hstream-ui/CalibrationDialogTiming.h"
 
 class QCheckBox;
 class QComboBox;
@@ -107,12 +109,33 @@ class ProjectionCropDialog : public QDialog {
   std::string geometry() const {
     return geometry_;
   }
+  // The revision of the calibration this choice was made against, from the
+  // moment its snapshot has been validated: a solve's Use crop does not wait
+  // for the preview, and outside a solve Use crop is available until the
+  // render starts. Empty when there is no preview to make the choice against.
   QByteArray sourceRevision() const {
-    return preview_ready_ ? source_revision_ : QByteArray();
+    return snapshot_ready_ ? source_revision_ : QByteArray();
+  }
+  // Every way out of the dialog: Use crop, Cancel, the window's close button
+  // and the backend ending the run.
+  void done(int result) override;
+  // The Auto estimate runs on a thread of its own with the game directory
+  // (empty during a solve), the preview project, the rendered preview and a
+  // callback that says whether it was cancelled. Tests replace it to hold it
+  // open; an empty function restores the real one.
+  using Estimate = std::function<absl::StatusOr<ProjectionCropPreview>(
+      const std::filesystem::path&,
+      const std::filesystem::path&,
+      const std::filesystem::path&,
+      const std::function<bool()>&)>;
+  static void setEstimateForTesting(Estimate estimate);
+  // Records of this dialog's own work: crop-open, crop-preview, crop-estimate
+  // and crop-accept.
+  void setTimingSink(CalibrationDialogTiming::Sink sink) {
+    timing_.setSink(std::move(sink));
   }
 
  protected:
-  void reject() override;
   bool eventFilter(QObject* watched, QEvent* event) override;
 
  private:
@@ -120,7 +143,9 @@ class ProjectionCropDialog : public QDialog {
   void seedManualFromMode(const QString& source_mode);
   void seedManualFromAuto();
   void loadPreview();
-  void renderPreview(bool calculate_auto_crop);
+  void renderPreview(
+      bool calculate_auto_crop,
+      CalibrationDialogTiming::Clock::time_point started = CalibrationDialogTiming::Clock::now());
   void runTool(
       const QString& program,
       const QStringList& arguments,
@@ -128,7 +153,26 @@ class ProjectionCropDialog : public QDialog {
       std::function<void(const QString&)> failed = {});
   void previewFailed(const QString& message);
   void acceptCrop();
+  // The status line. A refusal at Use crop stays in it until the next answer or
+  // the next rerender the operator asks for: the render and the estimate that
+  // were running go on, and their progress would write over it.
+  void setStatus(const QString& text);
+  void refuse(const QString& text);
   void stopTool();
+  void startEstimate();
+  void pollEstimate();
+  // Cancels a running estimate, waits a bounded time for it to finish reading
+  // files and lets go of it. The only wait for an estimate: done() and the
+  // destructor both come here, and the second finds nothing left to wait for.
+  void stopEstimate();
+  struct EstimateFlags {
+    std::atomic<bool> cancelled{false};
+    // Set when the estimate first asks whether it was cancelled. Before that
+    // it reads the dialog's preview files and, outside a solve, the game's
+    // saved masks under the artifact lock. Afterwards it touches neither.
+    std::atomic<bool> asked{false};
+  };
+  CalibrationDialogTiming timing_;
   QString game_directory_;
   bool in_progress_calibration_{false};
   bool backend_completed_{false};
@@ -139,17 +183,28 @@ class ProjectionCropDialog : public QDialog {
   hm::stitching::StitchCameraSelection camera_;
   QTemporaryDir temporary_;
   QByteArray source_revision_;
+  QString refusal_;
   QSize preview_size_;
-  std::shared_ptr<std::atomic<bool>> crop_preview_cancelled_;
-  std::future<absl::StatusOr<ProjectionCropPreview>> crop_preview_;
+  std::shared_ptr<EstimateFlags> estimate_flags_;
+  std::future<absl::StatusOr<ProjectionCropPreview>> estimate_;
+  CalibrationDialogTiming::Clock::time_point estimate_started_;
+  QTimer estimate_poll_;
   std::array<double, 4> manual_crop_;
   std::array<double, 4> auto_crop_{0, 1, 0, 1};
   std::array<double, 2> saved_horizontal_{};
   QString displayed_mode_;
   bool manual_edited_{false};
   bool manual_waiting_for_auto_{false};
+  bool snapshot_ready_{false};
   bool preview_ready_{false};
   bool auto_ready_{false};
+  // An estimate may still arrive: none has ended and the preview it needs has
+  // not failed.
+  bool auto_pending_{true};
+  // A preview render is in flight, from its request to its picture or its
+  // failure. Outside a solve Use crop waits for it.
+  bool rendering_{false};
+  bool finished_{false};
   bool rendered_blend_{false};
   ProjectionCropCanvas* canvas_{nullptr};
   QComboBox* mode_{nullptr};

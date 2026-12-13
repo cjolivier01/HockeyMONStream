@@ -9766,6 +9766,7 @@ void HStreamWindow::selectRinkLeveling() {
       loaded_projection_framing_.rotation_degrees,
       this,
       stitchCameraSelection());
+  dialog.setTimingSink([this](const QString& record) { appendLog(record); });
   if (dialog.exec() != QDialog::Accepted)
     return;
   loaded_projection_framing_.rotation_degrees = dialog.rotationDegrees();
@@ -9857,6 +9858,7 @@ void HStreamWindow::selectProjectionCrop() {
       stitchCameraSelection(),
       preview_error,
       this);
+  dialog.setTimingSink([this](const QString& record) { appendLog(record); });
   if (dialog.exec() != QDialog::Accepted)
     return;
   const auto chosen = dialog.framing();
@@ -9932,8 +9934,12 @@ bool HStreamWindow::ensureProjectionCropReviewed(bool* cancelled) {
       if (!project.ok())
         return true;
       geometry = hm::stitching::projection_crop_geometry(*project, stitchProjectionFraming());
+      // Every Play of a calibrated game comes through here. The stills are
+      // hashed only for a crop that still has to be reviewed.
+      if (geometry.empty() || hm::stitching::projection_crop_reviewed(config, geometry))
+        return true;
       revision = RinkLevelingDialog::sourceRevision(directory);
-      if (geometry.empty() || revision.isEmpty() || hm::stitching::projection_crop_reviewed(config, geometry))
+      if (revision.isEmpty())
         return true;
     } catch (const std::exception&) {
       return true; // Normal startup reports invalid or missing calibration/config.
@@ -9952,6 +9958,7 @@ bool HStreamWindow::ensureProjectionCropReviewed(bool* cancelled) {
       this,
       false,
       /*apply_on_accept=*/true);
+  dialog.setTimingSink([this](const QString& record) { appendLog(record); });
   if (dialog.exec() != QDialog::Accepted || game_id_edit_->text().trimmed() != game_id) {
     if (cancelled)
       *cancelled = true;
@@ -18287,6 +18294,7 @@ void HStreamWindow::handleRinkLevelingOutput(const QString& line) {
       *parsed_projection,
       active_projection_parameters_,
       active_projection_framing_);
+  dialog->setTimingSink([this](const QString& record) { appendLog(record); });
   rink_leveling_dialog_ = dialog;
   connect(dialog, &QObject::destroyed, this, [this, dialog]() {
     if (rink_leveling_dialog_ == dialog)
@@ -18434,6 +18442,7 @@ void HStreamWindow::handleProjectionCropOutput(const QString& line) {
       {},
       dialog_parent,
       /*in_progress_calibration=*/true);
+  dialog->setTimingSink([this](const QString& record) { appendLog(record); });
   projection_crop_dialog_ = dialog;
   connect(dialog, &QObject::destroyed, this, [this, dialog]() {
     if (projection_crop_dialog_ == dialog)

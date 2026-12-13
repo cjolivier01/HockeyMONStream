@@ -24,6 +24,18 @@ bool expect(bool condition, const std::string& message) {
 } // namespace
 
 int main() {
+  // The text a process writes into a log of its own is the record that reaches stdout.
+  {
+    using namespace std::chrono_literals;
+    if (!expect(
+            hm::StepTimingRecord("dialog", "leveling-open", 3104560us) ==
+                    "HSTREAM_TIMING scope=dialog step=leveling-open ms=3104.6" &&
+                hm::StepTimingRecord("dialog", "crop preview", 250ms, "hard\nseam") ==
+                    "HSTREAM_TIMING scope=dialog step=crop-preview ms=250.0 detail=hard seam",
+            "the record as text"))
+      return 1;
+  }
+
   int output[2];
   if (::pipe(output) != 0)
     return 1;

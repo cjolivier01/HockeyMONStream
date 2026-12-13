@@ -23,7 +23,7 @@ std::string single_line(std::string_view text) {
 
 } // namespace
 
-void ReportStepTiming(
+std::string StepTimingRecord(
     std::string_view scope,
     std::string_view step,
     std::chrono::steady_clock::duration elapsed,
@@ -36,7 +36,15 @@ void ReportStepTiming(
       " ms=" + std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
   if (!detail.empty())
     record += " detail=" + single_line(detail);
-  WriteRuntimeRecord(record.c_str());
+  return record;
+}
+
+void ReportStepTiming(
+    std::string_view scope,
+    std::string_view step,
+    std::chrono::steady_clock::duration elapsed,
+    std::string_view detail) {
+  WriteRuntimeRecord(StepTimingRecord(scope, step, elapsed, detail).c_str());
 }
 
 ScopedStepTimer::ScopedStepTimer(std::string scope, std::string step, std::string detail)

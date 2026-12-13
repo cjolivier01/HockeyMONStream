@@ -1,12 +1,15 @@
 #include "src/apps/hstream-ui/ProjectionCropDialog.h"
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "src/apps/hstream-ui/AnsiLogFormat.h"
 
 #include <QtTest/qtest_widgets.h>
 #include <QtTest/qtestmouse.h>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QProcess>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QPainter>
 #include <QtGui/QWheelEvent>
@@ -20,8 +23,14 @@
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QToolButton>
 
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <filesystem>
 #include <iostream>
+#include <memory>
+#include <mutex>
+#include <thread>
 
 namespace {
 bool expect(bool ok, const char* message) {
@@ -49,6 +58,116 @@ bool waitUntil(const std::function<bool()>& condition, int timeout = 5000) {
   }
   return condition();
 }
+
+// One timing record of a dialog step, as the run log receives it.
+bool timedRecord(const QString& record, const QString& step, const QString& detail = {}) {
+  return QRegularExpression(QString("^HSTREAM_TIMING scope=dialog step=%1 ms=[0-9]+\\.[0-9]%2$")
+                                .arg(step, detail.isEmpty() ? QString() : " detail=" + detail))
+      .match(record)
+      .hasMatch();
+}
+
+// The desktop's log view colours a line by the words in it. A timing record is
+// an ordinary line, also when its step found nothing to work on.
+bool ordinaryLogLine(const QString& record) {
+  return hm::ui::log_message_color(record, false, true).isEmpty() &&
+      hm::ui::log_message_color(record, false, false).isEmpty();
+}
+
+// An Auto estimate the test holds open the way a model load holds the real
+// one: once it has started it does not look at its cancellation again until
+// it is released. It gives up by itself after a while, so that a dialog which
+// waits for it fails its test instead of hanging it.
+struct HeldEstimate {
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool started{false};
+  bool released{false};
+  bool finished{false};
+  bool cancelled{false};
+  // Read first, as the real estimate does before it first asks whether it was
+  // cancelled: the dialog's preview files and, outside a solve, the game's
+  // saved state under its artifact lock. For this long, or with `hold_read`
+  // until releaseRead().
+  std::chrono::milliseconds locked_read{0};
+  bool hold_read{false};
+  bool read_released{false};
+  bool locked{false};
+  // The read has ended, and the preview files were still there when it did.
+  bool read_done{false};
+  bool files_present{false};
+  // Return an error instead of a rectangle.
+  bool fail{false};
+
+  bool is(bool HeldEstimate::* flag) {
+    const std::lock_guard<std::mutex> lock(mutex);
+    return this->*flag;
+  }
+  void release() {
+    const std::lock_guard<std::mutex> lock(mutex);
+    released = true;
+    changed.notify_all();
+  }
+  void releaseRead() {
+    const std::lock_guard<std::mutex> lock(mutex);
+    read_released = true;
+    changed.notify_all();
+  }
+  static std::shared_ptr<HeldEstimate> install(
+      std::chrono::milliseconds locked_read = {},
+      bool hold_read = false,
+      bool fail = false) {
+    auto held = std::make_shared<HeldEstimate>();
+    held->locked_read = locked_read;
+    held->hold_read = hold_read;
+    held->fail = fail;
+    ProjectionCropDialog::setEstimateForTesting(
+        [held](
+            const std::filesystem::path& game,
+            const std::filesystem::path& project,
+            const std::filesystem::path& preview,
+            const std::function<bool()>& cancelled) -> absl::StatusOr<ProjectionCropPreview> {
+          if (held->locked_read.count() > 0 || held->hold_read) {
+            absl::StatusOr<std::unique_ptr<hm::stitching::CanvasConstraintArtifactLock>> lock(nullptr);
+            if (!game.empty())
+              lock = hm::stitching::try_lock_canvas_constraint_snapshot(game);
+            std::unique_lock<std::mutex> guard(held->mutex);
+            held->locked = lock.ok() && *lock;
+            held->started = true;
+            if (held->hold_read) {
+              held->changed.wait_for(guard, std::chrono::seconds(8), [&held] { return held->read_released; });
+            } else {
+              guard.unlock();
+              std::this_thread::sleep_for(held->locked_read);
+              guard.lock();
+            }
+            std::error_code error;
+            held->files_present = std::filesystem::exists(project, error) && std::filesystem::exists(preview, error);
+            held->read_done = true;
+          }
+          cancelled();
+          std::unique_lock<std::mutex> lock(held->mutex);
+          held->started = true;
+          held->changed.wait_for(lock, std::chrono::seconds(8), [&held] { return held->released; });
+          lock.unlock();
+          const bool was_cancelled = cancelled();
+          lock.lock();
+          held->cancelled = was_cancelled;
+          held->finished = true;
+          if (held->fail)
+            return absl::NotFoundError("no ice in this preview");
+          return ProjectionCropPreview{{0.125, 0.875, 0.05, 0.8}, {}};
+        });
+    return held;
+  }
+  // Lets the thread end, waits for it and restores the real estimate.
+  bool finish() {
+    release();
+    const bool ended = waitUntil([this] { return is(&HeldEstimate::finished); }, 10000);
+    ProjectionCropDialog::setEstimateForTesting({});
+    return ended;
+  }
+};
 } // namespace
 
 int main(int argc, char** argv) {
@@ -62,7 +181,8 @@ int main(int argc, char** argv) {
     framing.rotation_degrees = {0, -32.511, 2.861};
     ProjectionCropDialog dialog(QString::fromLocal8Bit(argv[1]), framing, "general-panini", {100, 0, 0}, camera);
     dialog.show();
-    if (!waitUntil([&]() { return !dialog.sourceRevision().isEmpty(); }, 65000)) {
+    // The seam choice is offered once the preview is drawn and the estimate has ended.
+    if (!waitUntil([&]() { return dialog.findChild<QCheckBox*>("projectionCropBlendPreview")->isEnabled(); }, 65000)) {
       std::cerr << dialog.findChild<QLabel*>("projectionCropStatus")->text().toStdString() << '\n';
       return 1;
     }
@@ -118,6 +238,8 @@ int main(int argc, char** argv) {
     QTemporaryDir partial;
     const auto check_unavailable = [&](const QString& expected) {
       ProjectionCropDialog dialog(partial.path(), framing, "general-panini", {100, 0, 0}, camera);
+      QStringList timing;
+      dialog.setTimingSink([&timing](const QString& record) { timing.push_back(record); });
       dialog.show();
       auto* status = dialog.findChild<QLabel*>("projectionCropStatus");
       auto* canvas = dialog.findChild<QWidget*>("projectionCropCanvas");
@@ -128,10 +250,18 @@ int main(int argc, char** argv) {
       const bool numeric_available = dialog.findChild<QDoubleSpinBox*>("projectionCropTop")->isEnabled();
       const bool accept_available = dialog.findChild<QPushButton*>("acceptProjectionCropButton")->isEnabled();
       dialog.close();
-      return expect(
+      const bool controls = expect(
           explained && visible && numeric_available && accept_available && dialog.sourceRevision().isEmpty(),
           "An unavailable crop preview must explain why and keep crop controls available");
+      const bool record = expect(
+          timing.size() == 1 && timedRecord(timing.value(0), "crop-open", "no-preview") &&
+              ordinaryLogLine(timing.value(0)),
+          "A snapshot that could not be loaded is timed as such, in a line the log view does not colour");
+      return controls && record;
     };
+    ok &= expect(
+        !ordinaryLogLine("HSTREAM_TIMING scope=dialog step=crop-open ms=7.3 detail=failed"),
+        "The log view colours a line that says failed, which is why no timing record says it");
     ok &= check_unavailable("Stitching calibration is not available yet");
     ok &= write(partial.filePath("_hockeymon/config.yaml"), "hstream_ui: {stitching_calibration: {status: pending}}\n");
     ok &= check_unavailable("Stitching calibration is incomplete");
@@ -267,7 +397,8 @@ int main(int argc, char** argv) {
   QImage source(100, 100, QImage::Format_RGB32);
   source.fill(Qt::gray);
   ok &= source.save(game.filePath("_hockeymon/left.png")) && source.save(game.filePath("_hockeymon/right.png"));
-  ok &= write(bin.filePath("pano_modify"), "#!/bin/sh\ncp autooptimiser_out.pto full.pto\n", true);
+  const QByteArray pano_modify_script = "#!/bin/sh\ncp autooptimiser_out.pto full.pto\n";
+  ok &= write(bin.filePath("pano_modify"), pano_modify_script, true);
   QImage painted(800, 400, QImage::Format_Grayscale8);
   painted.fill(0);
   {
@@ -354,7 +485,64 @@ int main(int argc, char** argv) {
         dialog.closedAfterBackendCompletion() && dialog.result() == QDialog::Rejected,
         "Backend completion must dismiss an in-progress crop selector");
   }
+  const auto stage = [&](const QTemporaryDir& staging) {
+    bool staged = write(staging.filePath(".autooptimiser_out.aligned.pto"), pto);
+    for (const QString name : {"autooptimiser_out.pto", "left.png", "right.png"})
+      staged &= QFile::copy(game.filePath("_hockeymon/" + QString(name)), staging.filePath(name));
+    return staged;
+  };
+  // A tool that does not finish while the test looks at its dialog.
+  const QByteArray sleeping_tool = "#!/bin/sh\nexec sleep 30\n";
+  const hm::stitching::StitchProjectionFraming uncropped;
   for (bool edit_before_preview : {false, true}) {
+    // The solve's prompt. Auto there is only a flag, and calibration works the
+    // rectangle out.
+    auto automatic = framing;
+    automatic.auto_crop = true;
+    automatic.crop = {0, 1, 0, 1};
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install();
+    ProjectionCropDialog dialog(staging.path(), automatic, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    auto* mode = dialog.findChild<QComboBox*>("projectionCropMode");
+    auto* accept = dialog.findChild<QPushButton*>("acceptProjectionCropButton");
+    auto* coverage = dialog.findChild<QLabel*>("projectionCropCoverage");
+    const auto waiting = [&]() { return !accept->isEnabled() && coverage->text().contains("Use crop waits for it"); };
+    const auto answerable = [&]() {
+      return accept->isEnabled() && !coverage->text().contains("Use crop waits for it");
+    };
+    ok &= expect(answerable(), "In a solve Auto can be used before its estimate");
+    mode->setCurrentIndex(mode->findData("manual"));
+    // The one answer a solve's Use crop waits for: a Manual rectangle taken
+    // from Auto before Auto has one, which the estimate replaces while it is
+    // untouched.
+    ok &= expect(
+        waiting(), "An untouched Manual rectangle taken from Auto waits for the estimate, and the dialog says so");
+    if (edit_before_preview) {
+      dialog.findChild<QDoubleSpinBox*>("projectionCropTop")->setValue(30);
+      ok &= expect(
+          answerable(), "The first edit makes the rectangle the operator's own, and Use crop is available at once");
+    }
+    ok &= expect(
+        waitUntil([&]() { return held->is(&HeldEstimate::started); }) &&
+            (edit_before_preview ? answerable() : waiting()),
+        "Neither the render nor the running estimate changes which of the two it is");
+    held->release();
+    // The seam choice is offered once the preview is drawn and the estimate has ended.
+    const auto auto_ready = [&]() { return dialog.findChild<QCheckBox*>("projectionCropBlendPreview")->isEnabled(); };
+    ok &= expect(waitUntil(auto_ready), "automatic bounds must become available in a solve");
+    ok &= expect(
+        answerable() &&
+            dialog.framing().crop ==
+                (edit_before_preview ? std::array<double, 4>{0, 1, 0.3, 1}
+                                     : std::array<double, 4>{0.125, 0.875, 0.05, 0.8}),
+        "late Auto bounds must seed only an untouched manual selection, and end the wait");
+    dialog.close();
+    ok &= expect(held->finish() && !held->is(&HeldEstimate::cancelled), "The estimate of the solve ran to its end");
+  }
+  for (bool edit_before_preview : {false, true}) {
+    // The saved editor, on the game's saved masks.
     auto automatic = framing;
     automatic.auto_crop = true;
     automatic.crop = {0, 1, 0, 1};
@@ -366,19 +554,102 @@ int main(int argc, char** argv) {
       dialog.findChild<QDoubleSpinBox*>("projectionCropTop")->setValue(30);
     // Loading is asynchronous: changing mode early must still seed Auto's bounds,
     // but a late preview must never overwrite a selection the user already edited.
-    ok &= expect(waitUntil([&]() { return !dialog.sourceRevision().isEmpty(); }), "full preview must become available");
-    const auto auto_ready = [&]() { return dialog.findChild<QPushButton*>("acceptProjectionCropButton")->isEnabled(); };
+    ok &= expect(
+        waitUntil([&]() { return !dialog.sourceRevision().isEmpty(); }), "the calibration snapshot must be validated");
+    // The seam choice is offered once the preview is drawn and the estimate has ended.
+    const auto auto_ready = [&]() { return dialog.findChild<QCheckBox*>("projectionCropBlendPreview")->isEnabled(); };
     ok &= expect(waitUntil(auto_ready), "automatic bounds must become available");
     ok &= expect(
-        dialog.framing().crop ==
-            (edit_before_preview ? std::array<double, 4>{0, 1, 0.3, 1}
-                                 : std::array<double, 4>{0.125, 0.875, 0.05, 0.8}),
-        "late Auto bounds must seed only an untouched manual selection");
+        dialog.findChild<QPushButton*>("acceptProjectionCropButton")->isEnabled() &&
+            dialog.framing().crop ==
+                (edit_before_preview ? std::array<double, 4>{0, 1, 0.3, 1}
+                                     : std::array<double, 4>{0.125, 0.875, 0.05, 0.8}),
+        "late Auto bounds must seed only an untouched manual selection, and Use crop is available again");
     dialog.close();
+  }
+  {
+    // A solve's wait also ends when no estimate can come any more. The preview
+    // is unavailable from the start:
+    auto automatic = framing;
+    automatic.auto_crop = true;
+    automatic.crop = {0, 1, 0, 1};
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto waiting = [](ProjectionCropDialog& dialog) {
+      return !dialog.findChild<QPushButton*>("acceptProjectionCropButton")->isEnabled() &&
+          dialog.findChild<QLabel*>("projectionCropCoverage")->text().contains("Use crop waits for it");
+    };
+    const auto answerable = [](ProjectionCropDialog& dialog) {
+      return dialog.findChild<QPushButton*>("acceptProjectionCropButton")->isEnabled() &&
+          !dialog.findChild<QLabel*>("projectionCropCoverage")->text().contains("Use crop waits for it");
+    };
+    const auto choose_manual = [](ProjectionCropDialog& dialog) {
+      auto* mode = dialog.findChild<QComboBox*>("projectionCropMode");
+      mode->setCurrentIndex(mode->findData("manual"));
+    };
+    {
+      ProjectionCropDialog dialog(
+          staging.path(), automatic, "general-panini", {100, 0, 0}, camera, "No preview for this test.", nullptr, true);
+      choose_manual(dialog);
+      ok &= expect(
+          answerable(dialog), "Manual taken from Auto does not wait for an estimate when there is no preview at all");
+    }
+    {
+      // its first render fails:
+      ok &= write(bin.filePath("nona"), "#!/bin/sh\nprintf 'first render failed' >&2\nexit 1\n", true);
+      ProjectionCropDialog dialog(staging.path(), automatic, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+      dialog.show();
+      choose_manual(dialog);
+      ok &= expect(waiting(dialog), "Manual taken from Auto waits while the first render may still bring an estimate");
+      ok &= expect(
+          waitUntil([&]() { return answerable(dialog); }) &&
+              dialog.findChild<QLabel*>("projectionCropStatus")->text().contains("nona failed"),
+          "The wait ends when the first render fails: no estimate will replace the rectangle");
+      dialog.close();
+      ok &= write(bin.filePath("nona"), nona_script, true);
+    }
+    {
+      // or the estimate returns without a rectangle.
+      const auto held = HeldEstimate::install({}, false, /*fail=*/true);
+      ProjectionCropDialog dialog(staging.path(), automatic, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+      QStringList timing;
+      dialog.setTimingSink([&timing](const QString& record) { timing.push_back(record); });
+      dialog.show();
+      choose_manual(dialog);
+      ok &= expect(
+          waitUntil([&]() { return held->is(&HeldEstimate::started); }) && waiting(dialog),
+          "Manual taken from Auto waits while the estimate runs");
+      held->release();
+      ok &= expect(
+          waitUntil([&]() { return answerable(dialog); }) && dialog.framing().crop == std::array<double, 4>{0, 1, 0, 1},
+          "The wait ends when the estimate returns nothing, and the rectangle stays the one shown");
+      ok &= expect(
+          timedRecord(timing.value(timing.size() - 1), "crop-estimate", "no-estimate") &&
+              ordinaryLogLine(timing.value(timing.size() - 1)),
+          "An estimate without a rectangle is timed as such, in a line the log view does not colour");
+      dialog.close();
+      ok &= expect(held->finish(), "The estimate that returned nothing has ended");
+    }
+  }
+  {
+    // A dialog that is closed before it has handled an event does not load its snapshot afterwards.
+    const hm::stitching::StitchProjectionFraming full;
+    ProjectionCropDialog dialog(game.path(), full, "general-panini", {100, 0, 0}, camera);
+    QStringList timing;
+    dialog.setTimingSink([&timing](const QString& record) { timing.push_back(record); });
+    dialog.reject();
+    QTest::qWait(100);
+    ok &= expect(
+        timing.isEmpty() && dialog.sourceRevision().isEmpty() &&
+            dialog.findChild<QLabel*>("projectionCropStatus")->text().startsWith("Rendering the full projection"),
+        "A dialog closed before its first event does not load, hash or render anything");
   }
   {
     hm::stitching::StitchProjectionFraming full;
     ProjectionCropDialog dialog(game.path(), full, "general-panini", {100, 0, 0}, camera);
+    // The dialog's own work, as the run log receives it.
+    QStringList timing;
+    dialog.setTimingSink([&timing](const QString& record) { timing.push_back(record); });
     dialog.show();
     auto* mode = dialog.findChild<QComboBox*>("projectionCropMode");
     auto* keep = dialog.findChild<QCheckBox*>("projectionCropKeepWidth");
@@ -414,10 +685,19 @@ int main(int argc, char** argv) {
         "Crop preview must report NONA stages and default to hard-seam composition");
     blend->setChecked(true);
     ok &= expect(
-        !accept->isEnabled() && waitUntil([&]() {
-          return accept->isEnabled() && readContents(bin.filePath("crop-nona-arguments")).contains("--seam=blend\n");
+        !accept->isEnabled() && !blend->isEnabled() && waitUntil([&]() {
+          return accept->isEnabled() && blend->isEnabled() &&
+              readContents(bin.filePath("crop-nona-arguments")).contains("--seam=blend\n");
         }),
-        "Blend preview seams must rerender the crop preview with blended composition");
+        "Blend preview seams must rerender the crop preview with blended composition, and a saved editor's Use crop "
+        "waits for the rerender");
+    const auto timed = [&timing](int index, const QString& step, const QString& detail = {}) {
+      return timedRecord(timing.value(index), step, detail);
+    };
+    ok &= expect(
+        timing.size() == 4 && timed(0, "crop-open") && timed(1, "crop-preview", "hard") && timed(2, "crop-estimate") &&
+            timed(3, "crop-preview", "blend"),
+        "The snapshot, each render and the estimate are each reported once");
     ok &= write(bin.filePath("nona"), "#!/bin/sh\nprintf 'rerender failed' >&2\nexit 1\n", true);
     blend->setChecked(false);
     ok &= expect(
@@ -451,9 +731,353 @@ int main(int argc, char** argv) {
     ok &= write(bin.filePath("nona"), nona_script, true);
   }
   {
+    // A solve's Use crop does not wait for the preview: Manual returns the rectangle on screen.
+    QTemporaryDir staging;
+    ok &= stage(staging) && write(bin.filePath("nona"), sleeping_tool, true);
+    ProjectionCropDialog dialog(staging.path(), uncropped, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    auto* accept = dialog.findChild<QPushButton*>("acceptProjectionCropButton");
+    auto* mode = dialog.findChild<QComboBox*>("projectionCropMode");
+    auto* status = dialog.findChild<QLabel*>("projectionCropStatus");
+    auto* canvas = static_cast<ProjectionCropCanvas*>(dialog.findChild<QWidget*>("projectionCropCanvas"));
+    ok &= expect(accept->isEnabled(), "Use crop is available from the moment the dialog exists");
+    dialog.show();
+    ok &= expect(
+        waitUntil([&]() { return status->text().startsWith("Rendering fast hard-seam"); }) && accept->isEnabled() &&
+            canvas->imageRect().isEmpty() && !dialog.sourceRevision().isEmpty() && !dialog.geometry().empty(),
+        "Use crop stays available, and the choice is bound to the snapshot, while the preview is being rendered");
+    mode->setCurrentIndex(mode->findData("manual"));
+    dialog.findChild<QDoubleSpinBox*>("projectionCropLeft")->setValue(5);
+    dialog.findChild<QDoubleSpinBox*>("projectionCropRight")->setValue(5);
+    dialog.findChild<QDoubleSpinBox*>("projectionCropTop")->setValue(20);
+    dialog.findChild<QDoubleSpinBox*>("projectionCropBottom")->setValue(10);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    accept->click();
+    ok &= expect(
+        dialog.result() == QDialog::Accepted && elapsed.elapsed() < 2000 && !dialog.framing().auto_crop &&
+            dialog.framing().crop == std::array<double, 4>{0.05, 0.95, 0.20, 0.90},
+        "Use crop returns the typed rectangle without waiting for the render");
+    ok &= write(bin.filePath("nona"), nona_script, true);
+  }
+  for (const QString choice : {"auto", "full"}) {
+    // Neither Auto nor Full canvas waits for the estimate: Auto returns only its flag.
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install();
+    ProjectionCropDialog dialog(staging.path(), uncropped, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    ok &= expect(
+        waitUntil([&]() { return held->is(&HeldEstimate::started); }), "The estimate starts once the preview is drawn");
+    auto* mode = dialog.findChild<QComboBox*>("projectionCropMode");
+    mode->setCurrentIndex(mode->findData(choice));
+    QElapsedTimer elapsed;
+    elapsed.start();
+    dialog.findChild<QPushButton*>("acceptProjectionCropButton")->click();
+    ok &= expect(
+        dialog.result() == QDialog::Accepted && elapsed.elapsed() < 2000 && !held->is(&HeldEstimate::finished) &&
+            dialog.framing().auto_crop == (choice == "auto") && dialog.framing().crop == uncropped.crop,
+        "Use crop answers Auto and Full canvas while the estimate is still running");
+    ok &= expect(held->finish() && held->is(&HeldEstimate::cancelled), "An answered dialog cancels its estimate");
+  }
+  {
+    // A solve's Use crop does not wait for a rerender either.
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install();
+    held->release();
+    ProjectionCropDialog dialog(staging.path(), uncropped, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    auto* accept = dialog.findChild<QPushButton*>("acceptProjectionCropButton");
+    auto* blend = dialog.findChild<QCheckBox*>("projectionCropBlendPreview");
+    ok &= expect(waitUntil([&]() { return blend->isEnabled(); }), "A solve's preview is drawn and its estimate ends");
+    ok &= write(bin.filePath("nona"), sleeping_tool, true);
+    blend->setChecked(true);
+    ok &= expect(!blend->isEnabled() && accept->isEnabled(), "A solve's Use crop stays available during a rerender");
+    accept->click();
+    ok &= expect(dialog.result() == QDialog::Accepted, "A solve's Use crop answers while the rerender runs");
+    ok &= expect(held->finish(), "The solve's estimate has ended") && write(bin.filePath("nona"), nona_script, true);
+  }
+  {
+    // Outside a solve, in Adjust crop and in the review before Play, Use crop
+    // waits for the preview, also for a typed rectangle: as it did before the
+    // solve's prompt answered early, and as the browser's saved editor does.
+    ok &= write(bin.filePath("nona"), sleeping_tool, true);
+    ProjectionCropDialog dialog(game.path(), uncropped, "general-panini", {100, 0, 0}, camera);
+    auto* accept = dialog.findChild<QPushButton*>("acceptProjectionCropButton");
+    auto* mode = dialog.findChild<QComboBox*>("projectionCropMode");
+    auto* status = dialog.findChild<QLabel*>("projectionCropStatus");
+    dialog.show();
+    ok &= expect(
+        waitUntil([&]() { return status->text().startsWith("Rendering fast hard-seam"); }) && !accept->isEnabled(),
+        "A saved editor's Use crop waits while the preview is being rendered");
+    for (const QString choice : {"manual", "auto", "full"}) {
+      mode->setCurrentIndex(mode->findData(choice));
+      if (choice == "manual")
+        dialog.findChild<QDoubleSpinBox*>("projectionCropTop")->setValue(20);
+      accept->click();
+      ok &= expect(
+          !accept->isEnabled() && dialog.result() != QDialog::Accepted && dialog.isVisible(),
+          "A saved editor waits for the preview in every mode, and for a rectangle the operator typed");
+    }
+    dialog.close();
+    ok &= write(bin.filePath("nona"), nona_script, true);
+  }
+  {
+    // It waits for the estimate as well, and is available once that has ended.
+    // The line under the trims says so while an untouched rectangle taken from
+    // Auto is about to be replaced. An edit ends that sentence, not the wait.
+    auto automatic = framing;
+    automatic.auto_crop = true;
+    automatic.crop = {0, 1, 0, 1};
+    const auto held = HeldEstimate::install();
+    ProjectionCropDialog dialog(game.path(), automatic, "general-panini", {100, 0, 0}, camera);
+    auto* accept = dialog.findChild<QPushButton*>("acceptProjectionCropButton");
+    auto* mode = dialog.findChild<QComboBox*>("projectionCropMode");
+    auto* coverage = dialog.findChild<QLabel*>("projectionCropCoverage");
+    const auto says_it_waits = [&]() { return coverage->text().contains("Use crop waits for it"); };
+    dialog.show();
+    mode->setCurrentIndex(mode->findData("manual"));
+    ok &= expect(
+        accept->isEnabled() && !says_it_waits(),
+        "Until its render starts a saved editor is as it was: Use crop is available, and nothing says it waits");
+    ok &= expect(
+        waitUntil([&]() { return held->is(&HeldEstimate::started); }) && !accept->isEnabled() && says_it_waits(),
+        "A saved editor's Use crop waits while the estimate runs, and says so for a rectangle Auto will replace");
+    dialog.findChild<QDoubleSpinBox*>("projectionCropTop")->setValue(20);
+    accept->click();
+    ok &= expect(
+        !accept->isEnabled() && !says_it_waits() && dialog.result() != QDialog::Accepted && dialog.isVisible(),
+        "A saved editor waits for the estimate with a typed rectangle too, without the sentence");
+    held->release();
+    ok &= expect(waitUntil([&]() { return accept->isEnabled(); }), "Use crop is available once the estimate has ended");
+    accept->click();
+    ok &= expect(
+        dialog.result() == QDialog::Accepted && dialog.framing().crop == std::array<double, 4>{0, 1, 0.2, 1},
+        "The saved editor then returns the typed rectangle, which the estimate did not replace");
+    ok &=
+        expect(held->finish() && !held->is(&HeldEstimate::cancelled), "Nothing cancelled the saved editor's estimate");
+  }
+  {
+    // Cancel, and the dialog going away, do not wait for a running estimate either.
+    const auto held = HeldEstimate::install();
+    auto dialog = std::make_unique<ProjectionCropDialog>(
+        game.path(), uncropped, "general-panini", std::vector<double>{100, 0, 0}, camera);
+    dialog->show();
+    ok &= expect(waitUntil([&]() { return held->is(&HeldEstimate::started); }), "The estimate runs before Cancel");
+    QElapsedTimer elapsed;
+    elapsed.start();
+    dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();
+    const bool rejected = dialog->result() == QDialog::Rejected;
+    dialog.reset();
+    ok &= expect(
+        rejected && elapsed.elapsed() < 2000 && !held->is(&HeldEstimate::finished),
+        "Cancel and closing the dialog return while the estimate is still running");
+    ok &= expect(held->finish() && held->is(&HeldEstimate::cancelled), "A cancelled dialog cancels its estimate");
+  }
+  {
+    const auto held = HeldEstimate::install();
+    auto dialog = std::make_unique<ProjectionCropDialog>(
+        game.path(), uncropped, "general-panini", std::vector<double>{100, 0, 0}, camera);
+    ok &= expect(waitUntil([&]() { return held->is(&HeldEstimate::started); }), "The estimate runs before destruction");
+    QElapsedTimer elapsed;
+    elapsed.start();
+    dialog.reset();
+    ok &= expect(
+        elapsed.elapsed() < 2000 && !held->is(&HeldEstimate::finished),
+        "Destroying a dialog that was never closed does not wait for its estimate");
+    ok &= expect(held->finish() && held->is(&HeldEstimate::cancelled), "A destroyed dialog cancels its estimate");
+  }
+  {
+    // What a dialog does wait for, in a solve too: the estimate reading the two
+    // preview files in the dialog's temporary directory, which it does before
+    // it first asks whether it was cancelled. The directory goes with the dialog.
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install(std::chrono::milliseconds(300));
+    auto dialog = std::make_unique<ProjectionCropDialog>(
+        staging.path(), uncropped, "general-panini", std::vector<double>{100, 0, 0}, camera, QString(), nullptr, true);
+    dialog->show();
+    ok &= expect(waitUntil([&]() { return held->is(&HeldEstimate::started); }), "The estimate starts reading");
+    dialog.reset();
+    ok &= expect(
+        held->is(&HeldEstimate::read_done) && held->is(&HeldEstimate::files_present),
+        "A dialog that goes away waits until its estimate has read the preview files it is about to remove");
+    ok &= expect(held->finish() && held->is(&HeldEstimate::cancelled), "That estimate is cancelled as well");
+  }
+  {
+    // An accepted answer has one deadline for that read. Here the read does not
+    // end: Use crop waits its two seconds once, not once before its check and
+    // once more when the dialog closes.
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install({}, /*hold_read=*/true);
+    ProjectionCropDialog dialog(staging.path(), uncropped, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    ok &= expect(waitUntil([&]() { return held->is(&HeldEstimate::started); }), "A solve's estimate starts reading");
+    QElapsedTimer elapsed;
+    elapsed.start();
+    dialog.findChild<QPushButton*>("acceptProjectionCropButton")->click();
+    const qint64 waited = elapsed.elapsed();
+    if (waited < 1900 || waited >= 3500)
+      std::cerr << "Use crop returned after " << waited << " ms\n";
+    ok &= expect(
+        dialog.result() == QDialog::Accepted && waited >= 1900 && waited < 3500,
+        "An accepted Use crop waits two seconds for a read that does not end, and waits them once");
+    held->releaseRead();
+    ok &= expect(
+        held->finish() && held->is(&HeldEstimate::cancelled), "The accepted answer cancelled the estimate it left");
+  }
+  {
+    // Outside a solve the estimate first reads the game's saved masks under the
+    // artifact lock. A dialog that goes away waits that read out as well: the
+    // lock is free for whoever saves or reopens the editor next.
+    const auto held = HeldEstimate::install(std::chrono::milliseconds(400));
+    ProjectionCropDialog dialog(game.path(), uncropped, "general-panini", {100, 0, 0}, camera);
+    dialog.show();
+    ok &= expect(
+        waitUntil([&]() { return held->is(&HeldEstimate::started); }) && held->is(&HeldEstimate::locked),
+        "The estimate holds the artifact lock while it reads the saved masks");
+    dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();
+    const auto lock = hm::stitching::try_lock_canvas_constraint_artifacts(game.path().toStdString());
+    ok &= expect(
+        !dialog.isVisible() && held->is(&HeldEstimate::read_done) && lock.ok() && *lock,
+        "Cancel returns once the estimate is off the artifact lock");
+    ok &= expect(held->finish() && held->is(&HeldEstimate::cancelled), "The estimate is cancelled after its read");
+  }
+  {
+    // The dialog lets go of an estimate once it has first asked whether it was
+    // cancelled, because the library has finished with the game, the project
+    // and the preview by then. Take all three away at that first question: the
+    // estimate still comes out as it does when it is left alone.
+    QTemporaryDir scratch;
+    const QString project = scratch.filePath("autooptimiser_out.pto"), picture = scratch.filePath("full.png");
+    bool locked = false;
+    const auto estimate = [&](bool disturb) {
+      QFile::remove(picture);
+      ok &= write(project, pto) && QFile::copy(bin.filePath("fixture.png"), picture);
+      std::unique_ptr<hm::stitching::CanvasConstraintArtifactLock> kept;
+      bool asked = false;
+      return readProjectionCropPreview(game.path().toStdString(), project.toStdString(), picture.toStdString(), [&]() {
+        if (disturb && !asked) {
+          auto lock = hm::stitching::try_lock_canvas_constraint_artifacts(game.path().toStdString());
+          if (lock.ok() && *lock)
+            kept = std::move(*lock);
+          locked = kept != nullptr;
+          QFile::remove(project);
+          QFile::remove(picture);
+        }
+        asked = true;
+        return false;
+      });
+    };
+    const auto alone = estimate(false);
+    const auto disturbed = estimate(true);
+    ok &= expect(
+        alone.ok() && disturbed.ok() && locked && alone->crop == std::array<double, 4>{0.125, 0.875, 0.05, 0.8} &&
+            disturbed->crop == alone->crop && !alone->rink_mask.isNull() && disturbed->rink_mask == alone->rink_mask,
+        "An estimate has read the game, the project and the preview before it first asks whether it was cancelled");
+  }
+  for (bool stale : {false, true}) {
+    // A saved editor's Use crop is available until the render starts, as it
+    // was. From the moment the snapshot is validated the answer is checked
+    // against it, where it used to be checked only once the preview was drawn.
+    ok &= write(bin.filePath("pano_modify"), sleeping_tool, true);
+    ProjectionCropDialog dialog(game.path(), uncropped, "general-panini", {100, 0, 0}, camera);
+    dialog.show();
+    auto* accept = dialog.findChild<QPushButton*>("acceptProjectionCropButton");
+    auto* status = dialog.findChild<QLabel*>("projectionCropStatus");
+    ok &= expect(
+        waitUntil([&]() { return !dialog.sourceRevision().isEmpty(); }) && !dialog.geometry().empty() &&
+            accept->isEnabled() && status->text().startsWith("Rendering the full projection"),
+        "A saved choice is bound to its calibration before the render starts, when Use crop is still available");
+    if (stale)
+      ok &= write(game.filePath("_hockeymon/config.yaml"), "changed: true\n");
+    accept->click();
+    ok &= expect(
+        stale ? dialog.result() != QDialog::Accepted && dialog.isVisible() &&
+                status->text() == "Calibration or game settings changed. Cancel and reopen the crop editor."
+              : dialog.result() == QDialog::Accepted,
+        stale ? "A calibration that changed is refused before the render starts too"
+              : "Use crop before the render starts is accepted against the validated snapshot");
+    dialog.close();
+    ok &= write(game.filePath("_hockeymon/config.yaml"), "{}\n") &&
+        write(bin.filePath("pano_modify"), pano_modify_script, true);
+  }
+  // What a solve's calibration directory holds changes under its dialog.
+  const auto change_solve = [&](const QTemporaryDir& staging) {
+    return write(staging.filePath(".autooptimiser_out.aligned.pto"), pto + "# changed under the dialog\n");
+  };
+  const QString solve_refusal = "Calibration changed. Cancel calibration and retry.";
+  {
+    // A refused answer leaves the dialog as it was. A solve's estimate is not
+    // cancelled, so its rectangle and the seam choice still arrive, and the
+    // refusal stays in the status line when they do.
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install();
+    ProjectionCropDialog dialog(staging.path(), uncropped, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    auto* status = dialog.findChild<QLabel*>("projectionCropStatus");
+    auto* blend = dialog.findChild<QCheckBox*>("projectionCropBlendPreview");
+    auto* mode = dialog.findChild<QComboBox*>("projectionCropMode");
+    ok &= expect(waitUntil([&]() { return held->is(&HeldEstimate::started); }), "The estimate runs before the answer");
+    ok &= change_solve(staging);
+    dialog.findChild<QPushButton*>("acceptProjectionCropButton")->click();
+    ok &= expect(
+        dialog.result() != QDialog::Accepted && dialog.isVisible() && status->text() == solve_refusal &&
+            !blend->isEnabled(),
+        "A calibration that changed is refused while the estimate runs");
+    held->release();
+    mode->setCurrentIndex(mode->findData("auto"));
+    ok &= expect(
+        waitUntil([&]() { return blend->isEnabled(); }) && !held->is(&HeldEstimate::cancelled) &&
+            dialog.findChild<QLabel*>("projectionCropCoverage")->text().contains("75.0%") &&
+            status->text() == solve_refusal,
+        "A refused answer does not cancel the estimate, and what the estimate writes does not replace the refusal");
+    dialog.close();
+    ok &= expect(held->finish(), "The estimate of the refused dialog has ended");
+  }
+  {
+    // The refusal also stays while the renderer goes on printing its stages.
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install();
+    held->release();
+    ok &= write(
+        bin.filePath("nona"),
+        "#!/bin/sh\nprintf 'remapping stage one\\n'\nsleep 0.4\nprintf 'remapping stage two\\n'\nsleep 0.4\ncp \"" +
+            bin.filePath("fixture.png").toUtf8() + "\" full.png\n",
+        true);
+    ProjectionCropDialog dialog(staging.path(), uncropped, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    auto* status = dialog.findChild<QLabel*>("projectionCropStatus");
+    auto* canvas = static_cast<ProjectionCropCanvas*>(dialog.findChild<QWidget*>("projectionCropCanvas"));
+    ok &= expect(
+        waitUntil([&]() { return status->text().contains("remapping stage one"); }),
+        "The renderer's first stage reaches the status line");
+    ok &= change_solve(staging);
+    dialog.findChild<QPushButton*>("acceptProjectionCropButton")->click();
+    ok &= expect(
+        dialog.result() != QDialog::Accepted && dialog.isVisible() && status->text() == solve_refusal &&
+            canvas->imageRect().isEmpty(),
+        "A calibration that changed is refused while the renderer runs");
+    ok &= expect(
+        waitUntil([&]() {
+          return !canvas->imageRect().isEmpty() &&
+              dialog.findChild<QCheckBox*>("projectionCropBlendPreview")->isEnabled();
+        }) &&
+            status->text() == solve_refusal,
+        "The render and the estimate finish, and neither their stages nor their end replace the refusal");
+    dialog.close();
+    ok &= expect(held->finish(), "The estimate that followed the render has ended");
+    ok &= write(bin.filePath("nona"), nona_script, true);
+  }
+  {
     framing.auto_crop = true;
     framing.crop = {0, 1, 0, 1};
     ProjectionCropDialog dialog(game.path(), framing, "general-panini", {100, 0, 0}, camera);
+    QStringList timing;
+    dialog.setTimingSink([&timing](const QString& record) { timing.push_back(record); });
     dialog.show();
     auto* coverage = dialog.findChild<QLabel*>("projectionCropCoverage");
     ok &= expect(
@@ -470,6 +1094,20 @@ int main(int argc, char** argv) {
     write(game.filePath("_hockeymon/config.yaml"), "changed: true\n");
     dialog.findChild<QPushButton*>("acceptProjectionCropButton")->click();
     ok &= expect(dialog.result() != QDialog::Accepted, "a stale calibration preview cannot be applied");
+    ok &= expect(
+        timing.value(timing.size() - 1).startsWith("HSTREAM_TIMING scope=dialog step=crop-accept ms="),
+        "The check at Use crop is reported, also when it refuses");
+    // The refusal holds against what was running when it was given, not
+    // against a rerender the operator asks for afterwards.
+    auto* status = dialog.findChild<QLabel*>("projectionCropStatus");
+    ok &=
+        expect(status->text().startsWith("Calibration or game settings changed"), "The refusal is in the status line");
+    ok &= write(bin.filePath("nona"), "#!/bin/sh\nprintf 'rerender failed' >&2\nexit 1\n", true);
+    dialog.findChild<QCheckBox*>("projectionCropBlendPreview")->setChecked(true);
+    ok &= expect(
+        waitUntil([&]() { return status->text().contains("Keeping the previous preview"); }),
+        "A rerender asked for after a refused answer reports its failure in the status line");
+    ok &= write(bin.filePath("nona"), nona_script, true);
     dialog.close();
   }
   {
@@ -482,6 +1120,9 @@ int main(int argc, char** argv) {
         waitUntil([&]() { return status->text().contains("The rendered crop preview could not be loaded:"); }) &&
             !status->text().contains("calibration is incomplete") && dialog.sourceRevision().isEmpty(),
         "An image decode failure after valid calibration must be distinguished from incomplete calibration");
+    ok &= expect(
+        dialog.findChild<QPushButton*>("acceptProjectionCropButton")->isEnabled(),
+        "A saved editor's Use crop is available again when its first render has failed");
     dialog.close();
   }
   if (old_nona_args.isNull())

@@ -26,6 +26,29 @@ UI_LOG = """\
 00:01:40.000 GPU preview ready channel=stitched generation=3
 """
 
+# The dialog rows of a desktop run log: each dialog's own steps and calibration applying each answer.
+DIALOG_LOG = """\
+10:00:00.000 pipeline command /opt/hstream/bin/hstream-cli -g game
+10:00:10.000 HSTREAM_CALIBRATION stage=projection status=complete message=Projection-aware canvas and crop are ready
+10:00:10.000 HSTREAM_TIMING scope=calibration step=tool ms=210.0 detail=pano_modify
+10:00:10.000 HSTREAM_RINK_LEVELING status=ready directory-hex=2f
+10:00:10.400 HSTREAM_TIMING scope=dialog step=leveling-open ms=400.0
+10:00:15.000 HSTREAM_TIMING scope=dialog step=leveling-preview ms=2500.0 detail=hard
+10:00:20.100 HSTREAM_TIMING scope=dialog step=leveling-accept ms=100.0
+10:00:20.300 HSTREAM_TIMING scope=calibration step=prompt-apply ms=150.0 detail=leveling
+10:00:20.300 HSTREAM_RINK_LEVELING status=selected yaw=0 pitch=-30 roll=1
+10:00:20.800 HSTREAM_TIMING scope=calibration step=tool ms=450.0 detail=pano_modify
+10:00:20.800 HSTREAM_PROJECTION_CROP status=ready directory-hex=2f
+10:00:21.100 HSTREAM_TIMING scope=dialog step=crop-open ms=300.0
+10:00:21.200 HSTREAM_TIMING scope=dialog step=crop-accept ms=80.0
+10:00:21.350 HSTREAM_TIMING scope=calibration step=prompt-apply ms=120.0 detail=crop
+10:00:21.350 HSTREAM_PROJECTION_CROP status=selected auto=0 0.1 0.9 0.4 0.8
+10:00:21.400 HSTREAM_TIMING scope=dialog step=crop-preview ms=590.0 detail=hard
+10:00:21.800 HSTREAM_CALIBRATION stage=canvas status=started message=Building stitch maps and panorama preview
+10:01:00.000 scoreboard selector opened
+10:01:30.000 scoreboard selection complete
+"""
+
 # A desktop run log of a Program run whose calibration only lacked its rink mask.
 MASK_ONLY_RUN_LOG = """\
 07:30:46.000 archive job log: /output/game/runs/1/telemetry.hstream-run-ui-1.log
@@ -126,6 +149,38 @@ class TimelineTest(unittest.TestCase):
         # Bookkeeping between two records is counted but not listed.
         self.assertNotIn("before the leveling dialog", text)
         self.assertIn("  projection", text)
+
+    def test_dialog_rows_show_what_was_timed_inside_them(self):
+        events, _ = timeline.read_log(DIALOG_LOG.splitlines())
+        phases = timeline.build_phases(events)
+        steps = timeline.collect_steps(events)
+        rows = {phase["name"]: phase for phase in phases}
+        # The dialog's own steps and the answer being applied. Not the tool that ended as the dialog opened, and not
+        # a render that only ended after the answer.
+        self.assertEqual(
+            [step["step"] for step in timeline.timed_in_dialog(rows["leveling dialog"], steps)],
+            ["leveling-open", "leveling-preview", "leveling-accept", "prompt-apply"],
+        )
+        self.assertEqual(
+            [(step["step"], step["detail"]) for step in timeline.timed_in_dialog(rows["crop dialog"], steps)],
+            [("crop-open", ""), ("crop-accept", ""), ("prompt-apply", "crop")],
+        )
+        self.assertEqual(timeline.timed_in_dialog(rows["scoreboard dialog"], steps), [])
+        text = timeline.render(phases, steps, False).splitlines()
+        leveling = next(index for index, line in enumerate(text) if "leveling dialog" in line)
+        self.assertEqual(text[leveling], "    10.0      10.3  leveling dialog             (operator)")
+        self.assertEqual(
+            text[leveling + 1],
+            "               3.1    timed: leveling-open 0.40, leveling-preview 2.50, leveling-accept 0.10, "
+            "prompt-apply 0.15",
+        )
+        crop = next(index for index, line in enumerate(text) if "crop dialog" in line)
+        self.assertEqual(text[crop + 1], "               0.5    timed: crop-open 0.30, crop-accept 0.08, prompt-apply 0.12")
+        # A dialog without records, and every row that is not a dialog, gets no such line.
+        self.assertEqual(sum(1 for line in text if "timed:" in line), 2)
+        # The totals do not change: the rows stay the operator's, as the last line says.
+        self.assertIn("machine time 49.2 s, dialogs 40.8 s, total 90.0 s", text)
+        self.assertFalse(any(line != line.rstrip() for line in text))
 
     def test_runs_without_dialogs_name_the_projection_step(self):
         lines = [

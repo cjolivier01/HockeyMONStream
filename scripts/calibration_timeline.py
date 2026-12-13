@@ -29,7 +29,10 @@ The phases come from the records the applications already print. Time between
 a dialog becoming ready and its answer is shown but left out of the machine
 total: it is the operator's, plus whatever the dialog itself computes.
 `HSTREAM_TIMING` records (docs/calibration-wall-time.md) are summed per step
-and listed with --steps.
+and listed with --steps. Under a dialog's row the tool prints what was timed
+inside it: the dialog's own steps, which the desktop logs with scope `dialog`,
+and calibration applying the answer (`prompt-apply`). The rest of the row is
+the operator's.
 
 Offline tooling. Nothing here enters calibration or playback.
 """
@@ -207,6 +210,13 @@ def summarize_steps(steps):
     return totals
 
 
+def timed_in_dialog(phase, steps):
+    """The records of a dialog's own work and of its answer being applied that end inside its row."""
+    return [step for step in steps
+            if (step["scope"] == "dialog" or step["step"] == "prompt-apply")
+            and phase["start"] < step["end"] <= phase["end"] + 1e-6]
+
+
 def render(phases, steps, show_steps, notes=()):
     out = list(notes)
     if not phases:
@@ -225,6 +235,10 @@ def render(phases, steps, show_steps, notes=()):
                 continue
             mark = "  (operator)" if phase["wait"] else ""
             out.append(f"{phase['start']:8.1f}  {phase['seconds']:8.1f}  {phase['name']:<{width}}{mark}".rstrip())
+            timed = timed_in_dialog(phase, steps) if phase["wait"] else []
+            if timed:
+                listed = ", ".join(f"{step['step']} {step['seconds']:.2f}" for step in timed)
+                out.append(f"{'':8}  {sum(step['seconds'] for step in timed):8.1f}    timed: {listed}")
         out.append(f"machine time {machine:.1f} s, dialogs {waited:.1f} s, total {machine + waited:.1f} s")
     if steps:
         out.append("")

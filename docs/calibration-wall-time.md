@@ -101,7 +101,7 @@ the target counts is the last 93 s.
 | 21.4 s | 1.1 s | `pto_gen`, `autooptimiser`, `pano_modify` |
 | 22.5 s | 7.1 s | Leveling dialog: hash, copy and decode the stills (3.7 s), preview `nona` (2.4 s) |
 | 29.6 s | 0.5 s | `pano_modify` for the leveling |
-| 30.1 s | 15.2 s | Crop dialog: hash, copy, decode, `pano_modify` (3.3 s), preview `nona` (3.0 s), ice and scoreboard models on the CPU (8.8 s) |
+| 30.1 s | 15.2 s | Crop dialog: hash, copy, `pano_modify` (3.3 s), preview `nona` (3.0 s), ice and scoreboard models on the CPU (8.8 s) |
 | 45.2 s | 0.4 s | `pano_modify` for the crop |
 | 45.6 s | 21.6 s | `nona` |
 | 67.2 s | 14.7 s | `enblend` |
@@ -120,6 +120,41 @@ two commands, on a project of this game on NFS and from a caller that holds
 5.5 GB, take 0.06 s each as tools are started now and took 0.40 s and 0.23 s
 as they were started then. This flow has not been run again in the desktop
 since that changed.
+The two dialog rows are that run's. Since then the dialogs time their own
+work, a solve's Use crop no longer waits for the crop preview or the Auto
+estimate, and the dialogs' digests of the stills come from OpenSSL instead of
+QCryptographicHash. The same flow on the same host later that day, from the
+dialogs' own records, in a build that only adds the records and in the build
+with both changes (one run each, load averages 6 to 12 from other jobs):
+
+| Step | Records only | Now |
+| --- | ---: | ---: |
+| **Leveling dialog, from ready to answered** | **6.3 s** | **5.0 s** |
+| Snapshot: hash, copy, hash the copy, decode both stills (`leveling-open`) | 3.09 s | 2.28 s |
+| Preview: two `pano_modify`, `nona` on the full-size stills (`leveling-preview`) | 2.52 s | 2.51 s |
+| Check at Use angles: hash (`leveling-accept`) | 0.54 s | 0.08 s |
+| **Crop dialog, from ready to answered** | **13.7 s** | **0.4 s** |
+| Snapshot: hash, copy, hash the copy (`crop-open`) | 1.17 s | 0.23 s |
+| Preview: `pano_modify`, `nona` (`crop-preview`) | 2.52 s | not waited for |
+| Auto estimate, two models on the CPU (`crop-estimate`) | 9.38 s | not waited for |
+| Answer at Use crop: check (hash), stop the render (`crop-accept`) | 0.55 s | 0.11 s |
+| Calibration applying an answer (`prompt-apply`), each | 0.03 s | 0.03 s |
+
+What is left of the leveling row is the copy and decode of both stills in its
+snapshot, and `nona` reading them again for the preview that Use angles
+requires.
+
+The crop row is the solve's prompt, which is the one the target counts. The
+same dialog opened on a saved game, from **Adjust crop…** or for the crop
+review before Play, still keeps Use crop disabled while its preview is
+rendered and while its estimate runs, as it did before and as the browser's
+saved editor does: the two steps that took 2.52 s and 9.38 s in the solve's
+dialog above. Of the time before it can be answered, only the digests are
+faster there. That editor was not timed on its own.
+
+A second pair of runs that evening, on another private copy while other jobs
+loaded the host more (load averages 16 to 28), took 8.5 s and 15.6 s for the
+two rows on the unchanged master and 5.1 s and 0.4 s with the changes.
 
 ### 3. Inside one solve
 
@@ -266,6 +301,17 @@ what their processes take: see "Starting a tool".
   millisecond.** Every Hugin tool the solver runs and every ExifTool run paid
   for a copy of the calling process's page tables and for one or two 100 ms
   waits after the tool had gone. See "Starting a tool".
+  in the logs) and waits out a fixed second at teardown.
+- **Dialogs, 22 s then and 5.4 s now.** Each one hashes and copies both
+  16-bit stills on the UI thread, and the leveling dialog decodes them. Each
+  pass over the stills took 0.55 s with QCryptographicHash and takes 0.08 s
+  with OpenSSL. The leveling dialog then runs `nona` on the full-size stills
+  for a 1600 pixel preview, which Use angles requires. The crop dialog kept Use
+  crop disabled until its own preview (3.0 s) and a CPU run of two models
+  (8.8 s) had finished, even for a manual crop. In a solve it no longer waits
+  for either: its row is the snapshot it loads before it can be answered, the
+  check it makes at Use crop and stopping its render. Opened on a saved game
+  it still waits for both.
 
 ## What runs more than once
 
@@ -281,6 +327,7 @@ what their processes take: see "Starting a tool".
 | Full render of maps, seam and panorama | 1 per solve, 1 more per saved leveling or crop edit | The dialogs inside a solve come before the render. An edit saved afterwards is a reframe: maps, seam and panorama are built again and the rink mask and scoreboard are invalidated. Leveling and crop saved separately are two reframes. In the timelines the render is `nona` and `enblend`. |
 | PNG encode, ExifTool rewrite, PNG decode | 8 each | Four pairs, six of the eight discarded |
 | Decode of `left.png` and `right.png` | 2 in the matcher, 2 per render, 2 per dialog | Every tool starts from the files, and so does the in-process render |
+| Decode of `left.png` and `right.png` | 2 in the matcher, 2 per `nona` run, 2 in the leveling dialog | Every tool starts from the files |
 | SHA-256 of the 624 MB generation | 6 per solve, 17 with the mask and playback passes, 8 per reframe | NFS only |
 | Stitcher load with snapshot | 2 in calibration mode, 3 in Program mode | One per pipeline |
 | Pipeline build and configuration | 2 in calibration mode, 3 in Program mode | Alignment, mask, playback |
@@ -715,6 +762,8 @@ that; process start and the projection are 6.0 s before them, and the stitcher
 loads and the rebuild 9.2 s after. The four corners were constructed from the
 two blue lines and the far boards for this run. They are not a reviewed
 leveling of the game.
+| Rink model session | 1 for camera roles, 1 in the crop dialog (CPU), 1 for the mask | Never kept |
+| SHA-256 of the two stills in a dialog | 3 per dialog; 1 per Play of a calibrated game whose crop is not yet reviewed | The snapshot, its copy and the check at accept. Play used to hash before it looked whether the crop was reviewed, on every Play. |
 
 ## Timing records
 
@@ -777,9 +826,30 @@ of a render overlap, so their sum is more than `render-native`. On the
 reference path the two `nona` processes, one a camera, are one `tool` record
 for the pair. Process start to the first frame, pipeline teardown and rebuild,
 the mask pass and the dialogs' own work have phase boundaries only.
+(`publish-prepare`, `publish-commit`), the four parts of a stitcher load
+(`stitcher/load-validate`, `load-masks`, `load-verify`, `load-gpu`) and what
+calibration does with a dialog's answer before it goes on (`prompt-apply`,
+with `leveling` or `crop` as its detail). Process start to the first frame,
+pipeline teardown and rebuild and the mask pass have phase boundaries only.
+
+The leveling and crop dialogs time their own work. They run in the desktop,
+whose log is not its stdout, so the desktop writes their records into its run
+log, with scope `dialog`: loading the snapshot (`leveling-open`, `crop-open`),
+each preview from its request to the picture (`leveling-preview`,
+`crop-preview`, with the seam as detail), the crop dialog's Auto estimate
+(`crop-estimate`) and what each does when it is answered (`leveling-accept`,
+`crop-accept`): the check of its snapshot and, in the crop dialog, the wait
+for a running estimate's first read and stopping the render. A snapshot that
+could not be loaded and an estimate that returned no rectangle are timed too,
+with `no-snapshot`, `no-preview` or `no-estimate` as detail. The desktop's log
+view colours a line that says "failed" as an error, so no record says it. A
+dialog opened outside a run, from **Level rink…** or **Adjust crop…**, logs
+the same records.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
-of each step; `--steps` lists every record in time order. It reads a desktop
+of each step; `--steps` lists every record in time order. Under a dialog's row
+it prints what was timed inside that row, the dialog's records and
+`prompt-apply`; the rest of the row is the operator's. It reads a desktop
 run log, the desktop's diagnostics `events.log`, or a capture of the CLI's
 stdout whose lines begin with epoch seconds and a fraction. hstream-cli's own
 diagnostics `events.log` is not enough: it holds only what passes GLib's print
@@ -1000,15 +1070,18 @@ scripts/calibration_timeline.py $out/ui.log --steps
 `ui.log` is the desktop's own log, which the test prints. A run that passed
 holds `clean-leveling-applied=1` and
 `Real cached calibration UI completion (stitch-calibration): PASS`. The split
-inside each dialog in timeline 2 is not in that log: it came from sampling the
-run's process tree in `/proc` every 50 ms.
+inside each dialog in timeline 2 came from sampling the run's process tree in
+`/proc` every 50 ms; the dialogs' own records, which that build did not have,
+now put it in the log.
 
 `hstream_ui_test` takes three more variables in its clean-calibration case:
 `HSTREAM_UI_E2E_CLEAN_FRAME_COUNT`, `HSTREAM_UI_E2E_CLEAN_REFERENCE_MS` and
 `HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES=yaw,pitch,roll`, which types the angles
 into the leveling dialog and accepts its preview instead of skipping. With the
-angles set the case also answers the crop dialog only once its preview and
-estimate have finished, and requires the saved framing to hold the angles. A
+angles set the case also answers the crop dialog when an operator could, as
+soon as the dialog has loaded its snapshot, without waiting for its preview or
+its estimate, and requires the saved framing to hold the angles. It
+looks at the dialogs every 20 ms, so its polling adds little to their rows. A
 variable that is set but unusable fails the case. `HSTREAM_UI_E2E_TIMEOUT_MS`
 can raise the case's 300 s limit. The case waits for the operations a game
 load starts before it clicks Clean, and fails at once unless the log then
@@ -1039,6 +1112,11 @@ dialogs. What each step has to become:
 | Crop dialog's own work | 15.2 s | 0.5 s |
 | Maps, seam, panorama | 2.6 s | 1.5 s |
 | Validate, hash, publish | 1.4 s | 0.3 s |
+| Hugin project, optimizer, projection | 1.1 s | 0.5 s |
+| Leveling dialog's own work | 5.0 s | 0.5 s |
+| Crop dialog's own work | 0.4 s | 0.5 s |
+| Maps, seam, panorama | 55.0 s | 1.5 s |
+| Validate, hash, publish | 1.5 s | 0.3 s |
 | Load the stitcher | 8.4 s | 0.5 s |
 | Tear down and rebuild after the solve | 3.3 to 14.9 s | 0, no rebuild |
 | Program mode: the timed mask pass | 15 to 17 s | 3.0 s |
@@ -1063,6 +1141,13 @@ the render is 1.5 s, which is its budget; the extra second on NFS is 2.0 GB
 going over the wire. The ranges span the timelines: the helper at Play
 dialog rows timeline 2's, except the Hugin row, which is the run under
 "Starting a tool". The ranges span the timelines: the helper at Play
+The budgets of the other six rows are provisional. The two dialog rows have
+records now. The other four have phase boundaries only, and each needs its own
+records before it can be held to a number.
+
+Today's column is not one run. The solve's rows are timeline 3's and the
+dialog rows are the later run under timeline 2's table. The ranges span the
+timelines: the helper at Play
 took 1.0 s in timeline 2 and 3.2 s in timeline 1 (the Clean click's own helper
 comes before Play), the process reached its frames in 5.2 s in
 timeline 3 and in 13.0 s in timeline 1, and the rebuild took 3.3 s in timeline
