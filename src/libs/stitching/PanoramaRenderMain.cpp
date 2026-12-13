@@ -5,10 +5,11 @@
 //
 // DIRECTORY holds autooptimiser_out.pto, left.png and right.png, and receives
 // mapping_000N{,_x,_y}.tif, seam_file.png and panorama.tif. Exit status 2 means
-// the renderer declined the project, which calibration answers by running nona
-// and enblend. A render replaces those eight files, and one that declines or
-// fails removes them, so the tool refuses a game's published state directory:
-// copy the project and the two stills to a directory of their own.
+// the renderer declined the project and 1 that it failed; calibration answers
+// both by running nona and enblend. A render replaces those eight files, and
+// one that declines or fails removes them, so the tool refuses a game's
+// published state directory: copy the project and the two stills to a
+// directory of their own.
 
 #include <filesystem>
 #include <iostream>

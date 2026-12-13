@@ -811,6 +811,92 @@ bool test_native_renderer(
         "enblend must get a passive wait policy unless the process was started with one");
   }
 
+  // What calibration writes to std::clog while it runs, which is where it says why it changed
+  // renderer.
+  const auto configure_logged = [&](const fs::path& game, const HuginProject::Options& with, absl::Status* status) {
+    fs::create_directories(game);
+    std::ostringstream log;
+    std::streambuf* const previous = std::clog.rdbuf(log.rdbuf());
+    *status = HuginProject::Configure(game, left, right, matches, with);
+    std::clog.rdbuf(previous);
+    return log.str();
+  };
+  const std::string geometry =
+      "LC_ALL=C awk -v camera=\"$3\" '{ printf \"%.6f %.6f\\n\", $1 - 5 - 30 * camera, 0.9 * $2 + 1 }'\n";
+
+  // A failure inside the renderer that is not a decline. The tool leaves a directory where the
+  // first coordinate map belongs, so the renderer cannot create that file. nona and enblend still
+  // finish the calibration, after one line that says what failed.
+  const fs::path blocking_pano_trafo = root / "native-blocking-pano-trafo";
+  ok &= expect(
+      write_tool(
+          blocking_pano_trafo, "test \"$1\" = -r\nmkdir -p \"$(dirname \"$2\")/mapping_0000_x.tif\"\n" + geometry),
+      "blocking pano_trafo must be created");
+  ::setenv("HM_PANO_TRAFO", blocking_pano_trafo.c_str(), 1);
+  {
+    const auto nona_before = count(nona_invocations), enblend_before = count(enblend_invocations);
+    absl::Status failed;
+    const std::string log = configure_logged(root / "native-failed-render-game", options, &failed);
+    if (!failed.ok())
+      std::cerr << failed << '\n';
+    ok &= expect(
+        failed.ok() && count(nona_invocations) == nona_before + 2 && count(enblend_invocations) == enblend_before + 1 &&
+            fs::exists(saved_state(root / "native-failed-render-game") / "panorama.tif"),
+        "a native render that fails must fall back to one nona pass and one enblend pass");
+    const size_t start = log.find("Native stitch render failed (");
+    const std::string line =
+        start == std::string::npos ? std::string() : log.substr(start, log.find('\n', start) - start);
+    const std::string ending = "); rendering with nona and enblend";
+    ok &= expect(
+        line.find("mapping_0000_x.tif") != std::string::npos && line.size() > ending.size() &&
+            line.compare(line.size() - ending.size(), ending.size(), ending) == 0 &&
+            log.find("Native stitch render", start + 1) == std::string::npos,
+        "a failed native render must say what failed, once, on one line");
+  }
+
+  // Cancellation is neither: it ends the calibration, and the two tools are not started.
+  const fs::path slow_pano_trafo = root / "native-slow-pano-trafo";
+  const fs::path slow_started = root / "native-slow-pano-trafo.started";
+  ok &= expect(
+      write_tool(slow_pano_trafo, "touch '" + slow_started.string() + "'\nsleep 30\n"),
+      "slow pano_trafo must be created");
+  ::setenv("HM_PANO_TRAFO", slow_pano_trafo.c_str(), 1);
+  {
+    const auto nona_before = count(nona_invocations);
+    HuginProject::Options cancellable = options;
+    cancellable.is_cancelled = [&] { return fs::exists(slow_started); };
+    absl::Status cancelled;
+    const auto begin = std::chrono::steady_clock::now();
+    const std::string log = configure_logged(root / "native-cancelled-render-game", cancellable, &cancelled);
+    ok &= expect(
+        absl::IsCancelled(cancelled) && fs::exists(slow_started) && count(nona_invocations) == nona_before &&
+            log.find("rendering with nona and enblend") == std::string::npos &&
+            std::chrono::steady_clock::now() - begin < std::chrono::seconds(20),
+        "a cancelled native render must cancel the calibration, not fall back");
+  }
+
+  // Auto Crop never reaches the renderer, whatever it would have made of the project: its canvas
+  // carries margins no camera covers. nona runs for it as one process, and here its fake maps
+  // hold no pixel of the crop, which is where this solve ends.
+  const fs::path marking_pano_trafo = root / "native-marking-pano-trafo";
+  const fs::path marked = root / "native-marking-pano-trafo.ran";
+  ok &= expect(
+      write_tool(marking_pano_trafo, "touch '" + marked.string() + "'\ntest \"$1\" = -r\n" + geometry),
+      "marking pano_trafo must be created");
+  ::setenv("HM_PANO_TRAFO", marking_pano_trafo.c_str(), 1);
+  {
+    const auto nona_before = count(nona_invocations);
+    HuginProject::Options cropped = options;
+    cropped.projection_framing.auto_crop = true;
+    absl::Status status;
+    const std::string log = configure_logged(root / "native-auto-crop-game", cropped, &status);
+    ok &= expect(
+        !fs::exists(marked) && count(nona_invocations) == nona_before + 1 &&
+            log.find("Native stitch render") == std::string::npos && absl::IsFailedPrecondition(status) &&
+            status.message().find("No NONA camera covers") != std::string_view::npos,
+        "Auto Crop must render with one nona process, without asking the native renderer");
+  }
+
   ::setenv("HM_STITCH_RENDERER", "enblend", 1);
   const fs::path invalid_game = root / "native-invalid-renderer-game";
   fs::create_directories(invalid_game);

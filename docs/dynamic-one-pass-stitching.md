@@ -130,9 +130,18 @@ runs the two tools: `nona` as one process a camera, which halves its time, and `
 unless the process was started with a policy of its own, because its OpenMP threads otherwise spin while they wait. The
 reason is one line; what a failing `pano_trafo` printed is cut to its first. Auto Crop always takes that path, with
 `nona` as a single process, because its canvas carries margins no camera covers and can leave one camera out. So does a
-process started with `HM_STITCH_RENDERER=hugin`. That environment variable is how the two renderers are selected until
-a renderer setting with a control in the desktop and the browser exists, which is a change of its own; any other value
-than `native` or `hugin` fails the render. Both paths go through the same validation, provenance and publication.
+process started with `HM_STITCH_RENDERER=hugin`. Both paths go through the same validation, provenance and publication.
+
+A render that fails without declining takes the same path, after `Native stitch render failed (status); rendering with
+nona and enblend`. The renderer is new and the two tools are the reference, so an error inside it (an exception,
+memory, a file it could not write) does not stop a calibration they can finish. What is wrong with the input stops it
+all the same: a still that cannot be read fails `nona`, and a staging directory that cannot be written fails the checks
+that follow it, as both do with `HM_STITCH_RENDERER=hugin`. A cancelled render is not retried; the calibration ends
+cancelled.
+
+`HM_STITCH_RENDERER` is the interim switch between the two renderers: unset, empty or `native` for the in-process
+renderer, `hugin` for the two tools, and any other value fails the render. A renderer setting backed by a
+`configs/baseline.yaml` key, with a control in the desktop and the browser, follows as a change of its own.
 
 Stitching image validation permits up to 65,536 pixels per dimension and 268,435,456 total pixels. These bounds are
 shared by calibration, artifact reload, and the patched `hm-cupano` control-mask loaders. Explicit output-width

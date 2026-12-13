@@ -3622,7 +3622,8 @@ absl::Status apply_panorama_content_crop(const fs::path& staging, const HuginPro
 
 // The published maps, seam and panorama come from the in-process renderer unless
 // HM_STITCH_RENDERER=hugin selects nona and enblend, the reference they are checked against. The
-// variable is the switch until a renderer setting exists.
+// variable is the interim switch: a renderer setting backed by a baseline key, with a control in
+// the desktop and the browser, follows as a change of its own.
 absl::StatusOr<bool> native_stitch_renderer() {
   const char* value = std::getenv("HM_STITCH_RENDERER");
   if (value == nullptr || *value == '\0' || std::strcmp(value, "native") == 0)
@@ -3630,6 +3631,16 @@ absl::StatusOr<bool> native_stitch_renderer() {
   if (std::strcmp(value, "hugin") == 0)
     return false;
   return absl::InvalidArgumentError("HM_STITCH_RENDERER must be \"native\" or \"hugin\"");
+}
+
+// A status as one log line: an OpenCV error brings its own line breaks.
+std::string one_line(std::string text) {
+  for (char& character : text)
+    if (character == '\n' || character == '\r')
+      character = ' ';
+  while (!text.empty() && text.back() == ' ')
+    text.pop_back();
+  return text;
 }
 
 // Maps, their RGBA remaps, the seam and the panorama in one pass. A declined project is left
@@ -3749,11 +3760,22 @@ absl::Status render_staged_project(
         status = render_natively(staging, options.is_cancelled);
         if (status.ok()) {
           rendered_natively = true;
+        } else if (absl::IsCancelled(status)) {
+          return status;
         } else if (IsPanoramaRenderDeclined(status)) {
           std::clog << "Native stitch render declined (" << status.message() << "); rendering with nona and enblend\n";
           native = false;
         } else {
-          return status;
+          // The renderer is new, and nona and enblend are the reference: an error inside it must
+          // not stop a calibration they can finish. Stills that cannot be read and a staging
+          // directory that cannot be written fail that path as well, with its own message.
+          std::clog << "Native stitch render failed (" << one_line(status.ToString())
+                    << "); rendering with nona and enblend\n";
+          // A render that fails removes its files; a failure after it would leave these two.
+          for (const char* name : {"seam_file.png", "panorama.tif"})
+            fs::remove(staging / name, error);
+          error.clear();
+          native = false;
         }
       }
       if (!rendered_natively) {

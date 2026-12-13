@@ -171,9 +171,10 @@ seam and `panorama.tif` inside the calibration process, and a calibration uses
 it by default. In the timelines above that work is `nona` and `enblend`: 55 s
 of timeline 3, 36 s of timeline 2, 22 and 52 s of timeline 1. Both tools stay.
 `HM_STITCH_RENDERER=hugin` in the environment selects them for a process, and
-a project the renderer declines falls back to them by itself. The environment
-variable is the switch for now: a renderer setting with a control in the
-desktop and the browser is a change of its own.
+a project the renderer declines, or fails on, falls back to them by itself.
+The environment variable is the interim switch: a renderer setting backed by
+a `configs/baseline.yaml` key, with a control in the desktop and the browser,
+follows as a change of its own.
 `docs/dynamic-one-pass-stitching.md` describes the artifacts, how the renderer
 gets nona's maps from `pano_trafo`, and what it declines.
 
