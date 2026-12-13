@@ -896,8 +896,8 @@ bool artifact_tests(const fs::path& root, stitching::PanoramaArtifactFormat form
               tags.y == map.rectangle.y && tags.directories == 1 && tags.largest_strip <= 8ULL * 1024 * 1024 &&
               tags.software == software,
           depth + prefix + suffix + " must be a strip TIFF placed at its rectangle");
-      // The compact maps are Deflate without a predictor: the stitcher's loader decodes those as
-      // fast as uncompressed maps, and half as fast with one.
+      // The compact maps are Deflate without a predictor: the stitcher's loader decodes those
+      // nearly as fast as uncompressed maps, and half as fast with one.
       ok &= expect(
           tags.compression == (compact ? COMPRESSION_ADOBE_DEFLATE : COMPRESSION_NONE) &&
               tags.predictor != PREDICTOR_HORIZONTAL,

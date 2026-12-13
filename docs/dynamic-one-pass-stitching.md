@@ -65,8 +65,8 @@ reads back as the exact integer; `nona` writes the remap as BigTIFF with its pos
 38.9067 for pixel 5836.
 
 The renderer writes its files in a compact form. The four coordinate maps and the two placement files are
-Deflate-compressed strips (zlib level 6, no predictor: the stitcher's loader decodes those as fast as uncompressed maps,
-and at half the speed with a predictor), and the seam is one bit a pixel. Nothing that reads a published set needs more:
+Deflate-compressed strips (zlib level 6, no predictor: the stitcher's loader decodes those within 0.05 s of uncompressed
+maps for the reference canvas, and takes twice as long with a predictor), and the seam is one bit a pixel. Nothing that reads a published set needs more:
 the stitcher, calibration's validators, promotion, reframing, the dialogs and the exports read the maps, the seam labels
 and the placement tags, which are the same values in either form. A camera's remapped pixels are not written at all:
 the renderer makes its seam from the stills and the maps, and no reader here or in hm-cupano decodes them. HockeyMON's

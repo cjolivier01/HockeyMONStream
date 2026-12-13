@@ -75,8 +75,9 @@ A calibration publishes one generation of stitching artifacts as flat files of
 `mapping_*.tif` files, `seam_file.png`, `panorama.tif`,
 `stitching_canvas_provenance` and the `stitching_generation_id` sidecar. The
 sidecar's fingerprint is a SHA-256 over the bytes of the two projects, the six
-mapping files, the seam and the provenance file, whatever those bytes hold;
-`panorama.tif` and the two stills are outside it.
+mapping files, the seam, the provenance file and a reviewed crop mask when the
+game has one, whatever those bytes hold; `panorama.tif` and the two stills are
+outside it.
 `docs/dynamic-one-pass-stitching.md` says what each file means.
 
 What the mapping files and the seam hold depends on who rendered them:
@@ -86,7 +87,7 @@ What the mapping files and the seam hold depends on who rendered them:
 | `mapping_000N_x.tif`, `mapping_000N_y.tif` | 16-bit, Deflate-compressed strips | 16-bit, uncompressed |
 | `mapping_000N.tif` | Placement tags over one 8-bit coverage sample a pixel, Deflate-compressed | Placement tags over the camera's RGBA remap |
 | `seam_file.png` | 1-bit grey | 8-bit grey |
-| `panorama.tif` | 16-bit RGBA, uncompressed strips | RGBA, LZW-compressed |
+| `panorama.tif` | RGBA in the stills' depth, uncompressed strips | RGBA, LZW-compressed |
 
 Both columns decode to the same maps, labels and placements, and every reader
 takes either: a game can hold a generation of one kind after one of the other,
