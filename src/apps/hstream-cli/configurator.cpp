@@ -7039,8 +7039,15 @@ absl::Status Configurator::gather_stitching_videos(
       config_["game"]["stitching"]["input_start_times"] = stitching::WriteCameraSourceStarts(source_starts);
       offsets["left"] = std::to_string(sync.video1_frame_offset);
       offsets["right"] = std::to_string(sync.video2_frame_offset);
-      private_config_["game"]["stitching"]["frame_offsets"]["left"] = std::to_string(sync.video1_frame_offset);
-      private_config_["game"]["stitching"]["frame_offsets"]["right"] = std::to_string(sync.video2_frame_offset);
+      // ensure_game_frame_offsets_node made the offsets a map in config_ only.
+      // Saved offsets that are anything else, which only an edit by hand
+      // leaves, are replaced here: yaml-cpp throws on a key of a scalar, and
+      // nothing catches that before the process ends with the game claimed.
+      YAML::Node private_stitching = private_config_["game"]["stitching"];
+      if (!private_stitching["frame_offsets"].IsMap())
+        private_stitching["frame_offsets"] = YAML::Node(YAML::NodeType::Map);
+      private_stitching["frame_offsets"]["left"] = std::to_string(sync.video1_frame_offset);
+      private_stitching["frame_offsets"]["right"] = std::to_string(sync.video2_frame_offset);
       // The offsets just saved, as their saved text reads back.
       const auto saved_offsets = read_frame_offsets(offsets);
       if (roles_inferred && !rink_model.empty() && saved_offsets) {
