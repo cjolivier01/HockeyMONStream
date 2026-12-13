@@ -172,8 +172,13 @@ is validated from its files alone.
 
 The stitcher's first load after such a render does not decode the published files either. Once the generation is
 committed, `HuginProject::Configure` and `Reframe` keep the validated images under the logical id and fingerprint
-written to the generation's sidecar: one offer a process, replaced by the next publication through either. Both
-backends' stitcher stages lock the artifacts with `lock_stitching_artifacts_for_stitcher` and fill hm-cupano's
+written to the generation's sidecar: one offer a process, withdrawn by the next render through either. They keep them
+only for a caller that asked. The stitcher holds a `HuginProject::RenderedImagesRequest` around its own configure and
+reframe calls, because its next load takes the images. A publication for any other caller, a web job's saved-view edit
+or `stitching-replay`, keeps nothing: no load in such a process would take the images, and they are as large as the
+control masks.
+
+Both backends' stitcher stages lock the artifacts with `lock_stitching_artifacts_for_stitcher` and fill hm-cupano's
 `ControlMasks` with `stitching/ControlMaskImages`. Under the artifact lock that call runs the checks on the published
 files that do not decode them (the dependency order, the byte bounds, the placement tags and map headers, the
 provenance against the configuration, the seam's layout) and then reads the sidecar: when it names the offered id and

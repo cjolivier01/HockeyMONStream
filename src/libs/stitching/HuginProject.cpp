@@ -2485,6 +2485,11 @@ RenderedOffer& rendered_offer() {
   return *offer;
 }
 
+// How many HuginProject::RenderedImagesRequest objects the calling thread holds. Configure and
+// Reframe publish on the thread that called them, and offer their render's images only when
+// this is not zero.
+thread_local int rendered_images_requests = 0;
+
 // Forgets the offer: a publication is about to replace the generation it belongs to.
 void withdraw_rendered_images() {
   RenderedOffer& offer = rendered_offer();
@@ -3801,7 +3806,8 @@ absl::Status HuginProject::Configure(
     status = publish_artifacts(staging, game_dir, *prepared_publication, &cleanup.prepared, selected_config);
   }
   // The artifact lock is still held: no loader can look at the sidecar before the offer is made.
-  if (status.ok() && rendered.has_value())
+  // Only a caller whose own load will take the images gets one.
+  if (status.ok() && rendered.has_value() && rendered_images_requests > 0)
     OfferRenderedImages(generation_id, fingerprint, std::move(*rendered));
   if (status.ok() && options.progress)
     options.progress("canvas", "complete", "Stitch maps and panorama preview are ready");
@@ -4371,6 +4377,14 @@ absl::Status render_staged_project(
 
 } // namespace
 
+HuginProject::RenderedImagesRequest::RenderedImagesRequest() {
+  ++rendered_images_requests;
+}
+
+HuginProject::RenderedImagesRequest::~RenderedImagesRequest() {
+  --rendered_images_requests;
+}
+
 void HuginProject::OfferRenderedImages(
     const std::string& generation_id,
     const std::string& fingerprint,
@@ -4669,7 +4683,7 @@ absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOption
   hm::ScopedStepTimer commit_timer("calibration", "publish-commit");
   const auto published = publish_artifacts(staging, game_dir, *prepared, &cleanup.prepared, selected_config);
   commit_timer.Stop();
-  if (published.ok() && rendered.has_value())
+  if (published.ok() && rendered.has_value() && rendered_images_requests > 0)
     OfferRenderedImages(generation_id, fingerprint, std::move(*rendered));
   if (published.ok() && request.progress)
     request.progress("canvas", "complete", "Edited stitch maps published with the saved camera alignment");

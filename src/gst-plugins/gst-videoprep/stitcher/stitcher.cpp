@@ -1346,6 +1346,8 @@ absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
         }
         orientation_ran_ = true;
       }
+      // This element's next load takes what the solve renders in process: ask for its images.
+      const stitching::HuginProject::RenderedImagesRequest rendered_images;
       absl::Status configure_status;
       if (end_relative_calibration_) {
         auto config = stitching::load_game_config_file(hm::game_storage::StatePath(config_file_, "config.yaml"));
@@ -1465,6 +1467,8 @@ absl::StatusOr<videoprep::RuntimeOutputSize> StitcherPriv::PrepareRuntimeOutputS
     CalibrationWatchdogSuspension watchdog_suspension(owner_element_);
     {
       std::lock_guard<std::mutex> artifact_lock(process_calibration_artifact_mu);
+      // As for a solve: the load that follows takes the edited view's rendered images.
+      const stitching::HuginProject::RenderedImagesRequest rendered_images;
       const auto status = stitching::reframe_stitching(
           config_file_,
           calibration_invalidation_id_,
@@ -2450,6 +2454,8 @@ absl::Status StitcherPriv::GenerateOutput(
           // resolved Left/Right assignment. Rediscovery here would discard
           // runtime-only scoreboard exclusions and explicit camera roles.
           orientation_ran_ = true;
+          // The stage this process runs next, when there is one, loads what this solve renders.
+          const stitching::HuginProject::RenderedImagesRequest rendered_images;
           absl::Status configure_status = stitching::configure_stitching(
               config_file_,
               batch_calibration_frame_pairs,

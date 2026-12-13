@@ -288,12 +288,28 @@ class HuginProject {
       std::optional<PanoramaRendered>* rendered,
       const std::function<bool()>& is_cancelled = {});
 
+  // Asks Configure and Reframe, called on this thread while the object lives,
+  // to offer the images of the render they publish (OfferRenderedImages
+  // below). The stitcher holds one around its own configure and reframe calls,
+  // because its next load takes the images. Any other caller (a web job's
+  // saved-view edit, stitching-replay) publishes without one and keeps
+  // nothing, so a process that never runs a stitcher load holds no rendered
+  // images after it.
+  class RenderedImagesRequest {
+   public:
+    RenderedImagesRequest();
+    ~RenderedImagesRequest();
+    RenderedImagesRequest(const RenderedImagesRequest&) = delete;
+    RenderedImagesRequest& operator=(const RenderedImagesRequest&) = delete;
+  };
+
   // The first stitcher load after an in-process render takes the renderer's
-  // images instead of decoding the files it has just published. Configure and
-  // Reframe offer what a published render's maps and seam were encoded from,
-  // under the logical id and fingerprint of the generation they published; one
-  // offer is kept for the process, and each publication through them replaces
-  // it. TakeRenderedImages hands the images out once, to a loader that holds
+  // images instead of decoding the files it has just published. For a caller
+  // that holds a RenderedImagesRequest, Configure and Reframe offer what a
+  // published render's maps and seam were encoded from, under the logical id
+  // and fingerprint of the generation they published; one offer is kept for
+  // the process, and every render through them withdraws it, whoever called.
+  // TakeRenderedImages hands the images out once, to a loader that holds
   // the artifact lock and has found the published sidecar naming that id and
   // fingerprint with its bindings unchanged
   // (stitch_artifact_bound_identity_locked): nobody has published, rolled back

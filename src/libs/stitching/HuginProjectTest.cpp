@@ -838,9 +838,14 @@ bool test_native_renderer(
   HuginProject::Options options;
   options.mapping_backend = hm::stitching::MappingBackend::kNona;
   options.run_autooptimizer = true;
+  // Configure as the stitcher calls it: asking for the images of the render it publishes.
+  const auto configure_asking = [&](const fs::path& target, const HuginProject::Options& how) {
+    const HuginProject::RenderedImagesRequest request;
+    return HuginProject::Configure(target, left, right, matches, how);
+  };
   const fs::path game = root / "native-render-game";
   fs::create_directories(game);
-  const auto rendered = HuginProject::Configure(game, left, right, matches, options);
+  const auto rendered = configure_asking(game, options);
   if (!rendered.ok())
     std::cerr << rendered << '\n';
   ok &= expect(
@@ -923,12 +928,30 @@ bool test_native_renderer(
         "offered images must be taken once");
   }
 
+  // A caller that did not ask, as a web job's saved-view edit or stitching-replay, publishes
+  // the same generation and keeps nothing: not its own render's images, and not an offer that
+  // was still pending when it rendered. Such a process never runs the load that takes them.
+  {
+    const fs::path unasked_game = root / "native-unasked-game";
+    fs::create_directories(unasked_game);
+    const std::string pending_fingerprint(64, 'a');
+    HuginProject::OfferRenderedImages("pending-generation", pending_fingerprint, hm::stitching::PanoramaRendered{});
+    const bool pending = HuginProject::HasRenderedImages("pending-generation", pending_fingerprint);
+    const auto published = HuginProject::Configure(unasked_game, left, right, matches, options);
+    const auto identity = published.ok() ? published_identity(unasked_game) : std::nullopt;
+    ok &= expect(
+        pending && published.ok() && identity.has_value() &&
+            !HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint) &&
+            !HuginProject::HasRenderedImages("pending-generation", pending_fingerprint),
+        "a native publication for a caller that did not ask must leave no rendered images in the process");
+  }
+
   // HM_STITCH_HANDOFF=0 keeps nothing of a render: every stitcher load then decodes the files.
   ::setenv("HM_STITCH_HANDOFF", "0", 1);
   {
     const fs::path file_load_game = root / "native-file-load-game";
     fs::create_directories(file_load_game);
-    const auto published = HuginProject::Configure(file_load_game, left, right, matches, options);
+    const auto published = configure_asking(file_load_game, options);
     const auto identity = published.ok() ? published_identity(file_load_game) : std::nullopt;
     ok &= expect(
         published.ok() && identity.has_value() &&
@@ -1011,7 +1034,7 @@ bool test_native_renderer(
     const auto nona_before = count(nona_invocations), enblend_before = count(enblend_invocations);
     const fs::path fallback_game = root / ("native-fallback-game-" + std::to_string(fallback++));
     fs::create_directories(fallback_game);
-    const auto declined = HuginProject::Configure(fallback_game, left, right, matches, hugin_options);
+    const auto declined = configure_asking(fallback_game, hugin_options);
     ::unsetenv("OMP_WAIT_POLICY");
     if (!declined.ok())
       std::cerr << declined << '\n';
@@ -1607,7 +1630,11 @@ bool test_native_reframe(const std::filesystem::path& root) {
     return "hstream_ui:\n  stitching_calibration:\n    invalidation_id: reframe-fixture\n    status: complete\n"
            "    rink_mask_status: pending\n";
   };
-  const auto reframed = HuginProject::Reframe(game, request);
+  // Reframed as the stitcher reframes: asking for the images of the render it publishes.
+  const auto reframed = [&] {
+    const HuginProject::RenderedImagesRequest asking;
+    return HuginProject::Reframe(game, request);
+  }();
   if (!reframed.ok())
     std::cerr << reframed << '\n';
   ok &= expect(
@@ -1662,7 +1689,8 @@ bool test_native_reframe(const std::filesystem::path& root) {
         "a native reframe must offer its rendered images under its published identity");
 
     // A second reframe starts from the compact generation the first one published: its maps are
-    // not read, and its stills and project are, as they are of any other generation.
+    // not read, and its stills and project are, as they are of any other generation. Its caller
+    // does not ask for the images, as a web job's saved-view edit does not.
     auto lock = HuginProject::RecoverAndLock(game);
     const auto native_generation =
         lock.ok() ? HuginProject::GenerationId(game, **lock) : absl::StatusOr<std::string>(lock.status());
@@ -1685,6 +1713,15 @@ bool test_native_reframe(const std::filesystem::path& root) {
         native_generation.ok() && again.ok() && !fs::exists(forbidden_ran) && second_pose.ok() &&
             second_pose->yaw == 15 && compact,
         "a view must reframe again from the compact generation a native render published");
+    // The first reframe's offer was still pending. The second one's render withdrew it and,
+    // for a caller that did not ask, made none of its own.
+    const auto again_identity = again.ok() ? published_identity(game) : std::nullopt;
+    ok &= expect(
+        again_identity.has_value() && reframed_identity.has_value() &&
+            again_identity->generation_id != reframed_identity->generation_id &&
+            !HuginProject::HasRenderedImages(again_identity->generation_id, again_identity->fingerprint) &&
+            !HuginProject::HasRenderedImages(reframed_identity->generation_id, reframed_identity->fingerprint),
+        "a native reframe for a caller that did not ask must leave no rendered images in the process");
   }
   ::setenv("HM_PANO_MODIFY", previous_pano.c_str(), 1);
   ::setenv("HM_PTO_GEN", previous_pto.c_str(), 1);
