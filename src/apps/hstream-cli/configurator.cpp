@@ -6975,9 +6975,15 @@ absl::Status Configurator::gather_stitching_videos(
     HM_ASSIGN_OR_RETURN(
         flips, stitching::ReadCameraFrameFlips(get_node(config_, "stitching.input_cameras").value_or(YAML::Node())));
     HM_RETURN_IF_ERROR(
-        infer_rink_for_test_
+        create_rink_inference_for_test_
             ? stitching::configure_game_orientation(
-                  game_dir, infer_rink_for_test_, active_stitching_invalidation_id_, {}, source_starts, flips, &config_)
+                  game_dir,
+                  create_rink_inference_for_test_,
+                  active_stitching_invalidation_id_,
+                  {},
+                  source_starts,
+                  flips,
+                  &config_)
             : stitching::configure_orientation(
                   game_dir, active_stitching_invalidation_id_, {}, source_starts, flips, &config_));
     HM_RETURN_IF_ERROR(import_stitching_orientation(game_dir));

@@ -1,0 +1,350 @@
+#include "hstream/src/libs/stitching/Orientation.h"
+
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <fcntl.h>
+#include <opencv2/core.hpp>
+#include <opencv2/videoio.hpp>
+#include <unistd.h>
+#include <yaml-cpp/yaml.h>
+
+// The session, the frames and the inferences of a start that infers the
+// cameras' sides: that the frames are read while the session is created, what
+// is reported when one of them fails, and what a cancelled start leaves. The
+// recordings are Motion JPEG files OpenCV writes itself, so the test needs no
+// ffmpeg and runs wherever the library builds.
+
+namespace fs = std::filesystem;
+
+namespace {
+
+bool expect(bool condition, const char* message) {
+  if (!condition)
+    std::cerr << "FAIL: " << message << '\n';
+  return condition;
+}
+
+void touch(const fs::path& path) {
+  fs::create_directories(path.parent_path());
+  std::ofstream(path).put('\0');
+}
+
+// A short black recording.
+bool write_clip(const fs::path& path) {
+  cv::VideoWriter writer(
+      path.string(), cv::CAP_OPENCV_MJPEG, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), 25.0, cv::Size(64, 48));
+  if (!writer.isOpened())
+    return false;
+  for (int frame = 0; frame < 5; ++frame)
+    writer.write(cv::Mat(48, 64, CV_8UC3, cv::Scalar(0, 0, 0)));
+  writer.release();
+  return fs::exists(path) && fs::file_size(path) > 0;
+}
+
+using hm::stitching::RinkOrientationInference;
+using hm::stitching::RinkProfile;
+
+// Runs `call` with stdout going to `capture`, which `call` may read while it
+// runs: a timing record is in the file as soon as its step has ended.
+template <class Call>
+absl::Status with_stdout_in(const fs::path& capture, Call&& call) {
+  std::cout.flush();
+  std::fflush(stdout);
+  const int original = ::dup(STDOUT_FILENO);
+  const int file = ::open(capture.c_str(), O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, 0600);
+  if (original < 0 || file < 0 || ::dup2(file, STDOUT_FILENO) < 0)
+    return absl::InternalError("Cannot capture stdout");
+  ::close(file);
+  const absl::Status status = call();
+  std::cout.flush();
+  std::fflush(stdout);
+  ::dup2(original, STDOUT_FILENO);
+  ::close(original);
+  std::ifstream text(capture, std::ios::binary);
+  std::cout << text.rdbuf() << std::flush;
+  return status;
+}
+
+// How many of a start's timing records for `step` the capture holds.
+int startup_records(const fs::path& capture, const std::string& step) {
+  std::ifstream text(capture, std::ios::binary);
+  std::string line;
+  int count = 0;
+  while (std::getline(text, line))
+    count += line.rfind("HSTREAM_TIMING scope=startup step=" + step + " ms=", 0) == 0;
+  return count;
+}
+
+// Two cameras in camN directories. One that is not readable holds no video.
+fs::path two_camera_game(const fs::path& root, const std::string& name, const fs::path& clip, bool first, bool second) {
+  const auto game = root / name;
+  for (int camera = 1; camera <= 2; ++camera) {
+    const auto file = game / ("cam" + std::to_string(camera)) / "clip.avi";
+    fs::create_directories(file.parent_path());
+    if (camera == 1 ? first : second)
+      fs::copy_file(clip, file);
+    else
+      touch(file);
+  }
+  return game;
+}
+
+bool roles_saved(const fs::path& game) {
+  const auto config = game / "_hockeymon/config.yaml";
+  if (!fs::exists(config))
+    return false;
+  const auto saved = YAML::LoadFile(config.string());
+  return saved["game"] && saved["game"]["videos"];
+}
+
+// What a session's inference finds: the rink at the right edge of the first
+// frame it is shown and at the left edge of the second, which makes the first
+// camera Left and the second Right.
+struct Session {
+  // Dies with the inference: whoever still holds the session holds this.
+  std::shared_ptr<int> alive = std::make_shared<int>(0);
+  std::vector<std::thread::id> inferred_on;
+  absl::Status inference_fails;
+
+  RinkOrientationInference inference() {
+    return [this, held = alive](const cv::Mat& image) -> absl::StatusOr<RinkProfile> {
+      inferred_on.push_back(std::this_thread::get_id());
+      if (image.empty())
+        return absl::InternalError("Missing game-camera frame");
+      if (!inference_fails.ok())
+        return inference_fails;
+      RinkProfile profile;
+      profile.combined_mask = cv::Mat::zeros(40, 80, CV_8U);
+      profile.combined_mask(cv::Rect(inferred_on.size() == 1 ? 70 : 0, 0, 10, 40)).setTo(255);
+      return profile;
+    };
+  }
+  bool released() const {
+    return alive.use_count() == 1;
+  }
+};
+
+// The session, the two frames and the inferences as one start runs them, and
+// what it reports and saves when one of them fails or the start is cancelled.
+bool test_session_and_frames_overlap(const fs::path& root) {
+  using hm::stitching::configure_game_orientation;
+  bool ok = true;
+  const auto clip = root / "clip.avi";
+  if (!expect(write_clip(clip), "OpenCV must write the Motion JPEG fixture"))
+    return false;
+  const auto capture = root / "stdout.txt";
+  const auto caller = std::this_thread::get_id();
+
+  {
+    // The session is created while both frames are read on threads of their
+    // own: its creation here ends only once it has seen both read.
+    const auto game = two_camera_game(root, "overlap", clip, true, true);
+    Session session;
+    std::thread::id created_on;
+    int created = 0;
+    const auto status = with_stdout_in(capture, [&] {
+      return configure_game_orientation(game.string(), [&]() -> absl::StatusOr<RinkOrientationInference> {
+        ++created;
+        created_on = std::this_thread::get_id();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (startup_records(capture, "roles-decode") < 2) {
+          if (std::chrono::steady_clock::now() > deadline)
+            return absl::DeadlineExceededError("The frames were not read while the session was being created");
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return session.inference();
+      });
+    });
+    ok &= expect(status.ok(), "a session created while the frames are read must infer both roles");
+    if (!status.ok())
+      std::cerr << status << '\n';
+    ok &= expect(created == 1 && created_on == caller, "the session is created once, on the calling thread");
+    ok &= expect(
+        session.inferred_on == std::vector<std::thread::id>{caller, caller},
+        "the frames are inferred one after the other on the calling thread");
+    ok &= expect(session.released(), "the session is released when the roles are saved");
+    ok &= expect(startup_records(capture, "roles-infer") == 2, "each inference is timed once");
+    if (roles_saved(game)) {
+      const auto saved = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+      ok &= expect(
+          saved["game"]["videos"]["left"][0].as<std::string>() == "cam1/clip.avi" &&
+              saved["game"]["videos"]["right"][0].as<std::string>() == "cam2/clip.avi",
+          "the roles inferred in camera order are the ones saved");
+    } else {
+      ok &= expect(false, "the inferred roles must be saved");
+    }
+  }
+
+  // What is reported is what creating the session and then reading and
+  // inferring one camera after the other meets first, whichever thread failed
+  // first, and a start that fails saves nothing.
+  struct Failure {
+    const char* name;
+    bool first_readable, second_readable;
+    absl::Status session_fails, inference_fails;
+    absl::StatusCode code;
+    const char* message;
+    size_t inferences;
+  };
+  const Failure failures[] = {
+      {"no-session-no-frame",
+       false,
+       false,
+       absl::UnavailableError("no rink model"),
+       absl::OkStatus(),
+       absl::StatusCode::kUnavailable,
+       "no rink model",
+       0},
+      {"first-frame", false, true, absl::OkStatus(), absl::OkStatus(), absl::StatusCode::kNotFound, "cam1/clip.avi", 0},
+      {"second-frame",
+       true,
+       false,
+       absl::OkStatus(),
+       absl::OkStatus(),
+       absl::StatusCode::kNotFound,
+       "cam2/clip.avi",
+       1},
+      {"first-inference-second-frame",
+       true,
+       false,
+       absl::OkStatus(),
+       absl::DataLossError("no rink in the frame"),
+       absl::StatusCode::kDataLoss,
+       "Rink inference failed for camera cam1: no rink in the frame",
+       1},
+  };
+  for (const auto& failure : failures) {
+    const auto game = two_camera_game(root, failure.name, clip, failure.first_readable, failure.second_readable);
+    Session session;
+    session.inference_fails = failure.inference_fails;
+    const auto status = configure_game_orientation(game.string(), [&]() -> absl::StatusOr<RinkOrientationInference> {
+      if (!failure.session_fails.ok())
+        return failure.session_fails;
+      return session.inference();
+    });
+    const bool as_in_turn = status.code() == failure.code &&
+        std::string(status.message()).find(failure.message) != std::string::npos &&
+        session.inferred_on.size() == failure.inferences && !roles_saved(game) && session.released();
+    ok &= expect(as_in_turn, failure.name);
+    if (!as_in_turn)
+      std::cerr << status << " after " << session.inferred_on.size() << " inferences\n";
+  }
+  {
+    // One camera has no other to be Left or Right of.
+    const auto game = root / "one-camera";
+    fs::create_directories(game / "cam1");
+    fs::copy_file(clip, game / "cam1/clip.avi");
+    Session session;
+    const auto status = configure_game_orientation(
+        game.string(), [&]() -> absl::StatusOr<RinkOrientationInference> { return session.inference(); });
+    ok &= expect(
+        absl::IsFailedPrecondition(status) && session.inferred_on.size() == 1 && !roles_saved(game) &&
+            session.released(),
+        "one camera alone is inferred and cannot be given a side");
+  }
+  {
+    // A game that cannot be searched yields to a session that failed, as it
+    // did when the session was created first.
+    const auto missing = (root / "no-such-game").string();
+    Session session;
+    const auto without_session = configure_game_orientation(
+        missing, []() -> absl::StatusOr<RinkOrientationInference> { return absl::UnavailableError("no rink model"); });
+    const auto with_session = configure_game_orientation(
+        missing, [&]() -> absl::StatusOr<RinkOrientationInference> { return session.inference(); });
+    ok &= expect(
+        absl::IsUnavailable(without_session) && absl::IsInvalidArgument(with_session) && session.released(),
+        "a session that failed is reported before a game that cannot be searched");
+  }
+  {
+    // Recordings that name their side need no inference, and are still not
+    // saved by a start whose session failed.
+    const auto game = root / "named";
+    touch(game / "left-1.mp4");
+    touch(game / "right-1.mp4");
+    Session session;
+    const auto failed = configure_game_orientation(game.string(), []() -> absl::StatusOr<RinkOrientationInference> {
+      return absl::UnavailableError("no rink model");
+    });
+    ok &= expect(absl::IsUnavailable(failed) && !roles_saved(game), "named sides are not saved without the session");
+    const auto named = configure_game_orientation(
+        game.string(), [&]() -> absl::StatusOr<RinkOrientationInference> { return session.inference(); });
+    ok &= expect(
+        named.ok() && roles_saved(game) && session.inferred_on.empty() && session.released(),
+        "named sides are saved without an inference");
+  }
+
+  {
+    // Cancelled before the first camera's turn. The session being created
+    // and the frames being read are waited for, and nothing is saved.
+    const auto game = two_camera_game(root, "cancelled", clip, true, true);
+    Session session;
+    bool session_created = false;
+    const auto status = with_stdout_in(capture, [&] {
+      return configure_game_orientation(
+          game.string(),
+          [&]() -> absl::StatusOr<RinkOrientationInference> {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            session_created = true;
+            return session.inference();
+          },
+          {},
+          [] { return true; });
+    });
+    ok &= expect(
+        absl::IsCancelled(status) && status.message() == "Camera orientation cancelled", "a cancelled start says so");
+    ok &= expect(
+        session_created && startup_records(capture, "roles-decode") == 2,
+        "a cancelled start returns once the session is created and both frames are read");
+    ok &= expect(
+        session.inferred_on.empty() && !roles_saved(game) && session.released(),
+        "a cancelled start infers nothing, saves nothing and keeps no session");
+  }
+  {
+    // Cancelled between the cameras: the second is not inferred.
+    const auto game = two_camera_game(root, "cancelled-between", clip, true, true);
+    Session session;
+    int asked = 0;
+    const auto status = configure_game_orientation(
+        game.string(),
+        [&]() -> absl::StatusOr<RinkOrientationInference> { return session.inference(); },
+        {},
+        [&] { return ++asked > 1; });
+    ok &= expect(
+        absl::IsCancelled(status) && session.inferred_on.size() == 1 && !roles_saved(game) && session.released(),
+        "a start cancelled after the first camera stops before the second");
+  }
+  {
+    // A session that failed is reported to a start that was also cancelled.
+    const auto game = two_camera_game(root, "cancelled-no-session", clip, true, true);
+    const auto status = configure_game_orientation(
+        game.string(),
+        []() -> absl::StatusOr<RinkOrientationInference> { return absl::UnavailableError("no rink model"); },
+        {},
+        [] { return true; });
+    ok &= expect(absl::IsUnavailable(status), "a session that failed is reported before the cancellation");
+  }
+  return ok;
+}
+
+} // namespace
+
+int main() {
+  const char* scratch = std::getenv("TEST_TMPDIR");
+  std::string pattern = (fs::path(scratch ? scratch : "/tmp") / "hstream-orientation-overlap-XXXXXX").string();
+  if (!expect(::mkdtemp(pattern.data()) != nullptr, "temporary directory must be created"))
+    return 1;
+  const fs::path root(pattern);
+  const bool ok = test_session_and_frames_overlap(root);
+  std::error_code error;
+  fs::remove_all(root, error);
+  return ok ? 0 : 1;
+}

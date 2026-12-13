@@ -144,6 +144,34 @@ does for its sources, and never reads a recording's content. A game moved or
 copied with its timestamps keeps its record, and so does a copy made of hard
 links, because neither the game's location nor an inode is in it.
 
+## A start that infers
+
+A game with nothing saved infers its roles, and the parts of that which do not
+need each other do not wait for each other. While the rink model's session is
+created, each camera's frame is read on a thread of its own. Once the session
+exists the two frames are inferred one after the other and the roles are
+saved.
+
+The frame is the one at the camera's source start, read with one decoder
+thread. FFmpeg's decoders default to a thread for each core, each working on
+a frame of its own, so they decode that many frames to return the first; one
+thread returns the same frame sooner and leaves the cores to the session.
+
+The start returns and saves what doing these in turn gave: the session, then
+each camera's frame and its inference before the next camera's. Whatever fails
+first in that order is what is reported, whichever thread met its failure
+first, and a start that fails there saves no roles.
+
+Every return waits for frames that are being read; they are not interrupted,
+and no thread outlives the start. `common/RunAhead` starts each of them and
+its future waits for it. The session is created and used on the thread that
+called. hstream-cli installs its interrupt handler when its first pipeline
+exists, so a Stop or a signal during a first start ends the process and its
+threads at once. What it leaves is what a start interrupted there always
+left: no roles before they are saved, the roles without offsets after, and
+the game owned by the ended process
+([ownership-recovery.md](ownership-recovery.md)).
+
 ## Seeking and backends
 
 NVIDIA playback and synchronization use video-track chapter durations, excluding audio tails. NVIDIA playback skips complete chapters by that duration, requests the preceding

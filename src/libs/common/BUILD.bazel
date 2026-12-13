@@ -705,6 +705,22 @@ cc_test(
     deps = [":step_timing"],
 )
 
+# Work begun on a thread of its own, behind a future that waits for it.
+cc_library(
+    name = "run_ahead",
+    hdrs = ["RunAhead.h"],
+    include_prefix = INCLUDE_PREFIX,
+    linkopts = ["-pthread"],
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "run_ahead_test",
+    srcs = ["RunAheadTest.cpp"],
+    size = "small",
+    deps = [":run_ahead"],
+)
+
 # Process-local crash reports; no dependency on GUI, GPU, or GStreamer.
 cc_library(
     name = "process_diagnostics",

@@ -7039,19 +7039,24 @@ absl::Status configure_orientation(
     const YAML::Node* effective_config) {
   fs::path model_path;
   HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
-  std::unique_ptr<RinkSegmentation> model;
-  hm::ScopedStepTimer model_timer("startup", "roles-model");
-  HM_ASSIGN_OR_RETURN(model, RinkSegmentation::Create(model_path.string(), [] {
-                        report_calibration_progress(
-                            "orientation",
-                            "started",
-                            "GPU memory exhausted; finding the rink for camera orientation on CPU (may take longer)");
-                      }));
-  model_timer.Stop();
   return configure_game_orientation(
       game_dir,
-      [&](const cv::Mat& image) {
-        return model->Infer(image, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled);
+      // Called while the cameras' frames are read on threads of their own.
+      [&]() -> absl::StatusOr<RinkOrientationInference> {
+        std::unique_ptr<RinkSegmentation> model;
+        hm::ScopedStepTimer model_timer("startup", "roles-model");
+        HM_ASSIGN_OR_RETURN(
+            model, RinkSegmentation::Create(model_path.string(), [] {
+              report_calibration_progress(
+                  "orientation",
+                  "started",
+                  "GPU memory exhausted; finding the rink for camera orientation on CPU (may take longer)");
+            }));
+        model_timer.Stop();
+        return RinkOrientationInference(
+            [model = std::shared_ptr<RinkSegmentation>(std::move(model)), is_cancelled](const cv::Mat& image) {
+              return model->Infer(image, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled);
+            });
       },
       expected_invalidation_id,
       is_cancelled,

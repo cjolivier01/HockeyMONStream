@@ -13,6 +13,7 @@
 #include <iterator>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 extern "C" {
@@ -38,10 +39,10 @@ struct ConfiguratorTestAccess {
   static void isolate_user_config(Configurator& config) {
     config.user_config_snapshot_ = YAML::Node(YAML::NodeType::Map);
   }
-  static void infer_rink_with(
+  static void create_rink_inference_with(
       Configurator& config,
-      std::function<absl::StatusOr<stitching::RinkProfile>(const cv::Mat&)> infer) {
-    config.infer_rink_for_test_ = std::move(infer);
+      std::function<absl::StatusOr<stitching::RinkOrientationInference>()> create) {
+    config.create_rink_inference_for_test_ = std::move(create);
   }
 };
 } // namespace hm
@@ -104,6 +105,16 @@ std::string startup_detail(const std::string& output, const std::string& step) {
   }
   require(records == 1, "expected one startup record for " + step + ", found " + std::to_string(records));
   return detail;
+}
+// How many timing records a start wrote for one step.
+int startup_records(const std::string& output, const std::string& step) {
+  const std::string record = "HSTREAM_TIMING scope=startup step=" + step + " ms=";
+  std::istringstream lines(output);
+  std::string line;
+  int records = 0;
+  while (std::getline(lines, line))
+    records += line.rfind(record, 0) == 0;
+  return records;
 }
 void mapping(const fs::path& path) {
   TIFF* tiff = TIFFOpen(path.c_str(), "w");
@@ -506,6 +517,19 @@ int main(int argc, char** argv) {
         profile.combined_mask.colRange(is_white ? 0 : 56, is_white ? 8 : 64).setTo(255);
         return profile;
       };
+      // The sessions starts have created, and what stands between a start and
+      // its session: the model's session takes its time, and may not come.
+      int sessions = 0;
+      std::function<absl::Status()> while_creating;
+      const auto create = [&]() -> absl::StatusOr<RinkOrientationInference> {
+        ++sessions;
+        if (while_creating) {
+          const absl::Status status = while_creating();
+          if (!status.ok())
+            return status;
+        }
+        return RinkOrientationInference(infer);
+      };
       struct Saved {
         absl::Status status;
         YAML::Node roles, offsets, record;
@@ -519,7 +543,7 @@ int main(int argc, char** argv) {
       const auto start = [&](const std::string& name) {
         hm::Configurator configurator(name, baseline.root.string(), hm::Configurator::kUseConfigFileGpu);
         hm::ConfiguratorTestAccess::isolate_user_config(configurator);
-        hm::ConfiguratorTestAccess::infer_rink_with(configurator, infer);
+        hm::ConfiguratorTestAccess::create_rink_inference_with(configurator, create);
         require(configurator.configure());
         Saved saved;
         const std::string output =
@@ -559,9 +583,26 @@ int main(int argc, char** argv) {
       };
 
       fixture(root / "roles", baseline.values, black, "rgba8", "auto", false, names, white);
-      // No record yet: the start infers, synchronizes and writes one.
+      // No record yet: the start infers, synchronizes and writes one. While
+      // its session is being created it reads both cameras' frames: here the
+      // session comes only once it has seen both read, so a start that waited
+      // for the session first would never get it.
+      while_creating = [&]() -> absl::Status {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        for (;;) {
+          std::ifstream stream(root / "captured-stdout.txt", std::ios::binary);
+          const std::string written((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+          if (startup_records(written, "roles-decode") == 2)
+            return absl::OkStatus();
+          if (std::chrono::steady_clock::now() > deadline)
+            return absl::DeadlineExceededError("The frames were not read while the session was being created");
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+      };
       const Saved first = start("roles");
+      while_creating = nullptr;
       require(first.status);
+      require(sessions == 1, "a start that infers creates one session");
       require(inferences == 2, "a camN game without a record infers a role for each camera");
       require(
           first.roles["left"].as<std::vector<std::string>>() == std::vector<std::string>{names[0]} &&
@@ -587,6 +628,7 @@ int main(int argc, char** argv) {
       require(
           inferences == 2 && second.text() == first.text(),
           "a camN game whose record is current keeps its roles, offsets and record: " + second.text());
+      require(sessions == 1, "a start that keeps its roles creates no session");
       require(
           second.roles_from == "reused" && second.synchronized_by == "reused",
           "the second start's records say it kept both: " + second.roles_from + ", " + second.synchronized_by);
@@ -701,6 +743,22 @@ int main(int argc, char** argv) {
         require(
             inferences == 14 && ParseSourceIdentity(settled.record).has_value(),
             "the next start infers again and records the recordings as they then are: " + settled.text());
+      }
+
+      // A start whose session cannot be created says so and keeps no roles,
+      // whatever it read of the cameras' frames meanwhile.
+      fixture(root / "no-session", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const int inferred = inferences, created = sessions;
+        while_creating = [] { return absl::UnavailableError("no rink session"); };
+        const Saved no_session = start("no-session");
+        while_creating = nullptr;
+        require(
+            absl::IsUnavailable(no_session.status) && no_session.status.message() == "no rink session" &&
+                sessions == created + 1 && inferences == inferred && !no_session.roles.IsDefined() &&
+                !no_session.offsets.IsDefined() && !no_session.record.IsDefined(),
+            "a start without a session reports the session and saves nothing: " + no_session.status.ToString() + " " +
+                no_session.text());
       }
       ::unsetenv("HM_NATIVE_MODEL_DIR");
       std::cout << "PASS: camera roles through inference, record, reuse and expiry\n";

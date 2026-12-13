@@ -25,9 +25,23 @@ struct OrientationScores {
 
 absl::StatusOr<OrientationScores> rink_orientation_scores(const cv::Mat& binary_mask);
 absl::StatusOr<std::string> classify_rink_orientation(const cv::Mat& binary_mask);
+
+// What finds the rink in one camera's frame.
+using RinkOrientationInference = std::function<absl::StatusOr<RinkProfile>(const cv::Mat&)>;
+
+// Decides which camera is Left and which is Right and saves the two playlists.
+// `create_rink_inference` makes the rink model's session. It is called once,
+// on the calling thread, while each camera's frame is read on a thread of its
+// own; the frames are then inferred one after the other, on the calling thread
+// too. The outcome is that of doing it all in turn, the session first and then
+// each camera read and inferred before the next: what fails first in that
+// order is what is returned, and nothing is saved unless all of it succeeded.
+// Every thread has ended when the function returns.
+// `is_cancelled` is asked before each camera's turn. A session being created
+// and a frame being read are not interrupted; the function waits for them.
 absl::Status configure_game_orientation(
     const std::string& game_dir,
-    const std::function<absl::StatusOr<RinkProfile>(const cv::Mat&)>& infer_rink,
+    const std::function<absl::StatusOr<RinkOrientationInference>()>& create_rink_inference,
     const std::string& expected_invalidation_id = {},
     const std::function<bool()>& is_cancelled = {},
     const CameraSourceStarts& source_starts = {},
