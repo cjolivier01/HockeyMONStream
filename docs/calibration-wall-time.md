@@ -217,11 +217,13 @@ first line.
 ## Starting a tool
 
 The Hugin tools a solve or a reframe runs (`HuginProject.cpp`), every ExifTool
-run and the playback rink map's `pano_trafo` go through `hm::run_command`
-(`common/Process`). The leveling and crop dialogs, the Rink map editor and the
-browser's saved-view adapter start their own `pano_modify`, `nona` and
-`pano_trafo` with `QProcess`, which this does not change: the dialog rows of
-timeline 2 stand. In the timelines above a call through the runner took 0.2 to
+run, the `ffmpeg` that writes end-relative stills, the playback rink map's
+`pano_trafo`, the `hstream-cli` run that prepares a mask for the Rink map
+editor and for the browser's rink map, and `v4l2-ctl` go through
+`hm::run_command` (`common/Process`). The leveling and crop dialogs, the Rink
+map editor and the browser's saved-view adapter start their own `pano_modify`,
+`nona` and `pano_trafo` with `QProcess`, which this does not change: the
+dialog rows of timeline 2 stand. In the timelines above a call through the runner took 0.2 to
 0.4 s longer than its tool, for two reasons:
 
 - It forked the caller. A fork copies the caller's page tables, which the
@@ -285,8 +287,9 @@ time limit. The runner that forked ended such a child at the request, or
 and this one first asks at 3.0 s. The solver's tools start in the game's
 staging directory, which the solver itself reads and writes before and after
 each tool; ExifTool and ffmpeg start without a working directory and
-`pano_trafo` in a private temporary one. A tool that hangs once it runs is
-cancelled as before.
+`pano_trafo` in a private temporary one. The mask run for the Rink map editor
+is the one start whose executable and working directory can both be on shared
+storage. A tool that hangs once it runs is cancelled as before.
 
 `process_test --benchmark` prints the first table's numbers for the build it
 belongs to: add `--resident-mb=4096` for the larger caller, and a command
