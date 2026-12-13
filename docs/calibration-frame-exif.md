@@ -101,9 +101,12 @@ Camera metadata of GX010106.MP4 could not be read from the chapter's own track (
 The text in parentheses is the reader's message. The line gives no status
 code on purpose. The failure report takes a line that holds a code and a
 colon (`DATA_LOSS:`) for the cause of a calibration that fails later without
-a cause of its own, and the desktop log paints `failed` and the code words
-as errors. The line has neither, unless the system's own reason does, and
-its "could not" puts it with the log's warnings.
+a cause of its own, and the desktop log paints a line as an error when it
+holds `error`, `failed`, `failure` or most of the codes' names as a word, in
+either case. The line's own words hold none of them, and its "could not"
+puts it with the log's warnings. The reader's message can hold one: the
+system's reason for a read that stopped can be "Input/output error", and
+that line is painted as an error.
 `frame_exif::NativeReadFailureNotice` builds it, and `calibration_failure_test`
 holds it to the first of the two.
 
