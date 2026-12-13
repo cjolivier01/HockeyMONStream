@@ -951,6 +951,23 @@ bool test_native_renderer(
           (a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec <= b.st_mtim.tv_nsec);
     };
     ::setenv("HM_PTO_GEN", pto_gen.c_str(), 1);
+    // Images on their way without stand-ins: there is nothing to start on, so they are waited
+    // for before pto_gen is asked, and it is asked once.
+    {
+      fs::remove(asked);
+      HuginProject::Options alone = options;
+      alone.await_images = [&asked] {
+        std::ofstream(asked, std::ios::app) << "wait\n";
+        return absl::OkStatus();
+      };
+      const fs::path game = root / "native-waited-first-game";
+      fs::create_directories(game);
+      const auto status = HuginProject::Configure(game, left, right, matches, alone);
+      const std::string order = read_text_file(asked);
+      ok &= expect(
+          status.ok() && order.rfind("wait\nrun\n", 0) == 0 && order.find("run\n", 9) == std::string::npos,
+          "images on their way without stand-ins must be waited for before pto_gen is asked, once");
+    }
     int case_number = 0;
     for (const bool on_their_way : {false, true}) {
       for (const bool scratch : {false, true}) {

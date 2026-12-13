@@ -98,9 +98,9 @@ Pair make_pair(unsigned seed, int markers, int type) {
   }
   Pair pair{scene(cv::Rect(0, 0, 960, 540)).clone(), scene(cv::Rect(480, 0, 960, 540)).clone()};
   for (cv::Mat& image : pair) {
-    if (type == CV_16UC3)
+    if (type == CV_16UC3 || type == CV_16UC4)
       image.convertTo(image, CV_16U, 257.0);
-    else if (type == CV_8UC4)
+    if (type == CV_8UC4 || type == CV_16UC4)
       cv::cvtColor(image, image, cv::COLOR_BGR2BGRA);
   }
   return pair;
@@ -481,8 +481,11 @@ struct Fixture {
       Attempt attempt;
       attempt.left_bytes = read_file(log / (name + "-left.png"));
       attempt.right_bytes = read_file(log / (name + "-right.png"));
-      attempt.left = cv::imread((log / (name + "-left.png")).string(), cv::IMREAD_UNCHANGED);
-      attempt.right = cv::imread((log / (name + "-right.png")).string(), cv::IMREAD_UNCHANGED);
+      // A stand-in holds no picture, and the decoder would say so once for each.
+      if (!is_stand_in(attempt.left_bytes))
+        attempt.left = cv::imread((log / (name + "-left.png")).string(), cv::IMREAD_UNCHANGED);
+      if (!is_stand_in(attempt.right_bytes))
+        attempt.right = cv::imread((log / (name + "-right.png")).string(), cv::IMREAD_UNCHANGED);
       attempt.project = read_file(log / (name + ".pto"));
       std::istringstream listing(read_file(log / (name + ".scratch")));
       for (std::string still; listing >> still;)
@@ -624,23 +627,29 @@ std::string rejecting_optimizer(const std::string& runs) {
 // something to wait for first, after leaving a note named for the process in
 // `log`: a number of seconds, or "until:" and a file pattern, for up to half a
 // minute until a file matches, and a second note if none did. ExifTool's
-// other runs, and a kind without an action, go straight to perl.
+// other runs, and a kind without an action, go straight to perl. With `look`,
+// a file pattern, a still that had an action leaves one more note when it has
+// been tagged, which says whether a file matched then: "present" or "gone".
 class TaggingExifTool {
  public:
-  TaggingExifTool(const fs::path& directory, const std::string& still, const std::string& stand_in)
+  TaggingExifTool(
+      const fs::path& directory,
+      const std::string& still,
+      const std::string& stand_in,
+      const std::string& look = {})
       : log(directory / "log") {
     fs::create_directories(log);
     const auto perl = hm::findExecutable("perl", {"PATH"});
     require(perl.has_value(), "TaggingExifTool needs perl");
     write_file(
         directory / "perl",
-        "#!/bin/sh\nfor last; do :; done\ncase \"$last\" in\n"
+        "#!/bin/sh\nfor last; do :; done\nlook=\ncase \"$last\" in\n"
         "  *.stand-in.png) action=$HM_TEST_TAG_STAND_IN ;;\n"
-        "  *.png) action=$HM_TEST_TAG_STILL ;;\n"
+        "  *.png) action=$HM_TEST_TAG_STILL; look=$HM_TEST_TAG_LOOK ;;\n"
         "  *) action= ;;\n"
         "esac\n"
         "case \"$action\" in\n"
-        "  '') ;;\n"
+        "  '') look= ;;\n"
         "  fail) echo 'Error: the test refuses to tag this file' >&2; exit 1 ;;\n"
         "  until:*) : > \"$HM_TEST_TAG_LOG/$$.waiting\"; tries=0\n"
         "    while [ $tries -lt 600 ] && ! ls ${action#until:} > /dev/null 2>&1; do\n"
@@ -649,13 +658,17 @@ class TaggingExifTool {
         "    [ $tries -lt 600 ] || : > \"$HM_TEST_TAG_LOG/$$.gave-up\" ;;\n"
         "  *) : > \"$HM_TEST_TAG_LOG/$$.waiting\"; sleep \"$action\" ;;\n"
         "esac\n"
-        "exec '" +
-            *perl + "' \"$@\"\n");
+        "[ -n \"$look\" ] || exec '" +
+            *perl + "' \"$@\"\n'" + *perl +
+            "' \"$@\"\nstatus=$?\n"
+            "if ls $look > /dev/null 2>&1; then echo present; else echo gone; fi > \"$HM_TEST_TAG_LOG/$$.tagged\"\n"
+            "exit $status\n");
     ::chmod((directory / "perl").c_str(), 0700);
     const char* path = std::getenv("PATH");
     environment_.Set("HM_TEST_TAG_LOG", log.string());
     environment_.Set("HM_TEST_TAG_STILL", still);
     environment_.Set("HM_TEST_TAG_STAND_IN", stand_in);
+    environment_.Set("HM_TEST_TAG_LOOK", look);
     environment_.Set("PATH", directory.string() + ":" + (path ? path : ""));
   }
 
@@ -1214,6 +1227,61 @@ void test_plan_solves_from_captured_frames(
   require(scratch_removed(game), "The scratch stills must not outlive calibration");
 }
 
+// How many names a file has, and 0 for a path that names none.
+size_t link_count(const fs::path& path) {
+  struct stat status{};
+  return ::stat(path.c_str(), &status) == 0 ? static_cast<size_t>(status.st_nlink) : 0;
+}
+
+// A plan's solve carried to publication, twice. From the captured frames, in
+// the call that retains them, every still is a file before matching, and the
+// solve still hands its renderer the frames of the pair it reads: no still is
+// decoded for the render. From the retained bundle the stills are read in
+// place and decoded, and the pair is published as copies: a bundle's file must
+// not become a second name of a generation's. Both publish the same generation.
+void test_a_plan_publishes_from_its_frames_and_from_its_bundle(Fixture& fixture, const std::vector<Pair>& pairs) {
+  PublishingTools tools(fixture.root / "plan-published-tools");
+  std::array<fs::path, 2> games;
+  for (const bool from_bundle : {false, true}) {
+    const std::string owner = from_bundle ? "plan-from-bundle" : "plan-from-frames";
+    YAML::Node config;
+    const fs::path game = games[from_bundle] = fixture.make_game(owner, kTagged, &config);
+    const auto plan = select_three_frames(game, config, owner);
+    Calls calls;
+    auto inputs = make_plan_inputs(pairs, calls, plan, false);
+    if (from_bundle) {
+      check(configure_stitching(game.string(), inputs, owner, {}, 0, plan.fingerprint, true));
+      const auto retained = require_retained(fixture, game, plan, pairs);
+      for (size_t index = 0; index < inputs.size(); ++index) {
+        inputs[index].left_image = retained.images[index][0];
+        inputs[index].right_image = retained.images[index][1];
+      }
+    }
+    CapturedStdout capture(fixture.root / (owner + ".stdout"));
+    const auto status = configure_stitching(game.string(), inputs, owner, {}, 0, plan.fingerprint);
+    const std::string output = capture.take();
+    check(status);
+    require(
+        count_records(output, "step=render-native") == 1 &&
+            count_records(output, "step=render-decode") == (from_bundle ? 2u : 0u),
+        owner + ": the renderer must take the frames a solve holds, and decode the stills of a bundle");
+    require(
+        count_records(output, "step=frame-stage ms=") == 1 &&
+            count_records(output, from_bundle ? "detail=copied" : "detail=linked") == 1,
+        owner + ": a captured still must be staged as the scratch file itself, and a bundle's as a copy");
+    const auto retained = require_retained(fixture, game, plan, pairs);
+    for (const auto& pair : retained.images)
+      for (const fs::path& still : pair)
+        require(link_count(still) == 1, owner + ": a retained still must keep its one name");
+    for (const char* still : {"left.png", "right.png"})
+      require(
+          link_count(game / "_hockeymon" / still) == 1,
+          owner + ": a published still must share its file with nothing once the solve has returned");
+    require(scratch_removed(game) && staging_removed(game), owner + ": the solve must leave no scratch behind");
+  }
+  require_same_generation(games[0], games[1], "A plan solved from its frames and from its bundle");
+}
+
 // Frames from four chapters that ExifTool has to read, in a plain solve: the
 // first two pairs share a chapter of each camera and the third, which the solve
 // reads first, has its own. A chapter's metadata is read when one of its stills
@@ -1580,10 +1648,18 @@ void test_failures_and_cancellation(Fixture& fixture, const std::vector<Pair>& p
 // frames its stills were encoded from, and its renderer takes those: no still
 // is decoded for the render. The generation is the one the same frames publish
 // through the writers and the files, byte for byte, for 16-bit frames and for
-// 8-bit frames with their alpha channel.
-void test_render_takes_the_frames_the_solve_holds(Fixture& fixture, const std::vector<Pair>& pairs, int bits) {
-  PublishingTools tools(fixture.root / ("publishing-tools-" + std::to_string(bits)));
-  const std::string depth = std::to_string(bits) + "-bit";
+// 8-bit frames with their alpha channel. `handed` is false for frames of a
+// kind no reader is to return, 16-bit with alpha: the matcher takes them, the
+// solve waits for their stills, and the renderer decodes those as it does for
+// the files. nona and enblend, which a renderer that was handed such a frame
+// would leave the render to, fail here.
+void test_render_takes_the_frames_the_solve_holds(
+    Fixture& fixture,
+    const std::vector<Pair>& pairs,
+    const std::string& depth,
+    bool handed = true) {
+  PublishingTools tools(
+      fixture.root / ("publishing-tools-" + depth), {{"HM_NONA", "exit 7\n"}, {"HM_ENBLEND", "exit 7\n"}});
   const fs::path held = fixture.make_game("render-held-" + depth, kGopro);
   const fs::path decoded = fixture.make_game("render-decoded-" + depth, kGopro);
   for (const fs::path& game : {held, decoded}) {
@@ -1604,9 +1680,14 @@ void test_render_takes_the_frames_the_solve_holds(Fixture& fixture, const std::v
         count_records(output, "step=render-native") == 1,
         depth + ": the solve must render in process, " + (from_memory ? "from memory" : "from the files"));
     require(
-        count_records(output, "step=render-decode") == (from_memory ? 0u : 2u),
-        from_memory ? depth + ": a solve that holds its frames must not decode their stills for the render"
+        count_records(output, "step=render-decode") == (from_memory && handed ? 0u : 2u),
+        from_memory ? depth + ": a solve must hand its renderer exactly the frames a reader is to return"
                     : depth + ": a solve from files decodes both stills for the render");
+    // Such a solve's attempt starts on stand-ins. Any other waits for its stills first.
+    require(
+        (count_records(output, "step=frame-stage ms=") == (from_memory && handed ? 2u : 1u)) &&
+            (count_records(output, "detail=stand-ins") == (from_memory && handed ? 1u : 0u)),
+        depth + ": only an attempt on frames a reader is to return starts on stand-ins");
     require(scratch_removed(game), "The scratch stills must not outlive calibration");
   }
   require_same_generation(decoded, held, depth + " frames handed to the renderer");
@@ -2119,6 +2200,35 @@ void test_a_still_that_cannot_be_encoded_ends_the_solve(Fixture& fixture, const 
   }
 }
 
+// An attempt that ends while its stills are being tagged waits for them before
+// it removes its staging directory. ExifTool starts with every file this
+// process has open at that moment, a project being written into the staging
+// directory among them, and keeps it until it exits, and NFS cannot remove a
+// directory around a file that a process holds. Here the optimizer turns the
+// alignment down at once and each still takes a second to tag: the attempt's
+// staging directory has to be there still when the still has been tagged.
+void test_staging_directory_outlives_the_still_taggers(Fixture& fixture, const std::vector<Pair>& three) {
+  if (!fixture.tags(kGopro))
+    return;
+  const fs::path game = fixture.make_game("staging-outlives-taggers", kGopro);
+  TaggingExifTool exiftool(fixture.root / "staging-exiftool", "1", "", (game / "_hockeymon/hstream-stitch-*").string());
+  const Solved solved = solve(fixture, game, std::vector<Pair>{three[2]}, true);
+  require(
+      exhausted_candidates(solved.status, 1) && fixture.take_attempts().size() == 1,
+      "The fixture's optimizer must turn the one attempt down: " + solved.status.ToString());
+  size_t tagged = 0;
+  for (const auto& entry : fs::directory_iterator(exiftool.log)) {
+    if (entry.path().extension() != ".tagged")
+      continue;
+    ++tagged;
+    require(
+        read_file(entry.path()) == "present\n",
+        "An attempt must not remove its staging directory while a still of its own is being tagged");
+  }
+  require(tagged == 2, "Both stills must have been tagged while the attempt ended");
+  require(scratch_removed(game) && staging_removed(game), "The solve must leave no scratch behind");
+}
+
 // A solve whose first attempts are turned down goes on to another pair, whose
 // frames it reads again and whose stills it writes while that attempt runs.
 // One rejection leaves the pair of the pooled attempt, with its stills
@@ -2309,18 +2419,21 @@ int main() {
     test_inspection_keeps_every_still(fixture, pairs, from_readers);
     test_plan_materializes_every_still(fixture, three, from_three);
     test_plan_solves_from_captured_frames(fixture, three, from_three);
+    test_a_plan_publishes_from_its_frames_and_from_its_bundle(fixture, three);
     test_chapters_are_read_for_the_stills_that_are_tagged(fixture, three);
     test_gopro_chapters_are_read_without_exiftool(fixture, three);
     test_metadata_waits_for_decoded_times(fixture, three);
     test_metadata_read_stops_before_the_scratch_directory_goes(fixture, three);
     test_cancellation_stops_the_wait_for_metadata(fixture, three);
     test_failures_and_cancellation(fixture, three);
-    test_render_takes_the_frames_the_solve_holds(fixture, three, 16);
-    test_render_takes_the_frames_the_solve_holds(fixture, make_pairs(CV_8UC4, 3), 8);
+    test_render_takes_the_frames_the_solve_holds(fixture, three, "16-bit");
+    test_render_takes_the_frames_the_solve_holds(fixture, make_pairs(CV_8UC4, 3), "8-bit");
+    test_render_takes_the_frames_the_solve_holds(fixture, make_pairs(CV_16UC4, 3), "16-bit-with-alpha", false);
     test_attempt_runs_while_its_stills_are_written(fixture, three);
     test_attempt_waits_for_its_stills_before_they_are_read(fixture, three);
     test_stand_ins_that_do_not_serve(fixture, three);
     test_a_still_that_cannot_be_encoded_ends_the_solve(fixture, three);
+    test_staging_directory_outlives_the_still_taggers(fixture, three);
     test_later_attempts_publish_what_the_files_publish(fixture, three);
     test_cancellation_while_stills_are_on_their_way(fixture, three);
     const bool installed_tools = test_installed_hugin_tools_take_stand_ins(fixture);
