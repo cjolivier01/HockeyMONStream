@@ -5,13 +5,20 @@ GoPro GPMF or Insta360 metadata. This applies to both one-pass and
 configure-only calibration. The selected calibration pair keeps its EXIF when
 published to the game directory as `left.png` and `right.png`.
 
-A still is tagged just before a Hugin attempt reads it: the pair that ends up
-published, and any pair an earlier, rejected attempt read. With a selected-frame
-plan or match inspection every still is tagged before it is retained or
-published. Any other still stays untagged. A frame that came through an image
-reader is then never a file (`docs/calibration-wall-time.md`); a still a writer
-made, as for an end-relative sample, stays in the scratch directory without
-EXIF and is deleted with it. Calibration used to tag every sampled still.
+The stills a Hugin attempt reads are tagged: the pair that ends up published,
+and any pair an earlier, rejected attempt read. With a selected-frame plan or
+match inspection every still is tagged before it is retained or published. Any
+other still stays untagged. A frame that came through an image reader is then
+never a file (`docs/calibration-wall-time.md`); a still a writer made, as for
+an end-relative sample, stays in the scratch directory without EXIF and is
+deleted with it. Calibration used to tag every sampled still.
+
+A solve that matched its frames from memory encodes and tags the pair an
+attempt reads while that attempt runs, on other threads, and the attempt
+starts with two stand-ins for them ([Stand-ins](#stand-ins)). The stills are
+complete, with their EXIF, before anything opens one. A still that a writer
+made, and the stills a plan or an inspection keeps, are files before the first
+attempt and are tagged before it reads them, as before.
 
 Available fields include camera make/model/serial, firmware, lens identity,
 focal length/aperture, exposure time, ISO, exposure compensation, white balance,
@@ -97,8 +104,9 @@ checks the CRC of every PNG chunk in Perl, 5 seconds for an 8K still against
 0.25 for the tool run by hand and 0.4 to 1.0 inside calibration. The file it
 writes is the same byte for byte, for a still written by OpenCV and for one
 written by FFmpeg: the original with one `eXIf` chunk ahead of its image
-data. The EXIF is complete before Hugin copies a still: `pto_gen` reads it,
-and the review dialogs fingerprint the copy.
+data. The EXIF is in place before anything reads it: `pto_gen` reads it from
+the still or from its stand-in, and the review dialogs fingerprint the still
+in the staging directory, which is complete by then.
 
 Live sources and ordinary videos without recognized camera metadata are
 unchanged. Missing or malformed metadata logs a warning and leaves the
@@ -121,10 +129,11 @@ that has to come out the same byte for byte, a frame read ahead that is not
 read again, a frame that was not read ahead and gets its own tags, and a write
 that waits for the read started ahead of it instead of starting another.
 `calibration_stills_test` covers calibration's use of it: with a chapter that
-carries camera metadata, each still has the EXIF of its own frame when Hugin
-reads it, in the reader and the writer path, and so has every still a plan
-retains or an inspection publishes. With GoPro chapters a solve starts no
-ExifTool read, and hands Hugin the files the ExifTool path hands it. It also
+carries camera metadata, each still, or the stand-in an attempt is handed for
+it, has the EXIF of its own frame when Hugin reads it, in the reader and the
+writer path, and so has every still a plan retains or an inspection publishes.
+With GoPro chapters a solve starts no ExifTool read, and hands Hugin the files
+the ExifTool path hands it. It also
 holds the order above, with a script in perl's place that never finishes and
 reports whether the scratch directory was still there when it was stopped,
 and that a cancellation ends a solve that waits for such a read. Both tests
@@ -158,6 +167,91 @@ exiftool -config '' -a -G1 -s -n -EXIF:all /path/to/disposable.png
 
 The last argument is the original timestamp in seconds within that physical
 source file, not the synchronized pipeline timestamp.
+
+## Stand-ins
+
+`pto_gen` takes the two stills as files, and reads little of them. Traced
+with `strace` on two 8K stills of 88 and 85 MB (Hugin 2025.0.1, Exiv2
+0.28.8), it reads the first 8191 bytes of each through libpng, which stops at
+the first image data, and then walks the file's chunks through Exiv2 for the
+EXIF, 4096 bytes at each chunk header and none of the image data between
+them: 10779 such reads for the larger still, and 0.03 to 0.06 s for the pair.
+What it writes into `hm_project.pto` of a still is its
+width and height, the exposure value (`Eev`) and the crop factor from its
+EXIF, and its name. `autooptimiser` opens the two files as well and reads
+their EXIF the same way; its project is the same with the stills beside it,
+with stand-ins, and without any file, when it also prints two `Exiv2: Error
+reading metadata` lines. `pano_modify` and `pano_trafo` open no image.
+
+A stand-in is therefore a PNG with the still's header and its EXIF and no
+pixels: the signature, the `IHDR` chunk that `cv::imwrite` gives the still
+(the frame's width and height, 8 or 16 bits, RGB or RGB with alpha, no
+interlace), one `IDAT` chunk holding an empty zlib stream, because libpng
+wants image data to follow the header, and `IEND`. `write_still_stand_in` in
+`ConfigureStitching.cpp` writes those 65 bytes, and the ExifTool run that tags
+a still tags it: the same arguments give the same `eXIf` chunk, 420 bytes for
+a frame of the reference game, in 0.17 s where the 88 MB still takes 0.33 s.
+For that pair `pto_gen` writes the same project, byte for byte, from the two
+stand-ins of 497 bytes and from the two stills.
+
+A solve from memory makes the two stand-ins of the pair an attempt reads in
+its scratch directory, as `<still>.stand-in.png`, while two threads encode
+the stills, and tags them before a third thread tags the stills.
+`HuginProject::Configure` then gets the frames, the stand-ins and a function
+that waits for the stills (`Options::image_pixels`, `image_stand_ins`,
+`await_images`). It copies the stand-ins into its staging directory as
+`left.png` and `right.png`, runs `pto_gen`, the optimizer and the projection
+on them, and renders from the frames. Before the first reader of a still it
+waits for the stills and puts them in the stand-ins' place: before a leveling
+or a crop prompt is announced, before `nona` (when it was asked for, when the
+renderer declined or failed, and for Auto Crop's preview), before an OpenCV
+mapping backend decodes them, before a renderer that was not handed both
+frames decodes them, and in any case before the provenance, the validators and
+publication. That is the point where it runs `pto_gen` again, on the stills,
+and compares the project with the one the stand-ins gave:
+
+- The same bytes: the attempt goes on. This is the only case seen with the
+  installed tools.
+- Another project, or `pto_gen` failed on the stand-ins in the first place:
+  the attempt is given up, one line on stderr says `Stand-ins for the camera
+  images did not serve (...); starting again from the images themselves`, and
+  `Configure` runs once more from the complete stills, as it did before there
+  were stand-ins. Nothing of the first pass is kept, its report that the
+  alignment succeeded included, so a second pass whose alignment is turned
+  down still lets the solve try another pair. A still that ExifTool could not
+  tag when its stand-in was ends here too, with the warning below and the
+  untagged still published, as before.
+- A still that could not be encoded ends the solve with the encoder's
+  failure, whatever the attempt made of the stand-ins meanwhile, and nothing
+  is published.
+
+A still is published with the modification time of its stand-in. The check
+that a calibration's files are in order reads a still newer than
+`hm_project.pto` as one that was replaced after the project was made from it,
+and here the project is made first: from the stand-in, which is what
+`pto_gen` reads of the still.
+
+Where no stand-in can be written (a frame of another kind than a reader
+returns, a scratch directory that takes no file), the attempt waits for the
+stills before it begins. After an attempt that failed the solve waits for
+that attempt's stills, so a later attempt of the same pair reads them as
+files and a later pair finds no encoder at work: one pair's stills are on
+their way at a time, which keeps the frames in memory within the bound.
+
+`calibration_stills_test` holds this with scripted tools: an ExifTool that
+does not tag a still until the attempt's panorama is being written, so that
+the project has to be made and rendered before the stills are tagged, and
+publication still gets the files' own generation; a `nona` and the two
+prompts, which have to find the complete stills; the three ways a stand-in
+does not serve; a still that cannot be encoded; a solve that goes on to
+another pair; and a cancellation at each point. Where `hugin-tools` is
+installed it also asks the real `pto_gen` and `autooptimiser`: a solve with
+the real `pto_gen` must not start again, for 16-bit frames and for 8-bit
+frames with alpha, and `autooptimiser` must give one answer with the stand-ins
+and with the stills. Without the tools it prints `SKIP:` and says in its last
+line that they were not asked. `hugin_project_test` hands `Configure`
+stand-ins without frames: the renderer then has to wait for the stills and
+show their pixels, not the stand-ins'.
 
 ## Native GoPro reader
 

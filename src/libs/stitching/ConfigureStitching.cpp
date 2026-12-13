@@ -3475,6 +3475,49 @@ absl::Status write_calibration_still(const cv::Mat& image, const fs::path& path)
   return absl::OkStatus();
 }
 
+// A stand-in for the still cv::imwrite makes of `frame`: a PNG with that still's header and no
+// pixels. Of an image, pto_gen and autooptimiser read the header and the EXIF and nothing else,
+// so once it carries the still's EXIF this file gives them what the still gives, a long time
+// before the still is encoded. False for a frame whose still would have another header than the
+// ones known here, and when the file cannot be written: the solve then waits for the stills.
+bool write_still_stand_in(const cv::Mat& frame, const fs::path& path) {
+  // PNG colour types: 2 is RGB and 6 is RGB with alpha.
+  const int color_type = frame.channels() == 3 ? 2 : 6;
+  if ((frame.type() != CV_8UC3 && frame.type() != CV_8UC4 && frame.type() != CV_16UC3) || frame.empty())
+    return false;
+  std::string png("\x89PNG\r\n\x1a\n", 8);
+  const auto big_endian = [](uint32_t value) {
+    return std::string{
+        static_cast<char>(value >> 24),
+        static_cast<char>(value >> 16),
+        static_cast<char>(value >> 8),
+        static_cast<char>(value)};
+  };
+  const auto chunk = [&](const char* type, const std::string& data) {
+    const std::string checked = std::string(type, 4) + data;
+    uint32_t crc = 0xffffffffu;
+    for (const unsigned char byte : checked) {
+      crc ^= byte;
+      for (int bit = 0; bit < 8; ++bit)
+        crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+    }
+    png += big_endian(static_cast<uint32_t>(data.size())) + checked + big_endian(~crc);
+  };
+  // Width, height, bit depth, colour type, then deflate, adaptive filtering and no interlace.
+  chunk(
+      "IHDR",
+      big_endian(static_cast<uint32_t>(frame.cols)) + big_endian(static_cast<uint32_t>(frame.rows)) +
+          std::string{static_cast<char>(frame.depth() == CV_8U ? 8 : 16), static_cast<char>(color_type), 0, 0, 0});
+  // A PNG's header ends at its first image data, which a reader of the header wants to find: an
+  // empty zlib stream.
+  chunk("IDAT", std::string("\x78\x9c\x03\x00\x00\x00\x00\x01", 8));
+  chunk("IEND", {});
+  std::ofstream output(path, std::ios::binary | std::ios::trunc);
+  output.write(png.data(), static_cast<std::streamsize>(png.size()));
+  output.close();
+  return static_cast<bool>(output);
+}
+
 // Runs work on another thread, or on the thread that asks for its result when none can be started.
 template <typename Work>
 auto run_ahead(Work work) -> std::future<decltype(work())> {
@@ -3757,6 +3800,22 @@ absl::Status create_control_points(
       HM_ASSIGN_OR_RETURN(stills[camera], read_still(index, camera));
     return stills;
   };
+  // Tags PNGs with their frames' metadata. A PNG whose metadata is unavailable stays usable;
+  // `warn` says whether that is worth a line. The metadata writer serves one thread at a time:
+  // this one, except from the moment the stills an attempt reads are left to their own thread
+  // until that thread has been waited for (prepare_stills, await_stills).
+  const auto tag_files = [&exif_writer](
+                             const std::vector<std::pair<fs::path, CalibrationFrameSource>>& stills,
+                             bool warn) -> absl::Status {
+    const auto statuses = exif_writer.WriteAll(stills);
+    for (size_t i = 0; i < stills.size(); ++i) {
+      if (absl::IsCancelled(statuses[i]))
+        return statuses[i];
+      if (!statuses[i].ok() && warn)
+        std::cerr << "Calibration PNG metadata unavailable for " << stills[i].first << ": " << statuses[i] << "\n";
+    }
+    return absl::OkStatus();
+  };
   const auto tag_stills = [&](const std::vector<size_t>& pairs) -> absl::Status {
     std::vector<std::pair<fs::path, CalibrationFrameSource>> stills;
     for (size_t index : pairs) {
@@ -3764,13 +3823,7 @@ absl::Status create_control_points(
       stills.emplace_back(input_files[index].second, frame_pairs[index].source(1));
     }
     // Tagging comes after the last writer, so every frame's source is final here.
-    const auto statuses = exif_writer.WriteAll(stills);
-    for (size_t i = 0; i < stills.size(); ++i) {
-      if (absl::IsCancelled(statuses[i]))
-        return statuses[i];
-      if (!statuses[i].ok())
-        std::cerr << "Calibration PNG metadata unavailable for " << stills[i].first << ": " << statuses[i] << "\n";
-    }
+    HM_RETURN_IF_ERROR(tag_files(stills, true));
     for (size_t index : pairs)
       still_tagged[index] = true;
     return absl::OkStatus();
@@ -4211,39 +4264,99 @@ absl::Status create_control_points(
                                      << (input_files.size() == 1 ? "" : "s")
                                      << (skipped_frame_pairs == 0 ? "" : TO_STRING(", skipped " << skipped_frame_pairs))
                                      << ")"));
-  // Hugin reads a candidate's two stills as files and copies them, EXIF and
-  // all, into the generation it publishes. Write and tag them here unless a
-  // plan, an inspection or an earlier candidate already did.
+  // Hugin copies a candidate's two stills, EXIF and all, into the generation it
+  // publishes, and a dialog, nona and publication read them as files. A plan,
+  // an inspection or an earlier candidate may have written and tagged them.
+  // Otherwise they are encoded and tagged on other threads from here, while
+  // the attempt's Hugin chain and render run: pto_gen and autooptimiser are
+  // given stand-ins, the renderer the frames, and the attempt waits for the
+  // stills where something opens one (HuginProject::Options::await_images).
+  struct PendingStills {
+    size_t index{0};
+    std::array<fs::path, 2> stand_ins;
+    // The first failure in still order. A still without readable metadata is not one.
+    std::future<absl::Status> written;
+    std::optional<absl::Status> status;
+  };
+  // The task behind `written` uses tag_files, and through it the metadata
+  // writer and the cancellation mutex, and writes into the scratch directory.
+  // A future from run_ahead waits for its task when it is destroyed, and this
+  // is declared after all of those, so on every return the stills are no
+  // longer being written when any of them goes. Keep run_ahead on std::async.
+  std::optional<PendingStills> pending_stills;
+  // Waits for stills that are on their way and gives their status, every time
+  // it is asked.
+  const auto await_stills = [&]() -> absl::Status {
+    if (!pending_stills)
+      return absl::OkStatus();
+    if (!pending_stills->status) {
+      pending_stills->status = pending_stills->written.get();
+      if (pending_stills->status->ok()) {
+        still_written[pending_stills->index] = true;
+        still_tagged[pending_stills->index] = true;
+      }
+    }
+    return *pending_stills->status;
+  };
   const auto prepare_stills = [&](size_t index) -> absl::Status {
     // Another pair's frames are of no further use.
     if (kept_stills && kept_stills->first != index)
       kept_stills.reset();
-    if (still_written[index] && still_tagged[index])
+    // Nor are its stills, but their encoders hold its frames: one pair at a
+    // time is on its way, and a still that could not be written ends the solve
+    // as it did when stills were written before their attempt began.
+    if (pending_stills && pending_stills->index != index) {
+      const absl::Status written = await_stills();
+      pending_stills.reset();
+      HM_RETURN_IF_ERROR(written);
+    }
+    if (pending_stills || (still_written[index] && still_tagged[index]))
       return absl::OkStatus();
     // scripts/calibration_timeline.py ends the stills' phase at Hugin's own
     // optimizer start, which it knows by a message that begins "Preparing".
     // This message must begin otherwise.
     report_calibration_progress(
         "optimizer", "started", "Saving the camera frames and capture metadata the panorama optimizer reads");
-    if (!still_written[index]) {
-      if (!kept_stills) {
-        std::array<cv::Mat, 2> frames;
-        HM_ASSIGN_OR_RETURN(frames, read_stills(index));
-        kept_stills.emplace(index, std::move(frames));
-      }
-      // They stay kept once their stills are written: the attempt's renderer takes them.
-      const std::array<cv::Mat, 2>& stills = kept_stills->second;
-      auto right = run_ahead(
-          [&stills, &input_files, index] { return write_calibration_still(stills[1], input_files[index].second); });
-      const absl::Status left_status = write_calibration_still(stills[0], input_files[index].first);
-      const absl::Status right_status = right.get();
+    if (still_written[index])
+      return tag_stills({index});
+    if (!kept_stills) {
+      std::array<cv::Mat, 2> frames;
+      HM_ASSIGN_OR_RETURN(frames, read_stills(index));
+      kept_stills.emplace(index, std::move(frames));
+    }
+    // The frames stay kept while their stills are written and after: the attempt's renderer takes
+    // them. Each encoder has its own reference to its frame and its own copy of its path.
+    const std::array<cv::Mat, 2>& frames = kept_stills->second;
+    const std::array<fs::path, 2> files{input_files[index].first, input_files[index].second};
+    const std::array<CalibrationFrameSource, 2> sources{frame_pairs[index].source(0), frame_pairs[index].source(1)};
+    std::array<std::shared_future<absl::Status>, 2> encoded;
+    for (size_t camera = 0; camera < files.size(); ++camera)
+      encoded[camera] = run_ahead([frame = frames[camera], file = files[camera]] {
+                          return write_calibration_still(frame, file);
+                        }).share();
+    // The stand-ins meanwhile: the stills' headers, and their EXIF from the ExifTool run that tags
+    // a still, on a file of a few hundred bytes. Unavailable metadata leaves a stand-in untagged,
+    // as it leaves its still. They are tagged before the stills are, here, and whatever else goes
+    // wrong with them the attempt waits for the stills instead.
+    PendingStills& pending = pending_stills.emplace();
+    pending.index = index;
+    bool standing = true;
+    for (size_t camera = 0; camera < files.size() && standing; ++camera) {
+      pending.stand_ins[camera] = input_dir / (files[camera].stem().string() + ".stand-in.png");
+      standing = write_still_stand_in(frames[camera], pending.stand_ins[camera]);
+    }
+    const absl::Status stood = standing
+        ? tag_files({{pending.stand_ins[0], sources[0]}, {pending.stand_ins[1], sources[1]}}, false)
+        : absl::OkStatus();
+    pending.written = run_ahead([&tag_files, encoded, files, sources]() -> absl::Status {
+      const absl::Status left_status = encoded[0].get();
+      const absl::Status right_status = encoded[1].get();
       HM_RETURN_IF_ERROR(left_status);
       HM_RETURN_IF_ERROR(right_status);
-      still_written[index] = true;
-    }
-    if (!still_tagged[index])
-      HM_RETURN_IF_ERROR(tag_stills({index}));
-    return absl::OkStatus();
+      return tag_files({{files[0], sources[0]}, {files[1], sources[1]}}, true);
+    });
+    HM_RETURN_IF_ERROR(stood);
+    return standing ? absl::OkStatus() : await_stills();
   };
   HuginProject::Options options;
   options.camera_configuration = backend_choices.camera.configuration;
@@ -4337,11 +4450,18 @@ absl::Status create_control_points(
     HM_RETURN_IF_ERROR(prepare_stills(candidate.index));
     if (kept_stills && kept_stills->first == candidate.index)
       candidate_options.image_pixels = kept_stills->second;
+    if (pending_stills && !pending_stills->status) {
+      candidate_options.image_stand_ins = pending_stills->stand_ins;
+      candidate_options.await_images = await_stills;
+    }
     absl::Status configure_status = HuginProject::Configure(
         game_dir, input_files[candidate.index].first, input_files[candidate.index].second, selected, candidate_options);
     if (configure_status.ok()) {
       return absl::OkStatus();
     }
+    // An attempt can end before it has waited for its stills. They are complete before the next
+    // one begins, and their own failure is the solve's, whatever the attempt made of it.
+    HM_RETURN_IF_ERROR(await_stills());
     // Once the selected backend has accepted the candidate geometry, failures
     // belong to canvas generation, seam validation, or transactional
     // publication. Trying another sampled frame repeats expensive work and

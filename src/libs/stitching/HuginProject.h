@@ -140,6 +140,23 @@ class HuginProject {
     // BGR or BGRA or 16-bit BGR. The in-process renderer takes them instead of
     // decoding the two files. Left empty, it decodes the files.
     std::array<cv::Mat, 2> image_pixels;
+    // Set by a solve whose left_image and right_image are still being written
+    // when it calls Configure. The two files may then be absent or incomplete
+    // until await_images returns OK: Configure calls it, from the calling
+    // thread, before anything opens them (a leveling or crop prompt, nona, a
+    // renderer that was not given image_pixels, publication), and once more
+    // before it returns without a published generation. It may be called any
+    // number of times and gives the same answer; what it returns other than OK
+    // ends Configure with that status.
+    std::function<absl::Status()> await_images;
+    // Stand-ins for the two files until then: each a PNG with the header and
+    // the EXIF of its image and no pixels, which is all pto_gen and
+    // autooptimiser read of an image. Once the images are complete, pto_gen is
+    // asked again with them. If it then writes another project, or failed on
+    // the stand-ins, nothing of the attempt is kept and Configure starts again
+    // from the complete images, as without stand-ins. Left empty, Configure
+    // waits for the images before it does anything else.
+    std::array<std::filesystem::path, 2> image_stand_ins;
     // Polled from several threads at once while the maps, seam and panorama are rendered: by the
     // in-process renderer's workers and writers, and for nona's two processes. It must be safe
     // to call concurrently.
@@ -360,6 +377,17 @@ class HuginProject {
   // Reads an already pinned flat staging/snapshot bundle. Does not add _hockeymon.
   static absl::StatusOr<std::optional<CanvasProvenance>> ReadCanvasProvenanceAtDirectory(
       const std::filesystem::path& directory);
+
+ private:
+  // One pass of Configure. `stand_ins_refused` is set when the pass ends
+  // because the stand-ins of Options::image_stand_ins did not serve.
+  static absl::Status ConfigureOnce(
+      const std::filesystem::path& game_dir,
+      const std::filesystem::path& left_image,
+      const std::filesystem::path& right_image,
+      const std::vector<FeatureMatch>& matches,
+      const Options& options,
+      bool* stand_ins_refused);
 };
 
 } // namespace hm::stitching

@@ -6,6 +6,11 @@
 // perl is installed, some games get source chapters with camera metadata, and
 // each still's EXIF is checked at the time Hugin reads it: chapters ExifTool
 // has to read, and GoPro chapters, whose frames are read without it.
+//
+// A solve from memory writes the stills an attempt reads while the attempt
+// runs. Its tools are handed stand-ins, the attempt waits for the stills where
+// something opens one, and a second set of scripts carries such a solve to
+// publication: what a dialog, nona and publication find is checked there.
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/Process.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
@@ -21,6 +26,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -32,9 +38,11 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -227,6 +235,43 @@ PngExif split_exif(const std::string& png) {
   return parts;
 }
 
+// The part of a PNG ahead of its image data: the signature, the header and, in
+// a tagged still, the eXIf chunk. Empty for bytes that are no PNG with image data.
+std::string png_head(const std::string& png) {
+  for (size_t offset = 8; offset + 12 <= png.size();) {
+    if (png.compare(offset + 4, 4, "IDAT") == 0)
+      return png.substr(0, offset);
+    size_t length = 0;
+    for (size_t i = 0; i < 4; ++i)
+      length = (length << 8) | static_cast<unsigned char>(png[offset + i]);
+    if (length > png.size() - offset - 12)
+      break;
+    offset += length + 12;
+  }
+  return {};
+}
+
+// A stand-in: a still's head, an image of no bytes and the end of the file.
+bool is_stand_in(const std::string& png) {
+  const std::string head = png_head(png);
+  static const std::string empty_image("\0\0\0\x08IDAT\x78\x9c\x03\0\0\0\0\x01", 16);
+  return !head.empty() && png.size() == head.size() + 20 + 12 && png.compare(head.size(), 16, empty_image) == 0 &&
+      png.compare(png.size() - 8, 4, "IEND") == 0;
+}
+
+// Whether two files that solve attempts were handed are one still. An attempt
+// that begins while its stills are being written is handed their stand-ins,
+// and a stand-in is its still when it is the still's head, EXIF included.
+bool same_still(const std::string& first, const std::string& second) {
+  if (is_stand_in(first) != is_stand_in(second))
+    return !png_head(first).empty() && png_head(first) == png_head(second);
+  return first == second;
+}
+// The same apart from their EXIF: the pixels of two stills, the header where one is a stand-in.
+bool same_still_apart_from_exif(const std::string& first, const std::string& second) {
+  return same_still(split_exif(first).rest, split_exif(second).rest);
+}
+
 // Whether a still's EXIF names the camera of its chapter and the capture time
 // of the frame taken these seconds into it. The chapter ExifTool reads starts
 // at 12:00:00, the GoPro chapter at 03:04:05.
@@ -369,6 +414,16 @@ struct Attempt {
   std::set<std::string> scratch;
 };
 
+// The test's pto_gen: a project with the marker that control points are
+// inserted after, written where -o says. `before` runs ahead of it, with the
+// two images in the working directory, and `after` once "$output" is written.
+std::string pto_gen_script(const std::string& before = {}, const std::string& after = {}) {
+  return "while [ \"$#\" -gt 0 ]; do case \"$1\" in -o) shift; output=$1 ;; esac; shift; done\n" + before +
+      "cat > \"$output\" <<'PTO'\np f19 w960 h540 v180\ni w960 h540 f0 v100 n\"left.png\"\n"
+      "i w960 h540 f0 v100 n\"right.png\"\n# control points\nPTO\n" +
+      after;
+}
+
 // What a test game is given beside the shipped configuration with AKAZE.
 struct Game {
   // Source chapters with camera metadata, so that its stills are tagged. Each
@@ -402,11 +457,7 @@ struct Fixture {
       camera_chapter = root / "camera-chapter.mp4";
       gopro_chapter = root / "gopro-chapter.mp4";
     }
-    // pto_gen: a project with the marker control points are inserted after.
-    write_file(
-        root / "pto-gen",
-        "#!/bin/sh\ncat > hm_project.pto <<'PTO'\np f19 w960 h540 v180\ni w960 h540 f0 v100 n\"left.png\"\n"
-        "i w960 h540 f0 v100 n\"right.png\"\n# control points\nPTO\n");
+    write_file(root / "pto-gen", "#!/bin/sh\n" + pto_gen_script());
     // autooptimiser: record the attempt, then report an alignment the caller
     // rejects, so that every candidate is tried in turn.
     write_file(
@@ -473,21 +524,61 @@ struct Fixture {
   }
 };
 
+// Environment variables set for as long as this lives.
+class ScopedEnvironment {
+ public:
+  ScopedEnvironment() = default;
+  ScopedEnvironment(std::initializer_list<std::pair<std::string, std::string>> values) {
+    for (const auto& [variable, value] : values)
+      Set(variable, value);
+  }
+  ScopedEnvironment(const ScopedEnvironment&) = delete;
+  ScopedEnvironment& operator=(const ScopedEnvironment&) = delete;
+  ~ScopedEnvironment() {
+    for (auto entry = previous_.rbegin(); entry != previous_.rend(); ++entry) {
+      if (entry->second)
+        ::setenv(entry->first.c_str(), entry->second->c_str(), 1);
+      else
+        ::unsetenv(entry->first.c_str());
+    }
+  }
+  void Set(const std::string& variable, const std::string& value) {
+    Keep(variable);
+    ::setenv(variable.c_str(), value.c_str(), 1);
+  }
+  void Unset(const std::string& variable) {
+    Keep(variable);
+    ::unsetenv(variable.c_str());
+  }
+
+ private:
+  void Keep(const std::string& variable) {
+    const char* previous = std::getenv(variable.c_str());
+    previous_.emplace_back(variable, previous ? std::optional<std::string>(previous) : std::nullopt);
+  }
+  std::vector<std::pair<std::string, std::optional<std::string>>> previous_;
+};
+
+// An optimizer that accepts the alignment: the project as it is, on the canvas of the test's scene.
+constexpr char kAcceptingOptimizer[] =
+    "awk '/^p / { sub(/w[0-9]+/, \"w1440\"); sub(/h[0-9]+/, \"h540\") } { print }' hm_project.pto > "
+    "autooptimiser_out.pto\necho 'after 1 iteration(s): 1.0 units'\n";
+
 // Tools that carry a solve to publication, for as long as this lives: an
 // optimizer that accepts the alignment, a pano_modify that sets the projection
 // it is asked for, and a pano_trafo that is the geometry of the test's two
 // cameras on their scene, the right camera 480 columns right of the left one.
-// The solve then renders in process and publishes.
+// The solve then renders in process and publishes. `scripts` replaces a tool
+// or adds one, by the variable that names it; each finds a directory for its
+// notes in HM_TEST_TOOLS_LOG.
 class PublishingTools {
  public:
-  explicit PublishingTools(const fs::path& directory) {
-    fs::create_directories(directory);
-    write_tool(
-        directory / "optimizer",
-        "awk '/^p / { sub(/w[0-9]+/, \"w1440\") } { print }' hm_project.pto > autooptimiser_out.pto\n"
-        "echo 'after 1 iteration(s): 1.0 units'\n");
-    write_tool(
-        directory / "pano-modify",
+  explicit PublishingTools(const fs::path& directory, std::map<std::string, std::string> scripts = {})
+      : log(directory / "log") {
+    fs::create_directories(log);
+    scripts.emplace("HM_AUTOOPTIMISER", kAcceptingOptimizer);
+    scripts.emplace(
+        "HM_PANO_MODIFY",
         "for argument in \"$@\"; do case \"$argument\" in\n"
         "  --output=*) output=${argument#--output=} ;;\n"
         "  --projection=*) projection=${argument#--projection=} ;;\n"
@@ -497,33 +588,78 @@ class PublishingTools {
         "esac; done\n"
         "awk -v projection=\"$projection\" -v parameters=\"$parameters\" '/^p / { sub(/f[0-9]+/, \"f\" projection); "
         "$0 = $0 \" P\\\"\" parameters \"\\\"\" } { print }' \"$input\" > \"$output\"\n");
-    write_tool(
-        directory / "pano-trafo",
+    scripts.emplace(
+        "HM_PANO_TRAFO",
         "test \"$1\" = -r\nLC_ALL=C awk -v camera=\"$3\" '{ printf \"%.6f %.6f\\n\", $1 - 480 * camera, $2 }'\n");
-    for (const auto& [variable, tool] :
-         {std::pair<const char*, const char*>{"HM_AUTOOPTIMISER", "optimizer"},
-          {"HM_PANO_MODIFY", "pano-modify"},
-          {"HM_PANO_TRAFO", "pano-trafo"}}) {
-      const char* previous = std::getenv(variable);
-      previous_.emplace_back(variable, previous ? std::optional<std::string>(previous) : std::nullopt);
-      ::setenv(variable, (directory / tool).c_str(), 1);
-    }
-  }
-  ~PublishingTools() {
-    for (const auto& [variable, value] : previous_) {
-      if (value)
-        ::setenv(variable.c_str(), value->c_str(), 1);
-      else
-        ::unsetenv(variable.c_str());
+    environment_.Set("HM_TEST_TOOLS_LOG", log.string());
+    for (const auto& [variable, body] : scripts) {
+      const fs::path tool = directory / variable;
+      write_file(tool, "#!/bin/sh\nset -e\n" + body);
+      ::chmod(tool.c_str(), 0700);
+      environment_.Set(variable, tool.string());
     }
   }
 
+  // Where the tools leave their notes.
+  const fs::path log;
+
  private:
-  static void write_tool(const fs::path& path, const std::string& body) {
-    write_file(path, "#!/bin/sh\nset -e\n" + body);
-    ::chmod(path.c_str(), 0700);
+  ScopedEnvironment environment_;
+};
+
+// An optimizer that turns down some of its runs, as the alignment of a pair
+// that does not fit, and accepts the others: the runs whose number, from 0,
+// passes this shell test, "-lt 2" for the first two.
+std::string rejecting_optimizer(const std::string& runs) {
+  return "n=$(ls \"$HM_TEST_TOOLS_LOG\" | grep -c 'optimizer-run$' || true)\n: > \"$HM_TEST_TOOLS_LOG/$n.optimizer-run\"\n"
+         "if [ \"$n\" " +
+      runs + " ]; then echo 'after 1 iteration(s): 9999.0 units'; exit 0; fi\n" + kAcceptingOptimizer;
+}
+
+// Puts a script in perl's place, for as long as this lives, that changes how
+// ExifTool tags a PNG: a still, a stand-in, or both. An action is "fail", or
+// something to wait for first, after leaving a note named for the process in
+// `log`: a number of seconds, or "until:" and a file pattern, for up to half a
+// minute until a file matches, and a second note if none did. ExifTool's
+// other runs, and a kind without an action, go straight to perl.
+class TaggingExifTool {
+ public:
+  TaggingExifTool(const fs::path& directory, const std::string& still, const std::string& stand_in)
+      : log(directory / "log") {
+    fs::create_directories(log);
+    const auto perl = hm::findExecutable("perl", {"PATH"});
+    require(perl.has_value(), "TaggingExifTool needs perl");
+    write_file(
+        directory / "perl",
+        "#!/bin/sh\nfor last; do :; done\ncase \"$last\" in\n"
+        "  *.stand-in.png) action=$HM_TEST_TAG_STAND_IN ;;\n"
+        "  *.png) action=$HM_TEST_TAG_STILL ;;\n"
+        "  *) action= ;;\n"
+        "esac\n"
+        "case \"$action\" in\n"
+        "  '') ;;\n"
+        "  fail) echo 'Error: the test refuses to tag this file' >&2; exit 1 ;;\n"
+        "  until:*) : > \"$HM_TEST_TAG_LOG/$$.waiting\"; tries=0\n"
+        "    while [ $tries -lt 600 ] && ! ls ${action#until:} > /dev/null 2>&1; do\n"
+        "      sleep 0.05; tries=$((tries + 1))\n"
+        "    done\n"
+        "    [ $tries -lt 600 ] || : > \"$HM_TEST_TAG_LOG/$$.gave-up\" ;;\n"
+        "  *) : > \"$HM_TEST_TAG_LOG/$$.waiting\"; sleep \"$action\" ;;\n"
+        "esac\n"
+        "exec '" +
+            *perl + "' \"$@\"\n");
+    ::chmod((directory / "perl").c_str(), 0700);
+    const char* path = std::getenv("PATH");
+    environment_.Set("HM_TEST_TAG_LOG", log.string());
+    environment_.Set("HM_TEST_TAG_STILL", still);
+    environment_.Set("HM_TEST_TAG_STAND_IN", stand_in);
+    environment_.Set("PATH", directory.string() + ":" + (path ? path : ""));
   }
-  std::vector<std::pair<std::string, std::optional<std::string>>> previous_;
+
+  const fs::path log;
+
+ private:
+  ScopedEnvironment environment_;
 };
 
 // The generation a solve publishes: the two stills, both projects, the maps, the seam and the panorama.
@@ -570,17 +706,114 @@ bool scratch_removed(const fs::path& game) {
   return true;
 }
 
+// No staging directory of a solve attempt is left in the game either.
+bool staging_removed(const fs::path& game) {
+  for (const auto& entry : fs::directory_iterator(game / "_hockeymon"))
+    if (entry.path().filename().string().rfind("hstream-stitch-", 0) == 0)
+      return false;
+  return true;
+}
+
+// What calibration writes to std::clog while this lives: where it says that it changed its way.
+// Only the thread that asked for calibration writes there.
+class CapturedLog {
+ public:
+  CapturedLog() : previous_(std::clog.rdbuf(text_.rdbuf())) {}
+  ~CapturedLog() {
+    restore();
+  }
+  std::string take() {
+    restore();
+    std::clog << text_.str();
+    return text_.str();
+  }
+
+ private:
+  void restore() {
+    if (previous_)
+      std::clog.rdbuf(previous_);
+    previous_ = nullptr;
+  }
+  std::ostringstream text_;
+  std::streambuf* previous_;
+};
+
+// Where a solve's output first holds a timing record of `step` whose detail
+// ends as `ending` does, and std::string::npos when it holds none.
+size_t record_at(const std::string& output, const std::string& step, const std::string& ending = {}) {
+  for (size_t at = output.find(step); at != std::string::npos; at = output.find(step, at + 1)) {
+    const size_t end = output.find('\n', at);
+    const std::string line = output.substr(at, end == std::string::npos ? end : end - at);
+    if (line.size() >= ending.size() && line.compare(line.size() - ending.size(), ending.size(), ending) == 0)
+      return at;
+  }
+  return std::string::npos;
+}
+// The first record of a still being tagged. A stand-in is no still.
+size_t still_tagged_at(const std::string& output) {
+  const std::string step = "step=frame-exif-write";
+  for (size_t at = output.find(step); at != std::string::npos; at = output.find(step, at + 1)) {
+    const size_t end = output.find('\n', at);
+    if (output.substr(at, end - at).find(".stand-in.png") == std::string::npos)
+      return at;
+  }
+  return std::string::npos;
+}
+
 bool exhausted_candidates(const absl::Status& status, size_t attempts) {
   return absl::IsFailedPrecondition(status) &&
       status.message().find("usable Hugin solution after " + std::to_string(attempts) + " candidate attempt") !=
       std::string::npos;
 }
 
+// The pairs whose stills a solve encoded, in the order it encoded them, from its timing records.
+std::vector<size_t> encoded_pairs(const std::string& output) {
+  std::vector<size_t> order;
+  const std::string record = "step=frame-encode";
+  for (size_t at = output.find(record); at != std::string::npos; at = output.find(record, at + 1)) {
+    const size_t end = output.find('\n', at);
+    const size_t name = output.find("detail=left", at);
+    if (name == std::string::npos || name > end)
+      continue;
+    // left.png is pair 0 and left_0002.png pair 2.
+    const size_t index = output[name + 11] == '_' ? std::stoul(output.substr(name + 12, 4)) : 0;
+    if (std::find(order.begin(), order.end(), index) == order.end())
+      order.push_back(index);
+  }
+  return order;
+}
+
+// A stand-in of this frame's still: the header cv::imwrite gives the still, and no pixels.
+bool stand_in_of(const std::string& png, const cv::Mat& frame) {
+  const fs::path reference = fs::temp_directory_path() / ("stand-in-reference-" + std::to_string(::getpid()) + ".png");
+  const bool written = cv::imwrite(reference.string(), frame);
+  const std::string head = png_head(read_file(reference));
+  fs::remove(reference);
+  return written && is_stand_in(png) && png_head(split_exif(png).rest) == head;
+}
+
 // The pooled candidate and the best pair read the same stills, then each other
-// pair is tried once.
-std::vector<size_t> attempted_pairs(const std::vector<Attempt>& attempts, const std::vector<Pair>& pairs) {
+// pair is tried once. An attempt that was handed stand-ins holds no pixels to
+// know its pair by: it is the first attempt of a pair whose stills the solve
+// then encoded, and `output`, the solve's timing records, says in which order
+// it encoded them.
+std::vector<size_t> attempted_pairs(
+    const std::vector<Attempt>& attempts,
+    const std::vector<Pair>& pairs,
+    const std::string& output = {}) {
+  const std::vector<size_t> encoded = encoded_pairs(output);
+  size_t with_stand_ins = 0;
   std::vector<size_t> order;
   for (const auto& attempt : attempts) {
+    if (is_stand_in(attempt.left_bytes) || is_stand_in(attempt.right_bytes)) {
+      require(with_stand_ins < encoded.size(), "An attempt was handed stand-ins for stills the solve never encoded");
+      const size_t index = encoded[with_stand_ins++];
+      require(
+          stand_in_of(attempt.left_bytes, pairs[index][0]) && stand_in_of(attempt.right_bytes, pairs[index][1]),
+          "An attempt's stand-ins must carry the headers of its pair's stills");
+      order.push_back(index);
+      continue;
+    }
     const size_t index = pair_of(attempt.left, pairs, 0);
     require(pair_of(attempt.right, pairs, 1) == index, "An attempt mixed the stills of two pairs");
     order.push_back(index);
@@ -613,6 +846,7 @@ std::vector<Attempt> test_readers_write_only_the_stills_hugin_reads(
     bool with_writers = true) {
   const fs::path game = fixture.make_game(name, options);
   Calls calls;
+  CapturedStdout capture(fixture.root / (name + ".stdout"));
   const auto status = configure_stitching(
       game.string(),
       make_inputs(
@@ -621,11 +855,12 @@ std::vector<Attempt> test_readers_write_only_the_stills_hugin_reads(
           kEveryPair,
           {game / "left.mp4", game / "right.mp4"},
           with_writers ? kEveryPair : std::set<size_t>{}));
+  const std::string output = capture.take();
   require(
       exhausted_candidates(status, pairs.size() + 1),
       "Reader inputs must reach every solve attempt: " + status.ToString());
   auto attempts = fixture.take_attempts();
-  const auto order = attempted_pairs(attempts, pairs);
+  const auto order = attempted_pairs(attempts, pairs, output);
   const size_t best = order[0];
   require(best != 0, "The fixture must make a later pair the representative");
   require(calls.total_writes() == 0, "A set with readers must not go through its writers");
@@ -642,20 +877,40 @@ std::vector<Attempt> test_readers_write_only_the_stills_hugin_reads(
   require(
       calls.most_frames_held >= 2 && calls.most_frames_held <= (options.filter_matches ? 4u : 8u),
       "Calibration held " + std::to_string(calls.most_frames_held) + " frames at once");
-  // Only what an attempt reads is a file, and each stays for the attempts after it.
+  // Only what an attempt reads becomes a file, each once, and it stays for the
+  // attempts after it. An attempt's own stills are being written while it runs:
+  // they are complete when the next attempt begins.
   std::set<std::string> written;
   for (size_t n = 0; n < attempts.size(); ++n) {
+    for (const std::string& still : written)
+      require(attempts[n].scratch.count(still) == 1, "Attempt " + std::to_string(n) + " lost the still " + still);
     written.insert(still_name("left", order[n]));
     written.insert(still_name("right", order[n]));
-    require(attempts[n].scratch == written, "Attempt " + std::to_string(n) + " found other stills than it reads");
+    for (size_t index = 0; index < pairs.size(); ++index)
+      for (const char* role : {"left", "right"})
+        require(
+            written.count(still_name(role, index)) == 1 || attempts[n].scratch.count(still_name(role, index)) == 0,
+            "Attempt " + std::to_string(n) + " found the still of a pair nothing has read");
   }
+  require(
+      count_records(output, "step=frame-encode") == 2 * pairs.size() && encoded_pairs(output).size() == pairs.size(),
+      "Each still an attempt reads must be encoded once");
   if (fixture.tags(options))
     require_tagged(attempts, order, options.gopro);
+  // The first attempt begins while its stills are being encoded, and is handed
+  // their stand-ins. The second reads the same pair, and finds the stills.
+  require(
+      is_stand_in(attempts[0].left_bytes) && is_stand_in(attempts[0].right_bytes),
+      "The first attempt must not wait for its stills");
+  require(
+      !is_stand_in(attempts[1].left_bytes) && same_still(attempts[0].left_bytes, attempts[1].left_bytes) &&
+          same_still(attempts[0].right_bytes, attempts[1].right_bytes),
+      "A stand-in must be the head of its still, EXIF and all");
   // Apart from its EXIF the file is what cv::imwrite makes of the frame, as a writer's is.
   const fs::path reference = fixture.root / "reference.png";
   require(cv::imwrite(reference.string(), pairs[best][0]), "Cannot write the reference still");
   require(
-      split_exif(attempts[0].left_bytes).rest == read_file(reference),
+      split_exif(attempts[1].left_bytes).rest == read_file(reference),
       "A still must be the PNG its writer would have made");
   require(scratch_removed(game), "The scratch stills must not outlive calibration");
   return attempts;
@@ -686,7 +941,8 @@ void test_writers_alone_match_the_readers(
         attempts[n].project == from_readers[n].project,
         "Matching from memory and from the decoded PNGs must give the same control points");
     require(
-        attempts[n].left_bytes == from_readers[n].left_bytes && attempts[n].right_bytes == from_readers[n].right_bytes,
+        same_still(attempts[n].left_bytes, from_readers[n].left_bytes) &&
+            same_still(attempts[n].right_bytes, from_readers[n].right_bytes),
         "Both paths must hand Hugin the same files, EXIF included");
   }
   require(scratch_removed(game), "The scratch stills must not outlive calibration");
@@ -734,8 +990,8 @@ void test_inspection_keeps_every_still(
     require(attempts[n].scratch.size() == 2 * pairs.size(), "Inspection writes every still before matching");
     require(
         attempts[n].project == from_readers[n].project &&
-            split_exif(attempts[n].left_bytes).rest == split_exif(from_readers[n].left_bytes).rest &&
-            split_exif(attempts[n].right_bytes).rest == split_exif(from_readers[n].right_bytes).rest,
+            same_still_apart_from_exif(attempts[n].left_bytes, from_readers[n].left_bytes) &&
+            same_still_apart_from_exif(attempts[n].right_bytes, from_readers[n].right_bytes),
         "Keeping every still must change neither the control points nor the stills a solve reads");
   }
   for (size_t index = 0; index < pairs.size(); ++index) {
@@ -895,7 +1151,7 @@ void test_plan_materializes_every_still(
     // The retained stills carry the capture times of the plan's frames.
     require(
         attempts[n].project == from_readers[n].project &&
-            split_exif(attempts[n].left_bytes).rest == split_exif(from_readers[n].left_bytes).rest,
+            same_still_apart_from_exif(attempts[n].left_bytes, from_readers[n].left_bytes),
         "Retained stills must give the control points their frames gave");
   }
   for (size_t index = 0; index < pairs.size(); ++index)
@@ -927,8 +1183,8 @@ void test_plan_solves_from_captured_frames(
     require(attempts[n].scratch.size() == 2 * pairs.size(), "A plan writes every still before matching");
     require(
         attempts[n].project == from_readers[n].project &&
-            split_exif(attempts[n].left_bytes).rest == split_exif(from_readers[n].left_bytes).rest &&
-            split_exif(attempts[n].right_bytes).rest == split_exif(from_readers[n].right_bytes).rest,
+            same_still_apart_from_exif(attempts[n].left_bytes, from_readers[n].left_bytes) &&
+            same_still_apart_from_exif(attempts[n].right_bytes, from_readers[n].right_bytes),
         "A plan must change neither the control points nor the stills a solve reads");
     require(
         !fixture.tags(kTagged) ||
@@ -983,7 +1239,7 @@ void test_chapters_are_read_for_the_stills_that_are_tagged(Fixture& fixture, con
       exhausted_candidates(status, pairs.size() + 1),
       "Frames from several chapters must reach every solve attempt: " + status.ToString());
   const auto attempts = fixture.take_attempts();
-  const auto order = attempted_pairs(attempts, pairs);
+  const auto order = attempted_pairs(attempts, pairs, output);
   require(order[0] == 2, "The fixture must make the pair with its own chapters the representative");
   require_tagged(attempts, order);
   size_t reads = 0;
@@ -1026,7 +1282,7 @@ void test_gopro_chapters_are_read_without_exiftool(Fixture& fixture, const std::
         exhausted_candidates(status, pairs.size() + 1),
         "GoPro chapters must reach every solve attempt: " + status.ToString());
     const auto attempts = fixture.take_attempts();
-    require_tagged(attempts, attempted_pairs(attempts, pairs), true);
+    require_tagged(attempts, attempted_pairs(attempts, pairs, output), true);
     const size_t native_reads = count_records(output, "step=frame-exif-native");
     const size_t exiftool_reads = count_records(output, "step=frame-exif-read");
     if (exiftool_only) {
@@ -1357,6 +1613,521 @@ void test_render_takes_the_frames_the_solve_holds(Fixture& fixture, const std::v
         "The published still must carry its EXIF");
 }
 
+// One solve of a game, from memory or through the writers and the files.
+struct Solved {
+  absl::Status status;
+  // stdout: the timing and progress records.
+  std::string output;
+  // std::clog.
+  std::string log;
+};
+Solved solve(
+    Fixture& fixture,
+    const fs::path& game,
+    const std::vector<Pair>& pairs,
+    bool from_memory,
+    const std::string& owner = {},
+    const std::function<bool()>& cancelled = {}) {
+  Calls calls;
+  Solved solved;
+  CapturedLog log;
+  CapturedStdout capture(fixture.root / (game.filename().string() + ".stdout"));
+  solved.status = configure_stitching(
+      game.string(),
+      make_inputs(
+          pairs,
+          calls,
+          from_memory ? kEveryPair : std::set<size_t>{},
+          {game / "left.mp4", game / "right.mp4"},
+          from_memory ? std::set<size_t>{} : kEveryPair),
+      owner,
+      cancelled);
+  solved.output = capture.take();
+  solved.log = log.take();
+  return solved;
+}
+
+int64_t modified_ns(const fs::path& path) {
+  struct stat status{};
+  require(::stat(path.c_str(), &status) == 0, "Cannot inspect " + path.string());
+  return static_cast<int64_t>(status.st_mtim.tv_sec) * 1000000000 + status.st_mtim.tv_nsec;
+}
+
+// A solve from memory does not wait for its stills. Here ExifTool does not
+// tag a still until the attempt's panorama is being written, and the solve
+// gets there: the project is made, optimized and rendered before either still
+// is tagged, because pto_gen and the optimizer read stand-ins and the renderer
+// takes the frames. Publication waits for the stills, and what it publishes is
+// the generation the files publish, byte for byte, with the stills no newer
+// than the project that was made of them.
+void test_attempt_runs_while_its_stills_are_written(Fixture& fixture, const std::vector<Pair>& pairs) {
+  if (!fixture.tags(kTagged))
+    return;
+  // The chapters ExifTool reads are the size of the test's frames, which the check of a
+  // published generation against its recording asks for.
+  PublishingTools tools(fixture.root / "handoff-tools");
+  const fs::path reference = fixture.make_game("handoff-reference", kTagged);
+  check(solve(fixture, reference, pairs, false).status);
+  require(take(is_stitching_configured(reference.string())), "The reference generation must load");
+
+  const fs::path game = fixture.make_game("handoff", kTagged);
+  TaggingExifTool exiftool(
+      fixture.root / "handoff-exiftool", "until:" + (game / "_hockeymon/hstream-stitch-*/panorama.tif").string(), "");
+  const Solved solved = solve(fixture, game, pairs, true);
+  check(solved.status);
+  // Both stills waited for the panorama, and it came: neither gave up after its half minute.
+  size_t waited = 0, gave_up = 0;
+  for (const auto& entry : fs::directory_iterator(exiftool.log)) {
+    waited += entry.path().extension() == ".waiting";
+    gave_up += entry.path().extension() == ".gave-up";
+  }
+  require(
+      waited == 2 && gave_up == 0 && still_tagged_at(solved.output) != std::string::npos,
+      "The project must be made, optimized and rendered while the stills are not yet tagged");
+  require(
+      record_at(solved.output, "step=frame-exif-write", ".stand-in.png") < record_at(solved.output, "step=tool"),
+      "The stand-ins must carry their EXIF before pto_gen reads them");
+  require(count_records(solved.output, "step=render-decode") == 0, "The render must take the frames, not the stills");
+  // Once for the stand-ins, and once more for the stills when they are complete.
+  require(
+      count_records(solved.output, "detail=pto-gen") == 2, "pto_gen must be asked again once the stills are complete");
+  require(solved.log.find("did not serve") == std::string::npos, "Stand-ins of these stills must serve: " + solved.log);
+  require_same_generation(reference, game, "A solve that did not wait for its stills");
+  // The dependency check takes a still newer than the project for one that was replaced.
+  for (const char* still : {"left.png", "right.png"})
+    require(
+        modified_ns(game / "_hockeymon" / still) <= modified_ns(game / "_hockeymon/hm_project.pto"),
+        std::string(still) + " must not be newer than the project made of it");
+  require(take(is_stitching_configured(game.string())), "The published generation must load");
+  require(scratch_removed(game) && staging_removed(game), "The solve must leave no scratch behind");
+}
+
+// What a prompt's dialog finds in the staging directory a solve names for it.
+struct PromptVisit {
+  std::string left;
+  std::string right;
+  bool answered = false;
+};
+
+// Answers a solve's prompt as the desktop does: waits for the record that
+// announces it in the solve's captured output, reads the two stills in the
+// staging directory the record names, and leaves `answer` there.
+void answer_prompt(
+    const fs::path& output,
+    const std::string& record,
+    const std::string& response,
+    const std::string& answer,
+    const std::atomic<bool>& stop,
+    PromptVisit* visit) {
+  const std::string marker = record + " status=ready directory-hex=";
+  while (!stop) {
+    const std::string text = read_file(output);
+    const size_t at = text.find(marker);
+    const size_t end = at == std::string::npos ? at : text.find('\n', at);
+    if (end == std::string::npos) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      continue;
+    }
+    const std::string hex = text.substr(at + marker.size(), end - at - marker.size());
+    std::string directory;
+    for (size_t i = 0; i + 1 < hex.size(); i += 2)
+      directory.push_back(static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16)));
+    visit->left = read_file(fs::path(directory) / "left.png");
+    visit->right = read_file(fs::path(directory) / "right.png");
+    write_file(fs::path(directory) / (response + ".writing"), answer);
+    fs::rename(fs::path(directory) / (response + ".writing"), fs::path(directory) / response);
+    visit->answered = true;
+    return;
+  }
+}
+
+// Whatever opens a still finds it complete, with its EXIF: the solve waits for
+// its stills before nona runs, whether nona was asked for or the renderer
+// declined, and before a leveling or a crop prompt is announced. The stills
+// are slow to tag here, so a solve that did not wait would hand over the
+// stand-ins or an untagged still.
+void test_attempt_waits_for_its_stills_before_they_are_read(Fixture& fixture, const std::vector<Pair>& pairs) {
+  if (!fixture.tags(kGopro))
+    return;
+  // What the files publish: the stills every reader below has to find.
+  fs::path reference;
+  {
+    PublishingTools tools(fixture.root / "readers-reference-tools");
+    reference = fixture.make_game("readers-reference", kGopro);
+    check(solve(fixture, reference, pairs, false).status);
+  }
+  const std::string left = read_file(reference / "_hockeymon/left.png");
+  const std::string right = read_file(reference / "_hockeymon/right.png");
+  require(tagged_as(left, frame_seconds(2, 0), true), "The reference still must carry the EXIF of its frame");
+  TaggingExifTool exiftool(fixture.root / "readers-exiftool", "1", "");
+
+  // nona keeps what it finds and fails, which ends the solve where it is. It runs as one process
+  // a camera, both at once, so each keeps its own copies.
+  const std::string nona =
+      "cp left.png \"$HM_TEST_TOOLS_LOG/$$.nona-left\"\n"
+      "cp right.png \"$HM_TEST_TOOLS_LOG/$$.nona-right\"\nexit 7\n";
+  for (const bool asked_for : {true, false}) {
+    const std::string name = asked_for ? "nona-asked-for" : "nona-after-decline";
+    std::map<std::string, std::string> scripts{{"HM_NONA", nona}};
+    if (!asked_for)
+      scripts["HM_PANO_TRAFO"] = "cat > /dev/null\nexit 4\n";
+    PublishingTools tools(fixture.root / (name + "-tools"), scripts);
+    ScopedEnvironment renderer;
+    if (asked_for)
+      renderer.Set("HM_STITCH_RENDERER", "hugin");
+    const fs::path game = fixture.make_game(name, kGopro);
+    const Solved solved = solve(fixture, game, pairs, true);
+    require(
+        absl::IsInternal(solved.status) && solved.status.message().find("exit code 7") != std::string::npos,
+        name + ": the solve must end with nona's failure: " + solved.status.ToString());
+    require(
+        (count_records(solved.output, "step=render-transform") == 0) == asked_for,
+        name + ": the renderer must run exactly when nona was not asked for");
+    size_t found = 0;
+    for (const auto& entry : fs::directory_iterator(tools.log)) {
+      const std::string kept = entry.path().extension().string();
+      if (kept != ".nona-left" && kept != ".nona-right")
+        continue;
+      ++found;
+      require(
+          read_file(entry.path()) == (kept == ".nona-left" ? left : right),
+          name + ": nona must find the complete stills, with their EXIF");
+    }
+    require(found >= 2, name + ": nona must have run");
+    require(!fs::exists(game / "_hockeymon/left.png"), name + ": nothing may be published");
+    require(scratch_removed(game) && staging_removed(game), name + ": the solve must leave no scratch behind");
+  }
+
+  // The two prompts, each on its own and answered without a change.
+  struct Prompt {
+    const char* name;
+    const char* flow;
+    const char* record;
+    const char* response;
+    const char* answer;
+  };
+  for (const Prompt& prompt :
+       {Prompt{"leveling", "HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_RINK_LEVELING", ".rink-leveling-response", "skip\n"},
+        Prompt{
+            "crop",
+            "HSTREAM_PROJECTION_CROP_FLOW",
+            "HSTREAM_PROJECTION_CROP",
+            ".projection-crop-response",
+            "use 0 0 1 0 1\n"}}) {
+    PublishingTools tools(fixture.root / (std::string(prompt.name) + "-prompt-tools"));
+    ScopedEnvironment flow{{prompt.flow, "1"}};
+    YAML::Node config;
+    const std::string owner = std::string(prompt.name) + "-prompt";
+    const fs::path game = fixture.make_game(owner, kGopro, &config);
+    reserve(config, owner, pairs.size());
+    write_file(game / "_hockeymon/config.yaml", YAML::Dump(config));
+    std::atomic<bool> stop{false};
+    PromptVisit visit;
+    std::thread dialog([&] {
+      answer_prompt(fixture.root / (owner + ".stdout"), prompt.record, prompt.response, prompt.answer, stop, &visit);
+    });
+    const Solved solved = solve(fixture, game, pairs, true, owner);
+    stop = true;
+    dialog.join();
+    check(solved.status);
+    require(visit.answered, std::string(prompt.name) + ": the solve must announce its prompt");
+    require(
+        visit.left == left && visit.right == right,
+        std::string(prompt.name) + ": the dialog must find the complete stills, with their EXIF");
+    require_same_generation(reference, game, std::string("A solve with a ") + prompt.name + " prompt");
+    require(scratch_removed(game) && staging_removed(game), "The solve must leave no scratch behind");
+  }
+}
+
+// Stand-ins that do not serve cost the attempt, and nothing else: the solve
+// says so and starts again from the stills themselves, as it did before it
+// had stand-ins. A pto_gen that fails on a stand-in, one whose project depends
+// on more of a still than its stand-in holds, and a still that ExifTool could
+// not tag when its stand-in was: each time what is published is what the files
+// publish.
+void test_stand_ins_that_do_not_serve(Fixture& fixture, const std::vector<Pair>& pairs) {
+  if (!fixture.tags(kGopro))
+    return;
+  struct Case {
+    const char* name;
+    // pto_gen, and how ExifTool tags a still.
+    std::string pto_gen;
+    const char* still;
+    // Renders: one when pto_gen itself turns the stand-ins down, two when its project differs.
+    size_t renders;
+  };
+  const std::string size_of_left = "echo \"#bytes $(wc -c < left.png)\" >> \"$output\"\n";
+  const std::string exif_of_left = "echo \"#exif $(grep -c eXIf left.png || true)\" >> \"$output\"\n";
+  for (const Case& test :
+       {Case{"pto-gen-fails", pto_gen_script("test \"$(wc -c < left.png)\" -gt 2000 || exit 3\n"), "", 1},
+        Case{"project-differs", pto_gen_script({}, size_of_left), "", 2},
+        Case{"still-untagged", pto_gen_script({}, exif_of_left), "fail", 2}}) {
+    const std::string name = std::string("stand-ins-") + test.name;
+    PublishingTools tools(fixture.root / (name + "-tools"), {{"HM_PTO_GEN", test.pto_gen}});
+    TaggingExifTool exiftool(fixture.root / (name + "-exiftool"), test.still, "");
+    const fs::path reference = fixture.make_game(name + "-reference", kGopro);
+    check(solve(fixture, reference, pairs, false).status);
+    const fs::path game = fixture.make_game(name, kGopro);
+    const Solved solved = solve(fixture, game, pairs, true);
+    check(solved.status);
+    require(
+        solved.log.find("Stand-ins for the camera images did not serve") != std::string::npos &&
+            solved.log.find("starting again from the images themselves") != std::string::npos,
+        name + ": the solve must say that it starts again: " + solved.log);
+    require(
+        count_records(solved.output, "step=render-native") == test.renders,
+        name + ": expected " + std::to_string(test.renders) + " renders");
+    require_same_generation(reference, game, name);
+    const std::string still = read_file(game / "_hockeymon/left.png");
+    require(
+        (still.find("eXIf") == std::string::npos) == (std::string(test.still) == "fail"),
+        name + ": the published still must be tagged exactly when ExifTool could tag it");
+    require(scratch_removed(game) && staging_removed(game), name + ": the solve must leave no scratch behind");
+  }
+
+  // A pass that is given up reports nothing, its alignment included. Here the
+  // optimizer accepts the pass on the stand-ins and turns down the pass from
+  // the stills that replaces it: the solve goes on to the next candidate, as
+  // it does when the first attempt from files is turned down, and publishes
+  // what that solve publishes.
+  const std::string name = "stand-ins-then-rejected";
+  const std::string pto_gen = pto_gen_script({}, size_of_left);
+  fs::path reference;
+  {
+    PublishingTools tools(
+        fixture.root / (name + "-reference-tools"),
+        {{"HM_PTO_GEN", pto_gen}, {"HM_AUTOOPTIMISER", rejecting_optimizer("-lt 1")}});
+    reference = fixture.make_game(name + "-reference", kGopro);
+    check(solve(fixture, reference, pairs, false).status);
+  }
+  PublishingTools tools(
+      fixture.root / (name + "-tools"), {{"HM_PTO_GEN", pto_gen}, {"HM_AUTOOPTIMISER", rejecting_optimizer("-eq 1")}});
+  const fs::path game = fixture.make_game(name, kGopro);
+  const Solved solved = solve(fixture, game, pairs, true);
+  require(
+      solved.status.ok(),
+      name +
+          ": a pass that was given up must not stop the solve from trying another pair: " + solved.status.ToString());
+  require(
+      solved.log.find("Stand-ins for the camera images did not serve") != std::string::npos,
+      name + ": the fixture must give up the pass on the stand-ins: " + solved.log);
+  require_same_generation(reference, game, name);
+}
+
+// The installed pto_gen and autooptimiser, where there are any: of an image
+// they read what its stand-in holds. A solve from memory with the real pto_gen
+// makes its project from the stand-ins, asks pto_gen again once the stills are
+// complete, and would say so and start again if the two projects differed in a
+// byte. It must not, for either kind of frame, and its project must be the one
+// the files give. That project depends on the stills' EXIF, which is what a
+// stand-in has to carry: a game without camera metadata gets another. The real
+// autooptimiser then gives one answer for the project whether the stand-ins or
+// the stills lie beside it. Returns false, having said so, where the tools are
+// not installed.
+bool test_installed_hugin_tools_take_stand_ins(Fixture& fixture) {
+  ScopedEnvironment installed;
+  installed.Unset("HM_PTO_GEN");
+  const auto pto_gen = hm::findExecutable("pto_gen", {"PATH"});
+  const auto autooptimiser = hm::findExecutable("autooptimiser", {"PATH"});
+  if (!pto_gen || !autooptimiser || !fixture.tags(kGopro)) {
+    std::cout << "SKIP: the installed pto_gen and autooptimiser were NOT asked about stand-ins ("
+              << (fixture.tags(kGopro) ? "hugin-tools is not installed" : "perl is not on PATH") << ")\n";
+    return false;
+  }
+  for (const int type : {CV_16UC3, CV_8UC4}) {
+    const std::string kind = type == CV_16UC3 ? "16-bit" : "8-bit";
+    const auto pairs = make_pairs(type, 3);
+    // The optimizer keeps the project it is given and the two images beside it, then accepts.
+    const std::string keeping_optimizer =
+        "if [ ! -e \"$HM_TEST_TOOLS_LOG/hm_project.pto\" ]; then\n"
+        "  cp hm_project.pto left.png right.png \"$HM_TEST_TOOLS_LOG/\"\nfi\n" +
+        std::string(kAcceptingOptimizer);
+    std::array<fs::path, 3> games;
+    std::array<fs::path, 3> logs;
+    const char* const names[] = {"files", "memory", "untagged"};
+    for (size_t flow = 0; flow < games.size(); ++flow) {
+      const std::string name = "installed-" + kind + "-" + names[flow];
+      PublishingTools tools(fixture.root / (name + "-tools"), {{"HM_AUTOOPTIMISER", keeping_optimizer}});
+      logs[flow] = tools.log;
+      games[flow] = fixture.make_game(name, flow == 2 ? Game{} : kGopro);
+      const Solved solved = solve(fixture, games[flow], pairs, flow != 0);
+      check(solved.status);
+      if (flow == 0)
+        continue;
+      require(
+          solved.log.find("did not serve") == std::string::npos,
+          kind + ": the installed pto_gen made another project from the stills than from their stand-ins");
+      require(
+          count_records(solved.output, "detail=pto_gen") == 2,
+          kind + ": pto_gen must be asked for the stand-ins and again for the stills");
+    }
+    require_same_generation(games[0], games[1], kind + " frames with the installed pto_gen");
+    require(
+        read_file(games[1] / "_hockeymon/hm_project.pto") != read_file(games[2] / "_hockeymon/hm_project.pto"),
+        kind + ": the fixture's EXIF must matter to pto_gen, or a stand-in without it would pass too");
+    require(
+        is_stand_in(read_file(logs[1] / "left.png")) && !is_stand_in(read_file(logs[0] / "left.png")),
+        kind + ": the optimizer must have been handed stand-ins from memory and stills from the files");
+
+    // autooptimiser, beside the stand-ins and beside the stills.
+    std::array<std::string, 2> optimized;
+    std::array<std::string, 2> said;
+    for (size_t with_stills = 0; with_stills < 2; ++with_stills) {
+      const fs::path directory = fixture.root / ("installed-" + kind + (with_stills ? "-stills" : "-stand-ins"));
+      fs::create_directories(directory);
+      fs::copy_file(logs[1] / "hm_project.pto", directory / "hm_project.pto");
+      for (const char* still : {"left.png", "right.png"})
+        fs::copy_file(with_stills ? games[1] / "_hockeymon" / still : logs[1] / still, directory / still);
+      const int exit_code = hm::run_command(
+          {*autooptimiser, "-p", "-l", "-s", "-q", "-o", "optimized.pto", "hm_project.pto"},
+          directory.string(),
+          {{"LC_ALL", "C"}, {"PATH", std::getenv("PATH")}},
+          [&](const std::string& error, const std::string& output) { said[with_stills] += error + "\n" + output; });
+      require(exit_code == 0, kind + ": the installed autooptimiser failed: " + said[with_stills]);
+      optimized[with_stills] = read_file(directory / "optimized.pto");
+    }
+    require(
+        !optimized[0].empty() && optimized[0] == optimized[1] && said[0] == said[1],
+        kind + ": the installed autooptimiser must give one answer beside the stand-ins and beside the stills");
+  }
+  return true;
+}
+
+// A still that cannot be encoded ends the solve with the encoder's failure,
+// whatever its attempt made of the stand-ins meanwhile: a project that was
+// optimized and rendered, or an alignment that the optimizer turned down, which
+// for a solve of one pair is the last thing it tries. Nothing is published.
+// The last frame read puts a directory where the left still of the pair the
+// solve reads belongs.
+void test_a_still_that_cannot_be_encoded_ends_the_solve(Fixture& fixture, const std::vector<Pair>& three) {
+  for (const bool accepted : {true, false}) {
+    const std::string name = accepted ? "encode-fails-rendered" : "encode-fails-rejected";
+    // Of three pairs the solve reads pair 2, which has the most matches. Alone it is pair 0.
+    const std::vector<Pair> pairs = accepted ? three : std::vector<Pair>{three[2]};
+    const size_t read = pairs.size() - 1;
+    std::optional<PublishingTools> tools;
+    if (accepted)
+      tools.emplace(fixture.root / (name + "-tools"));
+    const fs::path game = fixture.make_game(name);
+    Calls calls;
+    auto inputs = make_inputs(pairs, calls, kEveryPair, {game / "left.mp4", game / "right.mp4"}, {});
+    const cv::Mat frame = pairs[read][1];
+    inputs[read].right_reader = [&game, frame, read] {
+      for (const auto& entry : fs::directory_iterator(game / "_hockeymon"))
+        if (entry.path().filename().string().rfind("hstream-calibration-input-", 0) == 0)
+          fs::create_directory(entry.path() / still_name("left", read));
+      return absl::StatusOr<cv::Mat>(frame.clone());
+    };
+    CapturedStdout capture(fixture.root / (name + ".stdout"));
+    const auto status = configure_stitching(game.string(), inputs);
+    const std::string output = capture.take();
+    require(
+        absl::IsFailedPrecondition(status) && status.message() == "Unable to write image to file",
+        name + ": a still that cannot be encoded must fail the solve as it did: " + status.ToString());
+    // The attempt ran on the stand-ins.
+    require(
+        count_records(output, "step=render-native") == (accepted ? 1u : 0u) &&
+            fixture.take_attempts().size() == (accepted ? 0u : 1u),
+        name + ": the fixture must fail a still whose attempt has run");
+    require(!fs::exists(game / "_hockeymon/left.png"), name + ": a solve without its stills must publish nothing");
+    require(scratch_removed(game) && staging_removed(game), name + ": the failed solve must leave no scratch behind");
+  }
+}
+
+// A solve whose first attempts are turned down goes on to another pair, whose
+// frames it reads again and whose stills it writes while that attempt runs.
+// One rejection leaves the pair of the pooled attempt, with its stills
+// complete by then; two reach a pair that is downloaded again. Either way the
+// generation is the one the files publish.
+void test_later_attempts_publish_what_the_files_publish(Fixture& fixture, const std::vector<Pair>& pairs) {
+  for (const int rejections : {1, 2}) {
+    const std::string name = "rejected-" + std::to_string(rejections);
+    std::array<fs::path, 2> games;
+    for (const bool from_memory : {false, true}) {
+      PublishingTools tools(
+          fixture.root / (name + (from_memory ? "-memory-tools" : "-files-tools")),
+          {{"HM_AUTOOPTIMISER", rejecting_optimizer("-lt " + std::to_string(rejections))}});
+      games[from_memory] = fixture.make_game(name + (from_memory ? "-memory" : "-files"), kGopro);
+      const Solved solved = solve(fixture, games[from_memory], pairs, from_memory);
+      check(solved.status);
+      if (from_memory)
+        require(
+            count_records(solved.output, "step=render-decode") == 0 &&
+                encoded_pairs(solved.output).size() == static_cast<size_t>(rejections),
+            name + ": the solve must have written the stills of " + std::to_string(rejections) +
+                " pairs and rendered from the frames of the last");
+    }
+    require_same_generation(games[0], games[1], name);
+  }
+}
+
+// Cancelled wherever the stills are on their way, a solve ends with the
+// cancellation, soon, and leaves nothing: no scratch or staging directory, and
+// no process of a tool. Each case stalls one step for half a minute and
+// cancels once the step has begun: ExifTool on a stand-in, the optimizer and
+// the renderer's transform while the stills are encoded and tagged, and
+// ExifTool on a still, which the solve is waiting for by the time its render
+// is done.
+void test_cancellation_while_stills_are_on_their_way(Fixture& fixture, const std::vector<Pair>& pairs) {
+  if (!fixture.tags(kGopro))
+    return;
+  const std::string stall = ": > \"$HM_TEST_TOOLS_LOG/$$.waiting\"\nsleep 30\n";
+  struct Case {
+    const char* name;
+    std::map<std::string, std::string> scripts;
+    const char* still;
+    const char* stand_in;
+    // The solve's output has to hold this before the cancellation, where set.
+    const char* reached;
+  };
+  for (const Case& test :
+       {Case{"stand-in", {}, "", "30", nullptr},
+        Case{"optimizer", {{"HM_AUTOOPTIMISER", stall}}, "", "", nullptr},
+        Case{"transform", {{"HM_PANO_TRAFO", stall}}, "", "", nullptr},
+        Case{"still", {}, "30", "", "step=render-native"}}) {
+    const std::string name = std::string("cancelled-at-") + test.name;
+    PublishingTools tools(fixture.root / (name + "-tools"), test.scripts);
+    TaggingExifTool exiftool(fixture.root / (name + "-exiftool"), test.still, test.stand_in);
+    const fs::path game = fixture.make_game(name, kGopro);
+    const fs::path output = fixture.root / (name + ".stdout");
+    using Clock = std::chrono::steady_clock;
+    std::atomic<bool> cancel{false}, returned{false};
+    Clock::time_point cancelled_at{};
+    // The processes that announced themselves as stalled.
+    const auto stalled = [&] {
+      std::vector<pid_t> pids;
+      for (const fs::path& log : {tools.log, exiftool.log})
+        for (const auto& entry : fs::directory_iterator(log))
+          if (entry.path().extension() == ".waiting")
+            pids.push_back(static_cast<pid_t>(std::stol(entry.path().stem().string())));
+      return pids;
+    };
+    std::thread watcher([&] {
+      while (!returned) {
+        if (!stalled().empty() && (!test.reached || read_file(output).find(test.reached) != std::string::npos)) {
+          cancelled_at = Clock::now();
+          cancel = true;
+          return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+    });
+    const Solved solved = solve(fixture, game, pairs, true, {}, [&cancel] { return cancel.load(); });
+    const auto ended = Clock::now();
+    returned = true;
+    watcher.join();
+    require(
+        absl::IsCancelled(solved.status), name + ": the cancellation must be reported: " + solved.status.ToString());
+    require(
+        cancel && ended - cancelled_at < std::chrono::seconds(15),
+        name + ": the solve must end with the cancellation, not with the step it stalled in");
+    for (const pid_t pid : stalled())
+      require(::kill(pid, 0) != 0, name + ": a stalled tool outlived the solve");
+    require(!fs::exists(game / "_hockeymon/left.png"), name + ": a cancelled solve must publish nothing");
+    require(scratch_removed(game) && staging_removed(game), name + ": a cancelled solve must leave no scratch behind");
+  }
+}
+
 // What create_control_points relies on when it matches AKAZE pairs on their own threads.
 void test_akaze_matches_the_same_on_any_thread(const std::vector<Pair>& pairs) {
   const auto matcher = take(
@@ -1458,9 +2229,17 @@ int main() {
     test_failures_and_cancellation(fixture, three);
     test_render_takes_the_frames_the_solve_holds(fixture, three, 16);
     test_render_takes_the_frames_the_solve_holds(fixture, make_pairs(CV_8UC4, 3), 8);
+    test_attempt_runs_while_its_stills_are_written(fixture, three);
+    test_attempt_waits_for_its_stills_before_they_are_read(fixture, three);
+    test_stand_ins_that_do_not_serve(fixture, three);
+    test_a_still_that_cannot_be_encoded_ends_the_solve(fixture, three);
+    test_later_attempts_publish_what_the_files_publish(fixture, three);
+    test_cancellation_while_stills_are_on_their_way(fixture, three);
+    const bool installed_tools = test_installed_hugin_tools_take_stand_ins(fixture);
     std::cout << "Calibration stills are read, matched, written and kept as each flow needs"
               << (fixture.camera_chapter.empty() ? "; their EXIF was NOT checked: perl is not on PATH" : "")
               << (::geteuid() == 0 ? "; a still that cannot be encoded was NOT checked: root writes anywhere" : "")
+              << (installed_tools ? "" : "; the installed pto_gen and autooptimiser were NOT asked about stand-ins")
               << "\n";
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

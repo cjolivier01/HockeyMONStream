@@ -2269,11 +2269,14 @@ absl::Status run_nona(
   return absl::OkStatus();
 }
 
+// `stage_images` is called before anything opens left.png or right.png in the staging directory,
+// and before the render returns: a solve whose images were still being written puts them there.
 absl::Status render_staged_project(
     const fs::path& staging,
     const std::vector<FeatureMatch>& matches,
     const HuginProject::Options& options,
-    const StitchProjectionFraming& effective_projection_framing);
+    const StitchProjectionFraming& effective_projection_framing,
+    const std::function<absl::Status()>& stage_images = {});
 
 absl::Status publish_artifacts(
     const fs::path& staging,
@@ -3237,12 +3240,13 @@ absl::Status HuginProject::Configure(
       options);
 }
 
-absl::Status HuginProject::Configure(
+absl::Status HuginProject::ConfigureOnce(
     const fs::path& game_dir,
     const fs::path& left_image,
     const fs::path& right_image,
     const std::vector<FeatureMatch>& matches,
-    const Options& options) {
+    const Options& options,
+    bool* stand_ins_refused) {
   if (options.is_cancelled && options.is_cancelled()) {
     return absl::CancelledError("Hugin calibration cancelled before optimizer setup");
   }
@@ -3293,7 +3297,15 @@ absl::Status HuginProject::Configure(
   }
   StitchProjectionFraming effective_projection_framing = options.projection_framing;
   std::optional<StitchingBackendChoices> effective_expected_backend_choices = options.expected_backend_choices;
-  for (const fs::path& image : {left_image, right_image}) {
+  // Images that are still being written have two small files standing in for them until
+  // something opens an image: see Options::image_stand_ins. Without stand-ins the images are
+  // waited for here.
+  const bool stand_ins =
+      options.await_images && !options.image_stand_ins[0].empty() && !options.image_stand_ins[1].empty();
+  if (options.await_images && !stand_ins)
+    HM_RETURN_IF_ERROR(options.await_images());
+  const std::array<fs::path, 2> images{left_image, right_image};
+  for (const fs::path& image : stand_ins ? options.image_stand_ins : images) {
     auto status = validate_nonempty_file(image);
     if (!status.ok())
       return status;
@@ -3325,19 +3337,34 @@ absl::Status HuginProject::Configure(
   staging = *staging_result;
   struct Cleanup {
     fs::path path;
+    // Waits for a solve's image writers. ExifTool, which tags an image, starts with every file
+    // this process has open without close-on-exec at that moment, a project being written here
+    // among them, and keeps it until it exits; a directory on NFS cannot be removed around a file
+    // that a process holds.
+    std::function<absl::Status()> settle;
     bool prepared{false};
     ~Cleanup() {
       if (prepared)
         return;
+      if (settle)
+        (void)settle();
       (void)remove_owned_directory(path, "journal_version", "2\n");
     }
-  } cleanup{staging};
+  } cleanup{staging, options.await_images};
 
   std::error_code error;
-  fs::copy_file(left_image, staging / "left.png", fs::copy_options::overwrite_existing, error);
+  fs::copy_file(
+      stand_ins ? options.image_stand_ins[0] : left_image,
+      staging / "left.png",
+      fs::copy_options::overwrite_existing,
+      error);
   if (error)
     return absl::InternalError("Unable to stage left image: " + error.message());
-  fs::copy_file(right_image, staging / "right.png", fs::copy_options::overwrite_existing, error);
+  fs::copy_file(
+      stand_ins ? options.image_stand_ins[1] : right_image,
+      staging / "right.png",
+      fs::copy_options::overwrite_existing,
+      error);
   if (error)
     return absl::InternalError("Unable to stage right image: " + error.message());
 
@@ -3350,24 +3377,69 @@ absl::Status HuginProject::Configure(
   fov << std::setprecision(17) << options.horizontal_fov;
   // Source optics and output projection are independent. Keep rectilinear as
   // the legacy default, and let wide-angle recordings select a fisheye lens.
-  auto status = run_checked(
-      {*pto_gen,
-       "-p",
-       std::to_string(StitchInputLensProjection(options.input_lens)),
-       "-o",
-       "hm_project.pto",
-       "-f",
-       fov.str(),
-       "left.png",
-       "right.png"},
-      staging,
-      nullptr,
-      options.is_cancelled);
-  if (!status.ok())
+  const auto run_pto_gen = [&](const char* output) {
+    return run_checked(
+        {*pto_gen,
+         "-p",
+         std::to_string(StitchInputLensProjection(options.input_lens)),
+         "-o",
+         output,
+         "-f",
+         fov.str(),
+         "left.png",
+         "right.png"},
+        staging,
+        nullptr,
+        options.is_cancelled);
+  };
+  auto status = run_pto_gen("hm_project.pto");
+  if (!status.ok()) {
+    // The tool may read more of an image than a stand-in holds: the images themselves decide.
+    *stand_ins_refused = stand_ins && !absl::IsCancelled(status);
     return status;
+  }
   auto project = read_file(staging / "hm_project.pto");
   if (!project.ok())
     return project.status();
+  // Puts the images themselves where their stand-ins are, once: before anything opens an image
+  // file, and before publication.
+  bool images_staged = !stand_ins;
+  const auto stage_images = [&]() -> absl::Status {
+    if (images_staged)
+      return absl::OkStatus();
+    HM_RETURN_IF_ERROR(options.await_images());
+    for (size_t camera = 0; camera < images.size(); ++camera) {
+      HM_RETURN_IF_ERROR(validate_nonempty_file(images[camera]));
+      const fs::path staged = staging / (camera == 0 ? "left.png" : "right.png");
+      // The dependency check reads an image newer than hm_project.pto as one that was replaced
+      // after the project was made from it. This project was made from the stand-in, which is
+      // what pto_gen reads of the image, so the image is staged with the stand-in's time.
+      struct stat stand_in{};
+      if (::stat(staged.c_str(), &stand_in) != 0)
+        return absl::InternalError("Unable to inspect staged image stand-in: " + std::string(std::strerror(errno)));
+      std::error_code staging_error;
+      fs::copy_file(images[camera], staged, fs::copy_options::overwrite_existing, staging_error);
+      if (staging_error)
+        return absl::InternalError(
+            std::string("Unable to stage ") + (camera == 0 ? "left" : "right") + " image: " + staging_error.message());
+      const struct timespec times[2] = {{0, UTIME_OMIT}, stand_in.st_mtim};
+      if (::utimensat(AT_FDCWD, staged.c_str(), times, 0) != 0)
+        return absl::InternalError("Unable to date staged image: " + std::string(std::strerror(errno)));
+    }
+    // The project pto_gen makes of the images themselves has to be the one it made of their
+    // stand-ins, byte for byte: everything since was derived from that one.
+    const char* const check = ".hm_project.images.pto";
+    HM_RETURN_IF_ERROR(run_pto_gen(check));
+    const auto from_images = read_file(staging / check);
+    std::error_code ignored;
+    fs::remove(staging / check, ignored);
+    if (!from_images.ok() || *from_images != *project) {
+      *stand_ins_refused = true;
+      return absl::AbortedError("pto_gen made another project from the camera images than from their stand-ins");
+    }
+    images_staged = true;
+    return absl::OkStatus();
+  };
   auto with_points = InsertControlPoints(*project, matches, minimum_usable_matches);
   if (!with_points.ok())
     return with_points.status();
@@ -3428,6 +3500,8 @@ absl::Status HuginProject::Configure(
       options.progress("projection", "complete", "Projection-aware canvas and crop are ready");
   }
   if (options.mapping_backend == MappingBackend::kNona && options.projection.has_value() && options.select_leveling) {
+    // The leveling dialog reads both images.
+    HM_RETURN_IF_ERROR(stage_images());
     if (options.progress)
       options.progress("leveling", "started", "Waiting for optional rink leveling");
     auto selected = options.select_leveling(staging, effective_projection_framing);
@@ -3460,6 +3534,8 @@ absl::Status HuginProject::Configure(
     }
   }
   if (options.mapping_backend == MappingBackend::kNona && options.projection.has_value() && options.select_crop) {
+    // So does the crop dialog.
+    HM_RETURN_IF_ERROR(stage_images());
     auto selected = options.select_crop(staging, effective_projection_framing);
     if (!selected.ok())
       return selected.status();
@@ -3482,7 +3558,9 @@ absl::Status HuginProject::Configure(
           options.is_cancelled));
     }
   }
-  HM_RETURN_IF_ERROR(render_staged_project(staging, matches, options, effective_projection_framing));
+  HM_RETURN_IF_ERROR(render_staged_project(staging, matches, options, effective_projection_framing, stage_images));
+  // Whatever the render read: nothing below sees a stand-in.
+  HM_RETURN_IF_ERROR(stage_images());
   auto config_transaction = GameConfigTransactionLock::Acquire(game_dir);
   if (!config_transaction.ok())
     return config_transaction.status();
@@ -3708,7 +3786,9 @@ absl::Status render_staged_project(
     const fs::path& staging,
     const std::vector<FeatureMatch>& matches,
     const HuginProject::Options& options,
-    const StitchProjectionFraming& effective_projection_framing) {
+    const StitchProjectionFraming& effective_projection_framing,
+    const std::function<absl::Status()>& stage_images) {
+  const auto stage = [&stage_images] { return stage_images ? stage_images() : absl::OkStatus(); };
   absl::Status status;
   std::error_code error;
   if (options.progress)
@@ -3797,13 +3877,19 @@ absl::Status render_staged_project(
     // A content crop pads its canvas with margins no camera covers and can leave a camera out.
     // nona and enblend keep that case.
     native = native && !content_crop;
-    if (content_crop)
+    if (content_crop) {
+      // Its preview is nona's, from the images.
+      HM_RETURN_IF_ERROR(stage());
       HM_RETURN_IF_ERROR(apply_panorama_content_crop(staging, options));
+    }
     for (int attempt = 0; attempt < 3; ++attempt) {
       if (content_crop)
         HM_ASSIGN_OR_RETURN(crop, read_content_crop(staging));
       rendered_natively = false;
       if (native) {
+        // A renderer that was not handed both images decodes their files.
+        if (options.image_pixels[0].empty() || options.image_pixels[1].empty())
+          HM_RETURN_IF_ERROR(stage());
         status = render_natively(staging, options);
         if (status.ok()) {
           rendered_natively = true;
@@ -3826,6 +3912,7 @@ absl::Status render_staged_project(
         }
       }
       if (!rendered_natively) {
+        HM_RETURN_IF_ERROR(stage());
         auto nona = executable("HM_NONA", "nona");
         if (!nona.ok())
           return nona.status();
@@ -3893,6 +3980,7 @@ absl::Status render_staged_project(
         return status;
     }
   } else {
+    HM_RETURN_IF_ERROR(stage());
     const cv::Mat left = cv::imread((staging / "left.png").string(), cv::IMREAD_COLOR);
     const cv::Mat right = cv::imread((staging / "right.png").string(), cv::IMREAD_COLOR);
     auto maps = CreateOpenCvMappingFiles(
@@ -3915,6 +4003,10 @@ absl::Status render_staged_project(
               << maps->canvas_width << "x" << maps->canvas_height << " canvas with " << maps->inlier_count
               << " fitted control points" << std::endl;
   }
+
+  // The in-process renderer took the images from memory. What follows reads their files: the
+  // provenance and the validators take the images' sizes from them, and publication their bytes.
+  HM_RETURN_IF_ERROR(stage());
 
   // Enblend's preview/seam is required by default for both Hugin and native
   // OpenCV maps. The complete decoded artifact validator may create a hard-seam
@@ -4114,6 +4206,38 @@ absl::Status render_staged_project(
 }
 
 } // namespace
+
+absl::Status HuginProject::Configure(
+    const fs::path& game_dir,
+    const fs::path& left_image,
+    const fs::path& right_image,
+    const std::vector<FeatureMatch>& matches,
+    const Options& options) {
+  bool stand_ins_refused = false;
+  if (!options.await_images)
+    return ConfigureOnce(game_dir, left_image, right_image, matches, options, &stand_ins_refused);
+  // A pass that is given up leaves nothing behind, the caller's note that its alignment succeeded
+  // included: the pass that replaces it reports its own.
+  bool aligned = false;
+  Options on_their_way = options;
+  on_their_way.alignment_complete = [&aligned] { aligned = true; };
+  const absl::Status status =
+      ConfigureOnce(game_dir, left_image, right_image, matches, on_their_way, &stand_ins_refused);
+  if (!stand_ins_refused) {
+    if (aligned && options.alignment_complete)
+      options.alignment_complete();
+    return status;
+  }
+  // Not a failure of the calibration: the pass that follows is the one a solve made before it had
+  // stand-ins. The line names no status code, which the failure report would take for a cause.
+  std::clog << "Stand-ins for the camera images did not serve (" << one_line(std::string(status.message()))
+            << "); starting again from the images themselves\n";
+  HM_RETURN_IF_ERROR(options.await_images());
+  Options from_images = options;
+  from_images.await_images = nullptr;
+  from_images.image_stand_ins = {};
+  return ConfigureOnce(game_dir, left_image, right_image, matches, from_images, &stand_ins_refused);
+}
 
 absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOptions& request) {
   if (request.expected_source_generation.empty() || !request.validate_source || !request.build_config)

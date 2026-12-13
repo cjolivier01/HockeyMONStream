@@ -884,6 +884,54 @@ bool test_native_renderer(
         "the native panorama must show each camera's pixels on its own side");
   }
 
+  // Images that are still on their way when Configure is called: it is handed stand-ins and a
+  // function that waits. No pixels come with them here, so the renderer decodes the files, and
+  // has to wait for the images first. These stand-ins are whole pictures of another colour,
+  // which a render that did not wait would show. pto_gen is asked twice, for the stand-ins and
+  // again for the images, each time for the file -o names.
+  {
+    const std::string working_pto_gen = std::getenv("HM_PTO_GEN");
+    const fs::path pto_gen = root / "native-waiting-pto-gen", asked = root / "native-waiting-pto-gen.asked";
+    const std::array<fs::path, 2> stand_ins{
+        root / "private-inputs" / "left.stand-in.png", root / "private-inputs" / "right.stand-in.png"};
+    ok &= expect(
+        write_tool(
+            pto_gen,
+            "echo run >> '" + asked.string() +
+                "'\nwhile [ \"$#\" -gt 0 ]; do case \"$1\" in -o) shift; output=$1 ;; esac; shift; done\n"
+                "printf '%s\\n' '# hugin project file' 'p f2 w100 h50 v180 n\"TIFF_m c:LZW r:CROP\"' "
+                "'# control points' '#hugin_optimizeReferenceImage 0' 'i w64 h48 f0 v108 r0 p0 y10 n\"left.png\"' "
+                "'i w64 h48 f0 v=0 r0 p0 y30 n\"right.png\"' > \"$output\"\n") &&
+            cv::imwrite(stand_ins[0].string(), cv::Mat(48, 64, CV_8UC3, cv::Scalar(1, 2, 3))) &&
+            cv::imwrite(stand_ins[1].string(), cv::Mat(48, 64, CV_8UC3, cv::Scalar(4, 5, 6))),
+        "fixtures for images on their way must be created");
+    ::setenv("HM_PTO_GEN", pto_gen.c_str(), 1);
+    HuginProject::Options waiting = options;
+    int waits = 0;
+    waiting.await_images = [&waits] {
+      ++waits;
+      return absl::OkStatus();
+    };
+    waiting.image_stand_ins = stand_ins;
+    const fs::path waiting_game = root / "native-waiting-game";
+    fs::create_directories(waiting_game);
+    const auto waited = HuginProject::Configure(waiting_game, left, right, matches, waiting);
+    ::setenv("HM_PTO_GEN", working_pto_gen.c_str(), 1);
+    if (!waited.ok())
+      std::cerr << waited << '\n';
+    const cv::Mat panorama = cv::imread((saved_state(waiting_game) / "panorama.tif").string(), cv::IMREAD_UNCHANGED);
+    ok &= expect(
+        waited.ok() && waits > 0 && !fs::exists(forbidden_ran) && panorama.type() == CV_8UC4 &&
+            panorama.size() == cv::Size(94, 50) && panorama.at<cv::Vec4b>(25, 0) == cv::Vec4b(11, 12, 13, 255) &&
+            panorama.at<cv::Vec4b>(25, 93) == cv::Vec4b(21, 22, 23, 255),
+        "a render that decodes its images must wait for them instead of reading their stand-ins");
+    ok &= expect(
+        read_binary_file(saved_state(waiting_game) / "left.png") == read_binary_file(left) &&
+            read_binary_file(saved_state(waiting_game) / "right.png") == read_binary_file(right) &&
+            read_text_file(asked) == "run\nrun\n",
+        "images on their way must be published themselves, once pto_gen has been asked about them too");
+  }
+
   // A renderer that declines hands the same staging directory to nona and enblend.
   ::setenv("HM_NONA", working_nona.c_str(), 1);
   ::setenv("HM_ENBLEND", working_enblend.c_str(), 1);

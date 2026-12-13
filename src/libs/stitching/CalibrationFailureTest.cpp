@@ -276,6 +276,16 @@ int main() {
           timed,
           "Stitcher load snapshot could not be made on local scratch (Unable to copy pinned stitch validation "
           "artifact); making it in the game");
+      // So does a solve whose stand-ins for the camera images did not serve: it started again
+      // from the images, and what that pass made of them is the solve's outcome.
+      line(
+          timed,
+          "Stand-ins for the camera images did not serve (pto_gen made another project from the camera images than "
+          "from their stand-ins); starting again from the images themselves");
+      line(
+          timed,
+          "Stand-ins for the camera images did not serve (Command failed with exit code 1: /usr/bin/pto_gen -p 3 -o "
+          "hm_project.pto -f 125.1 left.png right.png); starting again from the images themselves");
     }
     line(timed, "HSTREAM_CALIBRATION stage=canvas status=failed message=Canvas generation failed");
     return timed.Analyze("INTERNAL: App run failed");
@@ -294,6 +304,7 @@ int main() {
   for (const auto& item : with_timings.evidence) {
     check(!has(item, "HSTREAM_TIMING"), "A step timing record was kept as failure evidence");
     check(!has(item, "local scratch"), "The load's scratch notice was kept as failure evidence");
+    check(!has(item, "Stand-ins"), "The stand-in notice was kept as failure evidence");
   }
   std::cout << "Calibration failure analysis and scoped protocol passed\n";
 }
