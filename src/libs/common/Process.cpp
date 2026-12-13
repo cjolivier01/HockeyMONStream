@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/select.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -40,24 +41,7 @@ namespace {
 }
 } // namespace
 
-/**
- * @brief Launches a command in a specified working directory with a custom environment.
- *
- * This function forks a child process, changes its working directory (if provided),
- * sets the provided environment variables, and executes the command via execve().
- * The child's stdout and stderr are captured using pipes. As data is received from either
- * stream, it is buffered until a full line (terminated by a newline) is available.
- * Once a full line is captured, the callback is invoked with that line. For output from stdout,
- * the callback is called with the second parameter set, and for stderr, the first parameter is set.
- *
- * @param cmd A vector of strings representing the command line. The first element should be the executable.
- * @param working_dir The directory in which the command should be executed. If empty, no directory change is performed.
- * @param env An unordered_map representing the environment variables for the new process.
- * @param callback A function to be called when a full line is captured from stdout or stderr.
- *        For a stdout line, callback is called as callback("", line); for stderr, as callback(line, "").
- *
- * @return int The exit code of the child process, or -1 on error.
- */
+// The contract is in Process.h.
 int run_command(
     const std::vector<std::string>& cmd,
     const std::string& working_dir,
@@ -182,6 +166,17 @@ int run_command(
   int status = 0;
   std::chrono::steady_clock::time_point cancellation_started;
 
+  // A cancellable command is waited for in 100 ms ticks, so that the callback
+  // is asked while the child is quiet. The child's exit as a descriptor
+  // (pidfd, Linux 5.3) ends such a wait when the child goes. Without one, a
+  // child that outlives its two streams is found at the next tick.
+  int exit_fd = is_cancelled ? static_cast<int>(::syscall(SYS_pidfd_open, pid, 0)) : -1;
+  if (exit_fd >= FD_SETSIZE) {
+    // select() cannot watch a descriptor numbered that high.
+    close(exit_fd);
+    exit_fd = -1;
+  }
+
   // Loop while either pipe is open. For cancellable commands, keep polling a
   // child that closed its output streams so cancellation remains observable.
   while (stdout_open || stderr_open || (is_cancelled && !child_exited)) {
@@ -195,6 +190,10 @@ int run_command(
         status = -1;
       }
     }
+    // The child is reaped and both streams have ended: nothing is left, and
+    // the select() below would sleep a whole tick over it.
+    if (child_exited && !stdout_open && !stderr_open)
+      break;
     if (!cancellation_requested && is_cancelled && is_cancelled()) {
       cancellation_requested = true;
       cancellation_started = std::chrono::steady_clock::now();
@@ -223,6 +222,11 @@ int run_command(
       if (pipe_stderr[0] > maxfd)
         maxfd = pipe_stderr[0];
     }
+    if (exit_fd >= 0 && !child_exited) {
+      FD_SET(exit_fd, &readfds);
+      if (exit_fd > maxfd)
+        maxfd = exit_fd;
+    }
     timeval timeout{0, 100000};
     timeval* timeout_ptr = is_cancelled ? &timeout : nullptr;
     int ret = select(maxfd + 1, &readfds, nullptr, nullptr, timeout_ptr);
@@ -231,6 +235,12 @@ int run_command(
         continue;
       perror("select");
       break;
+    }
+    // One wake-up is all the descriptor is for: the next pass reaps the child,
+    // and if it cannot yet, the tick asks again instead of this spinning.
+    if (exit_fd >= 0 && FD_ISSET(exit_fd, &readfds)) {
+      close(exit_fd);
+      exit_fd = -1;
     }
 
     // Check for data from stdout.
@@ -289,6 +299,9 @@ int run_command(
       }
     }
   }
+
+  if (exit_fd >= 0)
+    close(exit_fd);
 
   // Wait for the child process to finish.
   if (!child_exited && waitpid(pid, &status, 0) == -1) {

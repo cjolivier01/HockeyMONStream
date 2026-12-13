@@ -19,9 +19,15 @@ namespace hm {
  *
  * @param cmd A vector of strings representing the command line. The first element should be the executable.
  * @param working_dir The directory in which the command should be executed. If empty, no directory change is performed.
- * @param env An unordered_map representing the environment variables for the new process.
+ * @param env The environment variables for the new process.
  * @param callback A function to be called when a full line is captured from stdout or stderr.
  *        For a stdout line, callback is called as callback("", line); for stderr, as callback(line, "").
+ * @param is_cancelled If set, the command leads a process group of its own and this is asked at least
+ *        every 100 ms until the command and its output have ended; once it returns true the group gets
+ *        SIGTERM, and SIGKILL 500 ms later.
+ *
+ * Neither callback may throw. Nothing is undone when one does: the command is left running and
+ * unreaped, and the descriptors of this call stay open in this process.
  *
  * @return int The exit code of the child process, or -1 on error.
  */
