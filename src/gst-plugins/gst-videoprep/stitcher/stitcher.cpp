@@ -732,8 +732,12 @@ absl::Status StitcherPriv::ensure_stitcher() {
     hm::pano::ControlMasks control_masks;
     // From the renderer's images when the lock handed them over, else from the snapshot's files.
     hm::ScopedStepTimer masks_timer("stitcher", "load-masks", artifacts->rendered ? "rendered images" : "");
+    bool cross_checked = false;
     const absl::Status masks_status =
-        hm::stitching::LoadControlMasks(&*artifacts, config_file_, max_output_width_, &control_masks);
+        hm::stitching::LoadControlMasks(&*artifacts, config_file_, max_output_width_, &control_masks, &cross_checked);
+    // The record says when the images were also held to a decode of the published files.
+    if (cross_checked)
+      masks_timer.set_detail("rendered images and files");
     masks_timer.Stop();
     // Only the cross-check of handed-over images against the published files fails this way.
     if (absl::IsDataLoss(masks_status))

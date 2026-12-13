@@ -279,16 +279,21 @@ bool load_control_masks(const fs::path& root) {
   // that is the directory the caller names, as it was before.
   stitching::LockedStitchingArtifacts artifacts;
   hm::pano::ControlMasks masks;
-  absl::Status status = stitching::LoadControlMasks(&artifacts, state.string(), 0, &masks);
-  ok &= expect(status.ok() && same_masks(masks, from_files), "without images the files must be loaded");
+  // Whether a call compared the images with the published files, which only the switch asks for.
+  bool cross_checked = true;
+  absl::Status status = stitching::LoadControlMasks(&artifacts, state.string(), 0, &masks, &cross_checked);
+  ok &=
+      expect(status.ok() && same_masks(masks, from_files) && !cross_checked, "without images the files must be loaded");
   status = stitching::LoadControlMasks(&artifacts, (root / "missing").string(), 0, &masks);
   ok &= expect(absl::IsNotFound(status), "files that cannot be loaded must be reported as not found");
 
   // Images: no file is needed, and the images are released.
   artifacts.rendered = rendered;
-  status = stitching::LoadControlMasks(&artifacts, (root / "missing").string(), 0, &masks);
+  cross_checked = true;
+  status = stitching::LoadControlMasks(&artifacts, (root / "missing").string(), 0, &masks, &cross_checked);
   ok &= expect(
-      status.ok() && same_masks(masks, from_files) && artifacts.rendered == nullptr && rendered.use_count() == 1,
+      status.ok() && same_masks(masks, from_files) && artifacts.rendered == nullptr && rendered.use_count() == 1 &&
+          !cross_checked,
       "handed-over images must fill the masks without the files and be released");
   auto uniform = std::make_shared<stitching::PanoramaRendered>(*rendered);
   uniform->labels = cv::Mat(rendered->labels.size(), CV_8UC1, cv::Scalar(0));
@@ -299,22 +304,27 @@ bool load_control_masks(const fs::path& root) {
       "images that cannot fill the masks must be reported as not found and released");
 
   // HM_STITCH_VERIFY_HANDOFF=1 also decodes the published files and holds them to the images.
+  // The call says that it did, for the stitcher's load-masks record.
   ::setenv("HM_STITCH_VERIFY_HANDOFF", "1", 1);
   artifacts.rendered = rendered;
-  status = stitching::LoadControlMasks(&artifacts, game.string(), 0, &masks);
-  ok &= expect(status.ok() && same_masks(masks, from_files), "the cross-check must pass a faithful generation");
+  cross_checked = false;
+  status = stitching::LoadControlMasks(&artifacts, game.string(), 0, &masks, &cross_checked);
+  ok &= expect(
+      status.ok() && same_masks(masks, from_files) && cross_checked,
+      "the cross-check must pass a faithful generation and report that it ran");
   cv::Mat altered = from_files.img2_row.clone();
   altered.at<uint16_t>(20, 30) = static_cast<uint16_t>(altered.at<uint16_t>(20, 30) + 1);
   ok &= expect(cv::imwrite((state / "mapping_0001_y.tif").string(), altered), "a published map must be rewritten");
   artifacts.rendered = rendered;
-  status = stitching::LoadControlMasks(&artifacts, game.string(), 0, &masks);
+  cross_checked = false;
+  status = stitching::LoadControlMasks(&artifacts, game.string(), 0, &masks, &cross_checked);
   ok &= expect(
-      absl::IsDataLoss(status) && !masks.is_valid(),
+      absl::IsDataLoss(status) && !masks.is_valid() && cross_checked,
       "the cross-check must fail when a published file is not what was rendered: " + status.ToString());
   ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
   artifacts.rendered = rendered;
-  status = stitching::LoadControlMasks(&artifacts, game.string(), 0, &masks);
-  ok &= expect(status.ok(), "without the cross-check the published files are not read");
+  status = stitching::LoadControlMasks(&artifacts, game.string(), 0, &masks, &cross_checked);
+  ok &= expect(status.ok() && !cross_checked, "without the cross-check the published files are not read");
   return ok;
 }
 

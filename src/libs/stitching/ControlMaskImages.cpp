@@ -143,7 +143,10 @@ absl::Status LoadControlMasks(
     LockedStitchingArtifacts* artifacts,
     const std::string& game_directory,
     int max_output_width,
-    hm::pano::ControlMasks* masks) {
+    hm::pano::ControlMasks* masks,
+    bool* cross_checked) {
+  if (cross_checked != nullptr)
+    *cross_checked = false;
   if (artifacts->rendered == nullptr) {
     // A lock that handed the images over made no snapshot of the files: its snapshot has no
     // directory. Once a first call has taken the images there is nothing left to load from,
@@ -163,6 +166,8 @@ absl::Status LoadControlMasks(
     return absl::NotFoundError("Could not fill control masks from the rendered images of " + game_directory);
   const char* const verify = std::getenv("HM_STITCH_VERIFY_HANDOFF");
   if (verify != nullptr && std::strcmp(verify, "1") == 0) {
+    if (cross_checked != nullptr)
+      *cross_checked = true;
     hm::pano::ControlMasks published;
     if (!published.load(hm::game_storage::StateDirectory(game_directory).string(), max_output_width) ||
         !same_masks(*masks, published)) {

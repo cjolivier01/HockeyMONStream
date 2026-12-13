@@ -1827,7 +1827,9 @@ Jetson.
   read from: `rendered images`, `rendered images and files`, or `files`.
 - `load-snapshot` and `load-masks` say `rendered images` for the load that was
   handed them. That load prints no `load-snapshot-check` and no
-  `load-identity`.
+  `load-identity`. `load-masks` says `rendered images and files` when
+  `HM_STITCH_VERIFY_HANDOFF=1` made it decode the published files beside the
+  images, so a log shows whether a run compared them.
 
 Four environment variables, all diagnostic, none a `configs/baseline.yaml` key:
 

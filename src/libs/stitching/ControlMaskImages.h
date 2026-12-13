@@ -34,11 +34,14 @@ bool FillControlMasks(const PanoramaRendered& rendered, int max_output_width, hm
 // HM_STITCH_VERIFY_HANDOFF=1 in the environment is the diagnostic cross-check
 // of the first case: the published files of `game_directory` are decoded as
 // well, under the artifact lock the caller still holds, and DataLoss is
-// returned unless they give the same maps, seam and positions.
+// returned unless they give the same maps, seam and positions. `cross_checked`
+// receives whether that comparison was made, whatever it found, so that a
+// caller's log can say which loads were compared with the files.
 absl::Status LoadControlMasks(
     LockedStitchingArtifacts* artifacts,
     const std::string& game_directory,
     int max_output_width,
-    hm::pano::ControlMasks* masks);
+    hm::pano::ControlMasks* masks,
+    bool* cross_checked = nullptr);
 
 } // namespace hm::stitching
