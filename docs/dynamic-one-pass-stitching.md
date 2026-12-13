@@ -101,8 +101,10 @@ block; a thinner strip, which outlines crossing at a shallow angle leave, is not
 (`kMaximumSeamEdgePercent`) the project is declined. On the reference pair at full size the default framing has 4 such
 pixels in 7949, the same view rolled by 7 degrees 1 in 8029, and rolled by 8 degrees 275 in 8230, at the lower tip of
 the overlap, which is declined. Leveled at (0, -34, 12) it has 1447 in 6595, through the wall above the far boards; the
-baseline rink profiles and the reference leveling (0, -34, 4.3) have 0 to 3. A seam that runs from crossing to crossing
-would render these views; this search does not find one.
+baseline rink profiles and the reference leveling (0, -34, 4.3) have 0 to 3. The count is not the same at every canvas
+size: at a quarter of full size the default view rolled by 4 to 6.8 degrees has 15 to 25 such pixels in about 2000 and
+renders, and rolled by 7 degrees it has 136 in 2151 and is declined. A seam that runs from crossing to crossing would
+render these views; this search does not find one.
 
 The seam goes down the overlap once, so the box around its label changes is narrow: 497 of 12050 columns on the cropped
 reference project, where enblend's seam with its detours and stray labels gave 6604. hm-cupano's
