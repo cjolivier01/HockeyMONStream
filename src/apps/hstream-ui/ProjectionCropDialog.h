@@ -153,8 +153,9 @@ class ProjectionCropDialog : public QDialog {
       std::function<void(const QString&)> failed = {});
   void previewFailed(const QString& message);
   void acceptCrop();
-  // The status line. A refusal at Use crop stays in it until the next answer:
-  // the render and the estimate go on, and their progress would write over it.
+  // The status line. A refusal at Use crop stays in it until the next answer or
+  // the next rerender the operator asks for: the render and the estimate that
+  // were running go on, and their progress would write over it.
   void setStatus(const QString& text);
   void refuse(const QString& text);
   void stopTool();

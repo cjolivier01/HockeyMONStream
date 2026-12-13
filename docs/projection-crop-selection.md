@@ -52,7 +52,8 @@ that saving takes.
 
 A choice is bound to its calibration as soon as the dialog has checked its snapshot, before the preview is drawn,
 and **Use crop** refuses it if the calibration has changed since. A refused answer leaves the dialog as it was: a
-render or an estimate that is running goes on, and the refusal stays in the status line.
+render or an estimate that is running goes on, and the refusal stays in the status line while they do. Asking for a
+rerender afterwards puts that render's progress, or its failure, in the line again.
 
 ![Manual crop retaining the full rink width](images/projection-crop/manual.jpg)
 

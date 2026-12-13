@@ -512,8 +512,13 @@ ProjectionCropDialog::ProjectionCropDialog(
     syncControls();
   });
   connect(blend_preview_, &QCheckBox::toggled, this, [this]() {
-    if (preview_ready_ && !process_)
+    if (preview_ready_ && !process_) {
+      // A refusal holds against what was running when it was given. This
+      // render is one the operator asks for now: its progress and its failure
+      // reach the status line.
+      refusal_.clear();
       renderPreview(false);
+    }
   });
   connect(keep_width_, &QCheckBox::toggled, this, [this](bool keep) {
     if (keep) {

@@ -944,6 +944,39 @@ int main(int argc, char** argv) {
         "Cancel returns once the estimate is off the artifact lock");
     ok &= expect(held->finish() && held->is(&HeldEstimate::cancelled), "The estimate is cancelled after its read");
   }
+  {
+    // The dialog lets go of an estimate once it has first asked whether it was
+    // cancelled, because the library has finished with the game, the project
+    // and the preview by then. Take all three away at that first question: the
+    // estimate still comes out as it does when it is left alone.
+    QTemporaryDir scratch;
+    const QString project = scratch.filePath("autooptimiser_out.pto"), picture = scratch.filePath("full.png");
+    bool locked = false;
+    const auto estimate = [&](bool disturb) {
+      QFile::remove(picture);
+      ok &= write(project, pto) && QFile::copy(bin.filePath("fixture.png"), picture);
+      std::unique_ptr<hm::stitching::CanvasConstraintArtifactLock> kept;
+      bool asked = false;
+      return readProjectionCropPreview(game.path().toStdString(), project.toStdString(), picture.toStdString(), [&]() {
+        if (disturb && !asked) {
+          auto lock = hm::stitching::try_lock_canvas_constraint_artifacts(game.path().toStdString());
+          if (lock.ok() && *lock)
+            kept = std::move(*lock);
+          locked = kept != nullptr;
+          QFile::remove(project);
+          QFile::remove(picture);
+        }
+        asked = true;
+        return false;
+      });
+    };
+    const auto alone = estimate(false);
+    const auto disturbed = estimate(true);
+    ok &= expect(
+        alone.ok() && disturbed.ok() && locked && alone->crop == std::array<double, 4>{0.125, 0.875, 0.05, 0.8} &&
+            disturbed->crop == alone->crop && !alone->rink_mask.isNull() && disturbed->rink_mask == alone->rink_mask,
+        "An estimate has read the game, the project and the preview before it first asks whether it was cancelled");
+  }
   for (bool stale : {false, true}) {
     // A saved editor's Use crop is available until the render starts, as it
     // was. From the moment the snapshot is validated the answer is checked
@@ -1064,6 +1097,17 @@ int main(int argc, char** argv) {
     ok &= expect(
         timing.value(timing.size() - 1).startsWith("HSTREAM_TIMING scope=dialog step=crop-accept ms="),
         "The check at Use crop is reported, also when it refuses");
+    // The refusal holds against what was running when it was given, not
+    // against a rerender the operator asks for afterwards.
+    auto* status = dialog.findChild<QLabel*>("projectionCropStatus");
+    ok &=
+        expect(status->text().startsWith("Calibration or game settings changed"), "The refusal is in the status line");
+    ok &= write(bin.filePath("nona"), "#!/bin/sh\nprintf 'rerender failed' >&2\nexit 1\n", true);
+    dialog.findChild<QCheckBox*>("projectionCropBlendPreview")->setChecked(true);
+    ok &= expect(
+        waitUntil([&]() { return status->text().contains("Keeping the previous preview"); }),
+        "A rerender asked for after a refused answer reports its failure in the status line");
+    ok &= write(bin.filePath("nona"), nona_script, true);
     dialog.close();
   }
   {

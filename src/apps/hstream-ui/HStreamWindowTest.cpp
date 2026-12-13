@@ -11826,6 +11826,48 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
   projection->setCurrentIndex(projection->findData("general-panini"));
   compression->setValue(inactive_compression);
   projection->setCurrentIndex(projection->findData("cylindrical"));
+  // Accepting the review at startup saves it at once: the preset is written
+  // with the review, nothing stays pending, and this Play and the next go on.
+  bool startup_accepted = false;
+  bool startup_accept_opened = false;
+  QElapsedTimer startup_accept_timer;
+  startup_accept_timer.start();
+  // A reader of the saved calibration can hold the artifact lock for a moment,
+  // and the review is then left to startup. Ask again until the dialog opens.
+  while (!startup_accept_opened && startup_accept_timer.elapsed() < 5000) {
+    startup_accept_opened = with_projection_crop_dialog(
+        [&]() { startup_accepted = HStreamWindowTestAccess::ensureProjectionCropReviewed(window); },
+        [](ProjectionCropDialog* dialog) {
+          auto* accept = dialog->findChild<QPushButton*>("acceptProjectionCropButton");
+          auto* blend = dialog->findChild<QCheckBox*>("projectionCropBlendPreview");
+          // Outside a solve Use crop waits for the preview and the estimate.
+          for (int wait = 0; wait < 500 && !(blend->isEnabled() && accept->isEnabled()); ++wait)
+            QTest::qWait(20);
+          // The saved crop again, so that the review is all there is to save.
+          dialog->findChild<QComboBox*>("projectionCropMode")->setCurrentIndex(2);
+          dialog->findChild<QDoubleSpinBox*>("projectionCropTop")->setValue(30);
+          dialog->findChild<QDoubleSpinBox*>("projectionCropBottom")->setValue(10);
+          accept->click();
+        });
+    if (!startup_accept_opened)
+      QTest::qWait(20);
+  }
+  bool startup_review_kept = false;
+  const bool startup_asked_again = with_projection_crop_dialog(
+      [&]() { startup_review_kept = HStreamWindowTestAccess::ensureProjectionCropReviewed(window); },
+      [](ProjectionCropDialog*) {});
+  if (!expect(
+          startup_accept_opened && startup_accepted && !save->isEnabled() &&
+              !HStreamWindowTestAccess::hasPendingCalibrationView(window) && startup_review_kept &&
+              !startup_asked_again,
+          "Accepting the startup crop review must save it, leave nothing pending and not ask again")) {
+    std::cerr << window->logText().right(2000).toStdString() << '\n';
+    qputenv("PATH", crop_original_path);
+    return false;
+  }
+  // The cases below start from the unreviewed calibration again.
+  std::ofstream(config_path) << YAML::Dump(crop_preview_config) << '\n';
+  activate(create);
   const bool crop_confirmed = confirm_projection_crop(crop_button, [](ProjectionCropDialog*) {});
   if (!expect(
           crop_confirmed && save->isEnabled() && HStreamWindowTestAccess::hasPendingCalibrationView(window),

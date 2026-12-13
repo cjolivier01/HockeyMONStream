@@ -72,7 +72,7 @@ the target counts is the last 93 s.
 | 21.4 s | 1.1 s | `pto_gen`, `autooptimiser`, `pano_modify` |
 | 22.5 s | 7.1 s | Leveling dialog: hash, copy and decode the stills (3.7 s), preview `nona` (2.4 s) |
 | 29.6 s | 0.5 s | `pano_modify` for the leveling |
-| 30.1 s | 15.2 s | Crop dialog: hash, copy, decode, `pano_modify` (3.3 s), preview `nona` (3.0 s), ice and scoreboard models on the CPU (8.8 s) |
+| 30.1 s | 15.2 s | Crop dialog: hash, copy, `pano_modify` (3.3 s), preview `nona` (3.0 s), ice and scoreboard models on the CPU (8.8 s) |
 | 45.2 s | 0.4 s | `pano_modify` for the crop |
 | 45.6 s | 21.6 s | `nona` |
 | 67.2 s | 14.7 s | `enblend` |
