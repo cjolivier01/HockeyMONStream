@@ -7,6 +7,7 @@
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 namespace fs = std::filesystem;
@@ -399,7 +400,7 @@ int main(int argc, char** argv) {
     Write(game_dir / "_hockeymon" / "config.yaml", game);
     // The desktop sends the calibration's map renderer with its other options. This launch plays
     // a saved calibration and renders no maps, so it resolves the key with the rest and reads
-    // nothing from it: either renderer leaves the launch what it was.
+    // nothing else from it: either renderer leaves the launch what it was.
     result = load();
     for (const char* renderer : {"native", "hugin"}) {
       overridden = load({std::string("stitching.canvas_renderer=") + renderer});
@@ -410,6 +411,22 @@ int main(int argc, char** argv) {
               overridden->chapters == result->chapters && overridden->frame_offsets == result->frame_offsets,
           "The map renderer option changed a launch that renders no maps");
     }
+    // A value that names no renderer fails this launch by name, as it fails the NVIDIA one:
+    // from an option, and from the saved game, where a null does not inherit either.
+    const auto refused = [](const auto& launch) {
+      return absl::IsInvalidArgument(launch.status()) &&
+          launch.status().message().find("stitching.canvas_renderer must be \"native\" or \"hugin\"") !=
+          std::string_view::npos;
+    };
+    Check(refused(load({"stitching.canvas_renderer=enblend"})), "An unknown map renderer option was accepted");
+    for (const char* saved : {"enblend", "~"}) {
+      game["stitching"]["canvas_renderer"] = YAML::Load(saved);
+      Write(game_dir / "_hockeymon" / "config.yaml", game);
+      Check(refused(load()), std::string("A saved map renderer of ") + saved + " was accepted");
+    }
+    game.remove("stitching");
+    Write(game_dir / "_hockeymon" / "config.yaml", game);
+    Check(load().ok(), "Removing the saved map renderer did not restore the launch");
     overridden = load({"stitching.blend_mode=alpha,stitching.blend_feather_fraction=0.3"});
     Check(
         overridden.ok() && overridden->blend.mode == "alpha" && overridden->blend.feather_fraction == 0.3,

@@ -2477,10 +2477,11 @@ pipeline calibration path or change saved calibration validation.
 The calibration's map renderer, `stitching.canvas_renderer` (**Map renderer** on
 the Stitched Alignment tab), is the same shared Qt control and configuration key
 on both backends. The ROCm desktop shows it, saves it and sends it with its other
-options, and both AMD runners resolve it with the rest of the configuration and
-read nothing from it: they play a saved calibration with the maps it has,
-whichever renderer made them, and render none. That is the calibration gap above
-and not a second one. The setting has an effect on AMD once AMD calibrates, and
+options. Both AMD runners resolve it with the rest of the configuration in
+`ProgramLaunchConfig`, which refuses a value that names no renderer in the NVIDIA
+configurator's words, and read nothing else from it: they play a saved
+calibration with the maps it has, whichever renderer made them, and render none.
+That is the calibration gap above and not a second one. The setting has an effect on AMD once AMD calibrates, and
 that path has to take it as the NVIDIA one does, from the stitcher's
 `canvas-renderer` property or from `read_canvas_renderer`. The shared stitcher
 parses the property in a ROCm build; the streaming runner builds its stitcher

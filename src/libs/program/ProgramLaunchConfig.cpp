@@ -97,6 +97,12 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     if (!minimize.ok())
       return minimize.status();
     result.minimize_blend = minimize->enabled;
+    // The calibration's map renderer. This launch renders no maps and reads nothing else from the
+    // key, but a value that names no renderer is the configuration error here that it is for the
+    // NVIDIA application, which checks it on every run.
+    const auto canvas_renderer = stitching::read_canvas_renderer(result.configuration.values);
+    if (!canvas_renderer.ok())
+      return canvas_renderer.status();
     auto settings = ResolveAmdProgramSettings(result.configuration.values);
     if (!settings.ok())
       return settings.status();

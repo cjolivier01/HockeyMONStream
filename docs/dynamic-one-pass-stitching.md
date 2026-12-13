@@ -192,9 +192,10 @@ with `stitching.canvas_renderer: hugin`. A cancelled render is not retried; the 
 `stitching.canvas_renderer` chooses between the two: `native` for the in-process renderer, `hugin` for `nona` and
 `enblend`. `configs/baseline.yaml` ships `native` and owns that default; there is no compiled-in one, so a baseline
 without the key fails startup. Any other value, a null included, fails with
-`stitching.canvas_renderer must be "native" or "hugin"`: in the configurator before a pipeline is built, in the desktop
-when it loads the game, which then refuses to save or play it, and in the browser's native adapter before it marks a
-view pending. The browser's own form refuses the value when it is saved.
+`stitching.canvas_renderer must be "native" or "hugin"`: in the configurator before a pipeline is built, in the AMD
+application's launch configuration, which renders no maps but checks the value all the same, in the desktop when it
+loads the game, which then refuses to save or play it, and in the browser's native adapter before it marks a view
+pending. The browser's own form refuses the value when it is saved.
 
 The key resolves like any canonical value, baseline, then user configuration, then the game's `config.yaml`, then
 `--options`, and a null does not inherit: layers merge leaf by leaf, so the configurator could not see under it. The
