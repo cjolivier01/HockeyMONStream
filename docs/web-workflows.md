@@ -607,7 +607,11 @@ policy in a private successor. Its payload contains the exact `config_sha256`
 and, when saved controls changed since the selected source, paired
 `before_controls` and `desired_controls` objects using the controls-stage schema.
 It calls native artifact cleanup and the same config-pruning function used by
-Qt. Sampling, iteration settings, selected frame plans and frozen optics survive;
+Qt. A view edit that is still pending in the successor, such as a staged Reset,
+is cancelled first through `CancelStitchingReframeIntent`, as the desktop's
+Clean and `hstream-cli --clean` do; the cleanup alone refuses to delete the
+alignment such an edit would reuse, and this operation used to fail there.
+Sampling, iteration settings, selected frame plans and frozen optics survive;
 the solved geometry, crop/leveling review, output identities and scoreboard
 corners do not. Directory/calibration aliases are rejected before deletion;
 only explicitly authorized recording-file aliases may remain. The result binds

@@ -85,6 +85,56 @@ the target counts is the last 93 s.
 An earlier run of the same flow on a quieter host took `nona` 16.5 s and
 `enblend` 14.7 s.
 
+The tool splits the first row: Clean Stitching 2.0 s, 0.5 s between Clean and
+Play that it counts as the operator's, then Play, 0.2 s before its helper and
+1.1 s for the helper and the launch.
+
+That row is gone since. The desktop invalidates in its own process,
+through the library the helper called. The same flow on private copies of the
+game, two runs with the helpers and ten without, with other jobs on the host:
+
+| Interval | With the helpers | In process |
+| --- | ---: | ---: |
+| Clean click to `stitching calibration clean complete` | 2.08 and 2.12 s | 0.15 to 0.60 s |
+| Play to the pipeline command | 1.29 and 1.25 s | 0.30 to 0.55 s |
+| of which the cleanup itself, Clean and Play | inside the helpers | 0.13 to 0.57 s; 0.03 to 0.05 s |
+
+Clean removes 14 files on NFS; Play then finds nothing left to remove. The
+rest of Play's time is the saved rink map's validation and the calibration
+plan. The saved configuration afterwards is the same but for the owner's
+identifier, and so are the published project, stills and coordinate maps;
+`nona`'s remapped pixels and `enblend`'s seam and panorama differ from run to
+run with either desktop.
+
+Clean's figure is the NFS server's time, which the helper paid as well: the
+cleanup takes the game's locks, deletes those 14 files and writes the
+configuration and the inventory there. It is not a bound. An eleventh run of
+the flow, at a load average of 23 falling to 7, met a busy server: its
+stitcher load took 68 s where it takes 6 to 8, Clean's cleanup 3.4 s and
+Play's 0.10 s.
+
+Each helper lasted a whole number of seconds because the process guard noticed
+its exit only at its next one-second poll: `/bin/true` under the guard took
+1.01 s. The guard now wakes when a child exits, and the same command takes
+0.01 s. That matters for Stop and for the commands that are still processes.
+
+The records of "Timing records" below split the two rows that follow it in the
+table above. From the first of the runs in process, in seconds after the
+Clean click:
+
+| At | Took | Record |
+| ---: | ---: | --- |
+| 1.16 | 0.48 | `startup/process` |
+| 1.64 | 1.01 | `startup/runtime-init` |
+| 2.65 | 0.13 | `startup/assets`: the 281 MB rink model's hash |
+| 2.78 | 0.10 | `startup/configuration` |
+| 2.88 | 3.32 | `startup/stitching`: `roles` inferred 2.83 (`roles-model` 1.15, `roles-decode` 0.51 and 0.53, `roles-infer` 0.41 and 0.10), `sync` audio 0.33, `source-format` 0.04 |
+| 6.21 | 0.08 | `startup/pipeline` |
+| 6.29 | 3.42 | `startup/video`, of which `calibration/retained-frames` 3.21 |
+| 9.71 | 0.30 | `startup/first-batch` |
+| 95.34 | 0.29 | `calibration/completion` |
+| 95.63 | 3.19 | `calibration/restart` rebuild: `restart-pause` 0.01, `restart-destroy` 1.04, `restart-create` 2.00, `restart-preroll` 0.14 |
+
 ### 3. Inside one solve
 
 A new game with `hstream-cli --stitching-calibration-only --enable-sinks=FAKE`,
@@ -151,7 +201,7 @@ within a few seconds of the NFS figures.
 | SHA-256 of the 624 MB generation | 6 per solve, 17 with the mask and playback passes, 8 per reframe | NFS only |
 | Stitcher load with snapshot | 2 in calibration mode, 3 in Program mode | One per pipeline |
 | Pipeline build and configuration | 2 in calibration mode, 3 in Program mode | Alignment, mask, playback |
-| `hstream-cli --clean` | 1 per Play that calibrates, 1 more per Clean | The main CLI cleans a pending generation itself |
+| Cleanup of the stale calibration | 1 per Play that calibrates, 1 more per Clean | In the desktop's own process: 0.03 to 0.05 s where nothing is left to delete and 0.13 to 0.57 s for 14 files on NFS, in ten runs; 0.10 s and 3.4 s on a busy server. It was an `hstream-cli --clean` process, 1 to 3 s each. The main CLI cleans a pending generation itself |
 | Rink model session | 1 for camera roles, 1 in the crop dialog (CPU), 1 for the mask | Never kept |
 
 ## Timing records
@@ -172,16 +222,55 @@ calibration still written (`frame-write`), EXIF tagging (`frame-exif`), each
 pair's reload and match (`feature-load`, `feature-match`), every Hugin tool
 (`tool`), staged-map validation (`canvas-validate`), publication
 (`publish-prepare`, `publish-commit`) and the four parts of a stitcher load
-(`stitcher/load-validate`, `load-masks`, `load-verify`, `load-gpu`). Process
-start to the first frame, pipeline teardown and rebuild, the mask pass and the
-dialogs' own work have phase boundaries only.
+(`stitcher/load-validate`, `load-masks`, `load-verify`, `load-gpu`).
+
+The time around the solve has records too. The NVIDIA hstream-cli prints them
+whether or not the desktop launched it, so a desktop log, a capture of the CLI
+and a browser session hold the same rows. Its four query modes
+(`--program-batch-capabilities`, `--tensorrt-runtime-info`,
+`--resolve-engine-path`, `--int8-sample-verify`) print what their callers
+parse and no record, and neither does a launch it refuses before the
+application starts (exit 78). The ROCm build's hstream-cli is another
+application and prints none of them (`docs/amd-gpu.md`):
+
+| Record | What it times |
+| --- | --- |
+| `startup/process` | From the kernel's start of the process to the application's first line: exec, dynamic linking, the re-exec. The kernel counts the start in 10 ms ticks. |
+| `startup/runtime-init`, `assets`, `configuration`, `stitching`, `models`, `pipeline`, `video`, `decoding` | Each startup stage, printed when the next begins. All but `runtime-init`, which the application's own start opens, are the stages `HSTREAM_STARTUP` names for the desktop. `video` holds the PAUSED preroll, so the stitcher's start is inside it. `decoding` ends at the request to play and reads near zero: the wait it announces is `first-batch`. |
+| `startup/first-batch` | From the request to play to the first batch that leaves the sources. |
+| `startup/optics`, `artifacts`, `roles`, `sync`, `source-format`, `bit-depth` | Inside `stitching`. `roles` says where Left and Right came from: `inferred` by the rink model, `named` by recordings that name their side, or `explicit` for lists the configuration already holds, the operator's and the ones an earlier start saved alike; a start that settles neither side leaves the initial `reused`. `sync` says `reused`, or the configured `stitching.sync_method` when the cameras are synchronized again: `audio`, `imu` or `auto`. `auto` tries the gyroscopes and falls back to audio, and the record does not say which of the two ran. |
+| `startup/roles-model`, `roles-decode`, `roles-infer` | When the rink model decides the roles: the session, then each camera's frame and its inference. |
+| `startup/teardown` | From the end of one pass's main loop to the next pass's configuration, where a run builds more than one pipeline: the graceful stop, the destruction of the graph and the reload of the configuration. The last pass of a run prints none. |
+| `calibration/invalidate` | The cleanup of a stale calibration, detail `all` or `control-points`. The desktop writes the same record into its own log for a cleanup it runs itself, with `manual` for Clean Stitching and the number of files removed, also by a cleanup that then failed. |
+| `calibration/retained-frames` | The check of retained stills when the stitcher starts. |
+| `calibration/completion` | The check of the stitcher's completion message against the published generation. |
+| `calibration/restart` | From that message to playback restarted, detail `kept` where the graph continues and `rebuild` where it is replaced. A rebuild also prints `restart-pause`, `restart-destroy`, `restart-create` and `restart-preroll`; `restart-create` holds the second stitcher load. |
+
+A Program run of a new game builds three pipelines and prints `startup/teardown`
+twice. One such run of the CLI, with other jobs on the host (load average 15
+to 30), in seconds:
+
+| Between | `teardown` | `stitching` | `pipeline` | `video` | `first-batch` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Alignment and the mask pass | 1.25 | 2.70 | 0.17 | 7.44 | 0.11 |
+| The mask pass and playback | 1.17 | 4.22 | 0.52 | 9.78 | 0.05 |
+
+Each teardown is the fixed second in the destruction of the graph and little
+else: the graceful stop took 0.05 s. `stitching` is the configuration again:
+1.3 s for the bit depth of the fourteen chapters (`bit-depth`) and 1.0 and
+2.7 s for the check of the saved artifacts (`artifacts`). `video` holds the
+stitcher's load.
+
+The capture of the frame a mask is made from and the dialogs' own work still
+have phase boundaries only.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
-of each step; `--steps` lists every record in time order. It reads a desktop
-run log, the desktop's diagnostics `events.log`, or a capture of the CLI's
-stdout whose lines begin with epoch seconds and a fraction. hstream-cli's own
-diagnostics `events.log` is not enough: it holds only what passes GLib's print
-handler, which leaves out most stage records, the dialog records and every
+of each step; `--steps` lists every record in time order and `--run N` reads
+the Nth run of a log that holds several. It reads a desktop run log, the
+desktop's diagnostics `events.log`, or a capture of the CLI's stdout whose
+lines begin with epoch seconds and a fraction. hstream-cli's own diagnostics
+`events.log` is not enough: it holds only what passes GLib's print handler,
+which leaves out most stage records, the dialog records and every
 `HSTREAM_TIMING` record. Its lines are filed under `stdout` and `stderr`; the
 tool knows it by that and says so. A finished calibration without a feature
 or canvas record is no sign of one: a Program run that only makes its rink
@@ -189,16 +278,29 @@ mask prints just that. Operator time in the leveling, crop and scoreboard
 dialogs is shown and kept out of the machine total, together with whatever
 the dialog computes in that interval.
 
-A log is read as one run. The desktop opens a run with an `archive job log:`,
-`stitching calibration clean command` or `pipeline command` line, and the
-clock starts at the first of them. A run log begins with its
-`archive job log:` line, written at Play; whatever a session logged before
-its run is the operator's. Clean and the Play that follows are one run, so a
-pause between them is counted. The next such line after the run's pipeline
-command opens another run. The desktop's `events.log` covers a whole session
-and can hold several: the tool shows the first and says how many there are. A
-log without these lines, such as a capture of the CLI, is one run from its
-first line.
+A log is read as one run. The desktop opens a run with an `archive job log:`
+line, the line that opens a cleanup or a `pipeline command` line, and the
+clock starts at the first of them. A cleanup opens with
+`stitching calibration invalidation`, or with
+`stitching calibration clean command` in the log of an older desktop, which
+ran `hstream-cli --clean` for it; both read the same way. A run log begins
+with its `archive job log:` line, written at Play; whatever a session logged
+before its run is the operator's. Clean and the Play that follows are one
+run. The next such line after the run's pipeline command opens another run.
+The desktop's `events.log` covers a whole session and can hold several: the
+tool shows the first, lists the line and the time at which each one opens,
+and reads another with `--run N`. A log without these lines, such as a
+capture of the CLI, is one run from its first line.
+
+Before the pipeline command the phases are the desktop's. `Clean Stitching`
+runs to the `stitching calibration clean complete` line. From there to the
+first line of Play is `between Clean and Play`: the operator's, and left out
+of the machine total. The first line of Play is one that opens a run, or
+`pipeline start waiting` or `stitching calibration required:`, which a Play
+logs before it cleans. Clean reloads the controls after its last line, about
+0.2 s that this counts as the operator's. Play is `Play before its cleanup`
+up to the line that opens its cleanup and `Play's cleanup and launch` from
+there, or `Play up to the pipeline launch` when it cleans nothing.
 
 ## Reproducing
 
@@ -286,7 +388,7 @@ variable that is set but unusable fails the case. `HSTREAM_UI_E2E_TIMEOUT_MS`
 can raise the case's 300 s limit. The case waits for the operations a game
 load starts before it clicks Clean, and fails at once unless the log then
 reports `stitching calibration clean complete`: a busy admission or a failed
-helper only leaves a line in the log, a disabled button ignores the click, and
+cleanup only leaves a line in the log, a disabled button ignores the click, and
 Play would then run on a game that was never cleaned. If Play opens the
 ownership dialog, the case closes it and fails instead of blocking in the
 click.
@@ -300,7 +402,7 @@ dialogs. What each step has to become:
 
 | Step | Today | Budget |
 | --- | ---: | ---: |
-| `hstream-cli --clean` helper process | 1.0 to 3.2 s | 0, removed |
+| `hstream-cli --clean` helper process | removed; Play's cleanup in process takes 0.03 to 0.05 s | 0, removed |
 | Process start to the captured frames | 5.2 to 13.0 s | 2.0 s |
 | Stills: download, encode what is kept, tag | 39.8 s | 1.5 s |
 | Match features | 6.2 s | 1.0 s |
@@ -318,14 +420,19 @@ Program mode, not to 5 s. The table says where each step has to go. It does
 not claim that 5 s is reached. The six rows of the solve (stills, features,
 Hugin, maps, publication, stitcher load) are 5.3 s of it.
 
-The budgets of the other six rows are provisional. Those steps have phase
-boundaries only, and each needs its own records before it can be held to a
-number.
+The budgets of the other six rows are provisional. The start of the process
+and the restart after the solve have their own records now; the two dialogs
+and the mask pass have phase boundaries only, and need records before they
+can be held to a number.
 
 Today's column is not one run. The solve's rows are timeline 3's and the
-dialog rows timeline 2's. The ranges span the timelines: the helper at Play
-took 1.0 s in timeline 2 and 3.2 s in timeline 1 (the Clean click's own helper
-comes before Play), the process reached its frames in 5.2 s in
-timeline 3 and in 13.0 s in timeline 1, and the rebuild took 3.3 s in timeline
-2 and 14.9 s for the playback graph in timeline 1. The mask pass is the range
-given under "What the time is spent on".
+dialog rows timeline 2's. The ranges span the timelines: the process reached
+its frames in 5.2 s in timeline 3 and in 13.0 s in timeline 1, and the rebuild
+took 3.3 s in timeline 2 and 14.9 s for the playback graph in timeline 1. The
+mask pass is the range given under "What the time is spent on".
+
+The helper's row holds what replaced it. The helper at Play took 1.0 s in
+timeline 2 and 3.2 s in timeline 1. Play's own cleanup in the desktop's
+process took 0.03 to 0.05 s in ten runs of timeline 2's flow, where the Clean
+before it had left nothing to delete. The Clean click's cleanup, 0.13 to
+0.57 s in those runs, comes before Play and is outside the interval.
