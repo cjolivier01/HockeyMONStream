@@ -55,8 +55,8 @@ constexpr int kMaximumCanvasDimension = 1 << 30;
 // Transform evaluations a camera: the 16-pixel grid of a crop of about 536 million pixels, twice
 // what an image may have. A project's crop is its whole canvas when it has none, and an automatic
 // canvas holds more than the cameras cover: the reference pair leveled at (0, -34, 4.3) asks for
-// 22422x15220, which is 1,341,775 nodes that pano_trafo answers in 1.5 s, and its cameras cover
-// 21471x11613 of it.
+// 22421x15219, which is 1,341,775 nodes that pano_trafo answers in 1.6 s, and its cameras cover
+// 21471x11612 of it.
 constexpr int64_t kMaximumGridNodes = int64_t{1} << 21;
 // What the artifact validators and the live stitcher's loaders accept of a decoded image.
 constexpr int kMaximumImageSide = 65536;
