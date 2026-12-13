@@ -194,7 +194,12 @@ from the projection to the published generation.
 
 The three runs below timeline 3 each went on to "Playback restarted". Two
 earlier in-process runs with the game on NFS gave 4.6 and 4.0 s for the phase,
-and one on local disk 2.8 s.
+and one on local disk 2.8 s. Two later ones on local disk, with the seam's
+edge count and the bounds on what is published in place, gave 2.4 and 4.8 s
+for the phase and 1.22 and 2.85 s for the render. The eight files the second
+of them published are byte-identical to the ones the two in-process runs in
+the table published. A third, started with the machine's load near 50, spent
+9.6 s in the write of `panorama.tif` alone.
 
 The stitcher load that follows the phase is not part of this change, and it
 does not care which renderer made the files: 12.3 s after the in-process run
@@ -224,7 +229,9 @@ These are `HSTREAM_TIMING` records of scope `calibration` like the others.
 or fails prints none. `render-seam` carries the length of the camera boundary
 and how much of it lies on a camera's image edge, the two numbers a layout is
 declined by: `boundary 7949 px, 4 on an image edge` for the uncropped project
-below and `boundary 5457 px, 0 on an image edge` for the cropped one.
+below and `boundary 5457 px, 0 on an image edge` for the cropped one. The
+table's run is from before that count; with it `render-seam` took 0.05 s in
+the faster of the two later runs.
 
 The render waits first on the two stills, which the same process wrote as PNG
 seconds earlier (0.67 s to decode), and on the transform with its maps and
