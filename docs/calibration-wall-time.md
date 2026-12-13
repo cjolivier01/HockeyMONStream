@@ -1629,7 +1629,9 @@ The price is 543 MB of disk a game, and 0.1 to 0.2 s on NFS on a host with
 idle cores. The uncompressed panorama's samples are the base's: the two files
 differ in one byte of 716,304,660, the last digit of the TIFF software tag.
 With no RGBA remaps to write beside it, the panorama's strips are composed on
-eight threads instead of four.
+eight threads instead of four: 0.47, 0.53 and 0.47 s against 0.61, 0.55 and
+0.58 s on local disk, and 0.82, 0.83 and 0.85 s against 1.03, 0.87 and 0.87 s
+on NFS, at a load average of 8 to 9.
 
 A canvas wider than the reference has larger maps: a leveled view without a
 crop, 21471x11613 with camera rectangles of 148 and 153 megapixels, has x maps
