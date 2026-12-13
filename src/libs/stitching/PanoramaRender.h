@@ -144,8 +144,14 @@ absl::StatusOr<PanoramaMaps> ComputePanoramaMaps(
 // reference pair, each view framed as a calibration frames it, with an
 // automatic field of view and canvas. The default framing, the baseline rink
 // profiles, the reference leveling (0, -34, 4.3) and the saved, cropped
-// calibration have 0 to 4 such pixels at full size, and over 208 renders at
-// canvas sizes from 6.25% up at most 13, with 6 or fewer in 202. The rolled
+// calibration have 0 to 4 such pixels at full size, and at most 13 over 203
+// renders at 38 canvas sizes from 6% of full size up (13 sizes for the saved
+// one), with 6 or fewer in 197. Those sizes are samples. Between them a view
+// that ships can have more: scaled as a stitched-width cap scales a canvas,
+// the first baseline rink profile, (0, -23.8, 4.3), is declined at 5 of the
+// 193 caps from 4096 to 16384 in steps of 64, with 17 to 27 such pixels, and
+// has exactly 16 at 9216. None of the five is a multiple of 256, the step of
+// the Max stitched width control. That sweep was made in review. The rolled
 // views looked at have them in one run at a tip of the overlap. Seen at twice
 // full size, runs of 11 to 44 pixels where the picture is plain and of 15 and
 // 20 across a beam show at most a faint step, runs of 36, 56 and 77 across the

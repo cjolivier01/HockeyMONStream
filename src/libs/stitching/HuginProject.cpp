@@ -3666,8 +3666,11 @@ std::string one_line(std::string text) {
 }
 
 // The status of a render the calibration recovered from, for its log line: the code's name in
-// lower case and the message. The failure synthesis (stitching/CalibrationFailure) takes a line
-// with a status code in upper case for what ended a calibration, and this status ended nothing.
+// lower case and the message. The readers of the log take a line with a status code in upper case
+// for what ended a calibration, and this status ended nothing. They are the failure synthesis
+// (stitching/CalibrationFailure), the Stitching Experiments dialog's scan of a failed candidate's
+// output (candidate_process_error) and the browser's calibration progress dialog. All three match
+// case.
 std::string recovered_status(const absl::Status& status) {
   std::string code = absl::StatusCodeToString(status.code());
   for (char& character : code)

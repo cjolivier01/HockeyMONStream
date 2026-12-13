@@ -369,8 +369,14 @@ render with more than 16 boundary pixels on an image edge is declined: of 86
 rotated views of this pair at full size, most of them rolled by 3 to 10
 degrees, 33 render in process and the others take `nona` and `enblend`. The
 default framing, the baseline rink profiles, the reference leveling and the
-saved calibration render at every canvas size tried, 208 renders from 6.25%
-of full size up. `docs/dynamic-one-pass-stitching.md` has the counts.
+saved calibration render at every canvas size sampled, 203 renders at 38
+sizes from 6% of full size up. The smallest was asked for as 6.25%;
+`pano_modify --canvas=N%` reads a whole percent. The samples are not every
+size. Scaled as a stitched-width cap scales a canvas, the first baseline rink
+profile, (0, -23.8, 4.3), is declined at 5 of the 193 caps from 4096 to 16384
+in steps of 64, in a sweep made in review, and takes `nona` and `enblend`
+there. None of the five is a multiple of 256, the step of the Max stitched
+width control. `docs/dynamic-one-pass-stitching.md` has the counts.
 
 ### Against the live stitcher
 
@@ -409,6 +415,17 @@ There the two differ by a few levels because they weigh the cameras
 differently where the cameras disagree, around near objects most of all. Two
 wider versions of the renderer's blend were tried against the live picture and
 both were further from it, so its reach stays as it is.
+
+Where the camera boundary follows an image edge, `panorama.tif` can be wrong
+in a way of its own. A pixel one camera alone covers on the other camera's
+side of the seam takes the renderer's correction for that side, which the
+live stitcher does not use. In one accepted render found in review, the
+default view rotated by (0, 10, 6) at a quarter of its automatic size, 241
+such pixels of `panorama.tif` are black at a tip of the overlap where their
+camera is not. That rotation is a stress view, and the stitcher's picture of
+it was not made. The seam bounds keep such a stretch short;
+`docs/dynamic-one-pass-stitching.md` describes the case and what is left to
+change.
 
 With `stitching.minimize_blend` on, hm-cupano blends only inside the box around
 the seam's label changes plus 128 pixels, and copies camera pixels everywhere
