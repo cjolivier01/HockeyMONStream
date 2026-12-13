@@ -87,10 +87,15 @@ class LoadSnapshotScratch {
   static std::string UserDirectoryName();
 
   // Null when no candidate qualifies; the caller keeps its copy in the game.
-  // `bytes` is the size of what the caller is about to copy.
+  // `bytes` is the size of what the caller is about to copy. `refusal` is
+  // written only with a null result and then says why, one clause for each
+  // candidate in the order they were tried:
+  // "/var/tmp/hstream-stitch-load-1000-0123456789abcdef belongs to another
+  // user". The words are for a log line and name no status code.
   static std::unique_ptr<LoadSnapshotScratch> Create(
       uint64_t bytes,
-      const std::vector<std::filesystem::path>& candidates = Candidates());
+      const std::vector<std::filesystem::path>& candidates = Candidates(),
+      std::string* refusal = nullptr);
 
   // The `bytes` of this process's latest Create call. Tests only: nothing else
   // shows that a load asks for the size of what it copies.

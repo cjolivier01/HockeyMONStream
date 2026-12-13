@@ -31,6 +31,38 @@ bool expect(bool condition, const std::string& message) {
   return condition;
 }
 
+// A refusal is printed in a log line. A reader that keeps lines by status code
+// must not find one in it.
+bool names_no_status_code(const std::string& text) {
+  for (const char* code :
+       {"CANCELLED",
+        "UNKNOWN",
+        "INVALID_ARGUMENT",
+        "DEADLINE_EXCEEDED",
+        "NOT_FOUND",
+        "ALREADY_EXISTS",
+        "PERMISSION_DENIED",
+        "RESOURCE_EXHAUSTED",
+        "FAILED_PRECONDITION",
+        "ABORTED",
+        "OUT_OF_RANGE",
+        "UNIMPLEMENTED",
+        "INTERNAL",
+        "UNAVAILABLE",
+        "DATA_LOSS",
+        "UNAUTHENTICATED"}) {
+    if (text.find(code) != std::string::npos)
+      return false;
+  }
+  return text.find('\n') == std::string::npos;
+}
+
+// Why Create refuses these candidates, or nothing when it accepts one.
+std::string refusal_of(uint64_t bytes, const std::vector<fs::path>& candidates) {
+  std::string refusal;
+  return LoadSnapshotScratch::Create(bytes, candidates, &refusal) ? std::string() : refusal;
+}
+
 unsigned long filesystem_type(const fs::path& directory) {
   struct statfs filesystem{};
   return ::statfs(directory.c_str(), &filesystem) == 0 ? static_cast<unsigned long>(filesystem.f_type) : 0UL;
@@ -164,6 +196,20 @@ int main() {
       ok &= expect(!fs::exists(directory), "releasing a snapshot must remove it and its files");
       ok &= expect(!fs::exists(root / "missing") && !fs::exists(user_root(root)), "unusable candidates stay untouched");
     }
+    // Each candidate that is passed over is named with what is wrong with it,
+    // in the order they were tried.
+    const std::string why = refusal_of(1, {root / "missing", "relative/path", root / "a-file"});
+    ok &= expect(
+        why ==
+            (root / "missing").string() +
+                " is not an absolute path to a directory; relative/path is not an "
+                "absolute path to a directory; " +
+                (root / "a-file").string() + " is not an absolute path to a directory",
+        "every refused candidate must be named with its reason: " + why);
+    std::string untouched = "as it was";
+    ok &= expect(
+        LoadSnapshotScratch::Create(1, {candidate}, &untouched) != nullptr && untouched == "as it was",
+        "a reason is written only when no candidate is used");
   }
 
   // A snapshot may take at most half of what is free.
@@ -180,6 +226,14 @@ int main() {
     ok &=
         expect(LoadSnapshotScratch::Create(available / 4, {candidate}) != nullptr, "a snapshot that fits is accepted");
     ok &= expect(LoadSnapshotScratch::Create(1, {}) == nullptr, "no candidate means no scratch");
+    ok &= expect(refusal_of(1, {}) == "no scratch directory was offered", "no candidate must be said so");
+    const std::string full = refusal_of(available, {candidate});
+    ok &= expect(
+        full ==
+                user_root(candidate).string() + " has less free space than twice the snapshot's " +
+                    std::to_string(available) + " bytes" &&
+            names_no_status_code(full),
+        "a snapshot that does not fit must be refused for its size: " + full);
     ok &= expect(
         LoadSnapshotScratch::Create(available / 4 + 1, {}) == nullptr &&
             LoadSnapshotScratch::LastRequestedBytesForTesting() == available / 4 + 1,
@@ -200,6 +254,13 @@ int main() {
     ok &= expect(
         LoadSnapshotScratch::Create(1, {linked_candidate}) == nullptr && snapshot_count(candidate) == 0,
         "a per-user directory that is a symbolic link must be refused");
+    const std::string why = refusal_of(1, {open_candidate, linked_candidate});
+    ok &= expect(
+        why ==
+                user_root(open_candidate).string() + " is open to other users; " +
+                    user_root(linked_candidate).string() + " is a symbolic link" &&
+            names_no_status_code(why),
+        "a directory open to others and one that is a link must each be named with its reason: " + why);
     auto fallback = LoadSnapshotScratch::Create(1, {open_candidate, linked_candidate, candidate});
     ok &= expect(
         fallback && fallback->directory().parent_path() == user_root(candidate),
@@ -218,11 +279,11 @@ int main() {
         ::stat(user_root(foreign).c_str(), &made) == 0 && made.st_uid == ::geteuid() && (made.st_mode & 07777) == 0700,
         "the per-user directory must be this user's alone before the owner is changed");
     ::setenv("HM_TEST_STITCH_SCRATCH_OWNER", std::to_string(::geteuid() + 1).c_str(), 1);
-    const bool refused = LoadSnapshotScratch::Create(1, {foreign}) == nullptr;
+    const std::string why = refusal_of(1, {foreign});
     ::unsetenv("HM_TEST_STITCH_SCRATCH_OWNER");
     ok &= expect(
-        refused && snapshot_count(foreign) == 0,
-        "a per-user directory that another user owns must be refused and left empty");
+        why == user_root(foreign).string() + " belongs to another user" && snapshot_count(foreign) == 0,
+        "a per-user directory that another user owns must be refused, said so, and left empty: " + why);
     ok &= expect(
         LoadSnapshotScratch::Create(1, {foreign}) != nullptr,
         "the same directory must be accepted again by the user who owns it");
@@ -232,8 +293,9 @@ int main() {
   if (filesystem_type("/dev/shm") == 0x01021994UL) {
     const bool existed = fs::exists(user_root("/dev/shm"));
     ok &= expect(
-        LoadSnapshotScratch::Create(1, {"/dev/shm"}) == nullptr && fs::exists(user_root("/dev/shm")) == existed,
-        "tmpfs must be refused as snapshot scratch");
+        refusal_of(1, {"/dev/shm"}) == "/dev/shm is not on a local disk filesystem" &&
+            fs::exists(user_root("/dev/shm")) == existed,
+        "tmpfs must be refused as snapshot scratch and said to be no local disk");
   } else {
     std::cout << "note: /dev/shm is not tmpfs here; the tmpfs refusal was not exercised\n";
   }
@@ -242,11 +304,12 @@ int main() {
   // modification times, which the load compares with the stills' in the game.
   {
     ::setenv("HM_TEST_STITCH_SCRATCH_TIMESTAMPS", "seconds", 1);
-    const bool refused = LoadSnapshotScratch::Create(1, {candidate}) == nullptr;
+    const std::string why = refusal_of(1, {candidate});
     ::unsetenv("HM_TEST_STITCH_SCRATCH_TIMESTAMPS");
     ok &= expect(
-        refused && snapshot_count(candidate) == 0,
-        "scratch that keeps whole-second timestamps must be refused and left empty");
+        why == user_root(candidate).string() + " does not keep timestamps to the nanosecond" &&
+            snapshot_count(candidate) == 0,
+        "scratch that keeps whole-second timestamps must be refused, said so, and left empty: " + why);
     ok &= expect(
         LoadSnapshotScratch::Create(1, {candidate}) != nullptr,
         "the same scratch must be accepted when it gives back the nanoseconds it was given");
@@ -385,7 +448,8 @@ int main() {
         waited >= std::chrono::milliseconds(500) && waited < std::chrono::seconds(20),
         "a held lock must be waited for, and not without a bound");
     ok &= expect(
-        LoadSnapshotScratch::Create(1, {busy}) == nullptr, "a held lock and no other candidate means no scratch");
+        refusal_of(1, {busy}) == user_root(busy).string() + " stayed locked by another process",
+        "a held lock and no other candidate means no scratch, and the lock is the reason given");
     ok &= expect(snapshot_count(busy) == 0, "a candidate that was passed over must hold no snapshot");
     if (holder > 0) {
       ::kill(holder, SIGKILL);

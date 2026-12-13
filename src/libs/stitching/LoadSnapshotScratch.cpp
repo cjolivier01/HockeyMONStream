@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -119,15 +120,17 @@ uid_t expected_owner() {
   return ::geteuid();
 }
 
-bool lock_root(int descriptor) {
+// 0 when the lock was taken, EWOULDBLOCK when another process kept it for the
+// whole wait, and otherwise the error that says the directory cannot be locked.
+int lock_root(int descriptor) {
   for (int attempt = 0; attempt < kRootLockAttempts; ++attempt) {
     if (::flock(descriptor, LOCK_EX | LOCK_NB) == 0)
-      return true;
+      return 0;
     if (errno != EWOULDBLOCK && errno != EINTR)
-      return false;
+      return errno;
     ::usleep(kRootLockRetryMicroseconds);
   }
-  return false;
+  return EWOULDBLOCK;
 }
 
 std::vector<std::string> entry_names(int directory, bool snapshots_only) {
@@ -217,41 +220,94 @@ std::string LoadSnapshotScratch::UserDirectoryName() {
 
 std::unique_ptr<LoadSnapshotScratch> LoadSnapshotScratch::Create(
     uint64_t bytes,
-    const std::vector<fs::path>& candidates) {
+    const std::vector<fs::path>& candidates,
+    std::string* refusal) {
   last_requested_bytes.store(bytes, std::memory_order_relaxed);
+  // One clause for each candidate that is passed over, in the order they were
+  // tried. The caller prints it, so the words are plain: no status code and
+  // no errno name, which a reader that keeps lines by such tokens would take
+  // for the cause of a failure.
+  std::string reasons;
+  const auto refuse = [&reasons](const fs::path& where, const std::string& why) {
+    reasons += (reasons.empty() ? "" : "; ") + where.string() + " " + why;
+  };
+  const auto system_error = [](int error) { return " (" + std::string(std::strerror(error)) + ")"; };
+  const auto none = [&]() -> std::unique_ptr<LoadSnapshotScratch> {
+    if (refusal != nullptr)
+      *refusal = reasons.empty() ? "no scratch directory was offered" : reasons;
+    return nullptr;
+  };
   // Without a name for this host there is no directory that is this host's
   // alone, and so no scratch.
   const std::string user_directory = UserDirectoryName();
-  if (user_directory.empty())
-    return nullptr;
+  if (user_directory.empty()) {
+    reasons = "this host's name could not be hashed";
+    return none();
+  }
   // What dead processes left goes first, under every candidate: this load's
   // own copy may never be put where theirs was.
   for (const fs::path& candidate : candidates)
     sweep_candidate(candidate, user_directory);
   for (const fs::path& candidate : candidates) {
     std::error_code error;
-    if (!candidate.is_absolute() || !fs::is_directory(candidate, error) || error || !on_local_disk(candidate))
+    if (!candidate.is_absolute() || !fs::is_directory(candidate, error) || error) {
+      refuse(candidate, "is not an absolute path to a directory");
       continue;
+    }
+    if (!on_local_disk(candidate)) {
+      refuse(candidate, "is not on a local disk filesystem");
+      continue;
+    }
     const fs::path root = candidate / user_directory;
-    if (::mkdir(root.c_str(), 0700) != 0 && errno != EEXIST)
+    if (::mkdir(root.c_str(), 0700) != 0 && errno != EEXIST) {
+      refuse(root, "cannot be created" + system_error(errno));
       continue;
+    }
     // A shared candidate such as /var/tmp is writable by everyone: accept only
     // a real directory that this user owns and nobody else can enter.
     Descriptor root_descriptor{::open(root.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)};
     struct stat owner{};
-    if (root_descriptor.value < 0 || ::fstat(root_descriptor.value, &owner) != 0 || owner.st_uid != expected_owner() ||
-        (owner.st_mode & 0077) != 0 || !lock_root(root_descriptor.value)) {
+    if (root_descriptor.value < 0 || ::fstat(root_descriptor.value, &owner) != 0) {
+      const int open_error = errno;
+      struct stat link{};
+      const bool is_link = ::lstat(root.c_str(), &link) == 0 && S_ISLNK(link.st_mode);
+      refuse(root, is_link ? "is a symbolic link" : "cannot be opened as a directory" + system_error(open_error));
+      continue;
+    }
+    if (owner.st_uid != expected_owner()) {
+      refuse(root, "belongs to another user");
+      continue;
+    }
+    if ((owner.st_mode & 0077) != 0) {
+      refuse(root, "is open to other users");
+      continue;
+    }
+    if (const int lock_error = lock_root(root_descriptor.value); lock_error != 0) {
+      refuse(
+          root,
+          lock_error == EWOULDBLOCK ? "stayed locked by another process"
+                                    : "cannot be locked" + system_error(lock_error));
       continue;
     }
     // Room is judged after the cleanup, which may be what makes it.
     remove_abandoned_snapshots(root_descriptor.value);
-    if (!on_local_disk(root) || !has_room(root, bytes))
+    if (!on_local_disk(root)) {
+      refuse(root, "is not on a local disk filesystem");
       continue;
+    }
+    if (!has_room(root, bytes)) {
+      refuse(root, "has less free space than twice the snapshot's " + std::to_string(bytes) + " bytes");
+      continue;
+    }
     std::string pattern = (root / (std::string(kSnapshotPrefix) + "XXXXXX")).string();
-    if (::mkdtemp(pattern.data()) == nullptr)
+    if (::mkdtemp(pattern.data()) == nullptr) {
+      refuse(root, "cannot hold a new directory" + system_error(errno));
       continue;
+    }
     const int descriptor = ::open(pattern.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
-    if (descriptor < 0 || ::flock(descriptor, LOCK_EX | LOCK_NB) != 0 || !keeps_nanoseconds(descriptor)) {
+    const bool locked = descriptor >= 0 && ::flock(descriptor, LOCK_EX | LOCK_NB) == 0;
+    if (!locked || !keeps_nanoseconds(descriptor)) {
+      refuse(root, locked ? "does not keep timestamps to the nanosecond" : "gave a directory that cannot be locked");
       if (descriptor >= 0)
         ::close(descriptor);
       ::rmdir(pattern.c_str());
@@ -259,7 +315,7 @@ std::unique_ptr<LoadSnapshotScratch> LoadSnapshotScratch::Create(
     }
     return std::unique_ptr<LoadSnapshotScratch>(new LoadSnapshotScratch(std::move(pattern), descriptor));
   }
-  return nullptr;
+  return none();
 }
 
 uint64_t LoadSnapshotScratch::LastRequestedBytesForTesting() {

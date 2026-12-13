@@ -2439,6 +2439,9 @@ struct StitchingArtifactLoadSnapshot::Impl {
       refresh_manifest_after_cleanup(source_directory);
   }
   std::unique_ptr<LoadSnapshotScratch> scratch;
+  // Why a stable copy is in the game and not on scratch, for the load's
+  // timing record.
+  std::string in_game_reason;
   bool removed_stale_snapshots{false};
   fs::path directory;
   fs::path source_directory;
@@ -2570,9 +2573,13 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
   // A stable snapshot is a copy, and belongs on local disk when the host has
   // room for it. The symlink snapshot of a trusted filesystem stays in the game.
   std::unique_ptr<Impl> snapshot_impl;
+  std::string in_game_reason;
   const char* in_game = std::getenv(kLoadSnapshotInGameVariable);
-  if (stable_validation_snapshot && (in_game == nullptr || std::string_view(in_game) != "1")) {
-    if (auto scratch = LoadSnapshotScratch::Create(snapshot_bytes)) {
+  if (stable_validation_snapshot && in_game != nullptr && std::string_view(in_game) == "1") {
+    in_game_reason = "kept there by the diagnostic switch";
+  } else if (stable_validation_snapshot) {
+    if (auto scratch =
+            LoadSnapshotScratch::Create(snapshot_bytes, LoadSnapshotScratch::Candidates(), &in_game_reason)) {
       snapshot_impl = std::make_unique<Impl>(scratch->directory(), game_dir);
       snapshot_impl->scratch = std::move(scratch);
       snapshot_impl->removed_stale_snapshots = removed_stale_snapshots;
@@ -2598,10 +2605,12 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
               << "); making it in the game" << std::endl;
     snapshot_impl.reset();
     HM_ASSIGN_OR_RETURN(snapshot_impl, create_in_game());
+    in_game_reason = "the copy on local scratch failed";
     exposed = expose_artifacts(*snapshot_impl);
   }
   HM_RETURN_IF_ERROR(exposed);
   Impl* snapshot_impl_ptr = snapshot_impl.get();
+  snapshot_impl_ptr->in_game_reason = std::move(in_game_reason);
   snapshot_impl_ptr->artifacts = std::move(artifacts);
   auto snapshot = std::make_unique<StitchingArtifactLoadSnapshot>(std::move(snapshot_impl));
   HM_RETURN_IF_ERROR(
@@ -2741,10 +2750,12 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
     HM_ASSIGN_OR_RETURN(created_snapshot, create_stitching_artifact_snapshot(game_dir, stable_load_snapshot));
     std::unique_ptr<StitchingArtifactLoadSnapshot> snapshot = std::move(created_snapshot.snapshot);
     StitchingArtifactLoadSnapshot::Impl* snapshot_impl = created_snapshot.impl;
+    // The record says where the snapshot is, and for a copy kept in the game
+    // why scratch was not used. Nothing else in a log does.
     load_step->set_detail(
-        snapshot_impl->scratch     ? "copy on local scratch"
-            : stable_load_snapshot ? "copy in the game"
-                                   : "pinned files");
+        snapshot_impl->scratch     ? std::string("copy on local scratch")
+            : stable_load_snapshot ? "copy in the game: " + snapshot_impl->in_game_reason
+                                   : std::string("pinned files"));
     if (stable_load_snapshot) {
       HM_RETURN_IF_ERROR(wait_at_test_stitch_phase(
           "HM_TEST_STITCH_STABLE_VALIDATION_DELAY_MS",

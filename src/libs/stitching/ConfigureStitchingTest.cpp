@@ -2919,7 +2919,7 @@ bool expect_load_never_reflinks_and_reports_its_parts(const fs::path& tmpdir) {
       count_timing_records(stable_records, "load-identity") == 1 &&
       stable_records.find(" detail=copy on local scratch\n") != std::string::npos;
   const bool in_game_parts = count_timing_records(in_game_records, "load-snapshot") == 1 &&
-      in_game_records.find(" detail=copy in the game\n") != std::string::npos;
+      in_game_records.find(" detail=copy in the game: kept there by the diagnostic switch\n") != std::string::npos;
   if (!reliable_parts || !stable_parts || !in_game_parts) {
     std::cerr << "a load must report each of its parts once and where its snapshot is:\n"
               << reliable_records << "---\n"
@@ -3196,7 +3196,9 @@ bool expect_managed_run_keeps_its_snapshot_in_owned_storage(const fs::path& tmpd
         : fs::path();
   };
   const fs::path managed_with_runtime = snapshot_parent(true, true);
-  const fs::path managed_without_runtime = snapshot_parent(true, false);
+  fs::path managed_without_runtime;
+  const std::string refused_records =
+      capture_stdout(dir / "refused-records.txt", [&] { managed_without_runtime = snapshot_parent(true, false); });
   const bool node_scratch_untouched = !fs::exists(node_snapshots);
   // The same host scratch is taken by a run that is not managed: it was usable.
   const fs::path unmanaged_without_runtime = snapshot_parent(false, false);
@@ -3214,6 +3216,16 @@ bool expect_managed_run_keeps_its_snapshot_in_owned_storage(const fs::path& tmpd
               << managed_with_runtime << ", without one " << managed_without_runtime
               << ", host scratch untouched=" << node_scratch_untouched << ", unmanaged without one "
               << unmanaged_without_runtime << std::endl;
+    return false;
+  }
+  // The load's record says why the copy is in the game: the one directory the
+  // run was offered, and what is wrong with it.
+  const std::string reason =
+      " detail=copy in the game: " + (dir / "no-such-runtime").string() + " is not an absolute path to a directory\n";
+  if (count_timing_records(refused_records, "load-snapshot") != 1 ||
+      refused_records.find(reason) == std::string::npos) {
+    std::cerr << "a load that keeps its copy in the game must say why scratch was not used:\n"
+              << refused_records << std::endl;
     return false;
   }
   return true;
@@ -3235,16 +3247,19 @@ bool expect_failed_scratch_copy_falls_back_to_the_game(const fs::path& tmpdir) {
   bool paused = false;
   bool blocked = false;
   absl::StatusOr<hm::stitching::LockedStitchingArtifacts> load = absl::UnknownError("not started");
+  std::string records;
   const std::string notices = capture_stream(STDERR_FILENO, dir / "notices.txt", [&] {
-    load = load_paused_at(
-        dir,
-        "LOAD_SNAPSHOT",
-        [&] {
-          // The snapshot directory exists and is still empty: make it refuse new files.
-          const auto snapshots = snapshot_directories(scratch_snapshot_root(), "snapshot-");
-          blocked = snapshots.size() == 1 && ::chmod(snapshots[0].c_str(), 0500) == 0;
-        },
-        &paused);
+    records = capture_stdout(dir / "records.txt", [&] {
+      load = load_paused_at(
+          dir,
+          "LOAD_SNAPSHOT",
+          [&] {
+            // The snapshot directory exists and is still empty: make it refuse new files.
+            const auto snapshots = snapshot_directories(scratch_snapshot_root(), "snapshot-");
+            blocked = snapshots.size() == 1 && ::chmod(snapshots[0].c_str(), 0500) == 0;
+          },
+          &paused);
+    });
   });
   ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
   const bool in_game = load.ok() && load->artifact_lock && load->load_snapshot &&
@@ -3267,6 +3282,10 @@ bool expect_failed_scratch_copy_falls_back_to_the_game(const fs::path& tmpdir) {
       notices.find("PERMISSION_DENIED") != std::string::npos) {
     std::cerr << "a load that leaves its scratch for the game must say so without a status code: " << notices
               << std::endl;
+    return false;
+  }
+  if (records.find(" detail=copy in the game: the copy on local scratch failed\n") == std::string::npos) {
+    std::cerr << "the load's record must say that the copy on scratch failed:\n" << records << std::endl;
     return false;
   }
   return true;
