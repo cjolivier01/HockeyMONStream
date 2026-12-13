@@ -3687,8 +3687,8 @@ std::string one_line(std::string text) {
   return text;
 }
 
-// Maps, their RGBA remaps, the seam and the panorama in one pass. A declined project is left
-// without any of them for nona and enblend.
+// Maps, each camera's placement file, the seam and the panorama in one pass. A declined project
+// is left without any of them for nona and enblend.
 absl::Status render_natively(const fs::path& staging, const std::function<bool()>& is_cancelled) {
   auto pano_trafo = executable("HM_PANO_TRAFO", "pano_trafo");
   if (!pano_trafo.ok())
@@ -3791,6 +3791,10 @@ absl::Status render_staged_project(
   if (options.mapping_backend == MappingBackend::kNona) {
     bool native = false;
     HM_ASSIGN_OR_RETURN(native, native_stitch_renderer());
+    // The renderer asks the environment for the form of its files. An unknown form is an error
+    // here, where it would otherwise look like a failed render and hand the project to nona.
+    if (native)
+      HM_RETURN_IF_ERROR(PanoramaArtifactFormatFromEnvironment().status());
     // A content crop pads its canvas with margins no camera covers and can leave a camera out.
     // nona and enblend keep that case.
     native = native && !content_crop;

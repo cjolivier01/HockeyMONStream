@@ -636,7 +636,7 @@ cc_library(
   srcs = ["PanoramaRender.cpp"],
   hdrs = ["PanoramaRender.h"],
   include_prefix = INCLUDE_PREFIX,
-  linkopts = ["-ltiff", "-pthread"],
+  linkopts = ["-ltiff", "-lz", "-pthread"],
   visibility = ["//visibility:public"],
   deps = [
     ":canvas_constraint_check",
@@ -911,6 +911,7 @@ CONFIGURE_STITCHING_TEST_DEPS = [
   "@hm-cupano//src/pano:canvas",
   ":canvas_constraint_check",
   ":load_snapshot_scratch",
+  ":panorama_render",
   ":player_frame_selection",
   ":stitching",
   ":transaction_state",

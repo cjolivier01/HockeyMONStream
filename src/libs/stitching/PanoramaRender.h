@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,7 +14,8 @@
 #include "absl/status/statusor.h"
 
 // CPU renderer for the published two-camera stitching artifacts: the uint16
-// coordinate maps, their RGBA remaps, the seam and the panorama still.
+// coordinate maps, each camera's placement file, the seam and the panorama
+// still.
 //
 // The geometry is Hugin's own. The renderer asks `pano_trafo -r` for the
 // panorama-to-image transform on a coarse grid of panorama pixels, interpolates
@@ -158,11 +160,33 @@ absl::StatusOr<cv::Mat> ComposePanorama(
     const std::array<cv::Mat, 2>& stills,
     const std::function<bool()>& is_cancelled = {});
 
+// What a render's files hold. Every reader of the published set takes both
+// forms: the maps, the seam labels and the placements they decode to are the
+// same.
+enum class PanoramaArtifactFormat {
+  // mapping_000N_x.tif and mapping_000N_y.tif are Deflate-compressed strips.
+  // mapping_000N.tif carries the camera's rectangle and placement tags over one
+  // 8-bit sample a pixel, 255 where the camera has a source pixel and 0
+  // elsewhere, instead of the camera's remapped pixels. seam_file.png is a
+  // 1-bit grayscale PNG. panorama.tif is as in the classic form.
+  kCompact,
+  // The layout nona and enblend publish, uncompressed: 16-bit maps, each
+  // camera's RGBA remap in mapping_000N.tif and an 8-bit seam.
+  kClassic,
+};
+
+// HM_STITCH_ARTIFACT_FORMAT in the environment: unset, empty or "compact" for
+// the compact form and "classic" for the classic one. A diagnostic switch, for
+// comparing the two forms; any other value is an error.
+absl::StatusOr<PanoramaArtifactFormat> PanoramaArtifactFormatFromEnvironment();
+
 struct PanoramaArtifactOptions {
   PanoramaTransform transform;
   // Polled from many threads at once: the workers that interpolate, find the seam and fill the
   // strips, and the file writers. It must be safe to call concurrently.
   std::function<bool()> is_cancelled;
+  // Unset: what PanoramaArtifactFormatFromEnvironment says.
+  std::optional<PanoramaArtifactFormat> format;
 };
 
 // Renders `directory/autooptimiser_out.pto` with `left.png` and `right.png`

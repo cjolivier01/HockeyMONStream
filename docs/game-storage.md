@@ -68,6 +68,35 @@ If an explicitly configured working directory resolves inside the game,
 `ConfineWorkDirectory` places it under `_hockeymon/work/` instead. This also
 applies when an output-root plus game ID resolves back to the game itself.
 
+## Stitching artifacts
+
+A calibration publishes one generation of stitching artifacts as flat files of
+`_hockeymon/`: the two Hugin projects, `left.png` and `right.png`, the six
+`mapping_*.tif` files, `seam_file.png`, `panorama.tif`,
+`stitching_canvas_provenance` and the `stitching_generation_id` sidecar. The
+sidecar's fingerprint is a SHA-256 over the bytes of the two projects, the six
+mapping files, the seam and the provenance file, whatever those bytes hold;
+`panorama.tif` and the two stills are outside it.
+`docs/dynamic-one-pass-stitching.md` says what each file means.
+
+What the mapping files and the seam hold depends on who rendered them:
+
+| File | In-process render (`PanoramaRender`) | `nona` and `enblend` |
+| --- | --- | --- |
+| `mapping_000N_x.tif`, `mapping_000N_y.tif` | 16-bit, Deflate-compressed strips | 16-bit, uncompressed |
+| `mapping_000N.tif` | Placement tags over one 8-bit coverage sample a pixel, Deflate-compressed | Placement tags over the camera's RGBA remap |
+| `seam_file.png` | 1-bit grey | 8-bit grey |
+| `panorama.tif` | 16-bit RGBA, uncompressed strips | RGBA, LZW-compressed |
+
+Both columns decode to the same maps, labels and placements, and every reader
+takes either: a game can hold a generation of one kind after one of the other,
+and experiments, promotion and export copy the files as they are. Nothing
+converts an existing generation. A generation that an in-process render
+published before this form existed has the right column's layout with an
+uncompressed panorama, and `HM_STITCH_ARTIFACT_FORMAT=classic` still writes it.
+The seven files the stitcher loads are 25 MB for the 16526x5418 reference
+canvas in the left column and 1.3 GB in the right one.
+
 ## Stitcher load snapshots
 
 A game on a filesystem whose metadata cannot stand in for file content (NFS,
@@ -130,7 +159,7 @@ locks and the new snapshot's are only tried. It is itself waited for one
 second at most, after which the candidate is passed over.
 
 A load never reflinks. A copy on scratch reads each published file once; a
-copy in the game reads and writes files of 16 MiB or less and hands larger
+copy in the game reads and writes files of 64 MiB or less and hands larger
 ones to `copy_file_range`, which on NFS is a copy made by the server. A
 reflink of a file written moments earlier can block for seconds there, so
 neither place depends on how old the artifacts are. In both places

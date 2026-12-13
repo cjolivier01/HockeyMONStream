@@ -857,10 +857,11 @@ bool test_native_renderer(
           TIFFGetField(tiff, TIFFTAG_BITSPERSAMPLE, &bits);
       if (tiff != nullptr)
         TIFFClose(tiff);
+      // The compact form a render has by default: the rectangle over one coverage sample a pixel.
       ok &= expect(
-          tagged && width == 64 && height == 50 && x * xres == 5 + 30 * camera && y * yres == 0 && samples == 4 &&
+          tagged && width == 64 && height == 50 && x * xres == 5 + 30 * camera && y * yres == 0 && samples == 1 &&
               bits == 8,
-          "a native RGBA remap must carry its camera's rectangle");
+          "a native placement file must carry its camera's rectangle over 8-bit coverage");
       const cv::Mat columns = cv::imread((state / (prefix + "_x.tif")).string(), cv::IMREAD_UNCHANGED);
       const cv::Mat rows = cv::imread((state / (prefix + "_y.tif")).string(), cv::IMREAD_UNCHANGED);
       ok &= expect(
@@ -883,6 +884,61 @@ bool test_native_renderer(
             panorama.at<cv::Vec4b>(25, 93) == cv::Vec4b(21, 22, 23, 255),
         "the native panorama must show each camera's pixels on its own side");
   }
+
+  // Promotion copies a generation and validates the copy from its files, as an experiment's
+  // selection does: the compact maps, placement files and seam have to pass as nona's do.
+  if (rendered.ok()) {
+    const fs::path promoted_game = root / "native-promoted-game";
+    fs::create_directories(promoted_game);
+    const auto promoted = HuginProject::PromoteArtifacts(game, promoted_game);
+    if (!promoted.ok())
+      std::cerr << promoted << '\n';
+    bool same = promoted.ok() && !fs::exists(forbidden_ran);
+    for (const char* name :
+         {"mapping_0000.tif",
+          "mapping_0000_x.tif",
+          "mapping_0000_y.tif",
+          "mapping_0001.tif",
+          "mapping_0001_x.tif",
+          "mapping_0001_y.tif",
+          "seam_file.png",
+          "panorama.tif"})
+      same = same && !read_binary_file(saved_state(game) / name).empty() &&
+          read_binary_file(saved_state(promoted_game) / name) == read_binary_file(saved_state(game) / name);
+    ok &= expect(same, "a native generation must be promoted with its compact files as they are");
+  }
+
+  // HM_STITCH_ARTIFACT_FORMAT=classic is the diagnostic switch back to the files a render wrote
+  // before the compact form, and any other value is an error before anything is rendered.
+  ::setenv("HM_STITCH_ARTIFACT_FORMAT", "classic", 1);
+  {
+    const fs::path classic_game = root / "native-classic-form-game";
+    fs::create_directories(classic_game);
+    const auto classic = HuginProject::Configure(classic_game, left, right, matches, options);
+    TIFF* tiff = classic.ok() ? TIFFOpen((saved_state(classic_game) / "mapping_0000.tif").c_str(), "r") : nullptr;
+    uint16_t samples = 0, compression = 0;
+    const bool tagged = tiff != nullptr && TIFFGetField(tiff, TIFFTAG_SAMPLESPERPIXEL, &samples) &&
+        TIFFGetField(tiff, TIFFTAG_COMPRESSION, &compression);
+    if (tiff != nullptr)
+      TIFFClose(tiff);
+    if (!classic.ok())
+      std::cerr << classic << '\n';
+    ok &= expect(
+        classic.ok() && !fs::exists(forbidden_ran) && tagged && samples == 4 && compression == COMPRESSION_NONE,
+        "the classic form must publish each camera's uncompressed RGBA remap");
+  }
+  ::setenv("HM_STITCH_ARTIFACT_FORMAT", "tiny", 1);
+  {
+    const fs::path unknown_game = root / "native-unknown-form-game";
+    fs::create_directories(unknown_game);
+    const auto unknown = HuginProject::Configure(unknown_game, left, right, matches, options);
+    ok &= expect(
+        absl::IsInvalidArgument(unknown) &&
+            unknown.message().find("HM_STITCH_ARTIFACT_FORMAT") != std::string_view::npos &&
+            !fs::exists(forbidden_ran) && !fs::exists(saved_state(unknown_game) / "mapping_0000.tif"),
+        "an unknown artifact form must fail the calibration instead of handing it to nona");
+  }
+  ::unsetenv("HM_STITCH_ARTIFACT_FORMAT");
 
   // A renderer that declines hands the same staging directory to nona and enblend.
   ::setenv("HM_NONA", working_nona.c_str(), 1);
@@ -1540,6 +1596,31 @@ bool test_native_reframe(const std::filesystem::path& root) {
             right.size() == left.size() && opaque(left) != opaque(right) &&
             panorama.at<cv::Vec4b>(16, 0) == opaque(left) && panorama.at<cv::Vec4b>(16, 62) == opaque(right),
         "the native panorama of a reframed view must show each camera on its own side");
+
+    // A second reframe starts from the compact generation the first one published: its maps are
+    // not read, and its stills and project are, as they are of any other generation.
+    auto lock = HuginProject::RecoverAndLock(game);
+    const auto native_generation =
+        lock.ok() ? HuginProject::GenerationId(game, **lock) : absl::StatusOr<std::string>(lock.status());
+    if (lock.ok())
+      lock->reset();
+    request.expected_source_generation = native_generation.ok() ? *native_generation : std::string();
+    request.projection_framing.rotation_degrees = {15, 0, 0};
+    const auto again = HuginProject::Reframe(game, request);
+    if (!again.ok())
+      std::cerr << again << '\n';
+    const auto second_pose = HuginProject::ParseCameraPose(read_text_file(state / "autooptimiser_out.pto"), 0);
+    uint16_t samples = 0, compression = 0;
+    TIFF* placement = again.ok() ? TIFFOpen((state / "mapping_0000.tif").c_str(), "r") : nullptr;
+    const bool compact = placement != nullptr && TIFFGetField(placement, TIFFTAG_SAMPLESPERPIXEL, &samples) &&
+        TIFFGetField(placement, TIFFTAG_COMPRESSION, &compression) && samples == 1 &&
+        compression == COMPRESSION_ADOBE_DEFLATE;
+    if (placement != nullptr)
+      TIFFClose(placement);
+    ok &= expect(
+        native_generation.ok() && again.ok() && !fs::exists(forbidden_ran) && second_pose.ok() &&
+            second_pose->yaw == 15 && compact,
+        "a view must reframe again from the compact generation a native render published");
   }
   ::setenv("HM_PANO_MODIFY", previous_pano.c_str(), 1);
   ::setenv("HM_PTO_GEN", previous_pto.c_str(), 1);
@@ -1633,6 +1714,8 @@ int main(int argc, char** argv) {
   // These cases drive nona and enblend through fake tools and check what the Hugin path makes
   // of their output. The native renderer has its own test, PanoramaRenderTest.cpp.
   ::setenv("HM_STITCH_RENDERER", "hugin", 1);
+  // The native cases render the form a process gets by default unless they name one.
+  ::unsetenv("HM_STITCH_ARTIFACT_FORMAT");
   // The fake tools record the wait policy calibration gives them, not one this test inherited.
   ::unsetenv("OMP_WAIT_POLICY");
   bool ok = true;

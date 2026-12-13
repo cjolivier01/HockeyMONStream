@@ -50,8 +50,8 @@ A NONA-backend generation publishes, for camera `N` of 0 and 1:
 | File | Content |
 | --- | --- |
 | `mapping_000N_x.tif`, `mapping_000N_y.tif` | One 16-bit sample a pixel: the source column and row that pixel copies, 65535 where the camera does not cover it. |
-| `mapping_000N.tif` | The camera's still through those maps, RGBA in the still's depth. Its TIFF position and resolution tags place the camera in the panorama, and they are what calibration and the stitcher read; only `enblend` reads its pixels. |
-| `seam_file.png` | 8-bit, the size of the canvas, the union of the two placements: 0 where camera 0 is used and 255 where camera 1 is. |
+| `mapping_000N.tif` | Its TIFF size, position and resolution tags place the camera in the panorama, and they are what calibration and the stitcher read. From `nona` its pixels are the camera's still through those maps, RGBA in the still's depth, which only `enblend` reads. From `PanoramaRender` they are one 8-bit sample a pixel, 255 where the camera has a source pixel and 0 elsewhere. |
+| `seam_file.png` | Grey, the size of the canvas, the union of the two placements: 0 where camera 0 is used and 255 where camera 1 is. 8 bits a pixel from `enblend`, 1 bit from `PanoramaRender`; both decode to the same two values. |
 | `panorama.tif` | The blended still on that canvas, RGBA. Nothing at run time reads it; it is the picture a person checks a calibration with. |
 
 `stitching/PanoramaRender` renders all of them in one pass, and it is the renderer a calibration uses unless told
@@ -60,9 +60,23 @@ evaluates the project's panorama-to-image transform at a grid of panorama pixels
 on a small one, a cubic interpolates between the nodes in double precision, and the coordinate is rounded half up and
 kept when it is a source pixel, which is nona's rule. Against `nona` on the two 8K projects in
 `docs/calibration-wall-time.md`, 10 to 24 coordinates in 22 to 48 million differ in each map, all by one pixel, and the
-covered pixels are the same set. Its files are uncompressed classic TIFFs with a resolution of one pixel a unit, so a
-placement reads back as the exact integer; `nona` writes the remap as BigTIFF with its position in inches at 150 pixels
-an inch, 38.9067 for pixel 5836.
+covered pixels are the same set. Its files are classic TIFFs with a resolution of one pixel a unit, so a placement
+reads back as the exact integer; `nona` writes the remap as BigTIFF with its position in inches at 150 pixels an inch,
+38.9067 for pixel 5836.
+
+The renderer writes its files in a compact form. The four coordinate maps and the two placement files are
+Deflate-compressed strips (zlib level 6, no predictor: the stitcher's loader decodes those as fast as uncompressed maps,
+and at half the speed with a predictor), and the seam is one bit a pixel. Nothing that reads a published set needs more:
+the stitcher, calibration's validators, promotion, reframing, the dialogs and the exports read the maps, the seam labels
+and the placement tags, which are the same values in either form. A camera's remapped pixels are not written at all:
+the renderer makes its seam from the stills and the maps, and no reader here or in hm-cupano decodes them. HockeyMON's
+Python blender is the one reader that would, when it rebuilds a seam with `enblend` from the `mapping_000N.tif` files.
+It does that for a missing seam, a forced rebuild, or a seam older than a mapping file, which the order below rules
+out; on a compact generation it must not be forced. `panorama.tif` keeps its uncompressed 16-bit form.
+`HM_STITCH_ARTIFACT_FORMAT=classic` in the environment makes a process write the files as before, uncompressed, with each
+camera's RGBA remap and an 8-bit seam. It is a diagnostic switch for comparing the two forms; any other value than
+`compact` or `classic` fails the calibration before it renders. `nona` and `enblend` output is not rewritten, and a
+generation already on disk keeps its files.
 
 The eight files are written at once, on threads of their own, except the seam: `seam_file.png` is written when the six
 mapping files are complete and synced. HockeyMON's Python blender takes a `mapping_000N.tif` newer than the seam for a

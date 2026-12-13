@@ -6,6 +6,7 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/LoadSnapshotScratch.h"
+#include "hstream/src/libs/stitching/PanoramaRender.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 
@@ -20,6 +21,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -2741,7 +2743,7 @@ bool expect_validation_copy_offload_outcomes(const fs::path& tmpdir) {
       // the game, is offered to copy_file_range.
       std::ofstream output(saved_state(dir) / "mapping_0000.tif", std::ios::binary | std::ios::app);
       const std::string padding(1024 * 1024, 'x');
-      for (int index = 0; index < 32; ++index)
+      for (uint64_t written = 0; written < hm::stitching::kMaximumCopiedSnapshotBytes; written += padding.size())
         output.write(padding.data(), padding.size());
       if (!output.good())
         return false;
@@ -3581,6 +3583,158 @@ bool expect_stable_load_decodes_seam_once_and_links_stills(const fs::path& tmpdi
   return true;
 }
 
+// Two 120x80 cameras side by side on a 200x80 canvas, 40 columns of overlap.
+constexpr int kCompactCanvasWidth = 200;
+constexpr int kCompactCanvasHeight = 80;
+
+// The quarter pixel keeps every coordinate off (-1, -1), which is how Hugin says it cannot
+// transform a pixel.
+hm::stitching::PanoramaTransform compact_fixture_transform() {
+  return [](int camera, const std::vector<cv::Point>& panorama, std::vector<cv::Point2d>* source) {
+    source->clear();
+    for (const cv::Point& pixel : panorama)
+      source->emplace_back(pixel.x - 80.0 * camera + 0.25, pixel.y + 0.25);
+    return absl::OkStatus();
+  };
+}
+
+std::array<cv::Mat, 2> compact_fixture_stills() {
+  std::array<cv::Mat, 2> stills;
+  for (int camera = 0; camera < 2; ++camera) {
+    stills[camera] = cv::Mat(80, 120, CV_8UC3);
+    for (int y = 0; y < 80; ++y)
+      for (int x = 0; x < 120; ++x)
+        stills[camera].at<cv::Vec3b>(y, x) = cv::Vec3b(
+            static_cast<uint8_t>(40 + x + 80 * camera),
+            static_cast<uint8_t>(60 + y),
+            static_cast<uint8_t>(90 + 40 * camera));
+  }
+  return stills;
+}
+
+// A generation as the in-process renderer publishes it by default: its files are the renderer's
+// own, in the compact form. `maps` and `seam` receive what those files were encoded from.
+bool write_compact_stitching_artifacts(
+    const fs::path& dir,
+    hm::stitching::PanoramaMaps* maps = nullptr,
+    hm::stitching::PanoramaSeam* seam = nullptr) {
+  using namespace hm::stitching;
+  fs::create_directories(dir);
+  const fs::path state = saved_state(dir);
+  const std::string project = "p f2 w200 h80 v200\ni w120 h80 f0 v70 n\"left.png\"\ni w120 h80 f0 v70 n\"right.png\"\n";
+  const std::array<cv::Mat, 2> stills = compact_fixture_stills();
+  if (!cv::imwrite((state / "left.png").string(), stills[0]) ||
+      !cv::imwrite((state / "right.png").string(), stills[1]) || !write_text_file(state / "hm_project.pto", project) ||
+      !write_text_file(state / "autooptimiser_out.pto", project))
+    return false;
+  set_write_time(state / "left.png", 0);
+  set_write_time(state / "right.png", 0);
+  set_write_time(state / "hm_project.pto", 1);
+  set_write_time(state / "autooptimiser_out.pto", 2);
+  PanoramaArtifactOptions options;
+  options.transform = compact_fixture_transform();
+  options.format = PanoramaArtifactFormat::kCompact;
+  const absl::Status rendered = RenderPanoramaArtifacts(state, options);
+  if (!rendered.ok()) {
+    std::cerr << "the compact fixture must render: " << rendered << std::endl;
+    return false;
+  }
+  if (maps != nullptr || seam != nullptr) {
+    PanoramaGeometry geometry;
+    geometry.crop = cv::Rect(0, 0, kCompactCanvasWidth, kCompactCanvasHeight);
+    geometry.sources = {cv::Size(120, 80), cv::Size(120, 80)};
+    auto computed = ComputePanoramaMaps(geometry, options.transform);
+    auto found = computed.ok() ? ComputePanoramaSeam(*computed, stills) : computed.status();
+    if (!found.ok())
+      return false;
+    if (maps != nullptr)
+      *maps = *computed;
+    if (seam != nullptr)
+      *seam = *found;
+  }
+  return write_canvas_provenance(dir, /*max_output_width=*/0, kCompactCanvasWidth, kCompactCanvasHeight);
+}
+
+bool same_image(const cv::Mat& first, const cv::Mat& second) {
+  return first.type() == second.type() && first.size() == second.size() && cv::norm(first, second, cv::NORM_INF) == 0;
+}
+
+// The stitcher's loader on a load snapshot, against the renderer's own maps and seam.
+bool control_masks_match(
+    const fs::path& directory,
+    const hm::stitching::PanoramaMaps& maps,
+    const hm::stitching::PanoramaSeam& seam) {
+  hm::pano::ControlMasks masks;
+  if (!masks.load(directory.string(), 0))
+    return false;
+  return same_image(masks.img1_col, maps.cameras[0].x) && same_image(masks.img1_row, maps.cameras[0].y) &&
+      same_image(masks.img2_col, maps.cameras[1].x) && same_image(masks.img2_row, maps.cameras[1].y) &&
+      masks.positions.size() == 2 && masks.positions[0].xpos == maps.cameras[0].rectangle.x - maps.canvas.x &&
+      masks.positions[1].xpos == maps.cameras[1].rectangle.x - maps.canvas.x &&
+      masks.positions[0].ypos == maps.cameras[0].rectangle.y - maps.canvas.y &&
+      masks.positions[1].ypos == maps.cameras[1].rectangle.y - maps.canvas.y &&
+      cv::countNonZero((masks.whole_seam_mask_image == 1) != (seam.labels == 0)) == 0;
+}
+
+// Every check a load makes of a generation, on one in the compact form: the content checks of a
+// trusted filesystem, the stable copy of an untrusted one with its hash, and the lightweight
+// canvas check with its own PNG decoder. The loader then reads the renderer's maps and seam.
+bool expect_compact_generation_loads(const fs::path& tmpdir) {
+  const fs::path dir = tmpdir / "compact_generation";
+  fs::remove_all(dir);
+  hm::stitching::PanoramaMaps maps;
+  hm::stitching::PanoramaSeam seam;
+  if (!write_compact_stitching_artifacts(dir, &maps, &seam))
+    return false;
+  // What makes the generation compact, so that the cases below mean what they say.
+  TIFF* placement = TIFFOpen((saved_state(dir) / "mapping_0000.tif").c_str(), "r");
+  TIFF* map = TIFFOpen((saved_state(dir) / "mapping_0000_x.tif").c_str(), "r");
+  uint16_t samples = 0, bits = 0, placement_compression = 0, map_compression = 0;
+  const bool compact = placement != nullptr && map != nullptr &&
+      TIFFGetField(placement, TIFFTAG_SAMPLESPERPIXEL, &samples) &&
+      TIFFGetField(placement, TIFFTAG_BITSPERSAMPLE, &bits) &&
+      TIFFGetField(placement, TIFFTAG_COMPRESSION, &placement_compression) &&
+      TIFFGetField(map, TIFFTAG_COMPRESSION, &map_compression) && samples == 1 && bits == 8 &&
+      placement_compression == COMPRESSION_ADOBE_DEFLATE && map_compression == COMPRESSION_ADOBE_DEFLATE &&
+      read_file_bytes(saved_state(dir) / "seam_file.png").size() > 24 &&
+      read_file_bytes(saved_state(dir) / "seam_file.png")[24] == 1;
+  if (placement != nullptr)
+    TIFFClose(placement);
+  if (map != nullptr)
+    TIFFClose(map);
+  if (!compact) {
+    std::cerr << "the compact fixture must hold Deflate maps, coverage placement files and a 1-bit seam" << std::endl;
+    return false;
+  }
+  if (!expect_configured(dir, true, "a compact generation must be configured"))
+    return false;
+  auto lightweight = hm::stitching::try_lock_canvas_constraint_check(dir, /*max_output_width=*/0);
+  if (!lightweight.ok() || !lightweight->artifact_lock || !lightweight->artifacts_compatible ||
+      lightweight->requires_regeneration) {
+    std::cerr << "the lightweight canvas check must accept a compact generation: " << lightweight.status() << std::endl;
+    return false;
+  }
+  lightweight = absl::UnknownError("released");
+  for (const bool unreliable : {false, true}) {
+    if (unreliable)
+      ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+    auto load = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+    const bool loaded = load.ok() && load->artifact_lock && load->load_snapshot &&
+        load->canvas_size.width == static_cast<size_t>(kCompactCanvasWidth) &&
+        load->canvas_size.height == static_cast<size_t>(kCompactCanvasHeight) && !load->generation_id.empty();
+    const bool masks = loaded && control_masks_match(load->load_snapshot->directory(), maps, seam);
+    const bool verified = loaded && load->load_snapshot->verify().ok();
+    ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+    if (!loaded || !masks || !verified) {
+      std::cerr << "a compact generation must load " << (unreliable ? "from a stable copy" : "from its pinned files")
+                << ": loaded=" << loaded << " masks=" << masks << " verified=" << verified
+                << " status=" << load.status() << std::endl;
+      return false;
+    }
+  }
+  return true;
+}
+
 // Writes `source` to `destination` the way a producer does: all bytes, a
 // flush, and the source's modification time, which the dependency check reads.
 bool write_probe_artifact(const fs::path& source, const fs::path& destination) {
@@ -3979,6 +4133,10 @@ int main() {
 
   if (!expect_stable_snapshot_uses_local_scratch(tmpdir)) {
     finish(tmpdir, 59);
+  }
+
+  if (!expect_compact_generation_loads(tmpdir)) {
+    finish(tmpdir, 66);
   }
 
   if (!expect_stable_load_decodes_seam_once_and_links_stills(tmpdir)) {
