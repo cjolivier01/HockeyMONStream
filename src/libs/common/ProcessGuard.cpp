@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <optional>
 #include <sstream>
@@ -297,6 +298,25 @@ absl::StatusOr<int> Run(
   for (const auto& value : command)
     arguments.push_back(const_cast<char*>(value.c_str()));
   arguments.push_back(nullptr);
+  // The loop below sleeps between readings of the control receipt. A child
+  // that exits, stops or continues has to end that sleep, or every command
+  // would last a whole number of poll intervals. SIGCHLD is raised for each
+  // such change of the root and of every adopted descendant. Blocked, it stays
+  // pending even with the default disposition Enable() set, and sigtimedwait()
+  // takes it. Only the sleep changes: completion is still what waitpid()
+  // reports, and the retirement signals keep their cadence. This process has
+  // one thread; the command gets the mask back.
+  sigset_t child_changes, inherited_mask;
+  ::sigemptyset(&child_changes);
+  ::sigaddset(&child_changes, SIGCHLD);
+  if (::sigprocmask(SIG_BLOCK, &child_changes, &inherited_mask) != 0)
+    return error("Cannot wait for process guard child changes");
+  struct RestoreMask {
+    sigset_t mask;
+    ~RestoreMask() {
+      ::sigprocmask(SIG_SETMASK, &mask, nullptr);
+    }
+  } restore_mask{inherited_mask};
   const pid_t root = ::fork();
   if (root < 0) {
     (void)write_byte(record.value, header.size() + 1, 'C');
@@ -304,6 +324,9 @@ absl::StatusOr<int> Run(
   }
   if (!root) {
     ::close(record.value);
+    // A signal mask survives exec. The command must see its children change.
+    if (::sigprocmask(SIG_SETMASK, &inherited_mask, nullptr) != 0)
+      ::_exit(127);
     // Pause targets only this group. The guard must stay runnable even when
     // its launching parent dies while it is applying the pause request.
     if (::setpgid(0, 0) != 0)
@@ -336,6 +359,9 @@ absl::StatusOr<int> Run(
   using Clock = std::chrono::steady_clock;
   std::optional<Clock::time_point> retirement;
   int requested = 0;
+  // The last retirement pass over the guard's children and its signal.
+  Clock::time_point pass_at;
+  int pass_signal = 0;
   for (;;) {
     bool no_children = false;
     // A busy reaper must yield to cancellation even before retirement starts.
@@ -427,6 +453,7 @@ absl::StatusOr<int> Run(
       pause_sent = false;
       root_stopped = false;
     }
+    int64_t wait_ms = poll_ms;
     if (retirement) {
       const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - *retirement).count();
       if (elapsed >= 2 * grace_ms) {
@@ -434,11 +461,29 @@ absl::StatusOr<int> Run(
         return absl::DeadlineExceededError("Process guard could not prove descendant shutdown; game stays reserved");
       }
       const int number = requested == SIGKILL || elapsed >= grace_ms ? SIGKILL : requested ? requested : SIGTERM;
-      const auto signalled = Signal(number, phase_deadline);
-      if (!signalled.ok())
-        return signalled;
+      // A child's exit ends the sleep below early. It must not bring the next
+      // pass forward over descendants that already have this signal: a pass
+      // stays one per poll interval, and comes at once when the signal changes.
+      if (number != pass_signal || Clock::now() - pass_at >= std::chrono::milliseconds(poll_ms)) {
+        const auto signalled = Signal(number, phase_deadline);
+        if (!signalled.ok())
+          return signalled;
+        pass_signal = number;
+        pass_at = Clock::now();
+      }
+      wait_ms = std::clamp<int64_t>(
+          poll_ms - std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - pass_at).count(), 0, poll_ms);
     }
-    ::poll(nullptr, 0, static_cast<int>(poll_ms));
+    // Until a child changes, a cancellation signal arrives, or the control
+    // receipt is due for another reading or the children for another pass,
+    // whichever comes first.
+    const timespec wait{static_cast<time_t>(wait_ms / 1000), static_cast<long>(wait_ms % 1000) * 1000000L};
+    // EAGAIN is the interval passing and EINTR a cancellation signal. Where the
+    // call itself is refused, by a sandbox's system call filter for one, the
+    // loop must still sleep: the plain way, and the child is then noticed at
+    // the next reading, as it was before the guard watched its children.
+    if (::sigtimedwait(&child_changes, nullptr, &wait) < 0 && errno != EAGAIN && errno != EINTR)
+      ::poll(nullptr, 0, static_cast<int>(wait_ms));
   }
 }
 } // namespace hm::process_guard
