@@ -147,15 +147,17 @@ class HuginProject {
     // renderer that was not given image_pixels, publication), and once more
     // before it returns without a published generation. It may be called any
     // number of times and gives the same answer; what it returns other than OK
-    // ends Configure with that status.
+    // ends Configure with that status. It must not throw: the last of those
+    // calls is made while Configure cleans up.
     std::function<absl::Status()> await_images;
     // Stand-ins for the two files until then: each a PNG with the header and
     // the EXIF of its image and no pixels, which is all pto_gen and
     // autooptimiser read of an image. Once the images are complete, pto_gen is
     // asked again with them. If it then writes another project, or failed on
-    // the stand-ins, nothing of the attempt is kept and Configure starts again
-    // from the complete images, as without stand-ins. Left empty, Configure
-    // waits for the images before it does anything else.
+    // the stand-ins, or an image cannot be given its stand-in's time, nothing
+    // of the attempt is kept and Configure starts again from the complete
+    // images, as without stand-ins. Left empty, Configure waits for the images
+    // before it does anything else.
     std::array<std::filesystem::path, 2> image_stand_ins;
     // left_image and right_image are scratch files of the caller's own: no
     // one else names them, and the caller removes them once Configure has
