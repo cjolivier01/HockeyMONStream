@@ -949,6 +949,7 @@ cc_test(
     deps = [
         ":calibration_frame_exif",
         ":test_camera_chapter",
+        ":test_gopro_chapter",
         "//src/libs/common:process",
         "@bazel_tools//tools/cpp/runfiles",
         "@yaml-cpp",
@@ -1266,6 +1267,6 @@ cc_test(
     timeout = "long",
     srcs = ["CalibrationStillsTest.cpp"],
     deps = [":stitching_core", ":feature_matcher", ":game_config", ":player_frame_input_store", ":player_frame_selection",
-        ":test_camera_chapter", "//src/libs/common:baseline_config", "//src/libs/common:process",
+        ":test_camera_chapter", ":test_gopro_chapter", "//src/libs/common:baseline_config", "//src/libs/common:process",
         "@opencv_linux//:opencv", "@yaml-cpp"],
 )

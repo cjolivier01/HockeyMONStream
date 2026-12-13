@@ -14,7 +14,8 @@ namespace hm::stitching::frame_exif {
 // Deliberately not a Metadata. ExifTool's Metadata covers its whole chapter, and CalibrationFrameExifWriter keeps one
 // per chapter for every later frame; this covers one range. So it answers for a frame in its range only, and it never
 // hands out a Metadata that could be kept in that cache: a caller that keeps a GoproRangeMetadata has to read again
-// when ForFrame returns nothing. A read for one frame takes milliseconds, so reading per frame is the simple use.
+// when ForFrame returns nothing. A read for one frame takes milliseconds, so reading per frame is the simple use,
+// and what the writer does: it keeps the tags of the frame it asked for and nothing else of the result.
 class GoproRangeMetadata {
  public:
   double first_seconds() const {
@@ -58,7 +59,7 @@ class GoproRangeMetadata {
 // is not one, and nothing was read. NotFound: the file could not be opened or is not a regular file; the message
 // ends with the system's reason. DataLoss: a read failed, the file ended early, or Parse refused the reader's
 // document. Internal: an exception was caught, out of memory for one. A caller that tags from ExifTool today and is
-// not to tag less asks ExifTool on the last three as it does on nullopt.
+// not to tag less asks ExifTool on the last three as it does on nullopt; CalibrationFrameExifWriter does.
 //
 // The read is bounded and its cost follows the range: see ReadGoproFrameDocument, which does it, and
 // docs/calibration-frame-exif.md. A range of minutes reads every packet in it; ask for the frames, not for the span

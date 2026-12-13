@@ -51,14 +51,16 @@ absl::StatusOr<std::optional<Insta360Clock>> ReadInsta360Clock(const std::filesy
 absl::StatusOr<Metadata> Parse(const std::string& json, const std::optional<Insta360Clock>& clock);
 Tags ForFrame(const Metadata& metadata, double seconds);
 // What follows the program and `-config ""` when ExifTool reads a chapter's metadata for Parse: the options, the
-// tags asked for and the file. The writer reads chapters with them, and gopro_frame_metadata_test compares the
-// native reader with that same read.
+// tags asked for and the file. The writer reads with them a chapter that the native reader does not take, and
+// gopro_frame_metadata_test compares the native reader with that same read.
 std::vector<std::string> ChapterReadArguments(const std::filesystem::path& video);
 } // namespace frame_exif
 
-// One instance per calibration operation; each chapter's metadata is read only once.
+// One instance per calibration operation. A frame of a GoPro chapter gets its tags from the chapter's own metadata
+// track (frame_exif::ReadGoproRangeMetadata, milliseconds a frame). A chapter that reader does not take, or cannot
+// read, is read whole by ExifTool, once, which takes seconds.
 // This only edits PNG metadata; it never decodes or maps video/image pixels.
-// is_cancelled is called from the threads that run ExifTool, one call at a time.
+// is_cancelled is called from the threads that read metadata and run ExifTool, one call at a time.
 class CalibrationFrameExifWriter {
  public:
   explicit CalibrationFrameExifWriter(std::function<bool()> is_cancelled = {});
@@ -68,29 +70,36 @@ class CalibrationFrameExifWriter {
   CalibrationFrameExifWriter(const CalibrationFrameExifWriter&) = delete;
   CalibrationFrameExifWriter& operator=(const CalibrationFrameExifWriter&) = delete;
 
-  // Starts reading the metadata of these frames' chapters on another thread and returns at once, so that the read
-  // runs beside whatever produces the PNGs. The next write waits for it. ExifTool reads a chapter whole, and what
-  // it read is kept for every later still of that chapter.
+  // Starts reading the metadata of these frames on another thread and returns at once, so that a chapter ExifTool
+  // has to read is read beside whatever produces the PNGs. The next write waits for it. Give the frames with their
+  // final timestamps: a frame the native reader answers is kept under its own time, and a still with another time
+  // is read again when it is tagged.
   void ReadAhead(const std::vector<CalibrationFrameSource>& sources);
   absl::Status Write(const std::filesystem::path& png, const CalibrationFrameSource& source);
-  // Reads the chapters of these frames that have not been read, two at a time, and annotates independent PNGs two
-  // at a time. The bound avoids multiplying ExifTool's memory use for calibrations which happen to span several
-  // chapter files.
+  // Reads what has not been read for these frames and annotates independent PNGs two at a time, as ExifTool reads
+  // independent chapters two at a time. The bound avoids multiplying ExifTool's memory use for calibrations which
+  // happen to span several chapter files.
   std::vector<absl::Status> WriteAll(
       const std::vector<std::pair<std::filesystem::path, CalibrationFrameSource>>& frames);
 
  private:
-  // Reads the chapters of these frames that have not been read.
+  // A chapter and a time in it.
+  using Frame = std::pair<std::filesystem::path, double>;
+  // Reads the frames nothing has answered yet: each from its chapter, or failing that its chapter with ExifTool.
   void Read(const std::vector<CalibrationFrameSource>& sources);
   void ReadChapters(const std::vector<std::filesystem::path>& chapters);
   bool Cancelled();
 
   std::function<bool()> is_cancelled_;
+  // HSTREAM_FRAME_EXIF_READER=exiftool, read when the writer is made: every chapter goes to ExifTool.
+  const bool exiftool_only_;
   std::mutex cancellation_mutex_;
   std::atomic<bool> abandoned_{false};
+  // What the native reader gave: the tags of each frame it was asked for, which answer for that frame alone.
+  std::map<Frame, frame_exif::Tags> frames_;
   // What ExifTool read: whole chapters, each of which answers for every frame of it.
   std::map<std::filesystem::path, absl::StatusOr<frame_exif::Metadata>> chapters_;
-  // Owns the map while it runs: every other reader of it waits for it first.
+  // Owns both maps while it runs: every other reader of them waits for it first.
   std::future<void> read_ahead_;
 };
 } // namespace hm::stitching

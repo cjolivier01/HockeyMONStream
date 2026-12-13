@@ -4,7 +4,8 @@
 // them. Hugin's tools are replaced by scripts that record what each solve
 // attempt was given, so no GPU, model or Hugin installation is involved. Where
 // perl is installed, some games get source chapters with camera metadata, and
-// each still's EXIF is checked at the time Hugin reads it.
+// each still's EXIF is checked at the time Hugin reads it: chapters ExifTool
+// has to read, and GoPro chapters, whose frames are read without it.
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/Process.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
@@ -13,6 +14,7 @@
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/TestCameraChapter.h"
+#include "hstream/src/libs/stitching/TestGoproChapter.h"
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -224,16 +226,21 @@ PngExif split_exif(const std::string& png) {
   return parts;
 }
 
-// Whether a still's EXIF names the camera of the camera chapter and the capture
-// time of the frame taken these seconds into it. The chapter starts at 12:00:00.
-bool tagged_as(const std::string& png, double seconds) {
+// Whether a still's EXIF names the camera of its chapter and the capture time
+// of the frame taken these seconds into it. The chapter ExifTool reads starts
+// at 12:00:00, the GoPro chapter at 03:04:05.
+bool tagged_as(const std::string& png, double seconds, bool gopro = false) {
   const std::string exif = split_exif(png).exif;
   const int whole = static_cast<int>(seconds);
   char capture_time[32], fraction[16];
-  std::snprintf(capture_time, sizeof(capture_time), "2026:09:04 12:00:%02d", whole);
+  std::snprintf(
+      capture_time,
+      sizeof(capture_time),
+      gopro ? "2026:01:02 03:04:%02d" : "2026:09:04 12:00:%02d",
+      whole + (gopro ? 5 : 0));
   std::snprintf(fraction, sizeof(fraction), "%06d", static_cast<int>((seconds - whole) * 1000000));
   return exif.find(capture_time) != std::string::npos && exif.find(fraction) != std::string::npos &&
-      exif.find("Insta360") != std::string::npos;
+      exif.find(gopro ? "GoPro" : "Insta360") != std::string::npos;
 }
 
 // Calibration's timing records go to stdout. This takes what one call prints.
@@ -369,9 +376,13 @@ struct Game {
   // A geometric filter on the matches. AKAZE pairs are then matched one at a
   // time on the calling thread, as a model's pairs are.
   bool filter_matches = false;
+  // The chapters are a GoPro's: the frames' metadata is read from the chapter
+  // itself. The other chapter is one ExifTool has to read.
+  bool gopro = false;
 };
 const Game kTagged{true, false};
 const Game kFiltered{false, true};
+const Game kGopro{true, false, true};
 
 struct Fixture {
   fs::path root;
@@ -381,10 +392,15 @@ struct Fixture {
   // chapters that are no recordings, the stills stay untagged and no EXIF is
   // checked. The test says so when it ends.
   fs::path camera_chapter;
+  // A GoPro's chapter, under the same condition.
+  fs::path gopro_chapter;
   explicit Fixture(const fs::path& directory) : root(directory), log(directory / "attempts") {
     fs::create_directories(log);
-    if (hm::findExecutable("perl", {"PATH"}) && test::write_camera_chapter(root / "camera-chapter.mp4", 960, 540))
+    if (hm::findExecutable("perl", {"PATH"}) && test::write_camera_chapter(root / "camera-chapter.mp4", 960, 540) &&
+        test::gopro::write_chapter(root / "gopro-chapter.mp4")) {
       camera_chapter = root / "camera-chapter.mp4";
+      gopro_chapter = root / "gopro-chapter.mp4";
+    }
     // pto_gen: a project with the marker control points are inserted after.
     write_file(
         root / "pto-gen",
@@ -442,7 +458,7 @@ struct Fixture {
     config["stitching"]["control_point_filtering"]["homography_consistency"] = options.filter_matches;
     for (const char* role : {"left", "right"}) {
       if (tags(options))
-        fs::copy_file(camera_chapter, game / (std::string(role) + ".mp4"));
+        fs::copy_file(options.gopro ? gopro_chapter : camera_chapter, game / (std::string(role) + ".mp4"));
       else
         write_file(game / (std::string(role) + ".mp4"), "source identity fixture");
       config["game"]["videos"][role].push_back(std::string(role) + ".mp4");
@@ -501,11 +517,11 @@ std::vector<size_t> attempted_pairs(const std::vector<Attempt>& attempts, const 
 
 // Every still an attempt copied carries the EXIF of its own frame: the still
 // was tagged before Hugin read it.
-void require_tagged(const std::vector<Attempt>& attempts, const std::vector<size_t>& order) {
+void require_tagged(const std::vector<Attempt>& attempts, const std::vector<size_t>& order, bool gopro = false) {
   for (size_t n = 0; n < attempts.size(); ++n)
     require(
-        tagged_as(attempts[n].left_bytes, frame_seconds(order[n], 0)) &&
-            tagged_as(attempts[n].right_bytes, frame_seconds(order[n], 1)),
+        tagged_as(attempts[n].left_bytes, frame_seconds(order[n], 0), gopro) &&
+            tagged_as(attempts[n].right_bytes, frame_seconds(order[n], 1), gopro),
         "Attempt " + std::to_string(n) + " read a still without the EXIF of its frame");
 }
 
@@ -556,7 +572,7 @@ std::vector<Attempt> test_readers_write_only_the_stills_hugin_reads(
     require(attempts[n].scratch == written, "Attempt " + std::to_string(n) + " found other stills than it reads");
   }
   if (fixture.tags(options))
-    require_tagged(attempts, order);
+    require_tagged(attempts, order, options.gopro);
   // Apart from its EXIF the file is what cv::imwrite makes of the frame, as a writer's is.
   const fs::path reference = fixture.root / "reference.png";
   require(cv::imwrite(reference.string(), pairs[best][0]), "Cannot write the reference still");
@@ -791,7 +807,8 @@ void test_plan_materializes_every_still(
   const std::string output = capture.take();
   require(exhausted_candidates(status, 4), "Retained stills must reach every solve attempt: " + status.ToString());
   require(
-      count_records(output, "step=frame-exif-read") == 0 && count_records(output, "step=frame-exif-write") == 0,
+      count_records(output, "step=frame-exif-read") == 0 && count_records(output, "step=frame-exif-native") == 0 &&
+          count_records(output, "step=frame-exif-write") == 0,
       "A solve from retained stills must neither read their chapters nor tag them again");
   const auto attempts = fixture.take_attempts();
   require(attempts.size() == from_readers.size(), "Retained stills must try the same candidates");
@@ -860,12 +877,12 @@ void test_plan_solves_from_captured_frames(
   require(scratch_removed(game), "The scratch stills must not outlive calibration");
 }
 
-// Frames from four chapters in a plain solve: the first two pairs share a
-// chapter of each camera and the third, which the solve reads first, has its
-// own. A chapter's metadata is read when one of its stills is tagged; reading
-// every chapter ahead would make the first tagged pair wait for all of them,
-// two at a time. What ExifTool read is the whole chapter, and it serves the
-// chapter's other stills.
+// Frames from four chapters that ExifTool has to read, in a plain solve: the
+// first two pairs share a chapter of each camera and the third, which the solve
+// reads first, has its own. A chapter's metadata is read when one of its stills
+// is tagged; reading every chapter ahead would make the first tagged pair wait
+// for all of them, two at a time. What ExifTool read is the whole chapter, and
+// it serves the chapter's other stills.
 void test_chapters_are_read_for_the_stills_that_are_tagged(Fixture& fixture, const std::vector<Pair>& pairs) {
   if (!fixture.tags(kTagged))
     return;
@@ -907,6 +924,93 @@ void test_chapters_are_read_for_the_stills_that_are_tagged(Fixture& fixture, con
       "The first tagged pair must wait for its own two chapters, not for " + std::to_string(reads_before_first_tag));
   // The two pairs of a shared chapter are tagged in turn; its one read serves both.
   require(reads == 4, "Each chapter is read once, when a still of it is first tagged");
+}
+
+// GoPro chapters: each frame's metadata is read from the chapter itself, in
+// milliseconds, so the solve starts no ExifTool read and waits for none. The
+// stills are the ones ExifTool's read of the chapters gives, byte for byte:
+// HSTREAM_FRAME_EXIF_READER=exiftool asks for that read.
+void test_gopro_chapters_are_read_without_exiftool(Fixture& fixture, const std::vector<Pair>& pairs) {
+  if (!fixture.tags(kGopro))
+    return;
+  std::vector<Attempt> native;
+  for (const bool exiftool_only : {false, true}) {
+    const fs::path game = fixture.make_game(exiftool_only ? "gopro-exiftool" : "gopro-native", kGopro);
+    Calls calls;
+    if (exiftool_only)
+      ::setenv("HSTREAM_FRAME_EXIF_READER", "exiftool", 1);
+    CapturedStdout capture(fixture.root / (game.filename().string() + ".stdout"));
+    const auto status = configure_stitching(
+        game.string(), make_inputs(pairs, calls, kEveryPair, {game / "left.mp4", game / "right.mp4"}, {}));
+    const std::string output = capture.take();
+    ::unsetenv("HSTREAM_FRAME_EXIF_READER");
+    require(
+        exhausted_candidates(status, pairs.size() + 1),
+        "GoPro chapters must reach every solve attempt: " + status.ToString());
+    const auto attempts = fixture.take_attempts();
+    require_tagged(attempts, attempted_pairs(attempts, pairs), true);
+    const size_t native_reads = count_records(output, "step=frame-exif-native");
+    const size_t exiftool_reads = count_records(output, "step=frame-exif-read");
+    if (exiftool_only) {
+      require(
+          native_reads == 0 && exiftool_reads == 2,
+          "HSTREAM_FRAME_EXIF_READER=exiftool must leave both chapters to ExifTool, once each");
+      require(attempts.size() == native.size(), "Both readers must try the same candidates");
+      for (size_t n = 0; n < attempts.size(); ++n)
+        require(
+            attempts[n].left_bytes == native[n].left_bytes && attempts[n].right_bytes == native[n].right_bytes &&
+                attempts[n].project == native[n].project,
+            "Attempt " + std::to_string(n) + " must read the same stills, EXIF included, whichever reader tagged them");
+    } else {
+      // Every frame is read once, ahead of the stills, and the fallback pairs'
+      // stills are tagged from what was read then.
+      require(
+          native_reads == 2 * pairs.size() && exiftool_reads == 0,
+          "A solve from GoPro chapters must read each frame from its chapter and start no ExifTool read: " +
+              std::to_string(native_reads) + " native reads, " + std::to_string(exiftool_reads) + " by ExifTool");
+      native = attempts;
+    }
+    require(scratch_removed(game), "The scratch stills must not outlive calibration");
+  }
+}
+
+// End-relative stills: a writer learns its frame's time when it decodes the
+// frame. The frames' metadata is read once the writers are done, each frame
+// once and for the time it was decoded at, and each still gets the EXIF of
+// that time.
+void test_metadata_waits_for_decoded_times(Fixture& fixture, const std::vector<Pair>& pairs) {
+  if (!fixture.tags(kGopro))
+    return;
+  const fs::path game = fixture.make_game("decoded-times", kGopro);
+  Calls calls;
+  auto inputs = make_inputs(pairs, calls, {});
+  for (size_t index = 0; index < inputs.size(); ++index) {
+    // Asked for the start of its chapter, each writer reports the time of the frame it took.
+    auto decoded = std::make_shared<std::array<CalibrationFrameSource, 2>>();
+    (*decoded)[0] = CalibrationFrameSource{game / "left.mp4", 0.0};
+    (*decoded)[1] = CalibrationFrameSource{game / "right.mp4", 0.0};
+    inputs[index].decoded_sources = decoded;
+    for (size_t camera = 0; camera < 2; ++camera) {
+      auto& writer = camera == 0 ? inputs[index].left : inputs[index].right;
+      writer = [write = writer, decoded, index, camera](const fs::path& path) {
+        (*decoded)[camera].seconds = frame_seconds(index, camera);
+        return write(path);
+      };
+    }
+  }
+  CapturedStdout capture(fixture.root / "decoded-times.stdout");
+  const auto status = configure_stitching(game.string(), inputs);
+  const std::string output = capture.take();
+  require(
+      exhausted_candidates(status, pairs.size() + 1),
+      "Stills with decoded times must reach every solve attempt: " + status.ToString());
+  const auto attempts = fixture.take_attempts();
+  require_tagged(attempts, attempted_pairs(attempts, pairs), true);
+  require(
+      count_records(output, "step=frame-exif-native") == 2 * pairs.size() &&
+          count_records(output, "step=frame-exif-read") == 0,
+      "Each frame's metadata must be read once, after its writer has reported the frame's time: " +
+          std::to_string(count_records(output, "step=frame-exif-native")) + " reads");
 }
 
 // A calibration that ends while ExifTool still reads the chapters. A process
@@ -1229,6 +1333,8 @@ int main() {
     test_plan_materializes_every_still(fixture, three, from_three);
     test_plan_solves_from_captured_frames(fixture, three, from_three);
     test_chapters_are_read_for_the_stills_that_are_tagged(fixture, three);
+    test_gopro_chapters_are_read_without_exiftool(fixture, three);
+    test_metadata_waits_for_decoded_times(fixture, three);
     test_metadata_read_stops_before_the_scratch_directory_goes(fixture, three);
     test_cancellation_stops_the_wait_for_metadata(fixture, three);
     test_failures_and_cancellation(fixture, three);

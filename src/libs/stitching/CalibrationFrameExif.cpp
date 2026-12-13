@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -20,6 +21,7 @@
 
 #include "hstream/src/libs/common/Process.h"
 #include "hstream/src/libs/common/StepTiming.h"
+#include "hstream/src/libs/stitching/GoproFrameMetadata.h"
 #include "tools/cpp/runfiles/runfiles.h"
 #include "yaml-cpp/yaml.h"
 
@@ -723,6 +725,28 @@ bool in_a_chapter(const CalibrationFrameSource& source) {
   return !source.video.empty() && std::isfinite(source.seconds) && source.seconds >= 0;
 }
 
+// HSTREAM_FRAME_EXIF_READER=exiftool in the environment leaves every chapter to ExifTool, as before the native
+// reader. It is for the tests that compare the two readers and for finding which of them a difference comes from.
+// Nothing saves it and no configuration names it.
+bool exiftool_only_requested() {
+  const char* reader = std::getenv("HSTREAM_FRAME_EXIF_READER");
+  return reader && std::string(reader) == "exiftool";
+}
+
+// One frame's tags from its chapter's own metadata track: what ForFrame gives for ExifTool's read of the chapter,
+// where the chapter is a GoPro's laid out as the native reader knows it. nullopt leaves the chapter to ExifTool:
+// when the reader declines the file, and on every error status as well. A reader error says nothing of what
+// ExifTool would give, and ExifTool's read of the same file is what tagged the frame before the reader existed:
+// asking it keeps the tags where it can read what the reader could not, and its own failure, which calibration
+// reports and survives, where it cannot. So no reader status fails the tagging by itself. The reader's
+// InvalidArgument cannot arise: the writer has already refused a frame whose time is not one.
+std::optional<frame_exif::Tags> read_frame_natively(const CalibrationFrameSource& source) {
+  const auto range = frame_exif::ReadGoproRangeMetadata(source.video, source.seconds, source.seconds);
+  if (!range.ok() || !range->has_value())
+    return std::nullopt;
+  return (*range)->ForFrame(source.seconds);
+}
+
 // A whole chapter's metadata, from ExifTool. It walks the chapter's telemetry from end to end: seconds for a
 // chapter in the page cache, tens of seconds for one that is not.
 absl::StatusOr<frame_exif::Metadata> read_chapter_metadata(
@@ -735,7 +759,7 @@ absl::StatusOr<frame_exif::Metadata> read_chapter_metadata(
 } // namespace
 
 CalibrationFrameExifWriter::CalibrationFrameExifWriter(std::function<bool()> is_cancelled)
-    : is_cancelled_(std::move(is_cancelled)) {}
+    : is_cancelled_(std::move(is_cancelled)), exiftool_only_(exiftool_only_requested()) {}
 
 CalibrationFrameExifWriter::~CalibrationFrameExifWriter() {
   abandoned_.store(true, std::memory_order_release);
@@ -751,10 +775,19 @@ bool CalibrationFrameExifWriter::Cancelled() {
 }
 
 void CalibrationFrameExifWriter::Read(const std::vector<CalibrationFrameSource>& sources) {
+  // The chapters ExifTool has to read: once one is among them, its other frames wait for that read.
   std::vector<std::filesystem::path> chapters;
   for (const auto& source : sources) {
-    if (in_a_chapter(source) && !chapters_.count(source.video) &&
-        std::find(chapters.begin(), chapters.end(), source.video) == chapters.end())
+    if (!in_a_chapter(source) || chapters_.count(source.video) || frames_.count(Frame(source.video, source.seconds)) ||
+        std::find(chapters.begin(), chapters.end(), source.video) != chapters.end())
+      continue;
+    // After cancellation nothing is read: ReadChapters gives the chapter the cancelled status.
+    std::optional<frame_exif::Tags> tags;
+    if (!exiftool_only_ && !Cancelled())
+      tags = read_frame_natively(source);
+    if (tags)
+      frames_.emplace(Frame(source.video, source.seconds), std::move(*tags));
+    else
       chapters.push_back(source.video);
   }
   ReadChapters(chapters);
@@ -780,14 +813,15 @@ void CalibrationFrameExifWriter::ReadAhead(const std::vector<CalibrationFrameSou
   if (read_ahead_.valid())
     read_ahead_.get();
   const bool unread = std::any_of(sources.begin(), sources.end(), [this](const CalibrationFrameSource& source) {
-    return in_a_chapter(source) && !chapters_.count(source.video);
+    return in_a_chapter(source) && !chapters_.count(source.video) &&
+        !frames_.count(Frame(source.video, source.seconds));
   });
   if (!unread)
     return;
   try {
     read_ahead_ = std::async(std::launch::async, [this, sources] { Read(sources); });
   } catch (const std::system_error&) {
-    // No thread to spare is not a metadata failure: the write reads these chapters itself.
+    // No thread to spare is not a metadata failure: the write reads these frames itself.
   }
 }
 
@@ -805,7 +839,7 @@ std::vector<absl::Status> CalibrationFrameExifWriter::WriteAll(
     }
     sources.push_back(source);
   }
-  // The join comes first: a read that is still running owns the map, and what it reads is not read again.
+  // The join comes first: a read that is still running owns both maps, and what it reads is not read again.
   if (read_ahead_.valid())
     read_ahead_.get();
   Read(sources);
@@ -816,16 +850,20 @@ std::vector<absl::Status> CalibrationFrameExifWriter::WriteAll(
     const auto& source = frames[i].second;
     if (!statuses[i].ok() || source.video.empty())
       continue;
-    const auto chapter = chapters_.find(source.video);
-    if (chapter == chapters_.end()) {
-      statuses[i] = absl::InternalError("Calibration frame metadata was not read");
-      continue;
+    if (const auto frame = frames_.find(Frame(source.video, source.seconds)); frame != frames_.end()) {
+      tags[i] = frame->second;
+    } else {
+      const auto chapter = chapters_.find(source.video);
+      if (chapter == chapters_.end()) {
+        statuses[i] = absl::InternalError("Calibration frame metadata was not read");
+        continue;
+      }
+      if (!chapter->second.ok()) {
+        statuses[i] = chapter->second.status();
+        continue;
+      }
+      tags[i] = frame_exif::ForFrame(*chapter->second, source.seconds);
     }
-    if (!chapter->second.ok()) {
-      statuses[i] = chapter->second.status();
-      continue;
-    }
-    tags[i] = frame_exif::ForFrame(*chapter->second, source.seconds);
     if (!tags[i].empty())
       writes.push_back(i);
   }

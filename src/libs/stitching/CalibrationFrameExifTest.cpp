@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -17,6 +18,7 @@
 
 #include "hstream/src/libs/common/Process.h"
 #include "hstream/src/libs/stitching/TestCameraChapter.h"
+#include "hstream/src/libs/stitching/TestGoproChapter.h"
 #include "tools/cpp/runfiles/runfiles.h"
 #include "yaml-cpp/yaml.h"
 
@@ -30,7 +32,7 @@ std::string read(const std::filesystem::path& path) {
   std::ifstream input(path, std::ios::binary);
   return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
-// What a call prints on stdout: the writer's timing records.
+// What a call prints on stdout: the writer's and the native reader's timing records.
 std::string printed_by(const std::function<void()>& call) {
   std::FILE* capture = std::tmpfile();
   if (!capture)
@@ -59,6 +61,7 @@ size_t count(const std::string& text, const std::string& what) {
     ++found;
   return found;
 }
+const char kNativeRead[] = "step=frame-exif-native";
 const char kExifToolRead[] = "step=frame-exif-read";
 } // namespace
 
@@ -401,7 +404,81 @@ int main(int argc, char** argv) {
           written && count(records, kExifToolRead) == 1,
           "A chapter that is being read ahead must not be read again by the write that needs it");
     }
+    // A GoPro chapter gives each frame's tags itself, without ExifTool's read of
+    // the chapter. HSTREAM_FRAME_EXIF_READER=exiftool asks for that read, and
+    // the still must come out the same byte for byte.
+    const auto gopro_chapter = path.parent_path() / ("gopro-chapter-" + std::to_string(getpid()) + ".MP4");
+    const auto native_png = path.parent_path() / ("native-" + std::to_string(getpid()) + ".png");
+    const auto exiftool_png = path.parent_path() / ("exiftool-" + std::to_string(getpid()) + ".png");
+    ok &= expect(gopro::write_chapter(gopro_chapter), "Must create a GoPro chapter fixture");
+    for (const auto& still : {native_png, exiftool_png})
+      std::ofstream(still, std::ios::binary).write(reinterpret_cast<const char*>(png_bytes), sizeof(png_bytes));
+    {
+      bool written = false;
+      const std::string native = printed_by([&] {
+        CalibrationFrameExifWriter writer;
+        written = writer.Write(native_png, {gopro_chapter, 1.5}).ok();
+      });
+      ok &= expect(
+          written && count(native, kNativeRead) == 1 && count(native, kExifToolRead) == 0,
+          "A frame of a GoPro chapter must be read from the chapter, without ExifTool's read");
+      ::setenv("HSTREAM_FRAME_EXIF_READER", "exiftool", 1);
+      const std::string fallback = printed_by([&] {
+        CalibrationFrameExifWriter writer;
+        written = writer.Write(exiftool_png, {gopro_chapter, 1.5}).ok();
+      });
+      ::unsetenv("HSTREAM_FRAME_EXIF_READER");
+      ok &= expect(
+          written && count(fallback, kNativeRead) == 0 && count(fallback, kExifToolRead) == 1,
+          "HSTREAM_FRAME_EXIF_READER=exiftool must leave a GoPro chapter to ExifTool");
+      const std::string tagged = read(native_png);
+      ok &= expect(
+          tagged.find("eXIf") != std::string::npos && tagged.find("GoPro") != std::string::npos &&
+              tagged.find("MISSION 1 PRO") != std::string::npos && tagged == read(exiftool_png),
+          "Both readers must give a still the same bytes");
+    }
+    {
+      // Frames read ahead are not read again, and what was read for one frame
+      // answers for no other: a frame that was not read ahead is read when its
+      // still is tagged.
+      bool written = false;
+      const std::string records = printed_by([&] {
+        CalibrationFrameExifWriter ahead;
+        ahead.ReadAhead({{gopro_chapter, 0.5}, {gopro_chapter, 1.5}});
+        written = ahead.Write(native_png, {gopro_chapter, 1.5}).ok() &&
+            ahead.Write(exiftool_png, {gopro_chapter, 2.5}).ok() && ahead.Write(native_png, {gopro_chapter, 2.5}).ok();
+      });
+      ok &= expect(
+          written && count(records, kNativeRead) == 3 && count(records, kExifToolRead) == 0,
+          "Each frame of a GoPro chapter must be read once, ahead of its still or with it");
+      ok &= expect(
+          read(native_png) == read(exiftool_png) && read(native_png).find("2026:01:02 03:04:07") != std::string::npos,
+          "A still must carry the tags of its own frame, not of a frame read earlier");
+    }
+    {
+      // A chapter the native reader declines goes to ExifTool, whole and once:
+      // its later frames ask neither reader again. A GoPro frame in the same
+      // write is still read from its chapter.
+      bool written = false;
+      const std::string records = printed_by([&] {
+        CalibrationFrameExifWriter mixed;
+        const auto statuses = mixed.WriteAll({{native_png, {gopro_chapter, 0.5}}, {exiftool_png, {path, 0.05}}});
+        written = statuses[0].ok() && statuses[1].ok() && mixed.Write(exiftool_png, {path, 0.01}).ok();
+      });
+      ok &= expect(
+          written && count(records, kNativeRead) == 2 && count(records, "left to ExifTool: ") == 1 &&
+              count(records, kExifToolRead) == 1,
+          "A chapter the native reader declines must be read by ExifTool, once");
+      ok &= expect(
+          read(native_png).find("GoPro") != std::string::npos &&
+              read(exiftool_png).find("Insta360") != std::string::npos,
+          "Each still must be tagged from its own chapter");
+    }
+    std::filesystem::remove(gopro_chapter);
+    std::filesystem::remove(native_png);
+    std::filesystem::remove(exiftool_png);
     // ExifTool blocks opening a FIFO: a chapter whose metadata never arrives.
+    // The native reader does not wait for one: it takes regular files only.
     const auto blocked_chapter = path.parent_path() / ("blocked-chapter-" + std::to_string(getpid()) + ".mp4");
     ok &= expect(::mkfifo(blocked_chapter.c_str(), 0600) == 0, "Must create a FIFO fixture");
     {

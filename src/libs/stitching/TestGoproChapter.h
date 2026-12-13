@@ -3,13 +3,16 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
 // GoPro chapters for tests: recordings built here byte by byte and laid out like a camera's, with the GPMF settings
 // and telemetry that frame_exif::ReadGoproRangeMetadata and the pinned ExifTool both read. No camera footage is
 // involved: the atoms' payloads are structure only, and the picture and sound samples are placeholders.
-// gopro_frame_metadata_test compares the two readers on these recordings and on variations of them.
+// gopro_frame_metadata_test compares the two readers on these recordings and on variations of them; the tests of
+// the frame EXIF writer and of calibration's stills tag stills from the newer camera's.
 namespace hm::stitching::test::gopro {
 
 // ---- bytes -----------------------------------------------------------------------------------------------------
@@ -456,6 +459,15 @@ inline Recording older_camera() {
          gps9_stream(newer)}));
   }
   return recording;
+}
+
+// Writes the newer camera's chapter: four packets of 1.001 s with exposure, ISO and GPS, created at
+// 2026-01-02 03:04:05 UTC. False when the file cannot be written.
+inline bool write_chapter(const std::filesystem::path& path) {
+  const std::string chapter = newer_camera().Bytes();
+  std::ofstream output(path, std::ios::binary | std::ios::trunc);
+  output.write(chapter.data(), static_cast<std::streamsize>(chapter.size()));
+  return static_cast<bool>(output.flush());
 }
 
 } // namespace hm::stitching::test::gopro

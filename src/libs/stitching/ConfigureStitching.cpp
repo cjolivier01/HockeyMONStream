@@ -3366,12 +3366,14 @@ absl::Status create_control_points(
       refresh_manifest_after_cleanup(game);
     }
   } input_cleanup{{}, game_dir};
-  // Tagging a still needs its chapter's metadata, which ExifTool takes seconds
-  // to read, two chapters at a time. Frames from one chapter of each camera are
-  // read ahead from here, beside everything that precedes the first tagged
-  // still. Frames from more chapters are read ahead only once every still is
-  // known to be tagged. Otherwise a still's chapters are read when it is
-  // tagged, and a chapter whose stills no solve attempt reads is not read.
+  // Tagging a still needs its frame's metadata. A GoPro chapter gives it in
+  // milliseconds. Any other chapter is read whole by ExifTool, which takes
+  // seconds, two chapters at a time. Frames from one chapter of each camera are
+  // read ahead from here, so that such a read runs beside everything that
+  // precedes the first tagged still. Frames from more chapters are read ahead
+  // only once every still is known to be tagged. Otherwise a still's frames
+  // are read when it is tagged, and a chapter whose stills no solve attempt
+  // reads is not read.
   CalibrationFrameExifWriter exif_writer(cancelled);
   bool metadata_read_ahead = using_cached_inputs;
   const auto read_metadata_ahead = [&](bool every_still_is_tagged) {
