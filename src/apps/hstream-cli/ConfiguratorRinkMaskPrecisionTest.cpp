@@ -1,6 +1,7 @@
 #include "src/apps/hstream-cli/configurator.h"
 
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -14,9 +15,14 @@
 #include <stdexcept>
 #include <vector>
 
+extern "C" {
+#include <libavcodec/avcodec.h>
+}
+
 #include <fcntl.h>
 #include <gst/gst.h>
 #include <opencv2/imgcodecs.hpp>
+#include <sys/inotify.h>
 #include <tiffio.h>
 #include <unistd.h>
 
@@ -24,6 +30,7 @@
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 #include "hstream/src/libs/stitching/SourceIdentity.h"
+#include "hstream/src/libs/stitching/Synchronization.h"
 
 GST_DEBUG_CATEGORY(NVDS_APP);
 namespace hm {
@@ -249,6 +256,35 @@ void fixture(
       description.frame));
   require(is_field_mask_configured_for_stitching_config(directory.string(), 0, 0.0), "initial timed mask is valid");
 }
+// Run by hand over real recordings, read-only:
+//   configurator_rink_mask_precision_test --compare-source-bit-depth FILE...
+// For each file it prints the depth the track header reports, the depth the
+// discoverer reports and the depth the configurator resolves (the header's, or
+// the discoverer's where the header has none). It fails if any resolved depth
+// differs from the discoverer's, which is what the configurator used before.
+int compare_source_bit_depth(int count, char** files) {
+  const auto text = [](const std::optional<unsigned int>& depth) {
+    return depth ? std::to_string(*depth) : std::string("none");
+  };
+  int reported = 0, fallback = 0, different = 0;
+  for (int index = 0; index < count; ++index) {
+    const std::string path = files[index];
+    const auto format = ReadCameraTrackFormat(path);
+    const std::optional<unsigned int> header =
+        format.ok() && format->bit_depth > 0 ? std::optional<unsigned int>(format->bit_depth) : std::nullopt;
+    const std::optional<unsigned int> discoverer = hm::getVideoBitDepth(path);
+    const std::optional<unsigned int> resolved = header ? header : discoverer;
+    header ? ++reported : ++fallback;
+    const bool same = resolved == discoverer;
+    different += same ? 0 : 1;
+    std::cout << "header=" << (format.ok() ? text(header) : std::string("unreadable"))
+              << " discoverer=" << text(discoverer) << " resolved=" << text(resolved)
+              << (same ? " same " : " DIFFERENT ") << path << '\n';
+  }
+  std::cout << "files=" << count << " header-reported=" << reported << " discoverer-fallback=" << fallback
+            << " different=" << different << '\n';
+  return different ? 1 : 0;
+}
 } // namespace
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
@@ -269,6 +305,8 @@ int main(int argc, char** argv) {
     gst_plugin_feature_set_rank(feature, name.rfind("avdec_", 0) == 0 ? GST_RANK_PRIMARY + 1 : GST_RANK_NONE);
   }
   gst_plugin_feature_list_free(decoders);
+  if (argc > 1 && std::string(argv[1]) == "--compare-source-bit-depth")
+    return compare_source_bit_depth(argc - 2, argv + 2);
   char pattern[] = "/tmp/configurator-rink-precision-XXXXXX";
   const fs::path root = ::mkdtemp(pattern);
   struct Cleanup {
@@ -294,6 +332,69 @@ int main(int argc, char** argv) {
     require(
         hm::getVideoBitDepth(eight.string()) == 8 && hm::getVideoBitDepth(ten.string()) == 10,
         "production probe identifies 8-bit and 10-bit media");
+    // The track header says the same without building a decoder, where this
+    // FFmpeg has an HEVC decoder of its own. Where it has only wrappers around
+    // a hardware decoder the header says nothing, and the cases below resolve
+    // the same precision through the discoverer.
+    const bool header_states_depth =
+        TrackHeaderStatesBitDepth(AV_CODEC_ID_HEVC, avcodec_find_decoder_by_name(avcodec_get_name(AV_CODEC_ID_HEVC)));
+    const int header_eight = header_states_depth ? 8 : 0, header_ten = header_states_depth ? 10 : 0;
+    require(
+        value(ReadCameraTrackFormat(eight.string())).bit_depth == header_eight &&
+            value(ReadCameraTrackFormat(ten.string())).bit_depth == header_ten,
+        "track header identifies 8-bit and 10-bit media");
+    // H.264 is the cameras' other codec. Not every ffmpeg can encode it.
+    for (bool high : {false, true}) {
+      const fs::path avc = root / (high ? "avc10.mp4" : "avc8.mp4");
+      const std::string command =
+          "ffmpeg -nostdin -loglevel quiet -f lavfi -i color=white:s=64x64:r=2 -frames:v 4 -threads 1 -c:v libx264 "
+          "-pix_fmt " +
+          std::string(high ? "yuv420p10le " : "yuv420p ") + avc.string();
+      if (std::system(command.c_str()) != 0) {
+        std::cout << "note: this ffmpeg has no libx264 encoder; the H.264 header case proves nothing here\n";
+        break;
+      }
+      const unsigned int depth = high ? 10 : 8;
+      const bool states =
+          TrackHeaderStatesBitDepth(AV_CODEC_ID_H264, avcodec_find_decoder_by_name(avcodec_get_name(AV_CODEC_ID_H264)));
+      require(hm::getVideoBitDepth(avc.string()) == depth, "production probe identifies H.264 media");
+      require(
+          value(ReadCameraTrackFormat(avc.string())).bit_depth == (states ? static_cast<int>(depth) : 0),
+          "track header identifies H.264 media");
+    }
+    {
+      // A chapter's record is remembered for the file as it was. A file
+      // replaced under the same name is another file and is read again.
+      const fs::path replaced = root / "replaced.mp4";
+      fs::copy_file(eight, replaced);
+      require(value(ReadCameraTrackFormat(replaced.string())).width == 64, "first read of a chapter");
+      // Remembered means the file is not opened again, which a watch on it
+      // shows. Replacing the file queues opens of its own, read off first.
+      const int watch = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+      const bool watching = watch >= 0 && ::inotify_add_watch(watch, replaced.c_str(), IN_OPEN) >= 0;
+      if (!watching)
+        std::cout << "note: no inotify watch (" << std::strerror(errno)
+                  << "); that a chapter is not opened twice is unchecked here\n";
+      char events[4096];
+      const auto opened = [&] {
+        bool any = false;
+        while (::read(watch, events, sizeof(events)) > 0)
+          any = true;
+        return any;
+      };
+      require(value(ReadCameraTrackFormat(replaced.string())).bit_depth == header_eight, "repeated read of a chapter");
+      require(!watching || !opened(), "a remembered chapter must not be opened again");
+      fs::copy_file(ten, replaced, fs::copy_options::overwrite_existing);
+      if (watching)
+        opened();
+      require(
+          value(ReadCameraTrackFormat(replaced.string())).bit_depth == header_ten,
+          "a replaced chapter must be read again, not remembered");
+      require(!watching || opened(), "a replaced chapter must be opened to be read again");
+      if (watch >= 0)
+        ::close(watch);
+      fs::remove(replaced);
+    }
     struct Case {
       const char* name;
       bool source_ten;
@@ -329,10 +430,18 @@ int main(int argc, char** argv) {
       require(configurator.configure());
       if (test.ui)
         require(configurator.apply_config_item("hstream_ui.camera_controls.Use_10_Bit_Grading", test.ui));
-      const auto status = configurator.complete_configuration(false);
+      absl::Status status;
+      const std::string output = standard_output_of(root, [&] { status = configurator.complete_configuration(false); });
       const bool expected_skip = test.configure_only && !test.prepare;
       require(
           expected_skip ? absl::IsCancelled(status) : status.ok(), test.name + std::string(": ") + status.ToString());
+      // How the precision was decided. On auto the header answers for both
+      // recordings where it states a depth, and the discoverer is asked about
+      // both where it does not. A set precision asks neither.
+      const bool automatic = std::string(test.mode) == "auto" && !test.ui;
+      require(
+          startup_detail(output, "bit-depth") == (automatic ? (header_states_depth ? "header" : "probed 2") : "forced"),
+          test.name + std::string(": how the source bit depth was decided"));
       require(
           configurator.config()["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"].as<int>() ==
               (test.resolved_ten ? 1 : 0),

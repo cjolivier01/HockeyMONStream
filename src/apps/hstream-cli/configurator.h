@@ -25,6 +25,7 @@ struct NvDsConfig;
 struct NvDsPipeline;
 
 namespace hm {
+class ScopedStepTimer;
 namespace stitching {
 struct StitchingBackendChoices;
 }
@@ -321,10 +322,14 @@ class Configurator {
   absl::Status configure_archive_codecs(YAML::Node& pipeline) const;
   absl::Status configure_encode_file_outputs(YAML::Node& pipeline, const std::vector<std::string>& source_video_paths)
       const;
+  // `timing`, where given, is the caller's record of this step. Its detail
+  // says how the precision was decided: forced, header, or probed N for the N
+  // chapters the discoverer was asked about. No record when no stitcher runs.
   absl::Status configure_source_bit_depth(
       YAML::Node& pipeline,
       const std::vector<std::optional<std::string>>& source_video_paths,
-      bool stitching_calibration_only);
+      bool stitching_calibration_only,
+      hm::ScopedStepTimer* timing = nullptr);
   absl::Status configure_stitching_calibration_archive_name(YAML::Node& pipeline);
   void log_enabled_bins(const YAML::Node& pipeline) const;
 

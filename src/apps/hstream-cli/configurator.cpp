@@ -7513,10 +7513,14 @@ absl::Status Configurator::configure_stitching_calibration_archive_name(YAML::No
 absl::Status Configurator::configure_source_bit_depth(
     YAML::Node& pipeline,
     const std::vector<std::optional<std::string>>& source_video_paths,
-    bool stitching_calibration_only) {
+    bool stitching_calibration_only,
+    hm::ScopedStepTimer* timing) {
   YAML::Node stitcher = pipeline["hmstitcher"];
-  if (!stitcher.IsMap())
+  if (!stitcher.IsMap()) {
+    if (timing)
+      timing->Cancel();
     return absl::OkStatus();
+  }
   if (!stitcher["properties"].IsDefined() || stitcher["properties"].IsNull())
     stitcher["properties"] = YAML::Node(YAML::NodeType::Map);
   if (!stitcher["properties"].IsMap())
@@ -7566,15 +7570,20 @@ absl::Status Configurator::configure_source_bit_depth(
 
   const bool stitcher_enabled = get_node_value<int>(stitcher, "enable", false) != 0;
   configurator_internal::AutomaticHighBitDepthDecision automatic_decision;
+  // What the caller's timing record says of the decision.
+  std::string decided_by = "forced";
   bool high_bit_depth = forced_high_bit_depth.value_or(false);
   const char* selection_mode =
       forced_high_bit_depth.has_value() ? (*forced_high_bit_depth ? "forced-on" : "forced-off") : "auto";
   if (!stitcher_enabled) {
     high_bit_depth = false;
     selection_mode = "stitcher-disabled";
+    if (timing)
+      timing->Cancel();
   } else if (!forced_high_bit_depth.has_value()) {
     std::vector<std::optional<unsigned int>> source_depths;
     std::unordered_set<std::string> visited;
+    size_t probed = 0;
     for (const std::optional<std::string>& source_path : source_video_paths) {
       if (!source_path.has_value()) {
         source_depths.push_back(std::nullopt);
@@ -7583,11 +7592,23 @@ absl::Status Configurator::configure_source_bit_depth(
       const std::string normalized_path = fs::path(*source_path).lexically_normal().string();
       if (normalized_path.empty() || !visited.insert(normalized_path).second)
         continue;
-      source_depths.push_back(getVideoBitDepth(normalized_path));
+      // The track header already read for this chapter's format says how deep
+      // its samples are. Only a file whose header does not is opened by the
+      // discoverer, which builds a decoder to find out.
+      const auto format = stitching::ReadCameraTrackFormat(normalized_path);
+      if (format.ok() && format->bit_depth > 0) {
+        source_depths.push_back(static_cast<unsigned int>(format->bit_depth));
+      } else {
+        ++probed;
+        source_depths.push_back(getVideoBitDepth(normalized_path));
+      }
     }
+    decided_by = probed ? "probed " + std::to_string(probed) : std::string("header");
     automatic_decision = configurator_internal::decide_automatic_high_bit_depth(source_depths);
     high_bit_depth = automatic_decision.enabled;
   }
+  if (timing)
+    timing->set_detail(decided_by);
   stitcher_properties["high-bit-depth"] = high_bit_depth ? 1 : 0;
   for (const char* name : {"source0", "source1"}) {
     auto source = static_cast<const YAML::Node&>(pipeline)[name];
@@ -10439,6 +10460,7 @@ absl::Status Configurator::complete_configuration(
 
   if (!is_camera_source && pipeline_has_hmstitcher) {
     HM_RETURN_IF_ERROR(gather_stitching_videos(game_dir, force, left_files, right_files, offsets));
+    hm::ScopedStepTimer format_timer("startup", "source-format");
     HM_RETURN_IF_ERROR(apply_frame_offsets_and_sizes(left_files, right_files, offsets, ww, hh, area, pipeline));
   }
   HM_RETURN_IF_ERROR(set_output_dimensions(
@@ -10491,7 +10513,10 @@ absl::Status Configurator::complete_configuration(
   }
   if (stitching_calibration_only)
     HM_RETURN_IF_ERROR(configure_stitching_calibration_archive_name(pipeline));
-  HM_RETURN_IF_ERROR(configure_source_bit_depth(pipeline, source_bit_depth_paths, stitching_calibration_only));
+  hm::ScopedStepTimer depth_timer("startup", "bit-depth");
+  HM_RETURN_IF_ERROR(
+      configure_source_bit_depth(pipeline, source_bit_depth_paths, stitching_calibration_only, &depth_timer));
+  depth_timer.Stop();
   const bool calibration_required_before_precision = stitching_calibration_required_;
   HM_RETURN_IF_ERROR(finalize_rink_mask_input_precision(pipeline));
   if (!calibration_required_before_precision && stitching_calibration_required_)
