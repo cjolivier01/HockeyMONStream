@@ -1,7 +1,8 @@
-// These two come before Xlib.h, which defines Status, Bool, None and Success
+// These come before Xlib.h, which defines Status, Bool, None and Success
 // as macros. Keep the blank line: .clang-format ranks <*.h> first, so without
 // a block break a whole-file format hoists Xlib above them, past the #undef.
 #include "hstream/src/libs/common/OutputLabel.h"
+#include "hstream/src/libs/common/PreviewResolution.h"
 #include "hstream/src/libs/scoreboard/CameraClock.h"
 
 #include <X11/Xlib.h>
@@ -785,28 +786,36 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             std::move(channels),
             args.preview_active,
             preview_rink_map};
+        preview->resolution = Take(hm::preview::ReadDesktopResolution(launch.configuration.values));
+        const auto reference = Take(hm::preview::ReadPreviewReferenceGeometry(launch.configuration.values));
+        preview->overlay_reference = std::make_pair(reference.program_width, reference.program_height);
       }
+      const auto dimensions = name == "RENDER"
+          ? Take(
+                hm::preview::NativePreviewSize(
+                    *preview->resolution, output_config.width, output_config.height, launch.amd.output_pool_frames))
+          : std::make_pair(unsigned(output_config.width), unsigned(output_config.height));
       outputs.push_back(
           {name,
            name == "RENDER" ? hm::program::VaProgramSinkKind::kPreview : hm::program::VaProgramSinkKind::kDiscard,
-           output_config.width,
-           output_config.height,
+           int(dimensions.first),
+           int(dimensions.second),
            0,
            0,
            -1,
            std::nullopt});
       if (name == "RENDER" && args.preview_windows.count("stitched")) {
-        // The desktop's Stitched channel shows the saved panorama, fitted
-        // inside the Program picture's size.
+        // The desktop retains the panorama's original pixels within its own
+        // GPU budget; Program/archive dimensions do not cap this branch.
         const auto canvas = Take(hm::stitching::stitching_canvas_size(launch.game.string()));
         const auto fit = Take(
-            hm::program::FittedPreviewSize(
-                int(canvas.width), int(canvas.height), output_config.width, output_config.height));
+            hm::preview::NativePreviewSize(
+                *preview->resolution, canvas.width, canvas.height, launch.amd.output_pool_frames));
         outputs.push_back(
             {"RENDER:stitched",
              hm::program::VaProgramSinkKind::kPreview,
-             fit.first,
-             fit.second,
+             int(fit.first),
+             int(fit.second),
              0,
              0,
              -1,
@@ -822,13 +831,13 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           continue;
         const auto& track = source->video_info(camera);
         const auto fit = Take(
-            hm::program::FittedPreviewSize(
-                track.displayWidth(), track.displayHeight(), output_config.width, output_config.height));
+            hm::preview::NativePreviewSize(
+                *preview->resolution, track.displayWidth(), track.displayHeight(), launch.amd.output_pool_frames));
         outputs.push_back(
             {"RENDER:" + channel,
              hm::program::VaProgramSinkKind::kPreview,
-             fit.first,
-             fit.second,
+             int(fit.first),
+             int(fit.second),
              0,
              0,
              -1,
@@ -1111,6 +1120,13 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         : name == "RENDER" ? hm::program::VaProgramSinkKind::kPreview
                            : hm::program::VaProgramSinkKind::kDiscard;
     auto settings = archives.count(name) ? archives.at(name).output : output_config;
+    if (kind == hm::program::VaProgramSinkKind::kPreview) {
+      const auto limits = Take(hm::preview::ReadDesktopResolution(launch.configuration.values));
+      const auto size =
+          Take(hm::preview::NativePreviewSize(limits, settings.width, settings.height, launch.amd.output_pool_frames));
+      settings.width = size.first;
+      settings.height = size.second;
+    }
     auto info = output_info;
     Require(
         gst_video_info_set_format(

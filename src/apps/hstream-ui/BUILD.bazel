@@ -519,6 +519,7 @@ cc_library(
     visibility = ["//visibility:public"],
     data = ["//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
     deps = cuda_dependencies("camera_experiment_preview", [
+        "//src/libs/common:preview_resolution",
         ":camera_preview_output",
         "//src/apps/apps-common:rink_mask_image",
         "//src/libs/common:preview_overlay_meta",
@@ -875,6 +876,7 @@ cc_library(
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     visibility = ["//visibility:public"],
     deps = [
+        "//src/apps/apps-common:native_preview_resolution",
         "//src/apps/apps-common:hm_gpu_preview",
         "@gstreamer",
         "@qt//:qt_core",
@@ -932,7 +934,8 @@ cc_library(
     hdrs = ["HighlightReelPipeline.h"],
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
-    deps = cuda_dependencies("highlight_reel_pipeline", [":highlight_web_preview", ":highlight_scene", ":highlight_mp4_audio", ":highlights_encode_settings", "//src/libs/highlights:texture_blend",
+    deps = cuda_dependencies("highlight_reel_pipeline", [
+        "//src/libs/common:preview_resolution", ":highlight_web_preview", ":highlight_scene", ":highlight_mp4_audio", ":highlights_encode_settings", "//src/libs/highlights:texture_blend",
             "//src/apps/apps-common:encoder_dimensions", "//src/apps/apps-common:hm_gpu_preview", "@deepstream//:deepstream_lib", "@gstreamer", "@qt//:qt_gui"]),
 )
 
@@ -1982,8 +1985,8 @@ cc_library(
     hdrs = ["SourceCameraPlayer.h"],
     copts = COMMON_COPTS,
     deps = ["//src/libs/media:frame_flip", ":source_camera_track", ":camera_preview_output", "@qt//:qt_core", "@gstreamer"] + select({
-        "//:use_hip": [],
-        "//conditions:default": ["//src/apps/apps-common:hm_gpu_preview"],
+        "//:use_hip": ["//src/libs/common:gl_preview_sampling"],
+        "//conditions:default": ["//src/apps/apps-common:hm_gpu_preview", "//src/apps/apps-common:native_preview_resolution"],
     }),
 )
 

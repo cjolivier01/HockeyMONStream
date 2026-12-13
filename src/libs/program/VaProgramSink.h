@@ -36,6 +36,8 @@ struct VaProgramSinkConfig {
   // externally wrapped EGL/GBM/native-display resources must outlive this sink.
   GstContext* gl_context;
   std::optional<VaProgramAudioConfig> audio;
+  // Preview-only overlay reference; archive marks remain in encoded pixels.
+  std::optional<std::pair<unsigned, unsigned>> overlay_reference;
 };
 
 // Bounded GPU output owner. Acquire returns an exclusively owned linear VA

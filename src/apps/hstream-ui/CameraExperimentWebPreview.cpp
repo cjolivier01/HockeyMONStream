@@ -9,6 +9,7 @@
 #include <gst/app/gstappsrc.h>
 #include <gstnvdsmeta.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -20,6 +21,16 @@ namespace {
 class WebOutput final : public CameraExperimentPreviewOutput {
  public:
   explicit WebOutput(hm::ui::HighlightWebPreviewConfig config) : config_(std::move(config)) {}
+  bool ResolveSize(unsigned width, unsigned height, unsigned* output_width, unsigned* output_height, std::string* error)
+      override {
+    if (!width || !height)
+      return Fail(error, "Camera preview requires positive source dimensions");
+    const double scale =
+        std::min({1.0, double(config_.options.width) / width, double(config_.options.height) / height});
+    *output_width = std::max(2U, unsigned(width * scale) & ~1U);
+    *output_height = std::max(2U, unsigned(height * scale) & ~1U);
+    return true;
+  }
   ~WebOutput() override {
     RetireSource();
     stopping_ = true;
@@ -84,7 +95,8 @@ class WebOutput final : public CameraExperimentPreviewOutput {
     target.name = "camera_browser_preview";
     target.stream_id = config_.run + ":camera:1";
     target.eof_channel = "program";
-    target.surface = {o.width, o.height, o.rate_numerator, o.rate_denominator, o.surface_pool_frames, 0};
+    target.surface = {
+        o.width, o.height, o.rate_numerator, o.rate_denominator, o.surface_pool_frames, 0, int(o.interpolation)};
     target.conversion_pool_frames = o.conversion_pool_frames;
     target.bitrate = o.bitrate;
     target.idr_interval = o.idr_interval;

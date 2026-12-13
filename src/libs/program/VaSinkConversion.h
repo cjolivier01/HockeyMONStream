@@ -27,7 +27,10 @@ absl::StatusOr<gpu::RgbResizeFilter> VaArchiveFilter(program::ArchiveInterpolati
 // The caller must complete its stream before destroying this owner.
 class VaArchiveWatermark {
  public:
-  explicit VaArchiveWatermark(const char* font_path = nullptr) : compositor_({}, font_path) {}
+  explicit VaArchiveWatermark(
+      const char* font_path = nullptr,
+      std::optional<std::pair<unsigned, unsigned>> reference = std::nullopt)
+      : compositor_({}, font_path), reference_(reference) {}
 
   absl::Status Draw(const YuvOutput& output, hipStream_t stream);
 
@@ -35,6 +38,7 @@ class VaArchiveWatermark {
   draw_display::analytics::Compositor compositor_;
   draw_display::analytics::CommandList commands_;
   int width_ = 0, height_ = 0;
+  std::optional<std::pair<unsigned, unsigned>> reference_;
 };
 
 // One output's rink mini-map, drawn on its VA surface at the size the output
