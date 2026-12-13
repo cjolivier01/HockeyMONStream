@@ -47,6 +47,10 @@ absl::StatusOr<std::optional<Insta360Record>> ReadInsta360Record(
 absl::StatusOr<std::optional<Insta360Clock>> ReadInsta360Clock(const std::filesystem::path& video);
 absl::StatusOr<Metadata> Parse(const std::string& json, const std::optional<Insta360Clock>& clock);
 Tags ForFrame(const Metadata& metadata, double seconds);
+// What follows the program and `-config ""` when ExifTool reads a chapter's metadata for Parse: the options, the
+// tags asked for and the file. The writer reads chapters with them, and gopro_frame_metadata_test compares the
+// native reader with that same read.
+std::vector<std::string> ChapterReadArguments(const std::filesystem::path& video);
 } // namespace frame_exif
 
 // One instance per calibration operation; each chapter's metadata is read only once.

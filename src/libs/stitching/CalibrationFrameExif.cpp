@@ -28,8 +28,8 @@ namespace {
 // Only request useful EXIF counterparts and timing. In particular, do not retain
 // the millions of gyro/accelerometer samples in long action-camera recordings.
 // GoproFrameDocument.cpp writes what ExifTool prints for this list from a GoPro
-// chapter, and gopro_frame_metadata_test asks ExifTool for a copy of it
-// (kRequested): a tag added here has to be added in both.
+// chapter: a tag added here has to be added there. frame_exif::ChapterReadArguments
+// is the one place that asks ExifTool for the list.
 const char* const kTags[] = {
     "Make",
     "Model",
@@ -664,6 +664,31 @@ Tags ForFrame(const Metadata& metadata, double seconds) {
   }
   return out;
 }
+
+std::vector<std::string> ChapterReadArguments(const std::filesystem::path& video) {
+  std::vector<std::string> arguments{
+      "-ee",
+      "-a",
+      "-j",
+      "-G1:3",
+      "-n",
+      "-api",
+      "IgnoreTags=all",
+      "-api",
+      "LargeFileSupport=1",
+      "-api",
+      "MaxDataLen=268435456"};
+  std::string requested;
+  for (const char* tag : kTags) {
+    arguments.push_back("-" + std::string(tag));
+    if (!requested.empty())
+      requested += ',';
+    requested += tag;
+  }
+  arguments.insert(
+      arguments.end(), {"-api", "RequestTags=" + requested, "--", std::filesystem::absolute(video).string()});
+  return arguments;
+}
 } // namespace frame_exif
 
 CalibrationFrameExifWriter::CalibrationFrameExifWriter(std::function<bool()> is_cancelled)
@@ -695,28 +720,7 @@ std::vector<absl::Status> CalibrationFrameExifWriter::WriteAll(
       videos.size(),
       [&](size_t i) -> absl::StatusOr<frame_exif::Metadata> {
         const auto& video = videos[i];
-        std::vector<std::string> arguments{
-            "-ee",
-            "-a",
-            "-j",
-            "-G1:3",
-            "-n",
-            "-api",
-            "IgnoreTags=all",
-            "-api",
-            "LargeFileSupport=1",
-            "-api",
-            "MaxDataLen=268435456"};
-        std::string requested;
-        for (const char* tag : kTags) {
-          arguments.push_back("-" + std::string(tag));
-          if (!requested.empty())
-            requested += ',';
-          requested += tag;
-        }
-        arguments.insert(
-            arguments.end(), {"-api", "RequestTags=" + requested, "--", std::filesystem::absolute(video).string()});
-        const auto json = exiftool(std::move(arguments), cancelled);
+        const auto json = exiftool(frame_exif::ChapterReadArguments(video), cancelled);
         return json.ok() ? frame_exif::Parse(*json, frame_exif::ReadInsta360Clock(video).value_or(std::nullopt))
                          : absl::StatusOr<frame_exif::Metadata>(json.status());
       },

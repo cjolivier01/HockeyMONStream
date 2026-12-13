@@ -75,12 +75,13 @@ map as `frame_exif::ForFrame` of what ExifTool gives for the whole file: the
 same tags with the same characters. For any other frame it gives nothing, and
 it hands out no `Metadata`, so a result does not fit the writer's per-chapter
 cache, where it would tag a frame outside the range with the camera fields
-alone. Its `camera()` and `samples()` do give the two parts a `Metadata` is
-made of. Only the test reads them; the type does not stop a caller from
-building one. A writer that keeps a result reads again when `ForFrame` gives
-nothing. A read for one frame takes milliseconds, so the simple use is one read
-per frame, or one for frames that lie together. A range of minutes reads every
-packet in it.
+alone. The two parts a `Metadata` is made of, the camera fields and the
+samples of the range, are private: `gopro_frame_metadata_test` reaches them
+through a friend type it defines, to compare them with ExifTool's, and no
+other caller can build a `Metadata` from a range. A writer that keeps a result
+reads again when `ForFrame` gives nothing. A read for one frame takes
+milliseconds, so the simple use is one read per frame, or one for frames that
+lie together. A range of minutes reads every packet in it.
 
 The reader itself is `ReadGoproFrameDocument` in `GoproFrameDocument.*`. It
 writes the part of ExifTool's JSON that `Parse` reads, with the keys ExifTool
@@ -108,6 +109,8 @@ host.
 Each call that reaches the file prints
 `HSTREAM_TIMING scope=calibration step=frame-exif-native` with the file name,
 followed by `left to ExifTool: <reason>` when the reader declines the file.
+A file that cannot be opened, or is not a regular file, prints no record and
+gives `NotFound` with the system's reason at the end of its message.
 
 ### What it takes, and the fallback rule
 
@@ -128,8 +131,10 @@ it. The reader declines what it parses and finds outside this list:
   any order. In `udta`: one `GPMF`, `FIRM` and `LENS` at most once each, plus
   `CAME`, `SETT`, `MUID`, `HMMT`, `BCID`, `GUMI`, `©xyz` and `free`, which give
   no requested tag.
-- Tracks: one HEVC (`hvc1`) video track, sound and time code tracks, and one
-  `meta` track of `gpmd` samples with the sample description the cameras write.
+- Tracks: one HEVC (`hvc1`) video track whose one sample description holds the
+  picture's fields and the decoder configuration `hvcC`, and no other atom;
+  sound and time code tracks; and one `meta` track of `gpmd` samples with the
+  sample description the cameras write.
   A track holds `tkhd`, `tref`, `edts` and one `mdia`, which holds `mdhd`
   (version 0, no flags), `hdlr` and `minf` in that order. `minf` holds `vmhd`,
   `smhd`, `gmhd`, `dinf` and one `stbl`, which holds one `stsd` with one entry
@@ -168,8 +173,9 @@ it is:
   accepted by name and never opened, like the `udta` atoms above that give no
   requested tag. ExifTool 13.50 has no requested tag in any of them.
 - Of the atoms it opens it reads no more than the list above needs. Of the
-  video, sound and time code tracks that leaves out the sample descriptions
-  after the format code, and the sample tables but for whether the video
+  sound and time code tracks that leaves out the sample descriptions after the
+  format code, of the video track's the fields of the picture and the contents
+  of `hvcC`, and of all three the sample tables but for whether the video
   track's `stsz` gives one size. ExifTool takes a `VideoFrameRate` from the
   video track's `stts`; `Parse` prefers the one from GPMF, which is why `VFPS`
   must be there.
@@ -183,15 +189,16 @@ it is:
   sample tables are not checked.
 
 So a file can differ from the compared recordings in these and still be taken.
-In one case that changes what ExifTool prints. With a `JPEG` atom in the video
-track's sample description, ExifTool makes a document for each video sample
-too, with its time and duration, and numbers the GPMF documents after them.
-The reader does not look for that atom, so for such a file the keys of its
-document and the result's `samples()` are not ExifTool's. The tags of a frame
-were still ExifTool's on the two recordings built to try it, at every frame
-and range compared: `ForFrame` copies neither `SampleTime` nor
-`SampleDuration`. All 594 camera files the reader takes under the recordings
-directory have `hvcC` as the only atom there.
+One such difference changed what ExifTool prints, and is declined now. With a
+`JPEG` atom in the video track's sample description, ExifTool makes a document
+for each video sample too, with its time and duration, and numbers the GPMF
+documents after them: the keys of the reader's document and the samples of
+its result were then not ExifTool's, though the tags of every frame and range
+compared on two such recordings were. The reader now takes a video sample
+description only when `hvcC` is its one atom, as in all 594 camera files it
+takes under the recordings directory. A survey of the 1169 camera files there
+gives the same 594 taken, with the same tags for the frame at 0.5 s, before
+and after that rule.
 
 Three of these rules are ExifTool's own, restated: which `gpmd` samples it
 hands to a dashcam's decoder, which file endings it takes for a trailer, and
@@ -256,7 +263,8 @@ and under 10 MB.
 ### How it was checked
 
 `gopro_frame_metadata_test` builds small recordings laid out like the cameras'
-and runs the pinned ExifTool on each with the arguments `WriteAll` uses. The
+(`TestGoproChapter.h`) and runs the pinned ExifTool on each with the arguments
+the writer uses: `frame_exif::ChapterReadArguments` builds them for both. The
 two must agree on every sample of the chapter, on every frame read alone at
 both sides of each packet and GPS fix edge, and on twelve ranges between such
 frames, which must also give nothing for a frame just outside them. This
@@ -265,11 +273,11 @@ without GPS, empty and zero-length packets, records without a value, several
 samples in a chunk, `moov` before `mdat`, values at the ends of their ranges,
 GPS scales that do not divide (among them fixes whose time is only right
 without a fused multiply-add), and six randomly filled recordings. It also
-checks that 99 other layouts and limits are declined, each for its own reason,
+checks that 105 other layouts and limits are declined, each for its own reason,
 and that 1500 damaged copies of a recording are read or declined without a
 read error; under AddressSanitizer and UBSan that run is clean. Of the reader's
-84 reasons, 76 are each expected by a case, as are the six places it names an
-unexpected atom in; the other eight guard conversions and bounds that the
+85 reasons, 77 are each expected by a case, as are the seven places it names
+an unexpected atom in; the other eight guard conversions and bounds that the
 checks before them already ensure. Three of the declined recordings have a
 scale the reader refuses, and ExifTool is asked about those too: it has to stop
 on the two with a zero it divides by, and to read the one whose scale is the

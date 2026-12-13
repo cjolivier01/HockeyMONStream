@@ -2,7 +2,6 @@
 
 #include <filesystem>
 #include <optional>
-#include <vector>
 
 #include "absl/status/statusor.h"
 #include "hstream/src/libs/stitching/CalibrationFrameExif.h"
@@ -32,17 +31,11 @@ class GoproRangeMetadata {
   // tags and the same characters. nullopt for any other frame, whose telemetry was not read.
   [[nodiscard]] std::optional<Tags> ForFrame(double seconds) const;
 
-  // The parts, for inspection and comparison: the chapter's camera fields, and the samples of the range alone. Not
-  // for making a Metadata of: that would be this range under the chapter's type, which the class is there to keep
-  // out of the writer's cache and the compiler does not stop.
-  const Tags& camera() const {
-    return metadata_.camera;
-  }
-  const std::vector<Sample>& samples() const {
-    return metadata_.samples;
-  }
-
  private:
+  // The two parts a Metadata is made of, the chapter's camera fields and the samples of the range alone, are for
+  // the comparison with ExifTool in gopro_frame_metadata_test, which defines this type to reach them. No other
+  // caller can, so none can make of one range the chapter's Metadata that the class keeps out of the writer's cache.
+  friend struct GoproRangeMetadataParts;
   friend absl::StatusOr<std::optional<GoproRangeMetadata>> ReadGoproRangeMetadata(
       const std::filesystem::path& video,
       double first_seconds,
@@ -62,10 +55,10 @@ class GoproRangeMetadata {
 // still be taken: docs/calibration-frame-exif.md lists what is not looked at and what was compared.
 //
 // An error status is not such a decision, and says nothing of what ExifTool would give. InvalidArgument: the range
-// is not one, and nothing was read. NotFound: the file could not be opened, whatever the reason, or is not a regular
-// file. DataLoss: a read failed, the file ended early, or Parse refused the reader's document. Internal: an
-// exception was caught, out of memory for one. A caller that tags from ExifTool today and is not to tag less asks
-// ExifTool on the last three as it does on nullopt.
+// is not one, and nothing was read. NotFound: the file could not be opened or is not a regular file; the message
+// ends with the system's reason. DataLoss: a read failed, the file ended early, or Parse refused the reader's
+// document. Internal: an exception was caught, out of memory for one. A caller that tags from ExifTool today and is
+// not to tag less asks ExifTool on the last three as it does on nullopt.
 //
 // The read is bounded and its cost follows the range: see ReadGoproFrameDocument, which does it, and
 // docs/calibration-frame-exif.md. A range of minutes reads every packet in it; ask for the frames, not for the span

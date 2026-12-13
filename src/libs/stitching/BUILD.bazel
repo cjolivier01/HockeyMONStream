@@ -114,7 +114,7 @@ filegroup(
   name = "runtime_sources",
   srcs = glob(
     ["*.cpp", "*.h"],
-    exclude = ["*Test.cpp"],
+    exclude = ["*Test.cpp", "Test*.h"],
   ),
   visibility = ["//visibility:public"],
 )
@@ -962,6 +962,15 @@ cc_library(
     ],
 )
 
+# GoPro chapters built byte by byte, which the native reader and ExifTool both read: for the test that compares the
+# two and for the tests that tag stills.
+cc_library(
+    name = "test_gopro_chapter",
+    testonly = True,
+    hdrs = ["TestGoproChapter.h"],
+    include_prefix = INCLUDE_PREFIX,
+)
+
 # Compares the reader with the pinned ExifTool, which :calibration_frame_exif carries; needs perl on PATH. It reads
 # tens of thousands of frames one at a time: about 20 to 25 s on a desktop, 70 to 90 s on the Jetson and four minutes
 # under ASan and UBSan. A busy desktop has taken 67 s and a busy Jetson 163 s.
@@ -972,6 +981,7 @@ cc_test(
     deps = [
         ":calibration_frame_exif",
         ":gopro_frame_document",
+        ":test_gopro_chapter",
         "//src/libs/common:process",
         "@bazel_tools//tools/cpp/runfiles",
     ],

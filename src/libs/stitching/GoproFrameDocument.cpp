@@ -134,12 +134,16 @@ class File {
   // O_NONBLOCK: opening a FIFO must not wait for a writer. It has no effect on a regular file.
   explicit File(const std::filesystem::path& path) : fd_(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK)) {
     struct stat info{};
-    if (fd_ >= 0 && (fstat(fd_, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0)) {
+    if (fd_ < 0 || fstat(fd_, &info) != 0)
+      error_ = std::generic_category().message(errno);
+    else if (!S_ISREG(info.st_mode) || info.st_size < 0)
+      error_ = "not a regular file";
+    else
+      size_ = static_cast<uint64_t>(info.st_size);
+    if (fd_ >= 0 && !error_.empty()) {
       close(fd_);
       fd_ = -1;
     }
-    if (fd_ >= 0)
-      size_ = static_cast<uint64_t>(info.st_size);
   }
   ~File() {
     if (fd_ >= 0)
@@ -150,6 +154,10 @@ class File {
 
   bool is_open() const {
     return fd_ >= 0;
+  }
+  // Why the file is not open: the system's message, or that it is not a regular file.
+  const std::string& error() const {
+    return error_;
   }
   uint64_t size() const {
     return size_;
@@ -172,6 +180,7 @@ class File {
  private:
   int fd_;
   uint64_t size_{0};
+  std::string error_;
 };
 
 // Perl prints a number with 15 significant digits and zero without a sign. Not printf: the answer must not
@@ -425,15 +434,26 @@ void read_track(Bytes track, unsigned number, Movie& movie, unsigned& videos, un
   expect(description.u32(4) == 1, "several sample descriptions");
   const uint32_t format = description.u32(12);
   switch (handler) {
-    case fourcc("vide"):
-      // Only the format of the recordings that were compared. With -ee ExifTool reads a video track's samples when
-      // its sample description holds a JPEG atom: nothing after the format code is looked at here, so that is not
-      // noticed (docs/calibration-frame-exif.md says what follows from it). ExifTool also loads this track's sample
-      // sizes, and makes its own list of them, however long, when they are given as one size and a count.
+    case fourcc("vide"): {
+      // Only the description of the recordings that were compared: HEVC, and after the picture's fields the decoder
+      // configuration, hvcC, and no other atom. ExifTool reads the atoms there. With a JPEG atom among them it makes
+      // a document of every video sample under -ee and numbers the GPMF documents after those. ExifTool also loads
+      // this track's sample sizes, and makes its own list of them, however long, when they are given as one size
+      // and a count.
       expect(format == fourcc("hvc1"), "video that is not HEVC");
+      // The one entry fills the description: its size and format, six reserved bytes, the data reference, 70 bytes
+      // for the picture, and its atoms.
+      constexpr size_t kPictureFields = 86;
+      expect(
+          description.u32(8) == description.size - 8 && description.size - 8 >= kPictureFields,
+          "an unexpected video sample description");
+      const auto configuration = children(description.sub(8 + kPictureFields, description.size - 8 - kPictureFields));
+      expect_only(configuration, {fourcc("hvcC")}, "the video sample description");
+      (void)only(configuration, fourcc("hvcC"));
       expect(only(table, fourcc("stsz")).payload.u32(4) == 0, "video samples of one size");
       ++videos;
       break;
+    }
     case fourcc("soun"):
     case fourcc("tmcd"):
       break;
@@ -1034,7 +1054,7 @@ absl::StatusOr<GoproFrameDocument> ReadGoproFrameDocument(
     return absl::InvalidArgumentError("Invalid calibration frame time range");
   const File file(video);
   if (!file.is_open())
-    return absl::NotFoundError("Cannot open camera metadata source: " + video.string());
+    return absl::NotFoundError("Cannot open camera metadata source: " + video.string() + ": " + file.error());
   try {
     return GoproFrameDocument{read_document(file, first_seconds, last_seconds), {}};
   } catch (const Declined& declined) {
