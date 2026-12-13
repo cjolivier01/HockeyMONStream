@@ -4,6 +4,7 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -382,7 +383,7 @@ bool test_no_process() {
       return ok;
     }
     ok = expect(
-             result.code == -1 && result.out.empty() && result.err.empty() && complaint.rfind("fork: ", 0) == 0,
+             result.code == -1 && result.out.empty() && result.err.empty() && complaint.rfind("posix_spawn: ", 0) == 0,
              std::string("no process can be made, ") + (cancellable ? "cancellable: " : "not cancellable: ") +
                  describe(result) + " stderr[" + complaint + "]") &&
         ok;
@@ -724,6 +725,14 @@ bool test_concurrent_callers() {
   return expect(failures == 0, std::to_string(failures) + " of 160 concurrent calls lost their output or exit code");
 }
 
+// fork() runs the handlers registered with pthread_atfork(); a start that
+// does not copy the caller's address space runs none.
+std::atomic<int> fork_handlers{0};
+
+void count_fork_handler() {
+  ++fork_handlers;
+}
+
 std::string first_line(const char* path) {
   std::ifstream file(path);
   std::string line;
@@ -824,6 +833,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   const fs::path scratch = fs::canonical(pattern);
+  ::pthread_atfork(count_fork_handler, nullptr, nullptr);
   const std::set<int> descriptors = open_descriptors();
 
   bool ok = true;
@@ -842,6 +852,10 @@ int main(int argc, char** argv) {
   ok = test_grandchild_holds_streams() && ok;
   ok = test_cancellation() && ok;
   ok = test_concurrent_callers() && ok;
+  ok = expect(
+           fork_handlers == 0,
+           "tools are started without fork(): " + std::to_string(fork_handlers) + " fork handlers ran") &&
+      ok;
   // What the calls above left in this process: every kind of call was among them.
   const std::set<int> remaining = open_descriptors();
   ok = expect(

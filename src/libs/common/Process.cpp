@@ -1,6 +1,7 @@
 #include "hstream/src/libs/common/Process.h"
 
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -13,6 +14,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <spawn.h>
 #include <sys/select.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
@@ -23,21 +25,50 @@ namespace fs = std::filesystem;
 
 namespace hm {
 namespace {
-// After fork() in a multi-threaded process, only async-signal-safe operations
-// may run before execve(). Keep child-side diagnostics allocation-free too.
-[[noreturn]] void child_error(const char* message, size_t size) {
-  while (size) {
-    const ssize_t written = ::write(STDERR_FILENO, message, size);
-    if (written > 0) {
-      message += written;
-      size -= written;
-    } else if (written < 0 && errno == EINTR) {
-      continue;
-    } else {
-      break;
-    }
+// Starts the command the way the child of a fork() used to set itself up, and
+// in that order: a process group of its own if asked, the working directory,
+// standard input, the two pipes, exec. posix_spawn() does it without copying
+// the caller's page tables, which is what a fork() of a process holding
+// gigabytes spends its time on. Returns 0 and the child, or the error number
+// of the step that failed, with no child left behind.
+int start_child(
+    const char* executable,
+    char* const* arguments,
+    char* const* environment,
+    const char* directory,
+    bool own_group,
+    int input_fd,
+    int stdout_fd,
+    int stderr_fd,
+    pid_t* child) {
+  posix_spawnattr_t attributes;
+  int error = posix_spawnattr_init(&attributes);
+  if (error != 0)
+    return error;
+  posix_spawn_file_actions_t actions;
+  error = posix_spawn_file_actions_init(&actions);
+  if (error != 0) {
+    posix_spawnattr_destroy(&attributes);
+    return error;
   }
-  _exit(127);
+  // Cancellable commands get their own process group so cancellation also
+  // reaches helper processes spawned by tools such as Hugin and enblend.
+  if (own_group)
+    error = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+  if (error == 0 && directory)
+    error = posix_spawn_file_actions_addchdir_np(&actions, directory);
+  // Onto its own number, this clears close-on-exec instead (glibc 2.29).
+  if (error == 0 && input_fd >= 0)
+    error = posix_spawn_file_actions_adddup2(&actions, input_fd, STDIN_FILENO);
+  if (error == 0)
+    error = posix_spawn_file_actions_adddup2(&actions, stdout_fd, STDOUT_FILENO);
+  if (error == 0)
+    error = posix_spawn_file_actions_adddup2(&actions, stderr_fd, STDERR_FILENO);
+  if (error == 0)
+    error = posix_spawn(child, executable, &actions, &attributes, arguments, environment);
+  posix_spawn_file_actions_destroy(&actions);
+  posix_spawnattr_destroy(&attributes);
+  return error;
 }
 } // namespace
 
@@ -54,9 +85,7 @@ int run_command(
     return -1;
   }
 
-  // Build everything that can allocate before fork(). Concurrent callers may
-  // fork while another thread holds a libc/C++ allocator lock, so the child
-  // must not construct strings or vectors before execve().
+  // posix_spawn() takes the environment and the arguments as C string arrays.
   std::vector<std::string> env_strings;
   env_strings.reserve(env.size());
   for (const auto& [name, value] : env)
@@ -96,54 +125,38 @@ int run_command(
     return -1;
   }
 
-  pid_t pid = fork();
-  if (pid < 0) {
-    perror("fork");
+  pid_t pid = -1;
+  const int start_error = start_child(
+      executable, arguments, environment, directory, cancellable, input_fd, pipe_stdout[1], pipe_stderr[1], &pid);
+  if (start_error != 0) {
     close(pipe_stdout[0]);
     close(pipe_stdout[1]);
     close(pipe_stderr[0]);
     close(pipe_stderr[1]);
-    return -1;
+    if (start_error == EAGAIN || start_error == ENOMEM) {
+      // No process could be made, or a step of the child failed with one of
+      // these two: posix_spawn() returns the same number for both.
+      errno = start_error;
+      perror("posix_spawn");
+      return -1;
+    }
+    // The child could not set itself up or exec. posix_spawn() reports that as
+    // an error of its own and has reaped the child. Callers and logs know
+    // these failures as a child that wrote one line and exited 127, so say the
+    // same where the child said it: its steps before the pipes wrote to this
+    // process's standard error, a failed exec into the pipe. Which step it was
+    // is worked out here, afterwards: one that is not tested for, such as the
+    // process group or a pipe, reads as a failed exec.
+    if (directory && access((working_dir + "/.").c_str(), F_OK) != 0)
+      fputs("chdir failed\n", stderr);
+    else if (input_fd >= 0 && fcntl(input_fd, F_GETFD) == -1)
+      fputs("dup2 stdin failed\n", stderr);
+    else
+      callback("execve failed", "");
+    return 127;
   }
-
-  if (pid == 0) {
-    // Child process
-
-    // Cancellable commands get their own process group so cancellation also
-    // reaches helper processes spawned by tools such as Hugin and enblend.
-    if (cancellable && ::setpgid(0, 0) != 0)
-      child_error("setpgid failed\n", sizeof("setpgid failed\n") - 1);
-
-    // Change working directory if provided.
-    if (directory && chdir(directory) != 0)
-      child_error("chdir failed\n", sizeof("chdir failed\n") - 1);
-
-    if (input_fd >= 0 && dup2(input_fd, STDIN_FILENO) == -1)
-      child_error("dup2 stdin failed\n", sizeof("dup2 stdin failed\n") - 1);
-    if (input_fd == STDIN_FILENO && fcntl(STDIN_FILENO, F_SETFD, 0) == -1)
-      child_error("stdin flags failed\n", sizeof("stdin flags failed\n") - 1);
-
-    // Redirect stdout and stderr.
-    // Close the read ends; the child only writes.
-    close(pipe_stdout[0]);
-    close(pipe_stderr[0]);
-    if (dup2(pipe_stdout[1], STDOUT_FILENO) == -1)
-      child_error("dup2 stdout failed\n", sizeof("dup2 stdout failed\n") - 1);
-    if (dup2(pipe_stderr[1], STDERR_FILENO) == -1)
-      child_error("dup2 stderr failed\n", sizeof("dup2 stderr failed\n") - 1);
-    // Close the original write ends.
-    close(pipe_stdout[1]);
-    close(pipe_stderr[1]);
-
-    // Execute the command with the given environment.
-    execve(executable, arguments, environment);
-    child_error("execve failed\n", sizeof("execve failed\n") - 1);
-  }
-  // Parent process
-
-  if (is_cancelled && ::setpgid(pid, pid) != 0 && errno != EACCES && errno != ESRCH) {
-    perror("setpgid");
-  }
+  // A cancellable child leads its process group by now: it made the group
+  // before its exec, and posix_spawn() returns after that.
 
   // Close write ends as we only need to read.
   close(pipe_stdout[1]);
