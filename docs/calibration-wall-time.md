@@ -510,23 +510,66 @@ host does. In two runs while the host and its NFS home were loaded the
 creation took 8.9 and 13.2 s, and inference waited 2.0 and 6.2 s for what was
 left of it, which `rink-session-wait` reports. What inference allocates on the
 GPU, its 8-bit canvas on the half-float path and the rotation scratch on the
-8-bit one, is still allocated before the session: a GPU without room for all
-of it keeps those and runs the model on the CPU, as it did. The reload after a
-live rotation is as it was, with the session created after the reload: an
-attempt there can end before inference, when a newer rotation owns
-publication.
+8-bit one, is allocated before the attempt starts a session: a GPU without
+room for all of it keeps those and runs the model on the CPU, as it did. That
+order has one gap. An attempt that is superseded before inference releases
+its 8-bit canvas, and if it is tried again while its session is still being
+created, it takes that creation over and allocates the canvas after it. On a
+GPU without room for both, the second attempt fails with "Could not allocate
+the ungraded rink-mask calibration canvas", where creating them in turn, as
+master does, keeps the canvas and runs the model on the CPU. The rotation
+scratch stays allocated between attempts and has no such gap. No run has
+reached this. The reload after a live rotation is as it was, with the session
+created after the reload: an attempt there can end before inference, when a
+newer rotation owns publication.
+
+A session that finds no room on the GPU says so twice: in
+`HSTREAM_ONNX_FALLBACK` on stderr when it happens, and in a progress record,
+"GPU memory exhausted; finding the ice surface on CPU (may take longer)". The
+attempt that takes the session writes that record: as it takes it when the
+session went to the CPU while it was created, and at once when the GPU runs
+out during inference. The thread that creates the session does not write it:
+the desktop and the browser read the last progress record as the state of the
+run, and a creation can meet the GPU's limit after the attempt that asked for
+it has failed. A session nobody takes never writes it. The stderr line still comes
+from the creating thread when it happens, so it can follow the failed record
+of an attempt that gave its session up. The failure synthesis reads that line
+as a recovered out-of-memory condition and drops the allocation evidence and
+the recent diagnostic lines it had collected; the failed stage and its message
+stay.
 
 A Stop does not wait for that session. The stitcher keeps its creation in an
 object that outlives the frame (`RinkModelPrewarm`). A capture or a mask that
 is cancelled or fails gives the session up and returns, the wait for a session
-that is not ready yet ends at a Stop too, and the thread creating the session
-drops it when it has it. Creating a session cannot be interrupted, so the
-process still exits only when that thread has ended, where the stitcher is
-destroyed. That wait is in the disposal of the pipeline, whose watchdog allows
+that is not ready yet ends at a Stop too, and the thread creating the session,
+which is named `rink-session`, drops it when it has it. Creating a session
+cannot be interrupted, so the process still exits only when that thread has
+ended, where the stitcher is destroyed: it prints "Waiting for the rink
+model's session, which is still being created and cannot be interrupted" and
+waits. That wait is in the disposal of the pipeline, whose watchdog allows
 30 s, and no longer in the stop, where a cancellation has 5 s during preroll
-and the graceful stop 13 s. Interrupted Program runs on the 16673x5418 canvas,
-master and this build taking turns, nine runs each for the first Stop and four
-for the second:
+and the graceful stop 13 s. A creation that outlasts the 30 s ends the process
+through that watchdog: status 70 and "FATAL: Pipeline dispose did not finish
+within 30 s; shutdown is wedged", followed by the name of every thread and the
+kernel routine it waits in, the creating thread among them as
+`name=rink-session`. Like any exit through a shutdown watchdog, on master too,
+it leaves the recording's ownership record behind: a run from the command line
+that ended that way left `_hockeymon/game-operation.yaml`, and the next run on
+the game was refused with "Game is owned by pipeline ..." until the ownership
+review of `docs/ownership-recovery.md`; the desktop's supervised launch was not
+tried. On master a Stop during the capture finds no session in progress. The longest creation of the real model in any run is the 13.2 s
+above, so that exit was provoked: with `HM_SHUTDOWN_WATCHDOG_SECONDS=2` and
+the timed-mask lifecycle test's stand-in session, which takes 5 s to create,
+the stopped run printed the line, then "Pipeline dispose did not finish within
+2 s" with `name=rink-session wchan=hrtimer_nanosleep` in its list, and exited
+70. `/proc` showed the thread under that name in each of the seven samples taken
+before the process was gone. With the real model a second thread carries the
+name, and keeps it: ONNX Runtime starts a thread of its own with the first
+session of a process, from the thread that creates that session, and it stays
+until the process ends. A `rink-session` that waits in a futex while no
+session is being created is that one. Interrupted Program runs on the
+16673x5418 canvas, master and this build taking turns, nine runs each for the
+first Stop and four for the second:
 
 | | master `e443e2b70` | Now |
 | --- | ---: | ---: |
