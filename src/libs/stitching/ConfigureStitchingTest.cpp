@@ -16,7 +16,9 @@
 #include "cupano/pano/controlMasks.h"
 
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <algorithm>
@@ -3681,6 +3683,174 @@ bool expect_stable_load_reads_source_sizes_from_pinned_stills(const fs::path& tm
   return true;
 }
 
+// How many pages of `path` this host holds in its page cache, or -1.
+long resident_pages(const fs::path& path) {
+  const int descriptor = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  struct stat metadata{};
+  if (descriptor < 0 || ::fstat(descriptor, &metadata) != 0 || metadata.st_size <= 0) {
+    if (descriptor >= 0)
+      ::close(descriptor);
+    return -1;
+  }
+  const size_t size = static_cast<size_t>(metadata.st_size);
+  void* mapping = ::mmap(nullptr, size, PROT_READ, MAP_SHARED, descriptor, 0);
+  ::close(descriptor);
+  if (mapping == MAP_FAILED)
+    return -1;
+  const size_t page = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
+  std::vector<unsigned char> pages((size + page - 1) / page);
+  long resident = ::mincore(mapping, size, pages.data()) == 0 ? 0 : -1;
+  for (size_t index = 0; resident >= 0 && index < pages.size(); ++index)
+    resident += pages[index] & 1;
+  ::munmap(mapping, size);
+  return resident;
+}
+
+// The copy and both hashes of a stable load come from one reading of the
+// published files through this host's page cache. A copy that does not have
+// the contents its version-3 identity records is therefore read once more,
+// with the cached pages dropped first, before the load concludes that the
+// published files changed and gives them a new generation.
+bool expect_stable_load_reads_again_before_relabelling(const fs::path& tmpdir) {
+  using hm::stitching::stitch_artifact_fingerprint_passes_for_testing;
+  const fs::path dir = tmpdir / "stable_load_second_reading";
+  fs::remove_all(dir);
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  auto adopted = hm::stitching::lock_validated_stitching_artifacts(dir.string());
+  if (!adopted.ok() || !adopted->artifact_lock || adopted->generation_id.empty()) {
+    std::cerr << "the fixture could not adopt a generation identity: " << adopted.status() << std::endl;
+    return false;
+  }
+  const std::string generation = adopted->generation_id;
+  adopted = absl::UnknownError("released");
+  const fs::path sidecar = saved_state(dir) / hm::stitching::kStitchGenerationArtifact;
+  const fs::path mapping = saved_state(dir) / "mapping_0000_x.tif";
+  const std::string sidecar_bytes = read_file_bytes(sidecar);
+  const auto sidecar_time = fs::last_write_time(sidecar);
+  const std::string mapping_bytes = read_file_bytes(mapping);
+
+  // One stable load, with what it printed and how many times it hashed a
+  // whole set of artifacts before its verification.
+  struct Reading {
+    absl::StatusOr<hm::stitching::LockedStitchingArtifacts> load = absl::UnknownError("not started");
+    std::string records;
+    std::string notices;
+    uint64_t passes{0};
+    bool verified{false};
+    std::string snapshot_mapping;
+  };
+  const auto stable_load = [&](Reading* reading, const std::function<void()>& run) {
+    const uint64_t before = stitch_artifact_fingerprint_passes_for_testing();
+    reading->notices = capture_stream(
+        STDERR_FILENO, dir / "notices.txt", [&] { reading->records = capture_stdout(dir / "records.txt", run); });
+    reading->passes = stitch_artifact_fingerprint_passes_for_testing() - before;
+    ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+    const bool loaded = reading->load.ok() && reading->load->artifact_lock && reading->load->load_snapshot;
+    if (loaded)
+      reading->snapshot_mapping = read_file_bytes(reading->load->load_snapshot->directory() / "mapping_0000_x.tif");
+    reading->verified = loaded && reading->load->load_snapshot->verify().ok();
+    ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  };
+  const auto plain_load = [&](Reading* reading) {
+    stable_load(reading, [&] {
+      ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+      reading->load = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+      ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+    });
+  };
+  const auto parts = [](const Reading& reading, size_t count) {
+    return count_timing_records(reading.records, "load-source-check") == 1 &&
+        count_timing_records(reading.records, "load-snapshot") == count &&
+        count_timing_records(reading.records, "load-snapshot-check") == count &&
+        count_timing_records(reading.records, "load-identity") == count;
+  };
+
+  // 1. The first copy has one wrong byte, as a wrong page in this host's cache
+  // would give it. The load drops its cached pages of the published files and
+  // reads them again; the second copy is whole.
+  struct statfs filesystem{};
+  const bool drops_pages = ::statfs(saved_state(dir).c_str(), &filesystem) == 0 &&
+      (filesystem.f_type == 0xEF53 || filesystem.f_type == 0x58465342 || filesystem.f_type == 0x9123683E);
+  const long resident_before = resident_pages(mapping);
+  long resident_at_second_reading = -1;
+  bool paused = false;
+  Reading healed;
+  ::setenv("HM_TEST_STITCH_CORRUPT_FIRST_SNAPSHOT_COPY", "mapping_0000_x.tif", 1);
+  stable_load(&healed, [&] {
+    healed.load = load_paused_at(dir, "REREAD", [&] { resident_at_second_reading = resident_pages(mapping); }, &paused);
+  });
+  ::unsetenv("HM_TEST_STITCH_CORRUPT_FIRST_SNAPSHOT_COPY");
+  const bool kept_generation = healed.load.ok() && healed.load->generation_id == generation;
+  const bool sidecar_untouched =
+      read_file_bytes(sidecar) == sidecar_bytes && fs::last_write_time(sidecar) == sidecar_time;
+  healed.load = absl::UnknownError("released");
+  if (!paused || !healed.verified || !kept_generation || healed.snapshot_mapping != mapping_bytes ||
+      !sidecar_untouched || healed.passes != 2 || !parts(healed, 2)) {
+    std::cerr << "a copy that does not match its recorded identity must be read once more, and a second copy that "
+                 "matches must load under the same generation with the identity file untouched: paused="
+              << paused << " verified=" << healed.verified << " kept_generation=" << kept_generation
+              << " second_copy_whole=" << (healed.snapshot_mapping == mapping_bytes)
+              << " sidecar_untouched=" << sidecar_untouched << " hash_passes=" << healed.passes << "\n"
+              << healed.records << std::endl;
+    return false;
+  }
+  if (healed.records.find(" detail=second copy on local scratch\n") == std::string::npos ||
+      healed.notices.find("a second read of the published files did") == std::string::npos ||
+      healed.notices.find("FAILED_PRECONDITION") != std::string::npos) {
+    std::cerr << "a load that read twice must say so, without a status code:\n"
+              << healed.records << healed.notices << std::endl;
+    return false;
+  }
+  // The second reading is of the filesystem, not of the pages the first one
+  // left: they were dropped before it. Shown where the kernel drops clean
+  // pages on request, which a memory-backed test directory does not.
+  if (!drops_pages) {
+    std::cout << "note: the test directory is not on ext4, XFS or Btrfs; that cached pages are dropped before the "
+                 "second reading was not exercised\n";
+  } else if (resident_before <= 0 || resident_at_second_reading != 0) {
+    std::cerr << "the cached pages of a published file must be dropped before it is read again: resident before the "
+                 "load "
+              << resident_before << ", at the second reading " << resident_at_second_reading << std::endl;
+    return false;
+  }
+
+  // 2. The published bytes really changed without their identity. Both
+  // readings agree with each other and not with the identity, and the load
+  // gives the contents a new generation, as it did before it read twice.
+  if (!rewrite_in_place_keeping_mtime(mapping))
+    return false;
+  const std::string changed_bytes = read_file_bytes(mapping);
+  Reading changed;
+  plain_load(&changed);
+  const std::string new_generation = changed.load.ok() ? changed.load->generation_id : std::string();
+  changed.load = absl::UnknownError("released");
+  if (!changed.verified || new_generation.empty() || new_generation == generation ||
+      changed.snapshot_mapping != changed_bytes || changed_bytes == mapping_bytes ||
+      read_file_bytes(sidecar) == sidecar_bytes || !parts(changed, 2) ||
+      changed.notices.find("a second read of the published files did") != std::string::npos) {
+    std::cerr << "published files that changed without their identity must get a new generation after the second "
+                 "reading: verified="
+              << changed.verified << " generation_changed=" << (!new_generation.empty() && new_generation != generation)
+              << " sidecar_rewritten=" << (read_file_bytes(sidecar) != sidecar_bytes) << "\n"
+              << changed.records << changed.notices << std::endl;
+    return false;
+  }
+
+  // 3. The next load finds contents and identity in agreement and reads once.
+  Reading settled;
+  plain_load(&settled);
+  const bool same_generation = settled.load.ok() && settled.load->generation_id == new_generation;
+  settled.load = absl::UnknownError("released");
+  if (!settled.verified || !same_generation || settled.passes != 1 || !parts(settled, 1)) {
+    std::cerr << "a load whose copy matches its identity must read once: verified=" << settled.verified
+              << " same_generation=" << same_generation << " hash_passes=" << settled.passes << "\n"
+              << settled.records << std::endl;
+    return false;
+  }
+  return true;
+}
+
 // Writes `source` to `destination` the way a producer does: all bytes, a
 // flush, and the source's modification time, which the dependency check reads.
 bool write_probe_artifact(const fs::path& source, const fs::path& destination) {
@@ -4103,6 +4273,10 @@ int main() {
 
   if (!expect_stable_load_reads_source_sizes_from_pinned_stills(tmpdir)) {
     finish(tmpdir, 66);
+  }
+
+  if (!expect_stable_load_reads_again_before_relabelling(tmpdir)) {
+    finish(tmpdir, 67);
   }
 
   if (!expect_cleared_player_plan_invalidates_geometry(tmpdir))

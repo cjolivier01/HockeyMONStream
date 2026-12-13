@@ -2489,6 +2489,52 @@ struct CreatedStitchingArtifactSnapshot {
   StitchingArtifactLoadSnapshot::Impl* impl;
 };
 
+// Gives one copy in a snapshot a wrong byte and puts its times back, as a
+// page that is wrong in this host's cache would have it. Tests only.
+absl::Status corrupt_test_snapshot_copy(const fs::path& path) {
+  const int descriptor = ::open(path.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+  struct stat metadata{};
+  unsigned char byte = 0;
+  bool corrupted = descriptor >= 0 && ::fstat(descriptor, &metadata) == 0 && metadata.st_size > 0 &&
+      ::pread(descriptor, &byte, 1, metadata.st_size / 2) == 1;
+  byte ^= 0x5a;
+  const timespec times[2] = {metadata.st_atim, metadata.st_mtim};
+  corrupted =
+      corrupted && ::pwrite(descriptor, &byte, 1, metadata.st_size / 2) == 1 && ::futimens(descriptor, times) == 0;
+  if (descriptor >= 0)
+    ::close(descriptor);
+  return corrupted ? absl::OkStatus()
+                   : absl::InternalError("Unable to corrupt the test snapshot copy: " + path.string());
+}
+
+// Makes a stable snapshot's copies again from the published files, after
+// dropping this host's cached pages of them. The first copy and both hashes of
+// a load come from one reading of the published files through the page cache,
+// so a page that is wrong there is wrong in all three. With the cached pages
+// gone, the next read asks the filesystem again: on NFS, the server. Dropping
+// them is advice the kernel may not follow, for a page that is mapped or
+// still being written, so this is a second reading and not a proof.
+absl::Status read_stable_snapshot_again(StitchingArtifactLoadSnapshot::Impl* snapshot) {
+  for (const PinnedLoadArtifact& artifact : snapshot->artifacts)
+    (void)::posix_fadvise(artifact.descriptor, 0, 0, POSIX_FADV_DONTNEED);
+  HM_RETURN_IF_ERROR(wait_at_test_stitch_phase(
+      "HM_TEST_STITCH_REREAD_DELAY_MS", "HM_TEST_STITCH_REREAD_MARKER", "HM_TEST_STITCH_REREAD_RELEASE"));
+  const bool local_scratch = snapshot->scratch != nullptr;
+  for (PinnedLoadArtifact& artifact : snapshot->artifacts) {
+    const fs::path destination = snapshot->directory / artifact.name;
+    std::error_code error;
+    // A still that is a link to its pin holds no bytes of its own.
+    if (!fs::is_regular_file(fs::symlink_status(destination, error)) || error)
+      continue;
+    fs::remove(destination, error);
+    if (error)
+      return absl::InternalError("Unable to replace a private stitch validation snapshot copy: " + error.message());
+    HM_RETURN_IF_ERROR(expose_regular_snapshot_artifact(&artifact, destination, local_scratch));
+  }
+  return verify_pinned_load_artifacts(
+      hm::game_storage::StateDirectory(snapshot->source_directory), snapshot->artifacts);
+}
+
 absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snapshot(
     const fs::path& game_dir,
     bool stable_validation_snapshot) {
@@ -2632,6 +2678,12 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
     exposed = expose_artifacts(*snapshot_impl);
   }
   HM_RETURN_IF_ERROR(exposed);
+  // HM_TEST_STITCH_CORRUPT_FIRST_SNAPSHOT_COPY names an artifact whose first
+  // copy gets one wrong byte. A copy made again later is left whole.
+  if (const char* corrupt = std::getenv("HM_TEST_STITCH_CORRUPT_FIRST_SNAPSHOT_COPY");
+      corrupt != nullptr && stable_validation_snapshot) {
+    HM_RETURN_IF_ERROR(corrupt_test_snapshot_copy(snapshot_impl->directory / corrupt));
+  }
   Impl* snapshot_impl_ptr = snapshot_impl.get();
   snapshot_impl_ptr->in_game_reason = std::move(in_game_reason);
   snapshot_impl_ptr->artifacts = std::move(artifacts);
@@ -2784,22 +2836,52 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
           "HM_TEST_STITCH_STABLE_VALIDATION_DELAY_MS",
           "HM_TEST_STITCH_STABLE_VALIDATION_MARKER",
           "HM_TEST_STITCH_STABLE_VALIDATION_RELEASE"));
-      begin_load_step("load-snapshot-check");
       bool snapshot_configured = false;
       CanvasSize snapshot_canvas;
-      HM_ASSIGN_OR_RETURN(
-          snapshot_configured,
-          validate_stitching_artifacts_locked(
-              snapshot->directory(),
-              game_dir,
-              max_output_width,
-              validate_generation_content ? SeamValidationMode::kContent : SeamValidationMode::kLayoutOnly,
-              **artifact_lock,
-              &snapshot_canvas,
-              &source_sizes,
-              /*private_copy=*/true));
-      if (!snapshot_configured)
-        return LockedStitchingArtifacts{};
+      absl::StatusOr<StitchArtifactContentIdentity> snapshot_identity = absl::UnknownError("not read");
+      bool read_again = false;
+      for (;;) {
+        begin_load_step("load-snapshot-check");
+        HM_ASSIGN_OR_RETURN(
+            snapshot_configured,
+            validate_stitching_artifacts_locked(
+                snapshot->directory(),
+                game_dir,
+                max_output_width,
+                validate_generation_content ? SeamValidationMode::kContent : SeamValidationMode::kLayoutOnly,
+                **artifact_lock,
+                &snapshot_canvas,
+                &source_sizes,
+                /*private_copy=*/true));
+        if (!snapshot_configured)
+          return LockedStitchingArtifacts{};
+        begin_load_step("load-identity");
+        snapshot_identity = stitch_artifact_content_identity_locked(snapshot->directory());
+        if (read_again || snapshot_identity.ok() || !absl::IsFailedPrecondition(snapshot_identity.status()) ||
+            !stitch_generation_identity_records_contents(snapshot->directory())) {
+          break;
+        }
+        // The copy does not have the contents its version-3 identity records.
+        // Either the published files changed without their identity, which
+        // the code below settles by giving them a new generation, or this
+        // host read them wrong: the copy, its hash and the later hash of the
+        // published files all come from the same cached pages. Giving a
+        // sound generation a new identity from a wrong page would unbind its
+        // rink mask and scoreboard and write the wrong fingerprint beside the
+        // artifacts. So the published files are read once more from the
+        // filesystem, and checked and hashed again, before that conclusion.
+        begin_load_step("load-snapshot");
+        load_step->set_detail(snapshot_impl->scratch ? "second copy on local scratch" : "second copy in the game");
+        HM_RETURN_IF_ERROR(read_stable_snapshot_again(snapshot_impl));
+        read_again = true;
+      }
+      if (read_again && snapshot_identity.ok()) {
+        // No status code in this line: see the notice about scratch above.
+        std::cerr << "Stitcher load: the first copy of the stitching artifacts did not have the contents their "
+                     "identity records, and a second read of the published files did. This host's first reading "
+                     "of them was wrong."
+                  << std::endl;
+      }
       if (!source_sizes) {
         // The generation records no source sizes. They come from the headers
         // of the two stills this load pinned, which are the files its
@@ -2813,8 +2895,6 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
         };
         source_sizes = HuginProject::ReadSourceImageSizes(pinned_still("left.png"), pinned_still("right.png"));
       }
-      begin_load_step("load-identity");
-      auto snapshot_identity = stitch_artifact_content_identity_locked(snapshot->directory());
       if (!snapshot_identity.ok() && absl::IsFailedPrecondition(snapshot_identity.status())) {
         std::string current_generation_id;
         HM_ASSIGN_OR_RETURN(current_generation_id, HuginProject::GenerationId(game_dir, **artifact_lock));
