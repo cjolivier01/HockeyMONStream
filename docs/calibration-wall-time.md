@@ -1569,9 +1569,10 @@ and on local disk:
 | base | 3.2 | 1.42 | 1.47 | 2.99 | | | 0.41 | 0.58 | 4.21 |
 | this change | 3.5 | 0.21 | 1.35 | 1.68 | 0.00 | 0.02 | 0.41 | 0.58 | 2.90 |
 
-A third batch, after the review's corrections to the code, at load 5 to 7
-from other work on the host. "Earlier" is this change as it stood before
-them. On the NFS home:
+A third batch, after four corrections to how the stills are handed on (the
+frames the renderer is given, an exception in a writer, a still that cannot
+be dated, the `frame-stage` detail), at load 5 to 7 from other work on the
+host. "Earlier" is this change as it stood before them. On the NFS home:
 
 | Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
