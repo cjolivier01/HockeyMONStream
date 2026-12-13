@@ -1511,7 +1511,8 @@ Three changes, one commit each:
    encoded from, not by decoding the staged files.
 3. The stitcher's first load after that render takes those images instead of a
    snapshot of the published files (`lock_stitching_artifacts_for_stitcher`,
-   `stitching/ControlMaskImages`).
+   `stitching/ControlMaskImages`). A stitcher load that reads the files
+   instead releases them.
 
 `nona` and `enblend` output, promoted generations, generations already on disk
 and every later load are handled as before.
@@ -1583,6 +1584,42 @@ later, which is when the render ended; validation, publication and the load
 then took 0.42 s. Publishing the panorama after the stitcher has its maps is
 the next step of the plan and is not done here.
 
+### On a quiet host
+
+The same pairs ran in turns again in one hold of the lock while the host was
+quiet, at a load average of 4 to 7. Two runs each, in seconds.
+
+| Record | NFS, before | NFS, after | Local disk, before | Local disk, after |
+| --- | ---: | ---: | ---: | ---: |
+| `render-native` | 2.48, 2.55 | 1.57, 1.54 | 1.24, 1.35 | 1.14, 1.12 |
+| `render-write`, the eight files summed | 6.12, 6.31 | 2.16, 2.22 | 1.87, 2.09 | 1.83, 1.83 |
+| `render-write`, the longest | 1.51, 1.58 | 0.83, 0.82 | 0.51, 0.63 | 0.40, 0.41 |
+| `canvas-validate` | 0.70, 0.62 | 0.14, 0.14 | 0.41, 0.41 | 0.13, 0.13 |
+| `publish-prepare` | 0.55, 0.56 | 0.02, 0.02 | 0.57, 0.57 | 0.03, 0.04 |
+| `publish-commit` | 0.04, 0.05 | 0.04, 0.03 | 0.22, 0.19 | 0.15, 0.21 |
+| `load-snapshot` | 3.31, 4.22 | 0.00, 0.00 | 0.02, 0.02 | 0.00, 0.00 |
+| `load-masks` | 0.47, 0.43 | 0.05, 0.05 | 0.43, 0.43 | 0.05, 0.05 |
+| The load, `load-source-check` to `load-gpu` | 5.39, 6.25 | 0.24, 0.21 | 0.85, 0.86 | 0.17, 0.16 |
+| **Validate, hash, publish and load** | **6.69, 7.47** | **0.44, 0.39** | **2.06, 2.03** | **0.49, 0.55** |
+| Phase "maps, seam, panorama, publication" | 3.8, 3.8 | 1.8, 1.8 | 2.5, 2.5 | 1.5, 1.5 |
+| Phase "up to calibration complete" | 5.5, 6.3 | 0.3, 0.3 | 0.9, 0.9 | 0.2, 0.2 |
+| Machine time of the run | 18.8, 19.9 | 11.2, 10.8 | 11.1, 11.3 | 9.5, 9.6 |
+
+The base's copy of the generation from the server to local scratch,
+`load-snapshot`, took 3.3 and 4.2 s here against 1.8 and 1.9 s on the loaded
+host. The phase "up to calibration complete" also holds the completion
+message, which hashes the generation once more on NFS: 0.56 and 0.58 s for the
+base's 1.3 GB, 0.05 and 0.03 s for the compact files. The process wrote 3.84 GB
+before and 1.26 GB after on NFS, 2.54 and 1.26 GB on local disk, read 1.87 GB
+from the server before and 0.36 GB after, and peaked at 6.63 to 6.71 GB
+resident before and 6.69 to 6.76 GB after.
+
+These runs of the unit are of `ee628040c`. Its last code commit releases the
+images a stitcher load did not take. At that commit two more runs on each
+filesystem, at a load average of 3, gave 0.38 and 0.39 s in the bold row on
+NFS and 0.49 and 0.52 s on local disk, and a machine time of 10.8 and 10.7 s
+and of 9.3 and 10.2 s.
+
 ### What the render writes
 
 | Canvas | The seven files the stitcher loads, before | After | With `panorama.tif`, before | After |
@@ -1627,11 +1664,16 @@ render 0.2 to 0.4 s slower on local disk on either thread count. On NFS it is
 the same on eight threads and 0.1 to 0.2 s faster on sixteen. An hour earlier,
 at load averages of 18 to 30, the uncompressed write took 0.79 and 0.91 s on
 local disk and 0.91 to 1.51 s on NFS, Deflate on eight threads 1.34 and 1.59 s
-and 1.03 to 1.39 s, and on sixteen 0.88 and 1.06 s and 0.94 to 1.14 s. The
-panorama is not compressed, because it would slow the render on local disk.
-The price is 543 MB of disk a game, and 0.1 to 0.2 s on NFS on a host with
-idle cores. The uncompressed panorama's samples are the base's: the two files
-differ in one byte of 716,304,660, the last digit of the TIFF software tag.
+and 1.03 to 1.39 s, and on sixteen 0.88 and 1.06 s and 0.94 to 1.14 s.
+A third measurement, at load averages of 14 to 15: uncompressed 0.52, 0.73 and
+0.57 s on local disk and 0.91, 0.88 and 0.96 s on NFS; Deflate on eight
+threads 0.95, 0.95 and 0.99 s and 1.01, 0.95 and 0.94 s; on sixteen 0.73 and
+0.69 s, with a third run of 11 s behind another job's writes, and 0.84, 0.84
+and 0.82 s. The panorama is not compressed, because it would slow the render
+on local disk. The price is 543 MB of disk a game, and 0.1 to 0.2 s on NFS on
+a host with idle cores. The uncompressed panorama's samples are the base's:
+the two files differ in one byte of 716,304,660, the last digit of the TIFF
+software tag.
 With no RGBA remaps to write beside it, the panorama's strips are composed on
 eight threads instead of four: 0.47, 0.53 and 0.47 s against 0.61, 0.55 and
 0.58 s on local disk, and 0.82, 0.83 and 0.85 s against 1.03, 0.87 and 0.87 s
@@ -1664,6 +1706,16 @@ because the 1-bit seam decodes in 0.11 s where the 8-bit one takes 0.34 s.
 The Program-mode run (`HM_NO_SCOREBOARD=1`, to "playback restart complete")
 took 29.5 s, with the timed mask pass loading the compact generation from its
 files.
+
+The same loads were measured twice more on a quiet host, at load averages of
+3 to 9. A second process took 0.54 and 0.53 s on NFS and 0.51 and 0.51 s on
+local disk, and 0.57 and 0.52 s with `HM_TEST_STITCH_UNRELIABLE_METADATA=1`.
+The first load with `HM_STITCH_HANDOFF=0` took 0.56 and 0.53 s on NFS and
+0.51 s on local disk. A second process on the base's generation took 2.62 s
+on NFS (snapshot 0.67, its check 0.29, hash 0.54, `load-masks` 0.45,
+`load-verify` 0.55) and 0.85 s on local disk. Two more Program-mode runs on
+NFS took 25.5 and 20.3 s, with loads of 0.27, 0.66 and 0.65 s and of 0.21,
+0.49 and 0.48 s.
 
 ### The stitcher gets the same masks
 
@@ -1703,7 +1755,11 @@ from Clean to the first stitched frame, 14.3 s of it the machine's. The same
 in Program mode, at a load average of 10 to 12, took 31.9 s to the first
 Program frame, 26.0 s of it the machine's: the three loads took 0.32, 0.29
 and 0.28 s, the first from the images and compared with the files, and the
-timed mask pass published its mask over the compact generation.
+timed mask pass published its mask over the compact generation. Both runs
+were repeated at the unit's last code commit, at load averages of 3 to 6:
+22.0 s from Clean to the first stitched frame, 16.3 s of it the machine's,
+with loads of 0.33 and 0.32 s; and 28.2 s to the first Program frame, 22.4 s
+of it the machine's, with loads of 0.32, 0.29 and 0.34 s.
 
 ### Who reads a compact generation
 
@@ -1745,9 +1801,12 @@ validated the generation, loaded it in 0.5 s (`load-validate` 0.13 s,
 `load-masks` 0.27 s), played to the end of the run and left the eight files as
 they were. It rebound the sidecar to the copy's files and kept its generation
 and fingerprint, which is its own hash over the compact bytes. Its
-`hstream-web-job` made the same saved-still preview as this unit's. The
-hm-cupano loader HockeyMON pins (`ffc0043`) loads the compact generation to
-the same masks.
+`hstream-web-job` made the same saved-still preview as this unit's. A later
+package of master (`0.0.1797170467+git.072923e`) did the same with a copy of
+another game the unit calibrated: `load-validate` 0.16 s, `load-masks` 0.33 s,
+the eight files untouched, the sidecar rebound with its generation and
+fingerprint kept, and the same saved-still preview. The hm-cupano loader
+HockeyMON pins (`ffc0043`) loads the compact generation to the same masks.
 
 `control_mask_images_test`, `panorama_render_test`, `hugin_project_test`,
 `configure_stitching_test` and `transaction_state_test` pass on the Jetson,
@@ -1755,8 +1814,10 @@ under ROCm, and in the Ubuntu 24.04 package builder image with OpenCV 4.6.0,
 libtiff 4.5.1 and libpng 1.6.43. That image predates the one that carries
 DeepStream, so the run installed the package at its start, as the image's own
 entry point does. On the Jetson four other tests of the stitching library
-fail as they do at the base. The stitcher element's `one_pass_stitcher_test`,
-which needs a GPU, passes on `mini`.
+fail as they do at the base, and `scoreboard_selector_test` fails in some runs
+there, at the base and at the head alike. The stitcher element's
+`one_pass_stitcher_test`, which needs a GPU, passes on `mini` and on the
+Jetson.
 
 ### Records and switches
 
@@ -1773,6 +1834,6 @@ Four environment variables, all diagnostic, none a `configs/baseline.yaml` key:
 | Variable | Effect |
 | --- | --- |
 | `HM_STITCH_ARTIFACT_FORMAT=classic` | an in-process render writes the uncompressed files with RGBA remaps and an 8-bit seam, byte for byte what it wrote before |
-| `HM_STITCH_VALIDATE_STAGED_FILES=1` | the staged maps and seam are decoded as well and have to equal the images; `canvas-validate` took 0.92 and 1.36 s with it |
+| `HM_STITCH_VALIDATE_STAGED_FILES=1` | the staged maps and seam are decoded as well and have to equal the images; `canvas-validate` took 0.92 and 1.36 s with it, 0.79 to 0.89 s on a quiet host |
 | `HM_STITCH_HANDOFF=0` | no images are kept: the first load reads the files like every other |
-| `HM_STITCH_VERIFY_HANDOFF=1` | the load that takes the images also decodes the published files and fails unless the masks are equal; `load-masks` took 0.54 and 0.43 s with it |
+| `HM_STITCH_VERIFY_HANDOFF=1` | the load that takes the images also decodes the published files and fails unless the masks are equal; `load-masks` took 0.54 and 0.43 s with it, 0.36 to 0.38 s on a quiet host |
