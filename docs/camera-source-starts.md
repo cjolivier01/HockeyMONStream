@@ -163,8 +163,8 @@ Only a pair is read ahead. Each recording number in a game's root and each
 `camN` directory is a camera, so a folder can hold any number of them, and
 only two can be given sides. With one camera, or with more than two, each
 frame is read when its camera's turn comes, one at a time, and no audio or
-track format is read: the start fails at the inference that leaves a camera
-without a side, the third at the latest, as it always did.
+track format is read: the start fails as it always did, when a camera finds
+its side taken, the third at the latest, or a single one has no partner.
 
 The frame is the one at the camera's source start. A camera without a start
 is read from its file's first frame with one decoder thread. FFmpeg's decoders
