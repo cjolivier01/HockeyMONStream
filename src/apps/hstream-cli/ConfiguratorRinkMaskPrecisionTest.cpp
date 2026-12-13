@@ -516,14 +516,14 @@ int main(int argc, char** argv) {
           return YAML::Dump(roles) + "\n" + YAML::Dump(offsets) + "\n" + YAML::Dump(record);
         }
       };
-      const auto start = [&](const std::string& name) {
+      const auto start = [&](const std::string& name, bool force = false) {
         hm::Configurator configurator(name, baseline.root.string(), hm::Configurator::kUseConfigFileGpu);
         hm::ConfiguratorTestAccess::isolate_user_config(configurator);
         hm::ConfiguratorTestAccess::infer_rink_with(configurator, infer);
         require(configurator.configure());
         Saved saved;
         const std::string output =
-            standard_output_of(root, [&] { saved.status = configurator.complete_configuration(false); });
+            standard_output_of(root, [&] { saved.status = configurator.complete_configuration(force); });
         if (saved.status.ok()) {
           saved.roles_from = startup_detail(output, "roles");
           saved.synchronized_by = startup_detail(output, "sync");
@@ -701,6 +701,114 @@ int main(int argc, char** argv) {
         require(
             inferences == 14 && ParseSourceIdentity(settled.record).has_value(),
             "the next start infers again and records the recordings as they then are: " + settled.text());
+      }
+
+      // Saved offsets that an edit by hand left as a scalar are no offsets:
+      // synchronization runs again and saves its two where the scalar was.
+      // yaml-cpp throws on a key of a scalar, and a start whose roles were
+      // kept ended there. A completed calibration reads its offsets earlier
+      // and refuses the scalar, so this game's calibration is not complete.
+      fixture(root / "scalar", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const fs::path config_path = root / "scalar/_hockeymon/config.yaml";
+        const auto edit = [&](const std::function<void(YAML::Node&)>& change) {
+          auto config = YAML::LoadFile(config_path.string());
+          change(config);
+          std::ofstream(config_path) << config << '\n';
+        };
+        edit([](YAML::Node& config) { config["hstream_ui"]["stitching_calibration"].remove("status"); });
+        const Saved recorded = start("scalar");
+        require(recorded.status);
+        require(inferences == 16 && ParseSourceIdentity(recorded.record).has_value(), "the scalar game has its record");
+
+        // The record vouches for the roles, as for a game without offsets.
+        edit([](YAML::Node& config) { config["game"]["stitching"]["frame_offsets"] = "soon"; });
+        model_available = false;
+        const Saved kept = start("scalar");
+        require(kept.status);
+        require(
+            inferences == 16 && kept.text() == recorded.text() && kept.roles_from == "reused" &&
+                kept.synchronized_by == "audio",
+            "a current record and scalar offsets: the roles are kept and the cameras synchronized: " + kept.text());
+
+        // Without a record the roles expire as they did before there were
+        // records, and the scalar goes with them.
+        edit([](YAML::Node& config) {
+          config["game"]["stitching"]["frame_offsets"] = "soon";
+          config["game"]["stitching"].remove("source_identity");
+        });
+        model_available = true;
+        const Saved expired = start("scalar");
+        require(expired.status);
+        require(
+            inferences == 18 && expired.text() == recorded.text() && expired.roles_from == "inferred" &&
+                expired.synchronized_by == "audio",
+            "no record and scalar offsets: the start infers and synchronizes: " + expired.text());
+
+        // Roles that never expire, here the operator's, reached the scalar
+        // before there were records.
+        edit([](YAML::Node& config) {
+          config["hstream_ui"]["video_roles"] = YAML::Clone(config["game"]["videos"]);
+          config["game"]["stitching"]["frame_offsets"] = "soon";
+        });
+        model_available = false;
+        const Saved chosen = start("scalar");
+        require(chosen.status);
+        require(
+            inferences == 18 && YAML::Dump(chosen.offsets) == YAML::Dump(recorded.offsets) &&
+                chosen.roles_from == "explicit" && chosen.synchronized_by == "audio",
+            "chosen roles and scalar offsets: the cameras are synchronized: " + chosen.text());
+        model_available = true;
+      }
+
+      // A record is the product of the inference that gave the saved roles:
+      // every way into the inference removes an earlier one first, so none
+      // stays beside roles it was not written for when the start writes none.
+      // Expired roles are the model named by hand above. A game without saved
+      // roles that kept its offsets, as after an edit by hand, infers and
+      // does not synchronize, and only a start that synchronizes records.
+      fixture(root / "unassigned", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const Saved recorded = start("unassigned");
+        require(recorded.status);
+        require(
+            inferences == 20 && ParseSourceIdentity(recorded.record).has_value(), "the unassigned game has its record");
+        const fs::path config_path = root / "unassigned/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["game"].remove("videos");
+        std::ofstream(config_path) << config << '\n';
+        const Saved unassigned = start("unassigned");
+        require(unassigned.status);
+        require(
+            inferences == 22 && YAML::Dump(unassigned.roles) == YAML::Dump(recorded.roles) &&
+                YAML::Dump(unassigned.offsets) == YAML::Dump(recorded.offsets) && !unassigned.record.IsDefined() &&
+                unassigned.roles_from == "inferred" && unassigned.synchronized_by == "reused",
+            "a game without saved roles infers them, keeps its offsets and no earlier record: " + unassigned.text());
+      }
+
+      // A forced start infers whatever is saved. Here a recording changes
+      // while it is read, so the start writes no record either.
+      fixture(root / "forced", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const Saved recorded = start("forced");
+        require(recorded.status);
+        require(inferences == 24 && ParseSourceIdentity(recorded.record).has_value(), "the forced game has its record");
+        const fs::path chapter = root / "forced" / names[1];
+        bool changed = false;
+        while_inferring = [&] {
+          if (!changed)
+            fs::last_write_time(chapter, fs::last_write_time(chapter) + std::chrono::hours(1));
+          changed = true;
+        };
+        const Saved forced = start("forced", /*force=*/true);
+        while_inferring = nullptr;
+        require(forced.status);
+        require(
+            inferences == 26 && changed && YAML::Dump(forced.roles) == YAML::Dump(recorded.roles) &&
+                forced.offsets.IsDefined() && !forced.record.IsDefined() && forced.roles_from == "inferred" &&
+                forced.synchronized_by == "audio",
+            "a forced start whose recording changed infers, synchronizes and keeps no earlier record: " +
+                forced.text());
       }
       ::unsetenv("HM_NATIVE_MODEL_DIR");
       std::cout << "PASS: camera roles through inference, record, reuse and expiry\n";

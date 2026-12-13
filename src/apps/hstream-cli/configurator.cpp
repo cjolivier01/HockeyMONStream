@@ -6970,6 +6970,20 @@ absl::Status Configurator::gather_stitching_videos(
   std::vector<stitching::SourceIdentityChapter> sources_read;
   if (left_files.empty() && right_files.empty() && !videos.count("left") && !videos.count("right")) {
     roles_timer.set_detail("inferred");
+    // A record is the product of the inference that gave the saved roles.
+    // Roles that expired lost theirs above. A game without saved roles and a
+    // forced start come here with an earlier one and lose it now, so that
+    // none is left beside roles it was not written for when this start
+    // writes no record of its own.
+    remove_yaml_key_path(config_, {"game", "stitching", "source_identity"});
+    if (remove_yaml_key_path(private_config_, {"game", "stitching", "source_identity"})) {
+      auto spp_status = save_private_config(private_config_, active_stitching_invalidation_id_);
+      if (!spp_status.ok()) {
+        if (!active_stitching_invalidation_id_.empty())
+          return spp_status;
+        std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
+      }
+    }
     sources_read = stitching::BindSourceChapters(game_dir, camera_playlists(videos));
     stitching::CameraFrameFlips flips;
     HM_ASSIGN_OR_RETURN(
@@ -7037,8 +7051,15 @@ absl::Status Configurator::gather_stitching_videos(
       config_["game"]["stitching"]["input_start_times"] = stitching::WriteCameraSourceStarts(source_starts);
       offsets["left"] = std::to_string(sync.video1_frame_offset);
       offsets["right"] = std::to_string(sync.video2_frame_offset);
-      private_config_["game"]["stitching"]["frame_offsets"]["left"] = std::to_string(sync.video1_frame_offset);
-      private_config_["game"]["stitching"]["frame_offsets"]["right"] = std::to_string(sync.video2_frame_offset);
+      // ensure_game_frame_offsets_node made the offsets a map in config_ only.
+      // Saved offsets that are anything else, which only an edit by hand
+      // leaves, are replaced here: yaml-cpp throws on a key of a scalar, and
+      // nothing catches that before the process ends with the game claimed.
+      YAML::Node private_stitching = private_config_["game"]["stitching"];
+      if (!private_stitching["frame_offsets"].IsMap())
+        private_stitching["frame_offsets"] = YAML::Node(YAML::NodeType::Map);
+      private_stitching["frame_offsets"]["left"] = std::to_string(sync.video1_frame_offset);
+      private_stitching["frame_offsets"]["right"] = std::to_string(sync.video2_frame_offset);
       // The offsets just saved, as their saved text reads back.
       const auto saved_offsets = read_frame_offsets(offsets);
       if (roles_inferred && !rink_model.empty() && saved_offsets) {

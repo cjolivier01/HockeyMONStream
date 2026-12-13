@@ -19309,6 +19309,14 @@ bool test_telemetry_only_admission() {
   const auto run = YAML::LoadFile(manifest.toStdString());
   const QString work = QString::fromStdString(run["work"].as<std::string>());
   const auto arguments = HStreamWindowTestAccess::launchedArguments(&window);
+#ifndef HSTREAM_USE_HIP
+  // Where this managed run keeps its plugin registry, and the directory it
+  // names for hstream-cli. The ordinary launch at the end says where they
+  // have to be.
+  const QString managed_registry = HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "GST_REGISTRY");
+  const QString managed_registry_directory =
+      HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "HSTREAM_GST_REGISTRY_DIR");
+#endif
   if (!expect(
           run["state"].as<std::string>() == "running" && run["telemetry_only"].as<bool>() &&
               run["telemetry_required"].as<bool>() && run["outputs"].size() == 0 &&
@@ -19322,18 +19330,12 @@ bool test_telemetry_only_admission() {
           "Unsaved Program telemetry must override the saved Calibration opt-out and bind capture to this run") ||
 #ifndef HSTREAM_USE_HIP
       !expect(
-          [&] {
-            // The run's own runtime cache is new. Its registry is the one the
-            // desktop's other launches keep, named for hstream-cli by directory.
-            const QString directory =
-                HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "HSTREAM_GST_REGISTRY_DIR");
-            return QDir(directory).isAbsolute() && QDir(directory).exists() &&
-                QDir(directory).dirName() == "gstreamer-1.0" &&
-                !directory.startsWith(QDir(work).absolutePath() + "/") &&
-                HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "GST_REGISTRY")
-                    .startsWith(directory + "/registry.hstream.");
-          }(),
-          "A managed run must stage in its run and share the desktop's plugin registry") ||
+          // The run's own runtime cache is new, so its registry is kept
+          // outside the run, in a directory named for hstream-cli.
+          QDir(managed_registry_directory).isAbsolute() && QDir(managed_registry_directory).exists() &&
+              !managed_registry_directory.startsWith(QDir(work).absolutePath() + "/") &&
+              managed_registry.startsWith(managed_registry_directory + "/registry.hstream."),
+          "A managed run must stage in its run and keep its plugin registry outside it") ||
 #endif
       !expect(
           QFileInfo(log).isFile() && QFileInfo(log).absolutePath() == work &&
@@ -19393,12 +19395,36 @@ bool test_telemetry_only_admission() {
     return false;
   telemetry->setChecked(true);
   const auto calibration_arguments = HStreamWindowTestAccess::calibrationArguments(&window);
+  if (!expect(
+          calibration_arguments.filter("--options=hstream_ui.job.capture_telemetry=") ==
+                  QStringList{"--options=hstream_ui.job.capture_telemetry=false"} &&
+              calibration_arguments.filter("--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=")
+                  .isEmpty(),
+          "Calibration must explicitly disable telemetry even with a checked toggle and a saved Program capture choice"))
+    return false;
+#ifndef HSTREAM_USE_HIP
+  // An ordinary launch of the same window: with nothing to publish it stages
+  // in the desktop's own runtime cache and keeps its registry there. The
+  // managed run had to use that file, not one of its own in some other
+  // directory outside its run.
+  archive->setChecked(false);
+  telemetry->setChecked(false);
+  activate(start);
+  if (!expect(
+          QTest::qWaitFor([&] { return window.pipelineStateText() == "PLAYING"; }, 5000),
+          "Program with nothing to publish must launch"))
+    return false;
+  const QString ordinary_cache =
+      HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "HSTREAM_RUNTIME_CACHE_DIR");
   return expect(
-      calibration_arguments.filter("--options=hstream_ui.job.capture_telemetry=") ==
-              QStringList{"--options=hstream_ui.job.capture_telemetry=false"} &&
-          calibration_arguments.filter("--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=")
-              .isEmpty(),
-      "Calibration must explicitly disable telemetry even with a checked toggle and a saved Program capture choice");
+      HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "HSTREAM_JOB_MANIFEST").isEmpty() &&
+          HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "HSTREAM_GST_REGISTRY_DIR").isEmpty() &&
+          !ordinary_cache.isEmpty() && managed_registry_directory == ordinary_cache + "/gstreamer-1.0" &&
+          managed_registry == HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "GST_REGISTRY"),
+      "A managed run must keep its plugin registry where the window's ordinary launches keep theirs");
+#else
+  return true;
+#endif
 }
 
 struct NativePreviewCapture {
