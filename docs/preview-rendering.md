@@ -63,7 +63,13 @@ establish identical performance for every inference model or concurrent job.
 
 The synthetic GPU benchmark compares the former nearest-sampled 1600×900
 intermediate with a native 7680×4320 texture at 1600×900 and 3840×2160 windows.
-A one-pixel checkerboard becomes uniform gray under reduction instead of aliasing.
+Three 1800-frame runs at the smaller window took a median 0.566 ms/frame before
+and 0.752 ms/frame after (0.186 ms more). This saturated renderer comparison is
+separate from the recorded-pipeline measurement above. Timing at the 4K window
+varied more, so it is used as a pixel-quality check rather than a throughput claim.
+A one-pixel checkerboard becomes uniform gray under reduction instead of aliasing;
+the 1:1 check retains the original checkerboard. Repeated and cross-chapter seeks
+of an 8K 10-bit HEVC camera also match software-decoded reference pixels.
 Nsight Systems recorded one 132.71 MB fixture upload and no CUDA device-to-host
 copies; preview texture writes stayed on the GPU. Diagnostic GL screenshot
 readback is outside the steady-state measurements.
