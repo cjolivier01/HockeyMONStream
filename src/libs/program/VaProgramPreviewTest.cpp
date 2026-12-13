@@ -56,7 +56,7 @@ void Inspect(GstGLContext* context, gpointer data) {
   gl->Finish();
 }
 } // namespace
-static int Exercise(bool ten_bit, bool bounded) {
+static int Exercise(bool ten_bit, bool bounded, bool transpose) {
   Hip(hipSetDevice(0));
   char pci[32]{};
   Hip(hipDeviceGetPCIBusId(pci, sizeof(pci), 0));
@@ -88,8 +88,10 @@ static int Exercise(bool ten_bit, bool bounded) {
   auto* input = gst_element_factory_make("appsrc", "input");
   auto* result = gst_element_factory_make("appsink", "result");
   auto* filter = gst_element_factory_make("capsfilter", "rgba");
-  const hm::preview::DesktopResolution limits{bounded ? 64U : 128U, bounded ? 32U : 64U, 1024 * 1024, 3};
-  auto converted = hm::preview::CreateVaCameraPreviewConverter(limits, 128, 64, false);
+  const unsigned width = transpose ? 64 : 128, height = transpose ? 128 : 64;
+  const hm::preview::DesktopResolution limits{
+      bounded ? width / 2 : width, bounded ? height / 2 : height, 1024 * 1024, 3};
+  auto converted = hm::preview::CreateVaCameraPreviewConverter(limits, 128, 64, transpose);
   Check(converted.ok(), converted.status().ToString());
   auto* converter = *converted;
   auto* rgba = gst_caps_from_string("video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D");
@@ -135,8 +137,8 @@ static int Exercise(bool ten_bit, bool bounded) {
   Check(gst_is_gl_memory(memory), "preview unexpectedly returned system memory");
   auto* glmemory = reinterpret_cast<GstGLMemory*>(memory);
   Check(
-      GST_VIDEO_INFO_WIDTH(&glmemory->info) == int(limits.max_width) &&
-          GST_VIDEO_INFO_HEIGHT(&glmemory->info) == int(limits.max_height),
+      GST_VIDEO_INFO_WIDTH(&glmemory->info) == int(transpose ? limits.max_height : limits.max_width) &&
+          GST_VIDEO_INFO_HEIGHT(&glmemory->info) == int(transpose ? limits.max_width : limits.max_height),
       "Camera desktop bounds were ignored");
   gst_gl_context_thread_add(glmemory->mem.context, Inspect, sample);
   gst_sample_unref(sample);
@@ -167,5 +169,11 @@ int main(int argc, char** argv) {
   g_setenv("GST_GL_PLATFORM", "egl", TRUE);
   g_setenv("GST_GL_API", "gles2", TRUE);
   gst_init(&argc, &argv);
-  return hm::gpu::va_import_testing::UnderEachMode([&] { return Exercise(ten_bit, false) || Exercise(ten_bit, true); });
+  return hm::gpu::va_import_testing::UnderEachMode([&] {
+    for (bool transpose : {false, true})
+      for (bool bounded : {false, true})
+        if (Exercise(ten_bit, bounded, transpose))
+          return 1;
+    return 0;
+  });
 }

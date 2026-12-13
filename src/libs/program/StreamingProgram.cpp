@@ -866,7 +866,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     bridges.push_back(owned.back().get());
     if (preview) {
       shown = owned.back().get();
-      channels["program"] = {shown, r.program.width, r.program.height};
+      channels["program"] = {shown, output.width, output.height};
     }
   }
   const auto cancel_outputs = [&] {

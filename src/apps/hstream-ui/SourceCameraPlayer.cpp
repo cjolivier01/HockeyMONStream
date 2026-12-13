@@ -214,8 +214,14 @@ struct SourceCameraPlayer::Impl {
     } else {
       const auto limits = hm::preview::LoadDesktopResolution();
       if (limits.ok()) {
+        // Track dimensions are already display-oriented. The VA converter
+        // consumes the decoder's coded geometry; glimagesink rotates afterward.
+        const bool transpose = item.track.display.transpose;
         const auto made = hm::preview::CreateVaCameraPreviewConverter(
-            *limits, item.track.width, item.track.height, item.track.display.transpose);
+            *limits,
+            transpose ? item.track.height : item.track.width,
+            transpose ? item.track.width : item.track.height,
+            transpose);
         if (made.ok())
           convert = *made;
         else
