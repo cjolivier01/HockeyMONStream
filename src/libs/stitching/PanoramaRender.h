@@ -160,9 +160,12 @@ absl::StatusOr<cv::Mat> ComposePanorama(
     const std::array<cv::Mat, 2>& stills,
     const std::function<bool()>& is_cancelled = {});
 
-// What a render's files hold. Every reader of the published set takes both
-// forms: the maps, the seam labels and the placements they decode to are the
-// same.
+// What a render's files hold. Every reader of the published set here and in
+// hm-cupano takes both forms: the maps, the seam labels and the placements
+// they decode to are the same. HockeyMON's Python blender is the exception:
+// it rebuilds a seam with enblend from the camera pixels of mapping_000N.tif,
+// which the compact form does not hold, so a seam rebuild must not be forced
+// on a compact generation (docs/dynamic-one-pass-stitching.md).
 enum class PanoramaArtifactFormat {
   // mapping_000N_x.tif and mapping_000N_y.tif are Deflate-compressed strips.
   // mapping_000N.tif carries the camera's rectangle and placement tags over one

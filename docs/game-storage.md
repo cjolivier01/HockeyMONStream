@@ -90,9 +90,16 @@ What the mapping files and the seam hold depends on who rendered them:
 | `panorama.tif` | RGBA in the stills' depth, uncompressed strips | RGBA, LZW-compressed |
 
 Both columns decode to the same maps, labels and placements, and every reader
-takes either: a game can hold a generation of one kind after one of the other,
-and experiments, promotion and export copy the files as they are. Nothing
-converts an existing generation. A generation that an in-process render
+here and in hm-cupano takes either: a game can hold a generation of one kind
+after one of the other, and experiments, promotion and export copy the files
+as they are. The exception is outside both. HockeyMON's Python blender
+(`stitching.python_blender`, not its default) rebuilds a seam with `enblend`
+from the camera pixels of the two `mapping_000N.tif` files when the seam is
+missing, older than a mapping file, or the rebuild is forced. The left column
+has coverage there, not pixels, so a seam must not be rebuilt from it; the
+render writes the seam last so that the file times never ask for one
+(`docs/dynamic-one-pass-stitching.md`). Nothing converts an existing
+generation. A generation that an in-process render
 published before this form existed has the right column's layout with an
 uncompressed panorama, and `HM_STITCH_ARTIFACT_FORMAT=classic` still writes it.
 The seven files the stitcher loads are 25 MB for the 16526x5418 reference
