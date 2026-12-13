@@ -2337,13 +2337,12 @@ static absl::StatusOr<bool> validate_stitching_artifacts_locked(
     return provenance.status();
   }
   if (source_sizes) {
-    std::optional<StitchSourceSizes> sizes = *provenance ? (*provenance)->source_sizes : std::nullopt;
-    // A private copy links the two stills instead of holding them, and its
-    // caller has already read their sizes from the published files.
-    if (!sizes && !private_copy)
-      sizes = HuginProject::ReadSourceImageSizes(artifact_dir);
-    if (sizes || !private_copy)
-      *source_sizes = sizes;
+    *source_sizes = *provenance ? (*provenance)->source_sizes : std::nullopt;
+    // A private copy links the two stills instead of holding them. For a
+    // generation that records no sizes its caller reads them through the
+    // pins those links lead to.
+    if (!*source_sizes && !private_copy)
+      *source_sizes = HuginProject::ReadSourceImageSizes(artifact_dir);
   }
   const auto compatibility = check_canvas_provenance_compatibility(
       *provenance, canvas_size, max_output_width, live_stitch_max_canvas_dimension());
@@ -2801,6 +2800,19 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
               /*private_copy=*/true));
       if (!snapshot_configured)
         return LockedStitchingArtifacts{};
+      if (!source_sizes) {
+        // The generation records no source sizes. They come from the headers
+        // of the two stills this load pinned, which are the files its
+        // dependency check read, not from whatever the paths named earlier.
+        const auto pinned_still = [&](const char* name) {
+          for (const PinnedLoadArtifact& artifact : snapshot_impl->artifacts) {
+            if (artifact.name == name)
+              return artifact.descriptor;
+          }
+          return -1;
+        };
+        source_sizes = HuginProject::ReadSourceImageSizes(pinned_still("left.png"), pinned_still("right.png"));
+      }
       begin_load_step("load-identity");
       auto snapshot_identity = stitch_artifact_content_identity_locked(snapshot->directory());
       if (!snapshot_identity.ok() && absl::IsFailedPrecondition(snapshot_identity.status())) {

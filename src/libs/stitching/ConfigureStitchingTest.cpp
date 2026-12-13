@@ -3628,6 +3628,59 @@ bool expect_stable_load_decodes_seam_once_and_links_stills(const fs::path& tmpdi
   return true;
 }
 
+// A generation whose provenance records no source sizes gets them from the
+// PNG headers of its two stills. A stable load reads those headers through
+// the files it pinned: a still that is replaced after the published files
+// were checked and before they were pinned is the one whose size it reports.
+bool expect_stable_load_reads_source_sizes_from_pinned_stills(const fs::path& tmpdir) {
+  const fs::path dir = tmpdir / "stable_load_source_sizes";
+  fs::remove_all(dir);
+  if (!write_valid_stitching_artifacts(dir))
+    return false;
+  // Replaces a still by a PNG of the given size that is as old as the still it
+  // replaces, so the projects stay newer than it.
+  const auto write_still = [&](const char* name, int width, int height) {
+    const fs::path path = saved_state(dir) / name;
+    const fs::path staged = dir / (std::string("staged-") + name);
+    std::error_code error;
+    if (!cv::imwrite(staged.string(), cv::Mat(height, width, CV_8UC3, cv::Scalar(0, 0, 0))))
+      return false;
+    fs::last_write_time(staged, fs::last_write_time(path), error);
+    if (!error)
+      fs::rename(staged, path, error);
+    return !error;
+  };
+  if (!write_still("left.png", 40, 30) || !write_still("right.png", 50, 30))
+    return false;
+  using Sizes = hm::stitching::StitchSourceSizes;
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  auto load = hm::stitching::lock_stitching_artifacts_for_load(dir.string());
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  const bool read = load.ok() && load->artifact_lock && load->load_snapshot && load->source_sizes &&
+      *load->source_sizes == Sizes{{{40, 30}, {50, 30}}};
+  absl::Status status = load.status();
+  load = absl::UnknownError("released");
+  if (!read) {
+    std::cerr << "a stable load must read the source sizes of a generation that records none from its stills: "
+              << status << std::endl;
+    return false;
+  }
+  bool paused = false;
+  bool replaced = false;
+  load = load_paused_at(dir, "POST_VALIDATION", [&] { replaced = write_still("left.png", 44, 30); }, &paused);
+  const bool pinned = load.ok() && load->artifact_lock && load->load_snapshot && load->source_sizes &&
+      *load->source_sizes == Sizes{{{44, 30}, {50, 30}}};
+  status = load.status();
+  load = absl::UnknownError("released");
+  if (!paused || !replaced || !pinned) {
+    std::cerr << "a stable load must report the sizes of the stills it pinned, not of the ones it checked first: "
+                 "paused="
+              << paused << " replaced=" << replaced << " status=" << status << std::endl;
+    return false;
+  }
+  return true;
+}
+
 // Writes `source` to `destination` the way a producer does: all bytes, a
 // flush, and the source's modification time, which the dependency check reads.
 bool write_probe_artifact(const fs::path& source, const fs::path& destination) {
@@ -4046,6 +4099,10 @@ int main() {
 
   if (!expect_stable_snapshot_copies_stills_without_symlinks(tmpdir)) {
     finish(tmpdir, 65);
+  }
+
+  if (!expect_stable_load_reads_source_sizes_from_pinned_stills(tmpdir)) {
+    finish(tmpdir, 66);
   }
 
   if (!expect_cleared_player_plan_invalidates_geometry(tmpdir))

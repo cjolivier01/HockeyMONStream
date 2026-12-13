@@ -2427,17 +2427,24 @@ absl::StatusOr<std::string> HuginProject::ReadProject(const fs::path& path) {
 }
 
 std::optional<StitchSourceSizes> HuginProject::ReadSourceImageSizes(const fs::path& directory) {
+  const int left = ::open((directory / "left.png").c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  const int right = ::open((directory / "right.png").c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  auto sizes = ReadSourceImageSizes(left, right);
+  if (left >= 0)
+    ::close(left);
+  if (right >= 0)
+    ::close(right);
+  return sizes;
+}
+
+std::optional<StitchSourceSizes> HuginProject::ReadSourceImageSizes(int left_descriptor, int right_descriptor) {
   StitchSourceSizes sizes{};
   for (size_t i = 0; i < sizes.size(); ++i) {
-    const auto path = directory / (i ? "right.png" : "left.png");
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0)
-      return std::nullopt;
+    const int fd = i ? right_descriptor : left_descriptor;
     std::array<unsigned char, 33> header{};
     struct stat info {};
-    const bool read = ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
+    const bool read = fd >= 0 && ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
         ::pread(fd, header.data(), header.size(), 0) == static_cast<ssize_t>(header.size());
-    ::close(fd);
     constexpr unsigned char signature[] = {137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
     const auto integer = [&](size_t pos) -> uint32_t {
       return (uint32_t(header[pos]) << 24) | (uint32_t(header[pos + 1]) << 16) | (uint32_t(header[pos + 2]) << 8) |
