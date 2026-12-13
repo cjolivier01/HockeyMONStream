@@ -361,7 +361,11 @@ in 0.9 s; everything else is within a few seconds of the NFS figures.
   2.6 GB for this generation, have to stay in the page cache until the
   verification. With other jobs making this host reclaim memory, loads of 6
   to 19 s were recorded. A managed run on shared storage keeps its copy in
-  the game and takes 5.2 to 7.4 s.
+  the game and takes 5.2 to 7.4 s. These are the figures of a generation
+  `nona` and `enblend` rendered, or one in the classic form. An in-process
+  render's generation is 25 MB, its first load takes the renderer's images in
+  0.2 to 0.3 s and a later one reads the files in 0.6 s
+  ([Unit floor](#unit-floor-compact-artifacts-and-the-first-load)).
 - **The mask pass, 22 to 28 s.** A second pipeline for one frame. The frame
   is copied to the host a row at a time into a one-row-per-strip Deflate TIFF
   with an `fstat` per row (6 to 24 s in the logs); `s.png` is encoded twice
@@ -406,7 +410,7 @@ in 0.9 s; everything else is within a few seconds of the NFS figures.
 | Decode of `left.png` and `right.png` | 2 in the matcher, 2 per `nona` run, 2 in the leveling dialog | Every tool starts from the files |
 | SHA-256 of the 624 MB generation | 6 per solve, 17 with the mask and playback passes, 8 per reframe | NFS only |
 | Decode of `left.png` and `right.png` | 2 in the matcher, 2 per `nona` run, 2 per dialog | Every tool starts from the files |
-| SHA-256 of the whole generation | 4 in a calibration-mode CLI run, 16 in a Program-mode run up to the scoreboard selector | NFS only. Counted in from-scratch runs on the 1.32 GB generation with a preloaded counter on OpenSSL's digest calls, 0.55 to 0.75 s a pass, all from memory since the snapshot moved to local disk. Calibration mode: publication, the load's two, the completion message. Program mode: publication; two per load, six in all; two completion messages; the configurator three times (each reconfiguration's validation and the timed-mask input check); the mask pass three times (the stitcher's output check, `create_field_mask`, the rink profile save); the scoreboard selector once. A reframe was not counted |
+| SHA-256 of the whole generation | 4 in a calibration-mode CLI run, 16 in a Program-mode run up to the scoreboard selector | NFS only. Counted in from-scratch runs on the 1.32 GB generation with a preloaded counter on OpenSSL's digest calls, 0.55 to 0.75 s a pass, all from memory since the snapshot moved to local disk. Calibration mode: publication, the load's two, the completion message. Program mode: publication; two per load, six in all; two completion messages; the configurator three times (each reconfiguration's validation and the timed-mask input check); the mask pass three times (the stitcher's output check, `create_field_mask`, the rink profile save); the scoreboard selector once. A reframe was not counted. A compact generation is 25 MB a pass, and the load that takes the renderer's images hashes once, in its verification, not twice ([Unit floor](#unit-floor-compact-artifacts-and-the-first-load)) |
 | Stitcher load with snapshot | 2 in calibration mode, 3 in Program mode | One per pipeline |
 | Pipeline build and configuration | 2 in calibration mode, 3 in Program mode | Alignment, mask, playback |
 | `hstream-cli --clean` | 1 per Play that calibrates, 1 more per Clean | The main CLI cleans a pending generation itself |
