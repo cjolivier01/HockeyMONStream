@@ -435,7 +435,7 @@ def run_build_command(argv):
         stop_group(process)
 
 
-def build_runtime(args, *, prepare_stitching=False):
+def build_runtime(args, *, prepare_stitching=False, prepare_detection=False, targets=()):
     """Keep host-specific binaries and launch links out of a shared checkout."""
     key = hashlib.sha256(str(REPO).encode()).hexdigest()[:16]
     root = args.build_root.expanduser().resolve()
@@ -450,6 +450,10 @@ def build_runtime(args, *, prepare_stitching=False):
             prefix = subprocess.check_output(make + ["-s", "print-amd-gstreamer-prefix"], cwd=REPO, text=True).rstrip("\n")
             run_build_command(make + [f"AMD_GSTREAMER_PREFIX={prefix}", "private-amd-gstreamer"])
             os.environ["HSTREAM_AMD_VA_RUNTIME"] = prefix
+        if prepare_detection and not os.environ.get("HSTREAM_AMD_MIGRAPHX_RUNTIME"):
+            # Decoding and inferring in one process needs the private MIGraphX core
+            # on the SDK release its recipe covers; elsewhere this does nothing.
+            run_build_command(["make", "--no-print-directory", "private-amd-migraphx"])
         flags.append("--config=rocm")
         for variable in ("ROCM_PATH", "MIGRAPHX_PATH"):
             if os.environ.get(variable):
@@ -464,7 +468,7 @@ def build_runtime(args, *, prepare_stitching=False):
     if jobs:
         flags.append(f"--jobs={jobs}")
     argv = shlex.split(args.bazel) + [f"--output_user_root={root}", "build"] + flags
-    argv += [f"--symlink_prefix={runtime}/bazel-", "//src/apps/hstream-cli:hstream-cli"]
+    argv += [f"--symlink_prefix={runtime}/bazel-", "//src/apps/hstream-cli:hstream-cli", *targets]
     CONSOLE.write("Building the native release CLI", "1;36")
     run_build_command(argv)
     shutil.copy2(REPO / "run.sh", runtime / "run.sh")
@@ -945,12 +949,27 @@ def run_case(args, case, repetition, env, overlay, calibration):
     out = args.output / f"{case.name}-r{repetition}"
     out.mkdir()
     argv = command(args, case, overlay)
-    run_env = dict(env, GST_DEBUG_DUMP_DOT_DIR=str(out), GST_DEBUG_NO_COLOR="1")
     CONSOLE.case(case, repetition, args.repetitions)
     result = {"case": case.name, "mode": case.mode, "minimize_blend": case.minimize,
               "repetition": repetition, "command": argv, "samples": [], "valid": False}
+
+    def validate(text):
+        validate_log(text, case, args.gpu_type)
+        return 2 if case.mode == "decode" and args.gpu_type == "nvidia" else 1
+
+    return measure(args, out, argv, env, result, calibration, CONSOLE, validate)
+
+
+def measure(args, out, argv, env, result, calibration, console, validate, on_line=None):
+    """Run one benchmark process into `out` and add its steady throughput to `result`.
+
+    `validate(text)` checks the complete log and returns its FPS column count.
+    `on_line(line)` sees every output line as it arrives. The console is told
+    of samples and of the finished result; the caller announces the case.
+    """
+    run_env = dict(env, GST_DEBUG_DUMP_DOT_DIR=str(out), GST_DEBUG_NO_COLOR="1")
     telemetry = Telemetry(out, args.gpu_id, args.gpu_type)
-    CONSOLE.telemetry = telemetry
+    console.telemetry = telemetry
     process = None
     began = time.monotonic()
     error = None
@@ -965,7 +984,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
                 while selector.get_map():
                     check_cancelled()
                     telemetry.amd_sample(time.monotonic())
-                    CONSOLE.tick()
+                    console.tick()
                     if time.monotonic() - began > args.timeout:
                         raise ValueError(f"Run exceeded {args.timeout:g} seconds of wall time")
                     for key, _ in selector.select(timeout=0.25):
@@ -984,10 +1003,12 @@ def run_case(args, case, repetition, env, overlay, calibration):
                                 if device:
                                     result["gpu_name"] = device[1]
                                     telemetry.amd_device = Path("/sys/class/drm") / Path(device[2]).resolve().name / "device"
+                            if on_line:
+                                on_line(line)
                             sample = perf_sample(line, elapsed, args.gpu_type)
                             if sample:
                                 result["samples"].append(sample)
-                                CONSOLE.sample(sample["fps"], line, elapsed)
+                                console.sample(sample["fps"], line, elapsed)
                         log.flush()
                         events.flush()
             result["returncode"] = process.wait(timeout=30)
@@ -995,9 +1016,8 @@ def run_case(args, case, repetition, env, overlay, calibration):
         if result["returncode"]:
             raise ValueError(f"Runtime exited with status {result['returncode']}")
         text = (out / "stdout.log").read_text()
-        validate_log(text, case, args.gpu_type)
+        columns = validate(text)
         steady = steady_samples(result["samples"], args.warmup)
-        columns = 2 if case.mode == "decode" and args.gpu_type == "nvidia" else 1
         result["steady_samples"] = steady
         rates = measured_rates(steady, columns, args.perf_interval, args.gpu_type)
         result["fps"] = min(rates)
@@ -1026,7 +1046,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
         telemetry.close()
         result["wall_seconds"] = time.monotonic() - began
         (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
-        CONSOLE.finish(result)
+        console.finish(result)
     if error is not None:
         raise error
     return result

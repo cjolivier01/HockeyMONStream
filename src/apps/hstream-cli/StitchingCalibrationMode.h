@@ -62,23 +62,10 @@ inline void configure_stitching_calibration_pipeline(YAML::Node pipeline, bool p
     pipeline["hmstitcher"]["private-properties"]["calibrate-field-mask"] = prepare_ice_mask ? 1 : 0;
 }
 
-// Player-frame analysis consumes the exact rink-filtered population that feeds
-// Program tracking. This policy also runs during asset discovery, before model
-// resolution, so enabling inference here provisions the normal detector.
-inline void configure_stitching_player_scan_pipeline(YAML::Node pipeline) {
-  if (!pipeline || !pipeline.IsMap())
-    return;
-  configure_stitching_calibration_pipeline(pipeline);
-  pipeline["primary-gie"]["enable"] = 1;
-  pipeline["primary-gie"]["interval"] = 0;
-  pipeline["ds-fieldmask"]["enable"] = 1;
-  pipeline["ds-fieldmask"]["require-existing-mask"] = 1;
-  pipeline["ds-fieldmask"]["properties"]["require-existing-mask"] = true;
-  pipeline["hmstitcher"]["private-properties"]["emit-frame-pair-meta"] = 1;
+// A bounded analysis or measurement pass publishes nothing: one unsynchronized
+// fake sink, no audio, no preview window and no looping.
+inline void use_only_fake_sink(YAML::Node pipeline) {
   pipeline["hmstitcher"]["show"] = 0;
-  // One synchronized camera pair yields one stitched frame. The scan gate can
-  // discard unsampled buffers without altering any source/mux completeness rule.
-  pipeline["streammux"]["batch-size"] = 2;
   for (const auto& entry : pipeline) {
     if (!entry.first.IsScalar() || !entry.second.IsMap())
       continue;
@@ -92,6 +79,25 @@ inline void configure_stitching_player_scan_pipeline(YAML::Node pipeline) {
   pipeline["sink0"]["sink-id"] = 0;
   pipeline["tests"]["pipeline-recreate-sec"] = 0;
   pipeline["tests"]["file-loop"] = 0;
+}
+
+// Player-frame analysis consumes the exact rink-filtered population that feeds
+// Program tracking. This policy also runs during asset discovery, before model
+// resolution, so enabling inference here provisions the normal detector.
+inline void configure_stitching_player_scan_pipeline(YAML::Node pipeline) {
+  if (!pipeline || !pipeline.IsMap())
+    return;
+  configure_stitching_calibration_pipeline(pipeline);
+  pipeline["primary-gie"]["enable"] = 1;
+  pipeline["primary-gie"]["interval"] = 0;
+  pipeline["ds-fieldmask"]["enable"] = 1;
+  pipeline["ds-fieldmask"]["require-existing-mask"] = 1;
+  pipeline["ds-fieldmask"]["properties"]["require-existing-mask"] = true;
+  pipeline["hmstitcher"]["private-properties"]["emit-frame-pair-meta"] = 1;
+  // One synchronized camera pair yields one stitched frame. The scan gate can
+  // discard unsampled buffers without altering any source/mux completeness rule.
+  pipeline["streammux"]["batch-size"] = 2;
+  use_only_fake_sink(pipeline);
 }
 
 inline void configure_int8_sampling_pipeline(YAML::Node pipeline) {
