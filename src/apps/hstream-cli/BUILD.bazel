@@ -728,6 +728,19 @@ cc_test(
     ], testonly = True),
 )
 
+# The NVIDIA application's detection benchmark graph and record. The header
+# needs only yaml-cpp, so this test builds for both backends.
+cc_test(
+    name = "detection_benchmark_test",
+    srcs = [
+        "DetectionBenchmark.h",
+        "DetectionBenchmarkTest.cpp",
+        "StitchingCalibrationMode.h",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    deps = ["@yaml-cpp"],
+)
+
 cc_test(
     name = "stitch_frame_time_cli_test",
     tags = ["nvidia-only"],
