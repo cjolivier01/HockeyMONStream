@@ -2210,8 +2210,8 @@ void test_stand_ins_that_do_not_serve(Fixture& fixture, const std::vector<Pair>&
 // the files give. That project depends on the stills' EXIF, which is what a
 // stand-in has to carry: a game without camera metadata gets another. The real
 // autooptimiser then gives one answer for the project whether the stand-ins or
-// the stills lie beside it. Returns false, having said so, where the tools are
-// not installed.
+// the stills lie beside it, in both modes a solve runs it in. Returns false,
+// having said so, where the tools are not installed.
 bool test_installed_hugin_tools_take_stand_ins(Fixture& fixture) {
   ScopedEnvironment installed;
   installed.Unset("HM_PTO_GEN");
@@ -2257,26 +2257,31 @@ bool test_installed_hugin_tools_take_stand_ins(Fixture& fixture) {
         is_stand_in(read_file(logs[1] / "left.png")) && !is_stand_in(read_file(logs[0] / "left.png")),
         kind + ": the optimizer must have been handed stand-ins from memory and stills from the files");
 
-    // autooptimiser, beside the stand-ins and beside the stills.
-    std::array<std::string, 2> optimized;
-    std::array<std::string, 2> said;
-    for (size_t with_stills = 0; with_stills < 2; ++with_stills) {
-      const fs::path directory = fixture.root / ("installed-" + kind + (with_stills ? "-stills" : "-stand-ins"));
-      fs::create_directories(directory);
-      fs::copy_file(logs[1] / "hm_project.pto", directory / "hm_project.pto");
-      for (const char* still : {"left.png", "right.png"})
-        fs::copy_file(with_stills ? games[1] / "_hockeymon" / still : logs[1] / still, directory / still);
-      const int exit_code = hm::run_command(
-          {*autooptimiser, "-p", "-l", "-s", "-q", "-o", "optimized.pto", "hm_project.pto"},
-          directory.string(),
-          {{"LC_ALL", "C"}, {"PATH", std::getenv("PATH")}},
-          [&](const std::string& error, const std::string& output) { said[with_stills] += error + "\n" + output; });
-      require(exit_code == 0, kind + ": the installed autooptimiser failed: " + said[with_stills]);
-      optimized[with_stills] = read_file(directory / "optimized.pto");
+    // autooptimiser, beside the stand-ins and beside the stills, in each mode a solve asks it in:
+    // -a for a game without per-camera optics whose lens fit is automatic, -p for any other.
+    for (const std::string mode : {"-a", "-p"}) {
+      std::array<std::string, 2> optimized;
+      std::array<std::string, 2> said;
+      for (size_t with_stills = 0; with_stills < 2; ++with_stills) {
+        const fs::path directory =
+            fixture.root / ("installed-" + kind + mode + (with_stills ? "-stills" : "-stand-ins"));
+        fs::create_directories(directory);
+        fs::copy_file(logs[1] / "hm_project.pto", directory / "hm_project.pto");
+        for (const char* still : {"left.png", "right.png"})
+          fs::copy_file(with_stills ? games[1] / "_hockeymon" / still : logs[1] / still, directory / still);
+        const int exit_code = hm::run_command(
+            {*autooptimiser, mode, "-l", "-s", "-q", "-o", "optimized.pto", "hm_project.pto"},
+            directory.string(),
+            {{"LC_ALL", "C"}, {"PATH", std::getenv("PATH")}},
+            [&](const std::string& error, const std::string& output) { said[with_stills] += error + "\n" + output; });
+        require(exit_code == 0, kind + ": the installed autooptimiser " + mode + " failed: " + said[with_stills]);
+        optimized[with_stills] = read_file(directory / "optimized.pto");
+      }
+      require(
+          !optimized[0].empty() && optimized[0] == optimized[1] && said[0] == said[1],
+          kind + ": the installed autooptimiser " + mode +
+              " must give one answer beside the stand-ins and beside the stills");
     }
-    require(
-        !optimized[0].empty() && optimized[0] == optimized[1] && said[0] == said[1],
-        kind + ": the installed autooptimiser must give one answer beside the stand-ins and beside the stills");
   }
   return true;
 }

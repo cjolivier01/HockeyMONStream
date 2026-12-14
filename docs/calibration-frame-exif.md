@@ -313,13 +313,14 @@ one name and the change time it keeps; and a cancellation at each point.
 Where `hugin-tools` is installed it also asks the real `pto_gen` and
 `autooptimiser`: a solve with the real `pto_gen` must not start again, for
 16-bit frames and for 8-bit frames with alpha, and `autooptimiser` must give
-one answer with the stand-ins and with the stills. Without the tools it
-prints `SKIP:` and says in its last line that they were not asked.
-`hugin_project_test` hands `Configure` stand-ins without frames: the
-renderer then has to wait for the stills and show their pixels, not the
-stand-ins'. Handed the wait without stand-ins, it has to wait before it asks
-`pto_gen`, and cancelled as it begins it has to wait before it returns. It
-also holds how an image is
+one answer with the stand-ins and with the stills, in the `-a` mode a solve
+runs for a game without per-camera optics whose lens fit is automatic and in
+the `-p` mode it runs for any other. Without the tools it prints `SKIP:` and
+says in its last line that they were not asked. `hugin_project_test` hands
+`Configure` stand-ins without frames: the renderer then has to wait for the
+stills and show their pixels, not the stand-ins'. Handed the wait without
+stand-ins, it has to wait before it asks `pto_gen`, and cancelled as it
+begins it has to wait before it returns. It also holds how an image is
 staged: as the scratch file itself, at once or in a stand-in's place, whose
 scratch name is gone and whose published name is final when `Configure`
 reports the canvas complete, with the stitch lock still held; a copy of any
