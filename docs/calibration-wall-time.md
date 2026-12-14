@@ -1296,7 +1296,13 @@ timing does, so `stitching/CalibrationFailure` drops `HSTREAM_TIMING` lines by
 name; a new reader that filters on text has to do the same. A reader that
 compares two runs has to leave `ms=` out: `scripts/configurator_guard.py`
 keeps each record's scope, step and detail, in order, and no detail holds a
-time. Timed today: each
+time. The order is the same in two runs only for steps that run one after the
+other: steps that run side by side print their records as each ends. A start
+that infers the roles of two cameras prints `roles-model`, `roles-decode`,
+`sync-audio` and `source-format-ahead` so
+(["startup"](#startup-the-first-start-of-a-new-game)), and the guard's
+reference fixture, which keeps its saved roles, prints none of them. Timed
+today: each
 calibration frame downloaded (`frame-download`), each still encoded
 (`frame-encode`) or produced by a writer (`frame-write`), each frame's
 metadata read from its chapter (`frame-exif-native`, which says why when it
@@ -1855,6 +1861,15 @@ finds every chapter remembered. The third run after, as
     2.73      0.00  startup/source-format
     2.73      0.00  startup/bit-depth header
 ```
+
+Each of the six records that overlap is printed when its step ends, so their
+order is not the same from one start to the next. The four quiet-host runs of
+`08bb1f21a` above print their `startup` records in one order, and each of the
+four runs of the change in an order of its own: the two on NFS differ in which
+camera's `roles-decode` comes first, and the two on local disk in which
+camera's `sync-audio` does. A comparison of two starts' records in order,
+which `scripts/configurator_guard.py` makes, holds only for starts that keep
+their roles.
 
 New records, all under `scope=startup`:
 
