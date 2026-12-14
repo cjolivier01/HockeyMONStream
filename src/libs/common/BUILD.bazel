@@ -904,6 +904,7 @@ cc_library(
     hdrs = ["GlPreviewSampling.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
+    tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":preview_resolution", "@mesa_interop//:gstreamer_gl"],
 )
