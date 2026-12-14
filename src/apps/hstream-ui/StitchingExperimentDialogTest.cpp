@@ -3859,8 +3859,12 @@ void exercise_preview_and_promotion_failure(const QString& game, const QString& 
     require(video->winId() == target, "Finishing a preview must preserve its native target");
   }
 #ifdef Q_OS_LINUX
-  // An unreadable descendant cannot be signalled by token. Its eventual exit
-  // must release preview ownership without invalidating the completed solve.
+  // A preview whose process tree has not ended keeps the preview's ownership,
+  // and the tree's end must release it without invalidating the completed
+  // solve. Here neither the runner nor the descendant it leaves ends at Stop's
+  // interrupt. The forced stop three seconds later ends both through the
+  // process guard, which takes it up at its next one-second reading and
+  // reports the tree gone once its last child has exited.
   struct ReleaseChild {
     QString path;
     ~ReleaseChild() {
@@ -3877,7 +3881,10 @@ void exercise_preview_and_promotion_failure(const QString& game, const QString& 
   stop->click();
   QElapsedTimer cleanup_wait;
   cleanup_wait.start();
-  require(wait_until([&] { return cleanup_wait.elapsed() >= 4000; }, 6000), "Cleanup wait stalled");
+  // Looked at a second before the forced stop, while the tree is certainly
+  // alive. After that stop the answer depends on how soon the guard has
+  // reported, which it does without waiting out its interval.
+  require(wait_until([&] { return cleanup_wait.elapsed() >= 2000; }, 2900), "Cleanup wait stalled");
   auto* apply = widget<QPushButton>(dialog, "applyStitchExperimentButton");
   require(
       !play->isEnabled() && !apply->isEnabled() && preview_owned(),
