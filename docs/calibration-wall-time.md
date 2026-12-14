@@ -1994,6 +1994,13 @@ slower than six in three of the four sets. The process's resident memory
 peaked at 4.0 to 4.4 GB with four threads, 4.1 to 4.8 GB with six and 4.2 to
 5.6 GB with eight.
 
+A second set of runs of four and of six threads in turns, three of each for
+12.3 s and for 5 s on one camera and two for the others, at loads of 6.0 to
+8.5, gave the same picture. The stage took 2.24 to 2.59 s with four threads
+and 2.47 to 2.69 s with six for 12.3 s, 2.78 to 3.01 s and 2.60 to 2.72 s for
+5 s on one camera, 3.30 and 3.59 s against 3.36 and 3.42 s for 5 s on both,
+and 2.94 and 2.99 s against 2.94 and 3.09 s for 270 s.
+
 On the Jetson, `stubby`, twelve Cortex-A78AE cores and JetPack's OpenCV 4.8.0,
 the probe that reads a frame as the application does, built against the
 platform's OpenCV: the open, the seek, the frame and the decoder's release,
