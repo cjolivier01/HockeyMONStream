@@ -1517,7 +1517,8 @@ Three changes, one commit each:
    made from the stills. `docs/calibration-frame-exif.md` has the stand-ins,
    what the tools read, and each way a pass is given up.
 3. A captured still is published as a hard link to the scratch file instead
-   of a copy of it.
+   of a copy of it. The scratch name is removed before the publication, so
+   the published still has one name from the start.
 
 ### Before and after
 
@@ -1594,6 +1595,14 @@ and on local disk:
 | base | 6.4 | 1.40 | 1.25 | 2.74 | | | 0.41 | 0.57 | 3.89 |
 | this change | 5.8 | 0.17 | 1.36 | 1.65 | 0.00 | 0.02 | 0.42 | 0.59 | 2.83 |
 
+One more run on the NFS home, of the change as it stands since a still's
+scratch name goes before the publication (below), on a host that did
+nothing else. No base run was taken beside it:
+
+| Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| this change | 1.0 | 0.16 | 2.54 | 2.89 | 0.47 | 0.24 | 0.64 | 0.94 | 5.24 |
+
 From the last match to `publish-commit` the solve takes 4.3 to 5.8 s on the
 NFS home where it took 5.7 to 6.5 s, and 2.6 to 3.0 s on local disk where it
 took 3.9 to 4.3 s. On NFS the render ends 2.9 to 3.2 s after the last match
@@ -1646,6 +1655,69 @@ attributes change under it, and the rename that ends ExifTool's rewrite, the
 link and the time change each do that: in a probe on a loaded host the same
 `pto_gen` took 0.03 to 0.07 s on cached stills and 0.3 to 0.7 s after each of
 the three, also when it was given the scratch stills before they were linked.
+
+### A published still does not change
+
+A captured still goes into its generation as a second name of the scratch
+file. Its scratch name used to go with the scratch directory, when the solve
+returned, which is after the attempt has released the stitch lock. In review,
+a second process that queued on that lock during a solve on NFS got it with
+both stills at two links, and found them a quarter of a second later at one
+link each, with change times 28 and 29 ms later.
+
+No record made at publication holds a still's link count or change time.
+`stitching_generation_id` binds ten files by device, file number, size and
+both times: the two projects, the six maps, the seam and the provenance. The
+provenance holds the stills' dimensions, and the game's inventory their
+size. What does compare a still's change time compares it around its own
+read: the stable load snapshot of a game on NFS, which pins both stills, the
+reader behind the stills' dimensions and the rink-map revision, and the
+desktop's signature of the map's files. The late change could fail only a
+reader that got the lock inside those milliseconds, and the stitcher's own
+load starts after the solve has returned.
+
+`Configure` now removes the scratch name of a still it staged as a link when
+the attempt is about to publish, between `canvas-validate` and
+`publish-prepare` (`docs/calibration-frame-exif.md`). The removals have no
+record of their own. `publish-prepare` began 5.1 ms after `canvas-validate`
+ended in the run above; it began 4.2 to 5.5 ms after it in seven earlier
+runs of this change and 4.3 to 9.8 ms after it in six of the base, which
+removed nothing there.
+
+In that run a second process queued on the stitch lock while the attempt
+held it, and waited 5.1 s. When it got the lock each still had one link and
+the change time of its publication, 15 ms earlier, and the solve's scratch
+directory was still there. It let the lock go at once and looked again every
+5 ms for two seconds: neither still changed, and the scratch directory was
+gone.
+
+The stitcher load that follows the solve is the load it was. Seconds, for
+the run above, for seven earlier runs of this change and for six of the
+base, all on the NFS home:
+
+| Record | The run above | This change before | Base |
+| --- | ---: | ---: | ---: |
+| `load-source-check` | 0.04 | 0.04 to 0.05 | 0.04 to 0.06 |
+| `load-snapshot`, `copy on local scratch` in every run | 1.96 | 1.58 to 3.10 | 1.60 to 3.77 |
+| `load-snapshot-check` | 0.30 | 0.29 to 0.37 | 0.29 |
+| `load-identity` | 0.55 | 0.54 to 0.55 | 0.54 to 0.55 |
+| `load-masks` | 0.45 | 0.43 to 0.46 | 0.43 to 0.46 |
+| `load-verify` | 0.55 | 0.55 to 0.58 | 0.55 |
+| `load-gpu` | 0.09 | 0.08 to 0.10 | 0.09 |
+| **Load** | **3.94** | **3.62 to 5.06** | **3.54 to 5.74** |
+
+Each load made one snapshot, one check of it and one pass for each hash.
+
+`calibration_stills_test` queues a reader on the stitch lock while an attempt
+publishes. From the moment it has the lock each still has to have one name
+and to keep its change time, through the rest of the solve and after it, and
+what the generation recorded of its files has to be what `stat` gives. With
+the scratch names left to the scratch directory, as they were, it failed in
+six runs of six with `left.png had 2 names`. It cannot see a name that goes
+within microseconds of the lock: with the removal moved to just after the
+attempt's return it passed. `hugin_project_test` sees that one too. It looks
+at the published images when `Configure` reports the canvas complete, which
+is inside the lock, and failed in both forms.
 
 ### Records
 
@@ -1717,13 +1789,16 @@ matching sets.
   from its retained bundle, match inspection, manual matches, writer-made
   stills, 16-bit frames with alpha, a still that cannot be encoded, a
   stand-in that does not serve, an attempt that ends while its stills are
-  tagged and cancellation at each new point are held by
+  tagged, one that is cancelled as it begins, which has to wait for its
+  stills all the same, and cancellation at each new point are held by
   `calibration_stills_test`, `hugin_project_test` and
   `configure_stitching_test` with scripted tools, and the stand-ins' project
-  by the installed `pto_gen` and `autooptimiser` where they exist.
+  by the installed `pto_gen` and by `autooptimiser` in both modes a solve
+  runs it in, where they exist.
   `pipeline_stitching_calibration_lifecycle_test`, which interrupts solves of
   a synthetic game with the real tools, passed in 111 to 116 s in three runs
-  where the base passed in 133 and 142 s.
+  where the base passed in 133 and 142 s, and in 111 s once more with the
+  scratch names removed before the publication.
 - Two rules that no test can provoke were checked by hand. With an exception
   thrown in the thread that writes the stills, the solve ends with `Unable to
   write the camera stills`; before the exception was caught there, the
