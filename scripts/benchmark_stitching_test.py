@@ -20,6 +20,48 @@ import benchmark_stitching as bench
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_gpu_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pci = Path(directory)
+            tegra = pci / "tegra"
+            def device(index, vendor, cls):
+                slot = pci / str(index)
+                slot.mkdir()
+                (slot / "class").write_text(cls)
+                (slot / "vendor").write_text(vendor)
+            device(0, "0x10de", "0x040300")
+            with self.assertRaisesRegex(ValueError, "No NVIDIA or AMD"):
+                bench.gpu_type(None, pci, tegra)
+            device(1, "0x1002", "0x030000")
+            self.assertEqual(bench.gpu_type(None, pci, tegra), "amd")
+            device(2, "0x10de", "0x030200")
+            self.assertEqual(bench.gpu_type(None, pci, tegra), "nvidia")
+            self.assertEqual(bench.gpu_type("amd", pci, tegra), "amd")
+            self.assertEqual(bench.gpu_type("nvidia", pci, tegra), "nvidia")
+            with self.assertRaisesRegex(ValueError, "GPU_TYPE"):
+                bench.gpu_type("cuda", pci, tegra)
+            tegra.touch()
+            self.assertEqual(bench.gpu_type(None, pci / "empty", tegra), "nvidia")
+
+    def test_amd_cases(self):
+        args = SimpleNamespace(gpu_type="amd", binary="/build/hstream-cli", game_id="game", seconds=60,
+                               gpu_id=1, perf_interval=2, start_time="00:05")
+        for case in bench.cases():
+            argv = bench.command(args, case, None)
+            self.assertIn("--benchmark-stitching", argv)
+            self.assertIn("--options=runtime.amd.gpu_id=1", argv)
+            self.assertIn("--start-time=00:05", argv)
+            if case.mode != "decode":
+                self.assertIn("--options=stitching.blend_mode=" + case.mode, argv)
+                self.assertIn("--options=stitching.minimize_blend=" + str(case.minimize).lower(), argv)
+            text = (f"HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode={case.mode} "
+                    f"minimize={int(case.minimize)} sink=discard\nHSTREAM_STITCH_BENCHMARK_COMPLETE frames=30")
+            bench.validate_log(text, case, "amd")
+            with self.assertRaises(ValueError):
+                bench.validate_log(text.replace("source=va-stereo", "source=wrong"), case, "amd")
+            with self.assertRaises(ValueError):
+                bench.validate_log(text.replace("frames=30", "frames=0"), case, "amd")
+
     def test_perf_columns_and_warmup(self):
         self.assertEqual(bench.parse_perf('**PERF:  17.50 (16.00) 17.25 (15.00) | Video 00:01'), [17.5, 17.25])
         self.assertEqual(bench.parse_perf('**PERF: Output FPS (Avg)'), [])
@@ -38,6 +80,14 @@ class BenchmarkTest(unittest.TestCase):
             bench.measured_rates(native, 1, 1)
         with self.assertRaisesRegex(ValueError, 'Sampling gap'):
             bench.measured_rates([{'elapsed': i, 'fps': [60]} for i in (1, 2, 6, 7)], 1, 1)
+
+    def test_amd_throughput_uses_measured_pair_counts_and_wall_time(self):
+        samples = [bench.perf_sample(f"**PERF: {fps:.3f} (50.000) | pairs={pairs} interval-ns={ns}", i, "amd")
+                   for i, (fps, pairs, ns) in enumerate([(100, 100, 10**9), (10, 19, 1900000000), (100, 100, 10**9)])]
+        self.assertAlmostEqual(bench.measured_rates(samples, 1, 1, "amd")[0], 219 / 3.9)
+        samples[1]["interval_ns"] = 2100000000
+        with self.assertRaisesRegex(ValueError, "Sampling gap"):
+            bench.measured_rates(samples, 1, 1, "amd")
 
     def test_rotated_and_reflected_source_geometry(self):
         fmt = {'width': 3840, 'height': 2160, 'r_frame_rate': '30/1', 'side_data_list': [{'rotation': -90}]}
@@ -88,10 +138,33 @@ Missing plugins
         with mock.patch.dict(os.environ, {'NO_COLOR': '', 'TERM': 'xterm'}):
             self.assertFalse(bench.Console(Terminal()).color)
 
+    def test_amd_stitching_build_prepares_va_runtime_or_honors_explicit_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = SimpleNamespace(build_root=root, bazel="bazelisk", gpu_type="amd")
+            env = {"AMD_GSTREAMER_CACHE_ROOT": "relative-cache", "AMD_GSTREAMER_RECIPE_REVISION": "9",
+                   "PATH": os.defpath, "ROCM_PATH": "/opt/rocm-versioned"}
+            with mock.patch.dict(os.environ, env, clear=True), \
+                 mock.patch.object(bench.shutil, "copy2"), mock.patch.object(bench, "run_build_command") as run:
+                bench.build_runtime(args, prepare_stitching=True)
+                self.assertEqual(run.call_args_list[0].args[0][-1], "private-amd-gstreamer")
+                self.assertIn("--repo_env=ROCM_PATH=/opt/rocm-versioned", run.call_args.args[0])
+                prefix = Path(os.environ["HSTREAM_AMD_VA_RUNTIME"])
+                self.assertEqual(prefix.parent, bench.REPO / "relative-cache")
+                self.assertRegex(prefix.name, r"^gstva-\d+\.\d+-r9$")
+                self.assertIn("AMD_GSTREAMER_PREFIX=" + os.environ["HSTREAM_AMD_VA_RUNTIME"],
+                              run.call_args_list[0].args[0])
+                run.reset_mock()
+                os.environ["HSTREAM_AMD_VA_RUNTIME"] = "/pinned"
+                bench.build_runtime(args, prepare_stitching=True)
+                run.assert_called_once()
+                self.assertIn("--config=rocm", run.call_args.args[0])
+                self.assertEqual(os.environ["HSTREAM_AMD_VA_RUNTIME"], "/pinned")
+
     def test_build_obeys_color_policy(self):
         for color in (False, True):
             with self.subTest(color=color), tempfile.TemporaryDirectory() as directory:
-                args = SimpleNamespace(build_root=Path(directory), bazel='bazelisk')
+                args = SimpleNamespace(build_root=Path(directory), bazel='bazelisk', gpu_type='nvidia')
                 process = SimpleNamespace(returncode=0, poll=lambda: 0)
                 with mock.patch.object(bench.CONSOLE, 'color', color), \
                      mock.patch.object(bench.subprocess, 'Popen', return_value=process) as launch, \
@@ -248,7 +321,7 @@ Missing plugins
         runner.chmod(0o755)
         game = root / 'game'
         (game / '_hockeymon').mkdir(parents=True)
-        args = SimpleNamespace(output=root, runner=runner, game_id='game', game=game, seconds=2,
+        args = SimpleNamespace(output=root, runner=runner, gpu_type='nvidia', game_id='game', game=game, seconds=2,
                                gpu_id=0, start_time=None, repetitions=1, timeout=timeout, warmup=0, perf_interval=1)
         return args
 

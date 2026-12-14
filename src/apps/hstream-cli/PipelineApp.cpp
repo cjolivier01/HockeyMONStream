@@ -1,4 +1,6 @@
+#include "hstream/src/apps/hstream-cli/benchmark/DecodeBenchmark.h"
 #include "OutputRinkMap.h"
+#include "hstream/src/apps/apps-common/NativePreviewResolution.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/OutputLabel.h"
@@ -2475,8 +2477,12 @@ absl::Status PipelineApplication::configure_source_preview_sinks(
     }
     HM_RETURN_IF_ERROR(
         select_video_converter_for_element_creation(app_contexts.front()->config, "GPU-native previews"));
-    constexpr guint64 kPreviewImageBudgetBytes = 64ULL * 1024ULL * 1024ULL;
-    guint64 preview_image_bytes = 0;
+    hm::preview::PreviewReferenceGeometry reference;
+    HM_ASSIGN_OR_RETURN(
+        reference, hm::preview::ReadPreviewReferenceGeometry(app_contexts.front()->configurator().config()));
+    hm::preview::DesktopResolution preview_resolution;
+    HM_ASSIGN_OR_RETURN(
+        preview_resolution, hm::preview::ReadDesktopResolution(app_contexts.front()->configurator().config()));
     const gboolean realtime = render_playback_realtime();
     const hm::pipeline_internal::PreviewOverlaySelection overlay_selection = preview_overlay_state_.selection();
     const std::string game_id = game_id_ && *game_id_ ? *game_id_ : "";
@@ -2582,18 +2588,12 @@ absl::Status PipelineApplication::configure_source_preview_sinks(
                               GstElement* sink,
                               const std::string& channel,
                               guint64 window_id,
-                              guint gpu_id,
-                              gint width,
-                              gint height) -> bool {
+                              guint gpu_id) -> bool {
       if (!queue || !ingress_isolation || !isolation || !converter || !caps_filter || !sink)
         return false;
-      const guint64 aligned_pitch = (static_cast<guint64>(width) * 4ULL + 255ULL) & ~255ULL;
+      hm::gpu_preview::set_overlay_reference_geometry(sink, reference.program_width, reference.program_height);
       const auto paced = hm::gst::PacedPlayback::Find(app_contexts.front()->pipeline.pipeline);
       const guint pool_frames = paced ? paced->settings().preview_frames : 1;
-      const guint64 path_image_bytes = aligned_pitch * static_cast<guint64>(height) * (pool_frames + 1ULL);
-      if (path_image_bytes > kPreviewImageBudgetBytes - preview_image_bytes)
-        return false;
-      preview_image_bytes += path_image_bytes;
       // Source drains retain their existing one-frame input queue before
       // scaling; the other preview queues retain only scaled output frames.
       g_object_set(
@@ -2638,21 +2638,8 @@ absl::Status PipelineApplication::configure_source_preview_sinks(
           "output-buffers",
           pool_frames,
           nullptr);
-      GstCaps* caps = gst_caps_new_simple(
-          "video/x-raw",
-          "format",
-          G_TYPE_STRING,
-          "RGBA",
-          "width",
-          G_TYPE_INT,
-          width,
-          "height",
-          G_TYPE_INT,
-          height,
-          nullptr);
-      gst_caps_set_features(caps, 0, gst_caps_features_new("memory:NVMM", nullptr));
-      g_object_set(G_OBJECT(caps_filter), "caps", caps, nullptr);
-      gst_caps_unref(caps);
+      if (!hm::preview::ConfigureNativePreviewResolution(converter, caps_filter, preview_resolution, pool_frames))
+        return false;
       g_object_set(
           G_OBJECT(sink),
           "window-id",
@@ -2731,8 +2718,6 @@ absl::Status PipelineApplication::configure_source_preview_sinks(
         };
 
     const auto& app_context = app_contexts.front();
-    hm::preview::PreviewReferenceGeometry reference;
-    HM_ASSIGN_OR_RETURN(reference, hm::preview::ReadPreviewReferenceGeometry(app_context->configurator().config()));
     NvDsSinkBin& output = app_context->pipeline.instance_bins[0].sink_bin;
     const auto program_target = ui_preview_window_ids_.find("program");
     if (!sources_only && program_target != ui_preview_window_ids_.end()) {
@@ -2758,9 +2743,7 @@ absl::Status PipelineApplication::configure_source_preview_sinks(
               sink,
               "program",
               program_target->second,
-              app_context->config.hmsticher_config.gpu_id,
-              reference.program_width,
-              reference.program_height) ||
+              app_context->config.hmsticher_config.gpu_id) ||
           !attachment->Commit([&] { return register_path(ingress, drain, sink, "program"); }))
         return absl::InternalError("Could not attach the GPU-native Program preview: " + error);
       configure_overlays(sink, app_context->config.player_analytics_config.analytics);
@@ -2803,9 +2786,7 @@ absl::Status PipelineApplication::configure_source_preview_sinks(
               sink,
               "stitched",
               stitched_target->second,
-              app_context->config.hmsticher_config.gpu_id,
-              reference.program_width,
-              reference.program_height) ||
+              app_context->config.hmsticher_config.gpu_id) ||
           !attachment->Commit([&] { return register_path(ingress, drain, sink, "stitched"); }))
         return absl::InternalError("Could not attach the GPU-native Stitched preview: " + error);
       if (!tracked) {
@@ -2850,9 +2831,7 @@ absl::Status PipelineApplication::configure_source_preview_sinks(
               sink,
               channel,
               target->second,
-              source_config.gpu_id,
-              reference.source_width,
-              reference.source_height) ||
+              source_config.gpu_id) ||
           !attachment->Commit([&] { return register_path(ingress, drain, sink, channel); }))
         return absl::InternalError("Could not attach the GPU-native preview for " + channel + ": " + error);
       source.fakesink = sink;
@@ -2878,9 +2857,9 @@ absl::Status PipelineApplication::configure_source_preview_sinks(
     if (!has_overlay_sink)
       update_preview_overlay_producers();
     emit_preview_protocol(
-        "HSTREAM_PREVIEW_MEMORY image-bytes=%" G_GUINT64_FORMAT " budget-bytes=%" G_GUINT64_FORMAT "\n",
-        preview_image_bytes,
-        kPreviewImageBudgetBytes);
+        "HSTREAM_PREVIEW_MEMORY per-route-budget-bytes=%" G_GUINT64_FORMAT " routes=%zu\n",
+        static_cast<guint64>(preview_resolution.max_gpu_bytes),
+        ui_preview_channels_.size());
     return absl::OkStatus();
   }
 
@@ -10531,6 +10510,10 @@ gboolean PipelineApplication::complete_runtime_seek_recreation(RuntimeSeekRecrea
 //------------------------------------------------------------------------------
 #ifndef HSTREAM_PIPELINE_APPLICATION_LIBRARY
 int main(int argc, char* argv[]) {
+  if (argc == 2 && std::string(argv[1]) == "--benchmark-backend") {
+    std::cout << "nvidia\n";
+    return 0;
+  }
   if (argc == 2 && std::string(argv[1]) == "--program-batch-capabilities") {
     std::cout << "program-headless-v1" << std::endl;
     return 0;
@@ -10609,6 +10592,11 @@ int main(int argc, char* argv[]) {
     hm::diagnostics::Finish(code);
     return code;
   };
+  if (argc >= 2 && std::string(argv[1]) == "--benchmark-decode") {
+    const int code = hm::benchmark::Decode(argc, argv);
+    hm::diagnostics::Finish(code);
+    return code;
+  }
   // Must precede GStreamer sinks or any other Xlib user in this process.
   if (argc == 2 && std::string(argv[1]) == "--tensorrt-runtime-info") {
     // Resolve through DeepStream's dependency handle, not the system's

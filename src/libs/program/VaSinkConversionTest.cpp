@@ -1112,6 +1112,14 @@ void LayersUnder(bool ten) {
       mark_seen.first > 200 && mark_seen.second == 0,
       "the brand mark is not drawn over the layers: " + std::to_string(mark_seen.first) + " samples of it, " +
           std::to_string(mark_seen.second) + " elsewhere");
+  // Preview density is independent of the mandatory mark's reference size.
+  // On this 640x360 target, a 1280x720 reference halves both glyph dimensions.
+  hm::playcropper::VaArchiveWatermark preview_mark(nullptr, std::make_pair(1280U, 720U));
+  const auto preview_marked = grey.Convert(nullptr, nullptr, {}, under, &preview_mark);
+  const auto preview_seen = differing(preview_marked, ground, 464, 304, kWidth, kHeight);
+  Check(
+      preview_seen.first > 50 && preview_seen.second == 0 && preview_seen.first < mark_seen.first,
+      "preview watermark did not use its independent reference geometry");
   // The same shapes drawn after the mark hide it: no luma sample tells that
   // picture from the one without the mark. So the count above tells the order.
   const auto mark_hidden = differing(grey.Convert(nullptr, nullptr, over, {}, &mark), ground, 0, 0, kWidth, kHeight);
