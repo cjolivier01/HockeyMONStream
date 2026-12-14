@@ -237,7 +237,7 @@ Missing plugins
                 return True
 
         stream = Terminal()
-        args = SimpleNamespace(game_id='example', repetitions=2, seconds=60, warmup=20)
+        args = SimpleNamespace(game_id='example', repetitions=2, seconds=60, warmup=15)
         console = bench.Console(stream)
         with self.assertRaisesRegex(ValueError, 'fixture failure'):
             with console.watch(args):
@@ -256,9 +256,9 @@ Missing plugins
                                 'repetition': 1, 'wall_seconds': 3, 'valid': False, 'error': 'fixture failure'})
                 raise ValueError('fixture failure')
         text = stream.getvalue()
-        for label in ('Run', 'starting', 'Warmup · 20s left', '0/60 s', 'Measuring steady throughput', '30/60 s',
+        for label in ('Run', 'starting', 'Warmup · 15s left', '0/60 s', 'Measuring steady throughput', '30/60 s',
                       '60.50', 'failed', '1/14',
-                      '2 repetitions · each run 60 s from its first frame, the first 20 s warmup'):
+                      '2 repetitions · each run 60 s from its first frame, the first quarter (15 s) warmup'):
             self.assertIn(label, text)
         # The panel draws the stages each run uses: the stitcher is the one under test.
         for label in ('DEC ×2', 'NVDEC', 'CUDA · Alpha · minimize off', 'CUDA · Alpha · minimize on', 'discard',
@@ -442,7 +442,8 @@ Missing plugins
                     print('**PERF: 999.00 (60.00){tail}', flush=True)
                     print('{done}', flush=True)
                 ''', timeout=30)
-                args.gpu_type, args.binary, args.seconds, args.warmup = backend, args.runner, 1.5, 0.3
+                args.gpu_type, args.binary, args.seconds = backend, args.runner, 1.6
+                args.warmup = bench.WARMUP_FRACTION * args.seconds  # 0.4 s, as main() sets it.
                 with mock.patch.object(bench.shutil, 'which', return_value=None):
                     result = bench.run_case(args, bench.Case('alpha'), 1, os.environ, root / 'decode.yaml', {})
                 self.assertTrue(result['valid'], result)
@@ -451,9 +452,9 @@ Missing plugins
                 # The minute counts from the first frame, not from the launch.
                 ran = result['finish_requested'] - result['first_frame']
                 self.assertGreaterEqual(result['first_frame'], 0.5)
-                self.assertTrue(1.5 <= ran < 6, ran)  # Generous above: the host may be busy.
+                self.assertTrue(1.6 <= ran < 6, ran)  # Generous above: the host may be busy.
                 window = [sample['elapsed'] for sample in result['steady_samples']]
-                self.assertGreaterEqual(window[0], result['first_frame'] + 0.3)
+                self.assertGreaterEqual(window[0], result['first_frame'] + 0.4)
                 self.assertLessEqual(window[-1], result['finish_requested'])
                 self.assertLess(result['wall_seconds'], 20)
                 self.assertIn('--time-limit=86400', result['command'])
@@ -545,9 +546,12 @@ Missing plugins
                 f'--output={root / "output"}']
         return environment, argv
 
-    def run_suite(self, environment, argv):
+    def run_suite(self, environment, argv, warmup=0):
+        # The stand-in's recording ends within a fifth of a second. With the first quarter of
+        # a run as warmup nothing of it would be counted, so these suites run without one.
         stream = io.StringIO()
         with mock.patch.dict(os.environ, environment, clear=True), \
+             mock.patch.object(bench, 'WARMUP_FRACTION', warmup), \
              mock.patch.object(bench, 'CONSOLE', bench.Console(stream)), \
              mock.patch.object(bench.shutil, 'which', return_value=None), \
              mock.patch.object(bench, 'gpu_name', return_value='NVIDIA Test GPU'), \
@@ -564,7 +568,7 @@ Missing plugins
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             environment, argv = self.suite(root)
-            error, text = self.run_suite(environment, argv + ['--seconds=2', '--warmup=0', '--repetitions=1'])
+            error, text = self.run_suite(environment, argv + ['--seconds=2', '--repetitions=1'])
             self.assertIsNone(error, text)
             output = root / 'output'
             summary = json.loads((output / 'summary.json').read_text())
@@ -583,7 +587,7 @@ Missing plugins
             for label in ('Pipeline: `DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard · not run: DETECT, TRACK, CROP, '
                           'ENC`',
                           'Each run lasts 2 wall seconds from its first positive FPS sample',
-                          'the first 0 of them and the final sample are excluded',
+                          'its first quarter (0 s) and the final sample are excluded',
                           'Source/decode baseline: **101.50 FPS per camera**'):
                 self.assertIn(label, report)
             self.assertEqual(json.loads((output / 'original-state-check.json').read_text()), {'unchanged': True})
@@ -594,7 +598,7 @@ Missing plugins
             environment, argv = self.suite(root)
             # The source baseline's graph has a stitcher in it: its number is not the baseline's.
             environment['FIXTURE_MISREPORT'] = '1'
-            error, text = self.run_suite(environment, argv + ['--seconds=2', '--warmup=0', '--repetitions=1'])
+            error, text = self.run_suite(environment, argv + ['--seconds=2', '--repetitions=1'])
             self.assertRegex(str(error), 'Unexpected stages in benchmark graph')
             metadata = json.loads((root / 'output/metadata.json').read_text())
             self.assertEqual(metadata['status'], 'failed')
@@ -607,29 +611,35 @@ Missing plugins
             # The stand-in writes the account's first-run preferences, as a runtime without the
             # managed-runtime marker does. The suite cannot tell that from changed settings.
             environment['FIXTURE_CREATE_PREFERENCES'] = '1'
-            error, text = self.run_suite(environment, argv + ['--seconds=2', '--warmup=0', '--repetitions=1'])
+            error, text = self.run_suite(environment, argv + ['--seconds=2', '--repetitions=1'])
             self.assertEqual(str(error), 'Configuration changed during the benchmark; rerun with stable settings')
             self.assertEqual(len((root / 'launches.log').read_text().splitlines()), 1)
             self.assertEqual(json.loads((root / 'output/metadata.json').read_text())['status'], 'failed')
 
-    def test_a_run_is_a_minute_with_twenty_seconds_of_warmup_by_default(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            environment, argv = self.suite(root)
-            # The stand-in's recording ends at once, far inside the default warmup.
-            error, text = self.run_suite(environment, argv)
-            self.assertEqual(str(error), 'Fewer than three steady FPS samples; use more --seconds, less --warmup '
-                                         'or a longer recording')
-            settings = json.loads((root / 'output/metadata.json').read_text())['settings']
-            self.assertEqual((settings['seconds'], settings['warmup'], settings['repetitions'], settings['timeout']),
-                             (60, 20, 3, 3600))
-            self.assertIn('3 repetitions · each run 60 s from its first frame, the first 20 s warmup', text)
-        for bad in (['--warmup=60'], ['--seconds=20', '--warmup=20'], ['--seconds=0'], ['--warmup=-1'],
-                    ['--seconds=7200'], ['--repetitions=0']):
+    def test_a_run_is_a_minute_by_default_and_its_first_quarter_is_warmup(self):
+        for length, seconds, warmup in (([], 60, 15), (['--seconds=8'], 8, 2), (['--seconds=30.5'], 30.5, 7.625)):
+            with self.subTest(length=length), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv = self.suite(root)
+                # The stand-in's recording ends at once, inside the warmup of a run this long.
+                error, text = self.run_suite(environment, argv + length, bench.WARMUP_FRACTION)
+                self.assertEqual(str(error),
+                                 'Fewer than three steady FPS samples; use more --seconds or a longer recording')
+                settings = json.loads((root / 'output/metadata.json').read_text())['settings']
+                self.assertEqual((settings['seconds'], settings['warmup'], settings['repetitions'],
+                                  settings['timeout']), (seconds, warmup, 3, 3600))
+                self.assertIn(f'3 repetitions · each run {seconds:g} s from its first frame, the first quarter '
+                              f'({warmup:g} s) warmup', text)
+        # The warmup is not an option of its own: it follows the length.
+        for bad, message in ((['--seconds=0'], 'seconds positive and below timeout'),
+                             (['--seconds=-5'], 'seconds positive and below timeout'),
+                             (['--seconds=7200'], 'seconds positive and below timeout'),
+                             (['--repetitions=0'], 'repetitions must be positive'),
+                             (['--warmup=5'], 'unrecognized arguments: --warmup=5')):
             with self.subTest(bad=bad), mock.patch.object(sys, 'stderr', io.StringIO()) as stderr:
                 with self.assertRaises(SystemExit):
                     bench.main(['--game-id=game'] + bad)
-                self.assertIn('warmup below seconds, seconds below timeout', stderr.getvalue())
+                self.assertIn(message, stderr.getvalue())
 
     def test_timeout_retires_owned_process(self):
         with tempfile.TemporaryDirectory() as directory:

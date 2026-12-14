@@ -51,13 +51,14 @@ Runs read the account's preferences and Defaults but never create them.
 
 Each case runs three times. A run lasts 60 wall seconds from its first positive
 FPS sample, however much video that is; the runner then interrupts the runtime,
-which finishes as it does at the end of a recording. The first 20 of those
-seconds are warmup: they and the last sample are excluded, which leaves about
-40 seconds of samples. `--seconds` and `--warmup` set both. The default start
-is the saved Playback start. Runs are sequential, with the case order reversed
-in alternate repetitions. At least three steady samples must remain; a
-recording that ends inside the run ends it early. A faster case gets further
-into the recording in its minute than a slower one.
+which finishes as it does at the end of a recording. `--seconds` sets another
+length. The first quarter of a run is warmup, whatever its length: it and the
+last sample are excluded, which leaves about 45 seconds of samples in the
+default minute. The default start is the saved Playback start. Runs are
+sequential, with the case order reversed in alternate repetitions. At least
+three steady samples must remain; a recording that ends inside the run ends it
+early. A faster case gets further into the recording in its minute than a
+slower one.
 Zero-FPS samples after startup or gaps longer than two sample intervals make a
 window invalid. Native instantaneous FPS already spans a stall on recovery;
 averaging those values would mismeasure throughput. Inspect CPU/I/O contention,
@@ -70,7 +71,7 @@ and the last line the runtime wrote.
 
 ```sh
 make benchmark-stitching GAME_ID=caha-golden-bears \
-  BENCHMARK_ARGS='--start-time=00:04:30 --seconds=30 --repetitions=3 --warmup=10'
+  BENCHMARK_ARGS='--start-time=00:04:30 --seconds=30 --repetitions=3'
 ```
 
 Additional options include `--gpu-id`, `--timeout` (wall seconds per run, startup included),

@@ -20,7 +20,7 @@ from it is what the detector costs.
 
 ```sh
 make benchmark-detection GAME_ID=caha-golden-bears \
-  BENCHMARK_ARGS='--models=all --precisions=fp32,fp16 --seconds=30 --warmup=10'
+  BENCHMARK_ARGS='--models=all --precisions=fp32,fp16 --seconds=30'
 ```
 
 The target shares its build, backend selection, private game snapshot, timing
@@ -35,12 +35,13 @@ Install Python 3, PyYAML, Rich and `ffprobe` or `gst-discoverer-1.0`.
 
 Each case runs three times, from the saved Playback start, with the case order
 reversed on alternate repetitions. A run lasts one minute of wall time, counted
-from its first frame; the first 20 seconds are warmup and are not counted, which
-leaves 40 seconds of measurement. `--seconds` and `--warmup` set both. The
-runner ends the run itself, by interrupting the runtime, which finishes as it
-does at the end of a recording. A minute covers more video in a faster case
-than in a slower one. The three-sample minimum and the stall and gap rules are
-the stitching benchmark's.
+from its first frame, and `--seconds` sets another length. The first quarter of
+a run is warmup and is not counted, whatever its length: 15 seconds of the
+default minute, which leaves 45 seconds of measurement. The runner ends the run
+itself, by interrupting the runtime, which finishes as it does at the end of a
+recording. A minute covers more video in a faster case than in a slower one.
+The three-sample minimum and the stall and gap rules are the stitching
+benchmark's.
 
 NVIDIA runs `hstream-cli --benchmark-detection`: the unpaced stitching-only
 graph plus primary inference on every stitched frame, into a fake sink. The

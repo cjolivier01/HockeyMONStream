@@ -54,6 +54,8 @@ TELEMETRY_INTERVAL_SECONDS = 2
 NATIVE_TIME_LIMIT_SECONDS = 24 * 3600
 # A runtime asked to finish drains its graph and exits within a couple of seconds.
 FINISH_SECONDS = 30
+# The first quarter of every run is warmup and is not counted, whatever --seconds is.
+WARMUP_FRACTION = 0.25
 
 
 class Cancelled(RuntimeError):
@@ -95,7 +97,7 @@ def duration(seconds):
 def timing(args):
     """What a run is, for the header."""
     return (f"{args.repetitions} repetitions · each run {args.seconds:g} s from its first frame, "
-            f"the first {args.warmup:g} s warmup")
+            f"the first quarter ({args.warmup:g} s) warmup")
 
 
 def stages(backend, case=None):
@@ -733,7 +735,7 @@ def steady_samples(samples, warmup, finish=None):
 
 def measured_rates(steady, columns, interval, backend="nvidia"):
     if len(steady) < 3:
-        raise ValueError("Fewer than three steady FPS samples; use more --seconds, less --warmup or a longer recording")
+        raise ValueError("Fewer than three steady FPS samples; use more --seconds or a longer recording")
     if any(len(r["fps"]) != columns for r in steady):
         raise ValueError(f"Expected {columns} FPS columns")
     if any(not math.isfinite(v) or v <= 0 for r in steady for v in r["fps"]):
@@ -1195,7 +1197,7 @@ def write_report(args, runs, metadata):
                      f"{row['min_fps']:.2f}–{row['max_fps']:.2f} | {percentage:.1f}% | {row['bottleneck']} |")
     amd = metadata.get("gpu_type") == "amd"
     lines += ["", f"Each run lasts {args.seconds:g} wall seconds from its first positive FPS sample, however much "
-              f"video that is; the first {args.warmup:g} of them and the final sample are excluded. "
+              f"video that is; its first quarter ({args.warmup:g} s) and the final sample are excluded. "
               "Case order reverses on alternate repetitions.", "",
               ("AMD reads synchronized camera pairs through the Program VA readers. The baseline discards each pair "
                "after VA conversion. Each stitching case also runs the saved HIP FP16 stitcher and releases its "
@@ -1225,10 +1227,8 @@ def main(argv=None):
     parser.add_argument("--build-root", type=Path, default=cache / "hstream-stitching-benchmark" / platform.node())
     parser.add_argument("--output", type=Path, help="new directory for the private snapshot and reports")
     parser.add_argument("--seconds", type=float, default=60,
-                        help="wall seconds per run, from its first frame (default: 60)")
+                        help="wall seconds per run, from its first frame; the first quarter is warmup (default: 60)")
     parser.add_argument("--repetitions", type=int, default=3)
-    parser.add_argument("--warmup", type=float, default=20,
-                        help="wall seconds at the start of each run that are not counted (default: 20)")
     parser.add_argument("--perf-interval", type=int, default=1, help="FPS sampling interval; increase for very slow sources")
     parser.add_argument("--timeout", type=float, default=3600, help="maximum wall seconds per run, startup included")
     parser.add_argument("--start-time", help="HH:MM:SS[.mmm]; otherwise inherit the game's playback start")
@@ -1236,8 +1236,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.game_id):
         parser.error("GAME_ID must be a single game directory name")
-    if args.repetitions < 1 or args.perf_interval < 1 or not 0 <= args.warmup < args.seconds < args.timeout or args.gpu_id < 0:
-        parser.error("repetitions must be positive, warmup below seconds, seconds below timeout, and GPU ID nonnegative")
+    if args.repetitions < 1 or args.perf_interval < 1 or not 0 < args.seconds < args.timeout or args.gpu_id < 0:
+        parser.error("repetitions must be positive, seconds positive and below timeout, and GPU ID nonnegative")
+    args.warmup = WARMUP_FRACTION * args.seconds
     if args.build and args.runner:
         parser.error("Use either --build or --runner")
     args.gpu_type = gpu_type(os.environ.get("GPU_TYPE"))

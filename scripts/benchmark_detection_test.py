@@ -390,7 +390,7 @@ class DetectionBenchmarkTest(unittest.TestCase):
     def console(self, stream, cases, unavailable=None, repetitions=2):
         with mock.patch.dict(os.environ, {"TERM": "xterm"}, clear=True):
             console = detection.Console(stream)
-        args = SimpleNamespace(game_id="example", repetitions=repetitions, seconds=60, warmup=20, gpu_type="nvidia",
+        args = SimpleNamespace(game_id="example", repetitions=repetitions, seconds=60, warmup=15, gpu_type="nvidia",
                                gpu_name="NVIDIA Test GPU", model_list=MODELS, cases=cases,
                                unavailable=unavailable or {}, failed={})
         return console, args
@@ -413,7 +413,7 @@ class DetectionBenchmarkTest(unittest.TestCase):
                 console.sample([60], "**PERF: 60.00 (60.00)", 10)
                 console.tick(force=True)
                 console.line("Trying to create engine from model files")  # After the first frame it is ignored.
-                self.assertEqual(console.phase, "Warmup · 20s left")
+                self.assertEqual(console.phase, "Warmup · 15s left")
                 # Half a minute after the first frame the warmup is over and the bar is half full.
                 console.first_frame_at -= 30
                 console.sample([61], "**PERF: 61.00 (60.00)", 40)
@@ -432,9 +432,9 @@ class DetectionBenchmarkTest(unittest.TestCase):
             self.assertIn(label, text)
         for label in ("Detection benchmark", "Preparing INT8 · hockey-roles", "12/64", "Recording", "18.8%",
                       "ETA 41:10", "preparing",
-                      "Building the engine", "Warmup · 20s left", "0/60 s", "Measuring steady throughput", "30/60 s",
+                      "Building the engine", "Warmup · 15s left", "0/60 s", "Measuring steady throughput", "30/60 s",
                       "60.50", "unavailable", "failed", "INT8 · hockey-roles: prepared",
-                      "2 repetitions · each run 60 s from its first frame, the first 20 s warmup"):
+                      "2 repetitions · each run 60 s from its first frame, the first quarter (15 s) warmup"):
             self.assertIn(label, text)
         self.assertIn("\033[", text)
         self.assertIsNone(console.live)
@@ -532,13 +532,15 @@ class DetectionBenchmarkTest(unittest.TestCase):
                        "HSTREAM_INT8_PYTHON": sys.executable, "HOME": str(root / "home"), "PATH": os.environ["PATH"],
                        "PYTHONUSERBASE": site.getuserbase(), "TERM": "dumb"}
         argv = ["--game-id=game", f"--games-root={root / 'videos'}", f"--runner={build / 'run.sh'}",
-                f"--output={root / 'output'}", f"--int8-cache={root / 'int8'}", "--seconds=2", "--repetitions=2",
-                "--warmup=0"]
+                f"--output={root / 'output'}", f"--int8-cache={root / 'int8'}", "--seconds=2", "--repetitions=2"]
         return environment, argv
 
-    def run_suite(self, environment, argv):
+    def run_suite(self, environment, argv, warmup=0):
+        # The stand-in's recording ends within a fifth of a second. With the first quarter of
+        # a run as warmup nothing of it would be counted, so these suites run without one.
         stream = io.StringIO()
         with mock.patch.dict(os.environ, environment, clear=True), \
+             mock.patch.object(bench, "WARMUP_FRACTION", warmup), \
              mock.patch.object(detection, "CONSOLE", detection.Console(stream)), \
              mock.patch.object(bench.shutil, "which", return_value=None), \
              mock.patch.object(bench, "gpu_name", return_value="NVIDIA Test GPU"), \
@@ -762,27 +764,35 @@ class DetectionBenchmarkTest(unittest.TestCase):
             summary = json.loads((root / "output/summary.json").read_text())
             self.assertEqual(sorted(summary["summary"]), ["baseline", "hockey-roles-fp32"])
 
-    def test_a_run_is_a_minute_with_twenty_seconds_of_warmup_by_default(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            environment, argv = self.fixture(root)
-            argv = [a for a in argv if not a.startswith(("--seconds", "--warmup", "--repetitions"))]
-            # The stand-in's recording ends at once, far inside the default warmup.
-            code, text = self.run_suite(environment, argv + ["--models=hockey-roles", "--precisions=fp32"])
-            self.assertEqual(code, 1, text)
-            metadata = json.loads((root / "output/metadata.json").read_text())
-            settings = metadata["settings"]
-            self.assertEqual((settings["seconds"], settings["warmup"], settings["repetitions"], settings["timeout"],
-                              settings["prepare_timeout"]), (60, 20, 3, 3600, 3600))
-            self.assertEqual(metadata["failed"]["baseline"], "Fewer than three steady FPS samples; use more "
-                                                             "--seconds, less --warmup or a longer recording")
-            self.assertIn("3 repetitions · each run 60 s from its first frame, the first 20 s warmup", text)
-        for bad in (["--warmup=60"], ["--seconds=20", "--warmup=20"], ["--seconds=0"], ["--warmup=-1"],
-                    ["--seconds=7200"], ["--repetitions=0"], ["--prepare-timeout=0"]):
+    def test_a_run_is_a_minute_by_default_and_its_first_quarter_is_warmup(self):
+        for length, seconds, warmup in (([], 60, 15), (["--seconds=8"], 8, 2), (["--seconds=30.5"], 30.5, 7.625)):
+            with self.subTest(length=length), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv = self.fixture(root)
+                argv = [a for a in argv if not a.startswith(("--seconds", "--repetitions"))] + length
+                # The stand-in's recording ends at once, inside the warmup of a run this long.
+                code, text = self.run_suite(environment, argv + ["--models=hockey-roles", "--precisions=fp32"],
+                                            bench.WARMUP_FRACTION)
+                self.assertEqual(code, 1, text)
+                metadata = json.loads((root / "output/metadata.json").read_text())
+                settings = metadata["settings"]
+                self.assertEqual((settings["seconds"], settings["warmup"], settings["repetitions"],
+                                  settings["timeout"], settings["prepare_timeout"]), (seconds, warmup, 3, 3600, 3600))
+                self.assertEqual(metadata["failed"]["baseline"],
+                                 "Fewer than three steady FPS samples; use more --seconds or a longer recording")
+                self.assertIn(f"3 repetitions · each run {seconds:g} s from its first frame, the first quarter "
+                              f"({warmup:g} s) warmup", text)
+        # The warmup is not an option of its own: it follows the length.
+        for bad, message in ((["--seconds=0"], "seconds positive and below timeout"),
+                             (["--seconds=-5"], "seconds positive and below timeout"),
+                             (["--seconds=7200"], "seconds positive and below timeout"),
+                             (["--repetitions=0"], "repetitions and prepare-timeout must be positive"),
+                             (["--prepare-timeout=0"], "repetitions and prepare-timeout must be positive"),
+                             (["--warmup=5"], "unrecognized arguments: --warmup=5")):
             with self.subTest(bad=bad), mock.patch.object(sys, "stderr", io.StringIO()) as stderr:
                 with self.assertRaises(SystemExit):
                     detection.main(["--game-id=game"] + bad)
-                self.assertIn("warmup below seconds, seconds below timeout", stderr.getvalue())
+                self.assertIn(message, stderr.getvalue())
 
     def test_int8_without_preparation_or_tools(self):
         with tempfile.TemporaryDirectory() as directory:

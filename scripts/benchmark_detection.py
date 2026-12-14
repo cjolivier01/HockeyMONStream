@@ -721,9 +721,9 @@ def write_report(args, runs, metadata):
         lines += [""] + [f"- INT8 engine for `{model}`: `{engine}`" for model, engine in args.int8_engines.items()]
     amd = args.gpu_type == "amd"
     lines += ["", f"Each run lasts {args.seconds:g} wall seconds from its first positive FPS sample, however much "
-              f"video that is; the first {args.warmup:g} of them and the final sample are excluded. Engine or model "
-              "compilation happens before the first frame and is outside the measurement. Case order reverses on "
-              "alternate repetitions.", "",
+              f"video that is; its first quarter ({args.warmup:g} s) and the final sample are excluded. Engine or "
+              "model compilation happens before the first frame and is outside the measurement. Case order reverses "
+              "on alternate repetitions.", "",
               ("AMD reads synchronized camera pairs through the Program VA readers, stitches each with the saved HIP "
                "stitcher and runs the MIGraphX detector on every panorama; the detections are discarded. "
                "MIGraphX compiles FP32 or FP16 only." if amd else
@@ -762,10 +762,8 @@ def main(argv=None):
     parser.add_argument("--precisions", default=",".join(PRECISIONS),
                         help="comma-separated subset of %(default)s")
     parser.add_argument("--seconds", type=float, default=60,
-                        help="wall seconds per run, from its first frame (default: 60)")
+                        help="wall seconds per run, from its first frame; the first quarter is warmup (default: 60)")
     parser.add_argument("--repetitions", type=int, default=3)
-    parser.add_argument("--warmup", type=float, default=20,
-                        help="wall seconds at the start of each run that are not counted (default: 20)")
     parser.add_argument("--perf-interval", type=int, default=1, help="FPS sampling interval")
     parser.add_argument("--timeout", type=float, default=3600,
                         help="maximum wall seconds per run, engine building included")
@@ -783,10 +781,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.game_id):
         parser.error("GAME_ID must be a single game directory name")
-    if (args.repetitions < 1 or args.perf_interval < 1 or not 0 <= args.warmup < args.seconds < args.timeout or
+    if (args.repetitions < 1 or args.perf_interval < 1 or not 0 < args.seconds < args.timeout or
             args.prepare_timeout <= 0 or args.gpu_id < 0):
-        parser.error("repetitions and prepare-timeout must be positive, warmup below seconds, seconds below "
-                     "timeout, and GPU ID nonnegative")
+        parser.error("repetitions and prepare-timeout must be positive, seconds positive and below timeout, and "
+                     "GPU ID nonnegative")
+    args.warmup = bench.WARMUP_FRACTION * args.seconds
     if args.build and args.runner:
         parser.error("Use either --build or --runner")
     args.gpu_type = bench.gpu_type(os.environ.get("GPU_TYPE"))
