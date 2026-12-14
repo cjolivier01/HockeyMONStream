@@ -733,11 +733,16 @@ absl::Status StitcherPriv::ensure_stitcher() {
     // From the renderer's images when the lock handed them over, else from the snapshot's files.
     hm::ScopedStepTimer masks_timer("stitcher", "load-masks", artifacts->rendered ? "rendered images" : "");
     bool cross_checked = false;
-    const absl::Status masks_status =
-        hm::stitching::LoadControlMasks(&*artifacts, config_file_, max_output_width_, &control_masks, &cross_checked);
-    // The record says when the images were also held to a decode of the published files.
+    bool masks_loaded_again = false;
+    const absl::Status masks_status = hm::stitching::LoadControlMasks(
+        &*artifacts, config_file_, max_output_width_, &control_masks, &cross_checked, &masks_loaded_again);
+    // The record says when the images were also held to a decode of the published files, and
+    // when they could not fill the masks and the generation was loaded once more, from its
+    // files: `artifacts` is then that load's, whose own records are printed inside this one.
     if (cross_checked)
       masks_timer.set_detail("rendered images and files");
+    else if (masks_loaded_again)
+      masks_timer.set_detail("files, after the rendered images could not fill the masks");
     masks_timer.Stop();
     // Only the cross-check of handed-over images against the published files fails these ways:
     // the two differ, or its switch has a value that is neither 0 nor 1.

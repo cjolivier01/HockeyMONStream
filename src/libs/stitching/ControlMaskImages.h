@@ -19,7 +19,8 @@ namespace hm::stitching {
 // for images load() would not have taken either: maps that are not CV_16UC1
 // of their rectangle's size, a canvas wider than a positive
 // `max_output_width`, labels that are not the canvas's size, hold a value
-// other than 0 and 255, or name one camera only.
+// other than 0 and 255, or name one camera only. False as well when a copy or
+// the seam could not be allocated, on whichever thread: nothing is thrown.
 bool FillControlMasks(const PanoramaRendered& rendered, int max_output_width, hm::pano::ControlMasks* masks);
 
 // The control masks of a generation locked with
@@ -30,6 +31,16 @@ bool FillControlMasks(const PanoramaRendered& rendered, int max_output_width, hm
 // answers as it answers a failed ControlMasks::load. One call gets the images:
 // a second one under the same lock has neither them nor a snapshot of the
 // files, and is refused with FailedPrecondition, `masks` untouched.
+//
+// Images that cannot fill the masks (FillControlMasks returns false) do not
+// end the load. The lock is given up and the generation is locked and loaded
+// once more through lock_stitching_artifacts_for_stitcher, with
+// `max_output_width` as for the first lock: no images are left, so that load
+// reads the files. When it finds the generation and the artifact revision the
+// first lock described, `artifacts` and `masks` are that load's,
+// `loaded_again` is set and one notice on stderr says so; otherwise the status
+// is NotFound for the images, or the second lock's or load's own, and
+// `artifacts` holds no lock.
 //
 // HM_STITCH_VERIFY_HANDOFF=1 in the environment is the diagnostic cross-check
 // of the first case: the published files of `game_directory` are decoded as
@@ -44,7 +55,8 @@ absl::Status LoadControlMasks(
     const std::string& game_directory,
     int max_output_width,
     hm::pano::ControlMasks* masks,
-    bool* cross_checked = nullptr);
+    bool* cross_checked = nullptr,
+    bool* loaded_again = nullptr);
 
 // The load snapshot's verify() for a stitcher stage, once LoadControlMasks has
 // filled `masks` under the same lock.

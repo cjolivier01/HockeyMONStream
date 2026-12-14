@@ -4396,6 +4396,74 @@ bool expect_handed_over_load_reads_the_files_after_a_wrong_hash(const fs::path& 
   return true;
 }
 
+// Images the masks cannot be filled from do not end the load either: a copy that could not be
+// allocated, or images that are not what a render leaves. The generation is loaded once more,
+// from its files, as the same generation would have been without a hand-over.
+bool expect_handed_over_load_reads_the_files_when_the_images_cannot_fill(const fs::path& tmpdir) {
+  using hm::stitching::HuginProject;
+  using hm::stitching::LoadControlMasks;
+  using hm::stitching::lock_stitching_artifacts_for_stitcher;
+  const fs::path dir = tmpdir / "stitcher_handoff_unusable";
+  ::unsetenv("HM_STITCH_HANDOFF");
+  ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
+  for (const bool unreliable : {false, true}) {
+    fs::remove_all(dir);
+    hm::stitching::PanoramaRendered rendered;
+    if (!write_compact_stitching_artifacts(dir, &rendered))
+      return false;
+    const auto identity = published_identity(dir);
+    if (!identity)
+      return false;
+    // Labels with a third value: FillControlMasks refuses them, and the lock, which compares
+    // the identity and the canvas, hands them over.
+    hm::stitching::PanoramaRendered unusable = rendered;
+    unusable.labels = rendered.labels.clone();
+    unusable.labels.at<uint8_t>(40, 100) = 128;
+    if (unreliable)
+      ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+    HuginProject::OfferRenderedImages(identity->generation_id, identity->fingerprint, unusable);
+    auto locked = lock_stitching_artifacts_for_stitcher(dir.string());
+    const bool handed_over = locked.ok() && locked->rendered != nullptr && locked->load_snapshot &&
+        locked->load_snapshot->directory().empty();
+    const std::string revision = handed_over ? locked->artifact_revision : std::string();
+    hm::pano::ControlMasks masks;
+    absl::Status status = absl::UnknownError("no hand-over");
+    bool cross_checked = true, loaded_again = false;
+    std::string records;
+    const std::string notices = capture_stream(STDERR_FILENO, dir / "notices.txt", [&] {
+      records = capture_stdout(dir / "records.txt", [&] {
+        if (handed_over)
+          status = LoadControlMasks(&*locked, dir.string(), 0, &masks, &cross_checked, &loaded_again);
+      });
+    });
+    const bool from_files = status.ok() && loaded_again && !cross_checked && locked->artifact_lock &&
+        locked->load_snapshot && !locked->load_snapshot->directory().empty() && locked->rendered == nullptr &&
+        locked->generation_id == identity->generation_id && locked->artifact_revision == revision &&
+        control_masks_match(masks, rendered) && count_timing_records(records, "load-source-check") == 1;
+    const size_t said = notices.find("could not fill the control masks");
+    const bool noticed = said != std::string::npos &&
+        notices.find("could not fill the control masks", said + 1) == std::string::npos &&
+        notices.find("NOT_FOUND") == std::string::npos;
+    // The second load is verified as any load from the files is, and is not loaded again.
+    bool verified_again = true;
+    const absl::Status verified = from_files
+        ? hm::stitching::VerifyLoadedControlMasks(&*locked, dir.string(), 0, &masks, &verified_again)
+        : absl::UnknownError("not loaded");
+    locked = absl::UnknownError("released");
+    ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+    if (!handed_over || !from_files || !noticed || !verified.ok() || verified_again) {
+      std::cerr << "a hand-over whose images cannot fill the masks must be loaded once more, from the files: "
+                   "unreliable="
+                << unreliable << " handed_over=" << handed_over << " status=" << status
+                << " loaded_again=" << loaded_again << " from_files=" << from_files << " noticed=" << noticed
+                << " verified=" << verified << "\n"
+                << records << notices << std::endl;
+      return false;
+    }
+  }
+  return true;
+}
+
 // Writes `source` to `destination` the way a producer does: all bytes, a
 // flush, and the source's modification time, which the dependency check reads.
 bool write_probe_artifact(const fs::path& source, const fs::path& destination) {
@@ -4806,6 +4874,10 @@ int main() {
 
   if (!expect_handed_over_load_reads_the_files_after_a_wrong_hash(tmpdir)) {
     finish(tmpdir, 68);
+  }
+
+  if (!expect_handed_over_load_reads_the_files_when_the_images_cannot_fill(tmpdir)) {
+    finish(tmpdir, 69);
   }
 
   if (!expect_stable_load_decodes_seam_once_and_links_stills(tmpdir)) {

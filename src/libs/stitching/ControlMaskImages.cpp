@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -20,22 +22,34 @@
 namespace hm::stitching {
 namespace {
 
-// Runs every task, each on a thread of its own where one can be had.
-void run_together(const std::vector<std::function<void()>>& tasks) {
+// Runs every task, each on a thread of its own where one can be had. False when a task threw:
+// here that is a copy that could not be allocated. An exception that left a thread's function
+// would end the process, and one that left this function with threads still running would too.
+bool run_together(const std::vector<std::function<void()>>& tasks) {
+  std::atomic<bool> threw{false};
+  const auto run = [&tasks, &threw](size_t task) {
+    try {
+      tasks[task]();
+    } catch (...) {
+      threw.store(true, std::memory_order_relaxed);
+    }
+  };
   std::vector<std::thread> threads;
+  threads.reserve(tasks.size());
   size_t started = 1;
   try {
     for (; started < tasks.size(); ++started)
-      threads.emplace_back(tasks[started]);
-  } catch (const std::system_error&) {
+      threads.emplace_back(run, started);
+  } catch (const std::exception&) {
     // The tasks without a thread run here.
   }
   if (!tasks.empty())
-    tasks[0]();
+    run(0);
   for (std::thread& thread : threads)
     thread.join();
   for (size_t task = started; task < tasks.size(); ++task)
-    tasks[task]();
+    run(task);
+  return !threw.load(std::memory_order_relaxed);
 }
 
 // The stitcher uploads a map as one block of rows * cols samples. A renderer's map is a view
@@ -117,10 +131,8 @@ absl::Status load_again_from_files(
   return loaded;
 }
 
-} // namespace
-
-bool FillControlMasks(const PanoramaRendered& rendered, int max_output_width, hm::pano::ControlMasks* masks) {
-  *masks = hm::pano::ControlMasks();
+// FillControlMasks, which catches what this lets out: an allocation on the calling thread.
+bool fill_control_masks(const PanoramaRendered& rendered, int max_output_width, hm::pano::ControlMasks* masks) {
   const auto& cameras = rendered.maps.cameras;
   for (const PanoramaCameraMap& camera : cameras)
     if (camera.x.empty() || camera.x.type() != CV_16UC1 || camera.y.type() != CV_16UC1 ||
@@ -150,7 +162,8 @@ bool FillControlMasks(const PanoramaRendered& rendered, int max_output_width, hm
       seam_rows(labels, first, end, &seam, &counts[static_cast<size_t>(band)]);
     });
   }
-  run_together(tasks);
+  if (!run_together(tasks))
+    return false;
   int64_t zeros = 0, full = 0, others = 0;
   for (const auto& count : counts) {
     zeros += count[0];
@@ -175,14 +188,32 @@ bool FillControlMasks(const PanoramaRendered& rendered, int max_output_width, hm
   return true;
 }
 
+} // namespace
+
+bool FillControlMasks(const PanoramaRendered& rendered, int max_output_width, hm::pano::ControlMasks* masks) {
+  *masks = hm::pano::ControlMasks();
+  bool filled = false;
+  try {
+    filled = fill_control_masks(rendered, max_output_width, masks);
+  } catch (const std::exception&) {
+    // An image could not be allocated: cv::Exception and std::bad_alloc are both of this kind.
+  }
+  if (!filled)
+    *masks = hm::pano::ControlMasks();
+  return filled;
+}
+
 absl::Status LoadControlMasks(
     LockedStitchingArtifacts* artifacts,
     const std::string& game_directory,
     int max_output_width,
     hm::pano::ControlMasks* masks,
-    bool* cross_checked) {
+    bool* cross_checked,
+    bool* loaded_again) {
   if (cross_checked != nullptr)
     *cross_checked = false;
+  if (loaded_again != nullptr)
+    *loaded_again = false;
   if (artifacts->rendered == nullptr) {
     // A lock that handed the images over made no snapshot of the files: its snapshot has no
     // directory. Once a first call has taken the images there is nothing left to load from,
@@ -201,9 +232,27 @@ absl::Status LoadControlMasks(
   bool verify = false;
   HM_ASSIGN_OR_RETURN(verify, HuginProject::DiagnosticSwitch("HM_STITCH_VERIFY_HANDOFF", false));
   // One load gets the images, and they are as large as the masks they fill.
-  const std::shared_ptr<const PanoramaRendered> rendered = std::move(artifacts->rendered);
-  if (!FillControlMasks(*rendered, max_output_width, masks))
-    return absl::NotFoundError("Could not fill control masks from the rendered images of " + game_directory);
+  std::shared_ptr<const PanoramaRendered> rendered = std::move(artifacts->rendered);
+  const bool filled = FillControlMasks(*rendered, max_output_width, masks);
+  rendered.reset();
+  if (!filled) {
+    // Images that cannot be used, for want of memory to copy a map or because they are not what
+    // a render leaves, are no reason to end what a load from the files can finish: the
+    // generation is loaded once more, from its files.
+    HM_RETURN_IF_ERROR(load_again_from_files(
+        artifacts,
+        game_directory,
+        max_output_width,
+        absl::NotFoundError("Could not fill control masks from the rendered images of " + game_directory),
+        masks));
+    if (loaded_again != nullptr)
+      *loaded_again = true;
+    // No status code in this line: see the notice in VerifyLoadedControlMasks.
+    std::cerr << "Stitcher load: the renderer's images could not fill the control masks, which were loaded from the "
+                 "published files instead."
+              << std::endl;
+    return absl::OkStatus();
+  }
   if (verify) {
     if (cross_checked != nullptr)
       *cross_checked = true;

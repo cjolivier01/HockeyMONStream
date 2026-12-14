@@ -278,6 +278,12 @@ a third time, and a failure where metadata is trusted, which read no contents, i
 stitcher's `load-verify` record then reads `loaded again from the files` and covers the second load, whose own records
 are printed before it.
 
+`LoadControlMasks` loads once more in the same way when the images cannot fill the masks: a copy of a map that could
+not be allocated, which `FillControlMasks` reports instead of throwing from one of its threads, or images that are not
+what a render leaves. The masks then come from the files, the stitcher's `load-masks` record reads `files, after the
+rendered images could not fill the masks`, and a line on stderr says so. The stitcher element has no later retry on
+this path: a first load that fails right after its own solve ends the calibration.
+
 The hand-over goes to one load.
 Every later load in the process (the rebuild for playback, a seek's reconstruction), every other process, every other
 reader of the load API (`lock_stitching_artifacts_for_load`: the export, the overlap analysis) and every generation

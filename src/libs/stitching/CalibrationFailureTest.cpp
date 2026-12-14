@@ -288,6 +288,10 @@ int main() {
           "Stitcher load: the published stitching artifacts did not have the contents their identity records when "
           "they were checked after the renderer's images were loaded, and a second load, from the files, found that "
           "they do. This host's first reading of them was wrong.");
+      line(
+          timed,
+          "Stitcher load: the renderer's images could not fill the control masks, which were loaded from the "
+          "published files instead.");
       // So does a solve whose stand-ins for the camera images did not serve: it started again
       // from the images, and what that pass made of them is the solve's outcome.
       line(
@@ -318,6 +322,7 @@ int main() {
     check(!has(item, "local scratch"), "The load's scratch notice was kept as failure evidence");
     check(!has(item, "Stand-ins"), "The stand-in notice was kept as failure evidence");
     check(!has(item, "first reading"), "The notice of a second load from the files was kept as failure evidence");
+    check(!has(item, "could not fill"), "The notice of images that could not be used was kept as failure evidence");
   }
   // A native stitch render that was declined, or that failed, is followed by nona and enblend,
   // which finish the maps. Its log line names enblend and is kept as evidence, and it must never
