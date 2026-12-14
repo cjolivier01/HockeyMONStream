@@ -226,6 +226,25 @@ class DecodeDisplayTest(unittest.TestCase):
                 if cells and cells[0] in ('left', 'right')}
         self.assertEqual(rows, {'left': ['2', '100', '2.500', '40.00'], 'right': ['1', '100', '2.400', '41.67']})
 
+    def test_a_camera_is_starting_until_its_first_record_and_done_at_its_result(self):
+        stream = Terminal()
+        display = self.display(stream)
+        display.start()
+        self.assertIn('Starting the decoders', plain(stream.getvalue()))
+        for line in PLAYLISTS:
+            display.line(line)
+        display.tick(force=True)
+        panel = plain(kept_live(stream.getvalue()))
+        self.assertRegex(panel, r'left +2 +0/100 +— +starting')
+        self.assertNotIn('Starting the decoders', panel)
+        display.line(PROGRESS[1])
+        display.line(RESULTS[0])
+        display.tick(force=True)
+        panel = plain(kept_live(stream.getvalue()))
+        self.assertRegex(panel, r'left +2 +100/100 +40\.00 +done')
+        self.assertRegex(panel, r'right +1 +45/100 +45\.00 +decoding')
+        display.stop(False)
+
     def test_frame_bar_is_drawn_only_for_a_bounded_run(self):
         for limit, bar in ((None, False), (100, True)):
             with self.subTest(limit=limit):
