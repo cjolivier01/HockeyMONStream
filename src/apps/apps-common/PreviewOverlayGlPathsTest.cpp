@@ -1,5 +1,6 @@
 #include "hstream/src/apps/apps-common/PreviewOverlayGlPaths.h"
 #include "hstream/src/libs/draw_display/GpuGlSurface.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
@@ -108,7 +109,7 @@ void Compare(Context& context, unsigned left, unsigned top, unsigned width, unsi
   cudaStream_t stream{};
   void* allocation{};
   Gpu(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-  Gpu(cudaMalloc(&allocation, initial.size()));
+  Gpu(hm::gpu::AllocateDeviceReady(&allocation, initial.size()));
   std::mt19937 random(12345);
   unsigned maximum = 0;
   {
@@ -170,7 +171,7 @@ void Compare(Context& context, unsigned left, unsigned top, unsigned width, unsi
     }
   }
   Check(glXGetCurrentContext() == context.context, "teardown lost native GLX context");
-  Gpu(cudaFree(allocation));
+  Gpu(hm::gpu::FreeDeviceReady(allocation));
   Gpu(cudaStreamDestroy(stream));
   std::cout << "shared_gl_paths native_rgb_max_error=" << maximum << " scenes=30 paths=1860 viewport=" << left << ','
             << top << ',' << width << ',' << height << " context_restored=1 letterbox_guards=1\n";

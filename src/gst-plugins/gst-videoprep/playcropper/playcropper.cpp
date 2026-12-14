@@ -1,5 +1,6 @@
 #include "hstream/src/gst-plugins/gst-videoprep/playcropper/playcropper.h"
 #include <assert.h>
+#include "hstream/src/libs/gpu/Runtime.h"
 #ifndef HSTREAM_USE_HIP
 #include <cuda.h>
 #include <cuda_runtime.h>
@@ -291,7 +292,7 @@ gint PlayCropperPriv::AllocateScratchBuffers(videoprep::GstVideoPrep* videoprep)
   constexpr size_t kNumScratchBuffers = 2;
   for (size_t i = 0; i < kNumScratchBuffers; ++i) {
     void* surface_ptr = nullptr;
-    cuda_ck(cudaMalloc(&surface_ptr, pitch * (size_t)videoprep->pre_rotate_size.height));
+    cuda_ck(hm::gpu::AllocateDeviceReady(&surface_ptr, pitch * (size_t)videoprep->pre_rotate_size.height));
     // cuda_ck(cudaMallocHost(&surface_ptr, pitch * (size_t)videoprep->pre_rotate_size.height));
 
     videoprep->priv->scratch_buffers.add_surface(
@@ -651,9 +652,8 @@ absl::Status PlayCropperPriv::GenerateOutput(
   if (out_surface && out_surface != in_surface)
     out_surface->numFilled = 0;
   if (!in_surface || !out_surface || in_surface == out_surface || !batch_meta || !in_surface->surfaceList ||
-      !out_surface->surfaceList ||
-      in_surface->gpuId != static_cast<unsigned>(m_gpuId) || out_surface->gpuId != in_surface->gpuId ||
-      dsbase::SdkEnumCode(in_surface->memType) != NVBUF_MEM_CUDA_DEVICE ||
+      !out_surface->surfaceList || in_surface->gpuId != static_cast<unsigned>(m_gpuId) ||
+      out_surface->gpuId != in_surface->gpuId || dsbase::SdkEnumCode(in_surface->memType) != NVBUF_MEM_CUDA_DEVICE ||
       dsbase::SdkEnumCode(out_surface->memType) != NVBUF_MEM_CUDA_DEVICE)
     return absl::InvalidArgumentError("Program crop requires HIP device input and output on the configured GPU");
 #endif
@@ -1335,7 +1335,8 @@ absl::Status PlayCropperPriv::RenderScoreboard(
     try {
       scoreboard_ = std::make_unique<hm::scoreboard::Scoreboard<uchar4>>(
           scoreboard_perspective_polygion_, scoreboard_width, scoreboard_height, true, nullptr, scoreboard_flip_);
-      if (size_t(scoreboard_->getWidth()) > out_surface.width() || size_t(scoreboard_->getHeight()) > out_surface.height()) {
+      if (size_t(scoreboard_->getWidth()) > out_surface.width() ||
+          size_t(scoreboard_->getHeight()) > out_surface.height()) {
         scoreboard_.reset();
         scoreboard_camera_plan_.reset();
         return absl::InvalidArgumentError("Aspect-adjusted scoreboard must fit within the output");

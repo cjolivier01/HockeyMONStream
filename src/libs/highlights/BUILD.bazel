@@ -18,5 +18,5 @@ cc_test(
     name = "texture_blend_test",
     srcs = ["TextureBlendTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":texture_blend"],
+    deps = ["//src/libs/gpu:runtime"] + [":texture_blend"],
 )

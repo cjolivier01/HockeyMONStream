@@ -2,6 +2,7 @@
 // and writes detection metadata; production video never uses this CPU path.
 #include "hstream/src/libs/detection/HipDetector.h"
 #include "hstream/src/libs/detection/TileInferenceConfig.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <chrono>
 #include <fstream>
@@ -25,7 +26,7 @@ struct Resources {
     if (stream)
       (void)hipStreamSynchronize(stream);
     if (image)
-      (void)hipFree(image);
+      (void)hm::gpu::FreeDeviceReady(image);
     if (stream)
       (void)hipStreamDestroy(stream);
   }
@@ -77,7 +78,7 @@ int main(int argc, char** argv) {
     Hip(hipSetDevice(config.device));
     Resources resources;
     Hip(hipStreamCreateWithFlags(&resources.stream, hipStreamNonBlocking));
-    Hip(hipMalloc(&resources.image, rgba.step * rgba.rows));
+    Hip(hm::gpu::AllocateDeviceReady(&resources.image, rgba.step * rgba.rows));
     Hip(hipMemcpyAsync(resources.image, rgba.data, rgba.step * rgba.rows, hipMemcpyHostToDevice, resources.stream));
     Hip(hipStreamSynchronize(resources.stream));
     auto detector = hm::detection::HipDetector::Create(config);

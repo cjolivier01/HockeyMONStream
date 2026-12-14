@@ -23,7 +23,7 @@ struct DesktopResolution {
   int interpolation;
 };
 
-absl::StatusOr<DesktopResolution> ReadDesktopResolution(const YAML::Node& config);
+absl::StatusOr<DesktopResolution> ReadDesktopResolution(const YAML::Node& config, bool low_memory = false);
 absl::StatusOr<DesktopResolution> LoadDesktopResolution();
 absl::StatusOr<std::pair<unsigned, unsigned>> NativePreviewSize(
     const DesktopResolution& limits,

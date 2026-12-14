@@ -1,5 +1,6 @@
-#include "hstream/src/libs/common/PersonRoles.h"
 #include "hstream/src/gst-plugins/gst-player-analytics/PlayerAnalyticsProcessor.h"
+#include "hstream/src/libs/common/PersonRoles.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <cuda_runtime_api.h>
 
@@ -169,31 +170,32 @@ struct PlayerAnalyticsProcessor::Impl {
     action.reset();
     team.reset();
     if (jersey_scratch)
-      Cleanup(cudaFree(jersey_scratch), "jersey scratch release");
+      Cleanup(cudaFreeAsync(jersey_scratch, stream), "jersey scratch release");
     if (device_jerseys)
-      Cleanup(cudaFree(device_jerseys), "jersey release");
+      Cleanup(cudaFreeAsync(device_jerseys, stream), "jersey release");
     if (host_jerseys)
       Cleanup(cudaFreeHost(host_jerseys), "host jersey release");
     if (device_actions)
-      Cleanup(cudaFree(device_actions), "action release");
+      Cleanup(cudaFreeAsync(device_actions, stream), "action release");
     if (host_actions)
       Cleanup(cudaFreeHost(host_actions), "host action release");
     if (host_action_tensor)
       Cleanup(cudaFreeHost(host_action_tensor), "host action tensor release");
     if (device_team)
-      Cleanup(cudaFree(device_team), "team release");
+      Cleanup(cudaFreeAsync(device_team, stream), "team release");
     if (host_team)
       Cleanup(cudaFreeHost(host_team), "host team release");
     if (host_embeddings)
       Cleanup(cudaFreeHost(host_embeddings), "host team embedding release");
     if (device_affines)
-      Cleanup(cudaFree(device_affines), "affine release");
+      Cleanup(cudaFreeAsync(device_affines, stream), "affine release");
     if (device_poses)
-      Cleanup(cudaFree(device_poses), "pose release");
+      Cleanup(cudaFreeAsync(device_poses, stream), "pose release");
     if (host_affines)
       Cleanup(cudaFreeHost(host_affines), "host affine release");
     if (host_poses)
       Cleanup(cudaFreeHost(host_poses), "host pose release");
+    Cleanup(cudaStreamSynchronize(stream), "allocation retirement");
     Cleanup(cudaStreamDestroy(stream), "stream destruction");
   }
 
@@ -746,10 +748,10 @@ absl::StatusOr<std::unique_ptr<PlayerAnalyticsProcessor>> PlayerAnalyticsProcess
     impl->pose = std::move(*engine);
     impl->pose_topology =
         impl->pose->manifest().topology_id == "harpet18" ? PoseTopology::kHarpet18 : PoseTopology::kCoco17;
-    PA_RETURN_IF_ERROR(
-        Cuda(cudaMalloc(reinterpret_cast<void**>(&impl->device_affines), config.batch_size * sizeof(PoseAffine))));
-    PA_RETURN_IF_ERROR(
-        Cuda(cudaMalloc(reinterpret_cast<void**>(&impl->device_poses), config.batch_size * sizeof(Pose))));
+    PA_RETURN_IF_ERROR(Cuda(cudaMallocAsync(
+        reinterpret_cast<void**>(&impl->device_affines), config.batch_size * sizeof(PoseAffine), impl->stream)));
+    PA_RETURN_IF_ERROR(Cuda(cudaMallocAsync(
+        reinterpret_cast<void**>(&impl->device_poses), config.batch_size * sizeof(Pose), impl->stream)));
     PA_RETURN_IF_ERROR(
         Cuda(cudaMallocHost(reinterpret_cast<void**>(&impl->host_affines), config.batch_size * sizeof(PoseAffine))));
     PA_RETURN_IF_ERROR(
@@ -765,9 +767,9 @@ absl::StatusOr<std::unique_ptr<PlayerAnalyticsProcessor>> PlayerAnalyticsProcess
     impl->jersey_vocabulary = *vocabulary;
     impl->jersey = std::move(*engine);
     impl->jersey_scratch_bytes = JerseyScratchBytes(config.batch_size);
-    PA_RETURN_IF_ERROR(Cuda(cudaMalloc(&impl->jersey_scratch, impl->jersey_scratch_bytes)));
-    PA_RETURN_IF_ERROR(Cuda(
-        cudaMalloc(reinterpret_cast<void**>(&impl->device_jerseys), config.batch_size * sizeof(JerseyObservation))));
+    PA_RETURN_IF_ERROR(Cuda(cudaMallocAsync(&impl->jersey_scratch, impl->jersey_scratch_bytes, impl->stream)));
+    PA_RETURN_IF_ERROR(Cuda(cudaMallocAsync(
+        reinterpret_cast<void**>(&impl->device_jerseys), config.batch_size * sizeof(JerseyObservation), impl->stream)));
     PA_RETURN_IF_ERROR(Cuda(
         cudaMallocHost(reinterpret_cast<void**>(&impl->host_jerseys), config.batch_size * sizeof(JerseyObservation))));
   }
@@ -779,8 +781,8 @@ absl::StatusOr<std::unique_ptr<PlayerAnalyticsProcessor>> PlayerAnalyticsProcess
     if (impl->action->manifest().topology_id != impl->pose->manifest().topology_id)
       return absl::InvalidArgumentError("pose and action model topologies must match");
     impl->action_tensor_floats = ActionHistory(impl->pose_topology).tensor_floats();
-    PA_RETURN_IF_ERROR(Cuda(
-        cudaMalloc(reinterpret_cast<void**>(&impl->device_actions), config.batch_size * sizeof(ActionObservation))));
+    PA_RETURN_IF_ERROR(Cuda(cudaMallocAsync(
+        reinterpret_cast<void**>(&impl->device_actions), config.batch_size * sizeof(ActionObservation), impl->stream)));
     PA_RETURN_IF_ERROR(Cuda(
         cudaMallocHost(reinterpret_cast<void**>(&impl->host_actions), config.batch_size * sizeof(ActionObservation))));
     PA_RETURN_IF_ERROR(Cuda(cudaMallocHost(
@@ -792,8 +794,8 @@ absl::StatusOr<std::unique_ptr<PlayerAnalyticsProcessor>> PlayerAnalyticsProcess
     if (!engine.ok())
       return engine.status();
     impl->team = std::move(*engine);
-    PA_RETURN_IF_ERROR(
-        Cuda(cudaMalloc(reinterpret_cast<void**>(&impl->device_team), config.batch_size * sizeof(TeamObservation))));
+    PA_RETURN_IF_ERROR(Cuda(cudaMallocAsync(
+        reinterpret_cast<void**>(&impl->device_team), config.batch_size * sizeof(TeamObservation), impl->stream)));
     PA_RETURN_IF_ERROR(
         Cuda(cudaMallocHost(reinterpret_cast<void**>(&impl->host_team), config.batch_size * sizeof(TeamObservation))));
     PA_RETURN_IF_ERROR(Cuda(cudaMallocHost(

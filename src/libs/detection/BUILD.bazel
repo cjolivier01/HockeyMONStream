@@ -94,14 +94,14 @@ cc_library(
     hdrs = ["HipDetector.h"],
     include_prefix = "hstream/src/libs/detection",
     target_compatible_with = AMD_ONLY,
-    deps = [":gpu", ":postprocess", ":tile_inference", "//src/libs/gpu/migraphx:session"],
+    deps = ["//src/libs/gpu:runtime"] + [":gpu", ":postprocess", ":tile_inference", "//src/libs/gpu/migraphx:session"],
 )
 
 cc_test(
     name = "gpu_test",
     srcs = ["DetectorGpuTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":gpu", ":postprocess", "@opencv_linux//:opencv"],
+    deps = ["//src/libs/gpu:runtime"] + [":gpu", ":postprocess", "@opencv_linux//:opencv"],
 )
 
 cc_binary(
@@ -109,7 +109,7 @@ cc_binary(
     tags = ["amd-only"],
     srcs = ["HipDetectorFixture.cpp"],
     target_compatible_with = AMD_ONLY,
-    deps = [":hip_detector", ":tile_inference_config", "@opencv_linux//:opencv", "@yaml-cpp"],
+    deps = ["//src/libs/gpu:runtime"] + [":hip_detector", ":tile_inference_config", "@opencv_linux//:opencv", "@yaml-cpp"],
 )
 
 cc_test(
@@ -135,7 +135,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     linkopts = ["-Wl,--wrap=migraphx_program_run_async"],
     target_compatible_with = AMD_ONLY,
-    deps = [":hip_detector", "@hstream_rocm//:migraphx"],
+    deps = ["//src/libs/gpu:runtime"] + [":hip_detector", "@hstream_rocm//:migraphx"],
 )
 
 cc_library(

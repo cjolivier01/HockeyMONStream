@@ -85,11 +85,6 @@ KMCUDAResult cuda_transpose(
     const std::vector<int> &devs, int verbosity, udevptrs<float> *samples) {
   INFO("transposing the samples...\n");
   uint64_t size = static_cast<uint64_t>(samples_size) * features_size * sizeof(float);
-  float *ptr;
-  CUCH(cudaMallocManaged(&ptr, size), kmcudaMemoryAllocationFailure);
-  unique_devptr<float> managed(ptr);
-  cudaSetDevice(devs[0]);
-  CUCH(cudaMemcpy(ptr, (*samples)[0].get(), size, cudaMemcpyDefault), kmcudaMemoryCopyError);
   uint32_t cols, rows;
   if (forward) {
     cols = features_size;
@@ -105,7 +100,13 @@ KMCUDAResult cuda_transpose(
   dim3 grid(max(xdim, ydim), min(xdim, ydim), 1);
   DEBUG("transpose <<<(%d, %d), (%d, %d)>>> %" PRIu32 ", %" PRIu32 "%s\n",
         grid.x, grid.y, block.x, block.y, rows, cols, xyswap? ", xyswap" : "");
+  // Each device owns the full sample matrix. Retain device-local scratch until
+  // all transposes finish, allowing the device kernels to run concurrently.
+  udevptrs<float> scratch;
+  CUMALLOC(scratch, size / sizeof(float));
   FOR_EACH_DEVI(
+    float* ptr = scratch[devi].get();
+    CUCH(cudaMemcpyAsync(ptr, (*samples)[devi].get(), size, cudaMemcpyDeviceToDevice, nullptr), kmcudaMemoryCopyError);
     if (xyswap) {
       transpose<true><<<grid, block>>>(ptr, rows, cols, (*samples)[devi].get());
     } else {

@@ -34,7 +34,7 @@ cc_binary(
         "-lstdc++fs",
         "-Wl,--end-group",
     ],
-    deps=[
+    deps = ["//src/libs/gpu:runtime"] + [
         ":nvdsinfer_custom_impl_Yolo_cuda_lib",
         "@deepstream//:deepstream_includes",
         "@detector_tensorrt//:sdk",

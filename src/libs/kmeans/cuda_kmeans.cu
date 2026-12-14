@@ -40,6 +40,7 @@
 
 // -----------------------------------------------------------------------------
 
+#include "hstream/src/libs/gpu/Runtime.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -287,10 +288,10 @@ float** cuda_kmeans(float **objects,      /* in: [numObjs][numCoords] */
     const unsigned int reductionBlockSharedDataSize =
         numReductionThreads * sizeof(unsigned int);
 
-    checkCuda(cudaMalloc(&deviceObjects, numObjs*numCoords*sizeof(float)));
-    checkCuda(cudaMalloc(&deviceClusters, numClusters*numCoords*sizeof(float)));
-    checkCuda(cudaMalloc(&deviceMembership, numObjs*sizeof(int)));
-    checkCuda(cudaMalloc(&deviceIntermediates, numReductionThreads*sizeof(unsigned int)));
+    checkCuda(hm::gpu::AllocateDeviceReady(&deviceObjects, numObjs*numCoords*sizeof(float)));
+    checkCuda(hm::gpu::AllocateDeviceReady(&deviceClusters, numClusters*numCoords*sizeof(float)));
+    checkCuda(hm::gpu::AllocateDeviceReady(&deviceMembership, numObjs*sizeof(int)));
+    checkCuda(hm::gpu::AllocateDeviceReady(&deviceIntermediates, numReductionThreads*sizeof(unsigned int)));
 
     checkCuda(cudaMemcpy(deviceObjects, dimObjects[0],
               numObjs*numCoords*sizeof(float), cudaMemcpyHostToDevice));
@@ -357,10 +358,10 @@ float** cuda_kmeans(float **objects,      /* in: [numObjs][numCoords] */
         }
     }
 
-    checkCuda(cudaFree(deviceObjects));
-    checkCuda(cudaFree(deviceClusters));
-    checkCuda(cudaFree(deviceMembership));
-    checkCuda(cudaFree(deviceIntermediates));
+    checkCuda(hm::gpu::FreeDeviceReady(deviceObjects));
+    checkCuda(hm::gpu::FreeDeviceReady(deviceClusters));
+    checkCuda(hm::gpu::FreeDeviceReady(deviceMembership));
+    checkCuda(hm::gpu::FreeDeviceReady(deviceIntermediates));
 
     free(dimObjects[0]);
     free(dimObjects);

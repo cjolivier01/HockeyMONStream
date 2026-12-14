@@ -680,7 +680,7 @@ cc_test(
     env_inherit = ["DISPLAY", "XAUTHORITY"],
     linkopts = ["-lX11"],
     tags = ["manual", "requires-gpu", "nvidia-only"],
-    deps = [":preview_overlay_gl_paths", "//src/libs/draw_display:gpu_gl_surface"],
+    deps = ["//src/libs/gpu:runtime"] + [":preview_overlay_gl_paths", "//src/libs/draw_display:gpu_gl_surface"],
 )
 
 cc_library(
@@ -691,7 +691,7 @@ cc_library(
     hdrs = ["PreviewOverlayPainter.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         ":preview_overlay_gl_paths",
         ":preview_overlay_scene_data",
         ":rink_mask_image",
@@ -708,7 +708,7 @@ cc_test(
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewOverlayPainterTest.cpp"],
     tags = ["manual", "requires-gpu", "nvidia-only"],
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         ":preview_overlay_painter",
         ":preview_overlay_gl_paths",
         "//src/libs/draw_display:gpu_gl_surface",
@@ -757,7 +757,7 @@ cc_test(
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["PreviewTextureTest.cpp"],
     tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
-    deps = cuda_dependencies("preview_texture_test", [
+    deps = ["//src/libs/gpu:runtime"] + cuda_dependencies("preview_texture_test", [
         ":preview_texture_cuda",
         "//toolchains/jetson:cuda_runtime",
     ], testonly = True),
