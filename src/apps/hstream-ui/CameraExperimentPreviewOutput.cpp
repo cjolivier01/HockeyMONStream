@@ -1,12 +1,31 @@
 #include "src/apps/hstream-ui/CameraExperimentPreviewOutput.h"
 
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
+#include "hstream/src/libs/common/PreviewResolution.h"
 
 #include <QtGui/QImage>
 
 namespace {
 class NativeOutput final : public CameraExperimentPreviewOutput {
  public:
+  bool ResolveSize(unsigned width, unsigned height, unsigned* output_width, unsigned* output_height, std::string* error)
+      override {
+    const auto limits = hm::preview::LoadDesktopResolution();
+    if (!limits.ok()) {
+      if (error)
+        *error = limits.status().ToString();
+      return false;
+    }
+    const auto size = hm::preview::NativePreviewSize(*limits, width, height, 2);
+    if (!size.ok()) {
+      if (error)
+        *error = size.status().ToString();
+      return false;
+    }
+    *output_width = size->first;
+    *output_height = size->second;
+    return true;
+  }
   GstElement* CreateSink(const Settings& settings, std::string* error) override {
     if (!settings.window_id || !hm::gpu_preview::renderer_available() || !hm::gpu_preview::register_elements()) {
       if (error)

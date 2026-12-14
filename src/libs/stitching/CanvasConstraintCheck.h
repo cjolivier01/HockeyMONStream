@@ -196,6 +196,13 @@ struct StitchArtifactContentIdentity {
 absl::StatusOr<StitchArtifactContentIdentity> stitch_artifact_content_identity_locked(
     const std::filesystem::path& artifact_directory);
 
+// True when the directory holds a version-3 generation identity, the kind
+// that records a fingerprint of the contents. For such a directory a
+// FailedPrecondition from the call above means that the contents read are not
+// the ones recorded; for any other it means that nothing comparable is
+// recorded. Takes a literal flat artifact directory.
+bool stitch_generation_identity_records_contents(const std::filesystem::path& artifact_directory);
+
 // The generation's logical id and content fingerprint from one pass over its
 // artifacts, for a caller that needs both under the artifact lock. The values
 // are those of stitch_artifact_generation_id_locked followed by

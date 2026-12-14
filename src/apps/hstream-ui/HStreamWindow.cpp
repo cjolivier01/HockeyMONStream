@@ -1140,7 +1140,10 @@ QString runtime_launch_key() {
   return QString("launch-%1-%2").arg(runtime_host_key()).arg(QCoreApplication::applicationPid());
 }
 
-QString writable_runtime_cache_root(const QString& working_dir, const QProcessEnvironment& env) {
+QString writable_runtime_cache_root(
+    const QString& working_dir,
+    const QProcessEnvironment& env,
+    bool allow_temporary = true) {
   QStringList candidates;
   auto add_environment_candidate = [&candidates, &env](const char* name, const QString& suffix = {}) {
     const QString value = env.value(name);
@@ -1167,6 +1170,8 @@ QString writable_runtime_cache_root(const QString& working_dir, const QProcessEn
     if (probe.isValid())
       return QDir(candidate).absolutePath();
   }
+  if (!allow_temporary)
+    return {};
 
   QTemporaryDir fallback(QDir(QDir::tempPath()).filePath("hstream-runtime-XXXXXX"));
   if (!fallback.isValid() ||
@@ -1311,7 +1316,20 @@ QString configure_pipeline_runtime_environment(
         "HM_RENDER_SINK",
         hm::ui_internal::supports_x11_embedding(QGuiApplication::platformName()) ? "ximagesink" : "nv3dsink");
   }
-  QDir registry_dir(QDir(cache_root).filePath("gstreamer-1.0"));
+  // A managed run stages inside its own run directory. A registry there would
+  // start empty, and the first process of every such run would scan every
+  // plugin. Keep the staging private and name the registry this build's other
+  // launches keep: GStreamer checks each entry against the plugin file it
+  // describes, so an entry for a file that moved or changed is scanned again.
+  QString registry_root = cache_root;
+  if (!env.value("HSTREAM_JOB_MANIFEST").isEmpty()) {
+    QProcessEnvironment unmanaged = QProcessEnvironment::systemEnvironment();
+    unmanaged.remove("HSTREAM_JOB_MANIFEST");
+    const QString shared = writable_runtime_cache_root(working_dir, unmanaged, /*allow_temporary=*/false);
+    if (!shared.isEmpty())
+      registry_root = shared;
+  }
+  QDir registry_dir(QDir(registry_root).filePath("gstreamer-1.0"));
   if (registry_dir.mkpath(".")) {
     const QString arch = runtime_architecture_name();
     const QString selected_bazel_bin =
@@ -1321,6 +1339,10 @@ QString configure_pipeline_runtime_environment(
         "GST_REGISTRY",
         registry_dir.filePath(QString("registry.hstream.native-onnx-v1.%1.%2.%3.bin")
                                   .arg(arch, runtime_host_key(), output_configuration)));
+    // hstream-cli derives its registry from its runtime cache; this tells it
+    // where the registry is when that cache is the run's own.
+    if (registry_root != cache_root)
+      env.insert("HSTREAM_GST_REGISTRY_DIR", registry_dir.absolutePath());
   }
 #endif
   // AMD runtime startup already selected the host-specific registry or kept
@@ -10227,6 +10249,18 @@ bool HStreamWindow::runStitchingClean(bool from_control_points, const QString& e
     if (own_admission)
       releaseGameOperationIfStopped();
   });
+  if (!own_admission) {
+    // An admission this window already held can have been asked to stop since:
+    // another desktop's ownership dialog writes the request into the owner
+    // record, and this window reads it only when it polls. The helper's permit
+    // read the record and refused a cleanup then. The library's transactions
+    // do not, so this does, and gives its lock back before they take theirs.
+    const auto allowed = hm::game_operation::Completion(operation_game_);
+    if (!allowed.ok()) {
+      appendLog(QString::fromStdString(allowed.status().ToString()));
+      return false;
+    }
+  }
   // The library takes the artifact and config locks itself, checks the pending
   // owner under them and refuses a cleanup that was already applied. Every
   // config transaction passes this window's admission.

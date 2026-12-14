@@ -1067,6 +1067,190 @@ bool test_native_renderer(
     ok &= expect(refused, "a diagnostic switch must refuse every other value and name the variable");
   }
 
+  // Images that are still on their way when Configure is called: it is handed stand-ins and a
+  // function that waits. No pixels come with them here, so the renderer decodes the files, and
+  // has to wait for the images first. These stand-ins are whole pictures of another colour,
+  // which a render that did not wait would show. pto_gen is asked twice, for the stand-ins and
+  // again for the images, each time for the file -o names.
+  {
+    const std::string working_pto_gen = std::getenv("HM_PTO_GEN");
+    const fs::path pto_gen = root / "native-waiting-pto-gen", asked = root / "native-waiting-pto-gen.asked";
+    const std::array<fs::path, 2> stand_ins{
+        root / "private-inputs" / "left.stand-in.png", root / "private-inputs" / "right.stand-in.png"};
+    ok &= expect(
+        write_tool(
+            pto_gen,
+            "echo run >> '" + asked.string() +
+                "'\nwhile [ \"$#\" -gt 0 ]; do case \"$1\" in -o) shift; output=$1 ;; esac; shift; done\n"
+                "printf '%s\\n' '# hugin project file' 'p f2 w100 h50 v180 n\"TIFF_m c:LZW r:CROP\"' "
+                "'# control points' '#hugin_optimizeReferenceImage 0' 'i w64 h48 f0 v108 r0 p0 y10 n\"left.png\"' "
+                "'i w64 h48 f0 v=0 r0 p0 y30 n\"right.png\"' > \"$output\"\n") &&
+            cv::imwrite(stand_ins[0].string(), cv::Mat(48, 64, CV_8UC3, cv::Scalar(1, 2, 3))) &&
+            cv::imwrite(stand_ins[1].string(), cv::Mat(48, 64, CV_8UC3, cv::Scalar(4, 5, 6))),
+        "fixtures for images on their way must be created");
+    ::setenv("HM_PTO_GEN", pto_gen.c_str(), 1);
+    HuginProject::Options waiting = options;
+    int waits = 0;
+    waiting.await_images = [&waits] {
+      ++waits;
+      return absl::OkStatus();
+    };
+    waiting.image_stand_ins = stand_ins;
+    const fs::path waiting_game = root / "native-waiting-game";
+    fs::create_directories(waiting_game);
+    const auto waited = HuginProject::Configure(waiting_game, left, right, matches, waiting);
+    ::setenv("HM_PTO_GEN", working_pto_gen.c_str(), 1);
+    if (!waited.ok())
+      std::cerr << waited << '\n';
+    const cv::Mat panorama = cv::imread((saved_state(waiting_game) / "panorama.tif").string(), cv::IMREAD_UNCHANGED);
+    ok &= expect(
+        waited.ok() && waits > 0 && !fs::exists(forbidden_ran) && panorama.type() == CV_8UC4 &&
+            panorama.size() == cv::Size(94, 50) && panorama.at<cv::Vec4b>(25, 0) == cv::Vec4b(11, 12, 13, 255) &&
+            panorama.at<cv::Vec4b>(25, 93) == cv::Vec4b(21, 22, 23, 255),
+        "a render that decodes its images must wait for them instead of reading their stand-ins");
+    ok &= expect(
+        read_binary_file(saved_state(waiting_game) / "left.png") == read_binary_file(left) &&
+            read_binary_file(saved_state(waiting_game) / "right.png") == read_binary_file(right) &&
+            read_text_file(asked) == "run\nrun\n",
+        "images on their way must be published themselves, once pto_gen has been asked about them too");
+
+    // Scratch images of the caller's are written once: each is published as the caller's file
+    // itself where the file system links, at once or in place of its stand-in, and then with the
+    // stand-in's time, which is not after the project's. Any other image is copied, and so is a
+    // scratch image on another file system than the game.
+    const auto file = [](const fs::path& path) {
+      struct stat status{};
+      if (::stat(path.c_str(), &status) != 0)
+        status = {};
+      return status;
+    };
+    const auto same_file = [](const struct stat& a, const struct stat& b) {
+      return a.st_ino != 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev;
+    };
+    const auto no_later = [&file](const fs::path& first, const fs::path& second) {
+      const struct stat a = file(first), b = file(second);
+      return a.st_mtim.tv_sec < b.st_mtim.tv_sec ||
+          (a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec <= b.st_mtim.tv_nsec);
+    };
+    ::setenv("HM_PTO_GEN", pto_gen.c_str(), 1);
+    // Images on their way without stand-ins: there is nothing to start on, so they are waited
+    // for before pto_gen is asked, and it is asked once.
+    {
+      fs::remove(asked);
+      HuginProject::Options alone = options;
+      alone.await_images = [&asked] {
+        std::ofstream(asked, std::ios::app) << "wait\n";
+        return absl::OkStatus();
+      };
+      const fs::path game = root / "native-waited-first-game";
+      fs::create_directories(game);
+      const auto status = HuginProject::Configure(game, left, right, matches, alone);
+      const std::string order = read_text_file(asked);
+      ok &= expect(
+          status.ok() && order.rfind("wait\nrun\n", 0) == 0 && order.find("run\n", 9) == std::string::npos,
+          "images on their way without stand-ins must be waited for before pto_gen is asked, once");
+    }
+    // An attempt can end before it has a staging directory: cancelled as it begins, here. It
+    // waits for the images on its way out all the same, so that nothing is writing them when
+    // Configure has returned, and reports how it ended, not what the wait gave.
+    {
+      HuginProject::Options early = options;
+      int waits = 0;
+      early.await_images = [&waits] {
+        ++waits;
+        return absl::InternalError("a still could not be written");
+      };
+      early.image_stand_ins = stand_ins;
+      early.is_cancelled = [] { return true; };
+      const fs::path game = root / "native-ended-early-game";
+      fs::create_directories(game);
+      const auto status = HuginProject::Configure(game, left, right, matches, early);
+      ok &= expect(
+          absl::IsCancelled(status) && waits == 1 && !fs::exists(saved_state(game) / "left.png"),
+          "an attempt that ends before its staging directory must wait for images on their way and report its own end");
+    }
+    int case_number = 0;
+    for (const bool on_their_way : {false, true}) {
+      for (const bool scratch : {false, true}) {
+        const fs::path inputs = root / ("native-staged-inputs-" + std::to_string(case_number));
+        const fs::path game = root / ("native-staged-game-" + std::to_string(case_number++));
+        fs::create_directories(inputs);
+        fs::create_directories(game);
+        fs::copy_file(left, inputs / "left.png");
+        fs::copy_file(right, inputs / "right.png");
+        const std::array<fs::path, 2> names{inputs / "left.png", inputs / "right.png"};
+        const std::array<struct stat, 2> given{file(names[0]), file(names[1])};
+        HuginProject::Options staged = options;
+        staged.images_are_scratch = scratch;
+        if (on_their_way) {
+          staged.await_images = [] { return absl::OkStatus(); };
+          staged.image_stand_ins = stand_ins;
+        }
+        // The last thing Configure tells its caller, after publication and with the stitch lock
+        // still held: what the published images and the caller's names of them are then.
+        const fs::path state = saved_state(game);
+        std::array<struct stat, 2> told{};
+        bool names_when_told = false;
+        staged.progress = [&](const std::string& stage, const std::string& phase, const std::string&) {
+          if (stage != "canvas" || phase != "complete")
+            return;
+          told = {file(state / "left.png"), file(state / "right.png")};
+          names_when_told = fs::exists(names[0]) || fs::exists(names[1]);
+        };
+        const auto status = HuginProject::Configure(game, names[0], names[1], matches, staged);
+        if (!status.ok())
+          std::cerr << status << '\n';
+        const std::array<struct stat, 2> published{file(state / "left.png"), file(state / "right.png")};
+        ok &= expect(
+            status.ok() && same_file(given[0], published[0]) == scratch &&
+                same_file(given[1], published[1]) == scratch &&
+                read_binary_file(state / "left.png") == read_binary_file(left) &&
+                read_binary_file(state / "right.png") == read_binary_file(right),
+            "an image must be published as the caller's scratch file itself, and as a copy of any other");
+        // Nothing changes a published file once its transaction has let the stitch lock go: the
+        // caller's name of a scratch image is gone before then, and a copied image keeps its own.
+        bool final_when_told =
+            names_when_told == !scratch && fs::exists(names[0]) == !scratch && fs::exists(names[1]) == !scratch;
+        for (size_t camera = 0; camera < published.size(); ++camera) {
+          final_when_told = final_when_told && told[camera].st_nlink == 1 && published[camera].st_nlink == 1 &&
+              told[camera].st_ctim.tv_sec == published[camera].st_ctim.tv_sec &&
+              told[camera].st_ctim.tv_nsec == published[camera].st_ctim.tv_nsec;
+        }
+        ok &= expect(
+            final_when_told,
+            "a published image must have its one name, and its last change, before the stitch lock is released");
+        ok &= expect(
+            no_later(state / "left.png", state / "hm_project.pto") &&
+                no_later(state / "right.png", state / "hm_project.pto"),
+            "a published image must not be newer than the project made of it");
+      }
+    }
+    // /dev/shm is another file system than the game's where it is one at all.
+    const fs::path elsewhere = fs::path("/dev/shm") / ("hstream-hugin-test-" + std::to_string(::getpid()));
+    std::error_code error;
+    fs::create_directories(elsewhere, error);
+    if (!error && file(elsewhere).st_dev != file(root).st_dev) {
+      fs::copy_file(left, elsewhere / "left.png");
+      fs::copy_file(right, elsewhere / "right.png");
+      const fs::path game = root / "native-staged-game-elsewhere";
+      fs::create_directories(game);
+      HuginProject::Options staged = options;
+      staged.images_are_scratch = true;
+      const auto status =
+          HuginProject::Configure(game, elsewhere / "left.png", elsewhere / "right.png", matches, staged);
+      ok &= expect(
+          status.ok() && !same_file(file(elsewhere / "left.png"), file(saved_state(game) / "left.png")) &&
+              fs::exists(elsewhere / "left.png") && fs::exists(elsewhere / "right.png") &&
+              read_binary_file(saved_state(game) / "left.png") == read_binary_file(left) &&
+              read_binary_file(saved_state(game) / "right.png") == read_binary_file(right),
+          "a scratch image that cannot be linked must be copied, and stays the caller's");
+    } else {
+      std::cout << "SKIP: a scratch image on another file system was NOT staged: /dev/shm is not one here\n";
+    }
+    fs::remove_all(elsewhere, error);
+    ::setenv("HM_PTO_GEN", working_pto_gen.c_str(), 1);
+  }
+
   // A renderer that declines hands the same staging directory to nona and enblend.
   ::setenv("HM_NONA", working_nona.c_str(), 1);
   ::setenv("HM_ENBLEND", working_enblend.c_str(), 1);
@@ -1148,6 +1332,32 @@ bool test_native_renderer(
             line.compare(line.size() - ending.size(), ending.size(), ending) == 0 &&
             log.find("Native stitch render", start + 1) == std::string::npos,
         "a failed native render must say what failed, once, on one line");
+    // The failure synthesis reports a line with a status code in upper case as what ended a
+    // calibration (stitching/CalibrationFailure). This render ended nothing.
+    bool coded = false;
+    for (int code = 1; code <= 16; ++code)
+      coded |= line.find(absl::StatusCodeToString(static_cast<absl::StatusCode>(code)) + ":") != std::string::npos;
+    if (coded || line.find("Native stitch render failed (internal: Unable to create ") != 0)
+      std::cerr << line << '\n';
+    ok &= expect(
+        !coded && line.find("Native stitch render failed (internal: Unable to create ") == 0,
+        "a failed native render must name its status in lower case");
+  }
+
+  // A reason with a line break in it is still one line. The missing tool's path has one here; an
+  // OpenCV message has several.
+  const fs::path broken_pano_trafo = root / "native-missing\npano-trafo";
+  ::setenv("HM_PANO_TRAFO", broken_pano_trafo.c_str(), 1);
+  {
+    absl::Status declined;
+    const std::string log = configure_logged(root / "native-declined-line-game", options, &declined);
+    const std::string expected = "Native stitch render declined (HM_PANO_TRAFO is not executable: " +
+        (root / "native-missing pano-trafo").string() + "); rendering with nona and enblend\n";
+    const size_t start = log.find("Native stitch render");
+    ok &= expect(
+        declined.ok() && start != std::string::npos && log.compare(start, expected.size(), expected) == 0 &&
+            log.find("Native stitch render", start + 1) == std::string::npos,
+        "a declined native render must give its reason once, on one line");
   }
 
   // Cancellation is neither: it ends the calibration, and the two tools are not started.

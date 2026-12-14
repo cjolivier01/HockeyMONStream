@@ -108,7 +108,7 @@ struct CameraExperimentPreview::Impl {
   unsigned canvas_width{0};
   unsigned canvas_height{0};
   bool stitched{false};
-  unsigned output_width{1280}, output_height{720};
+  unsigned output_width{0}, output_height{0};
   std::shared_ptr<const std::vector<Frame>> frames;
   std::uint64_t end_pts_ns{0};
   std::uint64_t generation{0};
@@ -427,13 +427,12 @@ bool CameraExperimentPreview::Open(
   s.canvas_width = canvas_width;
   s.canvas_height = canvas_height;
   s.stitched = stitched;
-  if (stitched) {
-    // Fit the full panorama inside the same bounded preview budget. Keep its
-    // aspect ratio; the native renderer and web transport supply letterboxing.
-    const double scale = std::min(1280.0 / canvas_width, 720.0 / canvas_height);
-    s.output_width = std::max(2U, static_cast<unsigned>(canvas_width * scale) & ~1U);
-    s.output_height = std::max(2U, static_cast<unsigned>(canvas_height * scale) & ~1U);
-  }
+  // A scaled archive cannot supply its original canvas's lost pixels. Program
+  // uses the production 16:9 output at the available panorama height; Stitched
+  // retains the media's own aspect. The target owns desktop vs encoder limits.
+  const unsigned native_width = stitched ? media.width : (media.height * 16U / 9U) & ~1U;
+  if (!s.output->ResolveSize(native_width, media.height, &s.output_width, &s.output_height, error))
+    return false;
   s.window_id = window_id;
   s.left_rotation = left_rotation;
   s.right_rotation = right_rotation;

@@ -1852,6 +1852,18 @@ absl::StatusOr<PngHeader> read_png_header(const fs::path& path) {
   return header;
 }
 
+// The size and depth of a still: of the image a caller handed over, or from its file's header.
+absl::StatusOr<PngHeader> still_header(const cv::Mat& handed, const fs::path& path) {
+  if (handed.empty())
+    return read_png_header(path);
+  if (handed.type() != CV_8UC3 && handed.type() != CV_8UC4 && handed.type() != CV_16UC3)
+    return Declined(path.filename().string() + " was handed over as an image no still is encoded from");
+  PngHeader header;
+  header.size = handed.size();
+  header.bits = handed.depth() == CV_8U ? 8 : 16;
+  return header;
+}
+
 void remove_outputs(const fs::path& directory) {
   for (const char* name : kOutputs) {
     std::error_code ignored;
@@ -1883,7 +1895,7 @@ absl::Status render_artifacts(
   const std::array<fs::path, 2> still_paths{directory / "left.png", directory / "right.png"};
   int bits = 0;
   for (size_t camera = 0; camera < 2; ++camera) {
-    auto header = read_png_header(still_paths[camera]);
+    auto header = still_header(options.stills[camera], still_paths[camera]);
     if (!header.ok())
       return header.status();
     if (header->size != geometry.sources[camera])
@@ -1893,13 +1905,23 @@ absl::Status render_artifacts(
     bits = header->bits;
   }
 
-  // The stills decode while the maps are made; nothing else needs them until the seam.
+  // The stills decode while the maps are made; nothing else needs them until the seam. A still
+  // that was handed over is not decoded and prints no record. It becomes what cv::imread gives for
+  // its PNG: the same BGR samples, without an alpha channel.
   std::array<cv::Mat, 2> stills;
   std::array<std::future<absl::Status>, 2> decoded;
   const auto decode = [&](size_t camera) -> absl::Status {
-    hm::ScopedStepTimer timer("calibration", "render-decode", still_paths[camera].filename().string());
+    const cv::Mat& handed = options.stills[camera];
+    std::optional<hm::ScopedStepTimer> timer;
+    if (handed.empty())
+      timer.emplace("calibration", "render-decode", still_paths[camera].filename().string());
     try {
-      stills[camera] = cv::imread(still_paths[camera].string(), cv::IMREAD_COLOR | cv::IMREAD_ANYDEPTH);
+      if (handed.empty())
+        stills[camera] = cv::imread(still_paths[camera].string(), cv::IMREAD_COLOR | cv::IMREAD_ANYDEPTH);
+      else if (handed.channels() == 4)
+        cv::cvtColor(handed, stills[camera], cv::COLOR_BGRA2BGR);
+      else
+        stills[camera] = handed;
     } catch (const cv::Exception& error) {
       return Declined(still_paths[camera].filename().string() + " cannot be decoded: " + error.what());
     }
@@ -2377,19 +2399,22 @@ absl::StatusOr<PanoramaSeam> ComputePanoramaSeam(
     if (stopped.load())
       return Cancelled();
     // The path spends as few rows outside the overlap as it can: it enters at the overlap's first
-    // row and leaves at its last. Where the overlap ends inside the canvas and that row is not
-    // where the two outlines cross, the camera boundary runs along an image edge from there to the
-    // crossing. This search has no better seam for such a layout, so the layout is declined.
+    // row and leaves at its last. Nothing draws it to the point of that row where the two outlines
+    // cross, so the camera boundary runs along an image edge from where the path ends to the
+    // crossing: a few pixels where the outlines cross steeply, up to the length of the row where
+    // one of them runs nearly level, and far more where the overlap ends inside the canvas
+    // somewhere else. This search has no better seam for such a layout, so the layout is declined.
     const CameraBoundary boundary = camera_boundary(maps, cameras, seam.labels, 2 * layout.scale);
     seam.boundary_pixels = boundary.inside + boundary.on_edge;
     seam.edge_pixels = boundary.on_edge;
     timer.set_detail(
         "boundary " + std::to_string(seam.boundary_pixels) + " px, " + std::to_string(seam.edge_pixels) +
         " on an image edge");
-    if (seam.edge_pixels * 100 > seam.boundary_pixels * kMaximumSeamEdgePercent)
+    if (seam.edge_pixels > kMaximumSeamEdgePixels ||
+        seam.edge_pixels * 100 > seam.boundary_pixels * kMaximumSeamEdgePercent)
       return Declined(
-          "the cameras are not side by side on the panorama: the seam would follow a camera's image edge for " +
-          std::to_string(seam.edge_pixels) + " of " + std::to_string(seam.boundary_pixels) + " pixels");
+          "the seam would follow a camera's image edge for " + std::to_string(seam.edge_pixels) + " of " +
+          std::to_string(seam.boundary_pixels) + " pixels");
   } catch (const std::bad_alloc&) {
     return absl::ResourceExhaustedError("Unable to allocate the panorama seam");
   } catch (const std::exception& error) {

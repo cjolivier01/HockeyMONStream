@@ -2567,6 +2567,14 @@ absl::StatusOr<StitchArtifactContentIdentity> stitch_artifact_content_identity_l
   };
 }
 
+bool stitch_generation_identity_records_contents(const fs::path& artifact_directory) {
+  auto identity = read_stitch_generation_artifact(artifact_directory / kStitchGenerationArtifact);
+  if (!identity.ok())
+    return false;
+  auto parsed = parse_stitch_generation_identity(*identity);
+  return parsed.ok() && parsed->version == 3;
+}
+
 absl::StatusOr<StitchArtifactContentIdentity> stitch_artifact_identity_locked(const fs::path& game) {
   const fs::path game_dir = hm::game_storage::StateDirectory(game);
   const auto resolve_generation = [&]() -> absl::Status {

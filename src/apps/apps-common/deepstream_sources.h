@@ -340,6 +340,9 @@ guint64 uri_playlist_initial_seek_fallback_ns(NvDsSrcParentBin* bin);
 void stop_uri_playlist_sources_gracefully(NvDsSrcParentBin* bin);
 
 gboolean create_source_bin(NvDsSourceConfig* config, NvDsSrcBin* bin);
+// Creates the normal URI decoder with HStream's decoder configuration callbacks.
+// The source state and its config must outlive the element.
+GstElement* make_uri_decode_element(NvDsSrcBin* bin);
 gboolean create_audio_source_bin(NvDsSourceConfig* config, NvDsSrcBin* bin);
 gboolean link_uri_source_audio_src(NvDsSrcBin* bin, GstElement* sinkelem);
 

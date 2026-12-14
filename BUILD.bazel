@@ -10,6 +10,7 @@ bool_flag(
 
 exports_files([
     ".bazelrc",
+    "Makefile",
     "run.sh",
 ])
 

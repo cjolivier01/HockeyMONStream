@@ -51,6 +51,8 @@ absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
     const std::function<bool()>& cancelled = {},
     cv::Mat* ice_mask = nullptr);
 
+class SynchronizationAudioAhead;
+
 struct Synchronization {
   // Actual frame number
   double video1_frame_offset{0};
@@ -162,11 +164,14 @@ absl::StatusOr<Synchronization> calculate_stitching_synchronization(
     SynchronizationMethod method = SynchronizationMethod::kAudio);
 
 // Effective offsets include each source trim plus synchronization's residual.
+// Audio a caller began to read before it knew the cameras' sides
+// (Synchronization.h) is taken from `audio_ahead`.
 absl::StatusOr<Synchronization> calculate_stitching_synchronization(
     const std::vector<std::string>& left,
     const std::vector<std::string>& right,
     const std::array<double, 2>& source_starts,
-    SynchronizationMethod method);
+    SynchronizationMethod method,
+    SynchronizationAudioAhead* audio_ahead = nullptr);
 
 absl::StatusOr<bool> is_stitching_configured(const std::string& game_dir, size_t max_output_width = 0);
 
@@ -204,6 +209,13 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_load(
 absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_stitcher(
     const std::string& game_dir,
     size_t max_output_width = 0);
+
+// How many times a load snapshot in this process emptied a copy it had begun
+// in order to start it again. Tests only. That happens only after the
+// filesystem was asked to make the copy and did not finish it; a file that
+// was just created is never truncated (expose_regular_snapshot_artifact says
+// why).
+uint64_t stitch_snapshot_destination_resets_for_testing();
 
 // Performs metadata/header preflight for Configurator sizing and field-mask
 // planning. The plugin must still call lock_validated_stitching_artifacts
@@ -431,21 +443,28 @@ absl::StatusOr<cv::Mat> field_mask_inference_image(const cv::Mat& frame);
 using RinkInference =
     std::function<absl::StatusOr<RinkProfile>(const cv::Mat& image, const std::function<bool()>& is_cancelled)>;
 
-// Creates the rink model's session on a thread of its own, for a caller with
-// work to do before create_field_mask: the session is then ready, or nearly,
-// when inference needs it. It lives longer than one attempt at a mask, so that
-// no attempt has to wait for a session it will not use. One owner calls it,
-// from one thread at a time. Under the forced test profile the session is a
-// stand-in that draws the forced profile, created the same way.
+// Creates the rink model's session on a thread of its own, named
+// "rink-session", for a caller with work to do before create_field_mask: the
+// session is then ready, or nearly, when inference needs it. It lives longer
+// than one attempt at a mask, so that no attempt has to wait for a session it
+// will not use. One owner calls it, from one thread at a time. Under the
+// forced test profile the session is a stand-in that draws the forced profile,
+// created the same way.
 class RinkModelPrewarm {
  public:
-  using Creator = std::function<absl::StatusOr<RinkInference>()>;
+  // Creates a session, on a thread with no attempt at a mask to speak for:
+  // the one that asked may have ended. So a creator writes no progress
+  // record. When the GPU has no room and the session runs on the CPU, at its
+  // creation or later at inference, it calls `on_cpu_fallback`, and the
+  // attempt that takes the session reports it.
+  using Creator = std::function<absl::StatusOr<RinkInference>(const std::function<void()>& on_cpu_fallback)>;
 
   // The rink model's session.
   RinkModelPrewarm();
   // Any session, for tests.
   explicit RinkModelPrewarm(Creator create);
-  // Waits for a creation that is still running, and drops a session nobody took.
+  // Waits for a creation that is still running, after a line on stdout that
+  // says so, and drops a session nobody took.
   ~RinkModelPrewarm();
   RinkModelPrewarm(const RinkModelPrewarm&) = delete;
   RinkModelPrewarm& operator=(const RinkModelPrewarm&) = delete;
@@ -457,7 +476,9 @@ class RinkModelPrewarm {
   // Whether Start has a session to Take, ready or not.
   bool pending() const;
   // The session, once it exists; Cancelled as soon as `is_cancelled` says so,
-  // which leaves the creation to Discard. Only while pending.
+  // which leaves the creation to Discard. Only while pending. A session that
+  // went to the CPU while it was created has that written here, as the
+  // caller's progress, before it is returned.
   absl::StatusOr<RinkInference> Take(const std::function<bool()>& is_cancelled = {});
   // Nobody will take the session. One that exists is dropped here; one still
   // being created is dropped by its thread when it has it. Never waits for the

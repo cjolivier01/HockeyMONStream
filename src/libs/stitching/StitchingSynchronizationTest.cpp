@@ -9,6 +9,10 @@
 #include <fstream>
 #include <iostream>
 
+extern "C" {
+#include <libavcodec/avcodec.h>
+}
+
 #include "hstream/src/libs/common/Process.h"
 #include "hstream/src/libs/stitching/CrossCorrelation.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
@@ -84,6 +88,41 @@ int main() {
     correlation_ok &= expect(std::abs(direct[i] - fft[i]) < 1e-5, "FFT lag must match direct correlation");
   if (!correlation_ok)
     return 1;
+  {
+    // When the header's depth is the recording's own: for the two camera
+    // codecs, and only where the decoder FFmpeg has for the codec is its own.
+    // These need no recording, so they also run where ffmpeg cannot make the
+    // fixtures below, which is the host whose decoders are all wrappers.
+    AVCodec hevc{}, h264{}, mpeg4{};
+    hevc.id = AV_CODEC_ID_HEVC;
+    h264.id = AV_CODEC_ID_H264;
+    mpeg4.id = AV_CODEC_ID_MPEG4;
+    AVCodec wrapper = hevc;
+    wrapper.wrapper_name = "nvv4l2";
+    bool header_ok = expect(
+        TrackHeaderStatesBitDepth(AV_CODEC_ID_HEVC, &hevc) && TrackHeaderStatesBitDepth(AV_CODEC_ID_H264, &h264),
+        "FFmpeg's own H.264 and HEVC decoders read the depth from the recording");
+    header_ok &= expect(
+        !TrackHeaderStatesBitDepth(AV_CODEC_ID_HEVC, &wrapper),
+        "A decoder that wraps a hardware API reports that API's output, not the recording's depth");
+    header_ok &= expect(
+        !TrackHeaderStatesBitDepth(AV_CODEC_ID_HEVC, nullptr) && !TrackHeaderStatesBitDepth(AV_CODEC_ID_HEVC, &h264),
+        "Without a decoder for the codec the header states no depth");
+    header_ok &= expect(
+        !TrackHeaderStatesBitDepth(AV_CODEC_ID_MPEG4, &mpeg4) && !TrackHeaderStatesBitDepth(AV_CODEC_ID_PRORES, &hevc),
+        "Any other codec is left to the discoverer");
+    // What this host's FFmpeg has under each camera codec's name, for the log.
+    for (const AVCodecID id : {AV_CODEC_ID_H264, AV_CODEC_ID_HEVC}) {
+      const AVCodec* decoder = avcodec_find_decoder_by_name(avcodec_get_name(id));
+      std::cout << "track header depth for " << avcodec_get_name(id) << ": "
+                << (TrackHeaderStatesBitDepth(id, decoder) ? "stated" : "left to the discoverer") << " (decoder "
+                << (decoder ? decoder->name : "none")
+                << (decoder && decoder->wrapper_name ? std::string(", wraps ") + decoder->wrapper_name : std::string())
+                << ")\n";
+    }
+    if (!header_ok)
+      return 1;
+  }
   const auto ffmpeg = hm::findExecutable("ffmpeg", {"PATH"});
   if (!ffmpeg) {
     std::cerr << "Synchronization integration test requires ffmpeg\n";
@@ -233,6 +272,19 @@ int main() {
   if (!segmented.ok())
     std::cerr << segmented.status() << '\n';
   const auto left = (dir / "left.mp4").string(), right = (dir / "right.mp4").string();
+  {
+    // A chapter read again gives the same record. These fixtures are MPEG-4,
+    // which is not a codec the header's depth is taken for.
+    const auto format = ReadCameraTrackFormat(left), again = ReadCameraTrackFormat(left);
+    ok &= expect(
+        format.ok() && again.ok() && format->width == 16 && format->height == 16 && format->fps_n == 25 &&
+            format->fps_d == 1 && format->bit_depth == 0 && again->bit_depth == format->bit_depth &&
+            again->width == format->width && again->timebase_tick_ns == format->timebase_tick_ns,
+        "A chapter's header gives its geometry and rate, and no depth for a codec other than H.264 and HEVC");
+    if (!format.ok())
+      std::cerr << format.status() << '\n';
+    ok &= expect(!ReadCameraTrackFormat((dir / "missing.mp4").string()).ok(), "A missing chapter has no track format");
+  }
   const auto audio = calculate_stitching_synchronization(left, left);
   const auto fallback = calculate_stitching_synchronization(left, left, SynchronizationMethod::kAuto);
   ok &= expect(

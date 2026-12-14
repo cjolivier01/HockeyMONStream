@@ -17,6 +17,7 @@
 #include <thread>
 
 #include "hstream/src/libs/common/Process.h"
+#include "hstream/src/libs/stitching/GoproFrameMetadata.h"
 #include "hstream/src/libs/stitching/TestCameraChapter.h"
 #include "hstream/src/libs/stitching/TestGoproChapter.h"
 #include "tools/cpp/runfiles/runfiles.h"
@@ -32,19 +33,24 @@ std::string read(const std::filesystem::path& path) {
   std::ifstream input(path, std::ios::binary);
   return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
-// What a call prints on stdout: the writer's and the native reader's timing records.
-std::string printed_by(const std::function<void()>& call) {
+// What a call prints on stdout, the writer's and the native reader's timing records, or on stderr, the writer's
+// notices.
+std::string printed_by(const std::function<void()>& call, int stream = STDOUT_FILENO) {
   std::FILE* capture = std::tmpfile();
   if (!capture)
-    return "cannot capture stdout";
-  std::cout.flush();
-  std::fflush(stdout);
-  const int saved = dup(STDOUT_FILENO);
-  dup2(fileno(capture), STDOUT_FILENO);
+    return "cannot capture the stream";
+  const auto flush = [] {
+    std::cout.flush();
+    std::cerr.flush();
+    std::fflush(stdout);
+    std::fflush(stderr);
+  };
+  flush();
+  const int saved = dup(stream);
+  dup2(fileno(capture), stream);
   call();
-  std::cout.flush();
-  std::fflush(stdout);
-  dup2(saved, STDOUT_FILENO);
+  flush();
+  dup2(saved, stream);
   close(saved);
   std::string records;
   std::rewind(capture);
@@ -52,7 +58,7 @@ std::string printed_by(const std::function<void()>& call) {
   for (size_t got; (got = std::fread(buffer, 1, sizeof(buffer), capture)) > 0;)
     records.append(buffer, got);
   std::fclose(capture);
-  std::cout << records << std::flush;
+  (stream == STDOUT_FILENO ? std::cout : std::cerr) << records << std::flush;
   return records;
 }
 size_t count(const std::string& text, const std::string& what) {
@@ -63,6 +69,23 @@ size_t count(const std::string& text, const std::string& what) {
 }
 const char kNativeRead[] = "step=frame-exif-native";
 const char kExifToolRead[] = "step=frame-exif-read";
+const char kNativeReadFailed[] = "could not be read from the chapter's own track";
+
+// One PNG chunk: its length, its type and data, and the CRC-32 of those two.
+std::string png_chunk(const std::string& type, const std::string& data) {
+  const std::string body = type + data;
+  uint32_t crc = 0xffffffffu;
+  for (const unsigned char byte : body) {
+    crc ^= byte;
+    for (int bit = 0; bit < 8; ++bit)
+      crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+  }
+  std::string chunk;
+  hm::stitching::test::append_be(chunk, data.size(), 4);
+  chunk += body;
+  hm::stitching::test::append_be(chunk, ~crc, 4);
+  return chunk;
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -473,6 +496,108 @@ int main(int argc, char** argv) {
           read(native_png).find("GoPro") != std::string::npos &&
               read(exiftool_png).find("Insta360") != std::string::npos,
           "Each still must be tagged from its own chapter");
+    }
+    {
+      // The writer passes -fast: ExifTool then copies each chunk of the PNG as it reads it and does not check
+      // the chunk's CRC, which took five seconds for an 8K still. The file has to be the one ExifTool writes
+      // without the option. A still is a header, a run of IDAT chunks and the end chunk as OpenCV writes it,
+      // and has four chunks that describe the picture ahead of the image data as FFmpeg writes it. Both are
+      // rewritten here, with the image data in three IDAT chunks.
+      const std::string single(reinterpret_cast<const char*>(png_bytes), sizeof(png_bytes));
+      const std::string image_data = single.substr(41, 12);
+      ok &=
+          expect(png_chunk("IDAT", image_data) == single.substr(33, 24), "The test must build a chunk as a PNG has it");
+      std::string image_chunks;
+      for (size_t at = 0; at < image_data.size(); at += 4)
+        image_chunks += png_chunk("IDAT", image_data.substr(at, 4));
+      std::string pixel_size, chromaticities, gamma;
+      append_be(pixel_size, 3780, 4);
+      append_be(pixel_size, 3780, 4);
+      pixel_size += '\1';
+      for (const uint32_t value : {31270u, 32900u, 64000u, 33000u, 30000u, 60000u, 15000u, 6000u})
+        append_be(chromaticities, value, 4);
+      append_be(gamma, 45455, 4);
+      const std::string described = png_chunk("pHYs", pixel_size) + png_chunk("cICP", std::string("\1\15\0\1", 4)) +
+          png_chunk("cHRM", chromaticities) + png_chunk("gAMA", gamma);
+      const auto fast_png = path.parent_path() / ("fast-" + std::to_string(getpid()) + ".png");
+      const auto full_png = path.parent_path() / ("full-" + std::to_string(getpid()) + ".png");
+      const auto range = ReadGoproRangeMetadata(gopro_chapter, 1.5, 1.5);
+      const auto tags = range.ok() && range->has_value() ? (*range)->ForFrame(1.5) : std::optional<Tags>();
+      ok &= expect(tags.has_value() && !tags->empty(), "The GoPro chapter fixture must give the frame's tags");
+      if (tags && runfiles) {
+        std::vector<std::string> full{*perl, runfiles->Rlocation("exiftool/exiftool"), "-config", ""};
+        size_t fast_options = 0;
+        for (const std::string& argument : StillWriteArguments(*tags, full_png)) {
+          if (argument == "-fast")
+            ++fast_options;
+          else
+            full.push_back(argument);
+        }
+        ok &= expect(fast_options == 1, "The writer must pass -fast once");
+        CalibrationFrameExifWriter fast_writer;
+        for (const std::string& ahead_of_image : {std::string(), described}) {
+          const std::string still = single.substr(0, 33) + ahead_of_image + image_chunks + single.substr(57);
+          for (const auto& file : {fast_png, full_png})
+            std::ofstream(file, std::ios::binary).write(still.data(), still.size());
+          ok &= expect(
+              fast_writer.Write(fast_png, {gopro_chapter, 1.5}).ok() && command(full, nullptr) == 0,
+              "Both rewrites of the PNG must succeed");
+          const std::string fast = read(fast_png);
+          ok &= expect(
+              count(fast, "IDAT") == 3 && count(fast, "eXIf") == 1 && fast.size() > still.size() &&
+                  (ahead_of_image.empty() || fast.find(ahead_of_image) != std::string::npos) && fast == read(full_png),
+              "The PNG ExifTool writes with -fast must be, byte for byte, the one it writes without");
+        }
+      }
+      std::filesystem::remove(fast_png);
+      std::filesystem::remove(full_png);
+    }
+    {
+      // A chapter the native reader cannot read is not one it declines. ExifTool's read of the whole chapter
+      // then costs seconds, so the writer says why on stderr: once for a chapter, however many of its frames
+      // are tagged and whether they are read ahead or with their stills. A chapter the reader declines says
+      // nothing there, nor does one the environment leaves to ExifTool.
+      const auto missing = path.parent_path() / ("missing-chapter-" + std::to_string(getpid()) + ".MP4");
+      const auto other = path.parent_path() / ("absent-chapter-" + std::to_string(getpid()) + ".MP4");
+      const auto notice = [](const std::filesystem::path& chapter) {
+        return NativeReadFailureNotice(chapter, ReadGoproRangeMetadata(chapter, 0.5, 0.5).status());
+      };
+      const std::string missing_notice = notice(missing), other_notice = notice(other);
+      ok &= expect(
+          missing_notice.find(missing.filename().string()) != std::string::npos &&
+              missing_notice.find("No such file or directory") != std::string::npos &&
+              count(missing_notice, "\n") == 1 && missing_notice.back() == '\n' && other_notice != missing_notice,
+          "The notice must be one line that names the chapter and gives the reader's reason");
+      const std::string notices = printed_by(
+          [&] {
+            CalibrationFrameExifWriter writer;
+            writer.ReadAhead({{missing, 0.5}, {missing, 1.5}});
+            // ExifTool cannot read the two missing chapters either: their statuses are not what this looks at.
+            (void)writer.WriteAll(
+                {{native_png, {missing, 0.5}},
+                 {exiftool_png, {missing, 1.5}},
+                 {native_png, {other, 0.5}},
+                 {exiftool_png, {path, 0.05}},
+                 {native_png, {gopro_chapter, 0.5}}});
+            (void)writer.Write(native_png, {missing, 2.5});
+            (void)writer.Write(native_png, {other, 1.5});
+          },
+          STDERR_FILENO);
+      ok &= expect(
+          count(notices, missing_notice) == 1 && count(notices, other_notice) == 1 &&
+              count(notices, kNativeReadFailed) == 2,
+          "A chapter the native reader cannot read must be reported once, and a declined chapter not at all");
+      ::setenv("HSTREAM_FRAME_EXIF_READER", "exiftool", 1);
+      const std::string unasked = printed_by(
+          [&] {
+            CalibrationFrameExifWriter writer;
+            (void)writer.Write(native_png, {missing, 0.5});
+          },
+          STDERR_FILENO);
+      ::unsetenv("HSTREAM_FRAME_EXIF_READER");
+      ok &= expect(
+          count(unasked, kNativeReadFailed) == 0,
+          "A chapter the native reader was not asked for must not be reported as one it could not read");
     }
     std::filesystem::remove(gopro_chapter);
     std::filesystem::remove(native_png);

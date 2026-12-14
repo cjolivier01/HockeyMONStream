@@ -13,9 +13,12 @@
 
 #include "src/apps/hstream-ui/CameraExperimentPreviewOutput.h"
 #include "src/apps/hstream-ui/SourceCameraTrack.h"
-#ifndef HSTREAM_USE_HIP
+#ifdef HSTREAM_USE_HIP
+#include "hstream/src/libs/common/GlPreviewSampling.h"
+#else
 #include <nvbufsurface.h>
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
+#include "hstream/src/apps/apps-common/NativePreviewResolution.h"
 #endif
 
 namespace hm::ui {
@@ -205,9 +208,31 @@ struct SourceCameraPlayer::Impl {
 #ifdef HSTREAM_USE_HIP
     decoder = gst_element_factory_make(hevc ? "vah265dec" : "vah264dec", nullptr);
     // VA exports DMABufs directly to EGL/GL. Never negotiate system-memory video.
-    auto* convert = gst_element_factory_make("identity", nullptr);
+    GstElement* convert = nullptr;
+    if (output) {
+      convert = gst_element_factory_make("identity", nullptr);
+    } else {
+      const auto limits = hm::preview::LoadDesktopResolution();
+      if (limits.ok()) {
+        // Track dimensions are already display-oriented. The VA converter
+        // consumes the decoder's coded geometry; glimagesink rotates afterward.
+        const bool transpose = item.track.display.transpose;
+        const auto made = hm::preview::CreateVaCameraPreviewConverter(
+            *limits,
+            transpose ? item.track.height : item.track.width,
+            transpose ? item.track.width : item.track.height,
+            transpose);
+        if (made.ok())
+          convert = *made;
+        else
+          fail(QString::fromStdString(made.status().ToString()));
+      } else {
+        fail(QString::fromStdString(limits.status().ToString()));
+      }
+    }
     sink = output ? nullptr : gst_element_factory_make("glimagesink", nullptr);
-    auto* caps = gst_caps_from_string("video/x-raw(memory:DMABuf)");
+    auto* caps = gst_caps_from_string(
+        output ? "video/x-raw(memory:DMABuf)" : "video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D");
 #else
     decoder = gst_element_factory_make("nvv4l2decoder", nullptr);
     auto* convert = gst_element_factory_make("nvvideoconvert", nullptr);
@@ -248,12 +273,33 @@ struct SourceCameraPlayer::Impl {
 #endif
     g_object_set(filter, "caps", caps, nullptr);
     gst_caps_unref(caps);
+#ifndef HSTREAM_USE_HIP
+    if (!output) {
+      const auto limits = hm::preview::LoadDesktopResolution();
+      if (!limits.ok() || !hm::preview::ConfigureNativePreviewResolution(convert, filter, *limits, 2)) {
+        fail(
+            limits.ok() ? "Could not configure original camera preview dimensions."
+                        : QString::fromStdString(limits.status().ToString()));
+        return false;
+      }
+    }
+#endif
     g_object_set(sink, "sync", TRUE, "async", TRUE, "qos", TRUE, "enable-last-sample", TRUE, nullptr);
     if (output) {
       output->SetGeneration(++generation);
     } else {
 #ifdef HSTREAM_USE_HIP
       gst_video_overlay_set_window_handle(GST_VIDEO_OVERLAY(sink), window);
+      g_signal_connect(
+          sink,
+          "client-draw",
+          G_CALLBACK(+[](GstElement* renderer, GstGLContext* context, GstSample* sample, gpointer) -> gboolean {
+            if (!sample || hm::preview::FilterGlPreview(context, sample))
+              return FALSE;
+            GST_ELEMENT_ERROR(renderer, RESOURCE, FAILED, ("Could not filter the native camera preview"), (nullptr));
+            return TRUE;
+          }),
+          nullptr);
 #else
       if (!hm::gpu_preview::use_camera_display(sink, display)) {
         fail("Could not open the X11 display for the camera preview.");

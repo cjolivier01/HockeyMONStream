@@ -15,11 +15,16 @@ namespace hm {
 // SDK diagnostics share the stream. Scope and step are tokens without spaces;
 // detail runs to the end of the line. The line's own timestamp in a log is the
 // end of the step, and `scripts/calibration_timeline.py` builds a timeline from
-// that. The progress readers anchor `HSTREAM_CALIBRATION stage=` and never
-// match this name. The failure synthesis keeps any line that names enblend or
-// autooptimiser, which a tool's timing does, so it drops HSTREAM_TIMING lines
-// by name (stitching/CalibrationFailure); a new reader that filters on text
-// has to do the same.
+// that. One record is printed later than its step ends: hstream-cli holds
+// startup/process until its options have parsed, and the tool ends it where
+// startup/runtime-init begins. The progress readers anchor
+// `HSTREAM_CALIBRATION stage=` and never match this name. The failure
+// synthesis keeps any line that names enblend or autooptimiser, which a tool's
+// timing does, so it drops HSTREAM_TIMING lines by name
+// (stitching/CalibrationFailure); a new reader that filters on text has to do
+// the same. `scripts/configurator_guard.py` compares the records of two
+// launches with only `ms=` left out, so a detail says what the step worked on
+// and never holds a time.
 void ReportStepTiming(
     std::string_view scope,
     std::string_view step,

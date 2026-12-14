@@ -1,5 +1,6 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/RunAhead.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/common/StepTiming.h"
@@ -30,6 +31,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
@@ -65,6 +67,7 @@
 #include <fcntl.h>
 #include <opencv2/opencv.hpp>
 #include <openssl/evp.h>
+#include <pthread.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <tiffio.h>
@@ -338,9 +341,9 @@ absl::Status wait_at_test_stitch_phase(
 } // namespace
 
 void report_calibration_progress(const std::string& stage, const std::string& status, const std::string& message) {
-  // One write of the whole record: the rink model's session reports its CPU
-  // fallback from the thread that creates it, while the stitcher's thread
-  // writes timing records.
+  // One write of the whole record: the thread that creates the rink model's
+  // session writes its timing record while the stitcher's thread reports
+  // progress.
   std::string record = "HSTREAM_CALIBRATION stage=" + stage + " status=" + status;
   if (!message.empty())
     record += " message=" + message;
@@ -791,7 +794,9 @@ struct OpenedTiff {
 
 // `settle` flushes the file first, which a published artifact on a shared
 // filesystem needs. A private copy made by this call does not, and on local
-// scratch it would send the whole copy to disk.
+// scratch a flush would write the whole copy to the disk and wait for it.
+// Without one the copy is written only as far as background writeback gets
+// before the snapshot is removed.
 absl::StatusOr<std::unique_ptr<OpenedTiff>> open_bounded_tiff(
     const fs::path& path,
     uint64_t maximum_bytes,
@@ -949,6 +954,15 @@ absl::StatusOr<PinnedLoadArtifact> pin_stitch_snapshot_artifact(const fs::path& 
   return PinnedLoadArtifact(name, descriptor, metadata);
 }
 
+std::atomic<uint64_t> snapshot_destination_resets{0};
+
+// Empties a snapshot copy so that it can be written again from the start.
+// Every such reset goes through here, where a test can count them.
+bool reset_snapshot_destination(int descriptor) {
+  snapshot_destination_resets.fetch_add(1, std::memory_order_relaxed);
+  return ::ftruncate(descriptor, 0) == 0 && ::lseek(descriptor, 0, SEEK_SET) == 0;
+}
+
 // Copies one pinned artifact into a private snapshot directory. `local_scratch`
 // says the directory is LoadSnapshotScratch's rather than the game's own.
 absl::Status expose_regular_snapshot_artifact(
@@ -1016,7 +1030,13 @@ absl::Status expose_regular_snapshot_artifact(
     copied = remaining == 0;
   }
   if (!copied) {
-    if (::ftruncate(destination_descriptor, 0) != 0 || ::lseek(destination_descriptor, 0, SEEK_SET) != 0)
+    // Only a copy that the filesystem was asked to make can have left bytes
+    // in the destination. Without one the file was created above and is
+    // empty, and it must not be truncated: ext4 takes a truncate to nothing
+    // followed by writes for a file that is being replaced, and at close()
+    // allocates its blocks and starts writing them out (auto_da_alloc). Every
+    // copy on local scratch would go to the disk inside its close().
+    if (offload && !reset_snapshot_destination(destination_descriptor))
       return absl::InternalError("Unable to prepare private stitch validation snapshot copy");
     std::vector<unsigned char> buffer(1024 * 1024);
     uint64_t offset = 0;
@@ -1049,7 +1069,9 @@ absl::Status expose_regular_snapshot_artifact(
   // Preserve timestamps only after the copy's data writes have reached the
   // filesystem; delayed NFS writes would otherwise overwrite the saved mtime.
   // Local scratch sets the time when it is written and keeps nothing after
-  // the load, so it is not synced: that would send the whole copy to disk.
+  // the load, so it is not synced: a sync would write the whole copy to the
+  // disk and wait for it. Left alone, the copy stays in memory and is dropped
+  // with the snapshot, apart from what background writeback reaches first.
   if (!local_scratch && ::fsync(destination_descriptor) != 0)
     return absl::InternalError("Unable to flush stitch validation snapshot artifact");
   const timespec times[2] = {artifact->metadata.st_atim, artifact->metadata.st_mtim};
@@ -2358,13 +2380,12 @@ static absl::StatusOr<bool> validate_stitching_artifacts_locked(
     return provenance.status();
   }
   if (source_sizes) {
-    std::optional<StitchSourceSizes> sizes = *provenance ? (*provenance)->source_sizes : std::nullopt;
-    // A private copy links the two stills instead of holding them, and its
-    // caller has already read their sizes from the published files.
-    if (!sizes && !private_copy)
-      sizes = HuginProject::ReadSourceImageSizes(artifact_dir);
-    if (sizes || !private_copy)
-      *source_sizes = sizes;
+    *source_sizes = *provenance ? (*provenance)->source_sizes : std::nullopt;
+    // A private copy links the two stills instead of holding them. For a
+    // generation that records no sizes its caller reads them through the
+    // pins those links lead to.
+    if (!*source_sizes && !private_copy)
+      *source_sizes = HuginProject::ReadSourceImageSizes(artifact_dir);
   }
   const auto compatibility = check_canvas_provenance_compatibility(
       *provenance, canvas_size, max_output_width, live_stitch_max_canvas_dimension());
@@ -2463,6 +2484,9 @@ struct StitchingArtifactLoadSnapshot::Impl {
       refresh_manifest_after_cleanup(source_directory);
   }
   std::unique_ptr<LoadSnapshotScratch> scratch;
+  // Why a stable copy is in the game and not on scratch, for the load's
+  // timing record.
+  std::string in_game_reason;
   bool removed_stale_snapshots{false};
   fs::path directory;
   fs::path source_directory;
@@ -2510,6 +2534,52 @@ struct CreatedStitchingArtifactSnapshot {
   std::unique_ptr<StitchingArtifactLoadSnapshot> snapshot;
   StitchingArtifactLoadSnapshot::Impl* impl;
 };
+
+// Gives one copy in a snapshot a wrong byte and puts its times back, as a
+// page that is wrong in this host's cache would have it. Tests only.
+absl::Status corrupt_test_snapshot_copy(const fs::path& path) {
+  const int descriptor = ::open(path.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+  struct stat metadata{};
+  unsigned char byte = 0;
+  bool corrupted = descriptor >= 0 && ::fstat(descriptor, &metadata) == 0 && metadata.st_size > 0 &&
+      ::pread(descriptor, &byte, 1, metadata.st_size / 2) == 1;
+  byte ^= 0x5a;
+  const timespec times[2] = {metadata.st_atim, metadata.st_mtim};
+  corrupted =
+      corrupted && ::pwrite(descriptor, &byte, 1, metadata.st_size / 2) == 1 && ::futimens(descriptor, times) == 0;
+  if (descriptor >= 0)
+    ::close(descriptor);
+  return corrupted ? absl::OkStatus()
+                   : absl::InternalError("Unable to corrupt the test snapshot copy: " + path.string());
+}
+
+// Makes a stable snapshot's copies again from the published files, after
+// dropping this host's cached pages of them. The first copy and both hashes of
+// a load come from one reading of the published files through the page cache,
+// so a page that is wrong there is wrong in all three. With the cached pages
+// gone, the next read asks the filesystem again: on NFS, the server. Dropping
+// them is advice the kernel may not follow, for a page that is mapped or
+// still being written, so this is a second reading and not a proof.
+absl::Status read_stable_snapshot_again(StitchingArtifactLoadSnapshot::Impl* snapshot) {
+  for (const PinnedLoadArtifact& artifact : snapshot->artifacts)
+    (void)::posix_fadvise(artifact.descriptor, 0, 0, POSIX_FADV_DONTNEED);
+  HM_RETURN_IF_ERROR(wait_at_test_stitch_phase(
+      "HM_TEST_STITCH_REREAD_DELAY_MS", "HM_TEST_STITCH_REREAD_MARKER", "HM_TEST_STITCH_REREAD_RELEASE"));
+  const bool local_scratch = snapshot->scratch != nullptr;
+  for (PinnedLoadArtifact& artifact : snapshot->artifacts) {
+    const fs::path destination = snapshot->directory / artifact.name;
+    std::error_code error;
+    // A still that is a link to its pin holds no bytes of its own.
+    if (!fs::is_regular_file(fs::symlink_status(destination, error)) || error)
+      continue;
+    fs::remove(destination, error);
+    if (error)
+      return absl::InternalError("Unable to replace a private stitch validation snapshot copy: " + error.message());
+    HM_RETURN_IF_ERROR(expose_regular_snapshot_artifact(&artifact, destination, local_scratch));
+  }
+  return verify_pinned_load_artifacts(
+      hm::game_storage::StateDirectory(snapshot->source_directory), snapshot->artifacts);
+}
 
 absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snapshot(
     const fs::path& game_dir,
@@ -2574,18 +2644,42 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
         continue;
       }
       std::error_code link_error;
+      // HM_TEST_STITCH_SNAPSHOT_LINK_RESULT stands in for a filesystem that
+      // has no symbolic links (unsupported), or that stores one and then does
+      // not follow it to the pinned file (dangling, misdirected).
       const char* test_link = std::getenv("HM_TEST_STITCH_SNAPSHOT_LINK_RESULT");
-      if (test_link != nullptr && std::string_view(test_link) == "unsupported") {
+      const std::string_view test_result = test_link != nullptr ? test_link : "";
+      if (test_result == "unsupported") {
         link_error = std::make_error_code(std::errc::operation_not_supported);
       } else {
-        fs::create_symlink(fs::path("/proc/self/fd") / std::to_string(artifact.descriptor), destination, link_error);
+        fs::path target = fs::path("/proc/self/fd") / std::to_string(artifact.descriptor);
+        if (test_result == "dangling")
+          target = "hstream-test-no-such-file";
+        else if (test_result == "misdirected")
+          target = ".";
+        fs::create_symlink(target, destination, link_error);
+      }
+      if (!link_error && stable_validation_snapshot) {
+        // A link that was stored is not yet one that leads to the pin: a mount
+        // with nosymfollow refuses to follow it, and a network filesystem
+        // that resolves links itself takes it somewhere else. The dependency
+        // check would then find the still missing and the load would report
+        // a sound generation as not configured.
+        struct stat through{};
+        if (::stat(destination.c_str(), &through) != 0 || through.st_dev != artifact.metadata.st_dev ||
+            through.st_ino != artifact.metadata.st_ino) {
+          std::error_code ignored;
+          fs::remove(destination, ignored);
+          link_error = std::make_error_code(std::errc::no_link);
+        }
       }
       if (!link_error)
         continue;
       if (!stable_validation_snapshot)
         return absl::InternalError("Unable to expose pinned control-mask artifact: " + link_error.message());
-      // A stable snapshot on a filesystem without symbolic links holds a copy
-      // of the still, as it did before the stills were linked.
+      // A stable snapshot on a filesystem without symbolic links, or with
+      // links that do not lead to the pins, holds a copy of the still, as it
+      // did before the stills were linked.
       HM_RETURN_IF_ERROR(expose_regular_snapshot_artifact(&artifact, destination, local_scratch));
     }
     return absl::OkStatus();
@@ -2594,9 +2688,13 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
   // A stable snapshot is a copy, and belongs on local disk when the host has
   // room for it. The symlink snapshot of a trusted filesystem stays in the game.
   std::unique_ptr<Impl> snapshot_impl;
+  std::string in_game_reason;
   const char* in_game = std::getenv(kLoadSnapshotInGameVariable);
-  if (stable_validation_snapshot && (in_game == nullptr || std::string_view(in_game) != "1")) {
-    if (auto scratch = LoadSnapshotScratch::Create(snapshot_bytes)) {
+  if (stable_validation_snapshot && in_game != nullptr && std::string_view(in_game) == "1") {
+    in_game_reason = "kept there by the diagnostic switch";
+  } else if (stable_validation_snapshot) {
+    if (auto scratch =
+            LoadSnapshotScratch::Create(snapshot_bytes, LoadSnapshotScratch::Candidates(), &in_game_reason)) {
       snapshot_impl = std::make_unique<Impl>(scratch->directory(), game_dir);
       snapshot_impl->scratch = std::move(scratch);
       snapshot_impl->removed_stale_snapshots = removed_stale_snapshots;
@@ -2622,10 +2720,18 @@ absl::StatusOr<CreatedStitchingArtifactSnapshot> create_stitching_artifact_snaps
               << "); making it in the game" << std::endl;
     snapshot_impl.reset();
     HM_ASSIGN_OR_RETURN(snapshot_impl, create_in_game());
+    in_game_reason = "the copy on local scratch failed";
     exposed = expose_artifacts(*snapshot_impl);
   }
   HM_RETURN_IF_ERROR(exposed);
+  // HM_TEST_STITCH_CORRUPT_FIRST_SNAPSHOT_COPY names an artifact whose first
+  // copy gets one wrong byte. A copy made again later is left whole.
+  if (const char* corrupt = std::getenv("HM_TEST_STITCH_CORRUPT_FIRST_SNAPSHOT_COPY");
+      corrupt != nullptr && stable_validation_snapshot) {
+    HM_RETURN_IF_ERROR(corrupt_test_snapshot_copy(snapshot_impl->directory / corrupt));
+  }
   Impl* snapshot_impl_ptr = snapshot_impl.get();
+  snapshot_impl_ptr->in_game_reason = std::move(in_game_reason);
   snapshot_impl_ptr->artifacts = std::move(artifacts);
   auto snapshot = std::make_unique<StitchingArtifactLoadSnapshot>(std::move(snapshot_impl));
   HM_RETURN_IF_ERROR(
@@ -2833,33 +2939,76 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_impl(
     HM_ASSIGN_OR_RETURN(created_snapshot, create_stitching_artifact_snapshot(game_dir, stable_load_snapshot));
     std::unique_ptr<StitchingArtifactLoadSnapshot> snapshot = std::move(created_snapshot.snapshot);
     StitchingArtifactLoadSnapshot::Impl* snapshot_impl = created_snapshot.impl;
+    // The record says where the snapshot is, and for a copy kept in the game
+    // why scratch was not used. Nothing else in a log does.
     load_step->set_detail(
-        snapshot_impl->scratch     ? "copy on local scratch"
-            : stable_load_snapshot ? "copy in the game"
-                                   : "pinned files");
+        snapshot_impl->scratch     ? std::string("copy on local scratch")
+            : stable_load_snapshot ? "copy in the game: " + snapshot_impl->in_game_reason
+                                   : std::string("pinned files"));
     if (stable_load_snapshot) {
       HM_RETURN_IF_ERROR(wait_at_test_stitch_phase(
           "HM_TEST_STITCH_STABLE_VALIDATION_DELAY_MS",
           "HM_TEST_STITCH_STABLE_VALIDATION_MARKER",
           "HM_TEST_STITCH_STABLE_VALIDATION_RELEASE"));
-      begin_load_step("load-snapshot-check");
       bool snapshot_configured = false;
       CanvasSize snapshot_canvas;
-      HM_ASSIGN_OR_RETURN(
-          snapshot_configured,
-          validate_stitching_artifacts_locked(
-              snapshot->directory(),
-              game_dir,
-              max_output_width,
-              validate_generation_content ? SeamValidationMode::kContent : SeamValidationMode::kLayoutOnly,
-              **artifact_lock,
-              &snapshot_canvas,
-              &source_sizes,
-              /*private_copy=*/true));
-      if (!snapshot_configured)
-        return LockedStitchingArtifacts{};
-      begin_load_step("load-identity");
-      auto snapshot_identity = stitch_artifact_content_identity_locked(snapshot->directory());
+      absl::StatusOr<StitchArtifactContentIdentity> snapshot_identity = absl::UnknownError("not read");
+      bool read_again = false;
+      for (;;) {
+        begin_load_step("load-snapshot-check");
+        HM_ASSIGN_OR_RETURN(
+            snapshot_configured,
+            validate_stitching_artifacts_locked(
+                snapshot->directory(),
+                game_dir,
+                max_output_width,
+                validate_generation_content ? SeamValidationMode::kContent : SeamValidationMode::kLayoutOnly,
+                **artifact_lock,
+                &snapshot_canvas,
+                &source_sizes,
+                /*private_copy=*/true));
+        if (!snapshot_configured)
+          return LockedStitchingArtifacts{};
+        begin_load_step("load-identity");
+        snapshot_identity = stitch_artifact_content_identity_locked(snapshot->directory());
+        if (read_again || snapshot_identity.ok() || !absl::IsFailedPrecondition(snapshot_identity.status()) ||
+            !stitch_generation_identity_records_contents(snapshot->directory())) {
+          break;
+        }
+        // The copy does not have the contents its version-3 identity records.
+        // Either the published files changed without their identity, which
+        // the code below settles by giving them a new generation, or this
+        // host read them wrong: the copy, its hash and the later hash of the
+        // published files all come from the same cached pages. Giving a
+        // sound generation a new identity from a wrong page would unbind its
+        // rink mask and scoreboard and write the wrong fingerprint beside the
+        // artifacts. So the published files are read once more from the
+        // filesystem, and checked and hashed again, before that conclusion.
+        begin_load_step("load-snapshot");
+        load_step->set_detail(snapshot_impl->scratch ? "second copy on local scratch" : "second copy in the game");
+        HM_RETURN_IF_ERROR(read_stable_snapshot_again(snapshot_impl));
+        read_again = true;
+      }
+      if (read_again && snapshot_identity.ok()) {
+        // No status code in this line: see the notice about scratch above.
+        std::cerr << "Stitcher load: the first copy of the stitching artifacts did not have the contents their "
+                     "identity records, and a second read of the published files did. This host's first reading "
+                     "of them was wrong."
+                  << std::endl;
+      }
+      if (!source_sizes) {
+        // The generation records no source sizes. They come from the headers
+        // of the two stills this load pinned, which are the files its
+        // dependency check read, not from whatever the paths named earlier.
+        const auto pinned_still = [&](const char* name) {
+          for (const PinnedLoadArtifact& artifact : snapshot_impl->artifacts) {
+            if (artifact.name == name)
+              return artifact.descriptor;
+          }
+          return -1;
+        };
+        source_sizes = HuginProject::ReadSourceImageSizes(pinned_still("left.png"), pinned_still("right.png"));
+      }
       if (!snapshot_identity.ok() && absl::IsFailedPrecondition(snapshot_identity.status())) {
         std::string current_generation_id;
         HM_ASSIGN_OR_RETURN(current_generation_id, HuginProject::GenerationId(game_dir, **artifact_lock));
@@ -2940,6 +3089,10 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_stitcher(
       /*validate_generation_content=*/true,
       /*create_load_snapshot=*/true,
       /*accept_rendered_images=*/true);
+}
+
+uint64_t stitch_snapshot_destination_resets_for_testing() {
+  return snapshot_destination_resets.load(std::memory_order_relaxed);
 }
 
 absl::StatusOr<LockedStitchingArtifacts> lock_preflight_stitching_artifacts(
@@ -3318,14 +3471,18 @@ absl::StatusOr<Synchronization> calculate_stitching_synchronization(
       std::vector<std::string>{video1}, std::vector<std::string>{video2}, {0, 0}, method);
 }
 
+// A game's source record (SourceIdentity.h) keeps the offsets saved from here
+// while its sources are unchanged. A change that gives the same recordings
+// other offsets has to raise kVersion in SourceIdentity.cpp.
 absl::StatusOr<Synchronization> calculate_stitching_synchronization(
     const std::vector<std::string>& left,
     const std::vector<std::string>& right,
     const std::array<double, 2>& source_starts,
-    SynchronizationMethod method) {
+    SynchronizationMethod method,
+    SynchronizationAudioAhead* audio_ahead) {
   CameraRecordingWindow a, b;
-  HM_ASSIGN_OR_RETURN(a, CameraRecordingWindowAt(left, source_starts[0], 35));
-  HM_ASSIGN_OR_RETURN(b, CameraRecordingWindowAt(right, source_starts[1], 35));
+  HM_ASSIGN_OR_RETURN(a, CameraRecordingWindowAt(left, source_starts[0], kSynchronizationWindowSeconds));
+  HM_ASSIGN_OR_RETURN(b, CameraRecordingWindowAt(right, source_starts[1], kSynchronizationWindowSeconds));
   auto effective = [&](const std::pair<double, double>& residual) {
     return Synchronization{(source_starts[0] + residual.first) * a.fps, (source_starts[1] + residual.second) * b.fps};
   };
@@ -3356,7 +3513,7 @@ absl::StatusOr<Synchronization> calculate_stitching_synchronization(
     std::cerr << "IMU synchronization unavailable: " << residual.status() << "; falling back to audio" << std::endl;
   }
   std::pair<double, double> residual;
-  HM_ASSIGN_OR_RETURN(residual, synchronize_by_audio(a, b));
+  HM_ASSIGN_OR_RETURN(residual, synchronize_by_audio(a, b, audio_ahead));
   return effective(residual);
 }
 
@@ -3558,14 +3715,54 @@ absl::Status write_calibration_still(const cv::Mat& image, const fs::path& path)
   return absl::OkStatus();
 }
 
-// Runs work on another thread, or on the thread that asks for its result when none can be started.
-template <typename Work>
-auto run_ahead(Work work) -> std::future<decltype(work())> {
-  try {
-    return std::async(std::launch::async, work);
-  } catch (const std::system_error&) {
-    return std::async(std::launch::deferred, std::move(work));
-  }
+// A frame of a kind an image reader is to return (CalibrationImageReader): 8-bit BGR or BGRA, or
+// 16-bit BGR. Of those the header of the still is known here, and the renderer takes them as
+// they are. The still of any other frame is waited for, and decoded for the render.
+bool is_reader_frame(const cv::Mat& frame) {
+  return !frame.empty() && (frame.type() == CV_8UC3 || frame.type() == CV_8UC4 || frame.type() == CV_16UC3);
+}
+
+// A stand-in for the still cv::imwrite makes of `frame`: a PNG with that still's header and no
+// pixels. Of an image, pto_gen and autooptimiser read the header and the EXIF and nothing else,
+// so once it carries the still's EXIF this file gives them what the still gives, a long time
+// before the still is encoded. False for a frame whose still would have another header than the
+// ones known here, and when the file cannot be written: the solve then waits for the stills.
+bool write_still_stand_in(const cv::Mat& frame, const fs::path& path) {
+  // PNG colour types: 2 is RGB and 6 is RGB with alpha.
+  const int color_type = frame.channels() == 3 ? 2 : 6;
+  if (!is_reader_frame(frame))
+    return false;
+  std::string png("\x89PNG\r\n\x1a\n", 8);
+  const auto big_endian = [](uint32_t value) {
+    return std::string{
+        static_cast<char>(value >> 24),
+        static_cast<char>(value >> 16),
+        static_cast<char>(value >> 8),
+        static_cast<char>(value)};
+  };
+  const auto chunk = [&](const char* type, const std::string& data) {
+    const std::string checked = std::string(type, 4) + data;
+    uint32_t crc = 0xffffffffu;
+    for (const unsigned char byte : checked) {
+      crc ^= byte;
+      for (int bit = 0; bit < 8; ++bit)
+        crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+    }
+    png += big_endian(static_cast<uint32_t>(data.size())) + checked + big_endian(~crc);
+  };
+  // Width, height, bit depth, colour type, then deflate, adaptive filtering and no interlace.
+  chunk(
+      "IHDR",
+      big_endian(static_cast<uint32_t>(frame.cols)) + big_endian(static_cast<uint32_t>(frame.rows)) +
+          std::string{static_cast<char>(frame.depth() == CV_8U ? 8 : 16), static_cast<char>(color_type), 0, 0, 0});
+  // A PNG's header ends at its first image data, which a reader of the header wants to find: an
+  // empty zlib stream.
+  chunk("IDAT", std::string("\x78\x9c\x03\x00\x00\x00\x00\x01", 8));
+  chunk("IEND", {});
+  std::ofstream output(path, std::ios::binary | std::ios::trunc);
+  output.write(png.data(), static_cast<std::streamsize>(png.size()));
+  output.close();
+  return static_cast<bool>(output);
 }
 
 // One frame pair on its way to the matcher.
@@ -3840,6 +4037,22 @@ absl::Status create_control_points(
       HM_ASSIGN_OR_RETURN(stills[camera], read_still(index, camera));
     return stills;
   };
+  // Tags PNGs with their frames' metadata. A PNG whose metadata is unavailable stays usable;
+  // `warn` says whether that is worth a line. The metadata writer serves one thread at a time:
+  // this one, except from the moment the stills an attempt reads are left to their own thread
+  // until that thread has been waited for (prepare_stills, await_stills).
+  const auto tag_files = [&exif_writer](
+                             const std::vector<std::pair<fs::path, CalibrationFrameSource>>& stills,
+                             bool warn) -> absl::Status {
+    const auto statuses = exif_writer.WriteAll(stills);
+    for (size_t i = 0; i < stills.size(); ++i) {
+      if (absl::IsCancelled(statuses[i]))
+        return statuses[i];
+      if (!statuses[i].ok() && warn)
+        std::cerr << "Calibration PNG metadata unavailable for " << stills[i].first << ": " << statuses[i] << "\n";
+    }
+    return absl::OkStatus();
+  };
   const auto tag_stills = [&](const std::vector<size_t>& pairs) -> absl::Status {
     std::vector<std::pair<fs::path, CalibrationFrameSource>> stills;
     for (size_t index : pairs) {
@@ -3847,13 +4060,7 @@ absl::Status create_control_points(
       stills.emplace_back(input_files[index].second, frame_pairs[index].source(1));
     }
     // Tagging comes after the last writer, so every frame's source is final here.
-    const auto statuses = exif_writer.WriteAll(stills);
-    for (size_t i = 0; i < stills.size(); ++i) {
-      if (absl::IsCancelled(statuses[i]))
-        return statuses[i];
-      if (!statuses[i].ok())
-        std::cerr << "Calibration PNG metadata unavailable for " << stills[i].first << ": " << statuses[i] << "\n";
-    }
+    HM_RETURN_IF_ERROR(tag_files(stills, true));
     for (size_t index : pairs)
       still_tagged[index] = true;
     return absl::OkStatus();
@@ -3905,7 +4112,7 @@ absl::Status create_control_points(
         const fs::path& file = camera == 0 ? input_files[index].first : input_files[index].second;
         if (hold_frames)
           held_frames[index][camera] = *still;
-        encoding.push_back(run_ahead([still = std::move(*still), file]() mutable {
+        encoding.push_back(hm::RunAhead([still = std::move(*still), file]() mutable {
           absl::Status status = write_calibration_still(still, file);
           still.release();
           return status;
@@ -4055,7 +4262,7 @@ absl::Status create_control_points(
     LoadedFramePair pair;
     {
       hm::ScopedStepTimer load_timer("calibration", "feature-load", TO_STRING("pair " << index));
-      auto right = run_ahead([&input_files, index] { return load_feature_image(input_files[index].second); });
+      auto right = hm::RunAhead([&input_files, index] { return load_feature_image(input_files[index].second); });
       auto left = load_feature_image(input_files[index].first);
       auto loaded_right = right.get();
       if (!left.ok()) {
@@ -4098,7 +4305,7 @@ absl::Status create_control_points(
   };
   const auto match_ahead_of_turn = [&](LoadedFramePair pair, size_t index) -> std::future<LoadedFramePair> {
     if (pair.status.ok() && match_ahead) {
-      return run_ahead([&match_pair, index, pair]() mutable {
+      return hm::RunAhead([&match_pair, index, pair]() mutable {
         pair.matches = match_pair(pair.left, pair.right, index);
         return std::move(pair);
       });
@@ -4107,8 +4314,10 @@ absl::Status create_control_points(
     ready.set_value(std::move(pair));
     return ready.get_future();
   };
-  // The stills of the pair with the most matches so far: the pair the solve
-  // reads first. Any other pair an attempt needs is downloaded again.
+  // The frames of one pair, kept in memory: while pairs are matched, those of
+  // the pair with the most matches so far, which the solve reads first; then
+  // those of the pair a solve attempt reads, for its renderer. Any other pair
+  // an attempt needs is downloaded again.
   std::optional<std::pair<size_t, std::array<cv::Mat, 2>>> kept_stills;
   size_t kept_match_count = 0;
   // Stills that exist are decoded and matched off this thread. Frames whose
@@ -4118,10 +4327,10 @@ absl::Status create_control_points(
   const size_t pairs_in_memory = download_frames && !match_ahead ? 1 : kMaximumStillsInMemory / 2;
   // The tasks behind these futures use what is declared above them: load_pair
   // and match_pair, and through those the matcher, input_files and the
-  // cancellation mutex. A future from run_ahead waits for its task when it is
-  // destroyed, and this vector is declared after everything the tasks use, so
-  // on every return below the tasks are over before any of it goes. Declare
-  // nothing a task uses after this line, and keep run_ahead on std::async.
+  // cancellation mutex. A future from hm::RunAhead waits for its task when it
+  // is destroyed, and this vector is declared after everything the tasks use,
+  // so on every return below the tasks are over before any of it goes. Declare
+  // nothing a task uses after this line, and keep hm::RunAhead on std::async.
   std::vector<std::future<LoadedFramePair>> loading(input_files.size());
   size_t begun = 0;
   // Nothing after a frame that could not be read is going to be matched.
@@ -4137,7 +4346,7 @@ absl::Status create_control_points(
         downloaded.emplace_back(begun, read_pair(begun));
         download_failed = !downloaded.back().second.status.ok();
       } else {
-        loading[begun] = run_ahead([&load_pair, begun] { return load_pair(begun); });
+        loading[begun] = hm::RunAhead([&load_pair, begun] { return load_pair(begun); });
       }
       ++begun;
     }
@@ -4229,7 +4438,9 @@ absl::Status create_control_points(
     frame_match_counts[index] = frame_matches.accepted.size();
     ++matched_frame_pairs;
     accepted_match_count += frame_matches.accepted.size();
-    if (!still_written[index] && frame_matches.accepted.size() > kept_match_count) {
+    // A pair whose frames are in memory: its stills are not written yet, or
+    // were written from frames that the matcher took afterwards.
+    if (!pair.stills[0].empty() && frame_matches.accepted.size() > kept_match_count) {
       kept_match_count = frame_matches.accepted.size();
       kept_stills.emplace(index, std::move(pair.stills));
     }
@@ -4290,35 +4501,106 @@ absl::Status create_control_points(
                                      << (input_files.size() == 1 ? "" : "s")
                                      << (skipped_frame_pairs == 0 ? "" : TO_STRING(", skipped " << skipped_frame_pairs))
                                      << ")"));
-  // Hugin reads a candidate's two stills as files and copies them, EXIF and
-  // all, into the generation it publishes. Write and tag them here unless a
-  // plan, an inspection or an earlier candidate already did.
+  // Hugin copies a candidate's two stills, EXIF and all, into the generation it
+  // publishes, and a dialog, nona and publication read them as files. A plan,
+  // an inspection or an earlier candidate may have written and tagged them.
+  // Otherwise they are encoded and tagged on other threads from here, while
+  // the attempt's Hugin chain and render run: pto_gen and autooptimiser are
+  // given stand-ins, the renderer the frames, and the attempt waits for the
+  // stills where something opens one (HuginProject::Options::await_images).
+  struct PendingStills {
+    size_t index{0};
+    std::array<fs::path, 2> stand_ins;
+    // The first failure in still order. A still without readable metadata is not one.
+    std::future<absl::Status> written;
+    std::optional<absl::Status> status;
+  };
+  // The task behind `written` uses tag_files, and through it the metadata
+  // writer and the cancellation mutex, and writes into the scratch directory.
+  // A future from hm::RunAhead waits for its task when it is destroyed, and
+  // this is declared after all of those, so on every return the stills are no
+  // longer being written when any of them goes. Keep hm::RunAhead on
+  // std::async.
+  std::optional<PendingStills> pending_stills;
+  // Waits for stills that are on their way and gives their status, every time
+  // it is asked.
+  const auto await_stills = [&]() -> absl::Status {
+    if (!pending_stills)
+      return absl::OkStatus();
+    if (!pending_stills->status) {
+      pending_stills->status = pending_stills->written.get();
+      if (pending_stills->status->ok()) {
+        still_written[pending_stills->index] = true;
+        still_tagged[pending_stills->index] = true;
+      }
+    }
+    return *pending_stills->status;
+  };
   const auto prepare_stills = [&](size_t index) -> absl::Status {
-    if (still_written[index] && still_tagged[index])
+    // Another pair's frames are of no further use.
+    if (kept_stills && kept_stills->first != index)
+      kept_stills.reset();
+    // Nor are its stills, but their encoders hold its frames: one pair at a
+    // time is on its way, and a still that could not be written ends the solve
+    // as it did when stills were written before their attempt began.
+    if (pending_stills && pending_stills->index != index) {
+      const absl::Status written = await_stills();
+      pending_stills.reset();
+      HM_RETURN_IF_ERROR(written);
+    }
+    if (pending_stills || (still_written[index] && still_tagged[index]))
       return absl::OkStatus();
     // scripts/calibration_timeline.py ends the stills' phase at Hugin's own
     // optimizer start, which it knows by a message that begins "Preparing".
     // This message must begin otherwise.
     report_calibration_progress(
         "optimizer", "started", "Saving the camera frames and capture metadata the panorama optimizer reads");
-    if (!still_written[index]) {
-      std::array<cv::Mat, 2> stills;
-      if (kept_stills && kept_stills->first == index)
-        stills = std::move(kept_stills->second);
-      kept_stills.reset();
-      if (stills[0].empty())
-        HM_ASSIGN_OR_RETURN(stills, read_stills(index));
-      auto right = run_ahead(
-          [&stills, &input_files, index] { return write_calibration_still(stills[1], input_files[index].second); });
-      const absl::Status left_status = write_calibration_still(stills[0], input_files[index].first);
-      const absl::Status right_status = right.get();
-      HM_RETURN_IF_ERROR(left_status);
-      HM_RETURN_IF_ERROR(right_status);
-      still_written[index] = true;
+    if (still_written[index])
+      return tag_stills({index});
+    if (!kept_stills) {
+      std::array<cv::Mat, 2> frames;
+      HM_ASSIGN_OR_RETURN(frames, read_stills(index));
+      kept_stills.emplace(index, std::move(frames));
     }
-    if (!still_tagged[index])
-      HM_RETURN_IF_ERROR(tag_stills({index}));
-    return absl::OkStatus();
+    // The frames stay kept while their stills are written and after: the attempt's renderer takes
+    // them. Each encoder has its own reference to its frame and its own copy of its path.
+    const std::array<cv::Mat, 2>& frames = kept_stills->second;
+    const std::array<fs::path, 2> files{input_files[index].first, input_files[index].second};
+    const std::array<CalibrationFrameSource, 2> sources{frame_pairs[index].source(0), frame_pairs[index].source(1)};
+    std::array<std::shared_future<absl::Status>, 2> encoded;
+    for (size_t camera = 0; camera < files.size(); ++camera)
+      encoded[camera] = hm::RunAhead([frame = frames[camera], file = files[camera]] {
+                          return write_calibration_still(frame, file);
+                        }).share();
+    // The stand-ins meanwhile: the stills' headers, and their EXIF from the ExifTool run that tags
+    // a still, on a file of a few hundred bytes. Unavailable metadata leaves a stand-in untagged,
+    // as it leaves its still. They are tagged before the stills are, here, and whatever else goes
+    // wrong with them the attempt waits for the stills instead.
+    PendingStills& pending = pending_stills.emplace();
+    pending.index = index;
+    bool standing = true;
+    for (size_t camera = 0; camera < files.size() && standing; ++camera) {
+      pending.stand_ins[camera] = input_dir / (files[camera].stem().string() + ".stand-in.png");
+      standing = write_still_stand_in(frames[camera], pending.stand_ins[camera]);
+    }
+    const absl::Status stood = standing
+        ? tag_files({{pending.stand_ins[0], sources[0]}, {pending.stand_ins[1], sources[1]}}, false)
+        : absl::OkStatus();
+    pending.written = hm::RunAhead([&tag_files, encoded, files, sources]() -> absl::Status {
+      // What an encoder or the tagger throws is the stills' failure too. await_stills is also
+      // asked from an attempt's cleanup, in a destructor, where an exception would end the process.
+      try {
+        const absl::Status left_status = encoded[0].get();
+        const absl::Status right_status = encoded[1].get();
+        HM_RETURN_IF_ERROR(left_status);
+        HM_RETURN_IF_ERROR(right_status);
+        return tag_files({{files[0], sources[0]}, {files[1], sources[1]}}, true);
+      } catch (const std::exception& error) {
+        return absl::InternalError(std::string("Unable to write the camera stills: ") + error.what());
+      }
+    });
+    HM_RETURN_IF_ERROR(stood);
+    return standing ? absl::OkStatus() : await_stills();
   };
   HuginProject::Options options;
   options.camera_configuration = backend_choices.camera.configuration;
@@ -4347,6 +4629,8 @@ absl::Status create_control_points(
   options.expected_invalidation_id = expected_invalidation_id;
   options.expected_backend_choices = backend_choices;
   options.akaze_calibration = std::move(akaze_calibration);
+  // Captured stills are files in the scratch directory, which goes when this returns.
+  options.images_are_scratch = !using_cached_inputs;
   options.progress = report_calibration_progress;
   options.analyze_crop = [game_dir, is_cancelled](const fs::path& staging, const cv::Mat& still) {
     return analyze_calibration_panorama_crop(game_dir, staging, still, is_cancelled);
@@ -4410,11 +4694,21 @@ absl::Status create_control_points(
       };
     }
     HM_RETURN_IF_ERROR(prepare_stills(candidate.index));
+    if (kept_stills && kept_stills->first == candidate.index && is_reader_frame(kept_stills->second[0]) &&
+        is_reader_frame(kept_stills->second[1]))
+      candidate_options.image_pixels = kept_stills->second;
+    if (pending_stills && !pending_stills->status) {
+      candidate_options.image_stand_ins = pending_stills->stand_ins;
+      candidate_options.await_images = await_stills;
+    }
     absl::Status configure_status = HuginProject::Configure(
         game_dir, input_files[candidate.index].first, input_files[candidate.index].second, selected, candidate_options);
     if (configure_status.ok()) {
       return absl::OkStatus();
     }
+    // An attempt can end before it has waited for its stills. They are complete before the next
+    // one begins, and their own failure is the solve's, whatever the attempt made of it.
+    HM_RETURN_IF_ERROR(await_stills());
     // Once the selected backend has accepted the candidate geometry, failures
     // belong to canvas generation, seam validation, or transactional
     // publication. Trying another sampled frame repeats expensive work and
@@ -6840,7 +7134,17 @@ absl::Status review_saved_field_mask(
 }
 
 namespace {
-absl::StatusOr<RinkInference> create_rink_mask_model() {
+// The progress record of a rink model that runs on the CPU for want of room on
+// the GPU. An attempt at a mask writes it, between its own "started" and its
+// outcome.
+void report_rink_cpu_fallback() {
+  report_calibration_progress(
+      "rink-mask", "started", "GPU memory exhausted; finding the ice surface on CPU (may take longer)");
+}
+
+// `on_cpu_fallback` is the session's, called once at most: here when the GPU
+// has no room for it, or at inference when the GPU runs out there.
+absl::StatusOr<RinkInference> create_rink_mask_model(const std::function<void()>& on_cpu_fallback) {
   hm::ScopedStepTimer timer("calibration", "rink-session");
   if (forced_test_rink_profile_enabled()) {
     // Tests have no model. Their session draws the forced profile and takes as
@@ -6854,20 +7158,53 @@ absl::StatusOr<RinkInference> create_rink_mask_model() {
   fs::path model_path;
   HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
   std::unique_ptr<RinkSegmentation> model;
-  HM_ASSIGN_OR_RETURN(
-      model, RinkSegmentation::Create(model_path.string(), [] {
-        report_calibration_progress(
-            "rink-mask", "started", "GPU memory exhausted; finding the ice surface on CPU (may take longer)");
-      }));
+  HM_ASSIGN_OR_RETURN(model, RinkSegmentation::Create(model_path.string(), on_cpu_fallback));
   return RinkInference([model = std::shared_ptr<RinkSegmentation>(std::move(model))](
                            const cv::Mat& image, const std::function<bool()>& is_cancelled) {
     return model->Infer(image, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled);
   });
 }
+
+// What a session created ahead has to say about the GPU, kept for the attempt
+// that takes the session. The thread that creates it has no attempt to speak
+// for: the one that asked may have failed or been stopped by then, and the
+// desktop and the browser read the last progress record as the state of the
+// run, so a record written there would undo that attempt's outcome. A session
+// nobody takes goes with its notice unwritten.
+class RinkCpuFallbackNotice {
+ public:
+  // From the session, on the thread that finds the GPU's limit.
+  void Raise() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (taken_)
+      report_rink_cpu_fallback();
+    else
+      raised_ = true;
+  }
+  // From the attempt that takes the session: a notice raised before is
+  // reported now, and one raised later, at inference, as it comes.
+  void Take() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    taken_ = true;
+    if (std::exchange(raised_, false))
+      report_rink_cpu_fallback();
+  }
+
+ private:
+  std::mutex mutex_;
+  bool taken_{false};
+  bool raised_{false};
+};
 } // namespace
 
 struct RinkModelPrewarm::Impl {
   explicit Impl(Creator creator) : create(std::move(creator)) {}
+
+  // What `thread` hands over: the session, or why there is none.
+  struct Created {
+    absl::StatusOr<RinkInference> session;
+    std::shared_ptr<RinkCpuFallbackNotice> cpu_fallback;
+  };
 
   const Creator create;
   // The owner's alone. It ends once `creating` is false.
@@ -6879,7 +7216,7 @@ struct RinkModelPrewarm::Impl {
   bool creating{false};
   // From Start until the session is taken or discarded.
   bool wanted{false};
-  std::optional<absl::StatusOr<RinkInference>> created;
+  std::optional<Created> created;
 };
 
 RinkModelPrewarm::RinkModelPrewarm() : RinkModelPrewarm(create_rink_mask_model) {}
@@ -6888,6 +7225,16 @@ RinkModelPrewarm::RinkModelPrewarm(Creator create) : impl_(std::make_unique<Impl
 
 RinkModelPrewarm::~RinkModelPrewarm() {
   Discard();
+  bool creating = false;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    creating = impl_->creating;
+  }
+  // The owner is going, at a Stop or an exit, and this can take as long as a
+  // session does to create: say what the wait is for.
+  if (creating)
+    std::cout << "Waiting for the rink model's session, which is still being created and cannot be interrupted\n"
+              << std::flush;
   if (impl_->thread.joinable())
     impl_->thread.join();
 }
@@ -6906,9 +7253,15 @@ void RinkModelPrewarm::Start() {
     impl_->thread.join();
   try {
     impl_->thread = std::thread([impl = impl_.get()] {
+      // A name of its own, not the stitcher worker's it started with: it can outlive that worker, and a wedged
+      // shutdown's report lists threads by name. Threads started from here take the name along. One is ONNX
+      // Runtime's own, which the first session of a process starts and which stays until the process ends.
+      pthread_setname_np(pthread_self(), "rink-session");
       absl::StatusOr<RinkInference> session = absl::UnknownError("The rink model's session was not created");
+      std::shared_ptr<RinkCpuFallbackNotice> cpu_fallback;
       try {
-        session = impl->create();
+        cpu_fallback = std::make_shared<RinkCpuFallbackNotice>();
+        session = impl->create([cpu_fallback] { cpu_fallback->Raise(); });
       } catch (const std::exception& error) {
         session = absl::InternalError(std::string("Unable to create the rink model's session: ") + error.what());
       }
@@ -6916,7 +7269,7 @@ void RinkModelPrewarm::Start() {
         std::lock_guard<std::mutex> lock(impl->mutex);
         impl->creating = false;
         if (impl->wanted)
-          impl->created = std::move(session);
+          impl->created = Impl::Created{std::move(session), std::move(cpu_fallback)};
       }
       impl->changed.notify_all();
       // A session nobody wants any more goes here, with `session`.
@@ -6942,10 +7295,14 @@ absl::StatusOr<RinkInference> RinkModelPrewarm::Take(const std::function<bool()>
       if (!impl_->wanted)
         return absl::FailedPreconditionError("No rink model session is pending");
       if (impl_->changed.wait_for(lock, std::chrono::milliseconds(10), [&] { return impl_->created.has_value(); })) {
-        absl::StatusOr<RinkInference> session = std::move(*impl_->created);
+        Impl::Created created = std::move(*impl_->created);
         impl_->created.reset();
         impl_->wanted = false;
-        return session;
+        lock.unlock();
+        // The caller's attempt has the session, or its failure, from here.
+        if (created.cpu_fallback)
+          created.cpu_fallback->Take();
+        return std::move(created.session);
       }
     }
     if (is_cancelled && is_cancelled())
@@ -6954,7 +7311,7 @@ absl::StatusOr<RinkInference> RinkModelPrewarm::Take(const std::function<bool()>
 }
 
 void RinkModelPrewarm::Discard() {
-  std::optional<absl::StatusOr<RinkInference>> dropped;
+  std::optional<Impl::Created> dropped;
   std::lock_guard<std::mutex> lock(impl_->mutex);
   impl_->wanted = false;
   dropped.swap(impl_->created);
@@ -7080,7 +7437,7 @@ absl::Status create_field_mask(
       hm::ScopedStepTimer timer("calibration", "rink-session-wait");
       HM_ASSIGN_OR_RETURN(infer, prewarmed_model->Take(is_cancelled));
     } else {
-      HM_ASSIGN_OR_RETURN(infer, create_rink_mask_model());
+      HM_ASSIGN_OR_RETURN(infer, create_rink_mask_model(report_rink_cpu_fallback));
     }
     {
       hm::ScopedStepTimer timer("calibration", "rink-infer");
@@ -7119,19 +7476,24 @@ absl::Status configure_orientation(
     const YAML::Node* effective_config) {
   fs::path model_path;
   HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
-  std::unique_ptr<RinkSegmentation> model;
-  hm::ScopedStepTimer model_timer("startup", "roles-model");
-  HM_ASSIGN_OR_RETURN(model, RinkSegmentation::Create(model_path.string(), [] {
-                        report_calibration_progress(
-                            "orientation",
-                            "started",
-                            "GPU memory exhausted; finding the rink for camera orientation on CPU (may take longer)");
-                      }));
-  model_timer.Stop();
   return configure_game_orientation(
       game_dir,
-      [&](const cv::Mat& image) {
-        return model->Infer(image, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled);
+      // Called while the cameras' frames are read on threads of their own.
+      [&]() -> absl::StatusOr<RinkOrientationInference> {
+        std::unique_ptr<RinkSegmentation> model;
+        hm::ScopedStepTimer model_timer("startup", "roles-model");
+        HM_ASSIGN_OR_RETURN(
+            model, RinkSegmentation::Create(model_path.string(), [] {
+              report_calibration_progress(
+                  "orientation",
+                  "started",
+                  "GPU memory exhausted; finding the rink for camera orientation on CPU (may take longer)");
+            }));
+        model_timer.Stop();
+        return RinkOrientationInference(
+            [model = std::shared_ptr<RinkSegmentation>(std::move(model)), is_cancelled](const cv::Mat& image) {
+              return model->Infer(image, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled);
+            });
       },
       expected_invalidation_id,
       is_cancelled,

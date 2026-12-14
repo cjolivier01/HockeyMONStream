@@ -723,6 +723,99 @@ bool seam_detail_tests() {
   return ok;
 }
 
+// Camera 0 covers the canvas columns [0, width) of every row and camera 1 the columns [offset,
+// offset + width) of the rows from `top` down. The overlap is then a rectangle whose upper edge
+// is camera 1's top image edge, with a strip of camera 0 alone above it that is `top` rows thick.
+// The cameras agree on the canvas column `agreed` and nowhere else, so the seam is that column.
+// It enters the overlap there, and the camera boundary follows camera 1's top edge from there to
+// camera 0's last column: width - agreed label changes with camera 0 alone above them, beside the
+// height - top changes of the seam itself.
+struct SteppedScene {
+  stitching::PanoramaMaps maps;
+  std::array<cv::Mat, 2> stills;
+};
+
+SteppedScene stepped_scene(int width, int height, int offset, int top, int agreed) {
+  SteppedScene scene;
+  for (int camera = 0; camera < 2; ++camera) {
+    auto& map = scene.maps.cameras[static_cast<size_t>(camera)];
+    const int rows = camera == 0 ? height : height - top;
+    map.rectangle = cv::Rect(camera * offset, camera * top, width, rows);
+    map.source = cv::Size(width, rows);
+    map.x.create(rows, width, CV_16UC1);
+    map.y.create(rows, width, CV_16UC1);
+    for (int y = 0; y < rows; ++y) {
+      for (int x = 0; x < width; ++x) {
+        map.x.at<uint16_t>(y, x) = static_cast<uint16_t>(x);
+        map.y.at<uint16_t>(y, x) = static_cast<uint16_t>(y);
+      }
+    }
+  }
+  scene.maps.canvas = scene.maps.cameras[0].rectangle | scene.maps.cameras[1].rectangle;
+  scene.maps.grid_step = 1;
+  scene.stills[0] = cv::Mat(height, width, CV_8UC3, cv::Scalar::all(100));
+  scene.stills[1] = cv::Mat(height - top, width, CV_8UC3);
+  for (int y = top; y < height; ++y) {
+    // The sign changes from one row of search blocks to the next, so that the gain's samples
+    // cancel and the cameras' difference is the distance from the agreed column alone.
+    const int sign = (y / 8) % 2 == 0 ? 1 : -1;
+    for (int x = 0; x < width; ++x)
+      scene.stills[1].at<cv::Vec3b>(y - top, x) = grey(100 + sign * std::min(60, std::abs(x + offset - agreed)));
+  }
+  return scene;
+}
+
+// The two bounds on the camera boundary's image-edge pixels and the depth of the strip that makes
+// a pixel one of them, each from both sides. The overlap is 516 columns wide, so the seam search
+// works on blocks of eight pixels, as it does at 8K, and the depth is sixteen.
+bool seam_edge_tests() {
+  bool ok = true;
+  const int width = 1000, offset = 484;
+  struct Layout {
+    int height;
+    int top;
+    int on_edge;
+    // The on-edge pixels the count must give, or -1 where the strip is too thin to count.
+    int counted;
+    bool rendered;
+    const char* message;
+  };
+  const Layout layouts[] = {
+      // More than 800 boundary pixels: the bound is the sixteen pixels.
+      {1024, 16, 16, 16, true, "sixteen image-edge pixels in 1024 must render"},
+      {1024, 16, 17, 17, false, "seventeen image-edge pixels in 1025 must be declined"},
+      // Fewer: the bound is the 2% share.
+      {336, 16, 6, 6, true, "six image-edge pixels in 326, 1.8%, must render"},
+      {336, 16, 7, 7, false, "seven image-edge pixels in 327, 2.1%, must be declined"},
+      // A strip of single coverage sixteen pixels thick is an image edge with picture beyond it.
+      // One of fifteen is not, however long the boundary runs along it.
+      {1024, 15, 40, -1, true, "a strip fifteen pixels thick must not count as an image edge"},
+      {1024, 16, 40, 40, false, "a strip sixteen pixels thick must count as an image edge"},
+  };
+  for (const Layout& layout : layouts) {
+    const SteppedScene scene = stepped_scene(width, layout.height, offset, layout.top, width - layout.on_edge);
+    const auto seam = stitching::ComputePanoramaSeam(scene.maps, scene.stills);
+    const int inside = layout.height - layout.top;
+    if (layout.rendered) {
+      bool placed = seam.ok();
+      for (int y = 0; placed && y < layout.height; ++y)
+        placed = seam->column[static_cast<size_t>(y)] == width - layout.on_edge;
+      ok &= expect(placed, std::string(layout.message) + ": the seam must be the agreed column");
+      ok &= expect(
+          seam.ok() && seam->edge_pixels == std::max(layout.counted, 0) &&
+              seam->boundary_pixels == inside + std::max(layout.counted, 0),
+          std::string(layout.message) + ": " +
+              (seam.ok() ? std::to_string(seam->edge_pixels) + " of " + std::to_string(seam->boundary_pixels)
+                         : seam.status().ToString()));
+    } else {
+      const std::string counted =
+          " for " + std::to_string(layout.counted) + " of " + std::to_string(inside + layout.counted) + " pixels";
+      ok &= expect(declined(seam.status(), "image edge" + counted), layout.message);
+    }
+  }
+  return ok;
+}
+
 std::vector<unsigned char> read_bytes(const fs::path& path) {
   std::ifstream input(path, std::ios::binary);
   return std::vector<unsigned char>((std::istreambuf_iterator<char>(input)), {});
@@ -1245,6 +1338,124 @@ bool artifact_failure_tests(const fs::path& root) {
   return ok;
 }
 
+// One still of each kind a calibration frame reader returns, with every sample value among its
+// pixels and, for the kind with an alpha channel, every alpha beside the colours.
+cv::Mat frame_of_every_value(const cv::Size& size, int type, int camera) {
+  cv::Mat frame(size, type);
+  for (int y = 0; y < frame.rows; ++y) {
+    for (int x = 0; x < frame.cols; ++x) {
+      const uint32_t n = static_cast<uint32_t>(y) * static_cast<uint32_t>(frame.cols) + static_cast<uint32_t>(x) +
+          7919u * static_cast<uint32_t>(camera);
+      if (type == CV_16UC3)
+        frame.at<cv::Vec3w>(y, x) =
+            cv::Vec3w(static_cast<uint16_t>(n), static_cast<uint16_t>(~n), static_cast<uint16_t>(n * 257u));
+      else if (type == CV_8UC4)
+        frame.at<cv::Vec4b>(y, x) = cv::Vec4b(
+            static_cast<uint8_t>(n),
+            static_cast<uint8_t>(n >> 8),
+            static_cast<uint8_t>(x * 7 + y * 3),
+            static_cast<uint8_t>(x + y));
+      else
+        frame.at<cv::Vec3b>(y, x) =
+            cv::Vec3b(static_cast<uint8_t>(n), static_cast<uint8_t>(n >> 8), static_cast<uint8_t>(x * 7 + y * 3));
+    }
+  }
+  return frame;
+}
+
+// A caller that holds the stills hands them to the render, which then opens no still file. What
+// it writes is what it writes from the PNGs cv::imwrite makes of those images, byte for byte: the
+// same channel order and depth, and an alpha channel dropped as the decoder drops it.
+bool handed_stills_tests(const fs::path& root) {
+  bool ok = true;
+  stitching::PanoramaArtifactOptions options;
+  options.transform = transform_of(scene);
+  const auto stage = [&](const std::string& name) {
+    const fs::path directory = root / name;
+    fs::create_directories(directory);
+    std::ofstream(directory / "autooptimiser_out.pto") << scene_project();
+    return directory;
+  };
+  const auto same_outputs = [&](const fs::path& first, const fs::path& second) {
+    bool same = true;
+    for (const char* name : kOutputs) {
+      const auto bytes = read_bytes(first / name);
+      same = same && !bytes.empty() && bytes == read_bytes(second / name);
+    }
+    return same;
+  };
+  struct Kind {
+    const char* name;
+    int type;
+  };
+  for (const Kind& kind : {Kind{"16-bit BGR", CV_16UC3}, Kind{"8-bit BGRA", CV_8UC4}, Kind{"8-bit BGR", CV_8UC3}}) {
+    const std::string label = std::string(kind.name) + ": ";
+    const std::array<cv::Mat, 2> frames{
+        frame_of_every_value(kSources[0], kind.type, 0), frame_of_every_value(kSources[1], kind.type, 1)};
+    const fs::path from_files = stage(std::string("from-files-") + std::to_string(kind.type));
+    ok &= expect(
+        cv::imwrite((from_files / "left.png").string(), frames[0]) &&
+            cv::imwrite((from_files / "right.png").string(), frames[1]),
+        label + "the stills must be written");
+    const absl::Status decoded = stitching::RenderPanoramaArtifacts(from_files, options);
+    ok &= expect(decoded.ok(), label + "the render from the files must succeed: " + decoded.ToString());
+
+    // No still file at all: a handed still is not looked for.
+    const fs::path handed = stage(std::string("handed-") + std::to_string(kind.type));
+    stitching::PanoramaArtifactOptions with_frames = options;
+    with_frames.stills = frames;
+    const absl::Status rendered = stitching::RenderPanoramaArtifacts(handed, with_frames);
+    ok &= expect(rendered.ok(), label + "the render from handed stills must succeed: " + rendered.ToString());
+    ok &= expect(
+        decoded.ok() && rendered.ok() && same_outputs(from_files, handed),
+        label + "handed stills must render the bytes their PNGs render");
+    ok &= expect(seam_written_last(handed), label + "the seam must be written after the six mapping files");
+
+    // One still handed and the other decoded, each way round. The file of the handed one holds
+    // other pixels, which a render that decoded it would show.
+    for (size_t held = 0; held < 2; ++held) {
+      const fs::path mixed = stage("mixed-" + std::to_string(kind.type) + "-" + std::to_string(held));
+      const char* const names[] = {"left.png", "right.png"};
+      ok &= expect(
+          cv::imwrite((mixed / names[1 - held]).string(), frames[1 - held]) &&
+              cv::imwrite((mixed / names[held]).string(), cv::Mat(kSources[held], kind.type, cv::Scalar::all(7))),
+          label + "the mixed stills must be written");
+      stitching::PanoramaArtifactOptions one = options;
+      one.stills[held] = frames[held];
+      ok &= expect(
+          stitching::RenderPanoramaArtifacts(mixed, one).ok() && same_outputs(from_files, mixed),
+          label + "a handed still must be used instead of its file, beside a still that is decoded");
+    }
+  }
+
+  // What is handed over is checked as a file's header is.
+  const std::array<cv::Mat, 2> frames{
+      frame_of_every_value(kSources[0], CV_8UC3, 0), frame_of_every_value(kSources[1], CV_8UC3, 1)};
+  const auto render_with = [&](const std::string& name, const cv::Mat& left, const cv::Mat& right) {
+    const fs::path directory = stage(name);
+    stitching::PanoramaArtifactOptions with = options;
+    with.stills = {left, right};
+    const absl::Status status = stitching::RenderPanoramaArtifacts(directory, with);
+    return no_outputs(directory) ? status : absl::InternalError("a declined render left artifacts");
+  };
+  ok &= expect(
+      declined(render_with("handed-grey", cv::Mat(kSources[0], CV_8UC1, cv::Scalar(9)), frames[1]), "no still is"),
+      "a handed image no still is encoded from must be declined");
+  ok &= expect(
+      declined(
+          render_with("handed-four-16", cv::Mat(kSources[0], CV_16UC4, cv::Scalar::all(9)), frames[1]), "no still"),
+      "a handed 16-bit image with an alpha channel must be declined");
+  ok &= expect(
+      declined(render_with("handed-small", frames[0](cv::Rect(0, 0, 1600, 1000)).clone(), frames[1]), "not the size"),
+      "a handed still that is not its project line's size must be declined");
+  ok &= expect(
+      declined(
+          render_with("handed-depths", frames[0], frame_of_every_value(kSources[1], CV_16UC3, 1)),
+          "not both 8-bit or both 16-bit"),
+      "handed stills of two depths must be declined");
+  return ok;
+}
+
 bool write_script(const fs::path& path, const std::string& body) {
   std::ofstream(path) << "#!/bin/sh\n" << body;
   return ::chmod(path.c_str(), 0700) == 0;
@@ -1500,11 +1711,13 @@ int main() {
   }
   ok &= production_grid_tests();
   ok &= seam_detail_tests();
+  ok &= seam_edge_tests();
   ok &= decline_tests();
   ok &= artifact_form_tests<uint8_t>(root);
   ok &= artifact_form_tests<uint16_t>(root);
   ok &= artifact_format_environment_tests(root);
   ok &= artifact_failure_tests(root);
+  ok &= handed_stills_tests(root);
   ok &= pano_trafo_tests(root);
   ok &= hugin_comparison(root);
   std::error_code ignored;

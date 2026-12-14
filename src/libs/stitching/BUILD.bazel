@@ -24,7 +24,12 @@ cc_library(
 cc_test(
     name = "calibration_failure_test",
     srcs = ["CalibrationFailureTest.cpp"],
-    deps = [":calibration_failure_protocol"],
+    # :calibration_frame_exif for the line its writer prints when a chapter's own metadata cannot be read.
+    deps = [
+        ":calibration_failure_protocol",
+        ":calibration_frame_exif",
+        "@com_google_absl//absl/status:status",
+    ],
 )
 
 cc_library(
@@ -275,6 +280,7 @@ cc_library(
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
   implementation_deps = [
+    "//src/libs/common:run_ahead",
     "//src/libs/common:runtime_console",
     "//src/libs/common:step_timing",
     "//src/libs/common:runtime_control_config",
@@ -359,6 +365,7 @@ cc_library(
   srcs = ["LoadSnapshotScratch.cpp"],
   hdrs = ["LoadSnapshotScratch.h"],
   include_prefix = INCLUDE_PREFIX,
+  linkopts = ["-lcrypto"],
   deps = [":canvas_constraint_check"],
 )
 
@@ -727,7 +734,7 @@ cc_test(
 cc_binary(
   name = "panorama-render",
   srcs = ["PanoramaRenderMain.cpp"],
-  deps = [":canvas_constraint_check", ":hugin_project", ":panorama_render"],
+  deps = [":canvas_constraint_check", ":hugin_project", ":panorama_render", "@opencv_linux//:opencv"],
 )
 
 cc_binary(
@@ -799,6 +806,17 @@ cc_test(
     "//src/libs/media:test_mp4",
     "@yaml-cpp",
   ], testonly = True),
+)
+
+# The same code on every backend: its recordings are written by OpenCV.
+cc_test(
+  name = "orientation_overlap_test",
+  srcs = ["OrientationOverlapTest.cpp"],
+  deps = [
+    ":stitching_core",
+    "@opencv_linux//:opencv",
+    "@yaml-cpp",
+  ],
 )
 
 cc_test(
@@ -1004,6 +1022,16 @@ cc_test(
       [":stitching", "//src/libs/common:process"],
       testonly = True,
   ),
+)
+
+# The same code on every backend: its recordings are muxed by the test.
+cc_test(
+  name = "synchronization_ahead_test",
+  srcs = ["SynchronizationAheadTest.cpp"],
+  deps = [
+    ":stitching_core",
+    "@opencv_linux//:opencv",
+  ],
 )
 
 cc_library(
@@ -1345,6 +1373,31 @@ cc_test(
   deps = [":game_config"],
 )
 
+# What a game's generated camera roles were inferred from. Portable: it needs no
+# GPU SDK. Only the NVIDIA configurator uses it today.
+cc_library(
+  name = "source_identity",
+  srcs = ["SourceIdentity.cpp"],
+  hdrs = ["SourceIdentity.h"],
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//visibility:public"],
+  deps = [
+    ":game_config",
+    ":player_frame_selection",
+    "//src/libs/common:status_macros",
+    "//src/libs/media:frame_flip",
+    "@yaml-cpp",
+    "@com_google_absl//absl/status:status",
+    "@com_google_absl//absl/status:statusor",
+  ],
+)
+
+cc_test(
+  name = "source_identity_test",
+  srcs = ["SourceIdentityTest.cpp"],
+  deps = [":source_identity"],
+)
+
 cc_test(
   name = "calibration_reference_frames_test",
   srcs = ["CalibrationReferenceFramesTest.cpp"],
@@ -1366,6 +1419,7 @@ cc_library(
   deps = [
     "//src/libs/common:baseline_config",
     "//src/libs/common:config_layers",
+    "//src/libs/common:config_path",
     "//src/libs/common:user_config",
     "@yaml-cpp",
     "//src/libs/common:status_macros",
@@ -1382,13 +1436,13 @@ cc_test(
         "//src/libs/common:baseline_config", "@opencv_linux//:opencv", "@yaml-cpp"],
 )
 
-# Calibration's stills against scripted Hugin tools, on the CPU: 20 to 45 s on a desktop, 65 s on the Jetson and 135 s
-# on a busy one.
+# Calibration's stills against scripted Hugin tools, on the CPU: 50 to 70 s on a desktop, 165 s on the Jetson, and
+# 374 s on a busy one.
 cc_test(
     name = "calibration_stills_test",
     timeout = "long",
     srcs = ["CalibrationStillsTest.cpp"],
-    deps = [":stitching_core", ":feature_matcher", ":game_config", ":player_frame_input_store", ":player_frame_selection",
-        ":test_camera_chapter", ":test_gopro_chapter", "//src/libs/common:baseline_config", "//src/libs/common:process",
-        "@opencv_linux//:opencv", "@yaml-cpp"],
+    deps = [":stitching_core", ":canvas_constraint_check", ":feature_matcher", ":game_config", ":player_frame_input_store",
+        ":player_frame_selection", ":test_camera_chapter", ":test_gopro_chapter", "//src/libs/common:baseline_config",
+        "//src/libs/common:process", "@opencv_linux//:opencv", "@yaml-cpp"],
 )

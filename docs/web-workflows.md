@@ -626,7 +626,10 @@ verified publication, while the source/settings admission fences still match.
 Cancellation or newer source/settings choices keep the previous selection.
 Next Play passes `source.cleaned: true` to controls staging only after verifying
 that Clean receipt. Native staging requires absent retired state and solve
-artifacts, then owns a fresh pending input solve. An incomplete source without
+artifacts, then owns a fresh pending input solve. The record
+`game.stitching.source_identity` is left out of that comparison and dropped
+from the staged config where Clean would have removed it, so a source that an
+older adapter cleaned still stages (`docs/camera-source-starts.md`). An incomplete source without
 this explicit receipt-backed marker is still rejected. Historical published
 calibrations are never deleted by cleaning a successor.
 

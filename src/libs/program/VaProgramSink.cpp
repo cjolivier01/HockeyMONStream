@@ -17,6 +17,7 @@
 #include <cstring>
 #include <mutex>
 
+#include "hstream/src/libs/common/GlPreviewSampling.h"
 #include "hstream/src/libs/common/PacedPlayback.h"
 #include "hstream/src/libs/gpu/vaapi/VaElement.h"
 #include "hstream/src/libs/media/Mp4AudioEdit.h"
@@ -62,11 +63,12 @@ struct PreviewState {
   // What the GL callback has done since the sink was made: let a picture be
   // drawn, or cleared the window instead.
   std::atomic<uint64_t> pictures{0}, cleared{0};
+  std::atomic<bool> sampling_failed{false};
 };
 gboolean PreviewDraw(GstElement*, GstGLContext* context, GstSample* sample, gpointer data) noexcept {
   const auto& state = *static_cast<std::shared_ptr<PreviewState>*>(data);
   const auto epoch = std::atomic_load(&state->epoch);
-  const auto* buffer = sample ? gst_sample_get_buffer(sample) : nullptr;
+  auto* buffer = sample ? gst_sample_get_buffer(sample) : nullptr;
   const bool timed = buffer && GST_BUFFER_PTS_IS_VALID(buffer);
   const bool current = timed && GST_BUFFER_PTS(buffer) >= epoch->minimum_time;
   const bool drawable = !epoch->drawn_from || (timed && GST_BUFFER_PTS(buffer) >= epoch->drawn_from);
@@ -75,6 +77,10 @@ gboolean PreviewDraw(GstElement*, GstGLContext* context, GstSample* sample, gpoi
     context->gl_vtable->Clear(GL_COLOR_BUFFER_BIT);
     state->cleared.fetch_add(1, std::memory_order_relaxed);
     return TRUE; // Suppress glimagesink's video drawing, including exposes.
+  }
+  if (sample && !hm::preview::FilterGlPreview(context, sample)) {
+    state->sampling_failed.store(true, std::memory_order_release);
+    return TRUE;
   }
   if (current)
     epoch->observed.store(true, std::memory_order_release);
@@ -136,6 +142,8 @@ struct VaProgramSink::Impl {
     return status;
   }
   absl::Status Poll(bool submitting = false) {
+    if (preview && preview->sampling_failed.load(std::memory_order_acquire))
+      return Retire(absl::UnavailableError("Could not filter the native GL preview"));
     if (cancelled.load(std::memory_order_relaxed))
       return absl::CancelledError("Program output cancelled");
     if (retired)
@@ -214,7 +222,9 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
       if (config.pool_frames < 2)
         return absl::InvalidArgumentError(
             "GL preview requires two surfaces so a displayed frame cannot block its replacement");
-      graph = "appsrc name=frames format=time ! glupload ! glcolorconvert ! glimagesink name=output";
+      graph =
+          "appsrc name=frames format=time ! glupload ! glcolorconvert ! "
+          "video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D ! glimagesink name=output";
       break;
     default:
       return absl::InvalidArgumentError("Unknown Program output kind");

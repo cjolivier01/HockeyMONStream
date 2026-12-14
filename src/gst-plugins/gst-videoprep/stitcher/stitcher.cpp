@@ -2740,10 +2740,15 @@ absl::Status StitcherPriv::GenerateOutput(
           } discard_unused_rink_model{rink_model_};
           if (requested_time != "auto") {
             if (mask_preparation_) {
-              // What inference allocates on the GPU still comes before the
-              // session, as when they were made in turn: a GPU without room for
-              // all of it keeps these and runs the model on the CPU. A creation
-              // adopted from an earlier attempt began after the same allocations.
+              // What inference allocates on the GPU comes before a session this
+              // attempt starts, as when they were made in turn: a GPU without
+              // room for all of it keeps these and runs the model on the CPU.
+              // A creation adopted from an earlier attempt began after that
+              // attempt's allocations. The rotation scratch stays from one
+              // attempt to the next, so the order holds for it. The 8-bit
+              // canvas does not: the earlier attempt released it after
+              // create_field_mask, and it is allocated again here, when the
+              // adopted creation may already have its memory.
               if (stitcher_rgb10_fp16_)
                 HM_RETURN_IF_ERROR(use_mask_canvas());
               else if (rotates_stitched_output(applied_post_stitch_rotation))

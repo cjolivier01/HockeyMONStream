@@ -21,6 +21,7 @@
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QGridLayout>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QLineEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QVBoxLayout>
 
@@ -58,6 +59,35 @@ hm::stitching::StitchProjectionFraming withoutCrop(hm::stitching::StitchProjecti
   framing.crop = kFullCrop;
   framing.auto_crop = false;
   return framing;
+}
+
+// Whether a trim field already holds the value setValue(trim) would give it.
+// The field rounds a value to its decimals and keeps it inside its range.
+bool showsTrim(const QDoubleSpinBox& field, double trim) {
+  return field.textFromValue(field.value()) == field.textFromValue(std::clamp(trim, field.minimum(), field.maximum()));
+}
+
+// Whether a trim field shows a number it has refused, and so not the value it
+// holds. Undo and redo bring back a number without regard to the field's
+// range, and one that is above the maximum by now stays in the field while
+// its value stays what it was. An emptied field shows no number. The
+// validator refuses it too once the opposite edge leaves the field a single
+// value, and it is still a field about to be typed in.
+bool showsRefusedNumber(const QDoubleSpinBox& field) {
+  if (field.cleanText().isEmpty())
+    return false;
+  QString text = field.text();
+  int cursor = 0;
+  const QValidator::State state = field.validate(text, cursor);
+  // A refused number fits again once the opposite edge has moved back far
+  // enough. The validator accepts it then, but the field never took it: its
+  // value is still the trim, and it would take the number at Return or when
+  // the focus leaves it, as a trim the preview never showed. A number being
+  // typed is not such a number: it is the field's value from the moment the
+  // field accepts it.
+  return state == QValidator::Invalid ||
+      (state == QValidator::Acceptable &&
+       field.textFromValue(field.valueFromText(field.text())) != field.textFromValue(field.value()));
 }
 
 // How long a dialog that is going away waits for a running estimate to finish
@@ -468,9 +498,30 @@ ProjectionCropDialog::ProjectionCropDialog(
     spin->setSuffix(" %");
     label->setBuddy(spin);
     edges_[index] = spin;
+    // Redo in Qt's line edit can leave a selection that starts before the
+    // text: selectionStart() is -1 while text is selected. The next key then
+    // removes the wrong characters, and the line edit can be left with a text
+    // the spin box was never told about, which Return then takes for the
+    // trim. A focused trim field is no longer rewritten after every digit, so
+    // it keeps its undo history and redo can leave it that way. The selection
+    // is dropped as it appears, and the next key is typed at the cursor.
+    auto* edit = spin->findChild<QLineEdit*>();
+    connect(edit, &QLineEdit::textChanged, edit, [edit]() {
+      if (edit->hasSelectedText() && edit->selectionStart() < 0)
+        edit->deselect();
+    });
     controls->addWidget(label, 1 + index / 2, (index % 2) * 2);
     controls->addWidget(spin, 1 + index / 2, (index % 2) * 2 + 1);
-    connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, index](double trim) {
+    connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, index, spin](double trim) {
+      // Return makes the field report its value again, changed or not, and the
+      // key then goes on to the dialog, which presses Use crop if it is
+      // enabled. Only a trim that changes is an edit: a report of the trim the
+      // rectangle already has does not make an untouched rectangle the
+      // operator's own, which would end the wait for Auto's rectangle in the
+      // same key press that then answers with the rectangle it left.
+      const double held = (index == 1 || index == 3 ? 1 - manual_crop_[index] : manual_crop_[index]) * 100;
+      if (spin->textFromValue(trim) == spin->textFromValue(held))
+        return;
       manual_crop_[index] = (index == 1 || index == 3) ? 1 - trim / 100 : trim / 100;
       manual_edited_ = true;
       manual_waiting_for_auto_ = false;
@@ -596,7 +647,25 @@ void ProjectionCropDialog::syncControls() {
     const size_t opposite = index ^ 1;
     const double other_trim = opposite == 1 || opposite == 3 ? 1 - shown[opposite] : shown[opposite];
     edges_[index]->setMaximum(std::max(0.0, 100 - other_trim * 100 - kMinimumSpan * 100));
-    edges_[index]->setValue((index == 1 || index == 3 ? 1 - shown[index] : shown[index]) * 100);
+    const double trim = (index == 1 || index == 3 ? 1 - shown[index] : shown[index]) * 100;
+    // The field the operator is typing in keeps its text and its cursor while
+    // its value stays what it is, as the focused input does in the browser's
+    // editor: setValue() would write the old number back into a field emptied
+    // to retype it, and give a number four decimals after its first digit. The
+    // new maximum above does neither while the value still fits under it. A
+    // value that does change is written into a focused field too: the
+    // estimate's rectangle replacing an untouched one, and a drag on the
+    // preview, which does not take the keyboard focus. So is the trim over a
+    // number the field has refused, which undo or redo can leave in it. That
+    // trim is then selected, as Return selects the value it has written:
+    // setValue() keeps the length of the field's selection, the number undo
+    // brought back comes back selected, and over a shorter trim that selection
+    // reaches into the suffix, where the field refuses what is typed over it.
+    const bool refused = edges_[index]->hasFocus() && showsRefusedNumber(*edges_[index]);
+    if (!edges_[index]->hasFocus() || refused || !showsTrim(*edges_[index], trim))
+      edges_[index]->setValue(trim);
+    if (refused)
+      edges_[index]->selectAll();
     edges_[index]->setEnabled(manual && (index >= 2 || !keep_width_->isChecked()));
     edges_[index]->setToolTip(
         !manual ? "Choose Manual to adjust the crop edges."
