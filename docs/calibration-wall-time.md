@@ -1596,8 +1596,8 @@ and on local disk:
 | this change | 5.8 | 0.17 | 1.36 | 1.65 | 0.00 | 0.02 | 0.42 | 0.59 | 2.83 |
 
 One more run on the NFS home, of the change as it stands since a still's
-scratch name goes before the publication (below), on a host that did
-nothing else. No base run was taken beside it:
+scratch name goes before the publication (below), begun with the host idle.
+No base run was taken beside it:
 
 | Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
