@@ -26,6 +26,17 @@ RESULTS = ['Camera left: 100 frames in 2.500 s, 40.00 FPS',
            'Camera right: 100 frames in 2.400 s, 41.67 FPS',
            'Total: 2 cameras, 200 frames in 2.500 s',
            'Simultaneous decode: 40.00 FPS (slowest camera: left)']
+# A timed run: what the benchmark says as its decoders start, a camera inside its warmup
+# and one past it, whose count has started again from the end of the warmup.
+TIMING = 'Timing: 60 s per camera, the first 20 s not counted (warmup)'
+WARMING = 'Camera left: decoded 4000 frames, 200.00 FPS (warmup)'
+MEASURING = 'Camera right: decoded 450 frames, 225.00 FPS'
+# The header the script puts above a run: its GPU stages, with the one under test in brackets.
+HEADER = ['Pipeline: [DEC (NVDEC · one per camera)] ━▶ discard · not run: STITCH, DETECT, TRACK, CROP, ENC',
+          '          [stage] is the one being measured.']
+# The same line for a stream that cannot show its arrow.
+ASCII_HEADER = ['Pipeline: [DEC (NVDEC, one per camera)] -> discard, not run: STITCH, DETECT, TRACK, CROP, ENC',
+                HEADER[1]]
 NOTE = 'plugin note on stdout [not markup]'
 FAILURE = 'Decode benchmark: /games/example/GX020001.MP4: damaged chapter'
 # What hstream-cli --benchmark-decode writes, with a line on each stream that the display does not know.
@@ -90,9 +101,9 @@ def fixture(root, body, backend=''):
     return binary
 
 
-def script(root):
-    """The script itself, pointed at the stand-in build beside root/run.sh."""
-    return [sys.executable, decode.__file__, '--game-id', 'example', '--frames=100', '--runner',
+def script(root, *options):
+    """The script itself, pointed at the stand-in build beside root/run.sh, counting frames unless told otherwise."""
+    return [sys.executable, decode.__file__, '--game-id', 'example', *(options or ('--frames=100',)), '--runner',
             str(root / 'run.sh')]
 
 
@@ -115,6 +126,11 @@ def kept(text):
     return text[text.rindex('\033[?25h'):]
 
 
+def kept_live(text):
+    """The live table as last drawn."""
+    return text[text.rindex('╭'):]
+
+
 def plain(text):
     return SGR.sub('', text)
 
@@ -122,12 +138,12 @@ def plain(text):
 class ScriptRun:
     """The script itself with a pseudo-terminal for stdout, as `make benchmark-decode` has in a shell."""
 
-    def __init__(self, root, stderr=None, **changes):
+    def __init__(self, root, stderr=None, options=(), **changes):
         self.root = root
         self.master, slave = pty.openpty()
         self.process = subprocess.Popen(
-            script(root), cwd=root, env=environment(GPU_TYPE='nvidia', **changes), stdin=subprocess.DEVNULL,
-            stdout=slave, stderr=slave if stderr is None else stderr)
+            script(root, *options), cwd=root, env=environment(GPU_TYPE='nvidia', **changes),
+            stdin=subprocess.DEVNULL, stdout=slave, stderr=slave if stderr is None else stderr)
         os.close(slave)
         self.chunks = []
         self.reader = threading.Thread(target=self.read, daemon=True)
@@ -172,8 +188,9 @@ class DecodeDisplayTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def display(self, stream, limit=100):
-        return decode.Display(bench.Console(stream), 'Hardware decode benchmark · example · nvidia · host', limit)
+    def display(self, stream, limit=100, **timing):
+        return decode.Display(bench.Console(stream), 'Hardware decode benchmark · example · nvidia · host', limit,
+                              **timing)
 
     def test_records_become_live_rows_then_a_results_table(self):
         stream = Terminal()
@@ -223,6 +240,84 @@ class DecodeDisplayTest(unittest.TestCase):
                 self.assertIn('decoding', text)
                 self.assertEqual('Frames ━' in text, bar)
                 self.assertEqual('40/100' in text, bar)
+
+    def test_warmup_records_show_a_camera_warming_up_then_measuring(self):
+        stream = Terminal()
+        display = self.display(stream, limit=None, seconds=60, warmup=20)
+        display.start()
+        for line in PLAYLISTS + [TIMING, WARMING, MEASURING]:
+            display.line(line)
+        display.tick(force=True)
+        live = stream.getvalue()
+        # Each row is the camera's own record: the run so far inside the warmup, the counted part after it.
+        rows = {cells[0]: ' '.join(cells[1:]) for cells in
+                (line.strip('│ ').split() for line in plain(live).splitlines())
+                if cells and cells[0] in ('left', 'right')}
+        self.assertEqual(rows, {'left': '2 4000 200.00 warming up', 'right': '1 450 225.00 measuring'})
+        self.assertIn(TIMING, live)  # What the run counts stays in the scrollback, as the benchmark said it.
+        # A timed run has a time bar and no frame bar.
+        self.assertIn('Time ━', plain(live))
+        self.assertIn('0/60 s', plain(live))
+        self.assertNotIn('Frames ━', plain(live))
+        display.line('Camera left: decoded 900 frames, 225.00 FPS')
+        display.tick(force=True)
+        self.assertRegex(plain(kept_live(stream.getvalue())), r'left +2 +900 +225\.00 +measuring')
+        for line in RESULTS:
+            display.line(line)
+        display.stop(True)
+        self.assertIn('Hardware decode results', kept(stream.getvalue()))
+        # Without a warmup there is nothing to tell apart: a camera is decoding.
+        stream = Terminal()
+        display = self.display(stream, limit=None, seconds=60)
+        display.start()
+        for line in PLAYLISTS[:1] + ['Timing: 60 s per camera', PROGRESS[0]]:
+            display.line(line)
+        display.tick(force=True)
+        display.stop(False)
+        self.assertRegex(plain(stream.getvalue()), r'left +2 +40 +40\.00 +decoding')
+
+    def test_time_bar_counts_from_the_timing_record_on_the_display_s_clock(self):
+        stream = Terminal()
+        display = self.display(stream, limit=None, seconds=60, warmup=20)
+        display.start()
+        display.line(PLAYLISTS[0])
+        display.tick(force=True)
+        self.assertNotIn('Time ━', plain(stream.getvalue()))  # The decoders have not started.
+        with mock.patch.object(decode.time, 'monotonic', return_value=1000.0):
+            display.line(TIMING)
+        for now, shown in ((1023.7, '23/60 s'), (1059.9, '59/60 s'), (1100.0, '60/60 s')):
+            with mock.patch.object(decode.time, 'monotonic', return_value=now):
+                display.tick(force=True)
+            self.assertIn(shown, plain(kept_live(stream.getvalue())))
+        display.stop(False)
+
+    def test_header_and_panel_draw_the_decoders_as_the_stage_under_test(self):
+        stream = Terminal()
+        display = self.display(stream)
+        display.start()
+        opening = stream.getvalue()
+        header = plain(opening[:opening.index('╭')])
+        self.assertEqual(header.splitlines()[2:4], HEADER)
+        self.assertNotIn('baseline', header)  # This benchmark has none to speak of.
+        # The decoders are the stage under test: in brackets on the line, in its own colour in both drawings.
+        self.assertRegex(opening, r'\033\[1;35m\[DEC')
+        # Until the benchmark names the cameras the panel says one decoder each; then how many.
+        self.assertIn('NVDEC · one per camera', plain(opening))
+        self.assertNotIn('DEC ×', plain(opening))
+        for line in PLAYLISTS:
+            display.line(line)
+        display.tick(force=True)
+        panel = kept_live(stream.getvalue())
+        self.assertRegex(panel, r'\033\[1;35mDEC ×2')
+        self.assertRegex(plain(panel), r'┃ DEC ×2 ┃ ━▶ discard')
+        self.assertIn('not run: STITCH, DETECT, TRACK, CROP, ENC', plain(panel))
+        display.stop(False)
+        # Each backend names its own decoder.
+        stream = Terminal()
+        display = decode.Display(bench.Console(stream), 'title', backend='amd')
+        display.start()
+        display.stop(False)
+        self.assertIn('Pipeline: [DEC (VA-API · one per camera)] ━▶ discard', plain(stream.getvalue()))
 
     def test_elapsed_time_is_the_display_s_own_clock(self):
         stream = Terminal()
@@ -426,8 +521,27 @@ class DecodeDisplayTest(unittest.TestCase):
                     decode.main()
                 command, display, capture_stderr = supervise.call_args.args
                 self.assertEqual(command[1:], ARGUMENTS)
-                self.assertEqual(display.limit, 100)
+                self.assertEqual((display.limit, display.seconds, display.warmup, display.backend),
+                                 (100, 0, 0, 'nvidia'))
                 self.assertIs(capture_stderr, captured)
+
+    def test_display_is_told_how_the_run_is_timed(self):
+        for options, expected in (((), (None, 60, 20)), (('--seconds=30', '--warmup=5'), (None, 30, 5)),
+                                  (('--seconds=0',), (None, 0, 20)), (('--frames=100',), (100, 0, 0)),
+                                  # After a warmup the benchmark's counts no longer run up to the frame limit.
+                                  (('--frames=100', '--warmup=2'), (None, 0, 2))):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture(root, COMPLETE)
+                argv = script(root, *(options or ('--game-id=example',)))[1:]
+                with mock.patch.object(sys, 'argv', argv), mock.patch.dict(os.environ, {'GPU_TYPE': 'amd'}), \
+                     mock.patch.object(bench, 'check_backend'), \
+                     mock.patch.object(decode, 'terminal_display', return_value=True), \
+                     mock.patch.object(decode, 'supervise', return_value=0) as supervise:
+                    decode.main()
+                display = supervise.call_args.args[1]
+                self.assertEqual((display.limit, display.seconds, display.warmup), expected)
+                self.assertEqual(display.backend, 'amd')
 
     def test_a_dead_stream_cannot_change_the_exit_status(self):
         read, write = os.pipe()
@@ -457,12 +571,14 @@ class DecodeScriptTest(unittest.TestCase):
         self.assertEqual(text.count('\033[?25l'), text.count('\033[?25h'))
 
     def test_redirected_output_is_the_native_lines(self):
-        lines = ['Benchmarking nvidia hardware decode'] + PLAYLISTS + PROGRESS + [NOTE] + RESULTS
+        native = PLAYLISTS + PROGRESS + [NOTE] + RESULTS
+        lines = ['Benchmarking nvidia hardware decode'] + HEADER + native
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             fixture(root, COMPLETE)
             run = subprocess.run(script(root), env=environment(GPU_TYPE='nvidia'), stdin=subprocess.DEVNULL,
                                  capture_output=True, text=True, timeout=30)
+            # The script's header, then what the benchmark wrote, line for line.
             self.assertEqual((run.returncode, run.stdout, run.stderr),
                              (0, '\n'.join(lines) + '\n', 'driver note on stderr\n'))
             # A terminal that asks for no colour, cannot be redrawn or cannot show the table's
@@ -473,8 +589,67 @@ class DecodeScriptTest(unittest.TestCase):
                     status, text = ScriptRun(root, **changes).finish()
                     self.assertEqual(status, 0, text)
                     self.assertNotIn('\033', text)
+                    # One that cannot show the pipeline's arrow gets the line in ASCII.
+                    header = ASCII_HEADER if 'PYTHONIOENCODING' in changes else HEADER
                     self.assertEqual(sorted(text.replace('\r\n', '\n').splitlines()),
-                                     sorted(lines + ['driver note on stderr']))
+                                     sorted(lines[:1] + header + native + ['driver note on stderr']))
+
+    def test_a_run_is_a_minute_with_a_warmup_unless_told_otherwise(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, 'print(" ".join(sys.argv[1:]))')
+
+            def launched(*options):
+                """What the script starts the benchmark with, or how it refuses the options."""
+                run = subprocess.run(script(root, *(options or ('--game-id=example',))),
+                                     env=environment(GPU_TYPE='nvidia'), stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=30)
+                return run.stdout.splitlines()[-1] if run.returncode == 0 else (run.returncode, run.stderr)
+
+            self.assertEqual(launched(), '--benchmark-decode example --seconds=60 --warmup=20')
+            self.assertEqual(launched('--seconds=30', '--warmup=5'),
+                             '--benchmark-decode example --seconds=30 --warmup=5')
+            self.assertEqual(launched('--seconds=90'), '--benchmark-decode example --seconds=90 --warmup=20')
+            self.assertEqual(launched('--seconds=30', '--warmup=0'), '--benchmark-decode example --seconds=30')
+            # No time limit is the complete playlists, still without their first seconds.
+            self.assertEqual(launched('--seconds=0'), '--benchmark-decode example --warmup=20')
+            self.assertEqual(launched('--seconds=0', '--warmup=0'), '--benchmark-decode example')
+            # A frame count is measured whole, as before, unless a warmup is asked for.
+            self.assertEqual(launched('--frames=100'), '--benchmark-decode example --frames=100')
+            self.assertEqual(launched('--frames=100', '--warmup=2'),
+                             '--benchmark-decode example --frames=100 --warmup=2')
+            for options, problem in ((('--frames=100', '--seconds=30'), 'Use either --frames or --seconds'),
+                                     (('--frames=100', '--seconds=0'), 'Use either --frames or --seconds'),
+                                     (('--frames=0',), '--frames must be positive'),
+                                     (('--seconds=10',), '--warmup (20) must be shorter than --seconds (10)'),
+                                     (('--seconds=10', '--warmup=10'), '--warmup (10) must be shorter than'),
+                                     (('--seconds=-1',), 'cannot be negative'),
+                                     (('--warmup=-1',), 'cannot be negative'),
+                                     (('--seconds=1.5',), 'invalid int value')):
+                with self.subTest(options=options):
+                    status, errors = launched(*options)
+                    self.assertEqual(status, 2)
+                    self.assertIn(problem, errors)
+
+    def test_timed_terminal_run_shows_the_warmup_and_the_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, f'''
+                import time
+                for line in {PLAYLISTS + [TIMING, WARMING, MEASURING]!r}:
+                    print(line, flush=True)
+                time.sleep(1.2)  # Long enough for the table to be drawn with these rows.
+                for line in {RESULTS!r}:
+                    print(line, flush=True)
+            ''')
+            status, text = ScriptRun(root, options=('--seconds=60', '--warmup=20')).finish()
+        self.assertEqual(status, 0, text)
+        shown = plain(text)
+        for label in HEADER + [TIMING, 'warming up', 'measuring', 'Time ━', '/60 s', 'DEC ×2']:
+            self.assertIn(label, shown)
+        self.assertNotIn('Frames ━', shown)
+        for label in ('Hardware decode results', RESULTS[2], RESULTS[3]):
+            self.assertIn(label, kept(text))
 
     def test_failing_child_status_and_stderr_come_through(self):
         with tempfile.TemporaryDirectory() as directory:

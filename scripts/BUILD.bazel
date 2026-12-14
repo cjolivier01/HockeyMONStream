@@ -232,6 +232,15 @@ py_test(
     main = "capture_stitching_projection_frames_test.py",
 )
 
+# The text drawing of a benchmark's GPU stages, shared by the benchmark drivers.
+py_test(
+    name = "benchmark_pipeline_test",
+    size = "small",
+    srcs = ["benchmark_pipeline.py", "benchmark_pipeline_test.py"],
+    imports = ["."],
+    main = "benchmark_pipeline_test.py",
+)
+
 py_test(
     name = "benchmark_stitching_test",
     size = "small",
@@ -246,7 +255,12 @@ py_test(
     name = "benchmark_decode_test",
     size = "small",
     timeout = "moderate",
-    srcs = ["benchmark_decode.py", "benchmark_decode_test.py", "benchmark_stitching.py"],
+    srcs = [
+        "benchmark_decode.py",
+        "benchmark_decode_test.py",
+        "benchmark_pipeline.py",
+        "benchmark_stitching.py",
+    ],
     imports = ["."],
     main = "benchmark_decode_test.py",
 )

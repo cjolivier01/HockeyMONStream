@@ -20,16 +20,39 @@ from rich.progress import BarColumn, Progress, TextColumn
 from rich.table import Table
 from rich.text import Text
 
+import benchmark_pipeline as pipeline
 import benchmark_stitching as bench
 
 # The native benchmark's own records. The rows show their counts and rates as written.
 PLAYLIST = re.compile(r"Camera (.+?): (\d+) chapter\(s\), starting at .+")
-PROGRESS = re.compile(r"Camera (.+?): decoded (\d+) frames, (\S+) FPS")
+# Inside its warmup a camera's record ends " (warmup)" and counts the run so far.
+# After it, the count and the rate are of what the result will count.
+PROGRESS = re.compile(r"Camera (.+?): decoded (\d+) frames, (\S+) FPS( \(warmup\))?")
 RESULT = re.compile(r"Camera (.+?): (\d+) frames in (\S+) s, (\S+) FPS")
 TOTAL = re.compile(r"Total: \d+ cameras, \d+ frames in \S+ s")
 HEADLINE = re.compile(r"Simultaneous decode: \S+ FPS \(slowest camera: (.+)\)")
+# Printed once, as the decoders start: how long the run is and what it leaves out.
+TIMING = re.compile(r"Timing: .+")
 # After the benchmark exits, a helper that inherited its pipes can hold them open.
 DRAIN_SECONDS = 5
+# One run of the benchmark, in wall seconds from the start of decoding, and the
+# part of it at the start that the rates leave out.
+SECONDS = 60
+WARMUP = 20
+
+
+def stages(backend, cameras=0):
+    """The GPU stages of the run: one hardware decoder per camera, and nothing after it."""
+    if cameras:
+        return [pipeline.stage("DEC", backend, count=cameras, role="measured")]
+    return [pipeline.stage("DEC", backend, "one per camera", role="measured")]
+
+
+def pipeline_lines(backend, encoding):
+    """The header's two lines: the pipeline, and what the brackets mean."""
+    # The legend's second half is about a baseline run, which this benchmark does not have.
+    return Text("Pipeline: ") + pipeline.line(stages(backend), encoding=encoding), \
+        Text(f"          {pipeline.LEGEND.partition(';')[0]}.")
 
 
 def terminal_display():
@@ -61,15 +84,18 @@ def detach_dead_streams():
 class Display:
     """Show the native benchmark's lines as a live table, then as its results."""
 
-    def __init__(self, console, title, limit=None):
+    def __init__(self, console, title, limit=None, seconds=0, warmup=0, backend="nvidia"):
         self.console, self.title, self.limit = console.console, title, limit
+        self.seconds, self.warmup, self.backend = seconds, warmup, backend
         self.cameras = {}
-        self.total = self.headline = self.live = None
+        self.total = self.headline = self.live = self.timed_from = None
         self.started = time.monotonic()
         self.last_refresh = 0
 
     def start(self):
         self.console.print(Text(f"\n{self.title}", style="bold cyan"))
+        for line in pipeline_lines(self.backend, getattr(self.console.file, "encoding", None) or "utf-8"):
+            self.console.print(line, soft_wrap=True)
         # Refresh by hand from the reader loop, at most twice a second: no
         # rendering thread runs beside the decoders or outlives a cancelled run.
         self.live = Live(self.render(), console=self.console, auto_refresh=False, transient=True)
@@ -86,7 +112,8 @@ class Display:
             self.camera(match[1])["chapters"] = match[2]
             self.show(text)  # The only record that names the recording's files.
         elif match := PROGRESS.fullmatch(text):
-            self.camera(match[1]).update(frames=int(match[2]), fps=match[3], state="decoding", last=text)
+            state = "warming up" if match[4] else "measuring" if self.warmup else "decoding"
+            self.camera(match[1]).update(frames=int(match[2]), fps=match[3], state=state, last=text)
         elif match := RESULT.fullmatch(text):
             self.camera(match[1]).update(
                 frames=int(match[2]), seconds=match[3], fps=match[4], state="done", last=text)
@@ -94,6 +121,10 @@ class Display:
             self.total = text
         elif match := HEADLINE.fullmatch(text):
             self.headline = (text, match[1])
+        elif TIMING.fullmatch(text):
+            # The decoders start as this is printed: the time bar counts from here.
+            self.timed_from = time.monotonic()
+            self.show(text)
         else:
             self.show(text)
             return
@@ -110,20 +141,28 @@ class Display:
             self.last_refresh = now
 
     def render(self):
-        parts = [Text(f"Elapsed {bench.duration(time.monotonic() - self.started)}", style="bold")]
+        # What the GPU is doing: the decoders, in the colour of the stage under test.
+        parts = [pipeline.diagram(stages(self.backend, len(self.cameras)), width=self.console.width - 4),
+                 Text(f"Elapsed {bench.duration(time.monotonic() - self.started)}", style="bold")]
+        progress = Progress(TextColumn("{task.description}"), BarColumn(bar_width=None),
+                            TextColumn("{task.fields[detail]}"), console=self.console, expand=True)
         if self.limit and self.cameras:
             total = self.limit * len(self.cameras)
             done = sum(min(row["frames"], self.limit) for row in self.cameras.values())
-            progress = Progress(TextColumn("{task.description}"), BarColumn(bar_width=None),
-                                TextColumn("{task.fields[detail]}"), console=self.console, expand=True)
             progress.add_task("Frames", total=total, completed=done, detail=f"{done}/{total}")
+            parts.append(progress)
+        elif self.seconds and self.timed_from is not None:
+            # The display's own clock against the time the benchmark was given; it measures nothing.
+            done = min(self.seconds, int(time.monotonic() - self.timed_from))
+            progress.add_task("Time", total=self.seconds, completed=done, detail=f"{done}/{self.seconds} s")
             parts.append(progress)
         table = Table(box=box.SIMPLE, expand=True, padding=(0, 1))
         for title, justify in (("Camera", "left"), ("Chapters", "right"), ("Frames", "right"),
                                ("Average FPS", "right"), ("Status", "left")):
             table.add_column(title, justify=justify)
         for name, row in self.cameras.items():
-            style = {"starting": "dim", "decoding": "bold cyan", "done": "green"}[row["state"]]
+            style = {"starting": "dim", "warming up": "yellow", "measuring": "bold cyan", "decoding": "bold cyan",
+                     "done": "green"}[row["state"]]
             frames = f"{row['frames']}/{self.limit}" if self.limit else str(row["frames"])
             table.add_row(name, row["chapters"], frames, row["fps"] or "—", Text(row["state"], style=style))
         if not self.cameras:
@@ -230,7 +269,12 @@ def supervise(command, display, capture_stderr):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game-id", required=True)
-    parser.add_argument("--frames", type=int, help="maximum decoded frames per camera (default: complete playlists)")
+    parser.add_argument("--seconds", type=int,
+                        help=f"wall seconds of decoding per run (default: {SECONDS}; 0 decodes the complete playlists)")
+    parser.add_argument("--warmup", type=int,
+                        help=f"wall seconds at the start of the run that the rates leave out "
+                             f"(default: {WARMUP}, or 0 with --frames)")
+    parser.add_argument("--frames", type=int, help="decoded frames per camera, in place of --seconds")
     parser.add_argument("--build", action="store_true")
     parser.add_argument("--runner", type=Path, help="run.sh beside an existing build's bazel-bin")
     parser.add_argument("--bazel", default=os.environ.get("BAZEL", "bazelisk"))
@@ -239,6 +283,15 @@ def main():
     args = parser.parse_args()
     if args.frames is not None and args.frames < 1:
         parser.error("--frames must be positive")
+    if args.frames is not None and args.seconds is not None:
+        parser.error("Use either --frames or --seconds")
+    # A frame count is a run of its own length, measured whole unless a warmup is asked for.
+    seconds = 0 if args.frames is not None else SECONDS if args.seconds is None else args.seconds
+    warmup = (0 if args.frames is not None else WARMUP) if args.warmup is None else args.warmup
+    if seconds < 0 or warmup < 0:
+        parser.error("--seconds and --warmup cannot be negative")
+    if seconds and warmup >= seconds:
+        parser.error(f"--warmup ({warmup}) must be shorter than --seconds ({seconds})")
     if args.build and args.runner:
         parser.error("Use either --build or --runner")
     args.gpu_type = bench.gpu_type(os.environ.get("GPU_TYPE"))
@@ -250,12 +303,17 @@ def main():
         command = [str(binary), "--benchmark-decode", args.game_id]
         if args.frames is not None:
             command.append(f"--frames={args.frames}")
+        elif seconds:
+            command.append(f"--seconds={seconds}")
+        if warmup:
+            command.append(f"--warmup={warmup}")
         if terminal_display():
             title = f"Hardware decode benchmark · {args.game_id} · {args.gpu_type} · {platform.node()}"
+            # After a warmup the benchmark counts from its end, so its counts no longer run up to --frames.
+            display = Display(bench.CONSOLE, title, None if warmup else args.frames, seconds, warmup, args.gpu_type)
             # The child's stderr would be drawn over the table when it is a terminal; sent
             # anywhere else it stays the child's own. Python has no sys.stderr for a closed descriptor.
-            status = supervise(command, Display(bench.CONSOLE, title, args.frames),
-                               sys.stderr is not None and sys.stderr.isatty())
+            status = supervise(command, display, sys.stderr is not None and sys.stderr.isatty())
             if status < 0:
                 try:
                     reason = f"was ended by {signal.Signals(-status).name}"
@@ -267,8 +325,11 @@ def main():
                 bench.Console(sys.stderr).write(f"hstream-cli exited with status {status}", "1;31")
                 raise SystemExit(status)
             return
-    # Redirected output is the native benchmark's own, line for line.
-    print(f"Benchmarking {args.gpu_type} hardware decode", flush=True)
+    # Redirected output is the native benchmark's own, line for line, under this header.
+    print(f"Benchmarking {args.gpu_type} hardware decode")
+    for line in pipeline_lines(args.gpu_type, getattr(sys.stdout, "encoding", None)):
+        print(line.plain)
+    sys.stdout.flush()
     os.execv(binary, command)
 
 
