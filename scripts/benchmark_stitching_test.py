@@ -138,6 +138,24 @@ Missing plugins
         with mock.patch.dict(os.environ, {'NO_COLOR': '', 'TERM': 'xterm'}):
             self.assertFalse(bench.Console(Terminal()).color)
 
+    def test_amd_stitching_build_prepares_va_runtime_or_honors_explicit_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = SimpleNamespace(build_root=root, bazel="bazelisk", gpu_type="amd")
+            env = {"AMD_GSTREAMER_PREFIX": str(root / "va"), "ROCM_PATH": "/opt/rocm-versioned"}
+            with mock.patch.dict(os.environ, env, clear=True), \
+                 mock.patch.object(bench.shutil, "copy2"), mock.patch.object(bench, "run_build_command") as run:
+                bench.build_runtime(args, prepare_stitching=True)
+                self.assertEqual(run.call_args_list[0].args[0][-1], "private-amd-gstreamer")
+                self.assertIn("--repo_env=ROCM_PATH=/opt/rocm-versioned", run.call_args.args[0])
+                self.assertEqual(os.environ["HSTREAM_AMD_VA_RUNTIME"], env["AMD_GSTREAMER_PREFIX"])
+                run.reset_mock()
+                os.environ["HSTREAM_AMD_VA_RUNTIME"] = "/pinned"
+                bench.build_runtime(args, prepare_stitching=True)
+                run.assert_called_once()
+                self.assertIn("--config=rocm", run.call_args.args[0])
+                self.assertEqual(os.environ["HSTREAM_AMD_VA_RUNTIME"], "/pinned")
+
     def test_build_obeys_color_policy(self):
         for color in (False, True):
             with self.subTest(color=color), tempfile.TemporaryDirectory() as directory:

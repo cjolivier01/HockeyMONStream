@@ -9,6 +9,30 @@ import sys
 import tempfile
 
 
+def check_amd_stitching_bounds(cli, configs, root, env):
+    state = root / "n2/_hockeymon"
+    state.mkdir()
+    (state / "config.yaml").write_text(
+        "game:\n  videos: {left: [cam1/GX010001.MP4], right: [cam2/GX010002.MP4]}\n"
+        "  stitching: {frame_offsets: {left: 0, right: 0}}\n")
+    cmd = [cli, "--benchmark-stitching", "--game-id=n2", "--enable-sinks=FAKE",
+           "--options=stitching.enabled=false", "--start-time=0"]
+    for options, expected in [
+        (["--time-limit=0.1"], 3),
+        (["--clip-end-time=0.1"], 4),
+        (["--clip-end-time=0.1", "--time-limit=0.1", "-c", str(configs / "ds_hockey_app_config.yaml")], 4),
+    ]:
+        run = subprocess.run(cmd + options, env=env, capture_output=True, text=True, timeout=60)
+        assert run.returncode == 0, run.stderr
+        assert f"HSTREAM_STITCH_BENCHMARK_COMPLETE frames={expected}\n" in run.stdout, run.stdout
+    for options, expected in [
+        (["--clip-end-time=0.2", "--time-limit=0.1"], "--time-limit ends before --clip-end-time"),
+        (["--time-limit=0.1", "-c", str(root / "missing.yaml")], "missing.yaml"),
+    ]:
+        run = subprocess.run(cmd + options, env=env, capture_output=True, text=True, timeout=60)
+        assert run.returncode and expected in run.stderr, run
+
+
 def main(cli, configs):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -58,6 +82,8 @@ def main(cli, configs):
             assert run.returncode == 0, run.stderr
             assert f"Total: {len(roles)} cameras, {11 * len(roles)} frames" in run.stdout, run.stdout
             assert (state / "config.yaml").read_text() == config
+        if subprocess.check_output([cli, "--benchmark-backend"], env=env, text=True).strip() == "amd":
+            check_amd_stitching_bounds(cli, configs, root, env)
         # The second chapter fails after a healthy chapter has already been counted.
         bad = root / "n4/cam1/GX020001.MP4"
         bad.unlink()

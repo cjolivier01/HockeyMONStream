@@ -175,6 +175,7 @@ BENCHMARK_ARGS ?=
 .PHONY: benchmark-stitching benchmark-decode
 benchmark-stitching benchmark-decode: export ROCM_PATH := $(ROCM_PATH)
 benchmark-stitching benchmark-decode: export MIGRAPHX_PATH := $(MIGRAPHX_PATH)
+benchmark-stitching: export AMD_GSTREAMER_PREFIX := $(AMD_GSTREAMER_PREFIX)
 benchmark-decode:
 	@test -n "$$GAME_ID" || { echo 'Usage: make benchmark-decode GAME_ID=<game> [GPU_TYPE=amd|nvidia]' >&2; exit 2; }
 	@python3 scripts/benchmark_decode.py --build --game-id "$$GAME_ID" $(BENCHMARK_ARGS)

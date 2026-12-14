@@ -7,6 +7,8 @@ make benchmark-stitching GAME_ID=caha-golden-bears
 ```
 
 The target builds `hstream-cli` for NVIDIA desktop, ARM64/SBSA, Jetson or AMD ROCm.
+On AMD it also prepares Program’s private GStreamer VA runtime, or uses the
+runtime selected with `HSTREAM_AMD_VA_RUNTIME`.
 Both `benchmark-stitching` and `benchmark-decode` select NVIDIA when present and AMD
 on AMD-only hosts. Use `GPU_TYPE=amd` or `GPU_TYPE=nvidia` to override detection.
 The stitching benchmark runs Laplacian, alpha and hard seam with minimize blend
@@ -104,7 +106,8 @@ offsets for all seven cases. The baseline discards the synchronized pairs after
 VA conversion. The six stitching cases also run the production HIP FP16
 stitcher and release each completed panorama. They preserve saved map geometry,
 Laplacian levels and alpha feathering. The runner verifies the resolved seam
-and minimize setting for each case. AMD reports pair FPS and samples the
+and minimize setting for each case. AMD divides completed pairs by the native elapsed time in the steady window
+and samples the
 selected DRM device's GPU and memory busy counters when the driver exposes them.
 Decoder utilization and SM occupancy remain unavailable on AMD.
 

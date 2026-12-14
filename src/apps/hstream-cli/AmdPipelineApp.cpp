@@ -248,7 +248,7 @@ hm::pano::BlendSettings StitchBlend(const hm::program::ProgramLaunchConfig& laun
 
 void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
   Require(
-      args.sinks == std::set<std::string>{"FAKE"} && args.limit && !args.realtime,
+      args.sinks == std::set<std::string>{"FAKE"} && (args.limit || args.clip_end) && !args.realtime,
       "Stitching benchmark requires FAKE output and a finite video duration");
   const auto root = Take(hm::baseline_config::resolve_root());
   const auto launch = Take(
@@ -261,6 +261,8 @@ void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
   const auto& cfg = launch.configuration.values;
   const auto start =
       args.start ? *args.start : hm::hhmmss_to_nanoseconds(cfg["playback"]["start_seconds"].as<std::string>());
+  if (args.clip_end)
+    Take(hm::ClipEndWatchdogSeconds(start, *args.clip_end, args.limit.value_or(0)));
   const int interval = cfg["pipeline"]["application"]["perf-measurement-interval-sec"].as<int>();
   Require(interval > 0, "Benchmark FPS interval must be positive");
   const auto node = RenderNode(launch.amd.gpu_id);
@@ -270,9 +272,6 @@ void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
           {{Reader(launch, 0, node), Reader(launch, 1, node)}, launch.chapters, launch.frame_offsets}, {}));
   Require(start < source->duration(), "Benchmark starts past the end of the camera pair");
   Status(source->Seek(start));
-  const auto end = std::min(source->duration(), args.clip_end.value_or(source->duration()));
-  Require(start < end, "Benchmark clip must end after its start");
-  const auto stop = start + std::min(*args.limit, end - start);
   std::unique_ptr<hm::program::AmdStitcher> stitcher;
   if (cfg["stitching"]["enabled"].as<bool>()) {
     stitcher = Take(
@@ -301,8 +300,6 @@ void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
   auto last = begin;
   uint64_t frames = 0, previous = 0;
   while (auto pair = Take(source->Read())) {
-    if (pair->time >= stop)
-      break;
     if (stitcher) {
       const auto& a = pair->cameras[0];
       const auto& b = pair->cameras[1];
@@ -320,6 +317,9 @@ void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
       previous = frames;
       last = now;
     }
+    // Match Program's inclusive absolute endpoint or its completed video duration.
+    if (args.clip_end ? pair->time >= *args.clip_end : pair->time + pair->duration - start >= *args.limit)
+      break;
   }
   Require(frames != 0, "No frames in the benchmark interval");
   g_print("HSTREAM_STITCH_BENCHMARK_COMPLETE frames=%" G_GUINT64_FORMAT "\n", frames);

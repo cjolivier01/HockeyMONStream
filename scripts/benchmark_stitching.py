@@ -422,7 +422,20 @@ def gpu_type(override=None, pci=Path("/sys/bus/pci/devices"), tegra=Path("/etc/n
     raise ValueError("No NVIDIA or AMD GPU detected. Set GPU_TYPE=amd or GPU_TYPE=nvidia to select a build.")
 
 
-def build_runtime(args):
+def run_build_command(argv):
+    process = subprocess.Popen(argv, cwd=REPO, start_new_session=True)
+    try:
+        while process.poll() is None:
+            check_cancelled()
+            time.sleep(0.1)
+        check_cancelled()
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, argv)
+    finally:
+        stop_group(process)
+
+
+def build_runtime(args, *, prepare_stitching=False):
     """Keep host-specific binaries and launch links out of a shared checkout."""
     key = hashlib.sha256(str(REPO).encode()).hexdigest()[:16]
     root = args.build_root.expanduser().resolve()
@@ -431,6 +444,11 @@ def build_runtime(args):
     flags = ["--config=opt"]
     flags += [f"--color={'yes' if CONSOLE.color else 'no'}", f"--curses={'yes' if CONSOLE.color else 'no'}"]
     if args.gpu_type == "amd":
+        if prepare_stitching and not os.environ.get("HSTREAM_AMD_VA_RUNTIME"):
+            # Synchronized VA readers need the same linear P010 DMA-BUF export as Program.
+            run_build_command(["make", "--no-print-directory", "private-amd-gstreamer"])
+            if prefix := os.environ.get("AMD_GSTREAMER_PREFIX"):
+                os.environ["HSTREAM_AMD_VA_RUNTIME"] = str(Path(prefix).expanduser().resolve())
         flags.append("--config=rocm")
         for variable in ("ROCM_PATH", "MIGRAPHX_PATH"):
             if os.environ.get(variable):
@@ -447,16 +465,7 @@ def build_runtime(args):
     argv = shlex.split(args.bazel) + [f"--output_user_root={root}", "build"] + flags
     argv += [f"--symlink_prefix={runtime}/bazel-", "//src/apps/hstream-cli:hstream-cli"]
     CONSOLE.write("Building the native release CLI", "1;36")
-    process = subprocess.Popen(argv, cwd=REPO, start_new_session=True)
-    try:
-        while process.poll() is None:
-            check_cancelled()
-            time.sleep(0.1)
-        check_cancelled()
-        if process.returncode:
-            raise subprocess.CalledProcessError(process.returncode, argv)
-    finally:
-        stop_group(process)
+    run_build_command(argv)
     shutil.copy2(REPO / "run.sh", runtime / "run.sh")
     for name in ("configs", "scripts"):
         link = runtime / name
@@ -1112,7 +1121,7 @@ def main(argv=None):
     if args.build and args.runner:
         parser.error("Use either --build or --runner")
     args.gpu_type = gpu_type(os.environ.get("GPU_TYPE"))
-    args.runner = (build_runtime(args) if args.build else args.runner or REPO / "run.sh").resolve()
+    args.runner = (build_runtime(args, prepare_stitching=True) if args.build else args.runner or REPO / "run.sh").resolve()
     binary = args.runner.parent / "bazel-bin/src/apps/hstream-cli/hstream-cli"
     if not binary.is_file():
         parser.error(f"Build hstream-cli first: missing {binary}")
