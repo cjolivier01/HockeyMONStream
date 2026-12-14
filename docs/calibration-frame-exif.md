@@ -275,6 +275,14 @@ a pass that is given up starts again from them, and so does a later attempt
 of the same pair. An attempt that fails after it ends the solve, so nothing
 asks for them again.
 
+On NFS a name that some process still holds open is renamed, not removed,
+and its file keeps both names until that process lets go. Nothing should
+hold a still's scratch name at that point of a solve: its encoder has closed
+it, and the ExifTool and Hugin processes that were started while it was open
+have ended. A solve of GoPro chapters on the NFS home had both stills at one
+link when it released the lock (`docs/calibration-wall-time.md`). A solve
+whose chapters ExifTool has to read was not run there.
+
 Where the file system makes no hard link the still is copied as before, and
 so is every retained input, from a selected-frame bundle or a match set:
 those files belong to their bundles and must not come to share a file with a
