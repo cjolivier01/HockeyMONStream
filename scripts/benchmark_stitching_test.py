@@ -142,13 +142,16 @@ Missing plugins
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             args = SimpleNamespace(build_root=root, bazel="bazelisk", gpu_type="amd")
-            env = {"AMD_GSTREAMER_PREFIX": str(root / "va"), "ROCM_PATH": "/opt/rocm-versioned"}
+            env = {"AMD_GSTREAMER_CACHE_ROOT": "relative-cache", "AMD_GSTREAMER_RECIPE_REVISION": "9",
+                   "HOST_OS_VERSION": "26.04", "ROCM_PATH": "/opt/rocm-versioned"}
             with mock.patch.dict(os.environ, env, clear=True), \
                  mock.patch.object(bench.shutil, "copy2"), mock.patch.object(bench, "run_build_command") as run:
                 bench.build_runtime(args, prepare_stitching=True)
                 self.assertEqual(run.call_args_list[0].args[0][-1], "private-amd-gstreamer")
                 self.assertIn("--repo_env=ROCM_PATH=/opt/rocm-versioned", run.call_args.args[0])
-                self.assertEqual(os.environ["HSTREAM_AMD_VA_RUNTIME"], env["AMD_GSTREAMER_PREFIX"])
+                self.assertEqual(Path(os.environ["HSTREAM_AMD_VA_RUNTIME"]), bench.REPO / "relative-cache/gstva-26.04-r9")
+                self.assertIn("AMD_GSTREAMER_PREFIX=" + os.environ["HSTREAM_AMD_VA_RUNTIME"],
+                              run.call_args_list[0].args[0])
                 run.reset_mock()
                 os.environ["HSTREAM_AMD_VA_RUNTIME"] = "/pinned"
                 bench.build_runtime(args, prepare_stitching=True)

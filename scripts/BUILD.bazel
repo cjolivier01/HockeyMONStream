@@ -234,6 +234,7 @@ py_test(
     name = "benchmark_stitching_test",
     size = "small",
     srcs = ["benchmark_stitching.py", "benchmark_stitching_test.py"],
+    data = ["//:Makefile"],
     imports = ["."],
     main = "benchmark_stitching_test.py",
 )

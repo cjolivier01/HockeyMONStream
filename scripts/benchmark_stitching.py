@@ -446,9 +446,10 @@ def build_runtime(args, *, prepare_stitching=False):
     if args.gpu_type == "amd":
         if prepare_stitching and not os.environ.get("HSTREAM_AMD_VA_RUNTIME"):
             # Synchronized VA readers need the same linear P010 DMA-BUF export as Program.
-            run_build_command(["make", "--no-print-directory", "private-amd-gstreamer"])
-            if prefix := os.environ.get("AMD_GSTREAMER_PREFIX"):
-                os.environ["HSTREAM_AMD_VA_RUNTIME"] = str(Path(prefix).expanduser().resolve())
+            make = ["make", "--no-print-directory"]
+            prefix = subprocess.check_output(make + ["-s", "print-amd-gstreamer-prefix"], cwd=REPO, text=True).rstrip("\n")
+            run_build_command(make + [f"AMD_GSTREAMER_PREFIX={prefix}", "private-amd-gstreamer"])
+            os.environ["HSTREAM_AMD_VA_RUNTIME"] = prefix
         flags.append("--config=rocm")
         for variable in ("ROCM_PATH", "MIGRAPHX_PATH"):
             if os.environ.get(variable):
