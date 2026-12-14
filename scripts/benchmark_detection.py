@@ -168,10 +168,27 @@ class Console(bench.Console):
         super().__init__(stream)
         self.preparation = self.recording_fraction = self.recording_eta = None
         self.repetitions = self.warmup = 0
+        # A terminal Rich cannot redraw (TERM=unknown) gets the plain lines, and one that
+        # cannot show a character gets "?" for it rather than an error that ends the suite.
+        if self.console.is_dumb_terminal:
+            self.color = False
+        if hasattr(self.stream, "reconfigure"):
+            self.stream.reconfigure(errors="replace")
+
+    def drawn(self, draw):
+        """Draw, unless the terminal has gone: the signal that came with its loss is then the outcome."""
+        try:
+            return draw()
+        except OSError:
+            bench.check_cancelled()
+            raise
 
     def write(self, text="", color=None):
         # One statement per line, however long its engine path or error: logs get searched.
-        self.console.print(Text(text, style=self.STYLES.get(color, "")), soft_wrap=True)
+        self.drawn(lambda: self.console.print(Text(text, style=self.STYLES.get(color, "")), soft_wrap=True))
+
+    def tick(self, force=False):
+        self.drawn(lambda: bench.Console.tick(self, force))
 
     @contextmanager
     def watch(self, args, cases):
@@ -195,9 +212,9 @@ class Console(bench.Console):
         try:
             yield
         finally:
-            if self.live:
-                self.live.stop()
-                self.live = None
+            live, self.live = self.live, None
+            if live:
+                self.drawn(live.stop)
             runs = sum(row["done"] for row in self.rows.values())
             wanted = sum(args.repetitions for row in self.rows.values() if row["status"] != "unavailable")
             self.write(f"\nCompleted {runs}/{wanted} runs in {bench.duration(time.monotonic() - self.suite_started)}")
@@ -326,7 +343,8 @@ class Console(bench.Console):
         precisions = [p for p in PRECISIONS if any(case.precision == p for case in args.cases)]
 
         def matrix(title, cell):
-            table = Table(title=title, box=box.ROUNDED, header_style="bold cyan")
+            # Wide enough for its title, which Rich otherwise wraps to a narrow table.
+            table = Table(title=title, box=box.ROUNDED, header_style="bold cyan", min_width=len(title) + 2)
             table.add_column("Model")
             for precision in precisions:
                 table.add_column(precision.upper(), justify="right")
@@ -845,14 +863,31 @@ def main(argv=None):
     return 1 if args.failed else 0
 
 
-if __name__ == "__main__":
+def cli(argv=None):
+    """Run the suite under the cancellation handlers and return the command's exit status."""
     try:
         with bench.cancellation_handlers():
-            code = main()
+            return main(argv)
     except bench.Cancelled as error:
-        Console(sys.stderr).write(str(error), "1;31")
-        raise SystemExit(128 + error.number) from None
+        status, notice = 128 + error.number, str(error)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
-        Console(sys.stderr).write(str(error), "1;31")
-        raise SystemExit(1) from None
-    raise SystemExit(code)
+        status, notice = 1, str(error)
+    try:
+        Console(sys.stderr).write(notice, "1;31")
+    except (OSError, bench.Cancelled):
+        pass
+    # A terminal that has gone cannot take what is still buffered for it. Left alone,
+    # the interpreter's last flush fails and replaces the status with 120.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except (AttributeError, OSError, ValueError):
+            try:
+                os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+            except (AttributeError, OSError, ValueError):
+                pass
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli())

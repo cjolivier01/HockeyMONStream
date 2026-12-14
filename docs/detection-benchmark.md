@@ -105,9 +105,15 @@ On a terminal, Rich draws a live panel: suite progress, the current model and
 precision, engine building, warmup and measuring status, live FPS and GPU
 meters, and a row per case with its last FPS and GPU utilization. During an
 INT8 preparation it shows the stage, the samples taken and how far through the
-recording the pass is. Redirected output, `NO_COLOR` and `TERM=dumb` get plain
-progress lines with no escape sequences, one statement per line; a preparation
-logs each stage and every eighth of its samples.
+recording the pass is. Redirected output, `NO_COLOR`, `TERM=dumb` and a
+terminal Rich cannot redraw (`TERM=unknown`) get plain progress lines with no
+escape sequences, one statement per line; a preparation logs each stage and
+every eighth of its samples. A character the terminal's encoding lacks is
+written as `?`.
+
+SIGINT, SIGTERM and SIGHUP stop the active run or preparation, write the
+reports with the suite marked failed, and exit with 128 plus the signal number.
+A terminal that closes ends the suite the same way, as a hangup.
 
 The final tables give mean FPS per model and precision with the change against
 FP32, the mean GPU utilization while measuring, and bottleneck evidence.

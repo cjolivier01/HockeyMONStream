@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
+import errno
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import signal
 import subprocess
 import sys
 import tempfile
-import textwrap
 import time
 import unittest
 from types import SimpleNamespace
@@ -104,9 +106,48 @@ print("HSTREAM_INT8_READY " + json.dumps({"engine": engine, "manifest": bundle +
 '''
 
 
+# The command itself, with the hardware probes a test host does not have stubbed out.
+DRIVER = '''
+import sys
+sys.path.insert(0, {scripts!r})
+import benchmark_detection as detection, benchmark_stitching as bench
+bench.shutil.which = lambda _: None
+bench.gpu_name = lambda _: "NVIDIA Test GPU"
+bench.video_info = lambda _: {{"width": 3840, "height": 2160, "r_frame_rate": "60/1"}}
+raise SystemExit(detection.cli({argv!r}))
+'''
+# A stand-in runtime that answers the benchmark's questions and then runs without end.
+SLEEPER = '''#!/usr/bin/env python3
+import os, sys, time
+from pathlib import Path
+if sys.argv[1:] == ["--benchmark-backend"]:
+    print("nvidia"); sys.exit(0)
+if sys.argv[1:] == ["--tensorrt-runtime-info"]:
+    print("%s"); sys.exit(0)
+if sys.argv[1:2] == ["--resolve-engine-path"]:
+    print(sys.argv[2]); sys.exit(0)
+Path(os.environ["FIXTURE_PID"]).write_text(str(os.getpid()))
+time.sleep(300)
+''' % RUNTIME
+
+
 class Terminal(io.StringIO):
     def isatty(self):
         return True
+
+
+def gone(pid):
+    """Whether a process has ended; one that only waits to be reaped has."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+            if Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] == "Z":
+                return True
+        except (ProcessLookupError, FileNotFoundError):
+            return True
+        time.sleep(0.02)
+    return False
 
 
 def write_configs(root, models=MODELS, precisions=detection.PRECISIONS):
@@ -579,40 +620,15 @@ class DetectionBenchmarkTest(unittest.TestCase):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 environment, argv = self.fixture(root)
-                sleeper = textwrap.dedent('''\
-                    #!/usr/bin/env python3
-                    import os, sys, time
-                    from pathlib import Path
-                    if sys.argv[1:] == ["--benchmark-backend"]:
-                        print("nvidia"); sys.exit(0)
-                    if sys.argv[1:] == ["--tensorrt-runtime-info"]:
-                        print("%s"); sys.exit(0)
-                    if sys.argv[1:2] == ["--resolve-engine-path"]:
-                        print(sys.argv[2]); sys.exit(0)
-                    Path(os.environ["FIXTURE_PID"]).write_text(str(os.getpid()))
-                    time.sleep(60)
-                ''' % RUNTIME)
                 if stage == "prepare":
-                    (root / "preparer.py").write_text(sleeper)
+                    (root / "preparer.py").write_text(SLEEPER)
                 else:
                     for tool in (root / "build/run.sh", root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli"):
-                        tool.write_text(sleeper)
+                        tool.write_text(SLEEPER)
                     argv.append("--precisions=fp32")
                 environment["FIXTURE_PID"] = str(root / "fixture.pid")
                 driver = root / "driver.py"
-                driver.write_text(textwrap.dedent(f'''
-                    import sys
-                    sys.path.insert(0, {str(Path(detection.__file__).parent)!r})
-                    import benchmark_detection as detection, benchmark_stitching as bench
-                    bench.shutil.which = lambda _: None
-                    bench.gpu_name = lambda _: "NVIDIA Test GPU"
-                    bench.video_info = lambda _: {{"width": 3840, "height": 2160, "r_frame_rate": "60/1"}}
-                    try:
-                        with bench.cancellation_handlers():
-                            detection.main({argv!r})
-                    except bench.Cancelled as error:
-                        raise SystemExit(128 + error.number)
-                '''))
+                driver.write_text(DRIVER.format(scripts=str(Path(detection.__file__).parent), argv=argv))
                 parent = subprocess.Popen([sys.executable, str(driver)], env=environment, stdout=subprocess.DEVNULL,
                                           stderr=subprocess.DEVNULL)
                 try:
@@ -621,10 +637,12 @@ class DetectionBenchmarkTest(unittest.TestCase):
                         time.sleep(0.02)
                     self.assertTrue((root / "fixture.pid").exists())
                     child = int((root / "fixture.pid").read_text())
+                    began = time.monotonic()
                     parent.send_signal(signal.SIGTERM)
+                    # The signal ends the suite; the stand-in would otherwise run for minutes.
                     self.assertEqual(parent.wait(timeout=20), 128 + signal.SIGTERM)
-                    with self.assertRaises(ProcessLookupError):
-                        os.kill(child, 0)
+                    self.assertLess(time.monotonic() - began, 15)
+                    self.assertTrue(gone(child))
                     metadata = json.loads((root / "output/metadata.json").read_text())
                     self.assertEqual(metadata["status"], "failed")
                     self.assertIn("cancelled", metadata["error"])
@@ -633,6 +651,98 @@ class DetectionBenchmarkTest(unittest.TestCase):
                     if parent.poll() is None:
                         parent.kill()
                         parent.wait()
+
+    def test_a_terminal_that_goes_away_exits_as_a_hangup(self):
+        # The pseudo-terminal becomes the command's controlling terminal, as a shell's is.
+        session = ("import fcntl, os, sys, termios\nos.setsid()\nfcntl.ioctl(1, termios.TIOCSCTTY, 0)\n"
+                   "os.execv(sys.argv[1], sys.argv[1:])")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv = self.fixture(root)
+            for tool in (root / "build/run.sh", root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli"):
+                tool.write_text(SLEEPER)
+            environment.update(FIXTURE_PID=str(root / "fixture.pid"), TERM="xterm", COLUMNS="120", LINES="40")
+            driver = root / "driver.py"
+            driver.write_text(DRIVER.format(scripts=str(Path(detection.__file__).parent),
+                                            argv=argv + ["--precisions=fp32"]))
+            master, slave = pty.openpty()
+            process = subprocess.Popen([sys.executable, "-c", session, sys.executable, str(driver)], env=environment,
+                                       stdin=subprocess.DEVNULL, stdout=slave, stderr=slave)
+            os.close(slave)
+            try:
+                shown = b""
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline and not ((root / "fixture.pid").exists() and b"running" in shown):
+                    if select.select([master], [], [], 0.1)[0]:
+                        shown += os.read(master, 65536)
+                self.assertIn(b"running", shown)  # The live panel is up and a run is being measured.
+                child = int((root / "fixture.pid").read_text())
+                began = time.monotonic()
+                os.close(master)  # Nobody holds the terminal any more: the kernel hangs the session up.
+                master = None
+                self.assertEqual(process.wait(timeout=30), 128 + signal.SIGHUP)
+                self.assertLess(time.monotonic() - began, 15)
+                self.assertTrue(gone(child))
+                metadata = json.loads((root / "output/metadata.json").read_text())
+                self.assertEqual((metadata["status"], metadata["error"]), ("failed", "Benchmark cancelled by SIGHUP"))
+            finally:
+                if master is not None:
+                    os.close(master)
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+
+    def test_a_lost_terminal_leaves_the_signal_as_the_outcome(self):
+        class Hangup(Terminal):
+            def write(self, text):
+                # The terminal is lost in the same instant the hangup arrives.
+                if bench.CANCEL_SIGNAL is not None:
+                    raise OSError(errno.EIO, "terminal closed")
+                return super().write(text)
+
+        cases, _ = detection.plan(MODELS[:1], ("fp32",), "nvidia", Path("/nowhere"), 0)
+        console, args = self.console(Hangup(), cases)
+        try:
+            with self.assertRaises(bench.Cancelled) as raised:
+                with console.watch(args, cases):
+                    console.case(cases[0], 1, 2)
+                    bench.CANCEL_SIGNAL = signal.SIGHUP
+                    # Every draw now fails; none of them may stand in for the cancellation.
+                    with self.assertRaises(bench.Cancelled):
+                        console.finish({"case": "stitching", "repetition": 1, "wall_seconds": 1, "valid": False,
+                                        "error": "Benchmark cancelled by SIGHUP"})
+                    bench.check_cancelled()
+            self.assertEqual(raised.exception.number, signal.SIGHUP)
+            self.assertIsNone(console.live)
+            # Without a signal, a terminal that fails is an error of its own.
+            bench.CANCEL_SIGNAL = None
+            with mock.patch.object(console.console, "print", side_effect=OSError(errno.EIO, "terminal closed")):
+                with self.assertRaises(OSError):
+                    console.write("a line")
+        finally:
+            bench.CANCEL_SIGNAL = None
+
+    def test_terminals_that_cannot_draw_the_panel_get_plain_lines(self):
+        cases, _ = detection.plan(MODELS[:1], ("fp32",), "nvidia", Path("/nowhere"), 0)
+        stream = Terminal()
+        with mock.patch.dict(os.environ, {"TERM": "unknown"}, clear=True):
+            console = detection.Console(stream)
+        self.assertFalse(console.color)
+        args = SimpleNamespace(game_id="example", repetitions=1, seconds=60, warmup=5, gpu_type="nvidia",
+                               gpu_name="NVIDIA Test GPU", model_list=MODELS[:1], cases=cases, unavailable={},
+                               failed={})
+        with console.watch(args, cases):
+            self.assertIsNone(console.live)
+            console.case(cases[1], 1, 1)
+        self.assertIn("Measuring hockey-roles · FP32", stream.getvalue())
+        self.assertNotIn("\033", stream.getvalue())
+        # A character the terminal's encoding lacks becomes "?" instead of ending the suite.
+        raw = io.BytesIO()
+        legacy = io.TextIOWrapper(raw, encoding="latin-1")
+        with mock.patch.dict(os.environ, {"TERM": "xterm"}, clear=True):
+            detection.Console(legacy).write("  ✓ Round 1 · hockey-roles · FP32: 60.00 FPS")
+        legacy.flush()
+        self.assertEqual(raw.getvalue(), b"  ? Round 1 \xb7 hockey-roles \xb7 FP32: 60.00 FPS\n")
 
     def test_make_target_builds_and_requires_a_game(self):
         makefile = (detection.REPO / "Makefile").read_text()
