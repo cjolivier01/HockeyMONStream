@@ -2074,10 +2074,10 @@ after, and the stage 7.24 s and 4.18 s.
 
 The saved configuration has the hash it had, in every build of this round
 too: `97f229e5…` without starts in fifteen first starts, `6c45336f…` for 5 s
-on both cameras in sixteen, `b65ca8c2…` for 5 s on one in fourteen,
-`c5380436…` for 270 s in ten and `0ae9980f…` for 12.3 s in ten. The `camN`
-copy has `e8a6bfe1…`, with 3.71 s before and 1.99 s after for the stage and
-4.71 and 3.04 s to the first batch. Complete calibrations took 20.3 s before
+on both cameras in twenty, `b65ca8c2…` for 5 s on one in twenty, `c5380436…`
+for 270 s in fourteen and `0ae9980f…` for 12.3 s in sixteen. The `camN` copy
+has `e8a6bfe1…`, with 3.71 s before and 1.99 s after for the stage and 4.71
+and 3.04 s to the first batch. Complete calibrations took 20.3 s before
 and 17.8 s after with 5 s on both cameras, 8.6 and 5.3 s of that to the
 captured frames, and 17.3 and 14.8 s without starts, with 5.2 and 3.8 s, at
 loads of 9.2 to 13.6. Each pair published the same bytes in the fourteen
