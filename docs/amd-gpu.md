@@ -1455,8 +1455,11 @@ The encoder repeats itself bit for bit, so equal streams are equal panoramas:
 the stage stitches an uncompressed generation as it did, and a compact one to
 the same picture. The 120 `HSTREAM_AMD_FRAME` records are identical in all
 five runs. `hip_program_fixture --configured ... --verify-reset`, which also
-creates the stitcher by itself, passes on the compact copy, and
-`one_pass_stitcher_hip_test` passes before and after.
+creates the stitcher by itself, passed on the compact copy on its fifth run.
+The four before it stitched their 60 pairs, closed the MP4 and then stopped at
+the fixture's seek with `Playlist chapter changed after discovery` for one of
+the copy's chapters: the VA playlist's chapter identity check, in code this
+change does not touch. `one_pass_stitcher_hip_test` passes before and after.
 `saved_stitcher_graph_test` fails there with `border[0] == 255` (120) at
 `SavedStitcherGraphTest.cpp:219`, at master (`e443e2b70`), before the change
 and with it alike.

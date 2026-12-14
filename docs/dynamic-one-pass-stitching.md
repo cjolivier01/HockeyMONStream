@@ -227,14 +227,18 @@ The validation before publication holds every staged generation to the same rule
 unmapped as a whole, a mapped pair addresses a pixel of its still, each camera maps enough of its rectangle, and the
 seam names both cameras. For `nona` and `enblend` output, and for a generation that is promoted from an experiment, it
 decodes the four coordinate maps and the seam from the staged files. For an in-process render it reads them from the
-images the renderer encoded those files from, which it still holds, on up to sixteen threads; of the files it reads
-what places them: that the required ones exist, the project's canvas and projection, each mapping file's header and
-placement tags with its first and last strip, the stills' headers, and that the seam fills the canvas. The files are
-lossless encodings of those images, which `panorama_render_test` holds for both forms. `HM_STITCH_VALIDATE_STAGED_FILES=1`
-in the environment is the diagnostic cross-check: the staged maps and seam are decoded as well, by the same code that
+images the renderer encoded those files from, which it still holds, on up to sixteen threads. Of the files it reads
+what places them: that the required ones exist, the project's canvas and projection, the stills' sizes, each placement
+file's (`mapping_000N.tif`) size and placement tags with its first row and its last strip, and from the seam's PNG
+chunks that it fills the canvas. Of the four coordinate maps (`mapping_000N_x.tif`, `mapping_000N_y.tif`) it reads the
+header alone, their size and their one 16-bit sample a pixel: no strip of a map is decoded. The files are lossless
+encodings of those images, which `panorama_render_test` holds for both forms. `HM_STITCH_VALIDATE_STAGED_FILES=1` in
+the environment is the diagnostic cross-check: the staged maps and seam are decoded as well, by the same code that
 validates the other path, and each has to equal its image, or publication fails with a data-loss status. Images that
-do not describe the staged placement, or a staged seam that does not fill the canvas, are not used: such a generation
-is validated from its files alone.
+do not describe the staged placement are dropped before anything is read from them, and such a generation is validated
+from its files. A staged seam that does not fill the canvas is decoded from its file and the images are dropped then,
+so that no load is handed them; the coordinate pairs have been checked on the images by that point, and the map files
+are not decoded for it. A render's own seam always fills its canvas, so a render does not get there.
 
 The stitcher's first load after such a render does not decode the published files either. Once the generation is
 committed, `HuginProject::Configure` and `Reframe` keep the validated images under the logical id and fingerprint
@@ -299,7 +303,7 @@ These three switches are `0` or `1`, and unset or empty is the default: `HM_STIT
 comparison run would pass without having compared anything. `HuginProject::Configure` and `Reframe` refuse it where
 they begin, before the images are waited for, before `pto_gen` or `pano_modify` is asked and before the operator's
 leveling and crop dialogs. Every NONA solve and every reframe is refused in a process whose renderer is the in-process
-one, that is one not started with `HM_STITCH_RENDERER=hugin`. An Auto Crop solve is refused too, although `nona` and
+one, `HM_STITCH_RENDERER` being unset, empty or `native`. An Auto Crop solve is refused too, although `nona` and
 `enblend` render it: what a project renders with is not settled where a solve begins. A process started with
 `HM_STITCH_RENDERER=hugin` and a solve with an OpenCV mapping backend never read the four, and neither does a load
 from the files; a load that is handed the images refuses an unknown `HM_STITCH_VERIFY_HANDOFF` itself.

@@ -2959,7 +2959,9 @@ panorama. The build before this unit on the classic copy, this unit on the
 classic copy and this unit on the compact copy wrote the same 120-frame HEVC
 stream bit for bit, with the same 2,469 track observations.
 `hip_program_fixture --verify-reset`, which creates the stitcher by itself as
-well, passes on the compact copy, and the shared element's
+well, passed on the compact copy on its fifth run; the four before it stopped
+at the fixture's seek, after stitching, in the VA playlist's chapter identity
+check (`Playlist chapter changed after discovery`). The shared element's
 `one_pass_stitcher_hip_test` passes. `docs/amd-gpu.md` has the command, the
 stream's hash and the load records: the lock's four records took 3.7 to 4.7 s
 for the classic copy and 1.0 to 1.9 s for the compact one on that host's NFS
@@ -3049,7 +3051,38 @@ ended 9.6 s in, after the solve and before the render, and published nothing:
 HSTREAM_CALIBRATION stage=calibration status=failed message=INVALID_ARGUMENT: HM_STITCH_VERIFY_HANDOFF must be 0 or 1
 ```
 
-Not done here: a package build in each builder image. The unit adds `-lz` to
-the renderer's link options and a library to the stitcher plugin and to the
-AMD stages, and the two images link with different linkers. Only the unit's
-tests were linked in the Ubuntu 24.04 image.
+The unit adds `-lz` to the renderer's link options and a library to the
+stitcher plugin and to the AMD stages, and the two builder images link with
+different linkers. On the unit's branch only its tests were linked in the
+Ubuntu 24.04 image. Both packages were built once the unit was merged with the
+levels under it, at `4c74c7bd5` on `mini`: `scripts/make_deb_docker.sh
+--target-ubuntu=24.04` and `--target-ubuntu=26.04` each ended with exit status
+0, in 3 min 54 s and 3 min 17 s, and wrote
+`hstream_0.0.1797234195+git.4c74c7b_amd64.deb`, 304.6 MB and 308.3 MB. In both
+packages `opt/hstream/lib/gst-plugins/libnvdsgst_videoprep.so` needs
+`libz.so.1`, `libtiff.so.6` and `libpng16.so.16`, and both declare `zlib1g`,
+`libtiff6` and `libpng16-16t64`. The packages were built, not installed.
+
+### After the pull request's first review round
+
+Five changes, none of them to what a render writes or to what a load reads
+when nothing goes wrong:
+
+- A load that was handed the images reads the published files once, in the
+  hash of its verification, where a load from the files reads them a second
+  time before it believes a hash that does not match. When that hash does not
+  match, the stage now loads the generation once more, from the files
+  (`VerifyLoadedControlMasks`), and goes on with that load when it finds the
+  same generation and artifact revision. One line on stderr says that the
+  first reading was wrong. Files that did change fail as before.
+- `FillControlMasks` no longer lets an exception out of one of its threads: a
+  copy that cannot be allocated is images that cannot be used. A hand-over
+  whose images cannot fill the masks is loaded once more, from the files, in
+  the same way.
+- `LoadControlMasks` refuses artifacts that hold neither images nor a
+  snapshot. It took its game directory for the artifacts' directory there.
+- An unknown value of one of the four switches is refused where a solve or a
+  reframe begins, before `pto_gen` or `pano_modify` is asked. It was refused
+  at the render, after the solve and the operator's dialogs.
+- `configure_stitching_test` holds the second reading of the sidecar before
+  the images are taken.

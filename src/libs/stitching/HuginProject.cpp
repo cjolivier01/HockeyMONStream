@@ -1643,10 +1643,15 @@ bool rendered_matches_staged(
 
 // Validates a staged generation before it is published. `rendered`, when it holds the images an
 // in-process render encoded the staged maps and seam from, is what the coordinate pairs and the
-// seam labels are read from: the files are then checked by their headers and tags alone, unless
-// HM_STITCH_VALIDATE_STAGED_FILES asks for their decode as well. Every rule and status is the
-// one the decoded files get. `rendered` is reset when the staged files turn out not to be those
-// images' files, and such a generation is validated from its files.
+// seam labels are read from. The files are then checked by their headers and tags, and each
+// placement file by its first row and last strip as well: no strip of a coordinate map is
+// decoded, unless HM_STITCH_VALIDATE_STAGED_FILES asks for the files' decode too. Every rule
+// and status is the one the decoded files get. `rendered` is reset when the staged files turn
+// out not to be those images' files. Images that do not describe the staged placement are
+// dropped before the maps are checked, and such a generation is validated from its files. A
+// staged seam that does not fill the canvas is validated from its file and the images are
+// dropped then, after the coordinate pairs were checked on them; a render's own seam always
+// fills its canvas.
 absl::Status validate_staged_artifacts(
     const fs::path& directory,
     const std::optional<size_t>& maximum_dimension,
