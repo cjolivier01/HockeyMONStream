@@ -1758,11 +1758,20 @@ the base's runs and at 6.68 to 7.57 GB in this change's, and that is the
 run's peak in both. From the end of matching to the published generation it
 peaked at 5.85 to 6.05 GB in thirteen base runs and at 5.94 to 6.08 GB in
 sixteen of this change's. In the runs of either build whose matching had
-peaked above 7.4 GB it stayed at 6.7 to 6.85 GB afterwards. In the desktop's
-flow with both prompts and three frames, the `hstream-cli` it launches peaked
-at 6.14 to 6.15 GB with either build, in two runs of the base and one of this
-change: the pair that is held through the dialogs stays under the peak that
-matching sets.
+peaked above 7.4 GB it stayed at 6.7 to 6.85 GB afterwards.
+
+The desktop's flow with both prompts and three frames, sampled the same way
+in two runs of each build taken in turn: the `hstream-cli` it launches peaked
+while the pairs were matched, at 6.07 and 6.92 GB in the base's runs and at
+6.13 and 6.17 GB in this change's. While the two dialogs were open, 4.0 s,
+it stood at 5.20 GB in both of this change's runs and at 4.76 GB in the
+base's run that had peaked lower: the pair that is held, 0.43 GB. The base's
+other run stayed 0.85 GB above its first from matching on, at 5.62 GB during
+the dialogs. Four earlier runs of the flow, without the series, peaked at
+6.14 to 6.15 GB three times, two of the base and one of this change, and at
+7.00 GB once, this change. The pair held through the dialogs stays under
+the peak that matching sets, which moves by more between two runs of one
+build.
 
 ### The other flows
 
@@ -1772,7 +1781,10 @@ matching sets.
   1.1 s for its stills before the leveling dialog (`frame-await`), linked
   them, and rendered in process after both dialogs. All thirteen published
   files, the provenance among them, are the base's of the same flow byte for
-  byte.
+  byte, in three more runs since the scratch names go before the publication
+  as well. In one of those a second process waited on the stitch lock through
+  both dialogs, 7.2 s: it got the lock with both stills at one link, and
+  neither changed in the two seconds after.
 - Retained stills: the same flow with the game's four selected frames. The
   stills are matched from their files, copied (`frame-stage` `copied`,
   0.18 s) and decoded by the renderer, and the thirteen files are again the
