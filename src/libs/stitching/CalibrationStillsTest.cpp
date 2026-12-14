@@ -2011,12 +2011,13 @@ void test_attempt_waits_for_its_stills_before_they_are_read(Fixture& fixture, co
     if (!test.asked_for && !test.crop_preview)
       scripts["HM_PANO_TRAFO"] = "cat > /dev/null\nexit 4\n";
     PublishingTools tools(fixture.root / (name + "-tools"), scripts);
-    ScopedEnvironment renderer;
-    if (test.asked_for)
-      renderer.Set("HM_STITCH_RENDERER", "hugin");
     YAML::Node config;
     const fs::path game = fixture.make_game(name, kGopro, &config);
     config["stitching"]["projection_framing"]["auto_crop"] = test.crop_preview;
+    // Asked for with the setting, in the game's own configuration: this solve's caller names no
+    // renderer, so the solve reads it there.
+    if (test.asked_for)
+      config["stitching"]["canvas_renderer"] = "hugin";
     write_file(game / "_hockeymon/config.yaml", YAML::Dump(config));
     const Solved solved = solve(fixture, game, pairs, true);
     require(
