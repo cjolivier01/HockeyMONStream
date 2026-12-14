@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include <sys/resource.h>
+
 namespace {
 
 bool expect(bool condition, const char* message) {
@@ -123,6 +125,58 @@ int main() {
       abandoned.pop_back();
     }
     ok &= expect(done == 2, "the last future to go waits for every work begun in turn");
+  }
+  {
+    // Where no thread can be started, a work runs on the thread that asks for
+    // its result, when it asks. The limit on this user's tasks is lowered to
+    // none while the works are begun, which refuses a new thread to anyone
+    // but root; where a thread started all the same, there is nothing to hold.
+    rlimit tasks{};
+    std::atomic<int> ran{0};
+    std::vector<std::thread::id> ran_on(3);
+    std::future<int> alone;
+    std::vector<std::future<int>> in_turn;
+    bool lowered = ::getrlimit(RLIMIT_NPROC, &tasks) == 0;
+    if (lowered) {
+      rlimit none = tasks;
+      none.rlim_cur = 0;
+      lowered = ::setrlimit(RLIMIT_NPROC, &none) == 0;
+    }
+    if (lowered) {
+      alone = hm::RunAhead([&] {
+        ran_on[0] = std::this_thread::get_id();
+        ++ran;
+        return 1;
+      });
+      std::vector<std::function<int()>> works;
+      for (int work = 1; work <= 2; ++work)
+        works.push_back([&ran_on, &ran, work] {
+          ran_on[work] = std::this_thread::get_id();
+          ++ran;
+          return work + 1;
+        });
+      in_turn = hm::RunAheadInTurn(std::move(works));
+      ::setrlimit(RLIMIT_NPROC, &tasks);
+    }
+    if (lowered && in_turn.size() == 2) {
+      const int ran_before_any_was_asked = ran;
+      const int first = alone.get();
+      // The second of the pair is asked before the first.
+      const int third = in_turn[1].get();
+      const int ran_when_two_were_asked = ran;
+      const int second = in_turn[0].get();
+      ok &= expect(first == 1 && second == 2 && third == 3, "works begun under the lowered limit give their results");
+      if (ran_on[0] == caller && ran_on[2] == caller) {
+        ok &= expect(
+            ran_before_any_was_asked == 0 && ran_when_two_were_asked == 2,
+            "without a thread a work runs only when its result is asked for");
+        ok &= expect(ran_on[1] == caller, "without a thread a work runs on the thread that asks for its result");
+      } else {
+        std::cout << "NOTE: a thread started under the lowered limit; the case without one was not held\n";
+      }
+    } else {
+      std::cout << "NOTE: the task limit could not be lowered; the case without a thread was not held\n";
+    }
   }
   return ok ? 0 : 1;
 }
