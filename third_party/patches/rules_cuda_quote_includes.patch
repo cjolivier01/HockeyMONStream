@@ -1,7 +1,6 @@
-diff --git a/cuda/private/toolchain_configs/nvcc.bzl b/cuda/private/toolchain_configs/nvcc.bzl
 --- a/cuda/private/toolchain_configs/nvcc.bzl
 +++ b/cuda/private/toolchain_configs/nvcc.bzl
-@@ -204,7 +204,10 @@ def _impl(ctx):
+@@ -254,7 +254,10 @@
                  ],
                  flag_groups = [
                      flag_group(

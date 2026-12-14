@@ -19,12 +19,13 @@ only an include path written as an absolute path into the checkout could reach
 one, and none is. A HIP kernel is compiled in the sandbox too, and its
 compilation fails anywhere else: bazel/gpu_library.bzl has each one check.
 Two genrules of jetson-utils run outside it; they compile that repository's
-own kernels. Bazel 6.5 does
-not carry an aspect into the toolchains a target resolves, so a toolchain's
+own kernels. Bazel does
+not carry this aspect into the toolchains a target resolves, so a toolchain's
 own files are read when it is built, as part of `//...`, and not through what
-uses it. For the same reason a `cc_toolchain_suite` of this repository is
-refused: the toolchains it names are not dependencies an aspect is shown.
-There is none. A target tagged `manual` is read when it is built.
+uses it. A `cc_toolchain_suite` names no toolchains any more: Bazel 9 makes
+one a `filegroup` with nothing in it, so nothing is hidden behind one, and the
+refusal of that rule kind below has nothing left to match. There is none here.
+A target tagged `manual` is read when it is built.
 """
 
 # The tagged files a ROCm build may still name, and the targets that may name
@@ -52,8 +53,11 @@ TAGGED_ALLOWED = {
 # one of its sources by base name, and nothing may exist where the label points.
 _NOT_A_FILE = {"py_binary": "main", "py_test": "main"}
 
-# This repository by its own name and by the one WORKSPACE.bazel also gives it.
-_OURS = ("", "gst_plugin_dev")
+# This repository by its own name and by the one MODULE.bazel also gives it. A
+# file named through that second name is owned by a repository whose name is
+# its directory's, which Bazel derives ("+local_repository+gst_plugin_dev"): a
+# label resolves it.
+_OURS = ("", Label("@gst_plugin_dev//:MODULE.bazel").workspace_name)
 
 LicenceCheckInfo = provider(
     doc = "What the licence check made for a target and for everything it depends on.",
@@ -81,11 +85,13 @@ def _name(file):
     return file.owner.package + "/" + file.owner.name if file.owner.package else file.owner.name
 
 def _licence_check_impl(target, ctx):
+    # As a BUILD file writes it: Bazel puts "@@" before a label of this repository.
     label = str(target.label)
-    label = label[1:] if label.startswith("@//") else label
+    label = label.lstrip("@") if label.lstrip("@").startswith("//") else label
     if ctx.rule.kind == "cc_toolchain_suite" and target.label.workspace_name in _OURS:
-        # Its toolchains are named in a dictionary of labels that an aspect is given no targets or files for,
-        # so what they are made of cannot be read through it. There is none here; one that appears is refused.
+        # Where this is a rule kind, its toolchains are named in a dictionary of labels that an aspect is given
+        # no targets or files for, so one is refused. Bazel 9 makes a `filegroup` that names nothing instead,
+        # and this never matches there. There is none here.
         fail("%s is a cc_toolchain_suite, which the licence check cannot read through: see bazel/licence.bzl" % label)
     files = {}
     # Whatever attribute names them: sources, headers, data, and anything a rule adds of its own.

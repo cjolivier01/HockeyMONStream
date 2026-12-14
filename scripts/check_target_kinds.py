@@ -72,8 +72,14 @@ FORMAT = """def format(target):
 
 
 def local(label):
-    """A label of this repository as queries print it, or None for another repository's."""
-    label = label[1:] if label.startswith("@//") else label
+    """A label of this repository as queries print it, or None for another repository's.
+
+    A query prints "//a:b"; a configured query, the canonical "@@//a:b", which
+    Bazel 6 wrote "@//a:b".
+    """
+    for canonical in ("@@//", "@//"):
+        if label.startswith(canonical):
+            return label[len(canonical) - 2:]
     return label if label.startswith("//") else None
 
 

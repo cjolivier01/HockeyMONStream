@@ -9,6 +9,8 @@
 
 load("//bazel:gpu_library.bzl", "gpu_library")
 load("//bazel:backend.bzl", "AMD_ONLY")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load("@rules_python//python:defs.bzl", "py_test")
 
 # One shared library, and only one: the sources in it keep process-wide state,
 # and plugins are separate shared objects. Its name is its own, never one of

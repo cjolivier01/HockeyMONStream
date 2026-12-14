@@ -49,7 +49,7 @@ calibration_args=()
 if [[ -n ${3:-} ]]; then
   calibration_args+=("${3}")
 fi
-QT_QPA_PLATFORM=xcb "${bazel_output}/execroot/kstream/bazel-out/k8-opt/bin/src/apps/hstream-ui/stitching_match_editor_e2e" \
+QT_QPA_PLATFORM=xcb "${bazel_output}/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-ui/stitching_match_editor_e2e" \
   "${sandbox_game}" "${repo_root}" "${artifact_dir}" \
-  "${bazel_output}/execroot/kstream/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli" "${calibration_args[@]}"
+  "${bazel_output}/execroot/_main/bazel-out/k8-opt/bin/src/apps/hstream-cli/hstream-cli" "${calibration_args[@]}"
 echo "Passed; logs and screenshots: ${artifact_dir}"

@@ -223,7 +223,7 @@ def main():
         for shown, matches in ((f"[{tag}]", True), (f"[manual, {tag}]", True), (f"[{tag}, local]", True), (f"[not-{tag}]", False), (f"[{tag}-disabled, local]", False), (f"[manual, x{tag}]", False), ("[]", False)):
             expect(f"{tag} in {shown}", bool(pattern.search(shown)), matches)
     expect("a constraint on the CPU or the system", [bool(re.match(check_target_kinds.PLATFORM, label)) for label in ("@platforms//cpu:aarch64", "@platforms//os:linux", "@platforms//:incompatible")], [True, True, False])
-    expect("labels of this repository and of others", [check_target_kinds.local(label) for label in ("//a:b", "@//a:b", "@other//a:b", "@@other//a:b")], ["//a:b", "//a:b", None, None])
+    expect("labels of this repository and of others", [check_target_kinds.local(label) for label in ("//a:b", "@//a:b", "@@//a:b", "@other//a:b", "@@other//a:b", "@@other+//a:b")], ["//a:b", "//a:b", "//a:b", None, None, None])
 
     # The whole script, on a stand-in for Bazel.
     with tempfile.TemporaryDirectory() as scratch:

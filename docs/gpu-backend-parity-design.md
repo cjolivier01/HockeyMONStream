@@ -35,7 +35,7 @@ NVIDIA application sources stay outside the AMD build.
 The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
 on 1.30.0. Jetson stays on 1.32.0 for Orin, with a checksum-verified source
 fallback when the release header archive is unavailable.
-[ARM64 runtime pins](../WORKSPACE.bazel)
+[ARM64 runtime pins](../MODULE.bazel)
 
 The RX 9060 XT delivered 59.076 stereo pairs/s at the source and 30.425
 panoramas/s after stitching. With two seeks those medians were 46.795 and

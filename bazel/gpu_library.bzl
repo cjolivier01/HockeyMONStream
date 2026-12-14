@@ -19,6 +19,9 @@ for the rest still compiles its kernels.
 
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
 load(":backend.bzl", "AMD_ONLY", "AMD_ONLY_TAG", "NVIDIA_ONLY", "NVIDIA_ONLY_TAG")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 
 # What a kernel's compilation runs: its check, then the compiler with the arguments that follow.
 # The BUILD file of the kernel's package is a file of the checkout that no kernel declares. Where it
@@ -35,9 +38,9 @@ exec "$@"
 """
 
 def _hip_objects_impl(ctx):
-    # As a BUILD file writes it: Bazel 6 puts an "@" before a label of this repository.
+    # As a BUILD file writes it: Bazel puts "@@" before a label of this repository.
     label = str(ctx.label)
-    label = label[1:] if label.startswith("@//") else label
+    label = label.lstrip("@") if label.lstrip("@").startswith("//") else label
 
     # From the execution root: Bazel gives the path from the root of the kernel's own repository.
     build_file = ctx.build_file_path
@@ -138,7 +141,7 @@ def gpu_library(name, srcs, deps = [], visibility = None, amd_only = False, nvcc
         tags = ["manual", AMD_ONLY_TAG],
         target_compatible_with = AMD_ONLY,
     )
-    native.cc_library(
+    cc_library(
         name = name + "_hip",
         srcs = [":" + name + "_hip_objects"],
         deps = deps,

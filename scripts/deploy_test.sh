@@ -777,7 +777,7 @@ jetson_tool python3 'exit 0'
 jetson_tool sudo 'exit 0'
 # Every build package reads as installed, so the script asks nothing of APT.
 jetson_tool dpkg-query "printf 'install ok installed'"
-# The two roots as bazelisk 1.27 and Bazel 6.5 choose them.  bazelisk takes the
+# The two roots as bazelisk 1.27 and Bazel choose them.  bazelisk takes the
 # variable named for the OS, then BAZELISK_HOME, then the user cache directory.
 # Bazel takes --output_user_root, else a directory named for the user under
 # HOME/.cache/bazel; any one name serves here.

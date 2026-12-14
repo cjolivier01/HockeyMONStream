@@ -210,8 +210,13 @@ class RocmRepositoryTest(unittest.TestCase):
 
     def test_missing_migraphx_loads_before_the_package_statement(self):
         build = self.build(library=False, header=False)
-        self.assertTrue(build.startswith('load(":migraphx_missing.bzl", "migraphx_missing")\n'))
-        self.assertLess(build.index("load("), build.index("package("))
+        self.assertIn('load(":migraphx_missing.bzl", "migraphx_missing")\n', build)
+        self.assertLess(build.rindex("load("), build.index("package("))
+
+    def test_the_build_file_loads_the_rules_it_uses(self):
+        for present in (True, False):
+            build = self.build(library=present, header=present)
+            self.assertTrue(build.startswith('load("@rules_cc//cc:defs.bzl", "cc_import", "cc_library")\n'))
 
     def test_split_sdk_without_extras_reports_the_resolved_root(self):
         repository = self.generate(split_sdk, extras=False)

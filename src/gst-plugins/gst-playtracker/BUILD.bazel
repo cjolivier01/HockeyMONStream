@@ -1,6 +1,7 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("@gst_plugin_dev//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-playtracker"
 

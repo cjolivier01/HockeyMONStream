@@ -46,6 +46,6 @@ filegroup(
     ], exclude=[
         "src/**/third_party/**",
         "src/**/external/**",
-    ]),
+    ], allow_empty = True),
     visibility = ["//visibility:public"],
 )
