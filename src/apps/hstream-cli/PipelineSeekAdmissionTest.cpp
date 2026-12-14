@@ -3,6 +3,9 @@
 #include "hstream/src/libs/common/Status.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
 
+#include <signal.h>
+#include <sys/select.h>
+#include <cerrno>
 #include <iostream>
 #include <stdexcept>
 
@@ -15,7 +18,24 @@ std::string output;
 void Capture(const gchar* text) {
   output += text;
 }
+// Makes this thread's next select() answer as the kernel does when a signal handler runs during the call.
+thread_local bool interrupt_next_poll = false;
 } // namespace
+
+// The application's select() resolves to this one: a test has no other way to put an interrupt inside the
+// zero-timeout poll of stdin. Armed, it returns -1 with EINTR and leaves the sets as they were passed. Otherwise
+// it asks the kernel, through pselect().
+extern "C" int select(int count, fd_set* readable, fd_set* writable, fd_set* exceptional, struct timeval* timeout) {
+  if (interrupt_next_poll) {
+    interrupt_next_poll = false;
+    errno = EINTR;
+    return -1;
+  }
+  timespec wait{};
+  if (timeout)
+    wait = {timeout->tv_sec, timeout->tv_usec * 1000};
+  return pselect(count, readable, writable, exceptional, timeout ? &wait : nullptr, nullptr);
+}
 
 struct PipelineSeekAdmissionTestAccess {
   PipelineApplication application;
@@ -80,8 +100,50 @@ struct PipelineSeekAdmissionTestAccess {
     std::filesystem::remove_all(game);
   }
 
+  // A Stop can still arrive while the process exits, after its application is gone.
+  void CheckInterruptAfterDestruction() {
+    {
+      PipelineApplication finished;
+      finished._intr_setup();
+      output.clear();
+      raise(SIGINT);
+      Check(
+          finished.was_interrupted() && output.find("User Interrupted") != std::string::npos,
+          "A live application did not take the interrupt");
+    }
+    output.clear();
+    raise(SIGINT);
+    Check(output.empty(), "An interrupt reached an application that had been destroyed");
+  }
+
+  // A Stop that is handled during the stdin poll must not be taken for input. On the desktop's pipe, which is
+  // empty, the read that followed would wait inside the main loop's timer, and the Stop would go unanswered.
+  void CheckInterruptedInputPoll() {
+    const int stdin_before = dup(STDIN_FILENO);
+    int ends[2];
+    Check(pipe(ends) == 0 && dup2(ends[0], STDIN_FILENO) == STDIN_FILENO, "Could not put stdin on a pipe");
+    // With a byte waiting, a read that follows the interrupted poll shows at once: it takes the byte.
+    Check(write(ends[1], "q", 1) == 1, "Could not write to the pipe");
+    char key = '-';
+    interrupt_next_poll = true;
+    const bool taken = application.read_stdin_char(&key);
+    const bool polled = !interrupt_next_poll;
+    interrupt_next_poll = false;
+    Check(polled, "The application did not ask select() about stdin");
+    Check(!taken && key == '-', "An interrupted stdin poll was taken for input");
+    Check(application.read_stdin_char(&key) && key == 'q', "Input after an interrupted stdin poll was lost");
+    if (stdin_before >= 0) {
+      dup2(stdin_before, STDIN_FILENO);
+      close(stdin_before);
+    }
+    close(ends[0]);
+    close(ends[1]);
+  }
+
   void Run() {
     CheckOwnershipCancellation();
+    CheckInterruptAfterDestruction();
+    CheckInterruptedInputPoll();
     Check(Admitted(), "Completed Calibration browser playback cannot seek");
     output.clear();
     application.publish_web_preview_capability();
@@ -146,6 +208,11 @@ struct PipelineSeekAdmissionTestAccess {
 };
 
 int main() {
+  // Whatever the caller left in the mask, the interrupt check needs SIGINT delivered.
+  sigset_t interrupt;
+  sigemptyset(&interrupt);
+  sigaddset(&interrupt, SIGINT);
+  pthread_sigmask(SIG_UNBLOCK, &interrupt, nullptr);
   gst_init(nullptr, nullptr);
   g_set_print_handler(Capture);
   try {

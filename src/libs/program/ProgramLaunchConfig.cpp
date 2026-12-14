@@ -41,12 +41,67 @@ std::string ReadText(const std::filesystem::path& path) {
     throw std::runtime_error("Cannot read " + path.string());
   return text;
 }
+absl::Status LoadProgramAnalytics(
+    ProgramLaunchConfig& result,
+    const hm::config::ReferenceRoots& roots,
+    const YAML::Node& baseline) {
+  namespace fs = std::filesystem;
+  const auto camera_file = Reference(result.configuration, roots, "pipeline.ds-playtracker.config-file");
+  if (!camera_file.ok())
+    return camera_file.status();
+  result.camera_file = fs::canonical(*camera_file);
+  result.camera_text = ReadText(result.camera_file);
+  auto camera = tracking::ResolveProgramCameraConfig(
+      result.configuration.values,
+      result.configuration.ranks,
+      Rank(result.configuration.ranks, "pipeline.ds-playtracker.config-file"),
+      YAML::Load(result.camera_text));
+  if (!camera.ok())
+    return camera.status();
+  result.camera = (*camera)["play-tracker"];
+  auto angle = ResolveProgramTrackerEdgeAngles(result.configuration, baseline);
+  if (!angle.ok())
+    return angle.status();
+  result.tracker_edge_angles = *angle;
+  const float representative = 0.5f * (angle->first + angle->second);
+  for (auto box : result.camera["live-boxes"])
+    box["arena-angle-from-vertical"] = std::to_string(representative);
+  const auto reuse = recording::ReadReplaySelection(result.configuration.values);
+  if (!reuse.ok())
+    return reuse.status();
+  if (reuse->mode == recording::ReplayMode::kOff) {
+    const auto inference_file = Reference(result.configuration, roots, "pipeline.primary-gie.config-file");
+    if (!inference_file.ok())
+      return inference_file.status();
+    result.inference_file = fs::canonical(*inference_file);
+    result.inference_text = ReadText(result.inference_file);
+    result.inference = YAML::Load(result.inference_text);
+    const auto tiling =
+        detection::ReadTileInferenceSettings(result.configuration.values["pipeline"]["primary-gie"]["tiled-inference"]);
+    if (!tiling.ok())
+      return tiling.status();
+    result.tiling = *tiling;
+    if (result.tiling && Rank(result.configuration.ranks, "pipeline.primary-gie.batch-size") >= 1 &&
+        result.configuration.values["pipeline"]["primary-gie"]["batch-size"].as<int>() != 2)
+      return absl::InvalidArgumentError("Two-tile inference requires primary-gie.batch-size=2");
+    if (result.inference["person-roles"])
+      result.camera["person-roles"] = YAML::Clone(result.inference["person-roles"]);
+    if (!result.inference.IsMap() || !result.inference["property"].IsMap())
+      return absl::InvalidArgumentError("Program requires an inference YAML property map");
+  } else {
+    // Replay supplies the archived detector vocabulary after source and
+    // calibration validation. None of the current detector assets are used.
+    result.inference = YAML::Node(YAML::NodeType::Map);
+  }
+  return absl::OkStatus();
+}
 } // namespace
 absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     const std::string& game_id,
     const std::filesystem::path& application_file,
     const std::vector<std::string>& option_groups,
-    const std::filesystem::path& settings_overlay) {
+    const std::filesystem::path& settings_overlay,
+    LaunchStages stages) {
   namespace fs = std::filesystem;
   if (game_id.empty() || application_file.empty())
     return absl::InvalidArgumentError("Program requires a game and an explicit application YAML");
@@ -55,7 +110,8 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
   auto baseline = baseline_config::load();
   if (!baseline.ok())
     return baseline.status();
-  auto user_snapshot = user_config::load_snapshot_or_create();
+  auto user_snapshot =
+      stages == LaunchStages::kProgram ? user_config::load_snapshot_or_create() : user_config::load_snapshot();
   if (!user_snapshot.ok())
     return user_snapshot.status();
   const YAML::Node& user = user_snapshot->values;
@@ -104,52 +160,10 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     const fs::path user_directory = user_snapshot->path.parent_path();
     const hm::config::ReferenceRoots roots{
         result.application_file.parent_path(), baseline->root, result.game, user_directory, fs::current_path()};
-    const auto camera_file = Reference(result.configuration, roots, "pipeline.ds-playtracker.config-file");
-    if (!camera_file.ok())
-      return camera_file.status();
-    result.camera_file = fs::canonical(*camera_file);
-    result.camera_text = ReadText(result.camera_file);
-    auto camera = tracking::ResolveProgramCameraConfig(
-        result.configuration.values,
-        result.configuration.ranks,
-        Rank(result.configuration.ranks, "pipeline.ds-playtracker.config-file"),
-        YAML::Load(result.camera_text));
-    if (!camera.ok())
-      return camera.status();
-    result.camera = (*camera)["play-tracker"];
-    auto angle = ResolveProgramTrackerEdgeAngles(result.configuration, baseline->values);
-    if (!angle.ok())
-      return angle.status();
-    result.tracker_edge_angles = *angle;
-    const float representative = 0.5f * (angle->first + angle->second);
-    for (auto box : result.camera["live-boxes"])
-      box["arena-angle-from-vertical"] = std::to_string(representative);
-    const auto reuse = recording::ReadReplaySelection(result.configuration.values);
-    if (!reuse.ok())
-      return reuse.status();
-    if (reuse->mode == recording::ReplayMode::kOff) {
-      const auto inference_file = Reference(result.configuration, roots, "pipeline.primary-gie.config-file");
-      if (!inference_file.ok())
-        return inference_file.status();
-      result.inference_file = fs::canonical(*inference_file);
-      result.inference_text = ReadText(result.inference_file);
-      result.inference = YAML::Load(result.inference_text);
-      const auto tiling = detection::ReadTileInferenceSettings(
-          result.configuration.values["pipeline"]["primary-gie"]["tiled-inference"]);
-      if (!tiling.ok())
-        return tiling.status();
-      result.tiling = *tiling;
-      if (result.tiling && Rank(result.configuration.ranks, "pipeline.primary-gie.batch-size") >= 1 &&
-          result.configuration.values["pipeline"]["primary-gie"]["batch-size"].as<int>() != 2)
-        return absl::InvalidArgumentError("Two-tile inference requires primary-gie.batch-size=2");
-      if (result.inference["person-roles"])
-        result.camera["person-roles"] = YAML::Clone(result.inference["person-roles"]);
-      if (!result.inference.IsMap() || !result.inference["property"].IsMap())
-        return absl::InvalidArgumentError("Program requires an inference YAML property map");
-    } else {
-      // Replay supplies the archived detector vocabulary after source and
-      // calibration validation. None of the current detector assets are used.
-      result.inference = YAML::Node(YAML::NodeType::Map);
+    if (stages == LaunchStages::kProgram) {
+      const auto status = LoadProgramAnalytics(result, roots, baseline->values);
+      if (!status.ok())
+        return status;
     }
     std::map<std::string, std::vector<std::string>> chapter_names;
     for (size_t index = 0; index < 2; ++index) {

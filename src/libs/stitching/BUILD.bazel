@@ -1362,6 +1362,7 @@ cc_library(
   deps = [
     "//src/libs/common:baseline_config",
     "//src/libs/common:config_layers",
+    "//src/libs/common:config_path",
     "//src/libs/common:user_config",
     "@yaml-cpp",
     "//src/libs/common:status_macros",

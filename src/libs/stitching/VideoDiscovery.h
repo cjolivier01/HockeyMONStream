@@ -30,6 +30,32 @@ absl::Status ValidateDiscoveredCameraChapters(const VideosDict& cameras);
 // Supply the effective configuration for unsaved/CLI overrides. Otherwise the
 // persisted baseline, user snapshot and game configuration own the roles.
 absl::StatusOr<VideosDict> get_available_videos(
-    const std::string& dir_name, bool prune = false, const YAML::Node* effective_config = nullptr);
+    const std::string& dir_name,
+    bool prune = false,
+    const YAML::Node* effective_config = nullptr);
+
+struct ExplicitStitchingVideoSelection {
+  std::vector<std::string> left;
+  std::vector<std::string> right;
+  bool left_is_explicit{false};
+  bool right_is_explicit{false};
+  bool ui_roles_are_authoritative{false};
+  std::string error;
+};
+
+ExplicitStitchingVideoSelection select_explicit_stitching_videos(const YAML::Node& config, bool force);
+bool refresh_generated_camera_roles(
+    const YAML::Node& config,
+    const ExplicitStitchingVideoSelection& selection,
+    const VideosDict& discovered);
+absl::Status validate_mixed_explicit_auto_playlists(
+    bool left_is_explicit,
+    bool right_is_explicit,
+    size_t auto_left_chapters,
+    size_t auto_right_chapters);
+
+// Select recording inputs without requiring a stereo orientation or calibration.
+// Explicit roles take precedence. An Auto camera retains its entire chapter sequence.
+absl::StatusOr<VideosDict> SelectDecodePlaylists(const std::string& game, const YAML::Node& config);
 
 } // namespace hm::stitching

@@ -15,67 +15,16 @@ namespace hm::gpu {
 namespace {
 using Clock = std::chrono::steady_clock;
 
-} // namespace
-
-void VaVideoFrame::SetFrameRate(int numerator, int denominator) {
-  if (int64_t(info.fps_n) * denominator == int64_t(numerator) * info.fps_d)
-    return;
-  sample.reset(gst_sample_make_writable(sample.release()));
-  GstCaps* caps = gst_caps_copy(gst_sample_get_caps(sample.get()));
-  gst_caps_set_simple(caps, "framerate", GST_TYPE_FRACTION, numerator, denominator, nullptr);
-  gst_sample_set_caps(sample.get(), caps);
-  gst_caps_unref(caps);
-  info.fps_n = numerator;
-  info.fps_d = denominator;
-}
-
-struct VaVideoReader::Impl {
-  VaVideoReaderConfig config;
-  GstElement* pipeline = nullptr;
-  GstElement* file = nullptr;
-  GstElement* parser = nullptr;
-  GstElement* convert = nullptr;
+struct Mp4Input {
+  GstElement* pipeline;
+  GstElement* parser;
   std::vector<GstElement*> discards;
-  GstElement* sink = nullptr;
-  GstBus* bus = nullptr;
-  std::atomic<bool> cancelled{false};
-  absl::Status failure;
-  bool opened = false;
-  bool needs_seek = false;
-  GstClockTime previous = GST_CLOCK_TIME_NONE;
-  GstClockTime seek_start = GST_CLOCK_TIME_NONE;
-  explicit Impl(const VaVideoReaderConfig& value) : config(value) {}
-  void FlushOutputPool(bool flushing) {
-    if (config.maximum_output_surfaces && convert) {
-      if (auto* pool = gst_base_transform_get_buffer_pool(GST_BASE_TRANSFORM(convert))) {
-        gst_buffer_pool_set_flushing(pool, flushing);
-        gst_object_unref(pool);
-      }
-    }
-  }
-
-  static GstPadProbeReturn FlushEvent(GstPad*, GstPadProbeInfo* info, gpointer data) {
-    const auto type = GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info));
-    if (type == GST_EVENT_FLUSH_START || type == GST_EVENT_FLUSH_STOP)
-      static_cast<Impl*>(data)->FlushOutputPool(type == GST_EVENT_FLUSH_START);
-    return GST_PAD_PROBE_OK;
-  }
-  ~Impl() {
-    FlushOutputPool(true);
-    if (pipeline)
-      gst_element_set_state(pipeline, GST_STATE_NULL);
-    if (bus)
-      gst_object_unref(bus);
-    if (pipeline)
-      gst_object_unref(pipeline);
-  }
-
   // qtdemux may keep delivering audio after video EOS. An unlinked audio
   // tail becomes NOT_LINKED once the video pad is done. Discard compressed
   // non-selected streams without decoding them or retaining their buffers.
   // Only the streaming callback mutates discards until NULL joins that thread.
   static void LinkPad(GstElement* demux, GstPad* pad, gpointer data) noexcept {
-    auto& self = *static_cast<Impl*>(data);
+    auto& self = *static_cast<Mp4Input*>(data);
     GstElement* target = self.parser;
     try {
       if (g_strcmp0(GST_PAD_NAME(pad), "video_0") != 0) {
@@ -110,13 +59,100 @@ struct VaVideoReader::Impl {
   }
 
   static void CheckVideoPad(GstElement* demux, gpointer data) noexcept {
-    auto& self = *static_cast<Impl*>(data);
+    auto& self = *static_cast<Mp4Input*>(data);
     auto* sink = gst_element_get_static_pad(self.parser, "sink");
     const bool linked = sink && gst_pad_is_linked(sink);
     if (sink)
       gst_object_unref(sink);
     if (!linked)
       GST_ELEMENT_ERROR(demux, STREAM, WRONG_TYPE, ("MP4 demuxer exposed no selected video track"), (nullptr));
+  }
+};
+GstElement* AddElement(GstElement* pipeline, GstElement* element) {
+  if (element && !gst_bin_add(GST_BIN(pipeline), element)) {
+    gst_object_unref(element);
+    return nullptr;
+  }
+  return element;
+}
+} // namespace
+
+absl::StatusOr<VaMp4Input> AddVaMp4Input(
+    GstElement* pipeline,
+    VaVideoCodec codec,
+    const std::filesystem::path& render) {
+  auto* file = AddElement(pipeline, gst_element_factory_make("filesrc", nullptr));
+  auto* demux = AddElement(pipeline, gst_element_factory_make("qtdemux", nullptr));
+  auto* parser =
+      AddElement(pipeline, gst_element_factory_make(codec == VaVideoCodec::kHevc ? "h265parse" : "h264parse", nullptr));
+  auto* decoder = AddElement(pipeline, MakeVaElement(codec == VaVideoCodec::kHevc ? "h265dec" : "h264dec", render));
+  if (!file || !demux || !parser || !decoder || !gst_element_link(file, demux) || !gst_element_link(parser, decoder))
+    return absl::UnavailableError("Cannot build MP4 hardware decoder on " + render.string());
+  auto* input = new Mp4Input{pipeline, parser, {}};
+  g_object_set_data_full(
+      G_OBJECT(file), "hstream-mp4-input", input, [](gpointer p) { delete static_cast<Mp4Input*>(p); });
+  g_signal_connect(demux, "pad-added", G_CALLBACK(Mp4Input::LinkPad), input);
+  g_signal_connect(demux, "no-more-pads", G_CALLBACK(Mp4Input::CheckVideoPad), input);
+  return VaMp4Input{file, decoder};
+}
+
+void VaMp4Input::SetFile(const std::filesystem::path& path) const {
+  auto* input = static_cast<Mp4Input*>(g_object_get_data(G_OBJECT(file), "hstream-mp4-input"));
+  for (auto* discard : input->discards)
+    gst_bin_remove(GST_BIN(input->pipeline), discard);
+  input->discards.clear();
+  g_object_set(file, "location", path.c_str(), nullptr);
+}
+
+void VaVideoFrame::SetFrameRate(int numerator, int denominator) {
+  if (int64_t(info.fps_n) * denominator == int64_t(numerator) * info.fps_d)
+    return;
+  sample.reset(gst_sample_make_writable(sample.release()));
+  GstCaps* caps = gst_caps_copy(gst_sample_get_caps(sample.get()));
+  gst_caps_set_simple(caps, "framerate", GST_TYPE_FRACTION, numerator, denominator, nullptr);
+  gst_sample_set_caps(sample.get(), caps);
+  gst_caps_unref(caps);
+  info.fps_n = numerator;
+  info.fps_d = denominator;
+}
+
+struct VaVideoReader::Impl {
+  VaVideoReaderConfig config;
+  GstElement* pipeline = nullptr;
+  VaMp4Input input{};
+  GstElement* convert = nullptr;
+  GstElement* sink = nullptr;
+  GstBus* bus = nullptr;
+  std::atomic<bool> cancelled{false};
+  absl::Status failure;
+  bool opened = false;
+  bool needs_seek = false;
+  GstClockTime previous = GST_CLOCK_TIME_NONE;
+  GstClockTime seek_start = GST_CLOCK_TIME_NONE;
+  explicit Impl(const VaVideoReaderConfig& value) : config(value) {}
+  void FlushOutputPool(bool flushing) {
+    if (config.maximum_output_surfaces && convert) {
+      if (auto* pool = gst_base_transform_get_buffer_pool(GST_BASE_TRANSFORM(convert))) {
+        gst_buffer_pool_set_flushing(pool, flushing);
+        gst_object_unref(pool);
+      }
+    }
+  }
+
+  static GstPadProbeReturn FlushEvent(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    const auto type = GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info));
+    if (type == GST_EVENT_FLUSH_START || type == GST_EVENT_FLUSH_STOP)
+      static_cast<Impl*>(data)->FlushOutputPool(type == GST_EVENT_FLUSH_START);
+    return GST_PAD_PROBE_OK;
+  }
+  ~Impl() {
+    FlushOutputPool(true);
+    if (pipeline)
+      gst_element_set_state(pipeline, GST_STATE_NULL);
+    if (bus)
+      gst_object_unref(bus);
+    if (pipeline)
+      gst_object_unref(pipeline);
   }
 
   absl::Status Retire(absl::Status status) {
@@ -224,31 +260,27 @@ absl::StatusOr<std::unique_ptr<VaVideoReader>> VaVideoReader::Create(const VaVid
   auto impl = std::make_unique<Impl>(config);
   impl->pipeline = gst_pipeline_new(nullptr);
   impl->bus = gst_element_get_bus(impl->pipeline);
-  // Add each element immediately so the pipeline owns every partial setup.
-  auto add = [&](GstElement* element) -> GstElement* {
-    if (element && !gst_bin_add(GST_BIN(impl->pipeline), element)) {
-      gst_object_unref(element);
-      return nullptr;
-    }
-    return element;
-  };
-  impl->file = add(gst_element_factory_make("filesrc", nullptr));
-  auto* demux = add(gst_element_factory_make("qtdemux", nullptr));
-  impl->parser =
-      add(gst_element_factory_make(config.codec == VaVideoCodec::kHevc ? "h265parse" : "h264parse", nullptr));
-  auto* decoder = add(MakeVaElement(config.codec == VaVideoCodec::kHevc ? "h265dec" : "h264dec", render));
+  auto input = AddVaMp4Input(impl->pipeline, config.codec, render);
+  if (!input.ok())
+    return input.status();
+  impl->input = *input;
+  auto add = [&](GstElement* element) { return AddElement(impl->pipeline, element); };
   impl->convert = add(MakeVaElement("postproc", render));
   auto* filter = add(gst_element_factory_make("capsfilter", nullptr));
   impl->sink = add(gst_element_factory_make("appsink", nullptr));
-  if (!impl->file || !demux || !impl->parser || !decoder || !impl->convert || !filter || !impl->sink)
+  if (!impl->convert || !filter || !impl->sink)
     return absl::UnavailableError("Missing MP4/VA decoder, postprocessor or appsink on " + render.string());
   g_object_set(impl->convert, "disable-passthrough", TRUE, nullptr);
   if (config.maximum_output_surfaces) {
     // A flushing seek waits for the old demux streaming task. Wake its VA
     // pool acquisition on FLUSH_START and reopen it before the new segment.
     auto* sink_pad = gst_element_get_static_pad(impl->convert, "sink");
-    gst_pad_add_probe(sink_pad, GstPadProbeType(GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_EVENT_FLUSH),
-                      Impl::FlushEvent, impl.get(), nullptr);
+    gst_pad_add_probe(
+        sink_pad,
+        GstPadProbeType(GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_EVENT_FLUSH),
+        Impl::FlushEvent,
+        impl.get(),
+        nullptr);
     gst_object_unref(sink_pad);
   }
   auto* caps = gst_caps_new_simple(
@@ -290,10 +322,7 @@ absl::StatusOr<std::unique_ptr<VaVideoReader>> VaVideoReader::Create(const VaVid
     return TRUE;
   };
   gst_app_sink_set_callbacks(GST_APP_SINK(impl->sink), &callbacks, impl.get(), nullptr);
-  g_signal_connect(demux, "pad-added", G_CALLBACK(Impl::LinkPad), impl.get());
-  g_signal_connect(demux, "no-more-pads", G_CALLBACK(Impl::CheckVideoPad), impl.get());
-  if (!gst_element_link(impl->file, demux) ||
-      !gst_element_link_many(impl->parser, decoder, impl->convert, filter, impl->sink, nullptr))
+  if (!gst_element_link_many(input->decoder, impl->convert, filter, impl->sink, nullptr))
     return absl::UnavailableError("Cannot link VA video reader");
   return std::unique_ptr<VaVideoReader>(new VaVideoReader(std::move(impl)));
 }
@@ -316,10 +345,7 @@ absl::Status VaVideoReader::OpenFile(
   status = impl_->State(GST_STATE_NULL, deadline, interrupt);
   if (!status.ok())
     return status;
-  for (auto* discard : impl_->discards)
-    gst_bin_remove(GST_BIN(impl_->pipeline), discard);
-  impl_->discards.clear();
-  g_object_set(impl_->file, "location", path.c_str(), nullptr);
+  impl_->input.SetFile(path);
   status = impl_->State(GST_STATE_PAUSED, deadline, interrupt);
   if (!status.ok())
     return status;
