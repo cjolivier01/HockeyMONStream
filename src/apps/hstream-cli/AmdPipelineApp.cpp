@@ -327,6 +327,11 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
         stitcher ? launch.blend.mode.c_str() : "decode",
         stitcher && launch.minimize_blend);
   }
+  // The runner ends a run by the wall clock with an interrupt. From here one finishes the pair in
+  // hand and reports what was measured, as the end of the interval does; SIGTERM cancels. Until
+  // here either still ends the process at once, so stopping a model compilation needs no wait.
+  std::signal(SIGTERM, Stop);
+  std::signal(SIGINT, Stop);
   using Clock = std::chrono::steady_clock;
   const auto begin = Clock::now();
   auto last = begin;
@@ -354,8 +359,11 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
       previous = frames;
       last = now;
     }
+    if (AbortRequested())
+      throw Failure(absl::CancelledError("Benchmark cancelled"));
     // Match Program's inclusive absolute endpoint or its completed video duration.
-    if (args.clip_end ? pair->time >= *args.clip_end : pair->time - first_pts + pair->duration >= *args.limit)
+    if (DrainRequested() ||
+        (args.clip_end ? pair->time >= *args.clip_end : pair->time - first_pts + pair->duration >= *args.limit))
       break;
   }
   Require(frames != 0, "No frames in the benchmark interval");

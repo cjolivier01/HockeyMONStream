@@ -145,6 +145,8 @@ def prepared_int8(cache, source, runtime, game_id):
         return None
     found = []
     for manifest in sorted(cache.glob("*/manifest.json")):
+        if manifest.parent.name.startswith("."):
+            continue  # A preparation still being staged, an instant before it is published.
         try:
             recipe = json.loads(manifest.read_text())
             engine = manifest.parent / f"detector_{gpu[1]}_int8.engine"
@@ -179,7 +181,7 @@ class Console(bench.Console):
     def __init__(self, stream=None):
         super().__init__(stream)
         self.preparation = self.recording_fraction = self.recording_eta = None
-        self.repetitions = self.warmup = 0
+        self.repetitions = 0
         self.backend = "nvidia"
         # A terminal Rich cannot redraw (TERM=unknown) gets the plain lines, and one that
         # cannot show a character gets "?" for it rather than an error that ends the suite.
@@ -210,12 +212,12 @@ class Console(bench.Console):
         for case in cases:
             if case.name in args.unavailable:
                 self.skip(case)
-        self.repetitions, self.warmup, self.backend = args.repetitions, args.warmup, args.gpu_type
+        self.repetitions, self.backend = args.repetitions, args.gpu_type
+        self.seconds, self.warmup = args.seconds, args.warmup
         self.suite_started = time.monotonic()
         self.write(f"\nDetection benchmark · {args.game_id} · {platform.node()}", "1;36")
         self.write(f"GPU: {args.gpu_name} ({args.gpu_type}). Models: {', '.join(m.id for m in args.model_list)}.")
-        self.write(f"{args.repetitions} repetitions · {args.seconds} video seconds per case · "
-                   f"{args.warmup:g}s warmup")
+        self.write(bench.timing(args))
         encoding = getattr(self.stream, "encoding", None) or "utf-8"
         self.drawn(lambda: self.console.print(Text("Pipeline: ") + pipeline.line(stages(self.backend),
                                                                                  encoding=encoding), soft_wrap=True))
@@ -272,7 +274,7 @@ class Console(bench.Console):
     def case(self, case, repetition, repetitions):
         self.current = case
         self.case_started = time.monotonic()
-        self.first_frame = self.rate = self.video_percent = self.eta = None
+        self.first_frame = self.first_frame_at = self.rate = None
         self.phase = "Starting / loading calibration"
         self.telemetry = None
         self.rows[case.name]["status"] = "running"
@@ -330,11 +332,7 @@ class Console(bench.Console):
             status.append(self.phase, style="yellow")
             rate = f" · {self.rate:.2f} FPS" if self.rate is not None else ""
             status.append(f"{rate} · elapsed {bench.duration(time.monotonic() - self.case_started)}")
-            detail = f"{self.video_percent:.1f}%" if self.video_percent is not None else "starting"
-            if self.eta:
-                detail += f" · ETA {self.eta}"
-            progress.add_task("Video", total=100 if self.video_percent is not None else None,
-                              completed=self.video_percent or 0, detail=detail)
+            self.run_task(progress)
             if self.telemetry and self.telemetry.meters():
                 status.append("\n")
                 status.append(self.telemetry.meters(), style="dim")
@@ -421,7 +419,10 @@ CONSOLE = Console()
 
 
 def run_options(args):
-    result = [f"--game-id={args.game_id}", "--enable-sinks=FAKE", f"--time-limit={args.seconds}"]
+    # The runner ends each run by the wall clock. Stitching is stated on every launch:
+    # the detector runs on stitched frames, whatever the game saved.
+    result = [f"--game-id={args.game_id}", "--enable-sinks=FAKE", f"--time-limit={bench.NATIVE_TIME_LIMIT_SECONDS}",
+              "--options=stitching.enabled=true"]
     if args.start_time is not None:
         result.append(f"--start-time={args.start_time}")
     if args.gpu_type == "amd":
@@ -434,13 +435,13 @@ def run_options(args):
 
 
 def command(args, case, engine=None):
-    """The measured launch. The detector's file and engine are explicit on every
-    case, so a detector the game saved cannot stand in for the one being measured."""
+    """The measured launch. A detector case states its inference file, and on NVIDIA
+    its engine too, so a detector the game saved cannot stand in for the one being measured."""
     if case.model is None:
         # The saved seam and minimize setting, as Program stitches this game.
         if args.gpu_type == "amd":
-            return [str(args.binary), "--benchmark-stitching", "--options=stitching.enabled=true"] + run_options(args)
-        return [str(args.runner), "--stitching-calibration-only", "--options=stitching.enabled=true",
+            return [str(args.binary), "--benchmark-stitching"] + run_options(args)
+        return [str(args.runner), "--stitching-calibration-only",
                 "--options=pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0",
                 "--options=pipeline.hmstitcher.show=0"] + run_options(args)
     config = inference_config(args.config_root, case)
@@ -516,8 +517,11 @@ def run_case(args, case, repetition, env, calibration):
     return bench.measure(args, out, argv, env, result, calibration, CONSOLE, validate, CONSOLE.line)
 
 
-def run_logged(argv, log, env, on_line):
-    """Run an owned child to completion, keeping its output and following cancellation."""
+def run_logged(argv, log, env, on_line, silence):
+    """Run an owned child to completion, keeping its output and following cancellation.
+
+    A child that writes nothing for `silence` seconds is taken to be stuck and is stopped.
+    """
     with log.open("w") as stream:
         process = subprocess.Popen(argv, cwd=REPO, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, start_new_session=True)
@@ -525,11 +529,15 @@ def run_logged(argv, log, env, on_line):
             with selectors.DefaultSelector() as selector:
                 selector.register(process.stdout, selectors.EVENT_READ)
                 pending = b""
+                heard = time.monotonic()
                 while selector.get_map():
                     bench.check_cancelled()
                     CONSOLE.tick()
+                    if time.monotonic() - heard > silence:
+                        raise ValueError(f"INT8 preparation wrote nothing for {silence:g} seconds")
                     for key, _ in selector.select(timeout=0.25):
                         data = os.read(key.fileobj.fileno(), 65536)
+                        heard = time.monotonic()
                         if not data:
                             selector.unregister(key.fileobj)
                         pending += data
@@ -578,7 +586,11 @@ def prepare_int8(args, model, env):
             ready.append(json.loads(line.split(" ", 1)[1]))
 
     CONSOLE.prepare(model, "starting")
-    code = run_logged(argv, out / "prepare.log", env, on_line)
+    try:
+        code = run_logged(argv, out / "prepare.log", env, on_line, args.prepare_timeout)
+    finally:
+        # The sampling pass claims the private copy as a measured run does.
+        bench.release_private_copy(args.game)
     if code or len(ready) != 1:
         lines = (out / "prepare.log").read_text().splitlines()
         detail = next((line for line in reversed(lines) if line.startswith("INT8 preparation failed")),
@@ -600,9 +612,11 @@ def resolve_int8(args, env):
     runtime = bench.query([str(args.binary), "--tensorrt-runtime-info"], 120, env) or ""
     runtime = next((line for line in runtime.splitlines() if line.startswith("HSTREAM_TENSORRT_RUNTIME ")), "")
     if not runtime:
+        # Not a missing engine: the build cannot say what it would load one for.
         for model in models:
-            args.unavailable[Case(model, "int8").name] = "the CLI did not report its TensorRT runtime and GPU"
-            CONSOLE.skip(Case(model, "int8"))
+            error = "the CLI did not report its TensorRT runtime and GPU"
+            args.failed[Case(model, "int8").name] = f"INT8 preparation: {error}"
+            CONSOLE.prepared(model, error=error)
         return
     args.tensorrt_runtime = runtime
     for model in models:
@@ -646,7 +660,9 @@ def bottleneck(fps, ceiling, hardware, baseline=None):
         # The frame rate cannot rank detectors here; the load they add can.
         return text + (f"; GPU {gpu:.0f}% against {idle:.0f}% without it" if gpu is not None and idle is not None
                        else "")
-    if gpu is not None and gpu >= 90:
+    if gpu is None:
+        return "Below the no-detector baseline; GPU utilization was not measured, so the limit is unresolved"
+    if gpu >= 90:
         return "GPU limited with the detector added; compute vs memory bandwidth unresolved"
     return "Below the no-detector baseline with GPU headroom; CPU, parsing or synchronization needs profiling"
 
@@ -704,10 +720,10 @@ def write_report(args, runs, metadata):
     if args.int8_engines:
         lines += [""] + [f"- INT8 engine for `{model}`: `{engine}`" for model, engine in args.int8_engines.items()]
     amd = args.gpu_type == "amd"
-    lines += ["", f"Each run processes {args.seconds} seconds of video; the first {args.warmup:g} wall seconds "
-              "after the first positive FPS sample and the final sample are excluded. Engine or model compilation "
-              "happens before the first frame and is outside the measurement. Case order reverses on alternate "
-              "repetitions.", "",
+    lines += ["", f"Each run lasts {args.seconds:g} wall seconds from its first positive FPS sample, however much "
+              f"video that is; the first {args.warmup:g} of them and the final sample are excluded. Engine or model "
+              "compilation happens before the first frame and is outside the measurement. Case order reverses on "
+              "alternate repetitions.", "",
               ("AMD reads synchronized camera pairs through the Program VA readers, stitches each with the saved HIP "
                "stitcher and runs the MIGraphX detector on every panorama; the detections are discarded. "
                "MIGraphX compiles FP32 or FP16 only." if amd else
@@ -745,12 +761,16 @@ def main(argv=None):
                         help="comma-separated hstream_ui.detector_models ids, or all (default: %(default)s)")
     parser.add_argument("--precisions", default=",".join(PRECISIONS),
                         help="comma-separated subset of %(default)s")
-    parser.add_argument("--seconds", type=int, default=60, help="video seconds per case (default: 60)")
+    parser.add_argument("--seconds", type=float, default=60,
+                        help="wall seconds per run, from its first frame (default: 60)")
     parser.add_argument("--repetitions", type=int, default=3)
-    parser.add_argument("--warmup", type=float, default=5, help="wall seconds discarded after first output")
+    parser.add_argument("--warmup", type=float, default=20,
+                        help="wall seconds at the start of each run that are not counted (default: 20)")
     parser.add_argument("--perf-interval", type=int, default=1, help="FPS sampling interval")
     parser.add_argument("--timeout", type=float, default=3600,
                         help="maximum wall seconds per run, engine building included")
+    parser.add_argument("--prepare-timeout", type=float, default=3600,
+                        help="seconds an INT8 preparation may go without writing anything (default: 3600)")
     parser.add_argument("--start-time", help="HH:MM:SS[.mmm]; otherwise inherit the game's playback start")
     parser.add_argument("--gpu-id", type=int, default=0)
     parser.add_argument("--no-prepare-int8", dest="prepare_int8", action="store_false",
@@ -763,9 +783,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.game_id):
         parser.error("GAME_ID must be a single game directory name")
-    if (args.seconds < 1 or args.repetitions < 1 or args.perf_interval < 1 or not 0 <= args.warmup < args.timeout or
-            args.gpu_id < 0):
-        parser.error("seconds/repetitions/timeout must be positive, warmup below timeout, and GPU ID nonnegative")
+    if (args.repetitions < 1 or args.perf_interval < 1 or not 0 <= args.warmup < args.seconds < args.timeout or
+            args.prepare_timeout <= 0 or args.gpu_id < 0):
+        parser.error("repetitions and prepare-timeout must be positive, warmup below seconds, seconds below "
+                     "timeout, and GPU ID nonnegative")
     if args.build and args.runner:
         parser.error("Use either --build or --runner")
     args.gpu_type = bench.gpu_type(os.environ.get("GPU_TYPE"))
@@ -805,11 +826,7 @@ def main(argv=None):
     playlists, original = bench.snapshot_game(source, args.game)
     args.gpu_name = bench.gpu_name(args.gpu_id) if args.gpu_type == "nvidia" else f"AMD GPU {args.gpu_id}"
     formats = [bench.video_info(args.game / playlist[0]) for playlist in playlists]
-    env = os.environ.copy()
-    for name in ("HSTREAM_CLI_BIN", "GST_PLUGIN_PATH", "GST_PLUGIN_PATH_1_0", "LD_LIBRARY_PATH"):
-        env.pop(name, None)
-    env["HM_GAME_DIR"] = str(args.output / "games")
-    env["HM_CONFIG_ROOT"] = str(args.config_root)
+    env = bench.run_environment(args.output / "games", args.config_root)
     measured = {case.name: inference_config(args.config_root, case) for case in args.cases[1:]
                 if case.name not in args.unavailable}
     metadata = {"status": "running", "host": platform.node(), "platform": platform.platform(),

@@ -8,6 +8,7 @@ from pathlib import Path
 import pty
 import select
 import signal
+import site
 import subprocess
 import sys
 import tempfile
@@ -36,6 +37,8 @@ RATES = {"fp32": 40, "fp16": 60, "bf16": 62, "int8": 80}
 if args == ["--benchmark-backend"]:
     print(backend); sys.exit(0)
 if args == ["--tensorrt-runtime-info"]:
+    if os.environ.get("FIXTURE_NO_RUNTIME_INFO"):
+        sys.exit(3)
     print("%(runtime)s"); sys.exit(0)
 if args[:1] == ["--resolve-engine-path"]:
     print(args[1].replace("{gpu}", "Test_GPU")); sys.exit(0)
@@ -43,33 +46,60 @@ def option(key):
     return next((a.split("=", 2)[2] for a in args if a.startswith("--options=" + key + "=")), None)
 config = option("pipeline.primary-gie.config-file")
 assert os.environ["GST_DEBUG_NO_COLOR"] == "1" and "--enable-sinks=FAKE" in args
-with open(os.path.join(os.environ["FIXTURE_LOG"]), "a") as log:
+# Every launch runs on the suite's private copy, states stitching, leaves the end of the
+# run to the runner and may not create the account's preferences.
+claim = os.path.join(os.environ["HM_GAME_DIR"], "game/_hockeymon/game-operation.yaml")
+assert os.environ["HM_GAME_DIR"] == os.environ["FIXTURE_GAMES"], os.environ["HM_GAME_DIR"]
+assert os.environ["HSTREAM_JOB_MANAGED_RUNTIME"] == "1"
+assert "--options=stitching.enabled=true" in args and "--time-limit=86400" in args, args
+# Each repetition of a case is 1 FPS faster than the one before, so a mean, a
+# minimum and a maximum are three different numbers.
+launches = os.environ["FIXTURE_LOG"]
+again = open(launches).read().splitlines().count(" ".join(args)) if os.path.exists(launches) else 0
+with open(launches, "a") as log:
     log.write(" ".join(args) + "\\n")
+if os.environ.get("FIXTURE_CREATE_PREFERENCES"):
+    # What a first run on an account does without the managed-runtime marker.
+    os.makedirs(os.path.join(os.environ["HOME"], ".hstream"), exist_ok=True)
+    open(os.path.join(os.environ["HOME"], ".hstream/hstream.yaml"), "w").write("paths: {}\\n")
+if os.path.exists(claim):
+    # As the native runtimes refuse a game another pipeline still claims.
+    print("FAILED_PRECONDITION: Game is owned by pipeline 3820", flush=True); sys.exit(9)
+misreport = os.environ.get("FIXTURE_MISREPORT")
 if config is None:
-    rate, precision = 100, None
+    rate, precision = 100 + again, None
     if backend == "amd":
         assert "--benchmark-stitching" in args
         print("HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=laplacian minimize=0 sink=discard")
     else:
         assert "--stitching-calibration-only" in args
         print("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only downstream-video-stages=disabled")
-        print("Enabled bins: \\n  hmstitcher\\n  sink0\\n  source0\\n  source1")
+        print("Enabled bins: \\n  hmstitcher\\n%%s  sink0\\n  source0\\n  source1" %% (
+            "  primary-gie\\n" if misreport == "baseline" else ""))
 else:
     assert "--benchmark-detection" in args
     name = os.path.basename(config)
     precision = next((p for p in ("fp16", "bf16", "int8") if name.endswith("_" + p + ".yaml")), "fp32")
-    rate = RATES[precision] + (5 if "_s" in name else 0)
+    rate = RATES[precision] + (5 if "_s" in name else 0) + again
     if os.environ.get("FIXTURE_FAIL") == precision:
         print("TensorRT cannot build this engine", flush=True); sys.exit(4)
+    if os.environ.get("FIXTURE_CRASH") == precision and not os.path.exists(os.environ["FIXTURE_LOG"] + ".crashed"):
+        # Dies once, as a runtime taken down by a library does, with the game still claimed.
+        open(os.environ["FIXTURE_LOG"] + ".crashed", "w").close()
+        open(claim, "w").write("kind: pipeline")
+        print("decoder library aborted", flush=True)
+        os.kill(os.getpid(), 9)
     if backend == "amd":
         print("\\nHSTREAM_DETECTION_BENCHMARK backend=amd source=va-stereo config=%%s precision=%%s tiled=0 "
               "sink=discard model=/models/detector.onnx" %% (name, precision))
     else:
         engine = option("pipeline.primary-gie.model-engine-file").replace("{gpu}", "Test_GPU")
+        if misreport == "engine":
+            engine = "/somewhere/else/another-detector.onnx_b1_gpu0_%%s.engine" %% precision
         print("HSTREAM_PIPELINE_MODE mode=detection-benchmark downstream-video-stages=disabled")
         print("Enabled bins: \\n  hmstitcher\\n  primary-gie\\n  sink0\\n  source0\\n  source1")
         print("\\nHSTREAM_DETECTION_BENCHMARK backend=nvidia source=uri-playlists config=%%s precision=%%s tiled=0 "
-              "sink=fake engine=%%s" %% (name, precision, engine))
+              "sink=fake engine=%%s" %% (name, "fp32" if misreport == "precision" else precision, engine))
 for value in (rate, rate + 1, rate + 2, rate + 3, 1):
     tail = " | pairs=%%d interval-ns=1000000000" %% value if backend == "amd" else ""
     print("**PERF: %%d.00 (%%d.00)%%s" %% (value, rate, tail), flush=True)
@@ -83,11 +113,18 @@ else:
 
 # Stands in for scripts/prepare_recording_int8.py: three stages, some samples, one engine.
 PREPARER_FIXTURE = '''#!/usr/bin/env python3
-import argparse, json, os, sys
+import argparse, json, os, sys, time
 parser = argparse.ArgumentParser()
 for name in ("cli", "builder", "assets", "app-config", "detector-config", "game-id", "samples", "cache"):
     parser.add_argument("--" + name, required=True)
 args = parser.parse_args()
+# The sampling pass runs on the suite's private copy too, and claims it while it runs.
+assert os.environ["HM_GAME_DIR"] == os.environ["FIXTURE_GAMES"], os.environ["HM_GAME_DIR"]
+assert os.environ["HSTREAM_JOB_MANAGED_RUNTIME"] == "1"
+claim = os.path.join(os.environ["HM_GAME_DIR"], "game/_hockeymon/game-operation.yaml")
+if os.environ.get("FIXTURE_PREPARE_FAIL") == "crash":
+    open(claim, "w").write("kind: int8")
+    os.kill(os.getpid(), 9)
 if os.environ.get("FIXTURE_PREPARE_FAIL"):
     sys.exit("INT8 preparation failed: No module named 'onnx'")
 print("HSTREAM_INT8_PREPARATION stage=sampling", flush=True)
@@ -96,6 +133,10 @@ for done in (1, 8, 64):
           "fps_avg=75.0 fraction=%f stage=0 instance=agg" % (done / 64), flush=True)
     print("HSTREAM_INT8_SAMPLE completed=%d total=%s timeline_ns=%d" % (done, args.samples, done), flush=True)
 print("HSTREAM_INT8_PREPARATION stage=quantizing", flush=True)
+for step in range(6 if os.environ.get("FIXTURE_PREPARE_SLOW") else 0):
+    # A long stage that keeps reporting: three seconds in all, a line every half second.
+    time.sleep(0.5)
+    print("quantizing: batch %d" % step, flush=True)
 print("HSTREAM_INT8_PREPARATION stage=building", flush=True)
 bundle = os.path.join(args.cache, "built-" + os.path.basename(args.detector_config))
 os.makedirs(bundle)
@@ -126,7 +167,9 @@ if sys.argv[1:] == ["--tensorrt-runtime-info"]:
     print("%s"); sys.exit(0)
 if sys.argv[1:2] == ["--resolve-engine-path"]:
     print(sys.argv[2]); sys.exit(0)
-Path(os.environ["FIXTURE_PID"]).write_text(str(os.getpid()))
+# The name appears only once the number is in the file.
+Path(os.environ["FIXTURE_PID"] + ".tmp").write_text(str(os.getpid()))
+os.replace(os.environ["FIXTURE_PID"] + ".tmp", os.environ["FIXTURE_PID"])
 time.sleep(300)
 ''' % RUNTIME
 
@@ -247,13 +290,19 @@ class DetectionBenchmarkTest(unittest.TestCase):
             # The game may have saved another engine; the measured one is always stated.
             self.assertIn("--options=pipeline.primary-gie.model-engine-file="
                           "/home/tester/models/config_infer_m.onnx_b2_gpu0_{gpu}_fp16.engine", argv)
-            for expected in ("--game-id=game", "--enable-sinks=FAKE", "--time-limit=60", "--start-time=00:05",
-                             "--gpu-id=0", "--options=playback.realtime=false"):
+            # The runner ends the run by the wall clock; the video limit is out of reach.
+            for expected in ("--game-id=game", "--enable-sinks=FAKE", "--time-limit=86400", "--start-time=00:05",
+                             "--gpu-id=0", "--options=playback.realtime=false", "--options=stitching.enabled=true",
+                             "--options=telemetry.enabled=false",
+                             "--options=pipeline.application.enable-perf-measurement=1,"
+                             "pipeline.application.perf-measurement-interval-sec=2"):
                 self.assertIn(expected, argv)
             argv = detection.command(args, detection.Case(MODELS[0], "int8"), "/cache/bundle/detector_int8.engine")
             self.assertIn("--options=pipeline.primary-gie.model-engine-file=/cache/bundle/detector_int8.engine", argv)
             baseline = detection.command(args, detection.Case())
             self.assertIn("--stitching-calibration-only", baseline)
+            self.assertIn("--options=stitching.enabled=true", baseline)
+            self.assertIn("--options=pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0", baseline)
             self.assertFalse([a for a in baseline if "primary-gie" in a or "blend" in a or "benchmark" in a])
             args.gpu_type, args.start_time = "amd", None
             argv = detection.command(args, detection.Case(MODELS[1], "fp32"))
@@ -261,8 +310,11 @@ class DetectionBenchmarkTest(unittest.TestCase):
             self.assertIn("--options=runtime.amd.gpu_id=0", argv)
             self.assertIn(f"--options=pipeline.primary-gie.config-file={root / 'config_infer_s.yaml'}", argv)
             self.assertFalse([a for a in argv if "model-engine-file" in a or a.startswith("--start-time")])
-            self.assertEqual(detection.command(args, detection.Case())[:2],
-                             ["/build/hstream-cli", "--benchmark-stitching"])
+            self.assertIn("--options=stitching.enabled=true", argv)
+            baseline = detection.command(args, detection.Case())
+            self.assertEqual(baseline[:2], ["/build/hstream-cli", "--benchmark-stitching"])
+            self.assertIn("--options=stitching.enabled=true", baseline)
+            self.assertIn("--time-limit=86400", baseline)
 
     def test_nvidia_log_must_match_the_case(self):
         case, config = detection.Case(MODELS[0], "fp16"), Path("/configs/config_infer_m_fp16.yaml")
@@ -323,6 +375,8 @@ class DetectionBenchmarkTest(unittest.TestCase):
             write_bundle(cache, "empty", "sha-m", engine=b"")
             (cache / "broken").mkdir()
             (cache / "broken/manifest.json").write_text("{not json")
+            # A preparation still being staged is complete in every other respect.
+            write_bundle(cache, ".preparing-1234", "sha-m")
             self.assertIsNone(detection.prepared_int8(cache, "sha-m", RUNTIME, "game"))
             older = write_bundle(cache, "older", "sha-m", game="/videos/elsewhere", mtime=1_000_000_000)
             self.assertEqual(detection.prepared_int8(cache, "sha-m", RUNTIME, "game"), older)
@@ -336,11 +390,13 @@ class DetectionBenchmarkTest(unittest.TestCase):
     def console(self, stream, cases, unavailable=None, repetitions=2):
         with mock.patch.dict(os.environ, {"TERM": "xterm"}, clear=True):
             console = detection.Console(stream)
-        args = SimpleNamespace(game_id="example", repetitions=repetitions, seconds=60, warmup=5, gpu_type="nvidia",
+        args = SimpleNamespace(game_id="example", repetitions=repetitions, seconds=60, warmup=20, gpu_type="nvidia",
                                gpu_name="NVIDIA Test GPU", model_list=MODELS, cases=cases,
                                unavailable=unavailable or {}, failed={})
         return console, args
 
+    # The panel is drawn at this size, whatever terminal the test itself runs in.
+    @mock.patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "120", "LINES": "40"}, clear=True)
     def test_live_dashboard_shows_preparation_runs_and_restores_terminal(self):
         cases, _ = detection.plan(MODELS[:1], detection.PRECISIONS, "nvidia", Path("/nowhere"), 0)
         stream = Terminal()
@@ -354,10 +410,13 @@ class DetectionBenchmarkTest(unittest.TestCase):
                 console.case(cases[1], 1, 2)
                 console.line("0:00:13 INFO nvinfer: Trying to create engine from model files")
                 console.tick(force=True)
-                console.sample([60], "**PERF: 60.00 (60.00) | ETA 00:00:30 | [====----] 50.0%", 10)
+                console.sample([60], "**PERF: 60.00 (60.00)", 10)
                 console.tick(force=True)
                 console.line("Trying to create engine from model files")  # After the first frame it is ignored.
-                console.sample([61], "**PERF: 61.00 (60.00)", 16)
+                self.assertEqual(console.phase, "Warmup · 20s left")
+                # Half a minute after the first frame the warmup is over and the bar is half full.
+                console.first_frame_at -= 30
+                console.sample([61], "**PERF: 61.00 (60.00)", 40)
                 console.tick(force=True)
                 console.finish({"case": "hockey-roles-fp32", "repetition": 1, "wall_seconds": 40, "fps": 60.5,
                                 "valid": True})
@@ -373,8 +432,9 @@ class DetectionBenchmarkTest(unittest.TestCase):
             self.assertIn(label, text)
         for label in ("Detection benchmark", "Preparing INT8 · hockey-roles", "12/64", "Recording", "18.8%",
                       "ETA 41:10", "preparing",
-                      "Building the engine", "Warmup", "Measuring steady throughput", "50.0%", "00:00:30", "60.50",
-                      "unavailable", "failed", "INT8 · hockey-roles: prepared"):
+                      "Building the engine", "Warmup · 20s left", "0/60 s", "Measuring steady throughput", "30/60 s",
+                      "60.50", "unavailable", "failed", "INT8 · hockey-roles: prepared",
+                      "2 repetitions · each run 60 s from its first frame, the first 20 s warmup"):
             self.assertIn(label, text)
         self.assertIn("\033[", text)
         self.assertIsNone(console.live)
@@ -433,8 +493,14 @@ class DetectionBenchmarkTest(unittest.TestCase):
         self.assertNotIn("against", detection.bottleneck(96, 100, {"gpu_percent": 55.4}, {}))
         self.assertNotIn("against", detection.bottleneck(60, 100, {"gpu_percent": 95}, {"gpu_percent": 31}))
         self.assertIn("GPU limited", detection.bottleneck(60, 100, {"gpu_percent": 95}))
-        self.assertIn("needs profiling", detection.bottleneck(60, 100, {"gpu_percent": 40}))
-        self.assertIn("needs profiling", detection.bottleneck(60, 100, {}))
+        self.assertIn("GPU limited", detection.bottleneck(60, 100, {"gpu_percent": 90}))
+        self.assertIn("with GPU headroom; CPU, parsing or synchronization needs profiling",
+                      detection.bottleneck(60, 100, {"gpu_percent": 89.9}))
+        # Without a GPU counter there is no headroom to speak of.
+        self.assertEqual(detection.bottleneck(60, 100, {}),
+                         "Below the no-detector baseline; GPU utilization was not measured, so the limit is unresolved")
+        self.assertEqual(detection.bottleneck(94.9, 100, {}), detection.bottleneck(60, 100, {}))
+        self.assertIn("not the detector", detection.bottleneck(95, 100, {}))
 
     def fixture(self, root, backend="nvidia"):
         """A fake build, configuration root and calibrated game for whole-suite runs."""
@@ -459,10 +525,12 @@ class DetectionBenchmarkTest(unittest.TestCase):
         for name in ("seam_file.png", "stitching_canvas_provenance", "mapping_0000_x.tif", "mapping_0000_y.tif",
                      "mapping_0001_x.tif", "mapping_0001_y.tif"):
             (state / name).write_bytes(b"calibration")
+        # HOME is the fixture's, so packages installed for the user have to stay findable.
         environment = {"GPU_TYPE": backend, "FIXTURE_BACKEND": backend, "FIXTURE_LOG": str(root / "launches.log"),
+                       "FIXTURE_GAMES": str(root / "output/games"),
                        "HM_CONFIG_ROOT": str(root / "configs"), "HSTREAM_INT8_PREPARER": str(preparer),
                        "HSTREAM_INT8_PYTHON": sys.executable, "HOME": str(root / "home"), "PATH": os.environ["PATH"],
-                       "TERM": "dumb"}
+                       "PYTHONUSERBASE": site.getuserbase(), "TERM": "dumb"}
         argv = ["--game-id=game", f"--games-root={root / 'videos'}", f"--runner={build / 'run.sh'}",
                 f"--output={root / 'output'}", f"--int8-cache={root / 'int8'}", "--seconds=2", "--repetitions=2",
                 "--warmup=0"]
@@ -485,6 +553,10 @@ class DetectionBenchmarkTest(unittest.TestCase):
             environment, argv = self.fixture(root)
             # The S model already has an engine from an earlier preparation; the M model has none.
             existing = write_bundle(root / "int8", "earlier", "sha-distilled-hockey-roles-s")
+            (root / "other-builder").write_text(RUNTIME_FIXTURE)
+            (root / "other-python").symlink_to(sys.executable)
+            environment.update(HSTREAM_INT8_BUILDER=str(root / "other-builder"),
+                               HSTREAM_INT8_PYTHON=str(root / "other-python"))
             code, text = self.run_suite(environment, argv)
             self.assertEqual(code, 0, text)
             output = root / "output"
@@ -493,10 +565,18 @@ class DetectionBenchmarkTest(unittest.TestCase):
                 ["baseline"] + [f"{m.id}-{p}" for m in MODELS for p in detection.PRECISIONS]))
             self.assertEqual(len(summary["runs"]), 18)
             self.assertTrue(all(run["valid"] for run in summary["runs"]))
-            self.assertEqual(summary["summary"]["hockey-roles-fp16"]["fps"], 61.5)
-            self.assertEqual(summary["summary"]["baseline"]["fps"], 101.5)
+            # The stand-in's second repetition of a case is 1 FPS faster than its first.
+            fp16 = summary["summary"]["hockey-roles-fp16"]
+            self.assertEqual((fp16["fps"], fp16["min_fps"], fp16["max_fps"], fp16["runs"]), (62.0, 61.5, 62.5, 2))
+            self.assertEqual(summary["summary"]["baseline"]["fps"], 102.0)
             metadata = json.loads((output / "metadata.json").read_text())
             self.assertEqual(metadata["status"], "complete")
+            self.assertEqual((metadata["unavailable"], metadata["failed"]), ({}, {}))
+            self.assertEqual(metadata["tensorrt_runtime"], RUNTIME)
+            # What was measured is on record: each inference file, with its hash.
+            fp16_file = str(root / "configs/config_infer_m_fp16.yaml")
+            self.assertEqual(metadata["inference_configs"]["hockey-roles-fp16"], fp16_file)
+            self.assertEqual(metadata["config_hashes"][fp16_file], bench.digest(Path(fp16_file)))
             built = root / "int8/built-config_infer_m_int8.yaml/detector_Test_GPU_int8.engine"
             self.assertEqual(metadata["int8_engines"], {"hockey-roles": str(built),
                                                         "distilled-hockey-roles-s": str(existing)})
@@ -511,6 +591,9 @@ class DetectionBenchmarkTest(unittest.TestCase):
             prepare = json.loads((output / "int8-hockey-roles/command.json").read_text())
             self.assertEqual(prepare[prepare.index("--game-id") + 1], "game")
             self.assertEqual(prepare[prepare.index("--samples") + 1], "64")
+            # The interpreter, the preparer and the builder are the ones the environment names.
+            self.assertEqual(prepare[:2], [str(root / "other-python"), str(root / "preparer.py")])
+            self.assertEqual(prepare[prepare.index("--builder") + 1], str(root / "other-builder"))
             self.assertFalse((output / "int8-distilled-hockey-roles-s").exists())
             launches = (root / "launches.log").read_text().splitlines()
             self.assertEqual(len(launches), 18)
@@ -520,8 +603,11 @@ class DetectionBenchmarkTest(unittest.TestCase):
             self.assertIn("--stitching-calibration-only", launches[0])
             self.assertIn("--stitching-calibration-only", launches[17])
             report = (output / "REPORT.md").read_text()
-            for label in ("| hockey-roles | FP16 | 61.50 |", "+48.2%",
-                          "Baseline with no detector (decode and stitching only): **101.50 FPS**",
+            # Mean, range, share of the baseline, change against FP32 (42.00) and the added frame period.
+            for label in ("| hockey-roles | FP16 | 62.00 | 61.50–62.50 | 60.8% | +47.6% | — | — | 6.33 | "
+                          "Below the no-detector baseline; GPU utilization was not measured",
+                          "| hockey-roles | FP32 | 42.00 | 41.50–42.50 | 41.2% | +0.0% | — | — | 14.01 |",
+                          "Baseline with no detector (decode and stitching only): **102.00 FPS**",
                           f"INT8 engine for `hockey-roles`: `{built}`"):
                 self.assertIn(label, report)
             self.assertEqual(json.loads((output / "original-state-check.json").read_text()), {"unchanged": True})
@@ -542,7 +628,12 @@ class DetectionBenchmarkTest(unittest.TestCase):
             self.assertEqual(summary["runs"][1]["detector"]["detections"], 120)
             self.assertEqual(text.count("Not run: distilled-hockey-roles-s · INT8: AMD detection"), 2)
             self.assertIn("Completed 6/6 runs", text)
-            self.assertIn("MIGraphX compiles FP32 or FP16 only", (root / "output/REPORT.md").read_text())
+            report = (root / "output/REPORT.md").read_text()
+            self.assertIn("MIGraphX compiles FP32 or FP16 only", report)
+            self.assertIn("- Not run: distilled-hockey-roles-s · BF16: AMD detection runs through MIGraphX", report)
+            metadata = json.loads((root / "output/metadata.json").read_text())
+            self.assertEqual(sorted(metadata["unavailable"]),
+                             ["distilled-hockey-roles-s-bf16", "distilled-hockey-roles-s-int8"])
 
     def test_one_failing_engine_does_not_end_the_suite(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -558,12 +649,140 @@ class DetectionBenchmarkTest(unittest.TestCase):
             self.assertEqual(len(summary["runs"]), 7)
             metadata = json.loads((root / "output/metadata.json").read_text())
             self.assertEqual(metadata["status"], "failed")
-            self.assertIn("status 4", metadata["failed"]["hockey-roles-bf16"])
+            self.assertEqual(metadata["failed"]["hockey-roles-bf16"],
+                             "Runtime exited with status 4: TensorRT cannot build this engine")
             self.assertIn("No module named 'onnx'", metadata["failed"]["hockey-roles-int8"])
             self.assertIn("set HSTREAM_INT8_PYTHON", metadata["failed"]["hockey-roles-int8"])
             self.assertIn("Failed: hockey-roles · INT8: INT8 preparation", text)
             self.assertIn("Failed: hockey-roles · BF16", (root / "output/REPORT.md").read_text())
             self.assertFalse([line for line in (root / "launches.log").read_text().splitlines() if "_int8" in line])
+
+    def test_a_run_that_dies_does_not_take_the_later_cases_with_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv = self.fixture(root)
+            # FP16's first run is killed with the private copy still claimed, as when a
+            # library aborts the runtime. The stand-in refuses a claimed game as the runtimes do.
+            environment["FIXTURE_CRASH"] = "fp16"
+            code, text = self.run_suite(environment, argv + ["--models=hockey-roles", "--precisions=fp32,fp16"])
+            self.assertEqual(code, 1, text)
+            summary = json.loads((root / "output/summary.json").read_text())
+            self.assertEqual({name: row["runs"] for name, row in summary["summary"].items()},
+                             {"baseline": 2, "hockey-roles-fp32": 2})
+            self.assertEqual([(run["case"], run["repetition"]) for run in summary["runs"] if not run["valid"]],
+                             [("hockey-roles-fp16", 1)])
+            metadata = json.loads((root / "output/metadata.json").read_text())
+            self.assertEqual(metadata["failed"], {
+                "hockey-roles-fp16": "Runtime was ended by signal 9 (SIGKILL): decoder library aborted"})
+            self.assertNotIn("owned by pipeline", text)
+            self.assertFalse((root / "output/games/game/_hockeymon/game-operation.yaml").exists())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv = self.fixture(root)
+            # The INT8 sampling pass claims the copy too, and can die the same way.
+            environment["FIXTURE_PREPARE_FAIL"] = "crash"
+            code, text = self.run_suite(environment, argv + ["--models=hockey-roles", "--precisions=fp32,int8",
+                                                             "--repetitions=1"])
+            self.assertEqual(code, 1, text)
+            summary = json.loads((root / "output/summary.json").read_text())
+            self.assertEqual(sorted(summary["summary"]), ["baseline", "hockey-roles-fp32"])
+            self.assertIn("INT8 preparation exited with status -9", text)
+            self.assertNotIn("owned by pipeline", text)
+
+    def test_preferences_that_appear_during_the_suite_stop_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv = self.fixture(root)
+            # The stand-in writes the account's first-run preferences, as a runtime without the
+            # managed-runtime marker does. The suite cannot tell that from changed settings.
+            environment["FIXTURE_CREATE_PREFERENCES"] = "1"
+            with self.assertRaisesRegex(ValueError, "Configuration changed during the benchmark"):
+                self.run_suite(environment, argv + ["--models=hockey-roles", "--precisions=fp32"])
+            metadata = json.loads((root / "output/metadata.json").read_text())
+            self.assertEqual(metadata["status"], "failed")
+            self.assertEqual(len((root / "launches.log").read_text().splitlines()), 1)
+
+    def test_a_run_that_measured_something_else_fails_its_case(self):
+        # The runtime's own record and graph decide whether a number is the case's.
+        for misreport, selection, case, message in (
+                ("precision", "--precisions=fp16", "hockey-roles-fp16",
+                 "Runtime measured nvidia config_infer_m_fp16.yaml at fp32, not nvidia config_infer_m_fp16.yaml "
+                 "at fp16"),
+                ("baseline", "--precisions=fp16", "baseline", "Unexpected stages in benchmark graph"),
+                ("engine", "--precisions=int8", "hockey-roles-int8", "not the prepared engine")):
+            with self.subTest(misreport=misreport), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv = self.fixture(root)
+                environment["FIXTURE_MISREPORT"] = misreport
+                code, text = self.run_suite(environment, argv + ["--models=hockey-roles", selection,
+                                                                 "--repetitions=1"])
+                self.assertEqual(code, 1, text)
+                metadata = json.loads((root / "output/metadata.json").read_text())
+                self.assertEqual(list(metadata["failed"]), [case])
+                self.assertIn(message, metadata["failed"][case])
+                summary = json.loads((root / "output/summary.json").read_text())
+                self.assertNotIn(case, summary["summary"])
+
+    def test_a_build_that_cannot_name_its_tensorrt_fails_int8(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv = self.fixture(root)
+            environment["FIXTURE_NO_RUNTIME_INFO"] = "1"
+            code, text = self.run_suite(environment, argv + ["--models=hockey-roles", "--precisions=fp32,int8",
+                                                             "--repetitions=1"])
+            # Not "no engine yet": the suite cannot tell which engine this build would load.
+            self.assertEqual(code, 1, text)
+            self.assertIn("Failed: hockey-roles · INT8: INT8 preparation: the CLI did not report its TensorRT "
+                          "runtime and GPU", text)
+            self.assertNotIn("Not run:", text)
+            summary = json.loads((root / "output/summary.json").read_text())
+            self.assertEqual(sorted(summary["summary"]), ["baseline", "hockey-roles-fp32"])
+
+    def test_a_preparation_that_goes_silent_is_stopped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv = self.fixture(root)
+            # One that takes longer than the bound but keeps writing is left to finish.
+            environment["FIXTURE_PREPARE_SLOW"] = "1"
+            code, text = self.run_suite(environment, argv + ["--models=hockey-roles", "--precisions=int8",
+                                                             "--repetitions=1", "--prepare-timeout=2"])
+            self.assertEqual(code, 0, text)
+            self.assertIn("✓ INT8 · hockey-roles: prepared", text)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv = self.fixture(root)
+            (root / "preparer.py").write_text(SLEEPER)
+            environment["FIXTURE_PID"] = str(root / "fixture.pid")
+            code, text = self.run_suite(environment, argv + ["--models=hockey-roles", "--precisions=fp32,int8",
+                                                             "--repetitions=1", "--prepare-timeout=1"])
+            self.assertEqual(code, 1, text)
+            self.assertIn("Failed: hockey-roles · INT8: INT8 preparation: INT8 preparation wrote nothing for 1 "
+                          "seconds", text)
+            self.assertTrue(gone(int((root / "fixture.pid").read_text())))
+            summary = json.loads((root / "output/summary.json").read_text())
+            self.assertEqual(sorted(summary["summary"]), ["baseline", "hockey-roles-fp32"])
+
+    def test_a_run_is_a_minute_with_twenty_seconds_of_warmup_by_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv = self.fixture(root)
+            argv = [a for a in argv if not a.startswith(("--seconds", "--warmup", "--repetitions"))]
+            # The stand-in's recording ends at once, far inside the default warmup.
+            code, text = self.run_suite(environment, argv + ["--models=hockey-roles", "--precisions=fp32"])
+            self.assertEqual(code, 1, text)
+            metadata = json.loads((root / "output/metadata.json").read_text())
+            settings = metadata["settings"]
+            self.assertEqual((settings["seconds"], settings["warmup"], settings["repetitions"], settings["timeout"],
+                              settings["prepare_timeout"]), (60, 20, 3, 3600, 3600))
+            self.assertEqual(metadata["failed"]["baseline"], "Fewer than three steady FPS samples; use more "
+                                                             "--seconds, less --warmup or a longer recording")
+            self.assertIn("3 repetitions · each run 60 s from its first frame, the first 20 s warmup", text)
+        for bad in (["--warmup=60"], ["--seconds=20", "--warmup=20"], ["--seconds=0"], ["--warmup=-1"],
+                    ["--seconds=7200"], ["--repetitions=0"], ["--prepare-timeout=0"]):
+            with self.subTest(bad=bad), mock.patch.object(sys, "stderr", io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit):
+                    detection.main(["--game-id=game"] + bad)
+                self.assertIn("warmup below seconds, seconds below timeout", stderr.getvalue())
 
     def test_int8_without_preparation_or_tools(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -757,6 +976,7 @@ class DetectionBenchmarkTest(unittest.TestCase):
         self.assertIn("python3 scripts/benchmark_detection.py --build --game-id \"$$GAME_ID\" $(BENCHMARK_ARGS)",
                       makefile)
         self.assertIn("'benchmark-detection  Benchmark the hockey detectors", makefile)
+        self.assertIn("@test -n \"$$GAME_ID\" || { echo 'Usage: make benchmark-detection GAME_ID=<game>", makefile)
         self.assertIn(".PHONY: benchmark-stitching benchmark-decode benchmark-detection", makefile)
 
 

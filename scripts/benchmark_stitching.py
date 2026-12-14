@@ -49,6 +49,11 @@ STATE_PATTERNS = (
 CALIBRATION_PATTERNS = ("mapping_*.tif", "seam_file.png", "stitching_canvas_provenance")
 CANCEL_SIGNAL = None
 TELEMETRY_INTERVAL_SECONDS = 2
+# The runner ends each run by the wall clock. The runtimes still count against
+# a video duration, so they are given one no recording reaches.
+NATIVE_TIME_LIMIT_SECONDS = 24 * 3600
+# A runtime asked to finish drains its graph and exits within a couple of seconds.
+FINISH_SECONDS = 30
 
 
 class Cancelled(RuntimeError):
@@ -87,6 +92,12 @@ def duration(seconds):
     return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
 
 
+def timing(args):
+    """What a run is, for the header."""
+    return (f"{args.repetitions} repetitions · each run {args.seconds:g} s from its first frame, "
+            f"the first {args.warmup:g} s warmup")
+
+
 def stages(backend, case=None):
     """The GPU stages of a case, or of the suite as a whole."""
     decode = pipeline.stage("DEC", backend, count=2)
@@ -104,8 +115,9 @@ class Console:
                                    color_system="auto" if self.color else None, no_color=not self.color,
                                    markup=False, highlight=False, width=None if self.color else 110)
         self.round = self.mode = self.live = self.current = None
+        self.first_frame = self.first_frame_at = None
         self.rows = {}
-        self.completed = self.total = 0
+        self.completed = self.total = self.seconds = self.warmup = 0
         self.suite_started = time.monotonic()
         self.last_refresh = 0
 
@@ -119,14 +131,15 @@ class Console:
         self.rows = {case.name: {"case": case, "done": 0, "fps": None, "seconds": 0, "status": "queued"}
                      for case in cases()}
         self.total = len(self.rows) * args.repetitions
-        self.completed, self.repetitions, self.warmup = 0, args.repetitions, args.warmup
+        self.completed, self.repetitions = 0, args.repetitions
+        self.seconds, self.warmup = args.seconds, args.warmup
         self.backend = getattr(args, "gpu_type", "nvidia")
         self.suite_started = time.monotonic()
         self.title = f"Stitching benchmark · {args.game_id} · {platform.node()}"
         self.write(f"\n{self.title}", "1;36")
         self.write(f"GPU: {getattr(args, 'gpu_name', 'unavailable')}. "
                    f"Calibrated overlap: {format_overlap(getattr(args, 'overlap', None))}.")
-        self.write(f"{args.repetitions} repetitions · {args.seconds} video seconds per case · {args.warmup:g}s warmup")
+        self.write(timing(args))
         encoding = getattr(self.stream, "encoding", None) or "utf-8"
         self.console.print(Text("Pipeline: ") + pipeline.line(stages(self.backend), encoding=encoding), soft_wrap=True)
         self.write(f"          {pipeline.LEGEND}.")
@@ -146,7 +159,7 @@ class Console:
     def case(self, case, repetition, repetitions):
         self.current = case
         self.case_started = time.monotonic()
-        self.first_frame = self.rate = self.video_percent = self.eta = None
+        self.first_frame = self.first_frame_at = self.rate = None
         self.phase = "Starting / loading calibration"
         self.telemetry = None
         if case.name in self.rows:
@@ -167,18 +180,20 @@ class Console:
     def sample(self, fps, line, elapsed):
         self.rate = min(fps)
         if self.first_frame is None and all(value > 0 for value in fps):
-            self.first_frame = elapsed
+            self.first_frame, self.first_frame_at = elapsed, time.monotonic()
         if self.first_frame is not None:
-            remaining = max(0, getattr(self, "warmup", 0) - (elapsed - self.first_frame))
+            remaining = max(0, self.warmup - (elapsed - self.first_frame))
             self.phase = f"Warmup · {remaining:.0f}s left" if remaining else "Measuring steady throughput"
         if not self.rate:
             self.phase = "Waiting for frames" if self.first_frame is None else "No frames in latest sample"
-        match = re.search(r"\| \[[=\-]+\] ([\d.]+)%", line)
-        if match:
-            self.video_percent = min(100, max(0, float(match[1])))
-        match = re.search(r"\| ETA ([\d:]+)", line)
-        if match:
-            self.eta = match[1]
+
+    def run_task(self, progress):
+        """The run's own bar: its seconds since the first frame, of the seconds it gets."""
+        if self.first_frame_at is None or not self.seconds:
+            progress.add_task("Run", total=None, detail="starting")
+            return
+        ran = min(self.seconds, time.monotonic() - self.first_frame_at)
+        progress.add_task("Run", total=self.seconds, completed=ran, detail=f"{ran:.0f}/{self.seconds:g} s")
 
     def tick(self, force=False):
         now = time.monotonic()
@@ -218,11 +233,7 @@ class Console:
             status.append(self.phase, style="yellow")
             rate = f" · {self.rate:.2f} FPS" if self.rate is not None else ""
             status.append(f"{rate} · elapsed {duration(time.monotonic() - self.case_started)}", style="")
-            detail = f"{self.video_percent:.1f}%" if self.video_percent is not None else "starting"
-            if self.eta:
-                detail += f" · ETA {self.eta}"
-            progress.add_task("Video", total=100 if self.video_percent is not None else None,
-                              completed=self.video_percent or 0, detail=detail)
+            self.run_task(progress)
         telemetry = getattr(self, "telemetry", None)
         if telemetry:
             meters = telemetry.meters()
@@ -652,7 +663,7 @@ def decode_config(game, playlists, formats):
 def command(args, case, overlay):
     if args.gpu_type == "amd":
         result = [str(args.binary), "--benchmark-stitching", f"--game-id={args.game_id}",
-                  "--enable-sinks=FAKE", f"--time-limit={args.seconds}",
+                  "--enable-sinks=FAKE", f"--time-limit={NATIVE_TIME_LIMIT_SECONDS}",
                   f"--options=runtime.amd.gpu_id={args.gpu_id}",
                   f"--options=pipeline.application.perf-measurement-interval-sec={args.perf_interval}",
                   f"--options=stitching.enabled={'false' if case.mode == 'decode' else 'true'}"]
@@ -663,7 +674,7 @@ def command(args, case, overlay):
             result.append(f"--start-time={args.start_time}")
         return result
     result = [str(args.runner), f"--game-id={args.game_id}", "--stitching-calibration-only",
-              "--enable-sinks=FAKE", f"--time-limit={args.seconds}", f"--gpu-id={args.gpu_id}",
+              "--enable-sinks=FAKE", f"--time-limit={NATIVE_TIME_LIMIT_SECONDS}", f"--gpu-id={args.gpu_id}",
               "--options=playback.realtime=false", "--options=telemetry.enabled=false",
               "--options=pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0",
               f"--options=pipeline.application.enable-perf-measurement=1,pipeline.application.perf-measurement-interval-sec={args.perf_interval}",
@@ -698,20 +709,31 @@ def perf_sample(line, elapsed, backend):
     return sample
 
 
-def steady_samples(samples, warmup):
-    first = next((i for i, r in enumerate(samples) if r["fps"] and all(v > 0 for v in r["fps"])), None)
+def first_frame(sample):
+    """Whether this sample shows every camera producing frames: a run's clock starts at the first one."""
+    return bool(sample["fps"]) and all(value > 0 for value in sample["fps"])
+
+
+def steady_samples(samples, warmup, finish=None):
+    """The samples a run is measured on.
+
+    The window opens `warmup` seconds after the first sample with frames and
+    closes when the runner asked the runtime to finish, at `finish`. The last
+    sample is left out as well: it is the one a run that ends by itself cuts short.
+    """
+    first = next((i for i, r in enumerate(samples) if first_frame(r)), None)
     if first is None:
         return []
     start = samples[first]["elapsed"] + warmup
     # Keep mid-window zeros so the validator rejects interrupted measurements.
     # Native FPS after a stall already spans that gap; averaging the zero too
     # would count the stall twice, while dropping it would hide the interruption.
-    return [r for r in samples[first:-1] if r["elapsed"] >= start]
+    return [r for r in samples[first:-1] if r["elapsed"] >= start and (finish is None or r["elapsed"] <= finish)]
 
 
 def measured_rates(steady, columns, interval, backend="nvidia"):
     if len(steady) < 3:
-        raise ValueError("Fewer than three steady FPS samples; use a longer clip or reduce --warmup")
+        raise ValueError("Fewer than three steady FPS samples; use more --seconds, less --warmup or a longer recording")
     if any(len(r["fps"]) != columns for r in steady):
         raise ValueError(f"Expected {columns} FPS columns")
     if any(not math.isfinite(v) or v <= 0 for r in steady for v in r["fps"]):
@@ -744,6 +766,41 @@ def validate_log(text, case, backend="nvidia"):
         raise ValueError("Runtime did not report successful completion")
 
 
+def run_environment(games, config_root):
+    """What every launch of a suite runs with: its private games, its configuration and its own build."""
+    env = os.environ.copy()
+    for name in ("HSTREAM_CLI_BIN", "GST_PLUGIN_PATH", "GST_PLUGIN_PATH_1_0", "LD_LIBRARY_PATH"):
+        env.pop(name, None)
+    env["HM_GAME_DIR"] = str(games)
+    env["HM_CONFIG_ROOT"] = str(config_root)
+    # The suite owns its runs: they read the account's preferences and never create them.
+    # A first-run preferences file appearing mid-suite would read as a changed configuration.
+    env["HSTREAM_JOB_MANAGED_RUNTIME"] = "1"
+    return env
+
+
+def exit_reason(code, text):
+    """Why a runtime ended badly: its status, the signal behind it and the last thing it said."""
+    number = -code if code < 0 else code - 128
+    try:
+        name = f" ({signal.Signals(number).name})" if number > 0 else ""
+    except ValueError:
+        name = ""
+    reason = f"Runtime was ended by signal {number}{name}" if code < 0 else f"Runtime exited with status {code}{name}"
+    said = [line.strip() for line in text.splitlines() if line.strip() and "**PERF:" not in line]
+    return f"{reason}: {said[-1][:300]}" if said else reason
+
+
+def release_private_copy(game):
+    """Drop the claim a dead run left on the suite's private copy of the game.
+
+    A runtime that crashes or is killed cannot release the game, and every later
+    run would be refused as long as its claim stood. Nothing else uses this
+    copy: the suite made it, and has retired the run's whole session by now.
+    """
+    (game / "_hockeymon/game-operation.yaml").unlink(missing_ok=True)
+
+
 def stop_group(process):
     # The benchmark created this session. Never signal other games or launches.
     try:
@@ -751,7 +808,7 @@ def stop_group(process):
     except ProcessLookupError:
         pass
     try:
-        process.wait(timeout=30)
+        process.wait(timeout=FINISH_SECONDS)
     except subprocess.TimeoutExpired:
         pass
     try:
@@ -985,6 +1042,11 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
     `validate(text)` checks the complete log and returns its FPS column count.
     `on_line(line)` sees every output line as it arrives. The console is told
     of samples and of the finished result; the caller announces the case.
+
+    A run lasts `args.seconds` of wall time from its first sample with frames,
+    however much video that is. The runner then interrupts the runtime, which
+    finishes as it does at the end of a recording: it drains, reports and
+    exits with status 0. A recording that ends sooner ends the run sooner.
     """
     run_env = dict(env, GST_DEBUG_DUMP_DOT_DIR=str(out), GST_DEBUG_NO_COLOR="1")
     telemetry = Telemetry(out, args.gpu_id, args.gpu_type)
@@ -992,6 +1054,7 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
     process = None
     began = time.monotonic()
     error = None
+    started = finish = None  # Seconds into the run of its first frame and of the request to finish.
     try:
         telemetry.start()
         with (out / "stdout.log").open("w") as log, (out / "events.jsonl").open("w") as events:
@@ -1004,8 +1067,17 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
                     check_cancelled()
                     telemetry.amd_sample(time.monotonic())
                     console.tick()
-                    if time.monotonic() - began > args.timeout:
+                    now = time.monotonic() - began
+                    if now > args.timeout:
                         raise ValueError(f"Run exceeded {args.timeout:g} seconds of wall time")
+                    if finish is None and started is not None and now - started >= args.seconds:
+                        finish = result["finish_requested"] = now
+                        try:
+                            os.killpg(process.pid, signal.SIGINT)
+                        except ProcessLookupError:
+                            pass  # It ended by itself in this instant.
+                    if finish is not None and now - finish > FINISH_SECONDS:
+                        raise ValueError(f"Runtime did not finish within {FINISH_SECONDS} seconds of being asked to")
                     for key, _ in selector.select(timeout=0.25):
                         data = os.read(key.fileobj.fileno(), 65536)
                         if not data:
@@ -1027,16 +1099,18 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
                             sample = perf_sample(line, elapsed, args.gpu_type)
                             if sample:
                                 result["samples"].append(sample)
+                                if started is None and first_frame(sample):
+                                    started = result["first_frame"] = elapsed
                                 console.sample(sample["fps"], line, elapsed)
                         log.flush()
                         events.flush()
             result["returncode"] = process.wait(timeout=30)
         check_cancelled()
-        if result["returncode"]:
-            raise ValueError(f"Runtime exited with status {result['returncode']}")
         text = (out / "stdout.log").read_text()
+        if result["returncode"]:
+            raise ValueError(exit_reason(result["returncode"], text))
         columns = validate(text)
-        steady = steady_samples(result["samples"], args.warmup)
+        steady = steady_samples(result["samples"], args.warmup, finish)
         result["steady_samples"] = steady
         rates = measured_rates(steady, columns, args.perf_interval, args.gpu_type)
         result["fps"] = min(rates)
@@ -1062,6 +1136,7 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
         if process is not None:
             stop_group(process)
             process.stdout.close()
+            release_private_copy(args.game)
         telemetry.close()
         result["wall_seconds"] = time.monotonic() - began
         (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -1119,11 +1194,12 @@ def write_report(args, runs, metadata):
         lines.append(f"| {case.mode} | {'on' if case.minimize else 'off'} | {row['fps']:.2f} | "
                      f"{row['min_fps']:.2f}–{row['max_fps']:.2f} | {percentage:.1f}% | {row['bottleneck']} |")
     amd = metadata.get("gpu_type") == "amd"
-    lines += ["", f"Each run processes {args.seconds} seconds of video; the first {args.warmup:g} wall seconds "
-              "after the first positive FPS sample and the final sample are excluded. Case order reverses on alternate repetitions.", "",
+    lines += ["", f"Each run lasts {args.seconds:g} wall seconds from its first positive FPS sample, however much "
+              f"video that is; the first {args.warmup:g} of them and the final sample are excluded. "
+              "Case order reverses on alternate repetitions.", "",
               ("AMD reads synchronized camera pairs through the Program VA readers. The baseline discards each pair "
                "after VA conversion. Each stitching case also runs the saved HIP FP16 stitcher and releases its "
-               "completed panorama. All cases use the same camera alignment, geometry and time interval. "
+               "completed panorama. All cases use the same camera alignment, geometry and start. "
                "The AMD driver supplies GPU and memory busy counters when available." if amd else
                "NVIDIA runs unpaced Stitching Calibration with fake sinks. The source baseline retains decoding, "
                "conversion and muxing and omits stereo alignment trims. Mixed clocks require per-camera interpretation. "
@@ -1148,18 +1224,20 @@ def main(argv=None):
     cache = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
     parser.add_argument("--build-root", type=Path, default=cache / "hstream-stitching-benchmark" / platform.node())
     parser.add_argument("--output", type=Path, help="new directory for the private snapshot and reports")
-    parser.add_argument("--seconds", type=int, default=60, help="video seconds per case (default: 60)")
+    parser.add_argument("--seconds", type=float, default=60,
+                        help="wall seconds per run, from its first frame (default: 60)")
     parser.add_argument("--repetitions", type=int, default=3)
-    parser.add_argument("--warmup", type=float, default=5, help="wall seconds discarded after first output")
+    parser.add_argument("--warmup", type=float, default=20,
+                        help="wall seconds at the start of each run that are not counted (default: 20)")
     parser.add_argument("--perf-interval", type=int, default=1, help="FPS sampling interval; increase for very slow sources")
-    parser.add_argument("--timeout", type=float, default=3600, help="maximum wall seconds per run")
+    parser.add_argument("--timeout", type=float, default=3600, help="maximum wall seconds per run, startup included")
     parser.add_argument("--start-time", help="HH:MM:SS[.mmm]; otherwise inherit the game's playback start")
     parser.add_argument("--gpu-id", type=int, default=0)
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.game_id):
         parser.error("GAME_ID must be a single game directory name")
-    if args.seconds < 1 or args.repetitions < 1 or args.perf_interval < 1 or not 0 <= args.warmup < args.timeout or args.gpu_id < 0:
-        parser.error("seconds/repetitions/timeout must be positive, warmup below timeout, and GPU ID nonnegative")
+    if args.repetitions < 1 or args.perf_interval < 1 or not 0 <= args.warmup < args.seconds < args.timeout or args.gpu_id < 0:
+        parser.error("repetitions must be positive, warmup below seconds, seconds below timeout, and GPU ID nonnegative")
     if args.build and args.runner:
         parser.error("Use either --build or --runner")
     args.gpu_type = gpu_type(os.environ.get("GPU_TYPE"))
@@ -1183,11 +1261,8 @@ def main(argv=None):
     overlay = args.output / "decode.yaml"
     if args.gpu_type == "nvidia":
         overlay.write_text(yaml.safe_dump(decode_config(args.game, playlists, formats)))
-    env = os.environ.copy()
-    for name in ("HSTREAM_CLI_BIN", "GST_PLUGIN_PATH", "GST_PLUGIN_PATH_1_0", "LD_LIBRARY_PATH"):
-        env.pop(name, None)
-    env["HM_GAME_DIR"] = str(args.output / "games")
-    env["HM_CONFIG_ROOT"] = env.get("HM_CONFIG_ROOT", str(args.runner.parent / "configs"))
+    env = run_environment(args.output / "games",
+                          os.environ.get("HM_CONFIG_ROOT", str(args.runner.parent / "configs")))
     metadata = {"status": "running", "host": platform.node(), "platform": platform.platform(), "runner": str(args.runner),
                 "binary": str(binary.resolve()), "binary_sha256": digest(binary), "source_game": str(source),
                 "source_formats": formats, "original_state": original, "gpu_name": args.gpu_name,

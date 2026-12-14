@@ -18,6 +18,36 @@ import yaml
 
 import benchmark_stitching as bench
 
+# Stands in for run.sh and hstream-cli in a whole suite: it checks what every launch is
+# given and prints what a stitching-only run prints.
+SUITE_RUNTIME = '''#!/usr/bin/env python3
+import os, sys, time
+args = sys.argv[1:]
+if args == ["--benchmark-backend"]:
+    print("nvidia"); sys.exit(0)
+# Every launch runs on the suite's private copy, leaves the end of the run to the runner
+# and may not create the account's preferences.
+assert os.environ["HM_GAME_DIR"] == os.environ["FIXTURE_GAMES"], os.environ["HM_GAME_DIR"]
+assert os.environ["HSTREAM_JOB_MANAGED_RUNTIME"] == "1"
+assert "--stitching-calibration-only" in args and "--time-limit=86400" in args, args
+with open(os.environ["FIXTURE_LOG"], "a") as log:
+    log.write(" ".join(args) + "\\n")
+if os.environ.get("FIXTURE_CREATE_PREFERENCES"):
+    # What a first run on an account does without the managed-runtime marker.
+    os.makedirs(os.path.join(os.environ["HOME"], ".hstream"), exist_ok=True)
+    open(os.path.join(os.environ["HOME"], ".hstream/hstream.yaml"), "w").write("paths: {}\\n")
+decode = "--options=stitching.enabled=false" in args
+stitched = not decode or os.environ.get("FIXTURE_MISREPORT")
+print("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only downstream-video-stages=disabled")
+print("Enabled bins: \\n%s  sink0\\n  source0\\n  source1" % ("  hmstitcher\\n" if stitched else ""))
+rate = 100 if decode else 60
+for value in (rate, rate + 1, rate + 2, rate + 3, 1):
+    columns = "%d.00 (%d.00)" % (value, rate)
+    print("**PERF: " + (columns + " " + columns if decode else columns), flush=True)
+    time.sleep(0.03)
+print("App run successful", flush=True)
+'''
+
 
 class BenchmarkTest(unittest.TestCase):
     def test_gpu_selection(self):
@@ -49,6 +79,8 @@ class BenchmarkTest(unittest.TestCase):
         for case in bench.cases():
             argv = bench.command(args, case, None)
             self.assertIn("--benchmark-stitching", argv)
+            # The runner ends the run by the wall clock; the video limit is out of reach.
+            self.assertIn("--time-limit=86400", argv)
             self.assertIn("--options=runtime.amd.gpu_id=1", argv)
             self.assertIn("--start-time=00:05", argv)
             if case.mode != "decode":
@@ -68,6 +100,29 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(bench.parse_perf('decoder 17.50 (16.00)'), [])
         samples = [{'elapsed': t, 'fps': [fps]} for t, fps in ((0, 0), (10, 80), (11, 70), (15, 60), (16, 20))]
         self.assertEqual(bench.steady_samples(samples, 5), [{'elapsed': 15, 'fps': [60]}])
+        # What arrives after the runner asked the runtime to finish is its shutdown.
+        samples = [{'elapsed': t, 'fps': [fps]}
+                   for t, fps in ((0, 0), (10, 80), (30, 70), (50, 60), (70, 61), (71, 9), (72, 9))]
+        self.assertEqual([r['elapsed'] for r in bench.steady_samples(samples, 20)], [30, 50, 70, 71])
+        self.assertEqual([r['elapsed'] for r in bench.steady_samples(samples, 20, 70)], [30, 50, 70])
+        self.assertEqual([r['elapsed'] for r in bench.steady_samples(samples, 20, 70.5)], [30, 50, 70])
+        self.assertEqual(bench.steady_samples(samples[:1], 0), [])
+        # A run's clock starts at the first sample in which every camera has frames.
+        self.assertFalse(bench.first_frame({'fps': [60, 0]}))
+        self.assertFalse(bench.first_frame({'fps': []}))
+        self.assertTrue(bench.first_frame({'fps': [60, 59.5]}))
+
+    def test_a_bad_exit_says_what_ended_the_runtime(self):
+        log = ('starting\n**PERF: 60.00 (60.00)\nFAILED_PRECONDITION: Game is owned by pipeline 3820\n\n'
+               '**PERF: 1.00 (1.00)\n')
+        self.assertEqual(bench.exit_reason(9, log),
+                         'Runtime exited with status 9: FAILED_PRECONDITION: Game is owned by pipeline 3820')
+        # A launcher reports the signal that ended its child as 128 plus its number.
+        self.assertEqual(bench.exit_reason(134, 'run.sh: line 1138: 1672624 Aborted (core dumped)\n'),
+                         'Runtime exited with status 134 (SIGABRT): run.sh: line 1138: 1672624 Aborted (core dumped)')
+        self.assertEqual(bench.exit_reason(-11, ''), 'Runtime was ended by signal 11 (SIGSEGV)')
+        self.assertEqual(bench.exit_reason(255, '**PERF: 60.00 (60.00)\n'), 'Runtime exited with status 255')
+        self.assertEqual(bench.exit_reason(1, 'x' * 400), 'Runtime exited with status 1: ' + 'x' * 300)
 
     def test_midrun_stalls_remain_in_measurement(self):
         samples = [{'elapsed': i, 'fps': [fps]} for i, fps in enumerate((0, 60, 60, 60, 0, 0, 20, 60, 60, 60))]
@@ -174,22 +229,25 @@ Missing plugins
                 self.assertIn('--color=' + ('yes' if color else 'no'), argv)
                 self.assertIn('--curses=' + ('yes' if color else 'no'), argv)
 
-    @mock.patch.dict(os.environ, {'TERM': 'xterm'}, clear=True)
+    # The panel is drawn at this size, whatever terminal the test itself runs in.
+    @mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': '120', 'LINES': '40'}, clear=True)
     def test_live_progress_and_failure_restore_terminal(self):
         class Terminal(io.StringIO):
             def isatty(self):
                 return True
 
         stream = Terminal()
-        args = SimpleNamespace(game_id='example', repetitions=2, seconds=60, warmup=5)
-        with mock.patch.dict(os.environ, {'TERM': 'xterm'}, clear=True):
-            console = bench.Console(stream)
+        args = SimpleNamespace(game_id='example', repetitions=2, seconds=60, warmup=20)
+        console = bench.Console(stream)
         with self.assertRaisesRegex(ValueError, 'fixture failure'):
             with console.watch(args):
                 console.case(bench.Case('alpha'), 1, 2)
-                console.sample([60], '**PERF: 60.00 (60.00) | ETA 00:00:30 | [====----] 50.0%', 10)
                 console.tick(force=True)
-                console.sample([61], '**PERF: 61.00 (60.00)', 16)
+                console.sample([60], '**PERF: 60.00 (60.00)', 10)
+                console.tick(force=True)
+                # Half a minute after the first frame the warmup is over and the bar is half full.
+                console.first_frame_at -= 30
+                console.sample([61], '**PERF: 61.00 (60.00)', 40)
                 console.tick(force=True)
                 console.finish({'case': 'alpha-minimize-off', 'mode': 'alpha', 'minimize_blend': False,
                                 'repetition': 1, 'wall_seconds': 40, 'fps': 60.5, 'valid': True})
@@ -198,7 +256,9 @@ Missing plugins
                                 'repetition': 1, 'wall_seconds': 3, 'valid': False, 'error': 'fixture failure'})
                 raise ValueError('fixture failure')
         text = stream.getvalue()
-        for label in ('Warmup', 'Measuring steady throughput', '50.0%', '00:00:30', '60.50', 'failed', '1/14'):
+        for label in ('Run', 'starting', 'Warmup · 20s left', '0/60 s', 'Measuring steady throughput', '30/60 s',
+                      '60.50', 'failed', '1/14',
+                      '2 repetitions · each run 60 s from its first frame, the first 20 s warmup'):
             self.assertIn(label, text)
         # The panel draws the stages each run uses: the stitcher is the one under test.
         for label in ('DEC ×2', 'NVDEC', 'CUDA · Alpha · minimize off', 'CUDA · Alpha · minimize on', 'discard',
@@ -321,6 +381,9 @@ Missing plugins
         with self.assertRaisesRegex(ValueError, 'successful completion'):
             bench.validate_log(text.replace('App run successful', 'Failed'), bench.Case('laplacian'))
 
+    # A stand-in that tells the test its pid: the name appears only once the number is in it.
+    PID = "Path('fixture.tmp').write_text(str(os.getpid())); os.replace('fixture.tmp', 'fixture.pid')"
+
     def run_fixture(self, root, body, timeout=5):
         runner = root / 'run.sh'
         runner.write_text('#!/usr/bin/env python3\n' + textwrap.dedent(body))
@@ -351,13 +414,230 @@ Missing plugins
             self.assertEqual(result['hardware'], {})
             self.assertTrue((root / 'alpha-minimize-off-r1/result.json').is_file())
 
+    GRAPH = ("print('HSTREAM_PIPELINE_MODE mode=stitching-calibration-only', flush=True); "
+             "print('Enabled bins: \\n  hmstitcher\\n  source0\\n  source1\\n  sink0', flush=True)")
+
+    def test_a_run_ends_by_the_wall_clock_and_counts_nothing_after_it(self):
+        for backend in ('nvidia', 'amd'):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                tail = " | pairs=6 interval-ns=100000000" if backend == 'amd' else ''
+                start = ("print('HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=alpha minimize=0 "
+                         "sink=discard', flush=True)" if backend == 'amd' else self.GRAPH)
+                done = 'HSTREAM_STITCH_BENCHMARK_COMPLETE frames=30' if backend == 'amd' else 'App run successful'
+                # Loads for half a second, then produces frames until it is interrupted, as a
+                # runtime does with a recording far longer than the run.
+                args = self.run_fixture(root, f'''
+                    import signal, time
+                    asked = []
+                    signal.signal(signal.SIGINT, lambda *_: asked.append(1))
+                    {start}
+                    print('**PERF: 0.00 (0.00){tail}', flush=True)
+                    time.sleep(0.5)
+                    while not asked:
+                        print('**PERF: 60.00 (60.00){tail}', flush=True)
+                        time.sleep(0.1)
+                    # What it reports while it drains is not part of the measurement.
+                    print('**PERF: 999.00 (60.00){tail}', flush=True)
+                    print('**PERF: 999.00 (60.00){tail}', flush=True)
+                    print('{done}', flush=True)
+                ''', timeout=30)
+                args.gpu_type, args.binary, args.seconds, args.warmup = backend, args.runner, 1.5, 0.3
+                with mock.patch.object(bench.shutil, 'which', return_value=None):
+                    result = bench.run_case(args, bench.Case('alpha'), 1, os.environ, root / 'decode.yaml', {})
+                self.assertTrue(result['valid'], result)
+                self.assertEqual(result['fps'], 60)
+                self.assertEqual(result['returncode'], 0)
+                # The minute counts from the first frame, not from the launch.
+                ran = result['finish_requested'] - result['first_frame']
+                self.assertGreaterEqual(result['first_frame'], 0.5)
+                self.assertTrue(1.5 <= ran < 6, ran)  # Generous above: the host may be busy.
+                window = [sample['elapsed'] for sample in result['steady_samples']]
+                self.assertGreaterEqual(window[0], result['first_frame'] + 0.3)
+                self.assertLessEqual(window[-1], result['finish_requested'])
+                self.assertLess(result['wall_seconds'], 20)
+                self.assertIn('--time-limit=86400', result['command'])
+
+    def test_a_runtime_that_does_not_finish_when_asked_is_stopped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = self.run_fixture(root, f'''
+                import os, signal, time
+                from pathlib import Path
+                signal.signal(signal.SIGINT, signal.SIG_IGN)
+                {self.PID}
+                {self.GRAPH}
+                while True:
+                    print('**PERF: 60.00 (60.00)', flush=True)
+                    time.sleep(0.1)
+            ''', timeout=30)
+            args.seconds, args.warmup = 0.5, 0
+            with mock.patch.object(bench.shutil, 'which', return_value=None), \
+                 mock.patch.object(bench, 'FINISH_SECONDS', 0.5):
+                with self.assertRaisesRegex(ValueError, 'did not finish within 0.5 seconds of being asked to'):
+                    bench.run_case(args, bench.Case('alpha'), 1, os.environ, root / 'decode.yaml', {})
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / 'fixture.pid').read_text()), 0)
+            result = json.loads((root / 'alpha-minimize-off-r1/result.json').read_text())
+            self.assertFalse(result['valid'])
+            self.assertLess(result['wall_seconds'], 20)
+
+    def test_a_run_that_dies_releases_the_private_copy_and_says_why(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            claim = root / 'game/_hockeymon/game-operation.yaml'
+            # A runtime claims the game it runs. One that is killed cannot release it.
+            args = self.run_fixture(root, f'''
+                import os, signal
+                from pathlib import Path
+                Path({str(claim)!r}).write_text('kind: pipeline')
+                print('**PERF: 60.00 (60.00)', flush=True)
+                print('decoder library aborted', flush=True)
+                os.kill(os.getpid(), signal.SIGKILL)
+            ''')
+            with mock.patch.object(bench.shutil, 'which', return_value=None):
+                with self.assertRaisesRegex(ValueError, r'^Runtime was ended by signal 9 \(SIGKILL\): '
+                                                        'decoder library aborted$'):
+                    bench.run_case(args, bench.Case('alpha'), 1, os.environ, root / 'decode.yaml', {})
+            self.assertFalse(claim.exists())  # The next run is not refused as "owned by pipeline ...".
+            self.assertTrue(claim.parent.is_dir())
+            # A run that ends well has released the game itself; there is nothing to drop then.
+            (root / 'run.sh').write_text('#!/usr/bin/env python3\nprint("**PERF: 60.00 (60.00)")\n')
+            with mock.patch.object(bench.shutil, 'which', return_value=None):
+                with self.assertRaisesRegex(ValueError, 'Stitching Calibration mode'):
+                    bench.run_case(args, bench.Case('alpha', True), 1, os.environ, root / 'decode.yaml', {})
+
+    def test_launches_get_the_private_games_and_never_the_callers_build(self):
+        caller = {'HSTREAM_CLI_BIN': '/other/hstream-cli', 'GST_PLUGIN_PATH': '/other', 'GST_PLUGIN_PATH_1_0': '/other',
+                  'LD_LIBRARY_PATH': '/other', 'HM_GAME_DIR': '/home/me/Videos', 'HM_CONFIG_ROOT': '/elsewhere',
+                  'KEEP': 'yes'}
+        with mock.patch.dict(os.environ, caller, clear=True):
+            env = bench.run_environment(Path('/out/games'), Path('/build/configs'))
+            self.assertEqual(os.environ, caller)
+        # Managed: the runs read the account's preferences and never create them.
+        self.assertEqual(env, {'HM_GAME_DIR': '/out/games', 'HM_CONFIG_ROOT': '/build/configs',
+                               'HSTREAM_JOB_MANAGED_RUNTIME': '1', 'KEEP': 'yes'})
+
+    def suite(self, root):
+        """A fake build and a calibrated game for whole-suite runs."""
+        build = root / 'build'
+        for tool in (build / 'run.sh', build / 'bazel-bin/src/apps/hstream-cli/hstream-cli'):
+            tool.parent.mkdir(parents=True, exist_ok=True)
+            tool.write_text(SUITE_RUNTIME)
+            tool.chmod(0o755)
+        (build / 'configs').mkdir()
+        for name in ('baseline.yaml', 'ds_hockey_app_config.yaml'):
+            (build / 'configs' / name).write_text('{}\n')
+        game = root / 'videos/game'
+        state = game / '_hockeymon'
+        state.mkdir(parents=True)
+        for name in ('left.mp4', 'right.mp4'):
+            (game / name).write_bytes(b'recording')
+        (state / 'config.yaml').write_text(yaml.safe_dump(
+            {'game': {'videos': {'left': ['left.mp4'], 'right': ['right.mp4']}}}))
+        for name in ('seam_file.png', 'stitching_canvas_provenance', 'mapping_0000_x.tif', 'mapping_0000_y.tif',
+                     'mapping_0001_x.tif', 'mapping_0001_y.tif'):
+            (state / name).write_bytes(b'calibration')
+        environment = {'GPU_TYPE': 'nvidia', 'FIXTURE_LOG': str(root / 'launches.log'),
+                       'FIXTURE_GAMES': str(root / 'output/games'), 'HOME': str(root / 'home'),
+                       'PATH': os.environ['PATH'], 'TERM': 'dumb'}
+        argv = ['--game-id=game', f'--games-root={root / "videos"}', f'--runner={build / "run.sh"}',
+                f'--output={root / "output"}']
+        return environment, argv
+
+    def run_suite(self, environment, argv):
+        stream = io.StringIO()
+        with mock.patch.dict(os.environ, environment, clear=True), \
+             mock.patch.object(bench, 'CONSOLE', bench.Console(stream)), \
+             mock.patch.object(bench.shutil, 'which', return_value=None), \
+             mock.patch.object(bench, 'gpu_name', return_value='NVIDIA Test GPU'), \
+             mock.patch.object(bench, 'calibrated_overlap', return_value=23.5), \
+             mock.patch.object(bench, 'video_info', return_value={'width': 3840, 'height': 2160,
+                                                                  'r_frame_rate': '60/1'}):
+            try:
+                bench.main(argv)
+            except ValueError as error:
+                return error, stream.getvalue()
+        return None, stream.getvalue()
+
+    def test_whole_suite_measures_every_case_on_the_private_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv = self.suite(root)
+            error, text = self.run_suite(environment, argv + ['--seconds=2', '--warmup=0', '--repetitions=1'])
+            self.assertIsNone(error, text)
+            output = root / 'output'
+            summary = json.loads((output / 'summary.json').read_text())
+            self.assertEqual(sorted(summary['summary']), sorted(case.name for case in bench.cases()))
+            self.assertTrue(all(run['valid'] for run in summary['runs']))
+            # The source baseline reports a rate per camera; a stitched case reports one.
+            self.assertEqual(summary['summary']['decode']['fps'], 101.5)
+            self.assertEqual(summary['summary']['alpha-minimize-on']['fps'], 61.5)
+            self.assertEqual(json.loads((output / 'metadata.json').read_text())['status'], 'complete')
+            launches = (root / 'launches.log').read_text().splitlines()
+            self.assertEqual(len(launches), 7)
+            self.assertEqual(sum('--stitcher-blend-mode=gpu-hard-seam' in line for line in launches), 2)
+            self.assertTrue((output / 'games/game/left.mp4').is_symlink())
+            self.assertIn('Completed 7/7 runs', text)
+            report = (output / 'REPORT.md').read_text()
+            for label in ('Pipeline: `DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard · not run: DETECT, TRACK, CROP, '
+                          'ENC`',
+                          'Each run lasts 2 wall seconds from its first positive FPS sample',
+                          'the first 0 of them and the final sample are excluded',
+                          'Source/decode baseline: **101.50 FPS per camera**'):
+                self.assertIn(label, report)
+            self.assertEqual(json.loads((output / 'original-state-check.json').read_text()), {'unchanged': True})
+
+    def test_whole_suite_stops_at_a_run_that_measured_something_else(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv = self.suite(root)
+            # The source baseline's graph has a stitcher in it: its number is not the baseline's.
+            environment['FIXTURE_MISREPORT'] = '1'
+            error, text = self.run_suite(environment, argv + ['--seconds=2', '--warmup=0', '--repetitions=1'])
+            self.assertRegex(str(error), 'Unexpected stages in benchmark graph')
+            metadata = json.loads((root / 'output/metadata.json').read_text())
+            self.assertEqual(metadata['status'], 'failed')
+            self.assertEqual(len((root / 'launches.log').read_text().splitlines()), 1)
+
+    def test_preferences_that_appear_during_the_suite_stop_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv = self.suite(root)
+            # The stand-in writes the account's first-run preferences, as a runtime without the
+            # managed-runtime marker does. The suite cannot tell that from changed settings.
+            environment['FIXTURE_CREATE_PREFERENCES'] = '1'
+            error, text = self.run_suite(environment, argv + ['--seconds=2', '--warmup=0', '--repetitions=1'])
+            self.assertEqual(str(error), 'Configuration changed during the benchmark; rerun with stable settings')
+            self.assertEqual(len((root / 'launches.log').read_text().splitlines()), 1)
+            self.assertEqual(json.loads((root / 'output/metadata.json').read_text())['status'], 'failed')
+
+    def test_a_run_is_a_minute_with_twenty_seconds_of_warmup_by_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv = self.suite(root)
+            # The stand-in's recording ends at once, far inside the default warmup.
+            error, text = self.run_suite(environment, argv)
+            self.assertEqual(str(error), 'Fewer than three steady FPS samples; use more --seconds, less --warmup '
+                                         'or a longer recording')
+            settings = json.loads((root / 'output/metadata.json').read_text())['settings']
+            self.assertEqual((settings['seconds'], settings['warmup'], settings['repetitions'], settings['timeout']),
+                             (60, 20, 3, 3600))
+            self.assertIn('3 repetitions · each run 60 s from its first frame, the first 20 s warmup', text)
+        for bad in (['--warmup=60'], ['--seconds=20', '--warmup=20'], ['--seconds=0'], ['--warmup=-1'],
+                    ['--seconds=7200'], ['--repetitions=0']):
+            with self.subTest(bad=bad), mock.patch.object(sys, 'stderr', io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit):
+                    bench.main(['--game-id=game'] + bad)
+                self.assertIn('warmup below seconds, seconds below timeout', stderr.getvalue())
+
     def test_timeout_retires_owned_process(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            args = self.run_fixture(root, '''
+            args = self.run_fixture(root, f'''
                 import os, time
                 from pathlib import Path
-                Path('fixture.pid').write_text(str(os.getpid()))
+                {self.PID}
                 time.sleep(60)
             ''', timeout=2)
             with mock.patch.object(bench.shutil, 'which', return_value=None):
@@ -373,10 +653,10 @@ Missing plugins
         for number in (signal.SIGTERM, signal.SIGHUP):
             with self.subTest(signal=number), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                args = self.run_fixture(root, '''
+                args = self.run_fixture(root, f'''
                     import os, time
                     from pathlib import Path
-                    Path('fixture.pid').write_text(str(os.getpid()))
+                    {self.PID}
                     time.sleep(60)
                 ''')
                 driver = root / 'driver.py'

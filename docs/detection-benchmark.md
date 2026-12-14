@@ -20,7 +20,7 @@ from it is what the detector costs.
 
 ```sh
 make benchmark-detection GAME_ID=caha-golden-bears \
-  BENCHMARK_ARGS='--models=all --precisions=fp32,fp16 --seconds=30 --warmup=3'
+  BENCHMARK_ARGS='--models=all --precisions=fp32,fp16 --seconds=30 --warmup=10'
 ```
 
 The target shares its build, backend selection, private game snapshot, timing
@@ -33,31 +33,40 @@ Install Python 3, PyYAML, Rich and `ffprobe` or `gst-discoverer-1.0`.
 
 ## What a run measures
 
-Each case processes 60 seconds of video three times, from the saved Playback
-start, with the case order reversed on alternate repetitions. The steady
-window, the three-sample minimum and the stall and gap rules are the stitching
-benchmark's.
+Each case runs three times, from the saved Playback start, with the case order
+reversed on alternate repetitions. A run lasts one minute of wall time, counted
+from its first frame; the first 20 seconds are warmup and are not counted, which
+leaves 40 seconds of measurement. `--seconds` and `--warmup` set both. The
+runner ends the run itself, by interrupting the runtime, which finishes as it
+does at the end of a recording. A minute covers more video in a faster case
+than in a slower one. The three-sample minimum and the stall and gap rules are
+the stitching benchmark's.
 
 NVIDIA runs `hstream-cli --benchmark-detection`: the unpaced stitching-only
 graph plus primary inference on every stitched frame, into a fake sink. The
-rink filter, tracker, play tracker, crop, analytics, audio and every other
-output are off, and no rink mask is needed. The runner rejects a graph with any
-other stage. AMD runs the same flag on its own CLI: the Program VA readers, the
-saved HIP stitcher and the MIGraphX detector on every panorama, with the
-detections discarded.
+rink filter, tracker, play tracker, crop, analytics, audio, every other output
+and any other stage the game or the launch switches on are off, and no rink
+mask is needed. The runner rejects a graph with any other stage. A launch with
+stitching off is refused. AMD runs the same flag on its own CLI: the Program VA
+readers, the saved HIP stitcher and the MIGraphX detector on every panorama,
+with the detections discarded.
 
-The detector's inference file and engine are stated on every launch, so a
-detector or a prepared engine saved in the game cannot stand in for the case
-being measured. Each run prints one record of what it measured,
+Every detector launch states its inference file, and on NVIDIA its engine too,
+so a detector or a prepared engine saved in the game cannot stand in for the
+case being measured. AMD compiles the model the inference file names, and the
+baseline states no detector. Each run prints one record of what it measured,
 
 ```text
 HSTREAM_DETECTION_BENCHMARK backend=nvidia source=uri-playlists config=<file> precision=<p> tiled=<0|1> sink=fake engine=<path>
 ```
 
-and the runner fails the case when the file, the precision or the engine is not
-the one it asked for, or when TensorRT reports that it fell back from FP16. The
-AMD record ends `sink=discard model=<onnx>` instead, and its completion line
-counts the frames and detections.
+and the runner fails the case when the file or the precision is not the one it
+asked for, when an INT8 run loaded another engine than the prepared one, or when
+TensorRT reports that it fell back from FP16. For FP32, FP16 and BF16 the
+runtime resolves the engine's location itself, through the engine cache or the
+`{gpu}` placeholder, so the runner checks only that the engine's name carries
+the precision. The AMD record ends `sink=discard model=<onnx>` instead, and its
+completion line counts the frames and detections.
 `tiled` is the game's `pipeline.primary-gie.tiled-inference` choice, which the
 benchmark leaves alone.
 
@@ -91,17 +100,27 @@ benchmark never edits a game's saved detector.
 
 Preparation decodes and stitches the whole recording once per model, so it can
 take as long as playing the game through. It runs before the measurements, and
-the engine is kept for later runs on that GPU. `--no-prepare-int8` measures INT8
-only where an engine already exists, and `--int8-samples` sets the sample count
-of a new preparation (default: `hstream_ui.int8_preparation.samples` in
-`configs/baseline.yaml`). Recording preparation supports CUDA GPU 0 only.
+the engine is kept for later runs on that GPU. One that writes nothing for an
+hour (`--prepare-timeout`) is stopped, and INT8 fails for that model, as it
+does when the build cannot report its TensorRT version and GPU.
+`--no-prepare-int8` measures INT8 only where an engine already exists, and
+`--int8-samples` sets the sample count of a new preparation (default:
+`hstream_ui.int8_preparation.samples` in `configs/baseline.yaml`). Recording
+preparation supports CUDA GPU 0 only.
 
 AMD has no BF16 or INT8: MIGraphX compiles the detector as FP32 or FP16. Those
 cases are listed as not run on an AMD host, and the run succeeds.
 
 A case that fails, such as an engine TensorRT cannot build on this GPU, is
 recorded and not tried again; the other cases continue and the benchmark exits
-with status 1.
+with status 1. The failure gives the runtime's exit status, the signal behind it
+and the last line it wrote. A runtime that crashes or is killed cannot release
+its claim on the private copy of the game, so the runner drops that claim before
+the next run, which would otherwise be refused, and every run after it.
+
+Runs read the account's preferences and Defaults but never create them: a first
+run on an account would otherwise write `~/.hstream/hstream.yaml` and the suite
+would stop on a changed configuration.
 
 ## Reading the results
 
@@ -119,8 +138,9 @@ sampling pass, which has no detector. The Program stages a benchmark has no
 part in are listed as not run.
 
 On a terminal, Rich draws a live panel: suite progress, the current model and
-precision, engine building, warmup and measuring status, live FPS and GPU
-meters, and a row per case with its last FPS and GPU utilization. During an
+precision, engine building, warmup and measuring status, a bar for the run's
+minute, live FPS and GPU meters, and a row per case with its last FPS and GPU
+utilization. During an
 INT8 preparation it shows the stage, the samples taken and how far through the
 recording the pass is. Redirected output, `NO_COLOR`, `TERM=dumb` and a
 terminal Rich cannot redraw (`TERM=unknown`) get plain progress lines with no
