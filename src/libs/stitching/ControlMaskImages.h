@@ -24,13 +24,15 @@ namespace hm::stitching {
 bool FillControlMasks(const PanoramaRendered& rendered, int max_output_width, hm::pano::ControlMasks* masks);
 
 // The control masks of a generation locked with
-// lock_stitching_artifacts_for_stitcher. When the lock handed over the
-// renderer's images they fill `masks` and are released; otherwise hm-cupano
-// decodes the load snapshot's files, or those of `game_directory` when the lock
-// made no snapshot. NotFound when the masks could not be made, which a caller
-// answers as it answers a failed ControlMasks::load. One call gets the images:
-// a second one under the same lock has neither them nor a snapshot of the
-// files, and is refused with FailedPrecondition, `masks` untouched.
+// lock_stitching_artifacts_for_stitcher. `game_directory` is the game's root.
+// When the lock handed over the renderer's images they fill `masks` and are
+// released; otherwise hm-cupano decodes the load snapshot's files. NotFound
+// when the masks could not be made, which a caller answers as it answers a
+// failed ControlMasks::load. One call gets the images: a second one under the
+// same lock has neither them nor a snapshot of the files, and is refused with
+// FailedPrecondition, `masks` untouched. So is a call under artifacts that
+// hold neither, which that lock never returns for a generation it locked:
+// nothing is loaded from `game_directory` itself.
 //
 // Images that cannot fill the masks (FillControlMasks returns false) do not
 // end the load. The lock is given up and the generation is locked and loaded

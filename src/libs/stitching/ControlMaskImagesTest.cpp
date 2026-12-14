@@ -370,17 +370,18 @@ bool load_control_masks(const fs::path& root) {
     return false;
   ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
 
-  // No images: the files of the directory the lock would have loaded from. Without a snapshot
-  // that is the directory the caller names, as it was before.
+  // Neither images nor a snapshot of the files, which the stitcher's lock never returns: the
+  // call is refused. The directory it is given is the game's root, where no artifact is, and
+  // the artifacts under it are not loaded on the caller's word. configure_stitching_test has
+  // the loads from a lock's snapshot.
   stitching::LockedStitchingArtifacts artifacts;
-  hm::pano::ControlMasks masks;
+  hm::pano::ControlMasks masks = from_files;
   // Whether a call compared the images with the published files, which only the switch asks for.
   bool cross_checked = true;
-  absl::Status status = stitching::LoadControlMasks(&artifacts, state.string(), 0, &masks, &cross_checked);
-  ok &=
-      expect(status.ok() && same_masks(masks, from_files) && !cross_checked, "without images the files must be loaded");
-  status = stitching::LoadControlMasks(&artifacts, (root / "missing").string(), 0, &masks);
-  ok &= expect(absl::IsNotFound(status), "files that cannot be loaded must be reported as not found");
+  absl::Status status = stitching::LoadControlMasks(&artifacts, game.string(), 0, &masks, &cross_checked);
+  ok &= expect(
+      absl::IsFailedPrecondition(status) && same_masks(masks, from_files) && !cross_checked,
+      "without images and without a snapshot the call must be refused and leave the masks: " + status.ToString());
 
   // Images: no file is needed, and the images are released.
   artifacts.rendered = rendered;
@@ -422,7 +423,8 @@ bool load_control_masks(const fs::path& root) {
   ok &= expect(status.ok() && !cross_checked, "without the cross-check the published files are not read");
 
   // The switch is 0 or 1. 0 is the default spelled out. Any other value is refused before the
-  // images are taken, where it used to be read as unset; a load from the files never reads it.
+  // images are taken, where it used to be read as unset. A load from the files never reads it,
+  // which configure_stitching_test holds.
   ::setenv("HM_STITCH_VERIFY_HANDOFF", "0", 1);
   artifacts.rendered = rendered;
   cross_checked = true;
@@ -436,8 +438,6 @@ bool load_control_masks(const fs::path& root) {
           artifacts.rendered == rendered && !cross_checked,
       "the cross-check switch must refuse a value that is neither 0 nor 1 and leave the images: " + status.ToString());
   artifacts.rendered.reset();
-  status = stitching::LoadControlMasks(&artifacts, state.string(), 0, &masks, &cross_checked);
-  ok &= expect(status.ok(), "a load from the files must not read the cross-check switch");
   ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
   return ok;
 }

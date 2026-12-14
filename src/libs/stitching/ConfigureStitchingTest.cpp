@@ -4276,6 +4276,24 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
   ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
   if (!cross_checked)
     return fail("HM_STITCH_VERIFY_HANDOFF=1 must pass faithful images and fail ones the files do not hold", loaded);
+  // A load from the files never reads that switch: a value it refuses for handed-over images
+  // does not concern it.
+  ::setenv("HM_STITCH_VERIFY_HANDOFF", "true", 1);
+  loaded = load();
+  ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
+  if (!loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok())
+    return fail("a load from the files must not read the cross-check switch", loaded);
+  // Files hm-cupano's loader does not take, here under an output cap narrower than their canvas,
+  // are reported as not found, which a stage answers as a failed load.
+  locked = lock_stitching_artifacts_for_stitcher(dir.string());
+  const absl::Status capped = locked.ok() && locked->load_snapshot && locked->rendered == nullptr
+      ? LoadControlMasks(&*locked, dir.string(), kCompactCanvasWidth - 1, &masks)
+      : absl::UnknownError("no load from the files");
+  locked = absl::UnknownError("released");
+  if (!absl::IsNotFound(capped)) {
+    std::cerr << "files that cannot be loaded must be reported as not found: " << capped << std::endl;
+    return false;
+  }
   return true;
 }
 

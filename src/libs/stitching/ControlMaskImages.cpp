@@ -215,14 +215,18 @@ absl::Status LoadControlMasks(
   if (loaded_again != nullptr)
     *loaded_again = false;
   if (artifacts->rendered == nullptr) {
+    // The lock gives the images or a snapshot of the files, and nothing else is loaded from:
+    // `game_directory` is the game's root, where no artifact is.
+    if (!artifacts->load_snapshot)
+      return absl::FailedPreconditionError(
+          "No rendered images and no load snapshot to fill the control masks of " + game_directory + " from");
     // A lock that handed the images over made no snapshot of the files: its snapshot has no
     // directory. Once a first call has taken the images there is nothing left to load from,
     // and an empty directory would make hm-cupano read the process's working directory.
-    if (artifacts->load_snapshot && artifacts->load_snapshot->directory().empty())
+    if (artifacts->load_snapshot->directory().empty())
       return absl::FailedPreconditionError(
           "The rendered images of " + game_directory + " were already taken from this lock");
-    const std::string directory =
-        artifacts->load_snapshot ? artifacts->load_snapshot->directory().string() : game_directory;
+    const std::string directory = artifacts->load_snapshot->directory().string();
     if (!masks->load(directory, max_output_width))
       return absl::NotFoundError("Could not load control masks from " + directory);
     return absl::OkStatus();
