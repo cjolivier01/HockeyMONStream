@@ -4414,6 +4414,78 @@ bool expect_handed_over_load_reads_the_files_after_a_wrong_hash(const fs::path& 
   return true;
 }
 
+// The lock reads the sidecar twice for a hand-over: before the checks on the published files,
+// to see whether the generation is the offered render's, and again after them, and only then
+// does it take the images. A sidecar that came to name another generation while the files were
+// being checked means a load from the files, with the offer released. The sidecar is not one of
+// the bound artifacts, so the comparison of the bindings around those checks does not see it.
+bool expect_stitcher_load_reads_the_sidecar_again_before_it_takes_images(const fs::path& tmpdir) {
+  using hm::stitching::HuginProject;
+  using hm::stitching::LoadControlMasks;
+  using hm::stitching::lock_stitching_artifacts_for_stitcher;
+  const fs::path dir = tmpdir / "stitcher_handoff_sidecar_reread";
+  ::unsetenv("HM_STITCH_HANDOFF");
+  ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
+  for (const bool unreliable : {false, true}) {
+    fs::remove_all(dir);
+    hm::stitching::PanoramaRendered rendered;
+    if (!write_compact_stitching_artifacts(dir, &rendered))
+      return false;
+    const auto identity = published_identity(dir);
+    if (!identity)
+      return false;
+    const fs::path sidecar = saved_state(dir) / "stitching_generation_id";
+    // The same bytes under another logical id, as a rollback or another publisher leaves them.
+    std::string renamed = read_file_bytes(sidecar);
+    const size_t digit = renamed.find("sha256=");
+    if (digit == std::string::npos)
+      return false;
+    renamed[digit + 7] = renamed[digit + 7] == '0' ? '1' : '0';
+
+    HuginProject::OfferRenderedImages(identity->generation_id, identity->fingerprint, rendered);
+    const bool offered = HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint);
+    absl::StatusOr<hm::stitching::LockedStitchingArtifacts> locked = absl::UnknownError("not started");
+    const fs::path marker = dir / ".post-validation-ready";
+    const fs::path release = dir / ".post-validation-release";
+    if (unreliable)
+      ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+    ::setenv("HM_TEST_STITCH_POST_VALIDATION_DELAY_MS", "3000", 1);
+    ::setenv("HM_TEST_STITCH_POST_VALIDATION_MARKER", marker.c_str(), 1);
+    ::setenv("HM_TEST_STITCH_POST_VALIDATION_RELEASE", release.c_str(), 1);
+    std::thread loader([&] { locked = lock_stitching_artifacts_for_stitcher(dir.string()); });
+    // The first reading and the checks on the published files are done: the offer still stands.
+    const bool paused = wait_for_test_marker(marker);
+    const bool still_offered = HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint);
+    const bool rewritten = paused && write_text_file(sidecar, renamed);
+    std::ofstream(release) << "continue\n";
+    loader.join();
+    ::unsetenv("HM_TEST_STITCH_POST_VALIDATION_RELEASE");
+    ::unsetenv("HM_TEST_STITCH_POST_VALIDATION_MARKER");
+    ::unsetenv("HM_TEST_STITCH_POST_VALIDATION_DELAY_MS");
+
+    const bool from_files = locked.ok() && locked->artifact_lock && locked->load_snapshot &&
+        !locked->load_snapshot->directory().empty() && locked->rendered == nullptr &&
+        locked->generation_id != identity->generation_id;
+    const bool released = !HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint);
+    hm::pano::ControlMasks masks;
+    const bool loaded = from_files && LoadControlMasks(&*locked, dir.string(), 0, &masks).ok() &&
+        control_masks_match(masks, rendered) && locked->load_snapshot->verify().ok();
+    const bool handed_over = locked.ok() && locked->rendered != nullptr;
+    locked = absl::UnknownError("released");
+    ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+    HuginProject::WithdrawRenderedImages();
+    if (!offered || !paused || !still_offered || !rewritten || !from_files || !released || !loaded) {
+      std::cerr << "a sidecar that names another generation by the second reading must mean a load from the "
+                   "files: unreliable="
+                << unreliable << " offered=" << offered << " paused=" << paused << " still_offered=" << still_offered
+                << " rewritten=" << rewritten << " handed_over=" << handed_over << " from_files=" << from_files
+                << " released=" << released << " loaded=" << loaded << " status=" << locked.status() << std::endl;
+      return false;
+    }
+  }
+  return true;
+}
+
 // Images the masks cannot be filled from do not end the load either: a copy that could not be
 // allocated, or images that are not what a render leaves. The generation is loaded once more,
 // from its files, as the same generation would have been without a hand-over.
@@ -4896,6 +4968,10 @@ int main() {
 
   if (!expect_handed_over_load_reads_the_files_when_the_images_cannot_fill(tmpdir)) {
     finish(tmpdir, 69);
+  }
+
+  if (!expect_stitcher_load_reads_the_sidecar_again_before_it_takes_images(tmpdir)) {
+    finish(tmpdir, 70);
   }
 
   if (!expect_stable_load_decodes_seam_once_and_links_stills(tmpdir)) {
