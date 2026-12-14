@@ -1568,7 +1568,6 @@ cc_test(
     data = [
         "//configs:play_tracker_config.yaml",
         "//configs:ds_hockey_app_config.yaml",
-        "//configs:ds_hockey_configure_stitching.yaml",
         "//configs:config_infer_yolov8_hockey.yaml",
         "//configs:config_infer_yolov8_hockey_fp16.yaml",
         "//configs:config_infer_yolov8_hockey_bf16.yaml",

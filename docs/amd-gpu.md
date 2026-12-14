@@ -1164,8 +1164,8 @@ sources of what made it.
 
 Two tagged files are allowed, by name and by target, in `TAGGED_ALLOWED`:
 `configs/ds_hockey_app_config.yaml`, which the ROCm CLI, `hstream-job`, five
-tests of `src/libs/program` and four of `src/apps/hstream-ui` name as data,
-and `configs/ds_hockey_configure_stitching.yaml`, which those four desktop
+tests of `src/libs/program` and five of `src/apps/hstream-ui` name as data,
+and `configs/ds_hockey_configure_stitching.yaml`, which four of those desktop
 tests name. They are structural configuration that the AMD application and
 the desktop read; nothing compiles them. A target on the list that stops
 naming its file fails the build, and so does a listed file that loses its

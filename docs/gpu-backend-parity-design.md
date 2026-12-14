@@ -1250,7 +1250,7 @@ launch passes, so the cases that qualify its previews launch it themselves.
 
   | File | Targets of a ROCm build that name it | Carry it in their runfiles through those | Other consumers |
   | --- | --- | --- | --- |
-  | `configs/ds_hockey_app_config.yaml` | 11: the ROCm CLI, `hstream-job`, five tests in `src/libs/program`, four in `src/apps/hstream-ui` | Three: the desktop, `job_script_test` and `no_python_runtime_test` | The AMD application's default path (`AmdPipelineApp.cpp:165`); the desktop, which passes it with `-c` and reads it; `run.sh` and the installed launcher that packaging generates; `WebJobMain.cpp` and workflow setup by name; packaging, which copies `configs/` whole |
+  | `configs/ds_hockey_app_config.yaml` | 12: the ROCm CLI, `hstream-job`, five tests in `src/libs/program`, five in `src/apps/hstream-ui` | Three: the desktop, `job_script_test` and `no_python_runtime_test` | The AMD application's default path (`AmdPipelineApp.cpp:165`); the desktop, which passes it with `-c` and reads it; `run.sh` and the installed launcher that packaging generates; `WebJobMain.cpp` and workflow setup by name; packaging, which copies `configs/` whole |
   | `configs/ds_hockey_configure_stitching.yaml` | Four tests in `src/apps/hstream-ui` | None | The desktop, for Clean; `run.sh` and the installed launcher; packaging |
 
   A target on the list that stops naming its file fails the build, and so
