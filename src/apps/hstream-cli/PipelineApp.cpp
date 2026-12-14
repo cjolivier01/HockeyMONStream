@@ -8,6 +8,7 @@
 #include "hstream/src/libs/common/PacedPlaybackConfig.h"
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
+#include "hstream/src/libs/detection/TileInferenceConfig.h"
 #include "hstream/src/libs/program/ToneControlCommand.h"
 #include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/publication/Publication.h"
@@ -20,6 +21,7 @@
 #include "src/libs/common/Status.h"
 /* clang-format on */
 
+#include "DetectionBenchmark.h"
 #include "InputPoll.h"
 #include "PipelineApp.h"
 #include "PipelineAssetOptions.h"
@@ -240,6 +242,41 @@ absl::Status ensure_effective_inference_assets(const YAML::Node& pipeline, const
   if (inference_configs.empty())
     return absl::OkStatus();
   return hm::assets::AssetManager::EnsureRequired(inference_configs);
+}
+
+// What the detection benchmark was asked to measure: the selected inference
+// file, the precision it requests and whether two-tile inference is on.
+absl::StatusOr<std::string> selected_benchmark_detector(const YAML::Node& section, const fs::path& config_directory) {
+  if (!section || !section.IsMap() || !section["config-file"] || !section["config-file"].IsScalar())
+    return absl::InvalidArgumentError("The detection benchmark requires pipeline.primary-gie.config-file");
+  const fs::path selected = resolve_asset_config_path(section["config-file"].as<std::string>(), config_directory);
+  const auto tiling = hm::detection::ReadTileInferenceSettings(section["tiled-inference"]);
+  if (!tiling.ok())
+    return tiling.status();
+  try {
+    const std::string precision =
+        hm::pipeline_internal::requested_detector_precision(YAML::LoadFile(selected.string()));
+    if (precision.empty())
+      return absl::InvalidArgumentError("Cannot tell the detector precision of " + selected.string());
+    return "config=" + selected.filename().string() + " precision=" + precision +
+        " tiled=" + (tiling->has_value() ? "1" : "0");
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError("Cannot read " + selected.string() + ": " + error.what());
+  }
+}
+
+// The engine the prepared launch gives nvinfer for that detector.
+absl::StatusOr<std::string> prepared_benchmark_engine(const YAML::Node& section, const fs::path& config_directory) {
+  try {
+    const fs::path runtime = resolve_asset_config_path(section["config-file"].as<std::string>(), config_directory);
+    const std::string engine =
+        hm::pipeline_internal::prepared_detector_engine(section, YAML::LoadFile(runtime.string()));
+    if (engine.empty())
+      return absl::FailedPreconditionError("The prepared detector names no engine: " + runtime.string());
+    return engine;
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError(std::string("Cannot read the prepared detector configuration: ") + error.what());
+  }
 }
 
 struct StitchFrameRewindRequest {
@@ -1512,7 +1549,8 @@ absl::Status PipelineApplication::configureInstances(
           if (!explicit_start_time_)
             start_time_ns_ = static_cast<uint64_t>(static_cast<long double>(seconds) * GST_SECOND);
           const bool paced_default = playback["realtime"].as<bool>();
-          ui_preview_realtime_ = ui_preview_realtime_ || (!encode_job_ && !headless_render_video_ && paced_default);
+          ui_preview_realtime_ = ui_preview_realtime_ ||
+              (!encode_job_ && !headless_render_video_ && !benchmark_detection_ && paced_default);
           if (clip_end_time_ns_ > 0) {
             const auto watchdog = hm::ClipEndWatchdogSeconds(
                 start_time_ns_,
@@ -1536,7 +1574,10 @@ absl::Status PipelineApplication::configureInstances(
         hm::pipeline_internal::suppress_rink_framing(app_ctx->configurator().config()["pipeline"]);
       }
 
-      if (stitching_calibration_only_ && current_stage_ >= 0) {
+      if (benchmark_detection_) {
+        hm::pipeline_internal::configure_detection_benchmark_pipeline(app_ctx->configurator().config()["pipeline"]);
+        g_print("HSTREAM_PIPELINE_MODE mode=detection-benchmark downstream-video-stages=disabled\n");
+      } else if (stitching_calibration_only_ && current_stage_ >= 0) {
         hm::pipeline_internal::configure_stitching_calibration_pipeline(
             app_ctx->configurator().config()["pipeline"], stitching_calibration_with_ice_mask_);
         g_print(
@@ -1641,6 +1682,11 @@ absl::Status PipelineApplication::configureInstances(
         hm::pipeline_internal::suppress_player_analytics(app_ctx->configurator().config()["pipeline"]);
       if (stitching_player_scan_output_)
         hm::pipeline_internal::configure_stitching_player_scan_pipeline(app_ctx->configurator().config()["pipeline"]);
+      if (benchmark_detection_) {
+        if (app_ctx->configurator().stitching_calibration_required())
+          return absl::FailedPreconditionError("Complete stitching calibration before the detection benchmark");
+        hm::pipeline_internal::configure_detection_benchmark_pipeline(app_ctx->configurator().config()["pipeline"]);
+      }
       if (stitching_materialize_selected_frames_)
         hm::pipeline_internal::configure_selected_frame_materialization_pipeline(
             app_ctx->configurator().config()["pipeline"]);
@@ -1785,6 +1831,15 @@ absl::Status PipelineApplication::configureInstances(
       }
       HM_RETURN_IF_ERROR(
           ensure_effective_inference_assets(config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path()));
+      // The benchmark's runner compares this record with the case it asked for.
+      // Engine preparation rewrites the selection, so read what was selected first.
+      std::string benchmark_detector;
+      if (benchmark_detection_) {
+        HM_ASSIGN_OR_RETURN(
+            benchmark_detector,
+            selected_benchmark_detector(
+                config["pipeline"]["primary-gie"], fs::path(app_ctx->app_config_file()).parent_path()));
+      }
       {
         PlayerModelPreparationSignals preparation_signals;
         emit_ui_startup("models", "Preparing TensorRT models and engine caches");
@@ -1807,6 +1862,17 @@ absl::Status PipelineApplication::configureInstances(
         HM_RETURN_IF_ERROR(
             hm::pipeline::PreparePlayerModelCache(
                 config["pipeline"], fs::path(app_ctx->app_config_file()).parent_path(), options));
+      }
+      if (benchmark_detection_) {
+        std::string engine;
+        HM_ASSIGN_OR_RETURN(
+            engine,
+            prepared_benchmark_engine(
+                config["pipeline"]["primary-gie"], fs::path(app_ctx->app_config_file()).parent_path()));
+        g_print(
+            "HSTREAM_DETECTION_BENCHMARK backend=nvidia source=uri-playlists %s sink=fake engine=%s\n",
+            benchmark_detector.c_str(),
+            engine.c_str());
       }
       if (!parse_config_yaml(
               config["pipeline"], &app_ctx->config, fs::path(app_ctx->app_config_file()).parent_path())) {
@@ -3753,6 +3819,13 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
        &stitching_calibration_only_,
        "Build a stitching-only graph without Program detection, tracking, field-mask, crop, or overlay stages",
        nullptr},
+      {"benchmark-detection",
+       0,
+       0,
+       G_OPTION_ARG_NONE,
+       &benchmark_detection_,
+       "Measure the detector on stitched frames: the stitching-only graph plus primary inference into a fake sink",
+       nullptr},
       {"stitching-calibration-with-ice-mask",
        0,
        0,
@@ -4136,6 +4209,19 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
     return absl::InternalError(error->message);
   }
 
+  if (benchmark_detection_) {
+    if (stitching_calibration_only_ || stitching_calibration_with_ice_mask_ || stitching_materialize_selected_frames_ ||
+        stitching_player_scan_output_ || int8_sample_output_ || force_reconfigure_ || clean_stitching_artifacts_ ||
+        clean_stitching_from_control_points_ || clean_stitching_expected_invalidation_id_ || stitch_frame_time ||
+        !ui_preview_window_ids_.empty() || !web_preview_run_id_.empty() || !source_render_window_ids_.empty() ||
+        render_window_id_ || headless_render_video_ || encode_job_ || show_ || show_scaled_scale_ > 0 ||
+        show_stitching_scale_ > 0 || show_playtracker_scale_ > 0 || ui_preview_realtime_ || time_limit_seconds_ <= 0)
+      return absl::InvalidArgumentError(
+          "The detection benchmark needs a time limit and cannot run calibration, cleanup, scans, previews, pacing "
+          "or publication");
+    // Everything Program adds after the detector is off, as in a stitching-only run.
+    stitching_calibration_only_ = TRUE;
+  }
   if (stitching_materialize_selected_frames_) {
     if (stitching_calibration_with_ice_mask_ || stitching_player_scan_output_ || int8_sample_output_ ||
         force_reconfigure_ || clean_stitching_artifacts_ || clean_stitching_from_control_points_ ||
@@ -4392,7 +4478,10 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
       asset_configs.emplace_back(cfg_files_[index]);
     HM_RETURN_IF_ERROR(hm::assets::AssetManager::EnsureRequired(asset_configs, [this](YAML::Node config) {
       hm::pipeline_internal::apply_pipeline_options_for_asset_discovery(config, pipeline_options_);
-      if (stitching_calibration_only_) {
+      if (benchmark_detection_) {
+        hm::pipeline_internal::configure_detection_benchmark_pipeline(
+            hm::pipeline_internal::pipeline_asset_root(config));
+      } else if (stitching_calibration_only_) {
         // Prune Program child configs before discovery. The rink model declared
         // directly by the hockey config remains required for camera orientation;
         // matcher graphs are marked on-demand and fetched after layered matcher
@@ -4442,6 +4531,10 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
 
   if (int8_sample_output_ && (stage_app_contexts_.size() != 1 || stage_app_contexts_.begin()->first < 0))
     return absl::InvalidArgumentError("INT8 sampling requires one ordinary stage");
+  if (benchmark_detection_ &&
+      (stage_app_contexts_.size() != 1 || stage_app_contexts_.begin()->first < 0 ||
+       stage_app_contexts_.begin()->second.size() != 1))
+    return absl::InvalidArgumentError("The detection benchmark requires exactly one ordinary stage and pipeline");
   if (stitching_player_scan_output_ &&
       (stage_app_contexts_.size() != 1 || stage_app_contexts_.begin()->first < 0 ||
        stage_app_contexts_.begin()->second.size() != 1))
@@ -4660,9 +4753,10 @@ void PipelineApplication::reset_playback_timing_state(long stage) {
   observed_playback_by_instance_.clear();
   timed_run_last_progress_ns_ = GST_CLOCK_TIME_NONE;
   timed_run_stop_requested_.store(false, std::memory_order_release);
-  // Scans may spend longer than the watchdog interval building their detector.
-  // Arm their no-progress watchdog only after the first validated observation.
-  timed_run_last_progress_wall_ = time_limit_seconds_ > 0 && !player_frame_scan_ &&
+  // Scans and the detection benchmark may spend longer than the watchdog
+  // interval building their detector. Arm their no-progress watchdog only
+  // after the first validated observation.
+  timed_run_last_progress_wall_ = time_limit_seconds_ > 0 && !player_frame_scan_ && !benchmark_detection_ &&
           hm::pipeline_internal::stitch_frame_should_account_playback(
                                       stitching_calibration_blocks_playback_accounting())
       ? std::chrono::steady_clock::now()

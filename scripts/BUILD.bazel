@@ -250,6 +250,27 @@ py_test(
     main = "calibration_timeline_test.py",
 )
 
+# docs/detection-benchmark.md: the detector matrix's plan, launches, checks and reports.
+py_test(
+    name = "benchmark_detection_test",
+    size = "small",
+    srcs = ["benchmark_detection.py", "benchmark_detection_test.py", "benchmark_stitching.py"],
+    data = [
+        "//:Makefile",
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles_bf16.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles_fp16.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles_int8.yaml",
+        "//configs:config_infer_yolov8s_hockey_roles.yaml",
+        "//configs:config_infer_yolov8s_hockey_roles_bf16.yaml",
+        "//configs:config_infer_yolov8s_hockey_roles_fp16.yaml",
+        "//configs:config_infer_yolov8s_hockey_roles_int8.yaml",
+    ],
+    imports = ["."],
+    main = "benchmark_detection_test.py",
+)
+
 py_test(
     name = "compare_panorama_detections_test",
     size = "small",

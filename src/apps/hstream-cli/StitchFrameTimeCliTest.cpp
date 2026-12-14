@@ -1,7 +1,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <sys/wait.h>
@@ -51,6 +53,35 @@ bool exits_with_argument_error(
   return run_and_get_exit_code(executable, arguments, game_root, control_points_environment) == 3;
 }
 
+// The exit code and everything a launch with no game printed. Several options
+// are refused with the same code, so a check of one refusal reads its words.
+std::pair<int, std::string> run_and_capture(const char* executable, const std::vector<std::string>& arguments) {
+  std::string pattern = (fs::temp_directory_path() / "hstream-cli-arguments-XXXXXX").string();
+  const int output = ::mkstemp(pattern.data());
+  if (output < 0)
+    return {-1, {}};
+  const pid_t child = ::fork();
+  if (child == 0) {
+    ::unsetenv("HM_GAME_DIR");
+    ::dup2(output, STDOUT_FILENO);
+    ::dup2(output, STDERR_FILENO);
+    std::vector<char*> args{const_cast<char*>(executable)};
+    for (const std::string& argument : arguments)
+      args.push_back(const_cast<char*>(argument.c_str()));
+    args.push_back(nullptr);
+    ::execv(executable, args.data());
+    _exit(127);
+  }
+  ::close(output);
+  int status = 0;
+  const bool exited = child > 0 && ::waitpid(child, &status, 0) == child && WIFEXITED(status);
+  std::ifstream stream(pattern);
+  std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+  std::error_code ignored;
+  fs::remove(pattern, ignored);
+  return {exited ? WEXITSTATUS(status) : -1, text};
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -69,6 +100,34 @@ int main(int argc, char** argv) {
       std::cerr << "FAIL: malformed stitch-frame time did not produce an invalid-argument exit: " << value << '\n';
       return 1;
     }
+  }
+
+  // The detection benchmark is a bounded measurement of a saved calibration:
+  // it is refused before any game is opened when a launch asks for more.
+  const std::string benchmark_refusal = "The detection benchmark needs a time limit";
+  for (const std::vector<std::string>& arguments : std::vector<std::vector<std::string>>{
+           {"--benchmark-detection"},
+           {"--benchmark-detection", "-t", "5", "--stitching-calibration-only"},
+           {"--benchmark-detection", "-t", "5", "--render-realtime"},
+           {"--benchmark-detection", "-t", "5", "--show"},
+           {"--benchmark-detection", "-t", "5", "--show-stitching=0.5"},
+           {"--benchmark-detection", "-t", "5", "--headless-render-video"},
+           {"--benchmark-detection", "-t", "5", "--encode-job"},
+           {"--benchmark-detection", "-t", "5", "--stitch-frame-time=00:00:07"},
+           {"--benchmark-detection", "-t", "5", "--int8-sample-output=/tmp/hstream-benchmark-detection-samples"},
+       }) {
+    const auto [code, text] = run_and_capture(argv[1], arguments);
+    if (code != 3 || text.find(benchmark_refusal) == std::string::npos) {
+      std::cerr << "FAIL: the detection benchmark accepted an incompatible launch: " << arguments.back() << '\n';
+      return 1;
+    }
+  }
+  // The option itself is known to the parser, which lists it without refusing anything.
+  const auto [help_code, help_text] = run_and_capture(argv[1], {"--benchmark-detection", "--help"});
+  if (help_code != 0 || help_text.find("--benchmark-detection") == std::string::npos ||
+      help_text.find(benchmark_refusal) != std::string::npos) {
+    std::cerr << "FAIL: the detection benchmark option is not listed by --help\n";
+    return 1;
   }
 
   std::string pattern = (fs::temp_directory_path() / "hstream-stitch-frame-cli-test-XXXXXX").string();

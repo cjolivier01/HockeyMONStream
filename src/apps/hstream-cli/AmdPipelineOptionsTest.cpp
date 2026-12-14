@@ -27,6 +27,16 @@ int main() {
       auto result = parse(extra);
       Check(result.ok() && result->limit == 2000000000 && !result->start, "Duration forms differ");
     }
+    auto benchmark = parse({"--benchmark-detection", "-t", "5"});
+    Check(
+        benchmark.ok() && benchmark->benchmark_detection && !benchmark->benchmark_stitching,
+        "Detection benchmark selection lost");
+    benchmark = parse({"--benchmark-stitching", "-t", "5"});
+    Check(
+        benchmark.ok() && benchmark->benchmark_stitching && !benchmark->benchmark_detection,
+        "Stitching benchmark selection lost");
+    Check(!parse({"--benchmark-stitching", "--benchmark-detection", "-t", "5"}).ok(), "Two benchmarks in one launch");
+    Check(parse({}).ok() && !parse({})->benchmark_detection, "Program launch selected a benchmark");
     auto result = parse({"--require-telemetry-replay"});
     Check(result.ok() && result->require_telemetry_replay, "Historical observation requirement was lost");
     result = parse({"--clip-end-time=01:02.5"});

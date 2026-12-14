@@ -1,0 +1,146 @@
+# Detection benchmark
+
+Measure the detector on stitched frames, for each hockey model and precision,
+against an already calibrated recording:
+
+```sh
+make benchmark-detection GAME_ID=caha-golden-bears
+```
+
+By default this runs the default detector and its distilled variant
+(`hockey-roles` and `distilled-hockey-roles-s` in the baseline's
+`hstream_ui.detector_models`) at FP32, FP16, BF16 and INT8, plus a stitching
+baseline with no detector. `--models` takes a comma-separated list of catalog
+ids, or `all` for every catalogued model; `--precisions` takes a subset.
+
+```sh
+make benchmark-detection GAME_ID=caha-golden-bears \
+  BENCHMARK_ARGS='--models=all --precisions=fp32,fp16 --seconds=30 --warmup=3'
+```
+
+The target shares its build, backend selection, private game snapshot, timing
+rules and report layout with the [stitching benchmark](stitching-benchmark.md):
+it builds `hstream-cli` under `~/.cache/hstream-stitching-benchmark/<host>/`,
+selects NVIDIA when present and AMD on AMD-only hosts (`GPU_TYPE=amd` or
+`GPU_TYPE=nvidia` overrides), links the recording into a private copy, and
+never changes the source game. Save the game's Stitching Calibration first.
+Install Python 3, PyYAML, Rich and `ffprobe` or `gst-discoverer-1.0`.
+
+## What a run measures
+
+Each case processes 60 seconds of video three times, from the saved Playback
+start, with the case order reversed on alternate repetitions. The steady
+window, the three-sample minimum and the stall and gap rules are the stitching
+benchmark's.
+
+NVIDIA runs `hstream-cli --benchmark-detection`: the unpaced stitching-only
+graph plus primary inference on every stitched frame, into a fake sink. The
+rink filter, tracker, play tracker, crop, analytics, audio and every other
+output are off, and no rink mask is needed. The runner rejects a graph with any
+other stage. AMD runs the same flag on its own CLI: the Program VA readers, the
+saved HIP stitcher and the MIGraphX detector on every panorama, with the
+detections discarded.
+
+The detector's inference file and engine are stated on every launch, so a
+detector or a prepared engine saved in the game cannot stand in for the case
+being measured. Each run prints one record of what it measured,
+
+```text
+HSTREAM_DETECTION_BENCHMARK backend=nvidia source=uri-playlists config=<file> precision=<p> tiled=<0|1> sink=fake engine=<path>
+```
+
+and the runner fails the case when the file, the precision or the engine is not
+the one it asked for, or when TensorRT reports that it fell back from FP16. The
+AMD record ends `sink=discard model=<onnx>` instead, and its completion line
+counts the frames and detections.
+`tiled` is the game's `pipeline.primary-gie.tiled-inference` choice, which the
+benchmark leaves alone.
+
+FP32 and FP16 engines are built by nvinfer on a case's first run for a GPU, and
+BF16 engines by the startup builder; AMD compiles the model once per precision
+into its MIGraphX cache. That happens before the first frame and is outside the
+measurement, but it makes the first round slow: several minutes per engine.
+`--timeout` (3600 wall seconds per run) covers it.
+
+## INT8
+
+An INT8 case needs an engine prepared from a recording. The benchmark looks for
+one first:
+
+1. a bundle under `~/.hstream/tensorrt/recording-int8/` (or `--int8-cache`)
+   whose manifest names this model's ONNX, this TensorRT version and this GPU,
+   and whose engine still has the recorded hash. One prepared from this game is
+   preferred, then the newest;
+2. an engine at the bundled INT8 inference file's own path, as legacy
+   calibration or a hand-built Q/DQ engine leaves it.
+
+When there is none it prepares one, the way **Prepare INT8 from recording**
+does: `scripts/prepare_recording_int8.py` samples stitched frames across the
+private copy of the recording, quantizes the model and builds and inspects the
+engine. This needs the optional Python environment of
+[Detection precision](detection-precision.md) (`onnx`, `onnxruntime`, `numpy`,
+`opencv-python-headless`); set `HSTREAM_INT8_PYTHON` to its interpreter when the
+`python3` running the benchmark lacks those packages. `HSTREAM_INT8_PREPARER`
+and `HSTREAM_INT8_BUILDER` override the tools as they do for the desktop. The
+benchmark never edits a game's saved detector.
+
+Preparation decodes and stitches the whole recording once per model, so it can
+take as long as playing the game through. It runs before the measurements, and
+the engine is kept for later runs on that GPU. `--no-prepare-int8` measures INT8
+only where an engine already exists, and `--int8-samples` sets the sample count
+of a new preparation (default: the baseline's
+`hstream_ui.int8_preparation.samples`). Recording preparation supports CUDA
+GPU 0 only.
+
+AMD has no BF16 or INT8: MIGraphX compiles the detector as FP32 or FP16. Those
+cases are listed as not run on an AMD host, and the run succeeds.
+
+A case that fails, such as an engine TensorRT cannot build on this GPU, is
+recorded and not tried again; the other cases continue and the benchmark exits
+with status 1.
+
+## Reading the results
+
+On a terminal, Rich draws a live panel: suite progress, the current model and
+precision, engine building, warmup and measuring status, live FPS and GPU
+meters, and a row per case with its last FPS and GPU utilization. During an
+INT8 preparation it shows the stage, the samples taken and how far through the
+recording the pass is. Redirected output, `NO_COLOR` and `TERM=dumb` get plain
+progress lines with no escape sequences, one statement per line; a preparation
+logs each stage and every eighth of its samples.
+
+The final tables give mean FPS per model and precision with the change against
+FP32, the mean GPU utilization while measuring, and bottleneck evidence.
+
+A detector case can only be as fast as the stitching baseline. On a fast GPU
+with large sources every case may sit at that baseline, because decode and
+stitching limit the pipeline: the frame rate then says nothing about how much
+faster the detector could run. GPU utilization and power are what separate such
+cases, and the evidence line quotes the GPU utilization with and without the
+detector. Below the baseline, a GPU at 90% or more points at GPU work, without
+distinguishing compute from memory bandwidth; otherwise CPU pre- and
+post-processing or synchronization needs profiling. The report's "added
+ms/frame" is the difference of the two frame periods; stages overlap on the
+GPU, so it is not an isolated inference time.
+
+Throughput is all this measures. Use `scripts/compare_detection_accuracy.py`
+and held-out frames before choosing a faster precision; see
+[Detection precision](detection-precision.md).
+
+Reports default to `~/benchmarks/detection-<game>-<host>-<timestamp>/`:
+
+- `REPORT.md` and `summary.json`: FPS, repetition ranges, GPU utilization,
+  power and evidence per case, the cases not run and why, and the INT8 engines
+  used.
+- `metadata.json`: host, build hashes, native revision, source formats, the
+  inference files measured with their hashes, and original calibration state.
+- Per-case directories: exact command, log, timestamped FPS, hardware samples
+  and the detector record. `int8-<model>/` holds a preparation's command and
+  log.
+- `games/`: private state copied with timestamps and links to source videos.
+
+Additional options are `--gpu-id`, `--start-time`, `--repetitions`,
+`--perf-interval`, `--games-root`, `--output` (a new directory) and `--runner`
+(a `run.sh` beside an existing build's `bazel-bin`, instead of `--build`; INT8
+preparation then needs `int8-calib-builder` and `hstream-assets` in that
+build).
