@@ -247,10 +247,14 @@ hm::pano::BlendSettings StitchBlend(const hm::program::ProgramLaunchConfig& laun
   return blend;
 }
 
-void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
+// Measures synchronized camera pairs through the saved stitcher and, for the
+// detection benchmark, through the selected detector as Program runs it: on
+// every stitched frame, with nothing consuming the detections.
+void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
+  const bool detection = args.benchmark_detection;
   Require(
       args.sinks == std::set<std::string>{"FAKE"} && (args.limit || args.clip_end) && !args.realtime,
-      "Stitching benchmark requires FAKE output and a finite video duration");
+      "A benchmark requires FAKE output and a finite video duration");
   const auto root = Take(hm::baseline_config::resolve_root());
   const auto launch = Take(
       hm::program::LoadProgramLaunchConfig(
@@ -258,8 +262,13 @@ void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
           args.application.empty() ? root / "ds_hockey_app_config.yaml" : std::filesystem::path(args.application),
           args.options,
           args.settings_overlay,
-          hm::program::LaunchStages::kStitching));
+          detection ? hm::program::LaunchStages::kProgram : hm::program::LaunchStages::kStitching));
   const auto& cfg = launch.configuration.values;
+  Require(!detection || cfg["stitching"]["enabled"].as<bool>(), "The detection benchmark measures stitched frames");
+  // Historical telemetry reuse replaces the detector; there is then nothing to measure.
+  Require(
+      !detection || !launch.inference_file.empty(),
+      "The detection benchmark needs a detector: turn off historical telemetry reuse");
   const auto start =
       args.start ? *args.start : hm::hhmmss_to_nanoseconds(cfg["playback"]["start_seconds"].as<std::string>());
   if (args.clip_end)
@@ -291,22 +300,47 @@ void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
   hipDeviceProp_t properties{};
   Require(hipGetDeviceProperties(&properties, launch.amd.gpu_id) == hipSuccess, "Cannot identify benchmark GPU");
   g_print("HSTREAM_BENCHMARK_DEVICE name=%s node=%s\n", properties.name, node.c_str());
-  // Each released pair (and its completed GPU panorama, when enabled) is the discard sink.
-  g_print(
-      "HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=%s minimize=%d sink=discard\n",
-      stitcher ? launch.blend.mode.c_str() : "decode",
-      stitcher && launch.minimize_blend);
+  std::unique_ptr<hm::program::AmdDetector> detector;
+  if (detection) {
+    const auto model =
+        Take(hm::program::PrepareProgramDetector(launch.inference_file, launch.inference, {}, launch.tiling));
+    detector = Take(
+        hm::program::AmdDetector::Create(
+            hm::program::MakeHipDetectorConfig(
+                model,
+                launch.amd.gpu_id,
+                launch.amd.maximum_inference_io_bytes,
+                launch.amd.model_cache,
+                launch.tiling)));
+    // The runner compares this record with the case it asked for.
+    g_print(
+        "HSTREAM_DETECTION_BENCHMARK backend=amd source=va-stereo config=%s precision=%s tiled=%d sink=discard "
+        "model=%s\n",
+        launch.inference_file.filename().c_str(),
+        model.fp16 ? "fp16" : "fp32",
+        launch.tiling.has_value(),
+        model.onnx.c_str());
+  } else {
+    // Each released pair (and its completed GPU panorama, when enabled) is the discard sink.
+    g_print(
+        "HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=%s minimize=%d sink=discard\n",
+        stitcher ? launch.blend.mode.c_str() : "decode",
+        stitcher && launch.minimize_blend);
+  }
   using Clock = std::chrono::steady_clock;
   const auto begin = Clock::now();
   auto last = begin;
-  uint64_t frames = 0, previous = 0, first_pts = 0;
+  uint64_t frames = 0, previous = 0, first_pts = 0, detections = 0;
   while (auto pair = Take(source->Read())) {
     if (!frames)
       first_pts = pair->time; // Seek can land after the requested start.
     if (stitcher) {
       const auto& a = pair->cameras[0];
       const auto& b = pair->cameras[1];
-      Take(stitcher->Process(a.sample.get(), b.sample.get(), {a.display, b.display}));
+      const auto panorama = Take(stitcher->Process(a.sample.get(), b.sample.get(), {a.display, b.display}));
+      // The detections are complete on the host when this returns; discarding them is the sink.
+      if (detector)
+        detections += Take(detector->Process(*panorama)).size();
     }
     ++frames;
     const auto now = Clock::now();
@@ -325,7 +359,13 @@ void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
       break;
   }
   Require(frames != 0, "No frames in the benchmark interval");
-  g_print("HSTREAM_STITCH_BENCHMARK_COMPLETE frames=%" G_GUINT64_FORMAT "\n", frames);
+  if (detection)
+    g_print(
+        "HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=%" G_GUINT64_FORMAT " detections=%" G_GUINT64_FORMAT "\n",
+        frames,
+        detections);
+  else
+    g_print("HSTREAM_STITCH_BENCHMARK_COMPLETE frames=%" G_GUINT64_FORMAT "\n", frames);
 }
 
 // Prints one frame's playback record. Where the launch asked for the terminal
@@ -1760,8 +1800,8 @@ int main(int argc, char** argv) {
       Status(hm::gpu::RequireAmdGstPlugin(name));
     if (args.sinks.count("RENDER"))
       Status(hm::gpu::RequireAmdGstPlugin("opengl"));
-    if (args.benchmark_stitching)
-      RunStitchingBenchmark(args);
+    if (args.benchmark_stitching || args.benchmark_detection)
+      RunBenchmark(args);
     else
       Run(args, owned_game, owned_token);
   } catch (const std::exception& error) {

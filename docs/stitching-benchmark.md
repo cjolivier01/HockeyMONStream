@@ -112,4 +112,6 @@ selected DRM device's GPU and memory busy counters when the driver exposes them.
 Decoder utilization and SM occupancy remain unavailable on AMD.
 
 To measure independent hardware decoders across one or more camera playlists,
-use the [decode benchmark](decode-benchmark.md).
+use the [decode benchmark](decode-benchmark.md). To measure the detector models
+and precisions on the stitched frames, use the
+[detection benchmark](detection-benchmark.md).
