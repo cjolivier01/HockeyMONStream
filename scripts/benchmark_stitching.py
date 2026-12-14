@@ -401,15 +401,60 @@ def query(command, timeout=10, env=None):
         return None
 
 
-def build_runtime(args):
+def gpu_type(override=None, pci=Path("/sys/bus/pci/devices"), tegra=Path("/etc/nv_tegra_release")):
+    if override:
+        if override not in ("amd", "nvidia"):
+            raise ValueError("GPU_TYPE must be amd or nvidia")
+        return override
+    if tegra.exists():
+        return "nvidia"
+    vendors = set()
+    for device in pci.glob("*"):
+        try:
+            if (device / "class").read_text().strip().startswith("0x03"):
+                vendors.add((device / "vendor").read_text().strip())
+        except OSError:
+            continue
+    if "0x10de" in vendors:
+        return "nvidia"
+    if "0x1002" in vendors:
+        return "amd"
+    raise ValueError("No NVIDIA or AMD GPU detected. Set GPU_TYPE=amd or GPU_TYPE=nvidia to select a build.")
+
+
+def run_build_command(argv):
+    process = subprocess.Popen(argv, cwd=REPO, start_new_session=True)
+    try:
+        while process.poll() is None:
+            check_cancelled()
+            time.sleep(0.1)
+        check_cancelled()
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, argv)
+    finally:
+        stop_group(process)
+
+
+def build_runtime(args, *, prepare_stitching=False):
     """Keep host-specific binaries and launch links out of a shared checkout."""
     key = hashlib.sha256(str(REPO).encode()).hexdigest()[:16]
     root = args.build_root.expanduser().resolve()
-    runtime = root / "runtimes" / key
+    runtime = root / "runtimes" / key / args.gpu_type
     runtime.mkdir(parents=True, exist_ok=True)
     flags = ["--config=opt"]
     flags += [f"--color={'yes' if CONSOLE.color else 'no'}", f"--curses={'yes' if CONSOLE.color else 'no'}"]
-    if Path("/etc/nv_tegra_release").exists():
+    if args.gpu_type == "amd":
+        if prepare_stitching and not os.environ.get("HSTREAM_AMD_VA_RUNTIME"):
+            # Synchronized VA readers need the same linear P010 DMA-BUF export as Program.
+            make = ["make", "--no-print-directory"]
+            prefix = subprocess.check_output(make + ["-s", "print-amd-gstreamer-prefix"], cwd=REPO, text=True).rstrip("\n")
+            run_build_command(make + [f"AMD_GSTREAMER_PREFIX={prefix}", "private-amd-gstreamer"])
+            os.environ["HSTREAM_AMD_VA_RUNTIME"] = prefix
+        flags.append("--config=rocm")
+        for variable in ("ROCM_PATH", "MIGRAPHX_PATH"):
+            if os.environ.get(variable):
+                flags.append(f"--repo_env={variable}={os.environ[variable]}")
+    elif Path("/etc/nv_tegra_release").exists():
         flags.append("--config=jetson")
     elif platform.machine() in ("aarch64", "arm64"):
         flags.append("--config=arm64")
@@ -421,16 +466,7 @@ def build_runtime(args):
     argv = shlex.split(args.bazel) + [f"--output_user_root={root}", "build"] + flags
     argv += [f"--symlink_prefix={runtime}/bazel-", "//src/apps/hstream-cli:hstream-cli"]
     CONSOLE.write("Building the native release CLI", "1;36")
-    process = subprocess.Popen(argv, cwd=REPO, start_new_session=True)
-    try:
-        while process.poll() is None:
-            check_cancelled()
-            time.sleep(0.1)
-        check_cancelled()
-        if process.returncode:
-            raise subprocess.CalledProcessError(process.returncode, argv)
-    finally:
-        stop_group(process)
+    run_build_command(argv)
     shutil.copy2(REPO / "run.sh", runtime / "run.sh")
     for name in ("configs", "scripts"):
         link = runtime / name
@@ -439,6 +475,12 @@ def build_runtime(args):
         link.symlink_to(REPO / name, target_is_directory=True)
     (runtime / "build-command.json").write_text(json.dumps(argv, indent=2) + "\n")
     return runtime / "run.sh"
+
+
+def check_backend(binary, backend):
+    actual = query([str(binary), "--benchmark-backend"], 30)
+    if actual != backend:
+        raise ValueError(f"Expected a {backend} benchmark CLI at {binary}, got {actual or 'no backend response'}")
 
 
 def load_yaml(path):
@@ -585,6 +627,18 @@ def decode_config(game, playlists, formats):
 
 
 def command(args, case, overlay):
+    if args.gpu_type == "amd":
+        result = [str(args.binary), "--benchmark-stitching", f"--game-id={args.game_id}",
+                  "--enable-sinks=FAKE", f"--time-limit={args.seconds}",
+                  f"--options=runtime.amd.gpu_id={args.gpu_id}",
+                  f"--options=pipeline.application.perf-measurement-interval-sec={args.perf_interval}",
+                  f"--options=stitching.enabled={'false' if case.mode == 'decode' else 'true'}"]
+        if case.mode != "decode":
+            result += [f"--options=stitching.blend_mode={case.mode}",
+                       f"--options=stitching.minimize_blend={'true' if case.minimize else 'false'}"]
+        if args.start_time is not None:
+            result.append(f"--start-time={args.start_time}")
+        return result
     result = [str(args.runner), f"--game-id={args.game_id}", "--stitching-calibration-only",
               "--enable-sinks=FAKE", f"--time-limit={args.seconds}", f"--gpu-id={args.gpu_id}",
               "--options=playback.realtime=false", "--options=telemetry.enabled=false",
@@ -608,6 +662,19 @@ def parse_perf(line):
     return [float(match[0]) for match in PERF.findall(line.split("|", 1)[0])]
 
 
+def perf_sample(line, elapsed, backend):
+    fps = parse_perf(line)
+    if not fps:
+        return None
+    sample = {"elapsed": elapsed, "fps": fps}
+    if backend == "amd":
+        timing = re.search(r"\| pairs=(\d+) interval-ns=(\d+)$", line)
+        if not timing:
+            raise ValueError("AMD FPS record is missing native pair count or elapsed time")
+        sample.update(pairs=int(timing[1]), interval_ns=int(timing[2]))
+    return sample
+
+
 def steady_samples(samples, warmup):
     first = next((i for i, r in enumerate(samples) if r["fps"] and all(v > 0 for v in r["fps"])), None)
     if first is None:
@@ -619,19 +686,29 @@ def steady_samples(samples, warmup):
     return [r for r in samples[first:-1] if r["elapsed"] >= start]
 
 
-def measured_rates(steady, columns, interval):
+def measured_rates(steady, columns, interval, backend="nvidia"):
     if len(steady) < 3:
         raise ValueError("Fewer than three steady FPS samples; use a longer clip or reduce --warmup")
     if any(len(r["fps"]) != columns for r in steady):
         raise ValueError(f"Expected {columns} FPS columns")
     if any(not math.isfinite(v) or v <= 0 for r in steady for v in r["fps"]):
         raise ValueError("Stalled FPS window: native rates span the gap and cannot be averaged; inspect the log or increase --perf-interval")
+    if backend == "amd":
+        if any(r["pairs"] <= 0 or not 0 < r["interval_ns"] <= 2 * interval * 10**9 for r in steady):
+            raise ValueError("Sampling gap in native AMD throughput window")
+        return [sum(r["pairs"] for r in steady) * 10**9 / sum(r["interval_ns"] for r in steady)]
     if any(b["elapsed"] - a["elapsed"] > 2 * interval for a, b in zip(steady, steady[1:])):
         raise ValueError("Sampling gap in FPS window; inspect CPU/I/O contention before comparing throughput")
     return [statistics.mean(r["fps"][i] for r in steady) for i in range(columns)]
 
 
-def validate_log(text, case):
+def validate_log(text, case, backend="nvidia"):
+    if backend == "amd":
+        expected = (f"HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode={case.mode} "
+                    f"minimize={int(case.minimize)} sink=discard")
+        if expected not in text.splitlines() or not re.search(r"^HSTREAM_STITCH_BENCHMARK_COMPLETE frames=[1-9]\d*$", text, re.M):
+            raise ValueError(f"AMD runtime did not complete the requested case: {expected}")
+        return
     if "HSTREAM_PIPELINE_MODE mode=stitching-calibration-only" not in text:
         raise ValueError("Runtime did not confirm Stitching Calibration mode")
     blocks = re.findall(r"Enabled bins:\s*\n((?:  [\w-]+\n)+)", text)
@@ -662,13 +739,19 @@ def stop_group(process):
 
 
 class Telemetry:
-    def __init__(self, directory, gpu_id):
+    def __init__(self, directory, gpu_id, backend="nvidia"):
+        self.backend = backend
         self.directory, self.gpu_id = directory, gpu_id
         self.samples, self.process, self.thread = [], None, None
         self.lock = threading.Lock()
         self.gpm = None
+        self.amd_device = None
+        self.next_sample = 0
 
     def start(self):
+        if self.backend == "amd":
+            self.kind = "unavailable"
+            return
         if Path("/etc/nv_tegra_release").exists() and shutil.which("tegrastats"):
             self.kind = "tegrastats"
             argv = ["tegrastats", "--interval", str(TELEMETRY_INTERVAL_SECONDS * 1000)]
@@ -684,6 +767,20 @@ class Telemetry:
         self.process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.thread = threading.Thread(target=self.read, daemon=True)
         self.thread.start()
+
+    def amd_sample(self, now):
+        if self.amd_device is None or now < self.next_sample:
+            return
+        self.next_sample = now + TELEMETRY_INTERVAL_SECONDS
+        sample = {"timestamp": now}
+        for filename, field in (("gpu_busy_percent", "gpu_percent"), ("mem_busy_percent", "memory_busy_percent")):
+            try:
+                sample[field] = float((self.amd_device / filename).read_text())
+            except (OSError, ValueError):
+                pass
+        if len(sample) > 1:
+            self.kind = "amdgpu-sysfs"
+            self.samples.append(sample)
 
     def read(self):
         with (self.directory / "hardware.log").open("w") as raw:
@@ -852,7 +949,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
     CONSOLE.case(case, repetition, args.repetitions)
     result = {"case": case.name, "mode": case.mode, "minimize_blend": case.minimize,
               "repetition": repetition, "command": argv, "samples": [], "valid": False}
-    telemetry = Telemetry(out, args.gpu_id)
+    telemetry = Telemetry(out, args.gpu_id, args.gpu_type)
     CONSOLE.telemetry = telemetry
     process = None
     began = time.monotonic()
@@ -867,6 +964,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
                 pending = b""
                 while selector.get_map():
                     check_cancelled()
+                    telemetry.amd_sample(time.monotonic())
                     CONSOLE.tick()
                     if time.monotonic() - began > args.timeout:
                         raise ValueError(f"Run exceeded {args.timeout:g} seconds of wall time")
@@ -881,10 +979,15 @@ def run_case(args, case, repetition, env, overlay, calibration):
                             elapsed = time.monotonic() - began
                             log.write(line + "\n")
                             events.write(json.dumps({"elapsed": elapsed, "line": line}) + "\n")
-                            fps = parse_perf(line)
-                            if fps:
-                                result["samples"].append({"elapsed": elapsed, "fps": fps})
-                                CONSOLE.sample(fps, line, elapsed)
+                            if args.gpu_type == "amd" and line.startswith("HSTREAM_BENCHMARK_DEVICE "):
+                                device = re.fullmatch(r"HSTREAM_BENCHMARK_DEVICE name=(.+) node=(/dev/dri/\S+)", line)
+                                if device:
+                                    result["gpu_name"] = device[1]
+                                    telemetry.amd_device = Path("/sys/class/drm") / Path(device[2]).resolve().name / "device"
+                            sample = perf_sample(line, elapsed, args.gpu_type)
+                            if sample:
+                                result["samples"].append(sample)
+                                CONSOLE.sample(sample["fps"], line, elapsed)
                         log.flush()
                         events.flush()
             result["returncode"] = process.wait(timeout=30)
@@ -892,12 +995,16 @@ def run_case(args, case, repetition, env, overlay, calibration):
         if result["returncode"]:
             raise ValueError(f"Runtime exited with status {result['returncode']}")
         text = (out / "stdout.log").read_text()
-        validate_log(text, case)
+        validate_log(text, case, args.gpu_type)
         steady = steady_samples(result["samples"], args.warmup)
-        columns = 2 if case.mode == "decode" else 1
+        columns = 2 if case.mode == "decode" and args.gpu_type == "nvidia" else 1
         result["steady_samples"] = steady
-        result["fps_per_source"] = measured_rates(steady, columns, args.perf_interval)
-        result["fps"] = min(result["fps_per_source"])
+        rates = measured_rates(steady, columns, args.perf_interval, args.gpu_type)
+        result["fps"] = min(rates)
+        if args.gpu_type == "amd":
+            result["fps_per_pair"] = rates[0]
+        else:
+            result["fps_per_source"] = rates
         low, high = began + steady[0]["elapsed"], began + steady[-1]["elapsed"]
         with telemetry.lock:
             all_hardware = list(telemetry.samples)
@@ -956,7 +1063,8 @@ def write_report(args, runs, metadata):
     ceiling = summary.get("decode", {}).get("fps", 0)
     lines = ["# Stitching benchmark", "", f"Game: `{args.game_id}`. Host: `{platform.node()}`. Status: **{metadata.get('status', 'running')}**.",
              f"GPU: **{metadata.get('gpu_name', 'unavailable')}**. Calibrated overlap: **{format_overlap(metadata.get('overlap_percent'))}**.", "",
-             f"Source/decode baseline: **{ceiling:.2f} FPS per camera** (slower camera, never the sum).", "",
+             f"Source/decode baseline: **{ceiling:.2f} FPS per camera** " +
+             ("(synchronized VA pairs)." if metadata.get("gpu_type") == "amd" else "(slower camera, never the sum)."), "",
              "| Seam | Minimize blend | FPS | Run range | % of source baseline | Evidence |",
              "|---|---|---:|---:|---:|---|"]
     for case in cases()[1:]:
@@ -969,16 +1077,18 @@ def write_report(args, runs, metadata):
         percentage = 100 * row["fps"] / ceiling if ceiling else 0
         lines.append(f"| {case.mode} | {'on' if case.minimize else 'off'} | {row['fps']:.2f} | "
                      f"{row['min_fps']:.2f}–{row['max_fps']:.2f} | {percentage:.1f}% | {row['bottleneck']} |")
+    amd = metadata.get("gpu_type") == "amd"
     lines += ["", f"Each run processes {args.seconds} seconds of video; the first {args.warmup:g} wall seconds "
               "after the first positive FPS sample and the final sample are excluded. Case order reverses on alternate repetitions.", "",
-              "Only Stitching Calibration runs, with unpaced fake sinks and audio/telemetry disabled. "
-              "Precision, panorama geometry, blend levels and feather width inherit the saved game and normal configuration layers.", "",
-              "The source baseline retains decoding, source conversion and muxing. It uses complete camera playlists "
-              "but omits stereo alignment trims. Mixed frame rates require interpreting per-camera rates separately. "
-              "It is not an isolated decoder microbenchmark. High GPU utilization does not distinguish compute from memory bandwidth; "
-              "missing counters are unknown, not zero. Jetson decoder clocks alone do not prove decoder saturation.", "",
+              ("AMD reads synchronized camera pairs through the Program VA readers. The baseline discards each pair "
+               "after VA conversion. Each stitching case also runs the saved HIP FP16 stitcher and releases its "
+               "completed panorama. All cases use the same camera alignment, geometry and time interval. "
+               "The AMD driver supplies GPU and memory busy counters when available." if amd else
+               "NVIDIA runs unpaced Stitching Calibration with fake sinks. The source baseline retains decoding, "
+               "conversion and muxing and omits stereo alignment trims. Mixed clocks require per-camera interpretation. "
+               "High GPU utilization alone cannot distinguish compute from memory bandwidth."), "",
               "`metadata.json` records hardware, build/config fingerprints and source formats. Each run retains its command, "
-              "log, timestamped FPS, hardware samples and pipeline DOT graphs. The recording is linked into a private snapshot; "
+              "log and timestamped FPS. NVIDIA runs also retain available hardware samples and pipeline DOT graphs. The recording is linked into a private snapshot; "
               "original calibration files are copied with timestamps. GPU and SM occupancy are sampled every "
               f"{TELEMETRY_INTERVAL_SECONDS} seconds; SM occupancy appears only on NVIDIA GPUs whose NVML GPM counters support it. "
               "No source recording or calibration is intentionally modified."]
@@ -1011,13 +1121,13 @@ def main(argv=None):
         parser.error("seconds/repetitions/timeout must be positive, warmup below timeout, and GPU ID nonnegative")
     if args.build and args.runner:
         parser.error("Use either --build or --runner")
-    args.runner = (build_runtime(args) if args.build else args.runner or REPO / "run.sh").resolve()
+    args.gpu_type = gpu_type(os.environ.get("GPU_TYPE"))
+    args.runner = (build_runtime(args, prepare_stitching=True) if args.build else args.runner or REPO / "run.sh").resolve()
     binary = args.runner.parent / "bazel-bin/src/apps/hstream-cli/hstream-cli"
     if not binary.is_file():
         parser.error(f"Build hstream-cli first: missing {binary}")
-    help_text = query([str(binary), "--help"], 30) or ""
-    if "--stitching-calibration-only" not in help_text:
-        parser.error("This CLI lacks Stitching Calibration mode; the AMD Program CLI is not supported")
+    args.binary = binary
+    check_backend(binary, args.gpu_type)
     source = (args.games_root / args.game_id).resolve()
     args.output = (args.output or Path.home() / "benchmarks" /
                    f"stitching-{args.game_id}-{platform.node()}-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
@@ -1027,10 +1137,11 @@ def main(argv=None):
     args.game = args.output / "games" / args.game_id
     playlists, original = snapshot_game(source, args.game)
     args.overlap = calibrated_overlap(args.game / "_hockeymon")
-    args.gpu_name = gpu_name(args.gpu_id)
+    args.gpu_name = gpu_name(args.gpu_id) if args.gpu_type == "nvidia" else f"AMD GPU {args.gpu_id}"
     formats = [video_info(args.game / playlist[0]) for playlist in playlists]
     overlay = args.output / "decode.yaml"
-    overlay.write_text(yaml.safe_dump(decode_config(args.game, playlists, formats)))
+    if args.gpu_type == "nvidia":
+        overlay.write_text(yaml.safe_dump(decode_config(args.game, playlists, formats)))
     env = os.environ.copy()
     for name in ("HSTREAM_CLI_BIN", "GST_PLUGIN_PATH", "GST_PLUGIN_PATH_1_0", "LD_LIBRARY_PATH"):
         env.pop(name, None)
@@ -1042,7 +1153,9 @@ def main(argv=None):
                 "overlap_percent": args.overlap,
                 "git_head": query(["git", "-C", str(REPO), "rev-parse", "HEAD"]),
                 "git_diff": query(["git", "-C", str(REPO), "diff", "--", "WORKSPACE.bazel"]),
-                "nvidia": query(["nvidia-smi", "-q"]), "power_mode": query(["nvpmodel", "-q"]),
+                "gpu_type": args.gpu_type,
+                "nvidia": query(["nvidia-smi", "-q"]) if args.gpu_type == "nvidia" else None,
+                "power_mode": query(["nvpmodel", "-q"]) if args.gpu_type == "nvidia" else None,
                 "config_root": env["HM_CONFIG_ROOT"], "settings": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}}
     configs = [Path(env["HM_CONFIG_ROOT"]) / "baseline.yaml", Path(env["HM_CONFIG_ROOT"]) / "ds_hockey_app_config.yaml",
                Path.home() / ".config/hstream-ui/defaults.yaml",
@@ -1055,8 +1168,8 @@ def main(argv=None):
             shutil.copy2(p, saved_configs / f"{index}-{p.name}")
     metadata["canvas_provenance"] = (args.game / "_hockeymon/stitching_canvas_provenance").read_text()
     plugin = args.runner.parent / "bazel-bin/src/gst-plugins/gst-videoprep/libnvdsgst_videoprep.so"
-    metadata["plugin_sha256"] = digest(plugin) if plugin.is_file() else None
-    runtime_files = {str(p): digest(p) for p in (binary, plugin, args.runner) if p.is_file()}
+    metadata["plugin_sha256"] = digest(plugin) if args.gpu_type == "nvidia" and plugin.is_file() else None
+    runtime_files = {str(p): digest(p) for p in ((binary,) if args.gpu_type == "amd" else (binary, plugin, args.runner)) if p.is_file()}
     metadata["runtime_hashes"] = runtime_files
     (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
     calibration = fingerprints(args.game / "_hockeymon", CALIBRATION_PATTERNS)
@@ -1072,6 +1185,8 @@ def main(argv=None):
                     if {p: digest(Path(p)) for p in runtime_files} != runtime_files:
                         raise ValueError("Runtime build changed during the benchmark")
                     runs.append(run_case(args, case, repetition, env, overlay, calibration))
+                    if "gpu_name" in runs[-1]:
+                        metadata["gpu_name"] = args.gpu_name = runs[-1]["gpu_name"]
                     if {p: digest(Path(p)) for p in runtime_files} != runtime_files:
                         raise ValueError("Runtime build changed during the benchmark")
                     write_report(args, runs, metadata)

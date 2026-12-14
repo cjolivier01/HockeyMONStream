@@ -20,11 +20,12 @@ MIGraphX batch for the two crops. An AMD desktop can submit a batch Program
 job to an eligible NVIDIA worker. AMD compute-side Program jobs and the
 hardware WebRTC archive branch still need qualification.
 
-`make benchmark-stitching` currently measures NVIDIA desktop/SBSA and Jetson
-Stitching Calibration playback. The AMD Program CLI requires stitching and
-analytics, so it cannot yet run either this six-case stitching-only matrix or
-its stitching-disabled source baseline. The runner rejects that unsupported
-CLI. See [stitching benchmark](stitching-benchmark.md).
+`make benchmark-stitching GAME_ID=<game> GPU_TYPE=amd` benchmarks the paired VA
+readers and six seam/minimize combinations through the saved HIP FP16 stitcher.
+`benchmark-decode` sends each selected camera's native VA surfaces to its own
+unpaced fakesink. Both targets prefer NVIDIA on mixed hosts and detect AMD-only
+machines. See [stitching benchmark](stitching-benchmark.md) and
+[decode benchmark](decode-benchmark.md).
 
 The saved-game graph fixture connects mixed-camera decode and stitching,
 saved rink filtering, tracking, camera policy and crop. It checks flushing

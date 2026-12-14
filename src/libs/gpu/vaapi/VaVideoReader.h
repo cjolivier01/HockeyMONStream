@@ -17,6 +17,18 @@ namespace hm::gpu {
 
 enum class VaVideoCodec { kH264, kHevc };
 
+// File/demux/parser and device-bound decoder shared by Program and decode throughput runs.
+// Elements belong to the pipeline. SetFile selects a chapter while the pipeline is NULL.
+struct VaMp4Input {
+  GstElement* file;
+  GstElement* decoder;
+  void SetFile(const std::filesystem::path& path) const;
+};
+absl::StatusOr<VaMp4Input> AddVaMp4Input(
+    GstElement* pipeline,
+    VaVideoCodec codec,
+    const std::filesystem::path& canonical_render_node);
+
 // Values are resolved by the application. No device, queue or deadline defaults
 // are selected here. The render node must identify the processing GPU.
 struct VaVideoReaderConfig {
