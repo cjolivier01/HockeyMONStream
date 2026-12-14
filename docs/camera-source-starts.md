@@ -147,9 +147,10 @@ with the offsets, in the desktop and in the browser, so the next start infers
 and synchronizes again. With a retained selection both stay. A cleanup that
 Play itself requests, for a changed reference time or frame count, still
 removes the offsets; the record stays, so synchronization runs again and the
-roles are kept. `hstream-cli --clean` is that cleanup, also when it is run by
-hand: without a retained frame selection it removes the offsets and leaves
-the record.
+roles are kept. That cleanup is the stitching library's
+(`clean_stitching_artifacts`): the desktop calls it in its own process, and
+`hstream-cli --clean` runs it from the command line. Without a retained frame
+selection it removes the offsets and leaves the record.
 
 Browser staging takes a cleaned source only if Clean would change nothing
 more in its config. The record is left out of that comparison. A source
