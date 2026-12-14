@@ -2396,6 +2396,26 @@ link and the time change each do that: in a probe on a loaded host the same
 `pto_gen` took 0.03 to 0.07 s on cached stills and 0.3 to 0.7 s after each of
 the three, also when it was given the scratch stills before they were linked.
 
+`publish-prepare` gives part of the head start back on NFS. In the three
+batches above it took 0.55 to 0.57 s in some runs of either build and 0.88
+to 1.18 s in the others: in four of the base's eleven runs and in eight of
+this change's fourteen. Since a still's scratch name goes before the
+publication (below), twelve runs of this change that render in process took
+0.94 to 1.57 s in ten: 0.94 s in the single run of the last table above,
+0.97 and 1.26 s in the two of the quiet batch under [Target](#target), 1.07
+to 1.57 s in six runs of `7f2a4279a`, and 1.12 s in a run of the build that
+followed it. The other two took 0.55 s, begun at load 8.8, and 0.56 s, with
+the chapters left to ExifTool (under [The other flows](#the-other-flows)).
+The three runs of the build without this change that were taken beside runs
+counted here took 0.55 s each, and two runs of this change with `nona`,
+where the stills are half a minute old when the generation is prepared, 0.56
+and 0.57 s. What `publish-prepare` waits for was not traced. The stills'
+writes beside the render's do not decide it by themselves: with the chapters
+left to ExifTool the stills are encoded seven seconds before the render
+begins, and of two such runs one took 0.56 s and the other 1.40 s. On local
+disk it took 0.57 s twice without this change and 0.58 s twice with it, in
+the quiet batch.
+
 ### A published still does not change
 
 A captured still goes into its generation as a second name of the scratch
