@@ -46,4 +46,39 @@ absl::Status LoadControlMasks(
     hm::pano::ControlMasks* masks,
     bool* cross_checked = nullptr);
 
+// The load snapshot's verify() for a stitcher stage, once LoadControlMasks has
+// filled `masks` under the same lock.
+//
+// A load from the files does not believe one reading of a published file: a
+// copy that does not have the contents the sidecar records is made a second
+// time, with this host's cached pages dropped, before anything is concluded.
+// A load that was handed the renderer's images reads the published contents
+// once, in verify()'s hash, where metadata is untrusted. When that hash does
+// not match for such a load, `masks` are emptied, the lock is given up and the
+// generation is locked and loaded once more through
+// lock_stitching_artifacts_for_stitcher, with `max_output_width` as for the
+// first lock. No images are left to hand over, so that load reads the files,
+// with the second reading they have, and ends with its own verify().
+//
+// The second load stands for the first only when it finds what the first lock
+// described, the same generation and the same artifact revision. The first
+// reading was then wrong: `artifacts` and `masks` are the second load's,
+// `loaded_again` is set, one notice on stderr says so, and the status is that
+// load's. Published files that did change have another revision by then, and
+// the status is the first verify()'s, as it was before there was a second
+// load: FailedPrecondition. A lock or a load that fails the second time
+// reports its own status. `artifacts` holds no lock after a second load that
+// did not complete.
+//
+// Where metadata is trusted verify() compares the sidecar and the bindings and
+// reads no contents, so its failure is a change and is returned at once, as
+// every status of a load that read the files is. Once: nothing is loaded a
+// third time.
+absl::Status VerifyLoadedControlMasks(
+    LockedStitchingArtifacts* artifacts,
+    const std::string& game_directory,
+    int max_output_width,
+    hm::pano::ControlMasks* masks,
+    bool* loaded_again = nullptr);
+
 } // namespace hm::stitching

@@ -281,6 +281,13 @@ int main() {
           timed,
           "Stitcher load snapshot could not be made on local scratch (Unable to copy pinned stitch validation "
           "artifact); making it in the game");
+      // So does a stitcher load that was handed the renderer's images and read the published
+      // files a second time, from the files, after their hash had come out wrong: it went on.
+      line(
+          timed,
+          "Stitcher load: the published stitching artifacts did not have the contents their identity records when "
+          "they were checked after the renderer's images were loaded, and a second load, from the files, found that "
+          "they do. This host's first reading of them was wrong.");
       // So does a solve whose stand-ins for the camera images did not serve: it started again
       // from the images, and what that pass made of them is the solve's outcome.
       line(
@@ -310,6 +317,7 @@ int main() {
     check(!has(item, "HSTREAM_TIMING"), "A step timing record was kept as failure evidence");
     check(!has(item, "local scratch"), "The load's scratch notice was kept as failure evidence");
     check(!has(item, "Stand-ins"), "The stand-in notice was kept as failure evidence");
+    check(!has(item, "first reading"), "The notice of a second load from the files was kept as failure evidence");
   }
   // A native stitch render that was declined, or that failed, is followed by nona and enblend,
   // which finish the maps. Its log line names enblend and is kept as evidence, and it must never

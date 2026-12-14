@@ -200,11 +200,14 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_load(
 // published files that do not decode them still run. The images are what the
 // published bytes were encoded from, not a decode of those bytes; what was
 // published is checked again by verify(), which compares the sidecar and the
-// bindings and, where metadata is untrusted, hashes the published files. One
-// load gets the images; a later one, another process, and any generation that
-// was published, rolled back or rewritten in between load from the files. A
-// call that does not take them releases them once it holds the artifact lock,
-// so they are never kept past the stitcher's next load.
+// bindings and, where metadata is untrusted, hashes the published files. A
+// stitcher stage calls it through VerifyLoadedControlMasks
+// (ControlMaskImages.h), which loads once more, from the files, when that
+// hash does not match. One load gets the images; a later one, another
+// process, and any generation that was published, rolled back or rewritten in
+// between load from the files. A call that does not take them releases them
+// once it holds the artifact lock, so they are never kept past the stitcher's
+// next load.
 // HM_STITCH_HANDOFF=0 in the environment makes every load do that.
 absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_stitcher(
     const std::string& game_dir,

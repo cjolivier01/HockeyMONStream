@@ -746,7 +746,15 @@ absl::Status StitcherPriv::ensure_stitcher() {
     const bool loaded = masks_status.ok();
     if (loaded && artifacts->load_snapshot) {
       hm::ScopedStepTimer verify_timer("stitcher", "load-verify");
-      const absl::Status snapshot_status = artifacts->load_snapshot->verify();
+      // A load that was handed the images has read the published files once, here. When their
+      // hash does not match, the generation is loaded once more, from the files, before anything
+      // is concluded: `artifacts` and the masks are then that load's, whose own records are
+      // printed inside this one.
+      bool loaded_again = false;
+      const absl::Status snapshot_status = hm::stitching::VerifyLoadedControlMasks(
+          &*artifacts, config_file_, max_output_width_, &control_masks, &loaded_again);
+      if (loaded_again)
+        verify_timer.set_detail("loaded again from the files");
       if (!snapshot_status.ok())
         return snapshot_status;
     }

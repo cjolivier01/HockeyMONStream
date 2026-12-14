@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <iostream>
 #include <limits>
 #include <system_error>
 #include <thread>
@@ -13,6 +14,7 @@
 
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 
 namespace hm::stitching {
@@ -79,6 +81,40 @@ bool same_masks(const hm::pano::ControlMasks& first, const hm::pano::ControlMask
   return same_image(first.img1_col, second.img1_col) && same_image(first.img1_row, second.img1_row) &&
       same_image(first.img2_col, second.img2_col) && same_image(first.img2_row, second.img2_row) &&
       same_image(first.whole_seam_mask_image, second.whole_seam_mask_image);
+}
+
+// The second load of a generation whose first load was handed the renderer's images and ended
+// with `failure`. `masks` are emptied, the lock is given up and the generation is locked once
+// more: no images are left to hand over, so this lock makes a snapshot of the files, with the
+// second reading such a load has, and the masks are filled from it. The load stands for the
+// first one only when it found the generation and the artifact revision the first lock
+// described; anything else it found is what `failure` reported. Nothing stays locked unless the
+// masks were filled.
+absl::Status load_again_from_files(
+    LockedStitchingArtifacts* artifacts,
+    const std::string& game_directory,
+    int max_output_width,
+    const absl::Status& failure,
+    hm::pano::ControlMasks* masks) {
+  *masks = hm::pano::ControlMasks();
+  const std::string generation = std::move(artifacts->generation_id);
+  const std::string revision = std::move(artifacts->artifact_revision);
+  // The second lock is the artifact lock again: the first one has to be released for it.
+  *artifacts = LockedStitchingArtifacts{};
+  LockedStitchingArtifacts again;
+  HM_ASSIGN_OR_RETURN(
+      again, lock_stitching_artifacts_for_stitcher(game_directory, static_cast<size_t>(std::max(max_output_width, 0))));
+  if (!again.artifact_lock || !again.load_snapshot || again.rendered != nullptr ||
+      again.load_snapshot->directory().empty() || again.generation_id != generation ||
+      again.artifact_revision != revision)
+    return failure;
+  *artifacts = std::move(again);
+  const absl::Status loaded = LoadControlMasks(artifacts, game_directory, max_output_width, masks);
+  if (!loaded.ok()) {
+    *masks = hm::pano::ControlMasks();
+    *artifacts = LockedStitchingArtifacts{};
+  }
+  return loaded;
 }
 
 } // namespace
@@ -179,6 +215,44 @@ absl::Status LoadControlMasks(
           "The rendered maps and seam handed to the stitcher differ from the published files of " + game_directory);
     }
   }
+  return absl::OkStatus();
+}
+
+absl::Status VerifyLoadedControlMasks(
+    LockedStitchingArtifacts* artifacts,
+    const std::string& game_directory,
+    int max_output_width,
+    hm::pano::ControlMasks* masks,
+    bool* loaded_again) {
+  if (loaded_again != nullptr)
+    *loaded_again = false;
+  if (!artifacts->load_snapshot)
+    return absl::FailedPreconditionError("No load snapshot to verify the control masks of " + game_directory);
+  // A lock that handed the images over made no snapshot of the files: its snapshot has no directory.
+  const bool handed_over = artifacts->load_snapshot->directory().empty();
+  const absl::Status verified = artifacts->load_snapshot->verify();
+  // One wrong read can only show where verify() reads contents: where metadata is untrusted, as
+  // a hash of the published files that is not the sidecar's fingerprint, which is
+  // FailedPrecondition. A load from the files has had its second reading already.
+  if (verified.ok() || !handed_over || !absl::IsFailedPrecondition(verified) ||
+      stitch_artifact_metadata_is_reliable(game_directory))
+    return verified;
+  HM_RETURN_IF_ERROR(load_again_from_files(artifacts, game_directory, max_output_width, verified, masks));
+  const absl::Status verified_again = artifacts->load_snapshot->verify();
+  if (!verified_again.ok()) {
+    *masks = hm::pano::ControlMasks();
+    *artifacts = LockedStitchingArtifacts{};
+    return verified_again;
+  }
+  if (loaded_again != nullptr)
+    *loaded_again = true;
+  // No status code in this line: the failure synthesis keeps every line that has one, and would
+  // report this one as the cause of a later failure it has nothing to do with
+  // (stitching/CalibrationFailure).
+  std::cerr << "Stitcher load: the published stitching artifacts did not have the contents their identity records "
+               "when they were checked after the renderer's images were loaded, and a second load, from the files, "
+               "found that they do. This host's first reading of them was wrong."
+            << std::endl;
   return absl::OkStatus();
 }
 

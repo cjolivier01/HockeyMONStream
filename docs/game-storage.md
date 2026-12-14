@@ -172,7 +172,9 @@ The stitcher's first load after its own configure or reframe call rendered and
 published the generation makes no snapshot in either place: it is handed the
 renderer's images and reads no artifact content before its masks exist
 (`docs/dynamic-one-pass-stitching.md`). Its verification afterwards is the one
-described above, on the published files.
+described above, on the published files. A hash that does not match there is
+not believed at once either: the stage loads the generation once more, from
+the files, which is the load described here with its second reading.
 
 The snapshot is removed when the load releases it; the empty per-user
 directory stays. Each snapshot holds an exclusive `flock` on its own directory

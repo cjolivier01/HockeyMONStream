@@ -177,7 +177,13 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
         absl::IsDataLoss(loaded) || absl::IsInvalidArgument(loaded)
             ? loaded
             : absl::FailedPreconditionError("Cannot load pinned Program control masks"));
-    Status(artifacts.load_snapshot->verify());
+    // As in the shared element: a load that was handed the images and whose published files then
+    // hash wrong is made once more, from the files. That load holds a lock of its own, so the
+    // calibration is checked under it as it was under the first.
+    bool loaded_again = false;
+    Status(stitching::VerifyLoadedControlMasks(&artifacts, config.game_directory, 0, &masks, &loaded_again));
+    if (loaded_again)
+      Status(ValidateLockedProgramCalibration(config.game_directory, config.calibration, *artifacts.artifact_lock));
     Require(
         masks.canvas_width() == artifacts.canvas_size.width && masks.canvas_height() == artifacts.canvas_size.height,
         absl::FailedPreconditionError("Loaded Program control masks changed validated geometry"));

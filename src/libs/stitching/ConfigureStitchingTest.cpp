@@ -4124,21 +4124,46 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
     // A published map rewritten after the images were handed over: the verification that follows
     // every load still looks at what was published. Where metadata is trusted the rewrite shows
     // in the file's times and the bindings have moved. Where it is not, the times are put back,
-    // and the content hash no longer matches the sidecar.
+    // and the content hash no longer matches the sidecar. The stages verify through
+    // VerifyLoadedControlMasks, which reads the files of such a load a second time before it
+    // believes that hash: the change is still there, and the status is the one verify() gave.
     offer();
     locked = lock_stitching_artifacts_for_stitcher(dir.string());
-    const bool again = locked.ok() && locked->rendered != nullptr;
+    hm::pano::ControlMasks changed_masks;
+    const bool again = locked.ok() && locked->rendered != nullptr &&
+        LoadControlMasks(&*locked, dir.string(), 0, &changed_masks).ok() && changed_masks.is_valid();
     // Byte 16 lies in the map's first compressed strip: the file still has its header and tags.
     const fs::path map = saved_state(dir) / "mapping_0001_y.tif";
     const bool rewritten = unreliable
         ? rewrite_in_place_keeping_mtime(map, 16)
         : (fs::last_write_time(map, fs::last_write_time(map) + std::chrono::seconds(1)), true);
-    const absl::Status changed = again ? locked->load_snapshot->verify() : absl::UnknownError("no hand-over");
+    absl::Status changed = absl::UnknownError("no hand-over");
+    bool changed_loaded_again = true;
+    std::string changed_records;
+    const std::string changed_notices = capture_stream(STDERR_FILENO, dir / "changed-notices.txt", [&] {
+      changed_records = capture_stdout(dir / "changed-records.txt", [&] {
+        if (again)
+          changed =
+              hm::stitching::VerifyLoadedControlMasks(&*locked, dir.string(), 0, &changed_masks, &changed_loaded_again);
+      });
+    });
+    // Trusted metadata: no contents were read, so nothing is read again and the caller still
+    // holds what it locked. Untrusted: the second load found another revision, kept nothing
+    // locked and gave no masks.
+    const size_t second_loads = count_timing_records(changed_records, "load-source-check");
+    const bool kept = again && locked.ok() && locked->artifact_lock != nullptr;
+    const bool outcome = unreliable
+        ? absl::IsFailedPrecondition(changed) && second_loads == 1 && !kept && !changed_masks.is_valid()
+        : absl::IsAborted(changed) && second_loads == 0 && kept && changed_masks.is_valid();
     locked = absl::UnknownError("released");
     ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
-    if (!again || !rewritten || !(unreliable ? absl::IsFailedPrecondition(changed) : absl::IsAborted(changed))) {
+    if (!again || !rewritten || !outcome || changed_loaded_again ||
+        changed_notices.find("first reading") != std::string::npos) {
       std::cerr << "a published map changed after the hand-over must fail the load's verification: unreliable="
-                << unreliable << " handed_over=" << again << " status=" << changed << std::endl;
+                << unreliable << " handed_over=" << again << " status=" << changed << " second loads=" << second_loads
+                << " still locked=" << kept << " masks=" << changed_masks.is_valid()
+                << " loaded_again=" << changed_loaded_again << "\n"
+                << changed_notices << std::endl;
       return false;
     }
   }
@@ -4251,6 +4276,123 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
   ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
   if (!cross_checked)
     return fail("HM_STITCH_VERIFY_HANDOFF=1 must pass faithful images and fail ones the files do not hold", loaded);
+  return true;
+}
+
+// A load that was handed the renderer's images reads the published files once, in the hash of
+// its verification, where a load from the files reads them a second time before it believes a
+// hash that does not match. One wrong block in that one reading must not end a calibration the
+// level below finished: the stage loads once more, from the files, and says so.
+bool expect_handed_over_load_reads_the_files_after_a_wrong_hash(const fs::path& tmpdir) {
+  using hm::stitching::HuginProject;
+  using hm::stitching::LoadControlMasks;
+  using hm::stitching::lock_stitching_artifacts_for_stitcher;
+  using hm::stitching::VerifyLoadedControlMasks;
+  const fs::path dir = tmpdir / "stitcher_handoff_misread";
+  fs::remove_all(dir);
+  ::unsetenv("HM_STITCH_HANDOFF");
+  ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
+  hm::stitching::PanoramaRendered rendered;
+  if (!write_compact_stitching_artifacts(dir, &rendered))
+    return false;
+  const auto identity = published_identity(dir);
+  if (!identity)
+    return false;
+  const fs::path sidecar = saved_state(dir) / "stitching_generation_id";
+  const std::string sidecar_bytes = read_file_bytes(sidecar);
+  const auto count = [](const std::string& text, const std::string& part) {
+    size_t found = 0;
+    for (size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + part.size()))
+      ++found;
+    return found;
+  };
+  // One verification through the stages' function, with what it printed.
+  struct Verified {
+    absl::Status status = absl::UnknownError("not run");
+    bool loaded_again{false};
+    std::string records;
+    std::string notices;
+    uint64_t passes{0};
+  };
+  const auto verify = [&](hm::stitching::LockedStitchingArtifacts* locked, hm::pano::ControlMasks* masks) {
+    Verified result;
+    const uint64_t before = hm::stitching::stitch_artifact_fingerprint_passes_for_testing();
+    result.notices = capture_stream(STDERR_FILENO, dir / "notices.txt", [&] {
+      result.records = capture_stdout(dir / "records.txt", [&] {
+        result.status = VerifyLoadedControlMasks(locked, dir.string(), 0, masks, &result.loaded_again);
+      });
+    });
+    result.passes = hm::stitching::stitch_artifact_fingerprint_passes_for_testing() - before;
+    return result;
+  };
+
+  // 1. The hand-over's hash comes out wrong once. The second load makes a copy of the files,
+  // finds the contents the sidecar records, and is the load the stage goes on with.
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  HuginProject::OfferRenderedImages(identity->generation_id, identity->fingerprint, rendered);
+  auto locked = lock_stitching_artifacts_for_stitcher(dir.string());
+  hm::pano::ControlMasks masks;
+  const bool handed_over = locked.ok() && locked->rendered != nullptr && locked->load_snapshot &&
+      locked->load_snapshot->directory().empty() && LoadControlMasks(&*locked, dir.string(), 0, &masks).ok() &&
+      control_masks_match(masks, rendered);
+  const std::string revision = handed_over ? locked->artifact_revision : std::string();
+  Verified healed;
+  if (handed_over) {
+    ::setenv("HM_TEST_STITCH_MISREAD_HANDOFF_VERIFY", "1", 1);
+    healed = verify(&*locked, &masks);
+    ::unsetenv("HM_TEST_STITCH_MISREAD_HANDOFF_VERIFY");
+  }
+  const bool from_files = handed_over && locked->artifact_lock && locked->load_snapshot &&
+      !locked->load_snapshot->directory().empty() && locked->rendered == nullptr &&
+      locked->generation_id == identity->generation_id && locked->artifact_revision == revision &&
+      control_masks_match(locked->load_snapshot->directory(), rendered) && control_masks_match(masks, rendered);
+  const bool sidecar_untouched = read_file_bytes(sidecar) == sidecar_bytes;
+  // The hash that came out wrong, the one of the second load's copy, and the second load's own
+  // verification: nothing is read a third time.
+  const bool read_twice = healed.passes == 3 && count_timing_records(healed.records, "load-source-check") == 1 &&
+      count_timing_records(healed.records, "load-snapshot") == 1 &&
+      count_timing_records(healed.records, "load-snapshot-check") == 1 &&
+      count_timing_records(healed.records, "load-identity") == 1 &&
+      healed.records.find(" detail=copy on local scratch\n") != std::string::npos;
+  // One notice, which names no status code: the failure synthesis would take one for a cause.
+  const bool noticed = count(healed.notices, "This host's first reading of them was wrong.") == 1 &&
+      healed.notices.find("a second load, from the files") != std::string::npos &&
+      healed.notices.find("FAILED_PRECONDITION") == std::string::npos;
+  locked = absl::UnknownError("released");
+  if (!handed_over || !healed.status.ok() || !healed.loaded_again || !from_files || !sidecar_untouched || !read_twice ||
+      !noticed) {
+    ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+    std::cerr << "a hand-over whose published files hash wrong once must be loaded once more, from the files: "
+                 "handed_over="
+              << handed_over << " status=" << healed.status << " loaded_again=" << healed.loaded_again
+              << " from_files=" << from_files << " sidecar_untouched=" << sidecar_untouched
+              << " hash_passes=" << healed.passes << " read_twice=" << read_twice << " noticed=" << noticed << "\n"
+              << healed.records << healed.notices << std::endl;
+    return false;
+  }
+
+  // 2. A load from the files has had its second reading: a hash that does not match after it
+  // is returned as it is, and nothing is locked or read again.
+  locked = lock_stitching_artifacts_for_stitcher(dir.string());
+  const bool file_load = locked.ok() && locked->artifact_lock && locked->rendered == nullptr && locked->load_snapshot &&
+      !locked->load_snapshot->directory().empty() && LoadControlMasks(&*locked, dir.string(), 0, &masks).ok();
+  // Byte 16 lies in the map's first compressed strip: the file still has its header and tags.
+  const bool rewritten = file_load && rewrite_in_place_keeping_mtime(saved_state(dir) / "mapping_0001_y.tif", 16);
+  Verified changed;
+  if (rewritten)
+    changed = verify(&*locked, &masks);
+  const bool returned_at_once = rewritten && absl::IsFailedPrecondition(changed.status) && !changed.loaded_again &&
+      changed.passes == 1 && count_timing_records(changed.records, "load-source-check") == 0 &&
+      locked->artifact_lock != nullptr && masks.is_valid() && changed.notices.empty();
+  locked = absl::UnknownError("released");
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  if (!returned_at_once) {
+    std::cerr << "a load from the files whose verification fails must not be loaded again: loaded=" << file_load
+              << " rewritten=" << rewritten << " status=" << changed.status << " loaded_again=" << changed.loaded_again
+              << " hash_passes=" << changed.passes << "\n"
+              << changed.records << changed.notices << std::endl;
+    return false;
+  }
   return true;
 }
 
@@ -4660,6 +4802,10 @@ int main() {
 
   if (!expect_stitcher_load_takes_rendered_images(tmpdir)) {
     finish(tmpdir, 67);
+  }
+
+  if (!expect_handed_over_load_reads_the_files_after_a_wrong_hash(tmpdir)) {
+    finish(tmpdir, 68);
   }
 
   if (!expect_stable_load_decodes_seam_once_and_links_stills(tmpdir)) {

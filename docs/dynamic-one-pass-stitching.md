@@ -263,7 +263,22 @@ the checks above before the images are taken, and after the masks are filled the
 with, which compares the sidecar and every artifact's binding with what they were when the load began and, where
 metadata is not trusted (NFS, SMB, FUSE), hashes the published files against the sidecar's fingerprint. A file that
 was replaced or rewritten is therefore still found; a published file that is intact and does not decode to what was
-rendered is not, which is what the encoder tests and the two cross-checks are for. The hand-over goes to one load.
+rendered is not, which is what the encoder tests and the two cross-checks are for.
+
+That hash is the one reading such a load makes of the published bytes, and a load from the files does not believe one
+reading: it makes its copy a second time before it concludes anything from a hash that does not match
+(`docs/game-storage.md`). So both stages verify through `VerifyLoadedControlMasks`. When the hash does not match after
+a hand-over, the masks are dropped, the artifact lock is released and the generation is locked and loaded once more
+through `lock_stitching_artifacts_for_stitcher`. No images are left to hand over, so that load copies and reads the
+files, with the second reading it has. When it finds the generation and the artifact revision the first lock
+described, the first reading was wrong: the stage goes on with that load, and one line on stderr says so, without a
+status code that the failure synthesis would take for a cause. Files that did change have another revision by then,
+and the calibration fails with the status `verify()` gave, as it did before there was a second load. Nothing is loaded
+a third time, and a failure where metadata is trusted, which read no contents, is not loaded again at all. The
+stitcher's `load-verify` record then reads `loaded again from the files` and covers the second load, whose own records
+are printed before it.
+
+The hand-over goes to one load.
 Every later load in the process (the rebuild for playback, a seek's reconstruction), every other process, every other
 reader of the load API (`lock_stitching_artifacts_for_load`: the export, the overlap analysis) and every generation
 `nona` and `enblend` rendered load from the files as before. `HM_STITCH_HANDOFF=0` in the environment keeps no

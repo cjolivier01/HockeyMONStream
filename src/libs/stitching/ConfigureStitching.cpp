@@ -2518,6 +2518,14 @@ absl::Status StitchingArtifactLoadSnapshot::verify() const {
       return absl::AbortedError("Control-mask artifact paths changed while their pinned generation was loaded");
   } else {
     auto identity = stitch_artifact_content_identity_locked(hm::game_storage::StateDirectory(impl_->source_directory));
+    // HM_TEST_STITCH_MISREAD_HANDOFF_VERIFY=1 stands in for one wrong block of a published file in
+    // the one reading a load that was handed the renderer's images makes of it: this hash then
+    // comes out as it would, as a fingerprint the sidecar does not record. Tests only.
+    if (const char* misread = std::getenv("HM_TEST_STITCH_MISREAD_HANDOFF_VERIFY");
+        misread != nullptr && std::string_view(misread) == "1" && identity.ok() && impl_->directory.empty()) {
+      identity =
+          absl::FailedPreconditionError("Hugin artifact contents do not have a matching version-3 generation identity");
+    }
     if (!identity.ok())
       return identity.status();
     if (identity->generation_id != impl_->expected_generation_id ||
