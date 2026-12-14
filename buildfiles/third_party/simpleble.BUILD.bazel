@@ -1,6 +1,10 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 
+# A third-party library's headers are system headers: -isystem, as before
+# Bazel 9 made a target's `includes` plain -I.
+package(features = ["system_include_paths"])
+
 # CPU config for arch-specific DBus include directories
 config_setting(
     name = "aarch64",
@@ -66,13 +70,13 @@ cc_library(
         # External helper used by SimpleDBus (present in repo deps)
         "dependencies/external/kvn/kvn_safe_callback.hpp",
         "dependencies/external/kvn/logfwd.hpp",
-    ]) + [
+    ], allow_empty = True) + [
         # ":kvn_safe_callback_header",
         # ":kvn_logfwd_header",
     ],
     srcs = glob([
         "simpledbus/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     includes = [
         # Allow includes like <simpledbus/...>
         "simpledbus/include",
@@ -118,13 +122,13 @@ cc_library(
         "simplebluez/src/**/*.h",
         "simplebluez/src/**/*.hpp",
         "dependencies/external/**/*.h",
-    ]) + [
+    ], allow_empty = True) + [
         # ":kvn_safe_callback_header",
         # ":kvn_logfwd_header",
     ],
     srcs = glob([
         "simplebluez/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     includes = [
         # Public headers
         "simplebluez/include",
@@ -140,7 +144,7 @@ cc_library(
         # Provide a version string expected by Utils.cpp
         "-DSIMPLEBLE_VERSION=\"bazel\"",
         # Search package root for generated kvn headers with <kvn/...> includes
-        "-Iexternal/simpleble",
+        "-Iexternal/" + repo_name(),
     ],
     defines = [
         # Select Linux backend
@@ -178,7 +182,7 @@ cc_library(
         "simpleble/src/**/*.h",
         "simpleble/src/**/*.hpp",
         "dependencies/external/**/*.h",
-    ]) + [
+    ], allow_empty = True) + [
         # ":simpleble_export_header",
         # ":kvn_safe_callback_header",
         # ":kvn_logfwd_header",
@@ -198,7 +202,7 @@ cc_library(
         # Exclude C API and Utils that require version macro
         "simpleble/src_c/**",
         "simpleble/src/Utils.cpp",
-    ]),
+    ], allow_empty = True),
     includes = [
         ".",
         # Allow includes like <simpleble/...>
@@ -219,7 +223,7 @@ cc_library(
     copts = [
         "-std=c++17",
         # Search package root for generated kvn headers with <kvn/...> includes
-        "-Iexternal/simpleble",
+        "-Iexternal/" + repo_name(),
     ],
     defines = [
         "FMT_HEADER_ONLY=1",

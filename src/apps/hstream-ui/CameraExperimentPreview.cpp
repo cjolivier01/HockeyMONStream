@@ -41,7 +41,7 @@ GstCaps* rgba_caps() {
 
 bool LoadCameraExperimentPlugin(std::string* error) {
   const QDir app(QCoreApplication::applicationDirPath());
-  const QString relative = "kstream/src/gst-plugins/gst-videoprep/libnvdsgst_videoprep.so";
+  const QString relative = "_main/src/gst-plugins/gst-videoprep/libnvdsgst_videoprep.so";
   QStringList candidates{QDir(QCoreApplication::applicationFilePath() + ".runfiles").filePath(relative)};
   for (const char* variable : {"RUNFILES_DIR", "TEST_SRCDIR"}) {
     const QString directory = qEnvironmentVariable(variable);

@@ -313,7 +313,15 @@ if [[ ! -x "${cuobjdump}" ]]; then
   exit 1
 fi
 # Imported GPU runtimes need Orin kernels too; link success cannot prove this.
-onnx_cuda_provider="${output_base}/external/onnxruntime_linux_jetson/lib/libonnxruntime_providers_cuda.so"
+# Bazel does not name the repository's directory as MODULE.bazel names the
+# repository; the CLI's runfiles record the directory: source, name, directory.
+onnx_repository="$(awk -F, '$1 == "" && $2 == "onnxruntime_linux_jetson" { print $3; exit }' \
+  bazel-bin/src/apps/hstream-cli/hstream-cli.runfiles/_repo_mapping)"
+if [[ -z "${onnx_repository}" ]]; then
+  echo "ERROR: hstream-cli does not carry the Jetson ONNX Runtime in its runfiles." >&2
+  exit 1
+fi
+onnx_cuda_provider="${output_base}/external/${onnx_repository}/lib/libonnxruntime_providers_cuda.so"
 onnx_cubins="$("${cuobjdump}" --all-fatbin --list-elf "${onnx_cuda_provider}")"
 if ! grep -q '[.]sm_87[.]cubin$' <<< "${onnx_cubins}"; then
   echo "ERROR: ONNX Runtime CUDA provider lacks native Orin kernels." >&2

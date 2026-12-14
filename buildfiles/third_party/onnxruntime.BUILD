@@ -1,6 +1,7 @@
 load("@kstream//bazel:onnxruntime_import.bzl", "onnxruntime_import")
+load("@rules_cc//cc:defs.bzl", "cc_library")
 
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = ["//visibility:public"], features = ["system_include_paths"])
 
 licenses(["notice"])
 

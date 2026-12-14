@@ -1,3 +1,6 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_python//python:defs.bzl", "py_test")
+
 cc_library(
     name = "decode_benchmark",
     srcs = ["DecodeBenchmark.cpp", "DecodeSource.h"] + select({
