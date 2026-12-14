@@ -1766,7 +1766,7 @@ New records, all under `scope=startup`:
 
 **What each part costs beside the others.** A camera without a source start
 is read from its file's first frame with one decoder thread; a camera with one
-is further down. With FFmpeg's default, a thread for each of this host's
+is further down. With OpenCV's default, a thread for each of this host's
 sixteen processors and each on a frame of its own, the decoder works through
 sixteen frames to return the first, and two such decoders beside the session
 took the processors the session was using. Four runs of each build took turns
@@ -1967,7 +1967,8 @@ with that. The thread count is a setting OpenCV has from 4.7, so the read did
 not compile with the 4.6 of Ubuntu 24.04; and on the Jetson four threads are
 the slowest of the counts measured. A read that seeks now uses six threads
 where OpenCV has the setting. A build against an older OpenCV opens every file
-as it did before the change and reads it with FFmpeg's default count.
+as it did before the change and reads it with the default count, a thread for
+each processor.
 
 On `mini`, first starts of fresh private copies with one probe build that took
 the count of a read that seeks from its environment, the counts in turns with

@@ -167,21 +167,21 @@ track format is read: the start fails as it always did, when a camera finds
 its side taken, the third at the latest, or a single one has no partner.
 
 The frame is the one at the camera's source start. A camera without a start
-is read from its file's first frame with one decoder thread. FFmpeg's decoders
-default to a thread for each core, each working on a frame of its own, so they
-decode that many frames to return the first; one thread returns it sooner and
-leaves the cores to the session. A camera with a start is another matter:
-OpenCV reaches the start by decoding forward from a keyframe before it, dozens
-of frames of a recording that has a keyframe every second, and one thread is
-then the slowest way there. Such a read uses six threads: on a host of eight
-cores a start with six is within 0.3 s of one with four, either way, and on
-the Jetson's twelve the frame comes seconds sooner. The frame's bytes are the
-same whatever the count.
+is read from its file's first frame with one decoder thread. By default OpenCV
+gives FFmpeg's decoder a thread for each processor, each working on a frame of
+its own, so they decode that many frames to return the first; one thread
+returns it sooner and leaves the cores to the session. A camera with a start
+is another matter: OpenCV reaches the start by decoding forward from a
+keyframe before it, dozens of frames of a recording that has a keyframe every
+second, and one thread is then the slowest way there. Such a read uses six
+threads: on a host of eight cores a start with six is within 0.3 s of one with
+four, either way, and on the Jetson's twelve the frame comes seconds sooner.
+The frame's bytes are the same whatever the count.
 [calibration-wall-time.md](calibration-wall-time.md) has the figures.
 
 The count is a setting OpenCV has from 4.7. A build against an older one,
 Ubuntu 24.04's 4.6 among them, has no way to set it: every frame is then read
-with FFmpeg's default count, still on a thread of its own beside the session.
+with that default count, still on a thread of its own beside the session.
 
 The start returns and saves what doing these in turn gave: the session, each
 camera's frame and its inference before the next camera's, then Left's audio

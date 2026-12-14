@@ -35,20 +35,20 @@ absl::StatusOr<cv::Mat> orientation_internal::read_orientation_frame(
     double start_seconds,
     media::DisplayTransform display) {
   // One frame is returned, while the rink model's session is being created.
-  // FFmpeg's decoders default to a thread for each core, each on a frame of
-  // its own. Where the frame is the file's first, they decode that many
-  // frames on every core to return it, and one thread returns it sooner. A
-  // camera start is reached by decoding forward from a keyframe before it,
-  // dozens of frames in these recordings: there one thread is the slowest
-  // choice, and the default is slower than a few beside the other camera's
-  // read and the session. Six is what serves both hosts it was measured on:
-  // on eight cores a start with six is within 0.3 s of one with four, either
-  // way, and on the Jetson's twelve the frame comes seconds sooner
-  // (docs/calibration-wall-time.md has the figures).
-  // The frame is the same whatever the count. The setting is FFmpeg's; a
-  // file its backend does not open is opened as before. OpenCV has the
-  // setting from 4.7: an older one, Ubuntu 24.04's 4.6 among them, reads
-  // with FFmpeg's default count.
+  // OpenCV gives FFmpeg's decoder a thread for each processor unless it is
+  // told a count, each on a frame of its own. Where the frame is the file's
+  // first, they decode that many frames to return it, and one thread returns
+  // it sooner. A camera start is reached by decoding forward from a keyframe
+  // before it, dozens of frames in these recordings: there one thread is the
+  // slowest choice, and the default is slower than a few beside the other
+  // camera's read and the session. Six is what serves both hosts it was
+  // measured on: on eight cores a start with six is within 0.3 s of one with
+  // four, either way, and on the Jetson's twelve the frame comes seconds
+  // sooner (docs/calibration-wall-time.md has the figures). The frame is the
+  // same whatever the count. The setting is for FFmpeg's backend; a file that
+  // backend does not open is opened as before. OpenCV has the setting from
+  // 4.7: an older one, Ubuntu 24.04's 4.6 among them, reads with that
+  // default.
 #if CV_VERSION_MAJOR > 4 || (CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7)
   const int decoder_threads = start_seconds > 0 ? 6 : 1;
   cv::VideoCapture capture(file, cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, decoder_threads});
